@@ -36,7 +36,6 @@ from ._bridge_helpers import (
 from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
 from .inbox_consumer import InboxRun
 from .local_command import local_command_text
-from .native_auth import resolve_native_route
 from .native_limits import TurnNativeLimits
 from .send_errors import (
     AuthRetryPolicy,
@@ -48,12 +47,14 @@ from .send_errors import (
 from .run_teardown import RunTeardown
 from .sdk_internals import cli_process
 from .secondary_fallback import (
-    egress_domain, is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
+    is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
 )
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
 from .send_preflight import SendPreflight
 from .send_result import ClaudeResultMixin
+from .send_route import TurnRoute
+from .send_session import TurnSession
 from .send_stream import ClaudeStreamMixin, background_tasks_enabled
 from .send_stream_events import StreamBlockState
 from .send_usage import ClaudeUsageMixin, LiveUsagePublisher, apply_provider_reported_cost, turn_session_ledger
@@ -198,32 +199,14 @@ class ClaudeSendMixin(
             # curlable Garage URLs; the later UserMessage observer reuses the same
             # upload for TOOL_END/history instead of uploading duplicate bytes.
             screenshot_artifacts_by_tool_use_id: dict[str, list[dict]] = {}
-            # The proxy adapter this turn routes to; None = Anthropic-direct.
-            proxy_provider = (
-                self._model_provider_prefix(model) if self._proxy_base_url is not None else None
-            )
-            direct_anthropic = proxy_provider is None
-            if not direct_anthropic:
+            route = TurnRoute.plan(self, model, req.access_path)
+            if route.use_proxy:
                 self._proxy_request_sessions[request_id] = session_key
             interrupted_usage: dict | None = None
             live_usage: LiveUsagePublisher | None = None
-            # Credential failures map to the Claude reconnect only when the
-            # turn actually authenticates with the Claude subscription.
-            claude_subscription_auth = direct_anthropic
-            attempt_access_path = req.access_path
             try:
-                # TASK-1295: the endpoint's access path picks the native
-                # credential, once per turn so every retry uses the same route.
-                # Unknown/inconsistent paths fail here, before any SDK work.
-                native_route = resolve_native_route(
-                    req.access_path, proxy_provider=proxy_provider,
-                    access_path_provider=req.access_path_provider,
-                )
-                claude_subscription_auth = (
-                    native_route is not None and native_route.claude_subscription
-                )
-                # The access path this attempt actually uses (flips change it).
-                attempt_access_path = req.access_path
+                # Unknown/inconsistent access paths fail here, before any SDK work.
+                route = route.resolve(req.access_path_provider)
                 # Inject MCP tool context so Claude passes the right identifiers.
                 # Body comes from the registry (TASK-490); separator added here.
                 await refresh_bridge_prompts(self._app_api_url)
@@ -231,58 +214,7 @@ class ClaudeSendMixin(
                     mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_user(session_key, req.user_id))
                     system_prompt += f"\n\n{mcp_ctx}"
 
-                # Session resolution: the app resolved the thread's stored
-                # SDK session id (model-checked). None → cold-start.
-                resume_id = None if reset_requested else req.thread_resume_id
-                # TASK-3887: a side chat's first turn starts from a copy of the
-                # main transcript. The main session is only read, never written.
-                forking = bool(resume_id and req.fork_session)
-                session_start: str | None = None
-                # TASK-2286: a seed whose thread binding failed is persisted
-                # again at this turn's init.
-                seed_unpersisted = False
-                cold_seeded = False
-                if resume_id:
-                    logger.info(
-                        "Resuming thread: thread=%s resume=%s",
-                        thread_session_id or "(active)", resume_id,
-                    )
-                else:
-                    logger.info(
-                        "No resume key for thread=%s (cold-start)",
-                        thread_session_id or "(active)",
-                    )
-
-                # Cold start with no session to resume — first-ever run,
-                # post-model-switch, or post-/new. Seed from the app-injected
-                # history so the new SDK session opens with continuity.
-                if resume_id is None:
-                    cold_seed = await self._seed_new_session(
-                        bot_slug, model, injected=inject_messages,
-                        thread_session_id=thread_session_id,
-                        framing=req.inject_seed_framing,
-                    )
-                    # A reset followed by a task promises the selected
-                    # continuity. A failed retained seed must stop before the
-                    # SDK executes that task in an accidentally clean context.
-                    if (req.bridge_reset_action == "reset_follow_up"
-                            and isinstance(cold_seed, dict)
-                            and cold_seed.get("reason")
-                            and not cold_seed.get("clean_start")):
-                        raise RuntimeError(f"new-session seed failed: {cold_seed['reason']}")
-                    if cold_seed and cold_seed.get("seeded"):
-                        resume_id = cold_seed["session_id"]
-                        cold_seeded = True
-                        seed_unpersisted = cold_seed.get("persisted") is False
-                        logger.info(
-                            "Cold-start seeded session for %s: %s (%s summaries, %s msgs)",
-                            bot_slug, resume_id,
-                            cold_seed.get("summary_count"), cold_seed.get("message_count"),
-                        )
-                    # Mark the actual first turn of this SDK session. The
-                    # thread's stored session key is overwritten on reset, so
-                    # historical turn timestamps cannot recover this boundary.
-                    session_start = "seeded" if cold_seed and cold_seed.get("seeded") else "clean"
+                session = await TurnSession.open(self, req, model, reset=reset_requested)
 
                 # Resolve settings file path
                 settings_path = str(Path.home() / ".claude" / "settings.json")
@@ -342,41 +274,24 @@ class ClaudeSendMixin(
                         )
                         if plan is None or (cancel_event is not None and cancel_event.is_set()):
                             raise flip_error
-                        route = req.secondary_route or {}
-                        secondary_provider = (
-                            self._model_provider_prefix(route["model"])
-                            if self._proxy_base_url is not None else None
-                        )
-                        if egress_domain(secondary_provider) != egress_domain(proxy_provider):
-                            # The resumed transcript would cross providers.
-                            logger.warning(
-                                "Quota fallback skipped for %s: secondary egress %s differs from %s",
-                                request_id, egress_domain(secondary_provider),
-                                egress_domain(proxy_provider),
-                            )
+                        flip = req.secondary_route or {}
+                        secondary = route.secondary(self, request_id, flip)
+                        if secondary is None:
                             raise flip_error
-                        model = route["model"]
-                        proxy_provider = secondary_provider
-                        attempt_access_path = route.get("access_path")
-                        direct_anthropic = proxy_provider is None
-                        if not direct_anthropic:
+                        route = secondary
+                        model = route.model
+                        if route.use_proxy:
                             self._proxy_request_sessions[request_id] = session_key
-                        native_route = resolve_native_route(
-                            route.get("access_path"), proxy_provider=proxy_provider,
-                            access_path_provider=route.get("access_path_provider"),
-                        )
-                        claude_subscription_auth = (
-                            native_route is not None and native_route.claude_subscription
-                        )
+                        route = route.resolve(flip.get("access_path_provider"))
                         auth_retry = AuthRetryPolicy()
-                        resume_id = plan.resume_id
-                        session_start = None
+                        session.resume_id = plan.resume_id
+                        session.session_start = None
                         if plan.nudge:
                             attempt_content = bridge_prompt("bridge.fallback_continue")
                         flipped_now = True
                         logger.warning(
                             "Quota exhausted for %s; continuing on secondary model %s "
-                            "(resume=%s nudge=%s)", request_id, model, resume_id, plan.nudge,
+                            "(resume=%s nudge=%s)", request_id, model, session.resume_id, plan.nudge,
                         )
                     # An async generator is single-use and the auth/session retry
                     # paths below re-enter this loop, so build a fresh prompt +
@@ -405,10 +320,7 @@ class ClaudeSendMixin(
                     # (e.g. "openai_chatgpt/gpt-5.4"). The proxy fetches ChatGPT
                     # OAuth from the app's token broker and forwards to OpenAI's
                     # Responses API. Otherwise fall through to Anthropic-direct.
-                    use_proxy = (
-                        self._proxy_base_url is not None
-                        and self._model_provider_prefix(model) is not None
-                    )
+                    use_proxy = route.use_proxy
 
                     # TASK-593: the app resolves the DB-managed base list on each
                     # dispatch. Normalize again at this trust boundary and preserve
@@ -441,7 +353,7 @@ class ClaudeSendMixin(
                         skill_selection=req.skill_selection,
                         injected_skills=req.injected_skills,
                         room_freeze=req.room_freeze,
-                        native_route=native_route,
+                        native_route=route.native_route,
                         prompt_cache_ttl=req.prompt_cache_ttl,
                     )
                     # TASK-3002: a private session's harness writes only into
@@ -498,7 +410,7 @@ class ClaudeSendMixin(
                     # whether persona actually reached the agent on a resumed turn.
                     logger.info(
                         "SDK call: resume=%s system_prompt_sent=%s",
-                        bool(resume_id),
+                        bool(session.resume_id),
                         f"{len(system_prompt)} chars" if system_prompt else "none",
                     )
 
@@ -508,8 +420,8 @@ class ClaudeSendMixin(
                         model=model,
                         system_prompt=system_prompt,
                         disallowed_tools=disallowed_tools,
-                        resume_id=resume_id,
-                        fork_session=forking,
+                        resume_id=session.resume_id,
+                        fork_session=session.forking,
                         sdk_env=sdk_env,
                         settings_path=settings_path,
                         bot_effort=bot_effort,
@@ -525,11 +437,11 @@ class ClaudeSendMixin(
                     )
 
                     prompt_cache = TurnPromptCache.from_sdk_env(
-                        getattr(options, "env", {}), use_proxy=use_proxy, access_path=attempt_access_path,
-                        model=model, resumed=bool(resume_id),
-                        oauth_gateway_url=(self._oauth_gateway_base_url(native_route)
-                                           if claude_accounts.is_claude_account_path(attempt_access_path)
-                                           and native_route else None),
+                        getattr(options, "env", {}), use_proxy=use_proxy, access_path=route.access_path,
+                        model=model, resumed=bool(session.resume_id),
+                        oauth_gateway_url=(self._oauth_gateway_base_url(route.native_route)
+                                           if claude_accounts.is_claude_account_path(route.access_path)
+                                           and route.native_route else None),
                     )
                     maintenance = is_compact_command(message)
                     if maintenance:
@@ -546,7 +458,7 @@ class ClaudeSendMixin(
                     latest_assistant_usage: dict | None = None
                     # Late-bound on purpose: resume_id is None after a fresh-
                     # session retry, and then no earlier spawn can exist.
-                    spawn_index = AgentSpawnIndex(lambda: resume_id)
+                    spawn_index = AgentSpawnIndex(lambda: session.resume_id)
                     subagent_usage = SubagentUsage(spawn_lookup=spawn_index)
                     # TASK-2110: per-LLM-response identity + attributable usage.
                     response_tracker = ResponseTracker()
@@ -576,14 +488,14 @@ class ClaudeSendMixin(
                     # all-zeros.
                     compact_status: str | None = None  # None | "success" | "failed"
                     compact_error_msg: str | None = None
-                    turn_session_id: str | None = resume_id
+                    turn_session_id: str | None = session.resume_id
                     # Once per attempt the transcript gives the pre-turn session
                     # cost (TASK-1054: ResultMessage totals are session-wide) and
                     # whether a model turn ran yet: bare /new seeds in its own
                     # request, so its first executed turn arrives as a resume.
-                    ledger = await asyncio.to_thread(turn_session_ledger, resume_id)
+                    ledger = await asyncio.to_thread(turn_session_ledger, session.resume_id)
                     cost_baseline_usd = ledger.cost_baseline_usd
-                    session_start = session_start or ledger.first_turn_start
+                    session.session_start = session.session_start or ledger.first_turn_start
                     # Some providers / SDK paths terminate after an
                     # AssistantMessage snapshot with text/tool_use content and
                     # NEVER emit a trailing ResultMessage. If we only finalize
@@ -644,8 +556,8 @@ class ClaudeSendMixin(
                     msg_stream = None
                     try:
                         # TASK-2836: pre-input checkpoint for the quota flip.
-                        if req.secondary_route and not secondary_used and not forking:
-                            attempt_mark = await asyncio.to_thread(mark_transcript, resume_id)
+                        if req.secondary_route and not secondary_used and not session.forking:
+                            attempt_mark = await asyncio.to_thread(mark_transcript, session.resume_id)
                         sdk_client = ClaudeSDKClient(options=options)
                         teardown = RunTeardown(sdk_client)
                         self._run_teardowns[request_id] = teardown
@@ -767,7 +679,7 @@ class ClaudeSendMixin(
                                         live_usage.limits.start_read(partial(
                                             self._read_native_context_usage, sdk_client,
                                         ))
-                                    if not resume_id or seed_unpersisted or forking:
+                                    if not session.resume_id or session.seed_unpersisted or session.forking:
                                         sid = data.get("session_id")
                                         if sid and thread_session_id:
                                             await self._set_thread_session(
@@ -775,7 +687,7 @@ class ClaudeSendMixin(
                                                 bot_slug or session_key,
                                                 sid, model,
                                             )
-                                        seed_unpersisted = False
+                                        session.seed_unpersisted = False
                                     session_persisted = True
                                 # Track the session_id for this turn regardless of
                                 # resume state — used to read the compaction result
@@ -784,10 +696,10 @@ class ClaudeSendMixin(
                                     turn_session_id = data["session_id"]
                                     if msg.subtype == "init":
                                         prompt_cache.bind_session(turn_session_id)
-                                    if resume_id and not forking and turn_session_id != resume_id:
+                                    if session.replaced_by(turn_session_id):
                                         # The SDK started a replacement session
                                         # despite the requested resume key.
-                                        session_start = "clean"
+                                        session.session_start = "clean"
                                 # Compaction lifecycle. A /compact turn emits
                                 # SystemMessage(subtype="status"): first
                                 # status="compacting", then a payload carrying
@@ -992,8 +904,8 @@ class ClaudeSendMixin(
                                 if result_session_id:
                                     turn_session_id = result_session_id
                                     prompt_cache.bind_session(turn_session_id)
-                                    if resume_id and not forking and turn_session_id != resume_id:
-                                        session_start = "clean"
+                                    if session.replaced_by(turn_session_id):
+                                        session.session_start = "clean"
                                 terminal_usage = [None]
                                 seq = await self._finalize_result_message(
                                     msg,
@@ -1034,7 +946,7 @@ class ClaudeSendMixin(
                                     session_key=session_key, seq=seq,
                                     model=actual_model, final_usage=terminal_usage[0],
                                     use_proxy=use_proxy,
-                                    session_start=session_start if turn_session_id else None,
+                                    session_start=session.session_start if turn_session_id else None,
                                     session_id=turn_session_id,
                                     thinking_by_message=live_usage.thinking_by_message(),
                                     limits=live_usage.limits,
@@ -1132,7 +1044,7 @@ class ClaudeSendMixin(
                             is_auth_failure=auth_failure,
                             direct_anthropic=(
                                 not use_proxy
-                                and self._oauth_gateway_base_url(native_route) is None
+                                and self._oauth_gateway_base_url(route.native_route) is None
                             ),
                             model_side_effects=model_side_effects,
                         ):
@@ -1169,28 +1081,7 @@ class ClaudeSendMixin(
                             )
                             if stderr_lines:
                                 logger.warning("Captured stderr before retry: %s", stderr_lines)
-                            # Retry without the wedged SDK session. The next init
-                            # persists its replacement to the same durable thread.
-                            resume_id = None
-                            forking = False
-                            session_start = "clean"
-                            if cold_seeded:
-                                # TASK-2286: re-seed so the retry keeps the
-                                # continuity its reset ack reports.
-                                reseed = await self._seed_new_session(
-                                    bot_slug, model, injected=inject_messages,
-                                    thread_session_id=thread_session_id,
-                                    framing=req.inject_seed_framing,
-                                )
-                                if reseed and reseed.get("seeded"):
-                                    resume_id = reseed["session_id"]
-                                    session_start = "seeded"
-                                    seed_unpersisted = reseed.get("persisted") is False
-                                elif req.bridge_reset_action == "reset_follow_up":
-                                    raise RuntimeError(
-                                        "new-session seed failed on retry: "
-                                        f"{(reseed or {}).get('reason')}"
-                                    )
+                            await session.restart(self, req, model)
                             continue
 
                         # 3) TASK-2836: quota/usage exhausted -> one flip to the
@@ -1198,7 +1089,7 @@ class ClaudeSendMixin(
                         #    this attempt's teardown (top of the next iteration).
                         if (
                             not secondary_used
-                            and not forking
+                            and not session.forking
                             and req.secondary_route
                             and is_usage_exhausted(e)
                         ):
@@ -1262,11 +1153,11 @@ class ClaudeSendMixin(
                 logger.exception("Send failed: request_id=%s", request_id)
                 error_text, error_raw = classify_terminal_error(
                     e,
-                    direct_anthropic=claude_subscription_auth,
-                    proxy_provider=proxy_provider,
+                    direct_anthropic=route.claude_subscription,
+                    proxy_provider=route.proxy_provider,
                     proxy_tool_error=getattr(self, "_proxy_tool_errors", {}).get(request_id),
                     subscription_provider=(
-                        claude_accounts.provider_for_access_path(attempt_access_path) or "claude"
+                        claude_accounts.provider_for_access_path(route.access_path) or "claude"
                     ),
                 )
                 seq += 1
