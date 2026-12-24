@@ -71,6 +71,18 @@ def test_head_is_the_lowest_ordinal_queued_row_and_prompt_schedules_count(rig):
     assert q["waiting"]["oldest_age_seconds"] >= 0
 
 
+def test_head_is_the_row_the_claim_takes_next(rig):
+    """TASK-3991: a ready ops resume goes before older bot messages."""
+    from llm_bawt.inter_bot_preclaim import head_candidate
+
+    _enqueue(rig, rig.agent, "older bot message")
+    resume = _enqueue(rig, rig.agent, "ops resume", message_kind="'OPS_RESUME'")
+
+    with rig.engine.connect() as conn:
+        assert head_candidate(conn, rig.agent)["id"] == resume
+    assert _queue(rig, rig.agent)["waiting"]["head"]["id"] == resume
+
+
 def test_another_persons_waiting_message_has_no_preview(rig):
     from llm_bawt.inter_bot_delivery_queue_view import delivery_queues
 

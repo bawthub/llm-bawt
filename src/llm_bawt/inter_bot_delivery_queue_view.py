@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .inter_bot_delivery_steer_fence import steer_uncertain
+from .inter_bot_preclaim import HEAD_ORDER
 
 PREVIEW_CHARS = 120
 RECENT_FAILURES = 5
@@ -29,15 +30,16 @@ _WAITING_SQL = """
     GROUP BY target_bot_id
 """
 
-_HEAD_SQL = """
+# The queued row the claim takes next: a control row, else the claim's own order.
+_HEAD_SQL = f"""
     SELECT DISTINCT ON (target_bot_id)
         target_bot_id, id, sender_bot_id, author_entity_type, author_entity_id,
         message_kind, delivery_mode, lane, available_at, attempt_count, created_at,
         left(message, :preview) AS preview, payload_json->>'user' AS user_id,
         (metadata_json -> 'prompt_schedule') IS NOT NULL AS prompt_schedule
-    FROM inter_bot_deliveries
+    FROM inter_bot_deliveries d
     WHERE status = 'QUEUED' AND target_bot_id = ANY(:bots)
-    ORDER BY target_bot_id, ordinal
+    ORDER BY target_bot_id, (lane = 'control') DESC, {HEAD_ORDER}
 """
 
 _IN_FLIGHT_SQL = """

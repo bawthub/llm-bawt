@@ -62,7 +62,8 @@ def head_candidate(conn, target: str):
     """The target's FIFO head row, unlocked; None when the lane is empty.
 
     The one definition of "head" (``load_claim_head`` locks and vetoes this
-    row; ``deliveries.queue`` health reads it, TASK-1458).
+    row; ``deliveries.queue`` health reads it, TASK-1458). The queue page sorts
+    its waiting rows by the same ``HEAD_ORDER``.
 
     TASK-3257: not plain FIFO. Claimed work (STEERING/DISPATCHING) still
     heads, then a requeued row that holds the target's open turn (TASK-3830);
@@ -73,7 +74,7 @@ def head_candidate(conn, target: str):
     """
     order = "d.ordinal ASC"
     if conn.dialect.name == "postgresql":
-        order = f"{_PRIORITY}, d.ordinal ASC"
+        order = HEAD_ORDER
     return conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         WHERE d.target_bot_id=:target AND d.lane='normal'
@@ -96,6 +97,7 @@ _PRIORITY = f"""CASE
          AND (d.metadata_json->'ordinary_chat' IS NOT NULL
               OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 3
     ELSE 4 END"""
+HEAD_ORDER = f"{_PRIORITY}, d.ordinal ASC"
 
 
 def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
