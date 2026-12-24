@@ -26,7 +26,7 @@ from .companion_moments import person_key
 
 logger = logging.getLogger(__name__)
 
-TABLE = "companion_digests"
+TABLE = "companion_person_digests"
 WEEK = "week"
 MONTH = "month"
 # A month folds into one line once this many days have passed since it ended,

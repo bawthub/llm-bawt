@@ -58,7 +58,7 @@ DELETED = (
                   "turn_id IN (SELECT id FROM turn_logs WHERE bot_id=:slug)", "deleted",
                   "Captured provider request bodies of this bot's turns.", (("turn_logs", ("id", "bot_id")),)),
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
-    owned("session_resumption_receipts"), owned("companion_digests"), owned("companion_moments"),
+    owned("session_resumption_receipts"), owned("companion_person_digests"), owned("companion_moments"),
     owned("companion_moment_cursors"),
     # Content provenance (TASK-3307): the bot's turn records, the lineage
     # edges touching them, and its tool-write decisions.

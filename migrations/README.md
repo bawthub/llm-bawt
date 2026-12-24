@@ -32,8 +32,8 @@ the newest active session of each pair and builds the index.
 `vector` and `pg_trgm` extensions, and the stored search column with its functions, trigger
 and index. Where message search is missing or broken, it re-indexes every message.
 `0023_companion_memory` owns `companion_moments`, `companion_moment_cursors` and
-`companion_digests`. Digests kept before each belonged to one person are dropped; the next
-roll-up writes them again. Moments from then are given to the person who was talking.
+`companion_person_digests`. It drops `companion_digests`, whose digests mixed people; the next
+roll-up writes them per person. v0.1.222 creates that table again after a rollback. Moments from then are given to the person who was talking.
 Nothing creates or alters the 0020 to 0023 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`

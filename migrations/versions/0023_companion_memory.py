@@ -22,8 +22,8 @@ branch_labels = None
 depends_on = None
 
 TABLES = {
-    "companion_digests": """
-        CREATE TABLE companion_digests (
+    "companion_person_digests": """
+        CREATE TABLE companion_person_digests (
             bot_id VARCHAR(64) NOT NULL,
             user_id VARCHAR(100) NOT NULL,
             period VARCHAR(8) NOT NULL,
@@ -83,19 +83,15 @@ INDEXES = {
 # How a bot's slug is spelled in messages.bot_id.
 _STORED_BOT = "COALESCE(NULLIF(regexp_replace(lower(c.bot_id), '[^a-z0-9_]', '', 'g'), ''), 'default')"
 
+# Who wrote a user message: its author, or for older rows the session's person.
+_PERSON = "lower(COALESCE(CASE WHEN m.author_entity_type = 'user' THEN m.author_entity_id END, s.user_id))"
+
 
 def upgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("0023_companion_memory inspects the live catalog; run it online, not with --sql")
     conn = op.get_bind()
-    if conn.execute(text("""
-        SELECT 1 FROM pg_class c WHERE c.oid = to_regclass('companion_digests') AND NOT EXISTS (
-            SELECT 1 FROM pg_attribute a
-            WHERE a.attrelid = c.oid AND a.attname = 'user_id' AND NOT a.attisdropped)
-    """)).first():
-        # These digests mixed every person a bot talks to. They are derived from
-        # the summaries, so the next roll-up rebuilds them per person.
-        conn.execute(text("DROP TABLE companion_digests"))
+    _settle_old_digests(conn)
     created = ensure_relations(conn, TABLES)
     for table, columns in ADDED_COLUMNS.items():
         if table in created:
@@ -106,6 +102,28 @@ def upgrade() -> None:
     ensure_relations(conn, {name: f"CREATE INDEX {name} ON {target}" for name, target in INDEXES.items()})
 
 
+def _settle_old_digests(conn) -> None:
+    """Move per-person digests to their own table; drop the ones that mixed people.
+
+    v0.1.222 writes ``companion_digests`` without a person, so the per-person
+    table can't keep that name: after a rollback its writes would fail. That
+    release creates the table again when it starts and rebuilds the digests
+    from the summaries.
+    """
+    if conn.execute(text("SELECT to_regclass('companion_digests')")).scalar_one() is None:
+        return
+    per_person = conn.execute(text("""
+        SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('companion_digests')
+          AND attname = 'user_id' AND NOT attisdropped
+    """)).first()
+    if per_person:  # built by an unreleased version
+        conn.execute(text("ALTER TABLE companion_digests RENAME TO companion_person_digests"))
+        conn.execute(text("ALTER TABLE companion_person_digests"
+                          " RENAME CONSTRAINT companion_digests_pkey TO companion_person_digests_pkey"))
+    else:
+        conn.execute(text("DROP TABLE companion_digests"))
+
+
 def assign_people(conn) -> None:
     """Give moments kept before ``user_id`` to the person talking when they were told.
 
@@ -114,7 +132,7 @@ def assign_people(conn) -> None:
     """
     conn.execute(text(f"""
         UPDATE companion_moments c SET user_id = (
-            SELECT lower(COALESCE(CASE WHEN m.author_entity_type='user' THEN m.author_entity_id END, s.user_id))
+            SELECT {_PERSON}
             FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
             WHERE m.bot_id = {_STORED_BOT} AND m.role = 'user'
               AND COALESCE(m.author_entity_type, '') <> 'bot'
@@ -122,12 +140,13 @@ def assign_people(conn) -> None:
             ORDER BY m.timestamp DESC LIMIT 1)
         WHERE c.user_id IS NULL AND NOT EXISTS (
             -- a window that mixed two people belongs to neither
-            SELECT 1 FROM messages m WHERE m.bot_id = {_STORED_BOT} AND m.role = 'user'
-              AND m.author_entity_type = 'user'
+            SELECT 1 FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
+            WHERE m.bot_id = {_STORED_BOT} AND m.role = 'user'
+              AND COALESCE(m.author_entity_type, '') <> 'bot'
               AND m.id IN (SELECT jsonb_array_elements_text(
                   CASE WHEN jsonb_typeof(c.source_message_ids) = 'array'
                        THEN c.source_message_ids ELSE '[]'::jsonb END))
-            HAVING count(DISTINCT lower(m.author_entity_id)) > 1)
+            HAVING count(DISTINCT {_PERSON}) > 1)
     """))
 
 

@@ -178,14 +178,14 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
         "OR source_summary_id = ANY(:sids)) RETURNING id"),
         {"bots": bots, "ids": ids, "sids": summary_ids or [""]}).fetchall() if _has(conn, "companion_moments") else []
     digests = 0
-    if summaries and _has(conn, "companion_digests"):
+    if summaries and _has(conn, "companion_person_digests"):
         from datetime import UTC, datetime, timedelta
         for r in summaries:
             if r.timestamp is None:
                 continue
             day = datetime.fromtimestamp(float(r.timestamp), tz=UTC).date()
             digests += conn.execute(text(
-                "DELETE FROM companion_digests WHERE bot_id = ANY(:bots) AND ("
+                "DELETE FROM companion_person_digests WHERE bot_id = ANY(:bots) AND ("
                 "(period = 'week' AND period_start = :week) OR (period = 'month' AND period_start = :month))"),
                 {"bots": bots, "week": day - timedelta(days=day.weekday()),
                  "month": day.replace(day=1)}).rowcount or 0
