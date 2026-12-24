@@ -174,6 +174,22 @@ def test_undecryptable_record_never_falls_back_to_env(store, monkeypatch):
     assert STORED_KEY not in str(caught.value) and ENV_KEY not in str(caught.value)
 
 
+def test_editing_an_undecryptable_record_keeps_its_secret(store, monkeypatch):
+    _save(store, "sabnzbd")
+    right = crypto._get_fernet
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
+    record = store.load("sabnzbd")
+    assert record.secret == {} and record.unreadable_secret not in repr(record)
+    record.meta["note"] = "edited"
+    store.save(record)
+    monkeypatch.setattr(crypto, "_get_fernet", right)
+    kept = store.load("sabnzbd")
+    assert kept.meta["note"] == "edited" and STORED_KEY in kept.secret.values()
+    kept.secret = {"api_key": "replacement"}
+    store.save(kept)
+    assert store.load("sabnzbd").secret == {"api_key": "replacement"}
+
+
 def test_store_down_never_falls_back_to_env(monkeypatch):
     monkeypatch.setattr(connection_secrets, "has_connection_store", lambda config: True)
     monkeypatch.setattr(connection_secrets, "_store", lambda config, kind: _store(None))

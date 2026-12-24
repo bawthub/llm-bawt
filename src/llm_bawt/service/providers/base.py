@@ -113,6 +113,9 @@ class ConnectionRecord:
     secret: dict[str, Any] = field(default_factory=dict)
     connected_at: str | None = None
     updated_at: str | None = None
+    # The stored ciphertext when it could not be decrypted (wrong master key).
+    # Saving the record writes it back, so an edit never destroys the credential.
+    unreadable_secret: str | None = field(default=None, repr=False)
 
     def public(self) -> dict[str, Any]:
         """Serializable view WITHOUT secrets — safe for API responses."""
@@ -198,6 +201,7 @@ class CredentialStore:
     def _record(provider: str, raw: dict[str, Any]) -> ConnectionRecord:
         """Decode a stored row's JSON into a record (secret decrypted)."""
         secret: dict[str, Any] = {}
+        unreadable = None
         enc = raw.get("secret_enc")
         if enc:
             try:
@@ -207,6 +211,7 @@ class CredentialStore:
                 secret = decoded
             except Exception:  # noqa: BLE001 — exception text may contain secret material
                 logger.warning("Failed to decode secret for provider %s", provider)
+                unreadable = enc
         return ConnectionRecord(
             provider=provider,
             status=raw.get("status", STATUS_DISCONNECTED),
@@ -216,6 +221,7 @@ class CredentialStore:
             secret=secret,
             connected_at=raw.get("connected_at"),
             updated_at=raw.get("updated_at"),
+            unreadable_secret=unreadable,
         )
 
     def save(self, record: ConnectionRecord) -> None:
@@ -246,6 +252,8 @@ class CredentialStore:
         }
         if record.secret:
             payload["secret_enc"] = crypto.encrypt(json.dumps(record.secret))
+        elif record.unreadable_secret and record.status != STATUS_DISCONNECTED:
+            payload["secret_enc"] = record.unreadable_secret
         return payload
 
     @staticmethod
