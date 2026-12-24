@@ -402,3 +402,29 @@ def test_a_captured_proxy_request_is_kept_only_for_an_ordinary_turn(  # noqa: F8
     persistence.release_turn(record.turn_id)
     assert result == {"turn_id": record.turn_id, "created": not private}
     assert len(EgressCaptureStore(store.engine).for_turn(record.turn_id)) == (0 if private else 1)
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store, private):  # noqa: F811
+    """TASK-4010: a turn started without a queue row, asked for again later."""
+    from llm_bawt.service.delivery_reply import PRIVATE_REPLY_GONE, resolve_direct_turn_reply
+    from llm_bawt.sessions import persistence
+
+    store, _, target = delivery_store
+    sid, turn_id, message_id = _session(store, target, private), f"turn-{uuid.uuid4().hex}", str(uuid.uuid4())
+    logs = TurnLogStore(store.config)
+    sink = persistence.bind_turn_for_session(turn_id, sid, target, "operator")
+    logs.save_turn(**sink.turn_log_fields(dict(
+        turn_id=turn_id, request_id=None, path="/v1/chat/completions", stream=True, model="m",
+        bot_id=target, user_id="operator", status="streaming", latency_ms=None, user_prompt=SECRET,
+        request_payload=_payload(), response_text=None, tool_calls=None, trigger_message_id=message_id)))
+    # An ordinary turn that ends without text is a real empty reply.
+    logs.update_turn(**sink.turn_log_fields(dict(
+        turn_id=turn_id, status="ok", response_text=SECRET if private else "")))
+    persistence.release_turn(turn_id)  # the app restarted
+    assert (SECRET in _stored(store, target)) is not private
+    reply = resolve_direct_turn_reply(logs, turn_id, bot_id=target, user_id="operator", user_message_id=message_id)
+    if private:
+        assert (reply["status"], reply["error"]) == ("UNRESOLVED", PRIVATE_REPLY_GONE)
+    else:
+        assert (reply["status"], reply["response_text"]) == ("DELIVERED", "")

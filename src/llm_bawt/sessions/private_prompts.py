@@ -148,7 +148,7 @@ PRIVATE_PROMPTS = PrivatePromptStore()
 
 def turn_is_private(engine: Any, turn_id: str) -> bool:
     """Whether a turn belongs to a private session: by the sink it bound, or
-    after a restart by the queue row that started it."""
+    after a restart by the conversation its own row or its queue row names."""
     from sqlalchemy import text
 
     from .persistence import persistence_for_turn
@@ -158,6 +158,7 @@ def turn_is_private(engine: Any, turn_id: str) -> bool:
     with engine.connect() as conn:
         sessions = conn.execute(text(
             "SELECT payload_json->>'session_id' FROM inter_bot_deliveries WHERE turn_id=:id"
+            " UNION SELECT CAST(request_json AS jsonb)->>'session_id' FROM turn_logs WHERE id=:id"
         ), {"id": turn_id}).scalars().all()
         return any(session_is_private(conn, sid) for sid in sessions)
 

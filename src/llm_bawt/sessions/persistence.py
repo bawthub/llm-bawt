@@ -250,7 +250,8 @@ class EphemeralSink(SessionPersistence):
             if fields.get(name):
                 fields[name] = ""
         if fields.get("request_payload") is not None:
-            fields["request_payload"] = {"messages": []}
+            # The id keeps the turn recognizable as private after a restart.
+            fields["request_payload"] = {"messages": [], "session_id": self.session_id}
         if fields.get("tool_calls"):
             fields["tool_calls"] = [
                 {"name": call.get("name") or call.get("tool")} for call in fields["tool_calls"]

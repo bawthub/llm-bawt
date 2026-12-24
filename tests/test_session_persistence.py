@@ -138,7 +138,7 @@ def test_ephemeral_sink_strips_turn_log_content_and_skips_records():
         "tool_calls": [{"name": "search", "arguments": {"q": "secret"}}],
     })
     assert fields == {"turn_id": "t", "user_prompt": "", "response_text": "", "error_text": "",
-                      "request_payload": {"messages": []}, "tool_calls": [{"name": "search"}]}
+                      "request_payload": {"messages": [], "session_id": "priv-1"}, "tool_calls": [{"name": "search"}]}
     writer = MagicMock()
     assert sink.record(writer, 1) is None
     sink.write_debug_turn(writer)
