@@ -30,8 +30,8 @@ the cancel API and recovery. It runs on each dispatcher pass.
 * ``delivery_cancel_notice_mode``: ``notify`` (default), ``report`` (reads the
   pending count and logs it when it changes; writes nothing) or ``off``.
 
-The column is added once (``ensure_cancel_notice_schema``). On that add, the
-rows already pending are stamped, so history never notifies.
+Migration 0029 owns ``cancel_notified_at``. When it adds the column, the rows
+already pending are stamped, so history never notifies.
 """
 from __future__ import annotations
 
@@ -41,13 +41,10 @@ from typing import Any
 from sqlalchemy import text as sa_text
 
 from ..bot_tags import BehaviorTag, sql_allowed
-from ..bot_tags.catalog import ASSIGNMENT_TABLE, owned
 from ..bot_types import normalize_bot_type
 from .notice import NoticePump, PassResult, send_system_notice
 from .record import DeliveryRecord
 from .user import resolve_delivery_user
-from ..utils.db import is_postgresql
-from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +56,7 @@ EXCERPT_CHARS = 200
 MODE_SETTING = "delivery_cancel_notice_mode"
 
 # The one eligibility predicate, shared by the candidate read, the locked
-# re-check, the one-time backfill and report. The original cancel partial
+# re-check and report. The original cancel partial
 # index exists on deployed DBs; a separate partial index covers started stops.
 _PENDING = f"""
     (status='CANCELLED' OR (status='DELIVERED' AND metadata_json->>'stopped_after_start'='true'))
@@ -75,46 +72,6 @@ _TARGET_ALLOWED, _TARGET_PARAMS = sql_allowed(
     "inter_bot_deliveries.target_bot_id", {BehaviorTag.PRIVATE}, prefix="tgt")
 _UNPROTECTED = f"{_SENDER_ALLOWED} AND {_TARGET_ALLOWED}"
 _UNPROTECTED_PARAMS = {**_SENDER_PARAMS, **_TARGET_PARAMS}
-
-_schema_guard = SchemaBootstrapGuard()
-_COLUMNS = {"cancel_notified_at": ("TIMESTAMPTZ", None)}
-_RELATIONS = {
-    "ix_inter_bot_delivery_cancel_notice": f"""
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_cancel_notice
-        ON inter_bot_deliveries (updated_at, ordinal) WHERE {_PENDING}
-    """,
-    "ix_inter_bot_delivery_stopped_notice": """
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_stopped_notice
-        ON inter_bot_deliveries (updated_at, ordinal)
-        WHERE status='DELIVERED' AND metadata_json->>'stopped_after_start'='true'
-          AND cancel_notified_at IS NULL
-    """,
-}
-
-
-def ensure_cancel_notice_schema(engine) -> None:
-    """Add ``cancel_notified_at`` and its index once per engine (PostgreSQL only)."""
-    if is_postgresql(engine):
-        _schema_guard.run(engine, "inter-bot-delivery-cancel-notice", _bootstrap)
-
-
-def _bootstrap(conn) -> None:
-    # Under the guard's global advisory lock: a second process sees the column
-    # present, runs no DDL and stamps nothing. NULL is the live pending state,
-    # so the backfill runs only with the ADD that created the column.
-    added = ensure_columns(conn, "inter_bot_deliveries", _COLUMNS)
-    if any("ADD COLUMN" in statement for statement in added):
-        if not (owned(conn, "bot_profiles") and owned(conn, ASSIGNMENT_TABLE)):
-            # No tag data to tell private rows apart: stamp nothing (a private
-            # row is never stamped). Only a database with no history gets here.
-            log.warning("cancel_notified_at added before bot tags exist; no historical rows stamped")
-        else:
-            stamped = conn.execute(sa_text(
-                f"UPDATE inter_bot_deliveries SET cancel_notified_at=now() WHERE {_PENDING} AND {_UNPROTECTED}"
-            ), _UNPROTECTED_PARAMS).rowcount
-            log.info("cancel_notified_at added; %d historical cancelled deliveries stamped (never notified)",
-                     stamped)
-    ensure_relations(conn, _RELATIONS)
 
 
 class CancelNoticePump(NoticePump):

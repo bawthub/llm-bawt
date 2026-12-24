@@ -101,12 +101,10 @@ def test_mode_parsing(monkeypatch, value, mode):
     assert _pump().mode() == mode
 
 
-def test_off_postgresql_the_pump_and_schema_do_nothing():
+def test_off_postgresql_the_pump_does_nothing():
     sqlite = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
     assert _pump(sqlite).run_pass() == notice.PassResult()
     assert _pump(None).run_pass() == notice.PassResult()
-    cn.ensure_cancel_notice_schema(sqlite)  # no connection is ever opened
-    cn.ensure_cancel_notice_schema(None)
 
 
 @pytest.mark.parametrize("notified", [[], ["n1", "n2"]])

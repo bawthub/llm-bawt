@@ -221,16 +221,6 @@ def test_a_started_start_stopped_by_the_user_is_unknown(life):
     assert row["outcome"] == "unknown" and row["last_error"].startswith("outcome_unknown: ")
 
 
-def test_new_rows_are_not_relabelled_legacy_on_a_later_boot(life):
-    from llm_bawt.delivery.schema import bootstrap_delivery_schema
-
-    head = life.store.get(life.first.id)
-    life.store.mark_delivered(head.id, head.claim_token or "", response_model="m", response_chars=1)
-    with life.store.engine.begin() as conn:
-        bootstrap_delivery_schema(conn)
-    assert _row(life, head.id)["outcome"] == "done"
-
-
 def test_late_start_keeps_conflict_after_fallback_completed(life):
     """Codex r2: the rejection's own binding survives a fallback START rebinding."""
     old = _accepted(life)

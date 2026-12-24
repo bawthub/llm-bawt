@@ -24,7 +24,6 @@ from sqlalchemy.engine import Connection, Engine
 from ..agent_context import SessionPolicy
 from ..message_authorship import AuthorReference
 from ..maintenance_delivery import MaintenanceBarrier
-from .schema import bootstrap_delivery_schema
 from .dispatcher_leadership import (
     LOCK_NAME_INFO_KEY,
     build_lock_engine,
@@ -32,9 +31,6 @@ from .dispatcher_leadership import (
     probe_lock_session,
     release_lock_session,
 )
-from .cancel_notice import ensure_cancel_notice_schema
-from .failure_notice import ensure_failure_notice_schema
-from .turn_gates import ensure_gate_schema
 from .events import kinds_for, record_event
 from ..default_user import default_user_id
 from .settle import (
@@ -51,7 +47,6 @@ from .steer_fence import (
 )
 from ..utils.config import Config
 from ..utils.db import get_shared_engine
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -133,9 +128,7 @@ def fail_reserved_turn(conn, turn_id: str, error: str) -> None:
 class InterBotDeliveryStore:
     """PostgreSQL outbox with FIFO-per-target claims and durable recovery."""
 
-    _schema_guard = SchemaBootstrapGuard()
-
-    def __init__(self, config: Config, *, provision_schema: bool = True):
+    def __init__(self, config: Config):
         self.config = config
         self.engine = get_shared_engine(config)
         if self.engine is not None:
@@ -143,17 +136,6 @@ class InterBotDeliveryStore:
         # TASK-1311: the leadership session gets its own one-connection engine
         # (libpq keepalives, bounded probes) instead of pinning a pool slot.
         self._lock_engine: Engine | None = None
-        if self.engine is not None and provision_schema:
-            self._ensure_schema()
-
-    def _ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-        self._schema_guard.run(self.engine, "inter-bot-deliveries", bootstrap_delivery_schema)
-        # The delivery claim asks the system gate under the target lock (TASK-1233).
-        ensure_gate_schema(self.engine)
-        ensure_cancel_notice_schema(self.engine)  # TASK-1327 sender notices
-        ensure_failure_notice_schema(self.engine)  # TASK-2886 undecided-origin index
 
     def acquire_dispatcher_lock(
         self, lock_name: str = "inter-bot-dispatcher"

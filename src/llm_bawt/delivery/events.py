@@ -23,21 +23,6 @@ from .state import EventKind
 logger = logging.getLogger(__name__)
 
 
-def ensure_delivery_events_schema(conn) -> None:
-    conn.execute(sa_text("""
-        CREATE TABLE IF NOT EXISTS delivery_events (
-            id BIGSERIAL PRIMARY KEY,
-            delivery_id VARCHAR(96) NOT NULL,
-            attempt_no INTEGER NOT NULL,
-            kind VARCHAR(16) NOT NULL,
-            evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-            bridge_epoch BIGINT,
-            at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            UNIQUE (delivery_id, attempt_no, kind)
-        )
-    """))
-
-
 def record(conn, delivery_id: str, attempt_no: int, kind: EventKind | str,
            evidence: Mapping[str, Any] | None = None) -> bool:
     """Write one event; True when newly written. Same body twice is a no-op."""
@@ -97,4 +82,4 @@ def kinds_for(conn, delivery_id: str, attempt_no: int) -> list[EventKind]:
     return [EventKind(k) for k in rows]
 
 
-__all__ = ["ensure_delivery_events_schema", "kinds_for", "record"]
+__all__ = ["kinds_for", "record"]

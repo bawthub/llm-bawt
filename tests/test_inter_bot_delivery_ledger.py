@@ -94,7 +94,7 @@ def test_every_status_write_stages_its_row_after_the_write():
 
 
 def test_only_the_settle_helper_finishes_a_delivery():
-    """The one other writer is the batch trigger's own SQL (TASK-3991)."""
+    """The one other writer is the batch trigger, whose SQL lives in migration 0029."""
     writers = {
         path.relative_to(SRC).as_posix()
         for path in SRC.rglob("*.py") if "inter_bot_deliveries" in path.read_text()
@@ -102,7 +102,7 @@ def test_only_the_settle_helper_finishes_a_delivery():
         for update in _UPDATE.finditer(_sql_text(node) or "")
         if _FINISHED.search(update.group(1))
     }
-    assert writers == {"delivery/batch.py"}
+    assert writers == set()
 
 
 def test_the_one_insert_is_staged_by_its_only_caller():

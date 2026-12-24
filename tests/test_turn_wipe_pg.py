@@ -133,15 +133,12 @@ def test_wipe_drops_summary_derived_from_mid_turn_input(chat):
 
 
 def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
-    from llm_bawt.delivery.schema import bootstrap_delivery_schema
     from llm_bawt.service import tool_call_store
     from llm_bawt.service.egress_capture_store import EgressCaptureStore
 
     files = {"mine": 1, "shared": 1}
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",
                         lambda: type("Files", (), {"delete": staticmethod(files.pop)}))
-    with chat.engine.begin() as conn:
-        bootstrap_delivery_schema(conn)
     captures = EgressCaptureStore(chat.engine)
     q, a, other = chat.say("secret words"), chat.say("a", "assistant"), chat.say("other")
     wiped, kept = chat.turn(q, a), chat.turn(other)

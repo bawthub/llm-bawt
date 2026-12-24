@@ -20,7 +20,6 @@ def engine():
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.delivery.failure_notice import ensure_failure_notice_schema
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.turn_logs import TurnLogStore
 
@@ -30,7 +29,6 @@ def engine():
     OpsStore(config)
     BotProfileStore(config)
     create_scheduler_tables(engine)
-    ensure_failure_notice_schema(engine)
     with engine.begin() as conn:
         ensure_tag_tables(conn)
     return engine

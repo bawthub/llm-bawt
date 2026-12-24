@@ -26,8 +26,7 @@ from .record import DeliveryRecord
 from .failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
 from ..task_refs import task_ref
-from ..utils.db import is_postgresql, prefer_indexes
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
+from ..utils.db import prefer_indexes
 
 PROMPT_KEY = "deliveries.failure_notice"
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
@@ -92,21 +91,6 @@ _SETTLED_IDS = f"""
     FOR UPDATE OF d SKIP LOCKED
 """
 _SETTLE_BATCH = 500
-_RELATIONS = {
-    "ix_inter_bot_delivery_failure_pending": f"""
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_failure_pending
-        ON inter_bot_deliveries (updated_at, ordinal) WHERE {_UNDECIDED}
-    """,
-}
-_schema_guard = SchemaBootstrapGuard()
-
-
-def ensure_failure_notice_schema(engine) -> None:
-    """Create the undecided-origin index once per engine (PostgreSQL only)."""
-    if is_postgresql(engine):
-        _schema_guard.run(engine, "inter-bot-delivery-failure-notice",
-                          lambda conn: ensure_relations(conn, _RELATIONS))
-
 
 # Never select the request message, payload or response/tool body.
 _SELECT = """

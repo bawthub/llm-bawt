@@ -163,35 +163,6 @@ def test_existing_check_constraint_is_not_replaced(new_bot):
             conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
 
-def test_repeat_delivery_bootstrap_takes_no_table_locks(new_bot):
-    """TASK-3320: a second delivery bootstrap (catalog already current) runs no locking DDL."""
-    from sqlalchemy import event
-
-    from llm_bawt.delivery.schema import bootstrap_delivery_schema
-
-    with new_bot.engine.begin() as conn:
-        bootstrap_delivery_schema(conn)
-    statements: list[str] = []
-
-    def capture(_conn, _cursor, statement, *_args):
-        statements.append(" ".join(statement.split()).upper())
-
-    from llm_bawt.utils.schema import SchemaBootstrapGuard
-
-    event.listen(new_bot.engine, "after_cursor_execute", capture)
-    try:
-        SchemaBootstrapGuard().run(new_bot.engine, "delivery-repeat", bootstrap_delivery_schema)
-    finally:
-        event.remove(new_bot.engine, "after_cursor_execute", capture)
-    locking = [
-        s for s in statements
-        if s.startswith(("ALTER TABLE", "DROP ", "CREATE OR REPLACE TRIGGER"))
-        or (s.startswith(("CREATE INDEX", "CREATE UNIQUE INDEX")) and "IF NOT EXISTS" not in s)
-    ]
-    assert statements
-    assert locking == []
-
-
 def test_guarded_noop_ddl_takes_no_table_lock(new_bot):
     """TASK-3320: inside any guarded bootstrap, existing columns/indexes lock nothing."""
     from llm_bawt.utils.schema import SchemaBootstrapGuard

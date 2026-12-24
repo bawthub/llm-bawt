@@ -32,7 +32,7 @@ class ScopedDeliveryReader:
     def store(self):
         # Construct only inside the bounded worker and sanitized error boundary.
         if self._store is None:
-            self._store = InterBotDeliveryStore(Config(), provision_schema=False)
+            self._store = InterBotDeliveryStore(Config())
         if self._store.engine is None:
             raise BotAccessError("source_unavailable")
         return self._store

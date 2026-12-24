@@ -36,7 +36,6 @@ from .ledger import DeliveryTransitionEvents
 from .record import DeliveryRecord
 from ..message_authorship import AuthorReference
 from ..steer_capabilities import NEXT
-from ..utils.schema import ensure_relations
 
 CONTROL_LANE = "control"
 NORMAL_LANE = "normal"
@@ -69,38 +68,6 @@ ABSORBING_SQL = (
     "     AND d.metadata_json->'steer_uncertain'->>'generation'"
     "         = COALESCE(d.metadata_json->>'steer_generation', '0')))"
 )
-
-_CONTROL_RELATIONS = {
-    "ix_inter_bot_delivery_control_head": """
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_control_head
-        ON inter_bot_deliveries (target_bot_id, ordinal)
-        WHERE lane = 'control' AND status = 'QUEUED'
-    """,
-    "ix_inter_bot_delivery_control_run": """
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_control_run
-        ON inter_bot_deliveries (target_bot_id, ((metadata_json->'control'->>'run_key')))
-        WHERE lane = 'control'
-    """,
-}
-
-
-def ensure_control_lane_schema(conn: Connection) -> None:
-    """Add ``lane`` and its indexes when the catalog lacks them (store bootstrap).
-
-    One catalog read decides, so a migrated table takes no ACCESS EXCLUSIVE
-    lock. Old code ignores the column; every existing row is ``normal``.
-    """
-    present = conn.execute(sa_text("""
-        SELECT 1 FROM pg_attribute
-        WHERE attrelid = to_regclass('inter_bot_deliveries') AND attname = 'lane'
-          AND attnum > 0 AND NOT attisdropped
-    """)).first()
-    if present is None:
-        conn.execute(sa_text(
-            "ALTER TABLE inter_bot_deliveries"
-            " ADD COLUMN IF NOT EXISTS lane VARCHAR(16) NOT NULL DEFAULT 'normal'"
-        ))
-    ensure_relations(conn, _CONTROL_RELATIONS)
 
 
 def control_metadata(record_or_row: Any) -> Mapping[str, Any]:
@@ -449,6 +416,6 @@ class ControlSteerFailure:
 __all__ = [
     "ABSORBING_SQL", "CONTROL_LANE", "CONTROL_MAX_ATTEMPTS", "ControlClaim", "ControlSteerFailure",
     "DeliveryControlGrant", "GRANT_REFUSED", "NORMAL_LANE", "admit_delivery_grant",
-    "control_metadata", "enqueue_control", "ensure_control_lane_schema", "linked_member",
+    "control_metadata", "enqueue_control", "linked_member",
     "pin_matches", "pinned_steer_caps",
 ]

@@ -357,57 +357,6 @@ def test_rows_that_keep_failing_never_starve_newer_ones(notices, monkeypatch):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", PRIVATE_MODES)
-def test_the_backfill_runs_only_with_the_column_add(notices, mode):
-    sender, target, private = notices.bot(), notices.bot(), notices.bot()
-    history = _send(notices, sender, target, "cancelled long ago")
-    to_private = _send(notices, sender, private, "cancelled long ago")
-    for record in (history, to_private):
-        _cancel(notices, record)
-    engine = notices.deliveries.engine
-    with engine.begin() as conn:
-        make_private(conn, private, mode)
-        conn.execute(sa_text("ALTER TABLE inter_bot_deliveries DROP COLUMN cancel_notified_at"))
-    try:
-        with engine.begin() as conn:
-            cn._bootstrap(conn)
-    finally:
-        with engine.begin() as conn:  # never leave the module's database without the column
-            cn._bootstrap(conn)
-
-    assert _stamp(notices, history.id) is not None  # history is stamped, never notified
-    assert _stamp(notices, to_private.id) is None  # private rows are never touched
-    with engine.begin() as conn:
-        conn.execute(sa_text("UPDATE inter_bot_deliveries SET cancel_notified_at=NULL WHERE id=:id"),
-                     {"id": history.id})
-        cn._bootstrap(conn)  # column present: no ADD, so no backfill
-        index = conn.execute(sa_text("SELECT to_regclass('ix_inter_bot_delivery_cancel_notice')")).scalar_one()
-    assert _stamp(notices, history.id) is None
-    assert index is not None
-    [notice] = notices.pump.run_pass().notified
-    assert notice.target_bot_id == sender
-
-
-@pytest.mark.integration
-def test_the_backfill_stamps_nothing_without_bot_tags(notices, monkeypatch):
-    sender, target = notices.bot(), notices.bot()
-    history = _send(notices, sender, target, "cancelled long ago")
-    _cancel(notices, history)
-    engine = notices.deliveries.engine
-    monkeypatch.setattr(cn, "owned", lambda conn, rel, kinds="rp": rel != "bot_profile_tags")
-    with engine.begin() as conn:
-        conn.execute(sa_text("ALTER TABLE inter_bot_deliveries DROP COLUMN cancel_notified_at"))
-    try:
-        with engine.begin() as conn:
-            cn._bootstrap(conn)
-    finally:
-        monkeypatch.undo()
-        with engine.begin() as conn:
-            cn._bootstrap(conn)
-    assert _stamp(notices, history.id) is None
-
-
-@pytest.mark.integration
 def test_target_first_lock_order_never_deadlocks_with_cancel_and_a_multibot_gate(notices):
     """B2 (Loopy's probe): a row-first pump holds the source row and waits on the
     sender's lock, a multi-bot gate holds that lock and waits on the target's, and a

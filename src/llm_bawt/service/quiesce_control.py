@@ -239,7 +239,7 @@ class QuiesceControlProducer:
         from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY
         from ..prompt_text import prompt_text
 
-        ensure_gate_schema(self.engine)  # once per engine; the delivery store already ran it
+        ensure_gate_schema(self.engine)  # once per engine
         messages: dict[str, str] = {}
         linked = enqueued = 0
         unpinned = False

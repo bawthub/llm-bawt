@@ -6,7 +6,7 @@ of each starting their own. The head stays the turn's one owner: its turn_id,
 reservation, lease, heartbeat, recovery and restart retry are unchanged.
 Followers are marked ``DISPATCHING`` with ``delivery_mode='batched'`` and
 ``batch_head_id``, carry no lease, and never head the queue. A database
-trigger settles them with their head, as one unit, on every head status
+trigger (migration 0029) settles them with their head, as one unit, on every head status
 change (any code path): head DELIVERED -> followers DELIVERED; head QUEUED,
 or FAILED pending a restart retry -> followers released to QUEUED; any other
 FAILED or CANCELLED -> followers take the same terminal status.
@@ -26,7 +26,6 @@ from sqlalchemy import text as sa_text
 
 from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
-from ..utils.schema import trigger_exists
 from ..prompt_text import prompt_text
 
 SETTING_KEY = "inbox_batch"
@@ -276,64 +275,3 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
         WHERE id=:id
     """), {"id": head_id})
     return child
-
-
-# The head->followers settle trigger. Its follower writes are staged for the
-# ledger by ``stage_followers``, which ``DeliveryTransitionEvents.stage`` calls
-# for every head transition; it lives outside a function on purpose, since
-# the ledger scan pairs each in-function status write with a stage() after it.
-_SETTLE_FUNCTION = """
-        CREATE OR REPLACE FUNCTION inter_bot_deliveries_settle_batch() RETURNS trigger AS $$
-        BEGIN
-            IF NEW.status = OLD.status
-               OR NOT (COALESCE(OLD.metadata_json, '{}'::jsonb) ? 'batch_member_ids') THEN
-                RETURN NEW;
-            END IF;
-            IF NEW.status = 'DELIVERED' THEN
-                UPDATE inter_bot_deliveries SET status='DELIVERED',
-                    delivered_at=COALESCE(delivered_at, now()), updated_at=now()
-                WHERE batch_head_id=NEW.id AND status='DISPATCHING' AND delivery_mode='batched';
-            ELSIF NEW.status = 'FAILED'
-                  AND (COALESCE(NEW.metadata_json->>'restart_retry_pending', '') = 'true'
-                       OR current_setting('llm_bawt.batch_hold', true) = NEW.id) THEN
-                -- A restart-retry decision is pending: settle_retry() decides
-                -- the followers with it, keeping the batch under one owner.
-                RETURN NEW;
-            ELSIF NEW.status = 'QUEUED' THEN
-                UPDATE inter_bot_deliveries SET status='QUEUED', delivery_mode=NULL,
-                    target_turn_id=NULL, available_at=now(), next_retry_at=NULL,
-                    last_error='released with its inbox batch head', updated_at=now()
-                WHERE batch_head_id=NEW.id AND status='DISPATCHING' AND delivery_mode='batched';
-            ELSIF NEW.status IN ('FAILED', 'CANCELLED') THEN
-                UPDATE inter_bot_deliveries SET status=NEW.status,
-                    last_error=COALESCE(NEW.last_error, 'inbox batch head ended'), updated_at=now()
-                WHERE batch_head_id=NEW.id AND status='DISPATCHING' AND delivery_mode='batched';
-            ELSE
-                RETURN NEW;
-            END IF;
-            IF NEW.status <> 'DELIVERED' THEN
-                NEW.metadata_json := NEW.metadata_json - 'batch_member_ids' - 'batch_prompt';
-            END IF;
-            RETURN NEW;
-        END;
-        $$ LANGUAGE plpgsql
-    """
-
-
-def ensure_batch_schema(conn) -> None:
-    """Follower column, index and the head->followers settle trigger."""
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries ADD COLUMN IF NOT EXISTS batch_head_id VARCHAR(96)"
-    ))
-    conn.execute(sa_text("""
-        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_batch_head
-        ON inter_bot_deliveries (batch_head_id) WHERE batch_head_id IS NOT NULL
-    """))
-    conn.execute(sa_text(_SETTLE_FUNCTION))
-    # TASK-3320: CREATE OR REPLACE TRIGGER locks out writers even as a no-op.
-    if not trigger_exists(conn, "inter_bot_deliveries", "inter_bot_deliveries_batch_settle"):
-        conn.execute(sa_text("""
-            CREATE OR REPLACE TRIGGER inter_bot_deliveries_batch_settle
-            BEFORE UPDATE OF status ON inter_bot_deliveries
-            FOR EACH ROW EXECUTE FUNCTION inter_bot_deliveries_settle_batch()
-        """))

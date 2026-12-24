@@ -24,7 +24,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
     from llm_bawt.content_provenance import ContentProvenanceStore
     from llm_bawt.integrations.home_audio_store import HomeAudioStore
-    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.release_store import ReleaseStore
@@ -50,7 +49,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("service.turn_logs:TurnLogStore", lambda: TurnLogStore(config)),
         ("service.chat_pending_questions:PendingQuestionStore", lambda: PendingQuestionStore(config)),
         ("service.scheduler:create_scheduler_tables", lambda: create_scheduler_tables(engine)),
-        ("delivery.store:InterBotDeliveryStore", lambda: InterBotDeliveryStore(config)),
         ("service.talk_reply_outbox:TalkReplyOutbox", lambda: TalkReplyOutbox(engine)),
         ("integrations.home_audio_store:HomeAudioStore", lambda: HomeAudioStore(engine)),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
