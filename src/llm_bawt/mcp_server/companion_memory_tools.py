@@ -230,8 +230,6 @@ def _remember(bot_id: str, user_id: str, what: str, kind: str, when: date | None
         valence=feeling, arousal=0.5, sensitivity="tender" if tender else "normal",
         when_happened=when, follow_up_after=follow_up)
     with engine.begin() as conn:
-        if not _table_exists(conn, moments.TABLE):
-            moments.ensure_schema(conn)
         moment_id, created = moments.remember(
             conn, bot_id, user_id, moment, told_at=datetime.now(UTC).replace(tzinfo=None))
     return _dump({"saved": created, "already_kept": not created, "id": moment_id, "what": what})

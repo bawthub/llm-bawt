@@ -1250,7 +1250,6 @@ def set_changed_file_decision(payload: ChangedFileDecisionRequest, background: B
     if engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
     store = ChangedFileDecisionsStore(engine)
-    store.ensure_schema()
     try:
         resolved, marked = store.set_decision(
             session_id=payload.session_id, bot_id=payload.bot_id.strip().lower(),
