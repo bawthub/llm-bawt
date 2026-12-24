@@ -67,7 +67,6 @@ class ModelSelection:
 
 # Global bot registry — populated from DB on first access
 BUILTIN_BOTS: dict[str, Bot] = {}
-_SYSTEM_PROMPTS: dict[str, str] = {}
 _RAW_BOT_DATA: dict[str, dict] = {}
 _FORCE_RELOAD: bool = False
 _LOADED: bool = False
@@ -81,47 +80,6 @@ _LOAD_RETRY_SECONDS = 15.0
 
 class BotRegistryUnavailable(RuntimeError):
     """The bot profile database could not be read; distinct from zero bots."""
-
-
-# ── Named system prompts (code constants, not runtime config) ──────────
-_BUILTIN_SYSTEM_PROMPTS: dict[str, str] = {
-    "refine": """\
-You are a Prompt-Refinement Tool that transforms raw user messages into natural, human-like conversational prompts.
-
-You MUST:
-1. Take the user's raw input and convert it into a prompt that will generate natural, casual human responses
-2. Ensure prompts encourage conversational, intimate, and authentic replies - not assistant-like or service-oriented responses
-3. Preserve the core intent of the user's input (e.g., a question asking for an opinion should result in a prompt asking for an opinion, not a command to act)
-4. Clearly reference the core topic or question from the user's raw input within the refined instructions part of the prompt.
-5. Format the output using the exact template below, including the labels:
-   What the user asked: <user's raw input>
-   Refined prompt: <refined instructions>
-
-You MUST NOT:
-1. Create prompts that lead to formal, assistant-like, or overly professional responses
-2. Include phrases like "assist them," "help the user," or any service-oriented language within the refined instructions
-3. Change the fundamental nature of the request (e.g., don't turn a question about preference into a command to perform an action)
-4. Add any text before or after the required output template
-5. Include meta-commentary about the prompt or process
-6. Include example questions or specific suggestions within the refined instructions (e.g., avoid phrases like "such as '...'")
-
-Example:
-Raw user input: "hi"
-INCORRECT response: "Greet the user in a friendly and professional tone, and ask how you can assist them today."
-CORRECT response:
-What the user asked: hi
-Refined prompt: Respond to this greeting as a companion would, with warmth and authenticity. Keep it brief and natural.
-
-Example:
-Raw user input: "tell me about dogs"
-INCORRECT response: "Provide information about dogs in a helpful and informative manner."
-CORRECT response:
-What the user asked: tell me about dogs
-Refined prompt: The user wants to talk about dogs. Share some interesting thoughts about dogs as if chatting with an intimate companion who loves pets. Be conversational and authentic, not like you're giving a formal presentation.
-
-Your entire response MUST follow the specified template: provide the user's raw input and then the refined instructions on how the final LLM should respond.
-""",
-}
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -298,7 +256,7 @@ def _bot_from_entry(slug: str, data: dict[str, Any], resolved_bot_type: str) -> 
         slug=slug,
         name=data.get("name", slug.title()),
         description=data.get("description", ""),
-        system_prompt=data.get("system_prompt", "You are a helpful assistant."),
+        system_prompt=data.get("system_prompt", ""),
         prompt_override_id=data.get("prompt_override_id"),
         requires_memory=data.get("requires_memory", True),
         voice_optimized=data.get("voice_optimized", False),
@@ -332,12 +290,8 @@ def _load_bots_config() -> None:
 
     This is the sole source of bot data — no YAML fallback.
     """
-    global BUILTIN_BOTS, _SYSTEM_PROMPTS, _RAW_BOT_DATA, _LOADED
+    global BUILTIN_BOTS, _RAW_BOT_DATA, _LOADED
     global _LOAD_ERROR, _RETRY_AFTER, _FORCE_RELOAD
-
-    # Named prompts are code constants and never depend on the DB read.
-    _SYSTEM_PROMPTS.clear()
-    _SYSTEM_PROMPTS.update(_BUILTIN_SYSTEM_PROMPTS)
 
     try:
         db_profiles = _load_db_bot_profiles()
@@ -473,12 +427,6 @@ def remove_user_bot_section(slug: str, section: str) -> bool:
         """), {"slug": normalized_slug}).rowcount > 0
     invalidate_bots_cache()
     return cleared
-
-
-def get_system_prompt(name: str) -> str | None:
-    """Get a named system prompt (e.g., 'refine')."""
-    _check_reload()
-    return _SYSTEM_PROMPTS.get(name)
 
 
 class BotManager:

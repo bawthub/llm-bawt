@@ -1003,11 +1003,3 @@ class ServiceLLMBawt(BaseLLMBawt):
                 session_id=_thread_override,
                 author=AuthorReference.bot(self.bot_id),
             )
-    
-    def refine_prompt(self, prompt: str, history: list | None = None) -> str:
-        """Refine the user's prompt using context.
-        
-        Overrides base to add service-specific logging.
-        """
-        slog.debug(f"Refining prompt: {prompt[:50]}...")
-        return super().refine_prompt(prompt, history)
