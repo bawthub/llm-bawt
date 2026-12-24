@@ -261,6 +261,7 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
     async def abort(self, request_id="turn-request", *, method="chat.abort"):
         await self._handle_rpc({
             "request_id": f"rpc-{request_id}",
+            "backend": "claude-code",
             "method": method,
             "params": {"sessionKey": SESSION, "requestId": request_id},
         }, f"abort-{request_id}", self.redis)
@@ -817,7 +818,7 @@ def test_session_only_abort_is_rejected(monkeypatch):
         send = harness.send()
         await sdk.waiting.wait()
         await harness._handle_rpc({
-            "request_id": "rpc", "method": "chat.abort", "params": {"sessionKey": SESSION},
+            "request_id": "rpc", "backend": "claude-code", "method": "chat.abort", "params": {"sessionKey": SESSION},
         }, "abort", harness.redis)
         reply = harness._publisher.publish_rpc_result.call_args.args[1]
         assert (reply["state"], reply["request_id"]) == ("error", "unknown")

@@ -29,9 +29,7 @@ def _rpc(method, backend=None):
 
 def _bridges():
     claude = _SendHarness()
-    codex = make_bridge("codex")
-    codex._bot_uses_codex = AsyncMock(return_value=True)
-    return {"claude-code": claude, "codex": codex}
+    return {"claude-code": claude, "codex": make_bridge("codex")}
 
 
 @pytest.mark.parametrize("name", ["claude-code", "codex"])

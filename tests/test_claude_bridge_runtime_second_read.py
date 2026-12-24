@@ -70,7 +70,7 @@ def test_failed_mcp_tool_context_fetch_is_retried(monkeypatch):
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(
-        "claude_code_bridge.session_ops.httpx.AsyncClient",
+        "agent_bridge.mcp_tool_context.httpx.AsyncClient",
         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
     )
     bridge = object.__new__(ClaudeSessionMixin)

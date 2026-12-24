@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from redis.exceptions import ResponseError
 
 from agent_bridge.consumer_group import (
     GroupReader,
+    ack_command,
     ensure_group,
     is_missing_group,
 )
@@ -280,3 +283,17 @@ def test_event_drain_scans_once_per_interval_and_reads_a_new_bot_from_its_start(
     assert got == [*range(31), 100]
     assert creates == ["events:a:u", "events:new:u"]
     assert len(scans) < 10
+
+
+@pytest.mark.parametrize("failures,attempts", [(0, 1), (1, 2), (99, 3)])
+def test_ack_retries_a_redis_blip_and_never_raises(monkeypatch, failures, attempts):
+    monkeypatch.setattr("agent_bridge.consumer_group.asyncio.sleep", AsyncMock())
+    calls = []
+
+    async def xack(*args):
+        calls.append(args)
+        if len(calls) <= failures:
+            raise ConnectionError("redis blip")
+
+    asyncio.run(ack_command(SimpleNamespace(xack=xack), "s", "g", "1-0"))
+    assert calls == [("s", "g", "1-0")] * attempts

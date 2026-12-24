@@ -160,7 +160,7 @@ def test_bridge_receipt_follows_successful_write_and_failure():
     from claude_code_bridge.session_ops import ClaudeSessionMixin
     bridge = object.__new__(ClaudeSessionMixin)
     bridge._write_seed_transcript = Mock()
-    bridge._set_thread_session = AsyncMock()
+    bridge._set_thread_session = AsyncMock(return_value=True)
     bridge._record_continuity_receipt = AsyncMock()
     framing = SeedFraming(briefing="briefing", ack="ack")
     result = asyncio.run(bridge._seed_new_session("test-bot", "model", payload(), "dest", framing=framing))
@@ -178,7 +178,7 @@ def test_bridge_refuses_a_seed_without_registry_framing():
     from claude_code_bridge.session_ops import ClaudeSessionMixin
     bridge = object.__new__(ClaudeSessionMixin)
     bridge._write_seed_transcript = Mock()
-    bridge._set_thread_session = AsyncMock()
+    bridge._set_thread_session = AsyncMock(return_value=True)
     bridge._record_continuity_receipt = AsyncMock()
     result = asyncio.run(bridge._seed_new_session("test-bot", "model", payload(), "dest"))
     assert result == {"seeded": False, "reason": "seed framing missing"}

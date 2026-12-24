@@ -6,6 +6,7 @@ password, so Redis AUTH would break them while the Claude bridge kept working.
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -23,13 +24,7 @@ class _Stop(Exception):
 
 
 class _FakeRedis:
-    async def ping(self):
-        raise _Stop
-
-
-def _publisher(url):
-    pool = SimpleNamespace(connection_kwargs={"host": "redis.invalid", "port": 6380, "db": 4})
-    return SimpleNamespace(redis_url=url, _redis=SimpleNamespace(connection_pool=pool))
+    aclose = AsyncMock()
 
 
 def _run_listener(monkeypatch, listener_owner, url):
@@ -39,12 +34,9 @@ def _run_listener(monkeypatch, listener_owner, url):
         seen["url"], seen["kwargs"] = u, kwargs
         return _FakeRedis()
 
-    def no_rebuild(**kwargs):
-        raise AssertionError("host/port rebuild drops the Redis password")
-
     monkeypatch.setattr("redis.asyncio.from_url", from_url)
-    monkeypatch.setattr("redis.asyncio.Redis", no_rebuild)
-    listener_owner._publisher = _publisher(url)
+    listener_owner._publisher = SimpleNamespace(redis_url=url)
+    listener_owner._consume_commands = AsyncMock(side_effect=_Stop)
     with pytest.raises(_Stop):
         asyncio.run(listener_owner._command_listener())
     return seen
@@ -64,18 +56,3 @@ def test_local_model_listener_reconnects_with_original_url(monkeypatch, url):
     seen = _run_listener(monkeypatch, owner, url)
     assert seen["url"] == url
     assert seen["kwargs"]["socket_timeout"] is None
-
-
-def test_url_less_publisher_falls_back_to_host_port(monkeypatch):
-    built = {}
-
-    def fake_redis(**kwargs):
-        built.update(kwargs)
-        return _FakeRedis()
-
-    monkeypatch.setattr("redis.asyncio.Redis", fake_redis)
-    owner = object.__new__(LocalModelBridge)
-    owner._publisher = _publisher(None)
-    with pytest.raises(_Stop):
-        asyncio.run(owner._command_listener())
-    assert (built["host"], built["port"], built["db"]) == ("redis.invalid", 6380, 4)

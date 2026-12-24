@@ -9,11 +9,9 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 
 from agent_bridge.abort_contract import HOST_SHUTDOWN
-from agent_bridge.changed_file_lifecycle import ChangedFileLifecycleMixin
 from agent_bridge.approval import (
     PolicyBundle,
 )
@@ -33,7 +31,6 @@ logger = logging.getLogger(__name__)
 
 
 class ClaudeCodeBridge(
-    ChangedFileLifecycleMixin,
     ClaudeSessionMixin,
     ClaudeApprovalMixin,
     ClaudeEventMixin,
@@ -66,7 +63,6 @@ class ClaudeCodeBridge(
         self._permission_mode = permission_mode
         self._add_dirs = add_dirs or []
         self._request_timeout = request_timeout or self.DEFAULT_REQUEST_TIMEOUT
-        self._command_task: asyncio.Task | None = None
         self._cleanup_task: asyncio.Task | None = None
         self._redis = None  # set in _command_listener
         # Shared session queue — serializes sends per session and tracks
@@ -109,8 +105,6 @@ class ClaudeCodeBridge(
         # ANTHROPIC_BASE_URL pointing here so its outbound /v1/messages
         # call lands on the proxy instead of api.anthropic.com.
         self._proxy_base_url: str | None = None
-        self._proxy_cancel_request: Callable[[str], None] | None = None
-        self._proxy_clear_request: Callable[[str], None] | None = None
         # ---- Approval-gated tool policies (TASK-291 / TASK-292) ----
         # Compiled bundle fetched from the app, TTL-cached. Grants are one-shot
         # allows keyed by grant_key, populated by approval.grant commands when a
@@ -136,23 +130,6 @@ class ClaudeCodeBridge(
         after ``ProxyServer.start()`` binds its ephemeral port."""
         self._proxy_base_url = url
         logger.info("Bridge proxy base_url set: %s", url)
-
-    def set_proxy_request_controls(
-        self,
-        cancel: Callable[[str], None],
-        clear: Callable[[str], None],
-    ) -> None:
-        """Wire the request tombstone shared with the in-process proxy."""
-        self._proxy_cancel_request = cancel
-        self._proxy_clear_request = clear
-
-    def _cancel_proxy_sampling(self, request_id: str) -> None:
-        if self._proxy_cancel_request is not None:
-            self._proxy_cancel_request(request_id)
-
-    def _clear_proxy_sampling_cancel(self, request_id: str) -> None:
-        if self._proxy_clear_request is not None:
-            self._proxy_clear_request(request_id)
 
     @staticmethod
     def _model_provider_prefix(model: str) -> str | None:
@@ -232,43 +209,9 @@ class ClaudeCodeBridge(
             except Exception:
                 logger.exception("Cache cleanup error")
 
-    # ----- Session persistence via bot profile API -----
-
-
-
-
-    # ----- TASK-445: seed a fresh SDK session with chat summary history -----
-
-
-
-
-
-
-
-
-
-
-    @property
-    def command_consumer_ready(self) -> bool:
-        task = self._command_task
-        return bool(
-            getattr(self, "_command_ready", False)
-            and task is not None and not task.done()
-            and not getattr(self, "_stopping", None)
-        )
-
     async def start(self) -> None:
-        self._command_ready = False
-        self._command_task = asyncio.create_task(self._command_listener())
+        await super().start()
         self._cleanup_task = asyncio.create_task(self._periodic_cache_cleanup())
-        # TASK-3002: no private session's harness home survives a restart.
-        from agent_bridge.private_home import reset_all, sweep_forever
-        reset_all("claude")
-        self._private_sweep_task = asyncio.create_task(sweep_forever("claude"))
-        logger.info(
-            "ClaudeCodeBridge started (backend=%s)",
-            self._backend_name,
-        )
 
     # Bounded wait for host-shutdown-cancelled sends to publish their
     # terminal events. Only a host-shutdown cancel publishes ASSISTANT_DONE +
@@ -328,9 +271,8 @@ class ClaudeCodeBridge(
         # otherwise register after cancel_all and outlive the publisher.
         await self._cancel_and_wait(self._command_task)
         await self._cancel_sends_for_shutdown()
-        inbox_consumer = getattr(self, "_inbox_consumer", None)
-        if inbox_consumer is not None:
-            await inbox_consumer.stop()
+        if self._inbox_consumer is not None:
+            await self._inbox_consumer.stop()
         for task in (self._cleanup_task, self._approval_reload_task):
             await self._cancel_and_wait(task)
         self._publisher.close()
@@ -344,54 +286,3 @@ class ClaudeCodeBridge(
                 await task
             except (asyncio.CancelledError, Exception):
                 pass
-
-    async def run_forever(self) -> None:
-        await self.start()
-        try:
-            await self._command_task
-            raise RuntimeError("Command listener exited unexpectedly")
-        except asyncio.CancelledError:
-            # A cancelled listener must not strand the process either. Normal
-            # shutdown cancels this supervisor and is handled by __main__.
-            raise
-        finally:
-            await self.stop()
-
-    # ----- Redis command listener -----
-
-
-    # ----- Handle a single chat.send command -----
-
-
-    # ----- Event publishing -----
-
-
-    # ----- Approval-gated tool policies (TASK-291 / TASK-292) -----
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # ----- SDK can_use_tool callback -----
-
-
-
-
-
-    # ----- Event publishing -----
-
-
-
-    # Screenshot persistence lives in agent_bridge.tool_images (TASK-1324).
-
-
-
-

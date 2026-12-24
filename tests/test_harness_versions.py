@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 
 from agent_bridge import versions
 from agent_bridge.health_http import health_app
+from agent_bridge import bridge_shell
 from agent_bridge.houses import HouseSlot, lease_key
+from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt import harness_versions as hv
 from llm_bawt import house_watcher as hw
 
@@ -285,23 +287,17 @@ class _Reader:
         return []
 
 
-def _listener(monkeypatch, module, backend):
-    import importlib
-
-    mod = importlib.import_module(module)
+def _listener(monkeypatch):
     redis = FakeRedis()
     redis.ping = _noop
     redis.aclose = _noop
     reader = _Reader(redis, stop_after=3)
-    monkeypatch.setattr(mod, "GroupReader", lambda *a, **k: reader)
-    monkeypatch.setattr(mod.asyncio, "sleep", lambda *_: _noop())
+    monkeypatch.setattr(bridge_shell, "GroupReader", lambda *a, **k: reader)
+    monkeypatch.setattr(bridge_shell.asyncio, "sleep", lambda *_: _noop())
     # sleep never yields here, so the mansion turn-record heartbeat would spin.
     monkeypatch.setattr(HouseSlot, "_heartbeat", lambda self: _noop())
     monkeypatch.setenv("BAWT_HOUSE", "")
-    if hasattr(mod, "CommandAckOwner"):
-        monkeypatch.setattr(mod, "CommandAckOwner",
-                            lambda *a, **k: SimpleNamespace(start=lambda: None))
-    return mod, redis
+    return redis
 
 
 async def _noop(*_):
@@ -310,8 +306,8 @@ async def _noop(*_):
 
 def test_mansion_republishes_after_redis_restart_through_the_claude_listener(monkeypatch):
     _cached(monkeypatch)
-    mod, redis = _listener(monkeypatch, "claude_code_bridge.command_ops", "claude-code")
-    bridge = mod.ClaudeCommandMixin.__new__(mod.ClaudeCommandMixin)
+    redis = _listener(monkeypatch)
+    bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     bridge._backend_name = "claude-code"
     bridge._session_queue = None
     bridge._approval_reload_task = SimpleNamespace(done=lambda: False)
@@ -351,17 +347,12 @@ class _NogroupRedis(FakeRedis):
 
 
 def test_mansion_republishes_after_nogroup_recovery_through_the_real_reader(monkeypatch):
-    import claude_code_bridge.command_ops as mod
-
     _cached(monkeypatch)
     redis = _NogroupRedis(stop_after=3)
-    monkeypatch.setattr(mod.asyncio, "sleep", lambda *_: _noop())
+    monkeypatch.setattr(bridge_shell.asyncio, "sleep", lambda *_: _noop())
     monkeypatch.setattr(HouseSlot, "_heartbeat", lambda self: _noop())
     monkeypatch.setenv("BAWT_HOUSE", "")
-    if hasattr(mod, "CommandAckOwner"):
-        monkeypatch.setattr(mod, "CommandAckOwner",
-                            lambda *a, **k: SimpleNamespace(start=lambda: None))
-    bridge = mod.ClaudeCommandMixin.__new__(mod.ClaudeCommandMixin)
+    bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     bridge._backend_name = "claude-code"
     bridge._session_queue = None
     bridge._approval_reload_task = SimpleNamespace(done=lambda: False)

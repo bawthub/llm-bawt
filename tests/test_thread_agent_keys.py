@@ -147,6 +147,7 @@ class TestSendRequestThreadFields:
 class TestClaudeNewPreprocessing:
     @staticmethod
     def _harness():
+        from agent_bridge.bridge_shell import BridgeShell
         from claude_code_bridge.session_ops import ClaudeSessionMixin
 
         class _Publisher:
@@ -156,7 +157,7 @@ class TestClaudeNewPreprocessing:
             def publish_run_done(self, request_id):
                 self.done.append(request_id)
 
-        class _Harness(ClaudeSessionMixin):
+        class _Harness(ClaudeSessionMixin, BridgeShell):
             def __init__(self):
                 self.resets = []
                 self.seeds = []

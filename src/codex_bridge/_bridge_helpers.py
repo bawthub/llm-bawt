@@ -15,9 +15,6 @@ from agent_bridge.shared_tls import shared_tls
 
 logger = logging.getLogger("codex_bridge.bridge")
 
-CONSUMER_GROUP = "codex-bridge"
-CONSUMER_NAME = "worker-0"
-
 
 def system_prompt_for_attempt(
     system_prompt: str | None, delivery: str | None, *, resuming: bool,
@@ -42,13 +39,6 @@ def system_prompt_for_attempt(
     if delivery is not None and delivery not in SYSTEM_PROMPT_DELIVERY_MODES:
         logger.warning("Unknown system_prompt_delivery %r; pasting the prompt", delivery)
     return system_prompt
-
-
-def _bot_slug_from_session_key(session_key: str) -> str:
-    sk = (session_key or "").strip()
-    if not sk:
-        return ""
-    return sk.split(":", 1)[0]
 
 
 # --- TASK-204: failure detection helpers -----------------------------------

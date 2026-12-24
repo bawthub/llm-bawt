@@ -30,6 +30,7 @@ import signal
 import sys
 from pathlib import Path
 
+from agent_bridge.bridge_shell import wait_for_shutdown
 from agent_bridge.chatgpt_models import (
     CHATGPT_MODELS_CLIENT_VERSION,
     parse_chatgpt_models,
@@ -124,9 +125,10 @@ async def _fetch_codex_models() -> list[dict]:
     return parse_chatgpt_models(resp.json())
 
 
-async def _health_server(publisher: RedisPublisher, port: int) -> None:
+async def _health_server(bridge: CodexBridge, publisher: RedisPublisher, port: int) -> None:
     """Internal health, model discovery and workspace HTTP surface."""
-    await serve_health(publisher, port, _fetch_codex_models)
+    await serve_health(publisher, port, _fetch_codex_models,
+                       consumer_ready=lambda: bridge.command_consumer_ready)
 
 
 def _redact(s: str | None, *, keep: int = 6) -> str:
@@ -247,15 +249,16 @@ def main() -> None:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, shutdown_event.set)
 
-        health_task = asyncio.create_task(_health_server(publisher, health_port))
+        health_task = asyncio.create_task(_health_server(bridge, publisher, health_port))
         bridge_task = asyncio.create_task(bridge.run_forever())
 
-        await shutdown_event.wait()
-        logger.info("Shutting down...")
-
-        bridge_task.cancel()
-        health_task.cancel()
-        await bridge.stop()
+        try:
+            await wait_for_shutdown(bridge_task, shutdown_event)
+        finally:
+            logger.info("Shutting down...")
+            bridge_task.cancel()
+            health_task.cancel()
+            await bridge.stop()
 
     try:
         asyncio.run(_run())

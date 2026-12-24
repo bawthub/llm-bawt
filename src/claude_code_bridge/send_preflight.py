@@ -9,7 +9,6 @@ from typing import Any
 
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command
-from agent_bridge.publisher import COMMANDS_STREAM
 
 from .compact_policy import apply_compact_default, is_bare_compact
 from .compact_prompt_lookup import fetch_compact_prompt
@@ -56,7 +55,7 @@ async def prepare_parsed_send(
         )
         if scope is not None:
             scope.terminal_published = True
-        await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+        await bridge._ack(async_redis, msg_id)
         return None
 
     if request.trigger_message_id:

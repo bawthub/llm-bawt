@@ -1,7 +1,5 @@
 """Isolated regressions for Snark's queued-run and buffered-result failures."""
 import asyncio
-import ast
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -9,6 +7,7 @@ import pytest
 from claude_agent_sdk.types import AssistantMessage, ToolResultBlock, ToolUseBlock, UserMessage
 
 from agent_bridge.session_queue import SessionQueue
+from claude_code_bridge.command_ops import ClaudeCommandMixin
 from claude_code_bridge.turn_watchdog import TurnWatchdog, TurnWatchdogTimeout
 
 
@@ -86,19 +85,13 @@ def test_cancel_queued_request_preserves_active_and_next_waiter():
 
 
 def test_request_cancel_rpc_never_uses_session_wide_abort():
-    # Extract the actual RPC method without importing bridge bootstrap/network.
-    source = Path(__file__).parents[1] / "src/claude_code_bridge/command_ops.py"
-    tree = ast.parse(source.read_text())
-    method = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_handle_rpc")
-    module = ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[]))
-    scope = {"asyncio": asyncio, "logger": Mock(), "COMMANDS_STREAM": "agent:commands"}
-    exec(compile(module, str(source), "exec"), scope)
-    owner = SimpleNamespace(_session_queue=Mock(), _publisher=Mock())
+    owner = ClaudeCommandMixin()
+    owner._backend_name, owner._session_queue, owner._publisher = "claude-code", Mock(), Mock()
     # TASK-1232 P2: chat.cancel stops exactly this request (tombstone + cancel).
     owner._session_queue.stop_request.return_value = True
     redis = SimpleNamespace(xack=AsyncMock())
-    asyncio.run(scope["_handle_rpc"](owner, {
-        "method": "chat.cancel", "request_id": "rpc-1",
+    asyncio.run(owner._handle_rpc({
+        "backend": "claude-code", "method": "chat.cancel", "request_id": "rpc-1",
         "params": {"sessionKey": "snark:operator", "requestId": "doomed"},
     }, "entry", redis))
     owner._session_queue.stop_request.assert_called_once_with("snark:operator", "doomed")

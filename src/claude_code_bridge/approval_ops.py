@@ -29,7 +29,6 @@ from agent_bridge.mcp_call_context import (
     mint_mcp_call_context,
 )
 from agent_bridge.events import AgentEventKind
-from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.bridge_prompts import bridge_prompt
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
 from claude_code_bridge.skill_hooks import command_gates
@@ -508,10 +507,7 @@ class ClaudeApprovalMixin:
         except Exception:
             logger.exception("Failed to handle approval.grant")
         finally:
-            try:
-                await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-            except Exception:
-                pass
+            await self._ack(async_redis, msg_id)
 
     async def _approval_reload_listener(self, redis_url: str) -> None:
         """Drop the cached bundle on an approval:policies:reload broadcast.

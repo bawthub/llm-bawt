@@ -25,7 +25,6 @@ from typing import Any
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState
 from agent_bridge.abort_rpc import cancel_request_handler
 from agent_bridge.events import AgentEventKind
-from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
     FRAMED_MESSAGE_FIELD,
@@ -37,7 +36,7 @@ from agent_bridge.steer_contract import (
 )
 from .event_ops import CodexEventMixin
 
-from ._bridge_helpers import CONSUMER_GROUP, _is_auth_failure, _is_codex_session_error
+from ._bridge_helpers import _is_auth_failure, _is_codex_session_error
 from .app_server import (
     CONTROL_RPC_TIMEOUT_S,
     GRACEFUL_STOPS,
@@ -372,7 +371,7 @@ class CodexAppServerMixin:
             if rpc_id:
                 self._publisher.publish_rpc_result(rpc_id, {"ok": False, "error": str(exc)})
         finally:
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
 
     async def _abort_request(self, session_key: str, request_id: str) -> tuple[AbortState, str]:
         """``chat.abort`` for one request: interrupt an app-server turn first.

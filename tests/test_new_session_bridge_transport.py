@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.command_publisher import CommandPublisherMixin
 from tests.bridge_send_helpers import prepare_send
 from claude_code_bridge.send_result import ClaudeResultMixin
@@ -106,7 +107,7 @@ def test_publisher_rejects_unsupported_reset_action(backend, action):
 def test_claude_bare_new_ack_names_the_reset_skills(stats, skills, text):
     events = []
 
-    class Bridge(ClaudeSessionMixin):
+    class Bridge(ClaudeSessionMixin, BridgeShell):
         def _publish_session_reset_unified(self, *_args, **_kwargs):
             pass
 
@@ -149,7 +150,7 @@ def test_claude_request_parses_the_reset_skills_field():
 def test_bridge_reset_action_resets_without_rewriting_follow_up(action, message, expected):
     events = []
 
-    class Bridge(ClaudeSessionMixin):
+    class Bridge(ClaudeSessionMixin, BridgeShell):
         _publisher = SimpleNamespace(publish_run_done=lambda *_: events.append("done"))
 
         def _publish_session_reset_unified(self, *_args, **_kwargs):

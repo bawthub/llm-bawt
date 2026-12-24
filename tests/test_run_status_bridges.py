@@ -21,12 +21,7 @@ OTHER = "bot:user"  # the session make_bridge's send() uses
 def _bridge(kind):
     if kind == "claude-code":
         return _SendHarness()
-    bridge = make_bridge(kind)
-    if kind == "codex":
-        # A backend-less RPC makes codex look up bot ownership; claim it so the
-        # backend check under test is the only thing that can drop the call.
-        bridge._bot_uses_codex = AsyncMock(return_value=True)
-    return bridge
+    return make_bridge(kind)
 
 
 async def _call(bridge, target, backend=UNSET, session=SESSION):

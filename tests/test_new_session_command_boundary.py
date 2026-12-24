@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from agent_bridge.bridge_shell import BridgeShell
 from tests.bridge_send_helpers import prepare_send
 from claude_code_bridge.session_ops import ClaudeSessionMixin
 
@@ -27,8 +28,12 @@ CASES = [
 ]
 
 
+class Bridge(ClaudeSessionMixin, BridgeShell):
+    pass
+
+
 def make_bridge():
-    bridge = ClaudeSessionMixin()
+    bridge = Bridge()
     bridge._trigger_message_ids = {}
     bridge._publisher = SimpleNamespace(publish_run_done=Mock())
     bridge._publish_session_reset_unified = Mock()

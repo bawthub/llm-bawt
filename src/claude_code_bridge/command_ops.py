@@ -3,16 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 
-
-from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState, process_boot_id
-from agent_bridge.command_ack import CommandAckOwner
-from agent_bridge.user_scope import session_user
-from agent_bridge.abort_rpc import answer_abort
-from agent_bridge.consumer_group import GroupReader
-from agent_bridge.houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
-from agent_bridge.ping import PING_METHOD, answer_ping
-from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
+from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState
+from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
     parse_steer_attachments,
@@ -22,182 +16,66 @@ from agent_bridge.steer_contract import (
     READMIT_FIELD,
     USER_AUTHORED_FIELD,
 )
-from agent_bridge.publisher import COMMANDS_STREAM
-
-from ._bridge_helpers import (
-    _bot_slug_from_session_key,
-)
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
 
-class ClaudeCommandMixin:
-    """Claude Redis command listener + tool-result/RPC handlers (TASK-555).
+class ClaudeCommandMixin(BridgeShell):
+    """The commands and calls only Claude has: steer, answers, cancel, abort.
 
     Split out of ``ClaudeCodeBridge`` (TASK-555); composed back via
     inheritance so ``self.*`` state and sibling-mixin methods resolve
     on the assembled instance.
     """
 
-    async def _command_listener(self) -> None:
-        import redis.asyncio as aioredis
+    HARNESS = "claude-code"
+    GROUP_START_ID = "0"
+    PRIVATE_HOME = "claude"
 
-        conn_kwargs = self._publisher._redis.connection_pool.connection_kwargs
-        host = conn_kwargs.get("host", "localhost")
-        port = conn_kwargs.get("port", 6379)
-        db = conn_kwargs.get("db", 0)
-        # socket_timeout=None: redis-py 8.0 defaults to 5s, which races our
-        # blocking XREADGROUP(block=5000) reads. Bound only the connect.
-        # Reconnect from the publisher's original URL so auth, TLS and URL
-        # options survive; host/port/db is the fallback for URL-less fakes.
-        redis_url = getattr(self._publisher, "redis_url", None)
-        if redis_url:
-            async_redis = aioredis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        else:
-            redis_url = f"redis://{host}:{port}/{db}"
-            async_redis = aioredis.Redis(
-                host=host,
-                port=port,
-                db=db,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        self._command_ready = False
-        try:
-            await self._consume_commands(async_redis, redis_url)
-        finally:
-            self._command_ready = False
-            ack_owner = getattr(self, "_command_ack_owner", None)
-            if ack_owner is not None:
-                await ack_owner.stop()
-            await async_redis.aclose()
+    _inbox_consumer = None
+    # The request tombstone shared with the in-process proxy.
+    _proxy_cancel_request: Callable[[str], None] | None = None
+    _proxy_clear_request: Callable[[str], None] | None = None
 
-    async def _consume_commands(self, async_redis, redis_url: str) -> None:
-        reader = GroupReader(
-            async_redis, "claude-code-bridge", "worker-0", [COMMANDS_STREAM], initial_id="0",
-        )
-        # Configuration errors are fatal; transient Redis initialization errors
-        # recover on this same client (also used by the house heartbeat).
-        if getattr(self, "_house_slot", None) is None:
-            self._house_slot = HouseSlot(house_from_env(), self._backend_name, self._session_queue)
-        delay = 2
-        while True:
-            try:
-                await async_redis.ping()
-                await reader.ensure(strict=True)
-                await self._house_slot.start(async_redis)
-                break
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Command listener startup failed; retrying in %ss", delay)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 30)
-        self._redis = async_redis
-        self._command_ack_owner = CommandAckOwner(
-            async_redis, stream=COMMANDS_STREAM, group="claude-code-bridge",
-            backend=self._backend_name, boot_id=process_boot_id(),
-        )
-        self._command_ack_owner.start()
-        self._command_ready = True
-        logger.info("Command listener started on %s (group=claude-code-bridge)", COMMANDS_STREAM)
+    def set_proxy_request_controls(
+        self,
+        cancel: Callable[[str], None],
+        clear: Callable[[str], None],
+    ) -> None:
+        """Wire the request tombstone shared with the in-process proxy."""
+        self._proxy_cancel_request = cancel
+        self._proxy_clear_request = clear
 
+    def _cancel_proxy_sampling(self, request_id: str) -> None:
+        if self._proxy_cancel_request is not None:
+            self._proxy_cancel_request(request_id)
+
+    def _clear_proxy_sampling_cancel(self, request_id: str) -> None:
+        if self._proxy_clear_request is not None:
+            self._proxy_clear_request(request_id)
+
+    def _command_handlers(self) -> dict:
+        return {
+            **super()._command_handlers(),
+            "chat.steer": self._handle_steer,
+            "chat.tool_result": self._handle_tool_result,
+            # TASK-292: the user approved a gated tool. Store a one-shot allow
+            # so the re-issued call on the continuation turn sails through.
+            "approval.grant": self._handle_approval_grant,
+        }
+
+    def _rpc_handlers(self) -> dict:
+        return {**super()._rpc_handlers(), "chat.cancel": self._rpc_cancel}
+
+    def _on_listening(self, redis_url: str) -> None:
         # TASK-291: subscribe to approval-policy reload broadcasts so admin
         # edits drop the cached bundle without a restart. Best-effort.
         if self._approval_reload_task is None or self._approval_reload_task.done():
-            reload_url = redis_url
             self._approval_reload_task = asyncio.create_task(
-                self._approval_reload_listener(reload_url)
+                self._approval_reload_listener(redis_url)
             )
-
-        inbox_consumer = getattr(self, "_inbox_consumer", None)
-        if inbox_consumer is not None:
-            inbox_consumer.start(redis_url)
-
-        while True:
-            try:
-                results = await reader.read(count=1, block=5000)
-                await self._house_slot.listener_ok(async_redis, reader.recreations)
-                self._command_ready = True
-                if not results:
-                    continue
-
-                for _stream, messages in results:
-                    for msg_id, fields in messages:
-                        action = fields.get("action", "")
-                        backend = fields.get("backend", "")
-
-                        from agent_bridge.private_home import end_from_command
-                        if await end_from_command("claude", fields):  # TASK-3002
-                            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-                            continue
-
-                        if action == "chat.send" and backend != self._backend_name:
-                            # Not our chat command — ACK so it doesn't pile up
-                            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-                            continue
-
-                        if action == "chat.send":
-                            if not await gate_send(
-                                getattr(self, "_house_slot", None), fields, msg_id, async_redis,
-                                group="claude-code-bridge", publisher=self._publisher,
-                            ):
-                                continue
-                            asyncio.create_task(
-                                self._handle_send(fields, msg_id, async_redis)
-                            )
-                        elif is_recycle(getattr(self, "_house_slot", None), fields):
-                            # TASK-2080: drain, then exit for a fresh container.
-                            start_recycle(self._house_slot, fields, msg_id, async_redis,
-                                          group="claude-code-bridge")
-                        elif action == "rpc.call":
-                            asyncio.create_task(
-                                self._handle_rpc(fields, msg_id, async_redis)
-                            )
-                        elif action == "chat.steer":
-                            # Side-channel into the live ClaudeSDKClient. Never
-                            # take the per-session send lock: _handle_send owns it
-                            # for the entire run and is the sole response consumer.
-                            asyncio.create_task(
-                                self._handle_steer(fields, msg_id, async_redis)
-                            )
-                        elif action == "chat.tool_result":
-                            # Resolves a pending AskUserQuestion Future so the
-                            # paused SDK turn can continue.  Deliberately NOT
-                            # wrapped in the session lock — _handle_send is
-                            # holding that lock while awaiting the Future, so
-                            # taking it here would deadlock the run forever.
-                            asyncio.create_task(
-                                self._handle_tool_result(fields, msg_id, async_redis)
-                            )
-                        elif action == "approval.grant":
-                            # TASK-292: user approved a gated tool. Store a
-                            # one-shot allow so the re-issued call on the
-                            # continuation turn sails through.
-                            if backend and backend != self._backend_name:
-                                await async_redis.xack(
-                                    COMMANDS_STREAM, "claude-code-bridge", msg_id
-                                )
-                                continue
-                            asyncio.create_task(
-                                self._handle_approval_grant(fields, msg_id, async_redis)
-                            )
-                        else:
-                            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                self._command_ready = False
-                self._house_slot.listener_failed()
-                logger.exception("Command listener error")
-                await asyncio.sleep(2)
+        if self._inbox_consumer is not None:
+            self._inbox_consumer.start(redis_url)
 
     async def _handle_steer(
         self, fields: dict, msg_id: str, async_redis,
@@ -208,11 +86,6 @@ class ClaudeCommandMixin:
         ``now`` interrupts running tools. Escalation atomically cancels an
         already-queued user message before replacing it with an interrupt.
         """
-        backend = (fields.get("backend") or "").strip()
-        if backend and backend != self._backend_name:
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-            return
-
         request_id = (fields.get("request_id") or "").strip()
         session_key = (fields.get("session_key") or "").strip()
         message = (fields.get("message") or "").strip()
@@ -305,7 +178,7 @@ class ClaudeCommandMixin:
                     {"ok": False, "error": str(exc)},
                 )
         finally:
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+            await self._ack(async_redis, msg_id)
 
     async def _handle_tool_result(
         self, fields: dict, msg_id: str, async_redis,
@@ -313,7 +186,7 @@ class ClaudeCommandMixin:
         """Resolve a live AskUserQuestion without taking the session send lock."""
         tool_use_id = (fields.get("tool_use_id") or "").strip()
         entry = self._pending_question_futures.get(tool_use_id)
-        if (fields.get("backend") or self._backend_name) == self._backend_name and entry:
+        if entry:
             session_key, future = entry
             if fields.get("session_key") == session_key and not future.done():
                 # dict = native answers (allow); str = deny text (dismissal).
@@ -327,110 +200,22 @@ class ClaudeCommandMixin:
                     answers if isinstance(answers, dict) and answers
                     else fields.get("result", "")
                 )
-        await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+        await self._ack(async_redis, msg_id)
 
-    async def _handle_rpc(
-        self, fields: dict, msg_id: str, async_redis,
-    ) -> None:
-        """Handle RPC commands (e.g. session.reset)."""
-        backend = fields.get("backend", "")
-        if backend and backend != self._backend_name:
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
-            return
-        import json as _json
-
-        request_id = fields.get("request_id", "")
-        method = fields.get("method", "")
-        params_raw = fields.get("params", "{}")
-        try:
-            params = _json.loads(params_raw) if isinstance(params_raw, str) else params_raw
-        except (_json.JSONDecodeError, TypeError):
-            params = {}
-
-        try:
-            if method == "session.reset":
-                session_key = params.get("sessionKey", "")
-                # The app handles thread rotation; the bridge just publishes
-                # the SESSION_RESET event so the frontend clears its buffer.
-                # The scalar agent_backend_config.session_key is retired
-                # (TASK-638); no _clear_session call needed.
-                reset_user = session_user(session_key, params.get("userId"))
-                target = _bot_slug_from_session_key(session_key) or session_key
-                if target:
-                    logger.info("Session reset: %s", target)
-                    self._publish_session_reset_unified(
-                        target, session_key or target,
-                        had_session=True, user_id=reset_user,
-                    )
-                    self._publisher.publish_rpc_result(
-                        request_id,
-                        {
-                            "ok": True,
-                            "reset": target,
-                            "had_session": True,
-                        },
-                    )
-                else:
-                    self._publisher.publish_rpc_result(
-                        request_id, {"ok": False, "error": "missing sessionKey"}
-                    )
-            elif method == "chat.cancel":
-                # Transport failures belong to one request, not the whole
-                # session: a queued caller must never abort its running sibling.
-                session_key = params.get("sessionKey", "")
-                target_request_id = params.get("requestId", "")
-                if target_request_id:
-                    cancel_proxy = getattr(self, "_cancel_proxy_sampling", None)
-                    if cancel_proxy is not None:
-                        cancel_proxy(target_request_id)
-                # TASK-1232 P2: stop_request also tombstones the id, so a
-                # send for it that hasn't been received yet is refused.
-                cancelled = bool(target_request_id) and self._session_queue.stop_request(
-                    session_key, target_request_id,
-                )
-                if target_request_id and not cancelled:
-                    clear_proxy = getattr(self, "_clear_proxy_sampling_cancel", None)
-                    if clear_proxy is not None:
-                        clear_proxy(target_request_id)
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    {"ok": True, "cancelled": cancelled, "request_id": target_request_id},
-                )
-            elif method == "chat.abort":
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    await answer_abort(self._backend_name, params, self._abort_request),
-                )
-            elif method == PING_METHOD and backend == self._backend_name:
-                # Readiness probe (TASK-1297). Answered on this live command
-                # consumer, outside every session lock: it proves the consumer
-                # that receives chat.send is reading, nothing more.
-                reply = answer_ping(self._backend_name, request_id, params)
-                if reply is not None:
-                    self._publisher.publish_rpc_result(request_id, reply)
-            elif method == RUN_STATUS_METHOD and backend == self._backend_name:
-                # Answered only when addressed to us: see agent_bridge.run_status.
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    answer_run_status(
-                        self._backend_name, params,
-                        lambda sk, rid: queue_run_state(self._session_queue, sk, rid),
-                    ),
-                )
-            elif backend == self._backend_name:
-                # Unknown RPC addressed to us: fail fast so the caller doesn't
-                # hang. A backend-less unknown method may belong to another
-                # bridge; answering it would race the owner's reply, since send_rpc takes the first one.
-                self._publisher.publish_rpc_result(
-                    request_id, {"ok": False, "error": f"unknown method: {method}"}
-                )
-        except Exception as e:
-            logger.warning("RPC %s failed: %s", method, e)
-            self._publisher.publish_rpc_result(
-                request_id, {"ok": False, "error": str(e)}
-            )
-        finally:
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+    async def _rpc_cancel(self, _rpc_id: str, params: dict) -> dict:
+        """Transport failures belong to one request, not the whole session: a
+        queued caller must never abort its running sibling."""
+        target_request_id = params.get("requestId", "")
+        if target_request_id:
+            self._cancel_proxy_sampling(target_request_id)
+        # TASK-1232 P2: stop_request also tombstones the id, so a
+        # send for it that hasn't been received yet is refused.
+        cancelled = bool(target_request_id) and self._session_queue.stop_request(
+            params.get("sessionKey", ""), target_request_id,
+        )
+        if target_request_id and not cancelled:
+            self._clear_proxy_sampling_cancel(target_request_id)
+        return {"ok": True, "cancelled": cancelled, "request_id": target_request_id}
 
     async def _abort_request(self, session_key: str, target_request_id: str) -> tuple[AbortState, str]:
         """Cancel exactly ``target_request_id``; :func:`answer_abort` replies.
@@ -445,9 +230,7 @@ class ClaudeCommandMixin:
         # the session by the time the teardown finishes. The cancel itself is
         # by request id, so the stop sweep's await below cannot retarget it.
         teardown = getattr(self, "_run_teardowns", {}).get(target_request_id)
-        cancel_proxy = getattr(self, "_cancel_proxy_sampling", None)
-        if cancel_proxy is not None:
-            cancel_proxy(target_request_id)
+        self._cancel_proxy_sampling(target_request_id)
         # TASK-3406: withdraw this run's queued user steers first, so one the
         # CLI proves never started runs as the next turn, not "uncertain".
         run = self._session_queue.get_active_client(session_key)
@@ -457,12 +240,9 @@ class ClaudeCommandMixin:
                 await sweep()
             except Exception:
                 logger.exception("stop sweep failed: session=%s request=%s", session_key, target_request_id)
-        cancelled =self._session_queue.stop_request(session_key, target_request_id)
+        cancelled = self._session_queue.stop_request(session_key, target_request_id)
         if not cancelled:
-            clear_proxy = getattr(self, "_clear_proxy_sampling_cancel", None)
-            if clear_proxy is not None:
-                clear_proxy(target_request_id)
-        if not cancelled:
+            self._clear_proxy_sampling_cancel(target_request_id)
             detail = "no_active_task"
         elif teardown is None:
             # Cancelled before the SDK client existed: nothing to tear down.

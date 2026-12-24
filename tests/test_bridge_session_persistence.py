@@ -75,34 +75,7 @@ def test_set_thread_session_checks_put_status(monkeypatch, caplog):
 @pytest.mark.parametrize(
     "path",
     [
-        "src/codex_bridge/session_ops.py",
-        "src/claude_code_bridge/session_ops.py",
-    ],
-)
-def test_thread_session_put_is_status_checked(path):
-    tree = ast.parse(Path(path).read_text())
-    method = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == "_set_thread_session"
-    )
-    calls = [
-        node
-        for node in ast.walk(method)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "raise_for_status"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "resp"
-    ]
-    assert calls, f"{path}:_set_thread_session must check the PUT response status"
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "src/codex_bridge/session_ops.py",
+        "src/agent_bridge/bridge_sessions.py",
         "src/claude_code_bridge/session_ops.py",
     ],
 )

@@ -12,7 +12,6 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from agent_bridge.command_ack import CommandAckContext
 from agent_bridge.continuity import (
     RESET_SKILLS_FIELD,
     SEED_FRAMING_FIELD,
@@ -23,8 +22,8 @@ from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
 from agent_bridge.remote_mcp import FIELD as REMOTE_MCP_FIELD, parse_remote_mcp
 from agent_bridge.room_freeze import ROOM_FREEZE_FIELD
 from agent_bridge.skill_selection import INJECTED_FIELD, SELECTION_FIELD
+from agent_bridge.user_scope import session_bot
 
-from ._bridge_helpers import _bot_slug_from_session_key
 from .proxy.openrouter_routing import parse_openrouter_provider
 from .proxy.request_context import normalize_local_base_url
 from .proxy.strict_tools import parse_strict_tools
@@ -134,8 +133,6 @@ class SendRequest:
     user_id: str | None = None
     # TASK-3002: the private session id; the harness runs in a temporary home.
     private_session: str | None = None
-    # Listener-captured original transport entry; never parsed from command data.
-    command_ack_context: CommandAckContext | None = None
 
     @classmethod
     def from_fields(cls, fields: dict) -> "SendRequest":
@@ -146,7 +143,7 @@ class SendRequest:
         """
         request_id = fields.get("request_id", "")
         session_key = fields.get("session_key", "")
-        bot_slug = (fields.get("bot_id", "") or "").strip() or _bot_slug_from_session_key(session_key)
+        bot_slug = (fields.get("bot_id", "") or "").strip() or session_bot(session_key)
         message = fields.get("message", "")
         system_prompt = fields.get("system_prompt") or None
         model = (fields.get("model") or "").strip()

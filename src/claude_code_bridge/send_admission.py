@@ -29,7 +29,6 @@ from dataclasses import dataclass
 
 from agent_bridge.abort_contract import aborted_terminal_raw
 from agent_bridge.events import AgentEventKind
-from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.session_queue import Admission
 
 from .run_terminal import RunTerminalLatch
@@ -53,7 +52,7 @@ class ClaudeSendAdmissionMixin:
         request = SendRequest.from_fields(fields)
         if not request.request_id or not request.message:
             logger.warning("Invalid send command: missing request_id or message")
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+            await self._ack(async_redis, msg_id)
             return
         session_key, request_id = request.session_key, request.request_id
         # No await before accept(): see the module docstring.
@@ -77,16 +76,13 @@ class ClaudeSendAdmissionMixin:
                 "Dropping duplicate send for a live request: request_id=%s session=%s",
                 request_id, session_key,
             )
-            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+            await self._ack(async_redis, msg_id)
             return
         self._publisher.publish_run_accepted(request_id, session_key)
         terminal = RunTerminalLatch(self._publisher, request_id, owner=asyncio.current_task())
         self._run_terminals[request_id] = terminal
         cancelled = False
         try:
-            ack_owner = getattr(self, "_command_ack_owner", None)
-            if ack_owner is not None:
-                request.command_ack_context = ack_owner.capture(fields, msg_id)
             scope = PreflightScope()
             try:
                 preflight = await prepare_parsed_send(
@@ -110,7 +106,7 @@ class ClaudeSendAdmissionMixin:
                     kind=AgentEventKind.ERROR, text=f"Claude Code bridge: {exc}",
                 )
                 scope.terminal_published = True
-                await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+                await self._ack(async_redis, msg_id)
                 return
             if preflight is None:
                 return
@@ -149,7 +145,7 @@ class ClaudeSendAdmissionMixin:
             self._clear_proxy_sampling_cancel(request_id)
         await self._end_changed_file_request(request_id)
         self._proxy_request_sessions.pop(request_id, None)
-        await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+        await self._ack(async_redis, msg_id)
 
 
 __all__ = ["ClaudeSendAdmissionMixin", "PreflightScope"]

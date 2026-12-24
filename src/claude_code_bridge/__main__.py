@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 
+from agent_bridge.bridge_shell import wait_for_shutdown
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.health_http import serve_health
 
@@ -22,22 +23,6 @@ from .proxy import ProxyServer
 async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, port: int) -> None:
     """Internal health and bridge-owned workspace HTTP surface."""
     await serve_health(publisher, port, consumer_ready=lambda: bridge.command_consumer_ready)
-
-
-async def _wait_for_shutdown(bridge_task: asyncio.Task, shutdown_event: asyncio.Event) -> None:
-    """A dead consumer must terminate the process, not just its background task."""
-    shutdown_task = asyncio.create_task(shutdown_event.wait())
-    try:
-        done, _ = await asyncio.wait(
-            (bridge_task, shutdown_task), return_when=asyncio.FIRST_COMPLETED,
-        )
-        if bridge_task in done:
-            if not bridge_task.cancelled():
-                bridge_task.result()
-            raise RuntimeError("Bridge command supervisor exited unexpectedly")
-    finally:
-        shutdown_task.cancel()
-        await asyncio.gather(shutdown_task, return_exceptions=True)
 
 
 def main() -> None:
@@ -176,7 +161,7 @@ def main() -> None:
         codex_task = asyncio.create_task(codex.run_forever()) if codex else None
 
         try:
-            await _wait_for_shutdown(bridge_task, shutdown_event)
+            await wait_for_shutdown(bridge_task, shutdown_event)
         finally:
             logger.info("Shutting down...")
             bridge_task.cancel()

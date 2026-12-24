@@ -1,12 +1,9 @@
-"""Local model bridge: Redis command listener + local-inference text streamer.
+"""Local model bridge: the shared bridge shell around local text generation.
 
-Mirrors ``src/codex_bridge/bridge.py`` structurally, but with a key
-simplification: local models do plain synchronous text generation.  There is
-NO interactive-tool machinery here — no AskUserQuestion, no can_use_tool, no
-tool_result handling.  Only two things are supported:
-
-  * ``chat.send``  — stream generated text back as AgentEvents.
-  * ``rpc.call`` method ``chat.abort`` — cooperatively cancel an active turn.
+Local models do plain synchronous text generation, so this adds only
+``chat.send`` to :class:`~agent_bridge.bridge_shell.BridgeShell`. There is NO
+interactive-tool machinery here — no AskUserQuestion, no can_use_tool, no
+tool_result handling.
 
 All CUDA work runs on the bridge's own single-worker ThreadPoolExecutor, which
 serializes generation across sessions (one local model loaded at a time).  A
@@ -20,16 +17,14 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from datetime import datetime, timezone
+from typing import Any
 
-from agent_bridge.abort_rpc import answer_abort, cancel_request_handler
-from agent_bridge.consumer_group import GroupReader
-from agent_bridge.houses import gate_send
-from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
+from agent_bridge.bridge_events import BridgeEventMixin
+from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.run_contract import TeardownReport
 from agent_bridge.send_admission import RunOutcome, admit_send
-from agent_bridge.events import AgentEvent, AgentEventKind, synthesize_event_id
-from agent_bridge.publisher import COMMANDS_STREAM, RedisPublisher
+from agent_bridge.events import AgentEventKind
+from agent_bridge.publisher import RedisPublisher
 from agent_bridge.session_queue import SessionQueue
 
 from llm_bawt.models.message import Message
@@ -39,25 +34,17 @@ from .inference import LocalModelLoader
 
 logger = logging.getLogger(__name__)
 
-CONSUMER_GROUP = "local-model-bridge"
-CONSUMER_NAME = "worker-0"
-
-
-def _bot_slug_from_session_key(session_key: str) -> str:
-    sk = (session_key or "").strip()
-    if not sk:
-        return ""
-    return sk.split(":", 1)[0]
-
 
 class ModelInUse(RuntimeError):
     """A send holds the local chat model, so it can't be unloaded now."""
 
 
-class LocalModelBridge:
+class LocalModelBridge(BridgeShell, BridgeEventMixin):
     """Reads chat.send commands from Redis, runs them through a locally loaded
     model, and publishes AgentEvent-formatted text deltas back to Redis."""
 
+    HARNESS = "local"
+    HOUSED = False
     DEFAULT_REQUEST_TIMEOUT = 1800
     SHUTDOWN_UNLOAD_WAIT = 10.0
     #: Free the GPU for voice and video once no send has used the model this long.
@@ -96,17 +83,7 @@ class LocalModelBridge:
         # Read and dropped by _exit_report when the send's done is published.
         self._run_workers: dict[str, asyncio.Future] = {}
 
-    # ----- Public properties ----------------------------------------------
-
-    @property
-    def backend_name(self) -> str:
-        return self._backend_name
-
     # ----- Lifecycle ------------------------------------------------------
-
-    async def start(self) -> None:
-        self._command_task = asyncio.create_task(self._command_listener())
-        logger.info("LocalModelBridge started (backend=%s)", self._backend_name)
 
     async def stop(self) -> None:
         # Idempotent: the first call owns shutdown (and keeps the model lock);
@@ -180,105 +157,6 @@ class LocalModelBridge:
         except Exception:
             logger.exception("Could not unload the idle local model")
 
-    async def run_forever(self) -> None:
-        await self.start()
-        try:
-            while True:
-                await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            await self.stop()
-
-    # ----- Command listener -----------------------------------------------
-
-    async def _command_listener(self) -> None:
-        import redis.asyncio as aioredis
-
-        conn_kwargs = self._publisher._redis.connection_pool.connection_kwargs
-        host = conn_kwargs.get("host", "localhost")
-        port = conn_kwargs.get("port", 6379)
-        db = conn_kwargs.get("db", 0)
-        # socket_timeout=None: redis-py 8.0 defaults to 5s, which races our
-        # blocking XREADGROUP(block=5000) reads. Bound only the connect.
-        # Reconnect from the publisher's original URL so auth, TLS and URL
-        # options survive (TASK-2379); host/port/db is the URL-less fallback.
-        redis_url = getattr(self._publisher, "redis_url", None)
-        if redis_url:
-            async_redis = aioredis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        else:
-            async_redis = aioredis.Redis(
-                host=host,
-                port=port,
-                db=db,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        await async_redis.ping()
-        self._redis = async_redis
-
-        # id="$" so a brand-new group skips historical commands (authored
-        # before this bridge existed / targeting other backends).
-        reader = GroupReader(
-            async_redis, CONSUMER_GROUP, CONSUMER_NAME, [COMMANDS_STREAM], initial_id="$",
-        )
-        await reader.ensure()
-
-        logger.info(
-            "Command listener started on %s (group=%s)",
-            COMMANDS_STREAM, CONSUMER_GROUP,
-        )
-
-        while True:
-            try:
-                results = await reader.read(count=1, block=5000)
-                if not results:
-                    continue
-
-                for _stream, messages in results:
-                    for msg_id, fields in messages:
-                        action = fields.get("action", "")
-                        backend = fields.get("backend", "")
-
-                        if action == "chat.send" and backend != self._backend_name:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                            continue
-                        # RPCs that explicitly target a different backend are
-                        # not ours. Legacy callers omit `backend`; for those we
-                        # only act on methods we understand (chat.abort).
-                        if action == "rpc.call" and backend and backend != self._backend_name:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                            continue
-
-                        if action == "chat.send":
-                            if not await gate_send(
-                                None, fields, msg_id, async_redis,
-                                group=CONSUMER_GROUP, publisher=self._publisher,
-                            ):
-                                continue
-                            asyncio.create_task(
-                                self._handle_send(fields, msg_id, async_redis)
-                            )
-                        elif action == "rpc.call":
-                            asyncio.create_task(
-                                self._handle_rpc(fields, msg_id, async_redis)
-                            )
-                        else:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-
-            except asyncio.CancelledError:
-                await async_redis.aclose()
-                raise
-            except Exception:
-                logger.exception("Command listener error")
-                await asyncio.sleep(2)
-
     # ----- chat.send handler ----------------------------------------------
 
     async def _handle_send(self, fields: dict, msg_id: str, async_redis) -> None:
@@ -286,7 +164,7 @@ class LocalModelBridge:
         request_id = fields.get("request_id", "")
         await admit_send(
             self._session_queue, fields.get("session_key", ""), request_id,
-            msg_id, async_redis, consumer_group=CONSUMER_GROUP, publisher=self._publisher,
+            msg_id, async_redis, consumer_group=self._command_group, publisher=self._publisher,
             run=lambda: self._run_send(fields, msg_id, async_redis),
             exit_probe=lambda outcome: self._exit_report(request_id, outcome),
         )
@@ -318,7 +196,7 @@ class LocalModelBridge:
                     kind=AgentEventKind.ERROR,
                     text="Local model bridge: the message arrived empty.",
                 )
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
             return
 
         if not model_alias:
@@ -328,7 +206,7 @@ class LocalModelBridge:
                 kind=AgentEventKind.ERROR,
                 text="Local model bridge: no model alias supplied.",
             )
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
             return
 
         if trigger_message_id:
@@ -342,7 +220,7 @@ class LocalModelBridge:
                 return
             finalized = True
             self._trigger_message_ids.pop(request_id, None)
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
 
         async with self._session_queue.active(
             session_key, request_id=request_id, on_cancel=finalize,
@@ -549,85 +427,3 @@ class LocalModelBridge:
             for image in images if image.get("content") and not image.get("save_only")
         ] or None
         return ([Message(role="system", content=system_prompt)] if system_prompt else []) + turns
-
-    # ----- rpc.call handler -----------------------------------------------
-
-    async def _handle_rpc(self, fields: dict, msg_id: str, async_redis) -> None:
-        request_id = fields.get("request_id", "")
-        method = fields.get("method", "")
-        params_raw = fields.get("params", "{}")
-        try:
-            params = json.loads(params_raw) if isinstance(params_raw, str) else params_raw
-        except (json.JSONDecodeError, TypeError):
-            params = {}
-        if not isinstance(params, dict):
-            params = {}
-
-        try:
-            if method == "chat.abort":
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    await answer_abort(self._backend_name, params,
-                                       cancel_request_handler(self._session_queue)),
-                )
-            elif (
-                method == RUN_STATUS_METHOD
-                and (fields.get("backend") or "").strip() == self._backend_name
-            ):
-                # Answered only when addressed to us: see agent_bridge.run_status.
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    answer_run_status(
-                        self._backend_name, params,
-                        lambda sk, rid: queue_run_state(self._session_queue, sk, rid),
-                    ),
-                )
-            else:
-                # Not a method this bridge handles — only ack legacy/no-backend
-                # calls so we don't swallow another bridge's RPC.
-                if (fields.get("backend") or "").strip() == self._backend_name:
-                    self._publisher.publish_rpc_result(
-                        request_id, {"ok": False, "error": f"unknown method: {method}"},
-                    )
-        except Exception as e:
-            logger.warning("RPC %s failed: %s", method, e)
-            self._publisher.publish_rpc_result(
-                request_id, {"ok": False, "error": str(e)},
-            )
-        finally:
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-
-    # ----- event publish helper -------------------------------------------
-
-    def _publish_event(
-        self,
-        request_id: str,
-        session_key: str,
-        seq: int,
-        *,
-        kind: AgentEventKind,
-        text: str | None = None,
-        model: str | None = None,
-        token_usage: dict | None = None,
-    ) -> None:
-        event_id = synthesize_event_id(
-            session_key, kind.value,
-            {"text": text, "seq": seq},
-            seq,
-        )
-        event = AgentEvent(
-            event_id=event_id,
-            session_key=session_key,
-            run_id=request_id,
-            kind=kind,
-            origin="system",
-            text=text,
-            model=model,
-            seq=seq,
-            timestamp=datetime.now(timezone.utc),
-            raw={},
-            token_usage=token_usage,
-            provider=self._backend_name,
-            trigger_message_id=self._trigger_message_ids.get(request_id),
-        )
-        self._publisher.publish_run_event(request_id, event)

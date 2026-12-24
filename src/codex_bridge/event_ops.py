@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from agent_bridge.bridge_events import BridgeEventMixin
 from agent_bridge.events import AgentEventKind
 from agent_bridge.tool_images import ToolImageMixin
 from agent_bridge.tool_results import ToolResultPayload
@@ -24,13 +25,15 @@ logger = logging.getLogger("codex_bridge.bridge")
 TURN_IMAGES_KEY = "__turn_images__"
 
 
-class CodexEventMixin(ToolImageMixin):
+class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
     """Codex SDK event translation + tool/usage emission (TASK-555).
 
     Split out of ``CodexBridge`` (TASK-555). Composed back on via
     inheritance, so ``self.*`` state set in ``CodexBridge.__init__`` and
     methods on sibling mixins all resolve on the assembled instance.
     """
+
+    SHELL_TOOL_NAMES = frozenset({"shell"})
 
     async def _iter_events(self, streamed):
         """Async-iterate ``streamed.events`` with a per-event timeout.

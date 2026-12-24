@@ -14,6 +14,7 @@ is Redis' state, not something a reader can rebuild.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -47,6 +48,30 @@ async def ensure_group(redis: Any, stream: str, group: str, *, start_id: str) ->
     except ResponseError as exc:
         if not str(exc).startswith("BUSYGROUP"):
             raise
+
+
+ACK_ATTEMPTS = 3
+ACK_TIMEOUT_S = 5.0
+
+
+async def ack_command(redis: Any, stream: str, group: str, msg_id: str) -> None:
+    """XACK a finished command, retrying a Redis blip; never raises for one.
+
+    A lost ack only leaves a stale pending entry: bridges read new commands
+    and never re-read pending ones, so the command can't run twice.
+    """
+    try:
+        async with asyncio.timeout(ACK_TIMEOUT_S):
+            for attempt in range(1, ACK_ATTEMPTS + 1):
+                try:
+                    await redis.xack(stream, group, msg_id)
+                    return
+                except Exception:
+                    if attempt == ACK_ATTEMPTS:
+                        raise
+                await asyncio.sleep(0.2 * attempt)
+    except Exception:
+        logger.warning("Could not ack %s on %s for %s", msg_id, stream, group, exc_info=True)
 
 
 class GroupReader:

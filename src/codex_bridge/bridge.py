@@ -12,16 +12,10 @@ import asyncio
 import logging
 import shutil
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_bridge.changed_file_lifecycle import ChangedFileLifecycleMixin
-from agent_bridge.user_scope import session_user
-from agent_bridge.events import AgentEvent, AgentEventKind, synthesize_event_id
-from agent_bridge.maintenance import RESET_CONFIRMATION
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.session_queue import SessionQueue
-
 
 from .transport import CodexTransport, validate_auth_json
 from .rollout_usage import RolloutUsageReader
@@ -34,16 +28,10 @@ from .event_ops import CodexEventMixin
 
 logger = logging.getLogger(__name__)
 
-# TASK-1689: only shell tool cards get ~ display shortening.
-SHELL_TOOL_NAMES = frozenset({"shell"})
-
-
-
 # --- Bridge -----------------------------------------------------------------
 
 
 class CodexBridge(
-    ChangedFileLifecycleMixin,
     CodexSessionMixin,
     CodexCommandMixin,
     CodexEventMixin,
@@ -101,10 +89,6 @@ class CodexBridge(
     # ----- Public properties (used by __main__ for log lines) -------------
 
     @property
-    def backend_name(self) -> str:
-        return self._backend_name
-
-    @property
     def default_model(self) -> str:
         return self._default_model
 
@@ -115,16 +99,8 @@ class CodexBridge(
     # ----- Lifecycle ------------------------------------------------------
 
     async def start(self) -> None:
-        self._command_task = asyncio.create_task(self._command_listener())
+        await super().start()
         self._cleanup_task = asyncio.create_task(self._periodic_cache_cleanup())
-        # TASK-3002: no private session's harness home survives a restart.
-        from agent_bridge.private_home import reset_all, sweep_forever
-        reset_all("codex")
-        self._private_sweep_task = asyncio.create_task(sweep_forever("codex"))
-        logger.info(
-            "CodexBridge started (backend=%s, model=%s, cwd=%s)",
-            self._backend_name, self._default_model, self._cwd,
-        )
 
     async def stop(self) -> None:
         for task in (self._command_task, self._cleanup_task):
@@ -137,16 +113,6 @@ class CodexBridge(
         self._transport.reset()
         self._publisher.close()
         logger.info("CodexBridge stopped")
-
-    async def run_forever(self) -> None:
-        await self.start()
-        try:
-            while True:
-                await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            await self.stop()
 
     # ----- TASK-204: supervisor / self-heal -------------------------------
 
@@ -167,46 +133,6 @@ class CodexBridge(
         except RuntimeError as e:
             logger.warning("auth.json still invalid during teardown: %s", e)
         self._transport.reset()
-
-
-    # ----- TASK-206: session persistence helpers --------------------------
-
-
-
-
-    # ----- TASK-205: Redis command listener -------------------------------
-
-
-    # ----- TASK-205+207+208: chat.send handler ----------------------------
-
-
-    # ----- Event iteration with timeout -----------------------------------
-
-
-
-    # ----- TASK-208: prompt input building --------------------------------
-
-
-
-    # ----- TASK-208: token usage extraction -------------------------------
-
-
-
-
-    # ----- TASK-207: ThreadEvent → AgentEvent mapping ------------------
-
-
-    # ----- Item-shape helpers ---------------------------------------------
-
-
-
-
-
-
-
-    # ----- TASK-205: RPC handler -----------------------------------------
-
-
 
     # ----- TASK-209: cache cleanup --------------------------------------
 
@@ -264,122 +190,3 @@ class CodexBridge(
                     path.rmdir()
             except OSError:
                 pass
-
-    # ----- Event publishing ---------------------------------------------
-
-    @staticmethod
-    def _shorten_paths(s: str | None) -> str | None:
-        if s is None:
-            return None
-        return s.replace("/home/bridge/", "~/").replace("/home/bridge", "~")
-
-    @classmethod
-    def _shorten_paths_in_dict(cls, d: dict | None) -> dict | None:
-        if d is None:
-            return None
-        out: dict = {}
-        for k, v in d.items():
-            if isinstance(v, str):
-                out[k] = cls._shorten_paths(v)
-            elif isinstance(v, dict):
-                out[k] = cls._shorten_paths_in_dict(v)
-            elif isinstance(v, list):
-                out[k] = [
-                    cls._shorten_paths(item) if isinstance(item, str)
-                    else cls._shorten_paths_in_dict(item) if isinstance(item, dict)
-                    else item
-                    for item in v
-                ]
-            else:
-                out[k] = v
-        return out
-
-    def _publish_event(
-        self,
-        request_id: str,
-        session_key: str,
-        seq: int,
-        *,
-        kind: AgentEventKind,
-        text: str | None = None,
-        tool_name: str | None = None,
-        tool_arguments: dict | None = None,
-        tool_result: str | None = None,
-        tool_result_payload: dict | None = None,
-        model: str | None = None,
-        token_usage: dict | None = None,
-        extra_raw: dict | None = None,
-        attachments: list[dict] | None = None,
-    ) -> None:
-        # TASK-1689: shorten only shell tool-card display; prose and other
-        # tools' args/results round-trip byte-identical.
-        if tool_name in SHELL_TOOL_NAMES:
-            tool_result = self._shorten_paths(tool_result)
-            tool_arguments = self._shorten_paths_in_dict(tool_arguments)
-        event_id = synthesize_event_id(
-            session_key, kind.value,
-            {"text": text, "tool": tool_name, "seq": seq},
-            seq,
-        )
-        event = AgentEvent(
-            event_id=event_id,
-            session_key=session_key,
-            run_id=request_id,
-            kind=kind,
-            origin="system",
-            text=text,
-            tool_name=tool_name,
-            tool_arguments=tool_arguments,
-            tool_result=tool_result,
-            tool_result_payload=tool_result_payload,
-            model=model,
-            seq=seq,
-            timestamp=datetime.now(timezone.utc),
-            raw=dict(extra_raw or {}),
-            token_usage=token_usage,
-            attachments=attachments,
-            provider=self._backend_name,
-            # Inherit from the active run so every event for this request
-            # (TOOL_START, TOOL_END, ASSISTANT_*, RUN_*) carries the same
-            # originating user-message UUID without each call site needing
-            # to remember to thread it through.
-            trigger_message_id=self._trigger_message_ids.get(request_id),
-        )
-        self._publish_run_event_with_changed_file(request_id, event)
-
-    def _publish_session_reset_unified(
-        self,
-        bot_id: str,
-        session_key: str,
-        *,
-        had_session: bool = False,
-        user_id: str | None = None,
-    ) -> None:
-        """Publish SESSION_RESET on the unified SSE stream.
-
-        Lets the frontend clear its visible message buffer for ``bot_id``
-        deterministically rather than racing turn_complete timing.
-        See TASK-249.
-        """
-        if not bot_id:
-            return
-        user_id = session_user(session_key, user_id)
-        if not user_id:
-            logger.warning("session_reset for %s has no user; not published", bot_id)
-            return
-        try:
-            self._publisher.publish_unified_event(bot_id, user_id, {
-                "_type": "session_reset",
-                "bot_id": bot_id,
-                "user_id": user_id,
-                "session_key": session_key,
-                "had_session": bool(had_session),
-                "text": RESET_CONFIRMATION,
-                "provider": self._backend_name,
-                "ts": datetime.now(timezone.utc).timestamp(),
-            })
-        except Exception:
-            logger.exception(
-                "Failed to publish unified session_reset for bot=%s session=%s",
-                bot_id, session_key,
-            )

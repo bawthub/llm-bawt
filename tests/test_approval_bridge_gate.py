@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.bridge_prompts import bridge_prompt  # noqa: F401 (production AST namespace)
 from agent_bridge.mcp_call_context import (
     MCP_CALL_CONTEXT_KEY, mint_mcp_call_context, verify_mcp_call_context,  # noqa: F401 (AST namespace)
@@ -61,7 +62,7 @@ class PermissionResultDeny:
     interrupt: bool = False
 
 
-_namespace = dict(globals(), logger=logging.getLogger(__name__), COMMANDS_STREAM="commands")
+_namespace = dict(globals(), logger=logging.getLogger(__name__))
 exec(compile(ast.fix_missing_locations(ast.Module(
     body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), *_classes],
     type_ignores=[],
@@ -69,7 +70,9 @@ exec(compile(ast.fix_missing_locations(ast.Module(
 _SDK_OK = True
 
 
-class ClaudeCodeBridge(_namespace["ClaudeApprovalMixin"]):
+class ClaudeCodeBridge(_namespace["ClaudeApprovalMixin"], BridgeShell):
+    HARNESS = "claude-code"
+
     def __init__(self, publisher, *, backend_name, app_api_url):
         self._backend_name = backend_name
         self._app_api_url = app_api_url

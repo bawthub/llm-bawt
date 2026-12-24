@@ -17,6 +17,11 @@ def configured_default_user() -> str:
     return (os.getenv(DEFAULT_USER_ENV) or "").strip()
 
 
+def session_bot(session_key: str | None) -> str:
+    """The bot part of ``session_key``, or ``""``."""
+    return (session_key or "").strip().split(":", 1)[0]
+
+
 def session_user(session_key: str | None, explicit: str | None = None) -> str:
     """The explicit user, else the user part of ``session_key``, else the configured default."""
     user = (explicit or "").strip()

@@ -10,11 +10,11 @@ import httpx
 import pytest
 from redis.exceptions import ConnectionError, ResponseError
 
+from agent_bridge.bridge_shell import COMMANDS_STREAM, wait_for_shutdown
 from agent_bridge.health_http import health_app
 from agent_bridge.houses import HouseSlot
-from claude_code_bridge.__main__ import _health_server, _wait_for_shutdown
+from claude_code_bridge.__main__ import _health_server
 from claude_code_bridge.bridge import ClaudeCodeBridge
-from claude_code_bridge.command_ops import COMMANDS_STREAM
 
 
 class FakeRedis:
@@ -67,11 +67,6 @@ class FakeRedis:
     async def xack(self, *args):
         self.consumed.set()
 
-    async def xpending(self, *args):
-        # A blocked ACK scan must not delay fresh reads or readiness. Listener
-        # shutdown owns cancellation before this same connection is closed.
-        await asyncio.Event().wait()
-
     async def aclose(self):
         self.calls["close"] += 1
         self.closed = True
@@ -79,8 +74,7 @@ class FakeRedis:
 
 def bridge_harness():
     bridge = ClaudeCodeBridge.__new__(ClaudeCodeBridge)
-    bridge._publisher = Mock(connected=True, redis_url=None)
-    bridge._publisher._redis.connection_pool.connection_kwargs = {}
+    bridge._publisher = Mock(connected=True, redis_url="redis://fixture.invalid/0")
     bridge._backend_name = "claude-code"
     bridge._session_queue = Mock()
     bridge._command_task = None
@@ -120,8 +114,8 @@ def test_transient_failure_recovers_and_health_tracks_consumer(monkeypatch, stag
 
         monkeypatch.setenv("BAWT_HOUSE", "test-house")
         monkeypatch.delenv("BAWT_HOUSE_PREVIEW", raising=False)
-        monkeypatch.setattr("redis.asyncio.Redis", lambda **kwargs: redis)
-        monkeypatch.setattr("claude_code_bridge.command_ops.asyncio.sleep", backoff)
+        monkeypatch.setattr("redis.asyncio.from_url", lambda *args, **kwargs: redis)
+        monkeypatch.setattr("agent_bridge.bridge_shell.asyncio.sleep", backoff)
         monkeypatch.setattr(HouseSlot, "_heartbeat", AsyncMock(side_effect=lambda: None))
         assert (await response(bridge)).status_code == 503
         bridge._command_task = asyncio.create_task(bridge._command_listener())
@@ -140,7 +134,6 @@ def test_transient_failure_recovers_and_health_tracks_consumer(monkeypatch, stag
             await cleanup(bridge)
         assert redis.calls["close"] == 1
         assert not bridge.command_consumer_ready
-        assert bridge._command_ack_owner.task.done()
         assert (await response(bridge)).status_code == 503
     asyncio.run(asyncio.wait_for(run(), 5))
 
@@ -159,8 +152,8 @@ def test_startup_backoff_is_bounded_and_cancellation_closes_client(monkeypatch):
                 await asyncio.Event().wait()
 
         monkeypatch.delenv("BAWT_HOUSE", raising=False)
-        monkeypatch.setattr("redis.asyncio.Redis", lambda **kwargs: redis)
-        monkeypatch.setattr("claude_code_bridge.command_ops.asyncio.sleep", backoff)
+        monkeypatch.setattr("redis.asyncio.from_url", lambda *args, **kwargs: redis)
+        monkeypatch.setattr("agent_bridge.bridge_shell.asyncio.sleep", backoff)
         bridge._command_task = asyncio.create_task(bridge._command_listener())
         await sleeping.wait()
         assert delays == [2, 4, 8, 16, 30, 30]
@@ -185,7 +178,7 @@ def test_cancellation_during_startup_closes_client(monkeypatch, stage):
         method = {"ping": "ping", "group": "xgroup_create", "lease": "set"}[stage]
         monkeypatch.setattr(redis, method, blocked)
         monkeypatch.setenv("BAWT_HOUSE", "test-house")
-        monkeypatch.setattr("redis.asyncio.Redis", lambda **kwargs: redis)
+        monkeypatch.setattr("redis.asyncio.from_url", lambda *args, **kwargs: redis)
         bridge._command_task = asyncio.create_task(bridge._command_listener())
         await entered.wait()
         await cleanup(bridge)
@@ -215,7 +208,7 @@ def test_listener_exit_reaches_process_supervisor(exit_kind):
         supervisor = asyncio.create_task(bridge.run_forever())
         error = ValueError if exit_kind == "error" else RuntimeError
         with pytest.raises(error):
-            await _wait_for_shutdown(supervisor, asyncio.Event())
+            await wait_for_shutdown(supervisor, asyncio.Event())
         bridge.stop.assert_awaited_once()
         assert not bridge.command_consumer_ready
     asyncio.run(asyncio.wait_for(run(), 5))
@@ -226,7 +219,7 @@ def test_signal_shutdown_leaves_bridge_for_orderly_cancellation():
         bridge_task = asyncio.create_task(asyncio.Event().wait())
         event = asyncio.Event()
         event.set()
-        await _wait_for_shutdown(bridge_task, event)
+        await wait_for_shutdown(bridge_task, event)
         assert not bridge_task.done()
         bridge_task.cancel()
         await asyncio.gather(bridge_task, return_exceptions=True)
@@ -264,12 +257,8 @@ def test_listeners_reconnect_with_original_redis_url(monkeypatch, url):
             seen["url"], seen["kwargs"] = u, kwargs
             return redis
 
-        def no_rebuild(**kwargs):
-            raise AssertionError("host/port rebuild drops URL options")
-
         monkeypatch.setenv("BAWT_HOUSE", "test-house")
         monkeypatch.setattr("redis.asyncio.from_url", from_url)
-        monkeypatch.setattr("redis.asyncio.Redis", no_rebuild)
         monkeypatch.setattr(HouseSlot, "_heartbeat", AsyncMock(side_effect=lambda: None))
         bridge._command_task = asyncio.create_task(bridge._command_listener())
         for _ in range(100):

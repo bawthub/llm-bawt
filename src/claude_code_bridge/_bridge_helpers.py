@@ -40,15 +40,6 @@ _SEED_CLI_VERSION = "2.1.191"
 _SEED_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9]")
 
 
-def _bot_slug_from_session_key(session_key: str) -> str:
-    sk = (session_key or "").strip()
-    if not sk:
-        return ""
-    return sk.split(":", 1)[0]
-
-
-
-
 def _usage_input_total(usage: dict | None) -> int:
     """Total prompt tokens in an Anthropic-shaped usage dict."""
     if not isinstance(usage, dict):

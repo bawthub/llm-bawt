@@ -22,7 +22,6 @@ from agent_bridge.private_home import claude_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_compact_command
-from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.run_contract import UNATTEMPTED
 from agent_bridge.user_scope import session_user
 from agent_bridge.bridge_prompts import bridge_prompt, refresh_bridge_prompts
@@ -1290,10 +1289,4 @@ class ClaudeSendMixin(
                 self._turn_phase_trackers.pop(request_id, None)
                 self._trigger_message_ids.pop(request_id, None)
                 await self._end_changed_file_request(request_id)
-                ack_context = getattr(req, "command_ack_context", None)
-                if ack_context is not None:
-                    # Transport disposition only. The outer terminal is still
-                    # owed, and PG inbox acceptance has its separate authority.
-                    await self._command_ack_owner.acknowledge(ack_context)
-                else:
-                    await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+                await self._ack(async_redis, msg_id)

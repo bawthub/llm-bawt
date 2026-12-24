@@ -6,13 +6,10 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
-from agent_bridge.shared_tls import shared_tls
-
+from agent_bridge.bridge_sessions import BridgeSessionMixin
 from agent_bridge.continuity import (
     SeedFraming,
     format_seed_ack,
-    post_continuity_receipt,
     render_seed_briefing,
     reset_skill_tokens,
     seed_receipt,
@@ -20,8 +17,6 @@ from agent_bridge.continuity import (
 )
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
-from agent_bridge.mcp_tool_context import McpToolContextMixin
-from agent_bridge.publisher import COMMANDS_STREAM
 
 from ._bridge_helpers import (
     _SEED_CLI_VERSION,
@@ -31,13 +26,15 @@ from ._bridge_helpers import (
 logger = logging.getLogger("claude_code_bridge.bridge")
 
 
-class ClaudeSessionMixin(McpToolContextMixin):
+class ClaudeSessionMixin(BridgeSessionMixin):
     """Claude session persistence + /new seed briefing (TASK-555).
 
     Split out of ``ClaudeCodeBridge`` (TASK-555); composed back via
     inheritance so ``self.*`` state and sibling-mixin methods resolve
     on the assembled instance.
     """
+
+    HARNESS = "claude-code"
 
     @staticmethod
     def _seed_usage_estimate(
@@ -145,48 +142,8 @@ class ClaudeSessionMixin(McpToolContextMixin):
         if scope is not None:
             # TASK-1232 P2: a Stop landing on the xack must not add a second terminal.
             scope.terminal_published = True
-        await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+        await self._ack(async_redis, msg_id)
         return None
-
-    async def _set_thread_session(
-        self, thread_session_id: str, bot_id: str, sdk_session_id: str, model: str,
-    ) -> bool:
-        """Persist an SDK session id onto its bawthub thread.
-
-        Writes to ``sessions.session_metadata.agent_session_keys`` via the
-        app's ``PUT /v1/sessions/{id}/agent-session-key`` endpoint. This is
-        the ONLY session-key write path (TASK-638); the scalar
-        ``agent_backend_config.session_key`` is retired.
-        """
-        if not self._app_api_url:
-            logger.warning(
-                "No API URL — thread session not persisted for %s/%s",
-                bot_id, thread_session_id,
-            )
-            return False
-        try:
-            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
-                resp = await client.put(
-                    f"{self._app_api_url}/v1/sessions/{thread_session_id}/agent-session-key",
-                    params={"bot_id": bot_id},
-                    json={
-                        "backend": "claude-code",
-                        "session_key": sdk_session_id,
-                        "model": model,
-                    },
-                )
-                resp.raise_for_status()
-            logger.info(
-                "Thread session persisted: %s thread=%s -> %s",
-                bot_id, thread_session_id, sdk_session_id,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to persist thread session for %s/%s: %s",
-                bot_id, thread_session_id, e,
-            )
-            return False
-        return True
 
     def _project_slug(self, cwd: str) -> str:
         """Reproduce the SDK's project-dir sanitization (non-alnum -> '-')."""
@@ -260,11 +217,6 @@ class ClaudeSessionMixin(McpToolContextMixin):
         """Shared /new-ack stats (``agent_bridge.continuity``)."""
         return stats_from_messages(messages)
 
-    async def _record_continuity_receipt(self, thread_id, bot_id, messages, *, restored):
-        """Confirm the app's reference manifest only after the transcript write."""
-        await post_continuity_receipt(self._app_api_url, thread_id, bot_id, messages,
-                                      restored=restored, logger=logger)
-
     async def _seed_new_session(
         self,
         bot_id: str,
@@ -316,7 +268,7 @@ class ClaudeSessionMixin(McpToolContextMixin):
             if thread_session_id:
                 persisted = await self._set_thread_session(
                     thread_session_id, bot_id, session_id, model,
-                ) is not False
+                )
         except Exception as e:
             logger.warning("Seed write/persist failed for %s: %s", bot_id, e)
             await self._record_continuity_receipt(thread_session_id, bot_id, messages, restored=False)

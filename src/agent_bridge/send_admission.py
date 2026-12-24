@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .consumer_group import ack_command
 from .publisher import COMMANDS_STREAM
 from .run_contract import TeardownReport
 from .session_queue import Admission, RequestPhase, SessionQueue
@@ -92,14 +93,14 @@ async def admit_send(
                 request_id, teardown=queue.refusal_teardown(session_key, request_id))
         finally:
             # A failed publish must not strand the refused command in the PEL.
-            await async_redis.xack(COMMANDS_STREAM, consumer_group, msg_id)
+            await ack_command(async_redis, COMMANDS_STREAM, consumer_group, msg_id)
         return
     if admission is Admission.DUPLICATE:
         logger.warning(
             "Dropping duplicate send for a live request: request_id=%s session=%s",
             request_id, session_key,
         )
-        await async_redis.xack(COMMANDS_STREAM, consumer_group, msg_id)
+        await ack_command(async_redis, COMMANDS_STREAM, consumer_group, msg_id)
         return
     publisher.publish_run_accepted(request_id, session_key)
     cancelled = False

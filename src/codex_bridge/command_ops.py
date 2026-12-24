@@ -6,17 +6,13 @@ import logging
 import os
 from typing import Any
 
-from agent_bridge.abort_rpc import answer_abort
-from agent_bridge.consumer_group import GroupReader
+from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
-from agent_bridge.houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
-from agent_bridge.user_scope import session_user
-from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
+from agent_bridge.user_scope import session_bot, session_user
 from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import RESET_CONFIRMATION, is_new_command, new_command_follow_up
-from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.bridge_prompts import refresh_bridge_prompts
 
 from .app_server_send import CodexAppServerMixin, wants_app_server
@@ -26,9 +22,6 @@ from .transport import auth_path
 from .mcp_context import codex_mcp_environment
 from .local_plugins import CodexMcpContextConfigError
 from ._bridge_helpers import (
-    CONSUMER_GROUP,
-    CONSUMER_NAME,
-    _bot_slug_from_session_key,
     _is_auth_failure,
     _is_codex_session_error,
     system_prompt_for_attempt,
@@ -37,124 +30,20 @@ from ._bridge_helpers import (
 logger = logging.getLogger("codex_bridge.bridge")
 
 
-class CodexCommandMixin(CodexAppServerMixin):
-    """Codex Redis command listener + send/RPC handlers (TASK-555).
+class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
+    """The shared bridge shell plus Codex's send handler (TASK-555).
 
     Split out of ``CodexBridge`` (TASK-555). Composed back on via
     inheritance, so ``self.*`` state set in ``CodexBridge.__init__`` and
     methods on sibling mixins all resolve on the assembled instance.
     """
 
-    async def _command_listener(self) -> None:
-        import redis.asyncio as aioredis
+    HARNESS = "codex"
+    PRIVATE_HOME = "codex"
 
-        conn_kwargs = self._publisher._redis.connection_pool.connection_kwargs
-        host = conn_kwargs.get("host", "localhost")
-        port = conn_kwargs.get("port", 6379)
-        db = conn_kwargs.get("db", 0)
-        # socket_timeout=None: redis-py 8.0 defaults to 5s, which races our
-        # blocking XREADGROUP(block=5000) reads. Bound only the connect.
-        # Reconnect from the publisher's original URL so auth, TLS and URL
-        # options survive (TASK-2379); host/port/db is the URL-less fallback.
-        redis_url = getattr(self._publisher, "redis_url", None)
-        if redis_url:
-            async_redis = aioredis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        else:
-            async_redis = aioredis.Redis(
-                host=host,
-                port=port,
-                db=db,
-                decode_responses=True,
-                socket_timeout=None,
-                socket_connect_timeout=5,
-            )
-        await async_redis.ping()
-        self._redis = async_redis
-
-        # id="$" so a brand-new codex-bridge group skips historical
-        # RPCs (which were authored before the codex bridge existed
-        # and target other backends). Once the group is established,
-        # this id is no longer consulted — xreadgroup uses the
-        # group's last delivered id, so restart-on-codex-RPC works.
-        reader = GroupReader(
-            async_redis, CONSUMER_GROUP, CONSUMER_NAME, [COMMANDS_STREAM], initial_id="$",
-        )
-        await reader.ensure()
-
-        logger.info(
-            "Command listener started on %s (group=%s)",
-            COMMANDS_STREAM, CONSUMER_GROUP,
-        )
-        # TASK-2077: a house bridge holds its lease; the mansion slot is inert.
-        if getattr(self, "_house_slot", None) is None:
-            self._house_slot = HouseSlot(house_from_env(), self._backend_name, self._session_queue)
-        await self._house_slot.start(async_redis)
-
-        while True:
-            try:
-                results = await reader.read(count=1, block=5000)
-                await self._house_slot.listener_ok(async_redis, reader.recreations)
-                if not results:
-                    continue
-
-                for _stream, messages in results:
-                    for msg_id, fields in messages:
-                        action = fields.get("action", "")
-                        backend = fields.get("backend", "")
-
-                        from agent_bridge.private_home import end_from_command
-                        if await end_from_command("codex", fields):  # TASK-3002
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                            continue
-
-                        if action == "chat.send" and backend != self._backend_name:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                            continue
-                        # Filter RPCs that explicitly target a different backend.
-                        # Legacy callers send RPCs without `backend` — we still
-                        # accept those (they may target any agent backend).
-                        if action == "rpc.call" and backend and backend != self._backend_name:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                            continue
-
-                        if action == "chat.send":
-                            if not await gate_send(
-                                getattr(self, "_house_slot", None), fields, msg_id, async_redis,
-                                group=CONSUMER_GROUP, publisher=self._publisher,
-                            ):
-                                continue
-                            asyncio.create_task(
-                                self._handle_send(fields, msg_id, async_redis)
-                            )
-                        elif is_recycle(getattr(self, "_house_slot", None), fields):
-                            # TASK-2080: drain, then exit for a fresh container.
-                            start_recycle(self._house_slot, fields, msg_id, async_redis,
-                                          group=CONSUMER_GROUP)
-                        elif action == "rpc.call":
-                            asyncio.create_task(
-                                self._handle_rpc(fields, msg_id, async_redis)
-                            )
-                        elif action == "chat.steer" and backend == self._backend_name:
-                            # TASK-1243: into the live app-server turn. Never
-                            # takes the send lock, which the send holds.
-                            asyncio.create_task(
-                                self._handle_steer(fields, msg_id, async_redis)
-                            )
-                        else:
-                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-
-            except asyncio.CancelledError:
-                await async_redis.aclose()
-                raise
-            except Exception:
-                self._house_slot.listener_failed()
-                logger.exception("Command listener error")
-                await asyncio.sleep(2)
+    def _command_handlers(self):
+        # TASK-1243: a steer goes into the live app-server turn.
+        return {**super()._command_handlers(), "chat.steer": self._handle_steer}
 
     async def _handle_send(
         self, fields: dict, msg_id: str, async_redis,
@@ -166,7 +55,7 @@ class CodexCommandMixin(CodexAppServerMixin):
         bind_ledger(ledger)
         await admit_send(
             self._session_queue, fields.get("session_key", ""), fields.get("request_id", ""),
-            msg_id, async_redis, consumer_group=CONSUMER_GROUP, publisher=self._publisher,
+            msg_id, async_redis, consumer_group=self._command_group, publisher=self._publisher,
             run=lambda: self._run_send(fields, msg_id, async_redis),
             exit_probe=ledger.report,
         )
@@ -176,7 +65,7 @@ class CodexCommandMixin(CodexAppServerMixin):
     ) -> None:
         request_id = fields.get("request_id", "")
         session_key = fields.get("session_key", "")
-        bot_slug = (fields.get("bot_id", "") or "").strip() or _bot_slug_from_session_key(session_key)
+        bot_slug = (fields.get("bot_id", "") or "").strip() or session_bot(session_key)
         message = fields.get("message", "")
         system_prompt = fields.get("system_prompt") or None
         system_prompt_delivery = (fields.get("system_prompt_delivery") or "").strip() or None
@@ -198,7 +87,7 @@ class CodexCommandMixin(CodexAppServerMixin):
             logger.warning(
                 "Invalid send command: missing request_id/message or contextual session_key"
             )
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
             return
 
         if trigger_message_id:
@@ -238,7 +127,7 @@ class CodexCommandMixin(CodexAppServerMixin):
             self._publish_event(request_id, session_key, 1,
                                 kind=AgentEventKind.ERROR, text=str(exc), model=model)
             self._trigger_message_ids.pop(request_id, None)
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+            await self._ack(async_redis, msg_id)
             return
 
         # Structured reset-follow-up preserves the supplied task byte-for-byte.
@@ -259,7 +148,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                     text=RESET_CONFIRMATION,
                     model=model,
                 )
-                await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+                await self._ack(async_redis, msg_id)
                 return
 
         if self._session_queue.is_busy(session_key):
@@ -275,7 +164,7 @@ class CodexCommandMixin(CodexAppServerMixin):
             if not cleanup_complete:
                 self._trigger_message_ids.pop(request_id, None)
                 await self._end_changed_file_request(request_id)
-                await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+                await self._ack(async_redis, msg_id)
 
         async with self._session_queue.active(
             session_key, request_id=request_id, on_cancel=on_cancel,
@@ -704,7 +593,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                 # Drop the per-run trigger_message_id mapping so we don't leak.
                 self._trigger_message_ids.pop(request_id, None)
                 await self._end_changed_file_request(request_id)
-                await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+                await self._ack(async_redis, msg_id)
                 cleanup_complete = True
 
     async def _seed_fresh_thread(
@@ -742,85 +631,3 @@ class CodexCommandMixin(CodexAppServerMixin):
                     seeded_id, len(seed), bot_slug, thread_session_id)
         await self._record_continuity_receipt(thread_session_id, bot_slug, seed, restored=True)
         return seeded_id
-
-    async def _handle_rpc(
-        self, fields: dict, msg_id: str, async_redis,
-    ) -> None:
-        request_id = fields.get("request_id", "")
-        method = fields.get("method", "")
-        message_backend = (fields.get("backend") or "").strip()
-        params_raw = fields.get("params", "{}")
-        try:
-            params = json.loads(params_raw) if isinstance(params_raw, str) else params_raw
-        except (json.JSONDecodeError, TypeError):
-            params = {}
-
-        # Defensive bot-ownership check: when the message has no `backend`
-        # field (legacy callers), look up the bot and skip silently if it
-        # isn't ours. The command-listener already filtered explicit
-        # backend=other; this catches the no-hint case.
-        if not message_backend:
-            session_key = (params.get("sessionKey") or "") if isinstance(params, dict) else ""
-            target = _bot_slug_from_session_key(session_key) or session_key
-            if target and not await self._bot_uses_codex(target):
-                await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
-                return
-
-        try:
-            if method == "session.reset":
-                session_key = params.get("sessionKey", "")
-                # The app handles thread rotation; the bridge just publishes
-                # the SESSION_RESET event so the frontend clears its buffer.
-                # The scalar agent_backend_config.session_key is retired
-                # (TASK-638); no _clear_session call needed.
-                reset_user = session_user(session_key, params.get("userId"))
-                target = _bot_slug_from_session_key(session_key) or session_key
-                if target:
-                    logger.info("Session reset: %s", target)
-                    self._publish_session_reset_unified(
-                        target, session_key or target,
-                        had_session=True, user_id=reset_user,
-                    )
-                    self._publisher.publish_rpc_result(
-                        request_id,
-                        {
-                            "ok": True,
-                            "reset": target,
-                            "had_session": True,
-                        },
-                    )
-                else:
-                    self._publisher.publish_rpc_result(
-                        request_id, {"ok": False, "error": "missing sessionKey"},
-                    )
-            elif method == "chat.abort":
-                # An app-server turn is interrupted first (TASK-1243); any other
-                # send is cancelled, and owns its own teardown. Never take a
-                # sibling's handle.
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    await answer_abort(self._backend_name, params, self._abort_request),
-                )
-            elif method == RUN_STATUS_METHOD and message_backend == self._backend_name:
-                # Answered only when addressed to us: see agent_bridge.run_status.
-                self._publisher.publish_rpc_result(
-                    request_id,
-                    answer_run_status(
-                        self._backend_name, params,
-                        lambda sk, rid: queue_run_state(self._session_queue, sk, rid),
-                    ),
-                )
-            elif message_backend == self._backend_name:
-                # Unknown RPC addressed to us. A backend-less unknown method
-                # may belong to another bridge; answering it would race the
-                # owner's reply.
-                self._publisher.publish_rpc_result(
-                    request_id, {"ok": False, "error": f"unknown method: {method}"},
-                )
-        except Exception as e:
-            logger.warning("RPC %s failed: %s", method, e)
-            self._publisher.publish_rpc_result(
-                request_id, {"ok": False, "error": str(e)},
-            )
-        finally:
-            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
