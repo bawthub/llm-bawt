@@ -172,6 +172,39 @@ def test_claude_stop_at_bare_new_ack_xack_does_not_repeat_its_terminal():
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 
+def test_claude_bare_new_leaves_no_request_state():
+    """TASK-3990: preflight ends a bare /new itself; its entries go too."""
+    async def run():
+        harness = _claude_harness()
+        harness._preprocess_new_command = AsyncMock(return_value=None)
+        await harness._handle_send(_claude_fields("r1", message="/new"), "send-r1", harness.redis)
+        harness._run_send.assert_not_awaited()
+        assert harness._trigger_message_ids == {}
+        harness._end_changed_file_request.assert_awaited_once_with("r1")
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_claude_redelivery_during_teardown_keeps_the_live_runs_state():
+    async def run():
+        harness = _claude_harness()
+        release = asyncio.Event()
+
+        async def run_send(preflight, msg_id, redis, terminal):
+            harness._proxy_request_sessions["r1"] = SESSION
+            await release.wait()
+
+        harness._run_send = AsyncMock(side_effect=run_send)
+        first = asyncio.create_task(harness._handle_send(_claude_fields("r1"), "send-r1", harness.redis))
+        await until(lambda: harness._run_send.await_count == 1)
+        harness._session_queue._tombstones.add(SESSION, "r1")
+        await harness._handle_send(_claude_fields("r1"), "send-r1-copy", harness.redis)
+        assert harness._proxy_request_sessions == {"r1": SESSION}
+        release.set()
+        await first
+        assert harness._proxy_request_sessions == {}
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
 def test_claude_missing_model_exit_releases_registration():
     async def run():
         harness = _claude_harness()

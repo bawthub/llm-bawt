@@ -62,11 +62,15 @@ class ClaudeSendAdmissionMixin:
                 "Refusing stopped send: request_id=%s session=%s", request_id, session_key,
             )
             if request.trigger_message_id:
-                # Stamp the terminal like any other; popped when it publishes.
+                # Stamp the terminal like any other.
                 self._trigger_message_ids[request_id] = request.trigger_message_id
             await self._publish_request_cancelled(
                 request_id, session_key, 1, msg_id, async_redis,
             )
+            if request_id not in self._run_terminals:
+                # A redelivery can arrive while the stopped run is still
+                # tearing down; that run forgets its own state.
+                await self._forget_request(request_id)
             self._publisher.publish_run_done(
                 request_id, teardown=self._session_queue.refusal_teardown(session_key, request_id),
             )
@@ -115,19 +119,40 @@ class ClaudeSendAdmissionMixin:
             cancelled = True
             raise
         finally:
-            report = terminal.report(
-                phase=self._session_queue.request_phase(session_key, request_id),
-                cancelled=cancelled,
-            )
-            self._session_queue.release(session_key, request_id)
-            terminal.publish(report)
-            if self._run_terminals.get(request_id) is terminal:
-                del self._run_terminals[request_id]
+            try:
+                await self._forget_request(request_id)
+            finally:
+                report = terminal.report(
+                    phase=self._session_queue.request_phase(session_key, request_id),
+                    cancelled=cancelled,
+                )
+                self._session_queue.release(session_key, request_id)
+                terminal.publish(report)
+                if self._run_terminals.get(request_id) is terminal:
+                    del self._run_terminals[request_id]
+
+    async def _forget_request(self, request_id: str) -> None:
+        """Drop everything the bridge keeps per request, however the send ended.
+
+        The one cleanup list: a new request-keyed dict is added here. Returns
+        once the request's queued events are out, so ``done`` follows them.
+        """
+        self._clear_proxy_sampling_cancel(request_id)
+        for state in (
+            self._trigger_message_ids,
+            self._proxy_request_sessions,
+            self._proxy_tool_errors,
+            self._proxy_reported_costs,
+            self._proxy_egress_seq,
+            self._turn_phase_trackers,
+        ):
+            state.pop(request_id, None)
+        await self._end_changed_file_request(request_id)
 
     async def _publish_request_cancelled(
         self, request_id: str, session_key: str, seq: int, msg_id: str, async_redis,
     ) -> None:
-        """Publish the cancelled terminal event, clean up, and xack.
+        """Publish the cancelled terminal event and xack.
 
         The ``done`` sentinel is ``_handle_send``'s (TASK-1233).
         """
@@ -140,11 +165,6 @@ class ClaudeSendAdmissionMixin:
                 self._session_queue.cancel_cause(session_key, request_id)
             ),
         )
-        self._trigger_message_ids.pop(request_id, None)
-        if request_id not in self._proxy_request_sessions:
-            self._clear_proxy_sampling_cancel(request_id)
-        await self._end_changed_file_request(request_id)
-        self._proxy_request_sessions.pop(request_id, None)
         await self._ack(async_redis, msg_id)
 
 

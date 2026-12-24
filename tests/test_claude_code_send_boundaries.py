@@ -217,6 +217,9 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
         self._app_api_url = ""
         self._proxy_base_url = None
         self._proxy_request_sessions = {}
+        self._proxy_tool_errors = {}
+        self._proxy_reported_costs = {}
+        self._proxy_egress_seq = {}
         self._turn_phase_trackers = {}
         self._run_teardowns = {}
         self._run_terminals = {}

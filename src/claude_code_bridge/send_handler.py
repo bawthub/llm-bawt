@@ -1281,12 +1281,4 @@ class ClaudeSendMixin(
                 )
                 terminal_event_published = True
             finally:
-                self._clear_proxy_sampling_cancel(request_id)
-                self._proxy_request_sessions.pop(request_id, None)
-                getattr(self, "_proxy_tool_errors", {}).pop(request_id, None)
-                getattr(self, "_proxy_reported_costs", {}).pop(request_id, None)
-                getattr(self, "_proxy_egress_seq", {}).pop(request_id, None)
-                self._turn_phase_trackers.pop(request_id, None)
-                self._trigger_message_ids.pop(request_id, None)
-                await self._end_changed_file_request(request_id)
                 await self._ack(async_redis, msg_id)

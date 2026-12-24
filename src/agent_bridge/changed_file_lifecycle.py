@@ -254,8 +254,8 @@ class ChangedFileLifecycleMixin:
     async def _end_changed_file_request(self, request_id: str) -> None:
         """Wait for the run's queued events, then drop its capture state.
 
-        Every send ends here, so its terminal event is out before the command
-        is acknowledged. The work finishes even if this wait is cancelled.
+        Every send ends here, so its terminal event is out before its run is
+        reported done. The work finishes even if this wait is cancelled.
         """
         async def discard() -> None:
             self._changed_file_capture().discard_request(request_id)

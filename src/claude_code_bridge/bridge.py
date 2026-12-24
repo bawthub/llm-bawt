@@ -74,13 +74,15 @@ class ClaudeCodeBridge(
         ) if app_api_url else None
         # request_id → frontend user-message UUID, populated in _handle_send
         # and read by _publish_event so every emitted AgentEvent (tool_*,
-        # assistant_*, etc.) carries the originating message id.  Cleared on
-        # _handle_send finally.
+        # assistant_*, etc.) carries the originating message id.
+        # _forget_request drops this and the other per-request entries below.
         self._trigger_message_ids: dict[str, str] = {}
         # Proxy status callbacks run in-process and resolve request_id back to
         # the active Redis run without exposing the session key in HTTP headers.
         self._proxy_request_sessions: dict[str, str] = {}
         self._proxy_tool_errors: dict[str, str] = {}
+        self._proxy_reported_costs: dict[str, float] = {}
+        self._proxy_egress_seq: dict[str, int] = {}
         # request_id -> live TurnPhaseTracker (TASK-1074). Proxy statuses route
         # through it so one owner decides the transient turn phase.
         self._turn_phase_trackers: dict[str, Any] = {}
