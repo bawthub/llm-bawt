@@ -143,6 +143,11 @@ class RequestIdentityResolver:
             raise IdentityConflict("delivery belongs to another producer")
         # TASK-3968: a private row stores no words, only their signature.
         stored = row["payload_json"] if isinstance(row["payload_json"], dict) else {}
+        # TASK-4018: a key reused in another person's chat is not a replay; its
+        # receipt and reply belong to that person.
+        if stored.get("user") and payload.get("user") and stored["user"] != payload["user"]:
+            raise IdentityConflict(
+                "idempotency key or message id is already used in another person's conversation; use a new one")
         if stored.get(PROMPT_KEY) != payload.get(PROMPT_KEY):
             raise ReplayUnverifiable(
                 "this private message can't be matched to the one already sent; send it as a new message")

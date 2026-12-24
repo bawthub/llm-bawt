@@ -39,7 +39,8 @@ def test_configured_delivery_owner_is_used_when_payload_is_blank():
     assert resolve_delivery_user(config, "  ") == "casey"
 
 
-def test_turn_user_follows_the_configured_user():
-    # TASK-2898: an install without DEFAULT_USER still delivers for the sender's turn.
+def test_the_sending_turns_user_comes_before_the_defaults():
+    # TASK-4018: the owner's chat never receives a message sent for someone else.
     assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER=None), None, " casey ") == "casey"
-    assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER="owner"), None, "casey") == "owner"
+    assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER="owner"), None, "casey") == "casey"
+    assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER="owner"), "sam", "casey") == "sam"

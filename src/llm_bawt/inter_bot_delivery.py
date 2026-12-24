@@ -37,6 +37,7 @@ from .service.delivery_cancel_notice import ensure_cancel_notice_schema
 from .service.delivery_failure_notice import ensure_failure_notice_schema
 from .service.turn_gates import ensure_gate_schema
 from .delivery.events import kinds_for, record_event
+from .default_user import default_user_id
 from .delivery.state import EventKind
 from .inter_bot_delivery_query import DeliveryListFilter, parse_statuses
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
@@ -332,10 +333,19 @@ class InterBotDeliveryStore:
                     record = self._fail_queued(conn, record.id, refusal) or record
             return record, duplicate
 
-    def get(self, delivery_id: str, *, allowed_bot_ids: frozenset[str] | None = None) -> DeliveryRecord | None:
+    def _owner_filter(self, user_id: str | None) -> dict[str, str]:
+        """Filter fields limiting a read to ``user_id``'s own deliveries."""
+        if user_id is None:
+            return {}
+        return {"user_id": user_id, "default_user": default_user_id(self.config)}
+
+    def get(self, delivery_id: str, *, allowed_bot_ids: frozenset[str] | None = None,
+            user_id: str | None = None) -> DeliveryRecord | None:
         if self.engine is None:
             return None
-        where, params = DeliveryListFilter(allowed_bot_ids=allowed_bot_ids).where(self.engine.dialect.name)
+        where, params = DeliveryListFilter(
+            allowed_bot_ids=allowed_bot_ids, **self._owner_filter(user_id),
+        ).where(self.engine.dialect.name)
         with self.engine.connect() as conn:
             row = conn.execute(
                 sa_text(f"SELECT * FROM inter_bot_deliveries WHERE id=:id AND ({where})"),
@@ -379,6 +389,7 @@ class InterBotDeliveryStore:
         exclude_prompt_origin: bool = False,
         exclude_user_chat: bool = False,
         allowed_bot_ids: frozenset[str] | None = None,
+        user_id: str | None = None,
     ) -> list[DeliveryRecord]:
         """List newest-first; ``status`` accepts one, comma-separated, or many.
 
@@ -399,6 +410,7 @@ class InterBotDeliveryStore:
             exclude_prompt_origin=exclude_prompt_origin,
             exclude_user_chat=exclude_user_chat,
             allowed_bot_ids=allowed_bot_ids,
+            **self._owner_filter(user_id),
         ).where(self.engine.dialect.name)
         params["limit"] = max(1, min(int(limit), 200))
         sql = "SELECT * FROM inter_bot_deliveries WHERE " + where + " ORDER BY ordinal DESC LIMIT :limit"

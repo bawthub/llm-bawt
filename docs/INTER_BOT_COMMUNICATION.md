@@ -243,6 +243,16 @@ harnesses. Local/chat backends are recorded as inspectable `FAILED`
 deliveries because their tool side effects cannot be safely reattached after an
 ambiguous process failure.
 
+### Whose conversation a delivery belongs to (TASK-4018)
+
+A bot's send belongs to the person whose turn sent it, read from the verified
+sender turn; `DEFAULT_USER` and the install's owner answer only for sends no
+person's turn made. The target's turn, its reply, the lifecycle events and
+receipts all follow that person. A key already used in one person's
+conversation is refused (409) in another's, and a bot's delivery tools list only
+the person it is working for. `content_lineage` still refuses any delivery whose
+sender and target turns have different users.
+
 ### Initiating-session failure callbacks (TASK-1946)
 
 New bot sends with a verified sender turn retain server-owned

@@ -50,6 +50,21 @@ def test_signed_sender_turn_is_stamped(delivery_route, fernet, header):
     }
 
 
+def test_a_send_belongs_to_the_person_the_sending_turn_serves(delivery_route, fernet):
+    # TASK-4018: the route's DEFAULT_USER is "fixture-user".
+    guest = mint_task_turn_context(
+        session_id="12490000-0000-4000-8000-000000000001", turn_id=TURN,
+        trigger_message_id="12490000-0000-4000-8000-000000000002",
+        bot_id="fixture-sender", user_id="guest",
+    )
+    _send(_bot_body(), _request({SENDER_TURN_CONTEXT_HEADER: guest}))
+    sent = _enqueued(delivery_route)
+    assert sent["payload"]["user"] == sent["metadata"]["_failure_origin"]["user_id"] == "guest"
+    # A name in the request body is not proof of whose turn it is.
+    _send(_bot_body(), _request())
+    assert _enqueued(delivery_route)["payload"]["user"] == "fixture-user"
+
+
 @pytest.mark.parametrize("headers", [
     {},
     {SENDER_TURN_CONTEXT_HEADER: "not-a-token"},

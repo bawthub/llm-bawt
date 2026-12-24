@@ -84,6 +84,14 @@ def submit(conn, *, user=None, key=None, author="operator", target="snark",
     )
 
 
+def test_a_key_used_in_another_persons_chat_is_refused_not_replayed():
+    conn = FakeConnection()
+    first, _ = submit(conn, key="k", payload={"user": "casey"})
+    assert submit(conn, key="k", payload={"user": "casey"}) == (first, True)
+    with pytest.raises(identity.IdentityConflict, match="another person"):
+        submit(conn, key="k", payload={"user": "sam"})
+
+
 def test_all_nine_uuid_key_rows_and_first_keyed_submission():
     u1, u2 = str(uuid.uuid4()), str(uuid.uuid4())
     # 1: neither U nor K; 2: keyed miss; 3: key hit without U.

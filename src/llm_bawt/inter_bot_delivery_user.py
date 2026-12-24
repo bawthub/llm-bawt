@@ -8,14 +8,14 @@ from .default_user import install_owner_id
 
 
 def resolve_delivery_user(config: Any, payload_user: Any = None, turn_user: Any = None) -> str:
-    """Prefer an explicit owner, DEFAULT_USER, the sending turn's user, then the install's owner.
+    """Prefer an explicit owner, the sending turn's user, DEFAULT_USER, then the install's owner.
 
-    ``turn_user`` comes only from the sender's verified turn capability
-    (TASK-2898): an install without DEFAULT_USER still lets a bot answer or
-    hand off work in the conversation it is serving. The install's owner comes
-    last (TASK-3812), so another person's turn stays theirs. Never invented.
+    ``turn_user`` comes only from the sender's verified turn capability, so a
+    bot working for one person never messages another person's chat
+    (TASK-4018). The defaults answer only for a send no person's turn made.
+    Never invented.
     """
-    for candidate in (payload_user, config.DEFAULT_USER, turn_user):
+    for candidate in (payload_user, turn_user, config.DEFAULT_USER):
         if isinstance(candidate, str) and candidate.strip():
             return candidate.strip()
     if owner := install_owner_id():

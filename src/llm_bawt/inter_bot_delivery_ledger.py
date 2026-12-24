@@ -101,8 +101,8 @@ def delivery_audience(record: DeliveryRecord, *, default_user: str | None) -> De
     system-authored restart child carries); maintenance user-queue rows to
     their user author; a proven prompt-schedule row (:func:`proven_schedule`)
     to its owner; every other bot-to-bot relay to the
-    service's configured default user or, on an install without one, the user
-    the delivery was admitted for (TASK-3812). Precedence matches the live projection:
+    user the delivery was admitted for (TASK-4018), or the configured default
+    user when the row names none. Precedence matches the live projection:
     maintenance user-queue, then ordinary chat, then prompt schedule.
     """
     if record.metadata.get("_request_identity_producer") == "setup":
@@ -126,7 +126,7 @@ def delivery_audience(record: DeliveryRecord, *, default_user: str | None) -> De
         # A bot-created wake-up is authored by that bot but owned by the user
         # it was scheduled for (TASK-1790); older rows carry only the author.
         return DeliveryAudience(schedule.owner_user_id, record.target_bot_id)
-    return DeliveryAudience(default_user or record.delivery_user_id, record.sender_bot_id)
+    return DeliveryAudience(record.delivery_user_id or default_user, record.sender_bot_id)
 
 
 def configured_default_user() -> str | None:

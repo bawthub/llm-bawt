@@ -56,12 +56,10 @@ def test_rows_with_no_waiting_bubble(overrides):
     assert held_message(_waiting(**overrides), default_user="someone") is None
 
 
-def test_the_event_carries_it_only_to_the_conversations_user(named_authors):
-    event = asyncio.run(lifecycle_event(None, _waiting(), default_user="operator"))
+def test_the_event_goes_to_the_conversations_user_not_the_default(named_authors):
+    event = asyncio.run(lifecycle_event(None, _waiting(), default_user="someone"))
+    assert event["user_id"] == event["held_message"]["user_id"] == "operator"
     assert event["held_message"]["author"] == {"display_name": "Snark"}
-    # The relay event goes to the default user; the words are another user's.
-    other = asyncio.run(lifecycle_event(None, _waiting(), default_user="someone"))
-    assert other["user_id"] == "someone" and "held_message" not in other
     # The marker that means "the user's own chat" stays off.
     assert "ordinary_chat" not in event and "session_id" not in event
 

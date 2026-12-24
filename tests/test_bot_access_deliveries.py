@@ -59,6 +59,8 @@ async def test_reader_passes_positive_participants_and_preserves_compact_options
         include_chat=False, limit=1) == {"deliveries": [{"delivery_id": "allowed"}], "total": 1}
     allowed = frozenset({"public_fixture", "private_fixture"} if caller else {"public_fixture"})
     assert all(call["allowed_bot_ids"] == allowed for call in seen)
+    # TASK-4018: only the person the caller works for.
+    assert all(call["user_id"] == ("user_a" if caller else None) for call in seen)
     assert seen[1]["exclude_prompt_origin"] is True
     assert seen[1]["exclude_user_chat"] is True
     assert seen[1]["status"] == ("QUEUED", "STEERING", "DISPATCHING")

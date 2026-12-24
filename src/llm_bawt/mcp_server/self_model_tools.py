@@ -18,10 +18,9 @@ attributed correctly. A bot tagged ``private`` (TASK-1329) is refused unless it
 is the trusted caller; an unreadable tag snapshot refuses every cross-bot call.
 
 Continuation scope (review, TASK-1047): a bot-authored delivery always
-runs as the delivery user in the target's ACTIVE thread. ``continue_prompt`` is
-therefore accepted only when that is where the follow-up belongs: a trusted
-caller context, the default user, and, for a self-switch, the caller's own
-active thread (not a task/archived thread). Anything else is refused BEFORE
+runs as the calling turn's user in the target's ACTIVE thread. ``continue_prompt``
+is therefore accepted only when that is where the follow-up belongs: a trusted
+caller context and, for a self-switch, the caller's own active thread (not a task/archived thread). Anything else is refused BEFORE
 the switch, so nothing lands in the wrong conversation and no switch is left
 half-done. The idempotency key is scoped to the trusted calling turn, so a
 retried call re-attaches instead of queueing a second follow-up.
@@ -93,10 +92,7 @@ async def _continuation_scope_error(bot_id: str, context: TaskTurnContext | None
     try:
         active = await _get_active_session(caller)
     except Exception as exc:
-        return _http_error("Could not resolve the default user's active thread", exc)
-    if context.user_id != active.get("user_id"):
-        return ("continue_prompt is only supported for the default user's "
-                "conversation; a queued follow-up would run in their thread, not this one.")
+        return _http_error("Could not resolve the active thread", exc)
     if caller == bot_id and context.session_id != active.get("id"):
         return ("This turn is not in your active thread (e.g. a task thread), so the "
                 "follow-up would land in the main chat. Switch without continue_prompt.")

@@ -66,6 +66,9 @@ class DeliveryListFilter:
     exclude_prompt_origin: bool = False
     exclude_user_chat: bool = False
     allowed_bot_ids: frozenset[str] | None = None
+    # TASK-4018: only this person's rows. A row naming nobody runs for default_user.
+    user_id: str | None = None
+    default_user: str | None = None
 
     def where(self, dialect: str) -> tuple[str, dict[str, Any]]:
         clauses: list[str] = []
@@ -86,6 +89,12 @@ class DeliveryListFilter:
                 f" AND target_bot_id IN ({allowed})"
                 if names else "1=0"
             )
+
+        if self.user_id is not None:
+            stored = ("payload_json->>'user'" if dialect == "postgresql"
+                      else "json_extract(payload_json, '$.user')")
+            clauses.append(f"COALESCE(NULLIF({stored}, ''), :default_user) = :owner_user")
+            params.update(owner_user=self.user_id, default_user=self.default_user or "")
 
         excluded = []
         if self.exclude_prompt_origin:

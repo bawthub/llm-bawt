@@ -271,16 +271,15 @@ def test_untrusted_caller_continuation_refused_before_switch(monkeypatch):
     assert h.patches == [] and h.enqueued == []
 
 
-def test_non_default_user_continuation_refused_before_switch(monkeypatch):
-    # Bot-authored deliveries run as DEFAULT_USER; another user's follow-up
-    # would land in the user's thread (Snark P1).
+def test_another_users_continuation_runs_in_their_own_thread(monkeypatch):
+    # TASK-4018: the follow-up belongs to the calling turn's user.
     h = Harness(monkeypatch, {"al": _profile("al", 2158, "claude-opus-5-5", "claude-code")},
                 caller=_ctx("al", user="guest", session="sess-guest"))
+    h.active["al"] = {"id": "sess-guest", "user_id": "guest"}
 
     res = _run(smt.self_model(bot_id="al", action="switch", endpoint_id=2144, continue_prompt="go"))
 
-    assert res["switched"] is False and "default user" in res["error"]
-    assert h.patches == [] and h.enqueued == []
+    assert res["continue"]["queued"] is True and len(h.enqueued) == 1
 
 
 def test_task_thread_self_continuation_refused_before_switch(monkeypatch):

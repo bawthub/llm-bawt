@@ -73,7 +73,16 @@ def _bot_send_wait_ceiling_seconds() -> float:
 async def _find_delivery_by_key(
     sender_bot_id: str, target_bot_id: str, idempotency_key: str,
 ) -> dict | None:
-    """Return the durable row already owning this key, if any (read-only)."""
+    """Return the durable row already owning this key, if any (read-only).
+
+    Only the calling turn's person's: a receipt leads to its reply (TASK-4018).
+    """
+    from .task_association import current_task_turn_context
+
+    try:
+        owner = {"user_id": current_task_turn_context().user_id}
+    except TaskTurnContextError:
+        owner = {}  # Other backends and external MCP callers have no signed turn.
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries",
@@ -82,6 +91,7 @@ async def _find_delivery_by_key(
                 "target_bot_id": target_bot_id,
                 "idempotency_key": idempotency_key,
                 "limit": 5,
+                **owner,
             },
             timeout=10.0,
         )

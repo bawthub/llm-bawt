@@ -15,6 +15,8 @@ _WORKER = BoundedWorker(4, "delivery-reads")
 class ScopedDeliveryReader:
     def __init__(self, access, store=None):
         self.allowed = frozenset(p.bot_id for p in access.aggregate_scope().partitions)
+        # TASK-4018: a bot reads only the deliveries of the person it is working for.
+        self.user_id = access.caller.user_id if access.caller is not None else None
         self._store = store
 
     @property
@@ -34,7 +36,7 @@ class ScopedDeliveryReader:
             raise BotAccessError("source_unavailable") from None
 
     def _get(self, delivery_id):
-        return self.store.get(delivery_id, allowed_bot_ids=self.allowed)
+        return self.store.get(delivery_id, allowed_bot_ids=self.allowed, user_id=self.user_id)
 
     async def list(self, *, bot_id, sender_bot_id, target_bot_id, status, active_only,
                    task_id, since_minutes, include_chat, limit) -> dict:
@@ -51,7 +53,7 @@ class ScopedDeliveryReader:
                 bot_id=bot_id, sender_bot_id=sender_bot_id, target_bot_id=target_bot_id,
                 status=statuses, task_id=task_id, since=since, limit=limit,
                 exclude_prompt_origin=True, exclude_user_chat=not include_chat,
-                allowed_bot_ids=self.allowed,
+                allowed_bot_ids=self.allowed, user_id=self.user_id,
             ))
             return {"deliveries": [row.to_compact() for row in rows], "total": len(rows)}
         except Exception:

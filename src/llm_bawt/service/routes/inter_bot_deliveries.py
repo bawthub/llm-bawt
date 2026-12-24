@@ -166,6 +166,7 @@ def list_deliveries(
     idempotency_key: str | None = Query(None, max_length=256),
     task_id: str | None = Query(None, max_length=128),
     since: datetime | None = Query(None, description="Only rows created at/after this ISO time"),
+    user_id: str | None = Query(None, min_length=1, description="Only this person's deliveries"),
     include_chat: bool = Query(True, description="Include users' chat queue rows and self-addressed rows"),
     include_held: bool = Query(
         False, description="Add held_message (and wait_reason) to waiting bot and system messages, scheduled ones included"),
@@ -187,6 +188,7 @@ def list_deliveries(
         task_id=task_id,
         since=since,
         limit=limit,
+        user_id=user_id,
         exclude_prompt_origin=not include_held,
         exclude_user_chat=not include_chat,
     )

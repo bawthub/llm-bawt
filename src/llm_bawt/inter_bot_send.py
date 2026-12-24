@@ -166,7 +166,7 @@ class DeliveryCreate(_DeliveryFields):
     )
     owner_user_id: str | None = Field(
         default=None, min_length=1, max_length=128,
-        description="Bot-authored or System deliveries: the chat owner (default DEFAULT_USER); echoed on the receipt.",
+        description="Bot-authored or System deliveries: the chat owner (default: the sending turn's user, else DEFAULT_USER); echoed on the receipt.",
     )
 
     @model_validator(mode="after")

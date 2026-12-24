@@ -122,7 +122,7 @@ def _relay(user):
     })
 
 
-@pytest.mark.parametrize(("configured", "expected"), [(None, "casey"), ("", "casey"), ("sam", "sam")])
+@pytest.mark.parametrize(("configured", "expected"), [(None, "casey"), ("", "casey"), ("sam", "casey")])
 def test_live_relay_and_saved_receipt_reach_the_same_person(configured, expected):
     record = _relay("casey")
     live = delivery_event(record, default_user=configured)

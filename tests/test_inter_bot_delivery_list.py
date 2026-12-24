@@ -124,6 +124,26 @@ def test_filter_keeps_chat_rows_unless_asked():
     assert "sender_bot_id <> target_bot_id" not in where
 
 
+def _ids_for(user, default_user):
+    from sqlalchemy import create_engine, text
+
+    rows = {"mine": {"user": "casey"}, "theirs": {"user": "sam"}, "unnamed": {}, "blank": {"user": ""}}
+    where, params = DeliveryListFilter(user_id=user, default_user=default_user).where("sqlite")
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE inter_bot_deliveries (id TEXT, payload_json TEXT)"))
+        for name, payload in rows.items():
+            conn.execute(text("INSERT INTO inter_bot_deliveries VALUES (:id, :payload)"),
+                         {"id": name, "payload": json.dumps(payload)})
+        return set(conn.execute(text(f"SELECT id FROM inter_bot_deliveries WHERE {where}"), params).scalars())
+
+
+def test_filter_returns_only_one_persons_rows():
+    # TASK-4018: a row naming nobody runs in the default user's chat.
+    assert _ids_for("sam", "casey") == {"theirs"}
+    assert _ids_for("casey", "casey") == {"mine", "unnamed", "blank"}
+
+
 # --- HTTP route ---------------------------------------------------------------
 
 class _Store:
@@ -162,6 +182,7 @@ def test_route_compact_view_and_filters(route_client):
     body = client.get("/v1/inter-bot-deliveries", params={
         "bot_id": "loopy", "active_only": "true", "include_chat": "false",
         "task_id": "TASK-1239", "since": NOW.isoformat(), "view": "compact", "limit": 7,
+        "user_id": "casey",
     }).json()
 
     assert "metadata" not in body["deliveries"][0]
@@ -171,6 +192,7 @@ def test_route_compact_view_and_filters(route_client):
     assert call["exclude_user_chat"] is True
     assert call["task_id"] == "TASK-1239"
     assert call["since"] == NOW
+    assert call["user_id"] == "casey"
     assert call["limit"] == 7
 
 
