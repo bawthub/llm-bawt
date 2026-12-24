@@ -80,7 +80,8 @@ def is_operator_turn(message) -> bool:
     user-role copy (TASK-2733): per-turn stamps belong on the operator's message."""
     content = str(message.content or "")
     # TASK-3001: summaries and tool evidence also ride as user-role copies.
-    return message.role == "user" and not content.startswith(
+    # TASK-4061: so do dreams.
+    return message.role == "user" and not getattr(message, "dream", False) and not content.startswith(
         (PERSONA_MARKER_PREFIX, "[Previous conversation", *TOOL_RESULT_PREFIXES)
     )
 
@@ -775,6 +776,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # merge every system row into the one system prompt, so these
         # changing rows made it differ every turn and the prompt cache
         # missed everything after the bot's own prompt.
+        # TASK-4061: a dream too. As the bot's own message, right after its
+        # goodnight, it taught the bot to end a goodnight with a "[Dream]".
         history = payload.inline_history
         return [
             Message(
@@ -785,8 +788,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 # recorded calls of the reply that follows it.
                 replay_assistant_id=_following_assistant_id(history, i)
                 if is_tool_result_system(msg) else None,
+                dream=msg.dream,
             )
-            if is_persona_marker(msg) or msg.role == "summary" or is_tool_result_system(msg)
+            if msg.dream or is_persona_marker(msg) or msg.role == "summary" or is_tool_result_system(msg)
             else msg
             for i, msg in enumerate(history)
         ]

@@ -68,6 +68,24 @@ def test_chat_bot_gets_the_suffix_on_its_current_message_only(monkeypatch):
     assert [m.content for m in history] == ["hello", "hi", "what does it say?"]
 
 
+def test_a_dream_is_never_the_bots_own_message_nor_the_users_turn(monkeypatch):
+    """TASK-4061: sent as the bot's own words, it taught the bot to write "[Dream]" blocks."""
+    from llm_bawt.core.base import is_operator_turn
+    from llm_bawt.models.message import Message
+
+    agent = _chat_bot(monkeypatch)
+    history = [Message("user", "bye", timestamp=100), Message("assistant", "night", timestamp=101),
+               Message("assistant", "[Dream.] a gate", timestamp=30000, dream=True),
+               Message("user", "morning", timestamp=60000)]
+    agent.history_manager = SimpleNamespace(
+        build_context_payload=lambda **_: SimpleNamespace(inline_history=list(history)),
+    )
+    sent = BaseLLMBawt._build_context_messages(agent, "morning")[-4:]
+    assert [m.role for m in sent] == ["user", "assistant", "user", "user"]
+    assert [is_operator_turn(m) for m in sent] == [True, False, False, True]
+    assert sent[2].dream and sent[2].content == "[Dream.] a gate"
+
+
 def test_summary_period_is_log_only(monkeypatch):
     from llm_bawt.models.message import Message
     from llm_bawt.service.turn_lifecycle import _message_to_dict
