@@ -55,7 +55,7 @@ def delivery_api(engine, monkeypatch):
     store = InterBotDeliveryStore.__new__(InterBotDeliveryStore)
     store.engine = engine
     # Use typed rows here; raw SQLite timestamp strings aren't production datetimes.
-    def get(delivery_id):
+    def get(delivery_id, **_kw):
         with engine.connect() as conn:
             row = conn.execute(select(table).where(table.c.id == delivery_id)).mappings().first()
             return DeliveryRecord.from_mapping(row) if row else None

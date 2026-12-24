@@ -45,7 +45,8 @@ async def test_registered_receipt_tools_use_scoped_reader_not_http(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("caller", [None, TrustedCaller("private_fixture", "user_a", "service")])
-async def test_reader_passes_positive_participants_and_preserves_compact_options(caller):
+async def test_reader_passes_positive_participants_and_preserves_compact_options(monkeypatch, caller):
+    monkeypatch.setattr("llm_bawt.mcp_server.bot_access_deliveries.default_user_id", lambda: "owner")
     access = BotPolicyResolver._compile(Resolver().rows, caller)
     seen = []
     row = SimpleNamespace(to_compact=lambda: {"delivery_id": "allowed"}, to_api=lambda: {"full": True})
@@ -59,8 +60,8 @@ async def test_reader_passes_positive_participants_and_preserves_compact_options
         include_chat=False, limit=1) == {"deliveries": [{"delivery_id": "allowed"}], "total": 1}
     allowed = frozenset({"public_fixture", "private_fixture"} if caller else {"public_fixture"})
     assert all(call["allowed_bot_ids"] == allowed for call in seen)
-    # TASK-4018: only the person the caller works for.
-    assert all(call["user_id"] == ("user_a" if caller else None) for call in seen)
+    # TASK-4018: only the person the caller works for; unsigned means the default user.
+    assert all(call["user_id"] == ("user_a" if caller else "owner") for call in seen)
     assert seen[1]["exclude_prompt_origin"] is True
     assert seen[1]["exclude_user_chat"] is True
     assert seen[1]["status"] == ("QUEUED", "STEERING", "DISPATCHING")

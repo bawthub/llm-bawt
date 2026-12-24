@@ -70,19 +70,23 @@ def _bot_send_wait_ceiling_seconds() -> float:
         return 300.0
 
 
+async def _owner_params() -> dict[str, str]:
+    """Scope a delivery read or cancel to the person this call serves (TASK-4018).
+
+    An unsigned caller (another backend, an external MCP client) sends as the
+    default user, so it reads that person's rows and nobody else's.
+    """
+    user_id = await asyncio.to_thread(current_user_id)
+    return {"user_id": user_id} if user_id else {}
+
+
 async def _find_delivery_by_key(
     sender_bot_id: str, target_bot_id: str, idempotency_key: str,
 ) -> dict | None:
-    """Return the durable row already owning this key, if any (read-only).
-
-    Only the calling turn's person's: a receipt leads to its reply (TASK-4018).
-    """
-    from .task_association import current_task_turn_context
-
-    try:
-        owner = {"user_id": current_task_turn_context().user_id}
-    except TaskTurnContextError:
-        owner = {}  # Other backends and external MCP callers have no signed turn.
+    """Return the durable row already owning this key, if any (read-only)."""
+    owner = await _owner_params()
+    if not owner:
+        return None  # whose receipt it is can't be told; the send itself dedupes
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries",
@@ -714,7 +718,8 @@ async def get_delivery(delivery_id: str) -> dict:
         return await ScopedDeliveryReader(access).get(delivery_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
-            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}", timeout=10.0
+            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}",
+            params=await _owner_params(), timeout=10.0,
         )
         if response.status_code == 404:
             return {"delivery_id": delivery_id, "error": "not found"}
@@ -756,6 +761,7 @@ async def list_deliveries(
     if since_minutes is not None and since_minutes > 0:
         since = datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
         params["since"] = since.isoformat()
+    params.update(await _owner_params())
     params["include_chat"] = "true" if include_chat else "false"
     params["view"] = "compact"
     params["limit"] = min(max(int(limit), 1), _DELIVERY_LIST_MAX_LIMIT)
@@ -779,6 +785,7 @@ async def cancel_delivery(delivery_id: str) -> dict:
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}/cancel",
+            params=await _owner_params(),
             timeout=10.0,
         )
         if response.status_code in (404, 409):

@@ -33,7 +33,7 @@ _HEAD_SQL = """
     SELECT DISTINCT ON (target_bot_id)
         target_bot_id, id, sender_bot_id, author_entity_type, author_entity_id,
         message_kind, delivery_mode, lane, available_at, attempt_count, created_at,
-        left(message, :preview) AS preview,
+        left(message, :preview) AS preview, payload_json->>'user' AS user_id,
         (metadata_json -> 'prompt_schedule') IS NOT NULL AS prompt_schedule
     FROM inter_bot_deliveries
     WHERE status = 'QUEUED' AND target_bot_id = ANY(:bots)
@@ -82,8 +82,12 @@ def _steer_uncertain(row: Any) -> bool:
     return steer_uncertain(record) is not None
 
 
-def delivery_queues(engine: Any) -> dict[str, Any]:
-    """The queue snapshot for every agent bot, in slug order."""
+def delivery_queues(engine: Any, *, user_id: str | None = None, default_user: str = "") -> dict[str, Any]:
+    """The queue snapshot for every agent bot, in slug order.
+
+    With ``user_id``, a head from another person's chat has an empty preview
+    (TASK-4018); a row naming nobody is ``default_user``'s.
+    """
     with engine.connect() as conn:
         now = conn.execute(text("SELECT now()")).scalar_one()
         bots = [r.slug for r in conn.execute(text(_AGENTS_SQL))]
@@ -124,7 +128,8 @@ def delivery_queues(engine: Any) -> dict[str, Any]:
                     "kind": h.message_kind, "mode": h.delivery_mode, "lane": h.lane,
                     "prompt_schedule": bool(h.prompt_schedule),
                     "available_at": _iso(h.available_at), "attempt": h.attempt_count,
-                    "created_at": _iso(h.created_at), "preview": h.preview,
+                    "created_at": _iso(h.created_at), "preview": (
+                        h.preview if user_id is None or (h.user_id or default_user) == user_id else ""),
                 },
             },
             "in_flight": in_flight.get(bot, []),

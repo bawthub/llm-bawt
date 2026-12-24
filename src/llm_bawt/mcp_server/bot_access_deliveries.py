@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from llm_bawt.bot_access import BotAccessError
+from llm_bawt.default_user import default_user_id
 from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 from llm_bawt.inter_bot_delivery_query import IN_FLIGHT_STATUSES, parse_statuses
 from llm_bawt.utils.bounded_worker import BoundedWorker
@@ -15,9 +16,17 @@ _WORKER = BoundedWorker(4, "delivery-reads")
 class ScopedDeliveryReader:
     def __init__(self, access, store=None):
         self.allowed = frozenset(p.bot_id for p in access.aggregate_scope().partitions)
-        # TASK-4018: a bot reads only the deliveries of the person it is working for.
-        self.user_id = access.caller.user_id if access.caller is not None else None
+        self._caller = access.caller
         self._store = store
+
+    @property
+    def user_id(self) -> str:
+        """The person this call serves; only their deliveries are read (TASK-4018).
+
+        An unsigned caller sends as the default user, so it reads that person's.
+        May read the database: use inside the bounded worker.
+        """
+        return self._caller.user_id if self._caller is not None else default_user_id()
 
     @property
     def store(self):
@@ -53,11 +62,11 @@ class ScopedDeliveryReader:
                 bot_id=bot_id, sender_bot_id=sender_bot_id, target_bot_id=target_bot_id,
                 status=statuses, task_id=task_id, since=since, limit=limit,
                 exclude_prompt_origin=True, exclude_user_chat=not include_chat,
-                allowed_bot_ids=self.allowed, user_id=self.user_id,
+                allowed_bot_ids=self.allowed,
             ))
             return {"deliveries": [row.to_compact() for row in rows], "total": len(rows)}
         except Exception:
             raise BotAccessError("source_unavailable") from None
 
     def _list(self, kwargs):
-        return self.store.list(**kwargs)
+        return self.store.list(**kwargs, user_id=self.user_id)

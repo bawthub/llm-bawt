@@ -19,7 +19,7 @@ async def test_retry_emits_new_row_once_and_wakes_target(monkeypatch):
     })
     emitted: list[str] = []
     woken: list[str] = []
-    dispatcher = SimpleNamespace(store=SimpleNamespace(get=lambda _id: original),
+    dispatcher = SimpleNamespace(store=SimpleNamespace(get=lambda _id, **_kw: original),
                                  _emit=lambda row: _emit(row), wake=woken.append)
 
     async def _emit(row):
@@ -43,7 +43,7 @@ async def test_retry_rejects_hidden_or_unsafe_rows_without_emitting(monkeypatch)
     rows = [None,
             SimpleNamespace(metadata={"ordinary_chat": {}}, message_kind="READY", target_bot_id="snark"),
             SimpleNamespace(metadata={}, message_kind="READY", target_bot_id="snark")]
-    dispatcher = SimpleNamespace(store=SimpleNamespace(get=lambda _id: rows.pop(0)))
+    dispatcher = SimpleNamespace(store=SimpleNamespace(get=lambda _id, **_kw: rows.pop(0)))
     monkeypatch.setattr(routes, "_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=object()))
     monkeypatch.setattr(routes, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _id: object()))

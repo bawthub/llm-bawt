@@ -249,8 +249,10 @@ A bot's send belongs to the person whose turn sent it, read from the verified
 sender turn; `DEFAULT_USER` and the install's owner answer only for sends no
 person's turn made. The target's turn, its reply, the lifecycle events and
 receipts all follow that person. A key already used in one person's
-conversation is refused (409) in another's, and a bot's delivery tools list only
-the person it is working for. `content_lineage` still refuses any delivery whose
+conversation is refused (409) in another's. A bot's delivery tools read and
+cancel only for the person it is working for (the default user when the caller
+is unsigned). The list, by-ID, retry, cancel and queue routes take `user_id`:
+BawtHub's proxy sets it to the signed-in user, and trusted services omit it. `content_lineage` still refuses any delivery whose
 sender and target turns have different users.
 
 ### Initiating-session failure callbacks (TASK-1946)

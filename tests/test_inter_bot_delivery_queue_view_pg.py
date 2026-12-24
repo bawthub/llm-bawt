@@ -71,6 +71,19 @@ def test_head_is_the_lowest_ordinal_queued_row_and_prompt_schedules_count(rig):
     assert q["waiting"]["oldest_age_seconds"] >= 0
 
 
+def test_another_persons_waiting_message_has_no_preview(rig):
+    from llm_bawt.inter_bot_delivery_queue_view import delivery_queues
+
+    _enqueue(rig, rig.agent, "for fixture-user only")
+
+    def preview(user):
+        queues = delivery_queues(rig.engine, user_id=user, default_user="owner")["queues"]
+        return next(q for q in queues if q["bot_id"] == rig.agent)["waiting"]["head"]["preview"]
+
+    assert preview("fixture-user") == "for fixture-user only"
+    assert preview("owner") == ""
+
+
 def test_in_flight_rows_and_open_turn_fact(rig):
     steering = _enqueue(rig, rig.agent, status="'STEERING'", delivery_mode="'steer'")
 

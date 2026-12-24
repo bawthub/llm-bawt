@@ -196,6 +196,35 @@ def test_route_compact_view_and_filters(route_client):
     assert call["limit"] == 7
 
 
+@pytest.mark.parametrize(("method", "suffix"), [("get", ""), ("post", "/retry"), ("post", "/cancel")])
+def test_by_id_routes_hide_another_persons_delivery(monkeypatch, method, suffix):
+    # TASK-4018: BawtHub's proxy adds user_id; a service caller leaves it out.
+    looked_up = []
+
+    def get(delivery_id, *, user_id=None):
+        looked_up.append(user_id)
+        return _record(metadata_json={}) if user_id in (None, "casey") else None
+
+    def touched(*_args, **_kwargs):
+        raise AssertionError("another person's delivery was changed")
+
+    store = SimpleNamespace(engine=object(), get=get, cancel=touched)
+    monkeypatch.setattr(routes, "_dispatcher", lambda: SimpleNamespace(store=store))
+    monkeypatch.setattr(routes, "retry_failed_delivery", touched)
+    app = FastAPI()
+    app.include_router(routes.router)
+    client = TestClient(app)
+    path = f"/v1/inter-bot-deliveries/dlv-1{suffix}"
+    assert getattr(client, method)(path, params={"user_id": "sam"}).status_code == 404
+    assert looked_up == ["sam"]
+    # The proxy only injects a user the route declares.
+    declared = app.openapi()["paths"]["/v1/inter-bot-deliveries/{delivery_id}" + suffix][method]["parameters"]
+    assert "user_id" in {field["name"] for field in declared}
+    if method == "get":
+        assert client.get(path, params={"user_id": "casey"}).status_code == 200
+        assert client.get(path).status_code == 200
+
+
 def test_route_rejects_unknown_or_conflicting_status(route_client):
     client, _ = route_client
     assert client.get("/v1/inter-bot-deliveries", params={"status": "RUNNING"}).status_code == 422
@@ -215,6 +244,7 @@ def _capture_client(monkeypatch, *, status_code=200, body=None):
     real = httpx.AsyncClient
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient",
                         lambda *a, **k: real(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(inter_bot_tools, "current_user_id", lambda: "casey")
     return seen
 
 
@@ -223,7 +253,7 @@ def test_mcp_list_defaults_to_compact_bot_traffic_small_page(monkeypatch):
     asyncio.run(inter_bot_tools.list_deliveries())
 
     params = dict(seen[0].url.params)
-    assert params == {"include_chat": "false", "view": "compact", "limit": "10"}
+    assert params == {"include_chat": "false", "view": "compact", "limit": "10", "user_id": "casey"}
 
 
 def test_mcp_list_passes_filters_and_caps_limit(monkeypatch):
@@ -241,6 +271,26 @@ def test_mcp_list_passes_filters_and_caps_limit(monkeypatch):
     assert params["limit"] == "50"
     since = datetime.fromisoformat(params["since"])
     assert timedelta(minutes=29) < datetime.now(timezone.utc) - since < timedelta(minutes=31)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: inter_bot_tools.list_deliveries(),
+    lambda: inter_bot_tools.get_delivery("d1"),
+    lambda: inter_bot_tools.cancel_delivery("d1"),
+    lambda: inter_bot_tools._find_delivery_by_key("snark", "loopy", "k1"),
+])
+def test_mcp_calls_are_scoped_to_the_person_served(monkeypatch, call):
+    # TASK-4018: signed turn's user, or the default user for an unsigned caller.
+    seen = _capture_client(monkeypatch)
+    asyncio.run(call())
+    assert dict(seen[0].url.params)["user_id"] == "casey"
+
+
+def test_a_key_is_not_replayed_when_nobody_can_be_named(monkeypatch):
+    seen = _capture_client(monkeypatch)
+    monkeypatch.setattr(inter_bot_tools, "current_user_id", lambda: "")
+    assert asyncio.run(inter_bot_tools._find_delivery_by_key("snark", "loopy", "k1")) is None
+    assert seen == []
 
 
 def test_mcp_list_returns_validation_error_instead_of_raising(monkeypatch):

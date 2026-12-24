@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from ...bot_types import accepts_delivery
 from ...bots import BotManager
+from ...default_user import default_user_id
 from ...inter_bot_delivery_query import IN_FLIGHT_STATUSES, parse_statuses
 from ...inter_bot_delivery_retry import DeliveryRetryConflict, retry_failed_delivery
 from ...inter_bot_send import (  # noqa: F401  (re-exported for importers and tests)
@@ -30,6 +31,10 @@ from ..held_messages import held_messages
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
 
 router = APIRouter()
+
+# TASK-4018: BawtHub's proxy fills this with the signed-in user, so a browser
+# reaches only that person's rows. Trusted service callers leave it out.
+OwnerUser = Annotated[str | None, Query(min_length=1, description="Only this person's deliveries")]
 
 
 def _dispatcher():
@@ -80,16 +85,20 @@ async def create_delivery_batch(body: BatchDeliveryCreate, request: Request = No
 
 # Registered above /{delivery_id}, or "queues" would match as an id.
 @router.get("/v1/inter-bot-deliveries/queues", tags=["Inter-Bot Deliveries"])
-def delivery_queue_view():
-    """Per-agent-bot queue snapshot: waiting, in flight, open turn, failures."""
+def delivery_queue_view(user_id: OwnerUser = None):
+    """Per-agent-bot queue snapshot: waiting, in flight, open turn, failures.
+
+    ``user_id`` blanks the preview of a message in someone else's chat.
+    """
     from ...inter_bot_delivery_queue_view import delivery_queues
 
-    return delivery_queues(_dispatcher().store.engine)
+    store = _dispatcher().store
+    return delivery_queues(store.engine, user_id=user_id, default_user=default_user_id(store.config))
 
 
 @router.get("/v1/inter-bot-deliveries/{delivery_id}", tags=["Inter-Bot Deliveries"])
-def get_delivery(delivery_id: str):
-    record = _dispatcher().store.get(delivery_id)
+def get_delivery(delivery_id: str, user_id: OwnerUser = None):
+    record = _dispatcher().store.get(delivery_id, user_id=user_id)
     if record is None or "prompt_schedule" in (record.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
     return record.to_api()
@@ -166,7 +175,7 @@ def list_deliveries(
     idempotency_key: str | None = Query(None, max_length=256),
     task_id: str | None = Query(None, max_length=128),
     since: datetime | None = Query(None, description="Only rows created at/after this ISO time"),
-    user_id: str | None = Query(None, min_length=1, description="Only this person's deliveries"),
+    user_id: OwnerUser = None,
     include_chat: bool = Query(True, description="Include users' chat queue rows and self-addressed rows"),
     include_held: bool = Query(
         False, description="Add held_message (and wait_reason) to waiting bot and system messages, scheduled ones included"),
@@ -222,10 +231,10 @@ def _resolve_user_attachments(views: list[dict]) -> None:
 
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/retry", tags=["Inter-Bot Deliveries"], status_code=202)
-async def retry_delivery(delivery_id: str):
+async def retry_delivery(delivery_id: str, user_id: OwnerUser = None):
     """Explicitly resend one failed callback through the durable dispatcher."""
     dispatcher = _dispatcher()
-    original = await asyncio.to_thread(dispatcher.store.get, delivery_id)
+    original = await asyncio.to_thread(dispatcher.store.get, delivery_id, user_id=user_id)
     if original is None or any(key in original.metadata for key in (
         "prompt_schedule", "ordinary_chat", "maintenance_user_queue",
     )) or original.message_kind == "CONTEXT_MAINTENANCE":
@@ -272,9 +281,9 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
 
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/cancel", tags=["Inter-Bot Deliveries"])
-async def cancel_delivery(delivery_id: str):
+async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None):
     dispatcher = _dispatcher()
-    before = await asyncio.to_thread(dispatcher.store.get, delivery_id)
+    before = await asyncio.to_thread(dispatcher.store.get, delivery_id, user_id=user_id)
     # Prompt receipts belong exclusively to the owner-scoped scheduling API.
     # MCP inter-bot tools call this route too; never pass them to store.cancel.
     if before is None or "prompt_schedule" in (before.metadata or {}):
