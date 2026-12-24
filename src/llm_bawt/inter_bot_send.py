@@ -59,22 +59,20 @@ _BARE_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w-]*")
 # same as /v1/chat/completions (TASK-1420 adds it).
 PRIVILEGED_FIELDS = ("session_id", "augment_memory", "raw_message", "owner_user_id")
 
-# Metadata only the server writes. Receipts, recovery and scheduled reset
-# continuity trust ``new_session_intent``; the fan-out rate limit counts
-# ``batch_id``; ``batch`` records a batch's resolved targets; ``control`` is the
-# control lane's pin; ``prompt_schedule`` is written only by the scheduler's
-# outbox (its owner routes receipts, TASK-1790). A caller supplying any of them
-# is refused on every route.
+
 def admission_refusals(target: str) -> tuple[str, str]:
     """Errors a row is failed with on arrival: it was recorded, never admitted."""
     return (f"Unknown target bot '{target}'",
             f"Target bot '{target}' does not support durable when-idle delivery")
 
 
-SERVER_OWNED_METADATA_KEYS = (
-    "new_session_intent", "batch_id", "batch", "control", "prompt_schedule",
-    "_failure_origin", "_failure_notice", "_content_approval_id", NATIVE_TURN,
-)
+# The only top-level metadata a caller may write. The rest of the stored object is
+# the server's delivery state (batches, gates, resets, retries, steering), which
+# the server writes itself through ``store.enqueue``.
+CALLER_METADATA_KEYS = frozenset({
+    "action", "card_event", "context_action", "group_id", "review_callback",
+    "self_model", "session", "source", "suggested_bot_id",
+})
 
 
 class _DeliveryFields(BaseModel):
@@ -217,10 +215,11 @@ class BatchDeliveryCreate(_DeliveryFields):
         )
 
 
-def refuse_server_owned_metadata(metadata: dict[str, Any]) -> None:
-    for key in SERVER_OWNED_METADATA_KEYS:
-        if key in metadata:
-            raise DeliveryRefused(status_code=422, detail=f"{key} is server-owned delivery metadata")
+def caller_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Caller metadata as stored: unknown keys move under ``caller``, where nothing reads them."""
+    known = {key: value for key, value in metadata.items() if key in CALLER_METADATA_KEYS}
+    extra = {key: value for key, value in metadata.items() if key not in CALLER_METADATA_KEYS}
+    return {**known, "caller": extra} if extra else known
 
 
 def _privileged_fields(body: DeliveryCreate) -> list[str]:
@@ -359,7 +358,7 @@ class DeliverySender:
 
     async def admit(self, body: DeliveryCreate, request: Any = None) -> tuple[int, dict[str, Any]]:
         """The single-target route: one call to ``_admit_one``."""
-        refuse_server_owned_metadata(body.metadata)
+        body = body.model_copy(update={"metadata": caller_metadata(body.metadata)})
         if "@" in body.target_bot_id:
             # The retired slug@install form (TASK-2517) is refused before admission, so it
             # never becomes a failed local delivery. Other installs are reached by MCP server.
@@ -371,7 +370,7 @@ class DeliverySender:
 
     async def submit(self, body: BatchDeliveryCreate, request: Any = None) -> tuple[int, dict[str, Any]]:
         """A fan-out batch (design r3 §1.2, §1.3)."""
-        refuse_server_owned_metadata(body.metadata)
+        body = body.model_copy(update={"metadata": caller_metadata(body.metadata)})
         return await FanoutBatch(self, body, request).run()
 
     def expand_targets(

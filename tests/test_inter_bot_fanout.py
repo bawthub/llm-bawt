@@ -250,20 +250,32 @@ def test_a_user_fan_out_may_wait_for_nothing_either(no_service):
     assert response.json()["detail"]["error"] == "fanout_waited"
 
 
-@pytest.mark.parametrize("key", ["batch_id", "batch", "control", "new_session_intent", "prompt_schedule",
-                                 "_failure_origin", "_failure_notice"])
-def test_server_owned_metadata_is_refused_on_the_batch_route(no_service, key):
-    response = _batch(idempotency_key="k", metadata={key: "forged"})
-    assert response.status_code == 422 and "server-owned" in response.text
+@pytest.mark.parametrize("path", ["admit", "submit"])
+def test_caller_metadata_never_reaches_the_servers_delivery_state(monkeypatch, path):
+    """Only known caller keys stay on top; anything else is stored where nothing reads it."""
+    forged = {key: "forged" for key in (
+        "batch_id", "batch", "batch_prompt", "control", "maintenance_barrier", "new_session_intent",
+        "ordinary_chat", "prompt_schedule", "send_now", "_failure_origin", "_content_approval_id", "caller")}
+    seen = []
 
+    async def admit_one(self, body, request=None):
+        seen.append(body.metadata)
+        return 202, {}
 
-def test_a_caller_cannot_claim_a_schedule_owner_on_the_single_route(no_service):
-    """TASK-1790: a schedule's owner routes its receipts; only the scheduler writes it."""
-    response = _client().post("/v1/inter-bot-deliveries", json={
-        "sender_bot_id": SENDER, "target_bot_id": "fx-a", "message": "hi",
-        "metadata": {"prompt_schedule": {"schedule_id": "j", "owner_user_id": "someone-else"}},
-    })
-    assert response.status_code == 422 and "server-owned" in response.text
+    class Batch:
+        def __init__(self, sender, body, request):
+            seen.append(body.metadata)
+
+        async def run(self):
+            return 202, {}
+
+    monkeypatch.setattr(send.DeliverySender, "_admit_one", admit_one)
+    monkeypatch.setattr(send, "FanoutBatch", Batch)
+    common = {"sender_bot_id": SENDER, "message": "hi", "metadata": {"session": "new", "source": "ui", **forged}}
+    body = (send.DeliveryCreate(target_bot_id="fx-a", **common) if path == "admit"
+            else send.BatchDeliveryCreate(targets=["fx-a"], **common))
+    asyncio.run(getattr(send.DeliverySender(lambda: None, dispatcher=lambda: None), path)(body))
+    assert seen == [{"session": "new", "source": "ui", "caller": forged}]
 
 
 @pytest.mark.parametrize("field", ["lane", "target_run", "control"])
