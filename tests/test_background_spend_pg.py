@@ -1,7 +1,7 @@
 """TASK-1733 PostgreSQL contract: background (maintenance) calls move the balance.
 
 A priced background call charges its provider's counter once; replaying the same
-response charges nothing; turn-log repair neither drops nor double-counts it; an
+response charges nothing; a recount neither drops nor double-counts it; an
 unpriced one makes the balance unknown; per-day spend splits chat from
 maintenance.
 """
@@ -100,15 +100,15 @@ def test_catalog_pricing_prices_a_call_without_reported_cost(rig):
     assert _counter(rig) == (Decimal("0.00150000"), 0)
 
 
-def test_repair_keeps_background_entries_without_double_counting(rig):
+def test_recount_keeps_background_entries_without_double_counting(rig):
     rig[1].set_anchor(PROVIDER, Decimal("50"))
     _recorder(rig)(_response(ticks=10_000_000_000))  # $1
     _chat_turn(rig, 0.5)
     assert _counter(rig) == (Decimal("1.5"), 0)
     with rig[0].engine.begin() as conn:
         conn.execute(text("UPDATE api_balances SET spent_usd=999"))
-    assert rig[1].repair(PROVIDER).spent_usd == Decimal("1.5")
-    assert rig[1].repair(PROVIDER).spent_usd == Decimal("1.5")
+    assert rig[1].recount(PROVIDER).spent_usd == Decimal("1.5")
+    assert rig[1].recount(PROVIDER).spent_usd == Decimal("1.5")
 
 
 def test_unpriced_background_call_is_counted_as_uncounted_not_free(rig):

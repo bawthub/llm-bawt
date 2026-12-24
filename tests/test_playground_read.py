@@ -16,6 +16,7 @@ from llm_bawt.playground.readable import html_text
 from llm_bawt.playground.service import Playground, Source, source_from_inline
 from llm_bawt.playground.store import PlaygroundStore
 from tests.sqlite_support import fast_sqlite_engine
+from tests.store_tables import create_store_tables
 
 USER = "user-1"
 PUBLIC = frozenset({"scout", "vex", "chatty"})
@@ -23,7 +24,7 @@ PUBLIC = frozenset({"scout", "vex", "chatty"})
 
 @pytest.fixture
 def pg(tmp_path, monkeypatch):
-    playground = Playground(PlaygroundStore(fast_sqlite_engine(tmp_path / "pg.db")),
+    playground = Playground(PlaygroundStore(create_store_tables(fast_sqlite_engine(tmp_path / "pg.db"))),
                             FsBlobBackend(tmp_path / "blobs"))
     monkeypatch.setattr(pg_service, "_instance", playground)
     monkeypatch.setattr(playground_tools.BotPolicyResolver, "resolve_sync",

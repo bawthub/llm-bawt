@@ -13,7 +13,6 @@
   "llm_bawt/ops/models.py": 3,
   "llm_bawt/ops/release_models.py": 2,
   "llm_bawt/orphan_partitions.py": 1,
-  "llm_bawt/playground/store.py": 8,
   "llm_bawt/profiles.py": 2,
   "llm_bawt/prompt_registry.py": 2,
   "llm_bawt/remote_mail/store.py": 5,
@@ -31,14 +30,11 @@
   "llm_bawt/service/scheduler.py": 2,
   "llm_bawt/service/tool_call_store.py": 2,
   "llm_bawt/service/turn_log_schema.py": 1,
-  "llm_bawt/service/usage/balance.py": 7,
-  "llm_bawt/service/usage/utility_usage.py": 3,
   "llm_bawt/service/worker_lifecycle_store.py": 1,
   "llm_bawt/skills/sources.py": 1,
   "llm_bawt/skills/store.py": 3,
   "llm_bawt/task_chain/schema.py": 5,
   "llm_bawt/utils/alembic_state.py": 1,
   "llm_bawt/utils/schema.py": 8,
-  "llm_bawt/vault_import.py": 1,
-  "llm_bawt/working_memory/store.py": 14
+  "llm_bawt/vault_import.py": 1
 }

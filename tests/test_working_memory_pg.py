@@ -98,8 +98,6 @@ def wm(private_app_pg, monkeypatch):
             ), {"i": item_id}).mappings()]
 
     service = WorkingMemoryService(engine)
-    # Create the tables up front: a test that never touches the store still runs teardown.
-    service.store.ensure_schema()
     yield SimpleNamespace(
         engine=engine, service=service, settings=settings, bots=bots,
         user=f"user-{tag}", context=context, version=version, changes=changes,
@@ -1013,11 +1011,9 @@ def test_hard_purge_retains_opaque_suppression_without_item_text(wm, monkeypatch
 def test_link_audit_failure_refuses_all_creates_before_index_or_backfill(wm, monkeypatch):
     task, _ = _task_links(wm, monkeypatch)
     ctx = wm.context()
-    # Schema guard has already run; a missing index must still fail closed.
-    from llm_bawt.working_memory.store import _TASK_RELATIONS
-    from llm_bawt.utils.schema import ensure_relations
-
+    # A missing index must fail closed.
     with wm.engine.begin() as conn:
+        index = conn.execute(text("SELECT pg_get_indexdef('ux_working_memory_live_task_links'::regclass)")).scalar()
         conn.execute(text("DROP INDEX ux_working_memory_live_task_links"))
     try:
         assert _code(lambda: wm.service.link_associated(ctx, task.id)) == "task_link_audit_pending"
@@ -1030,7 +1026,7 @@ def test_link_audit_failure_refuses_all_creates_before_index_or_backfill(wm, mon
             ), {"bot": wm.bots["on"], "user": wm.user}).scalar_one() == 0
     finally:
         with wm.engine.begin() as conn:
-            ensure_relations(conn, _TASK_RELATIONS)
+            conn.execute(text(index))
 
 
 def test_concurrent_manual_and_associated_cuids_use_one_link(wm, monkeypatch):
@@ -1427,7 +1423,6 @@ def test_concurrent_marks_do_not_exhaust_the_connection_pool(wm, ses, monkeypatc
     count = DEFAULT_POOL_SIZE + DEFAULT_MAX_OVERFLOW
     engine = create_engine(wm.engine.url, pool_size=DEFAULT_POOL_SIZE,
                            max_overflow=DEFAULT_MAX_OVERFLOW, pool_timeout=0.3)
-    WorkingMemoryStore(engine).ensure_schema()
     sessions = [ses.new() for _ in range(count)]
     wm.service.bot_create(wm.context(), {"objective": "external change"}, _key())
     original = WorkingMemoryStore.external_changes

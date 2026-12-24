@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0037_small_stores`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0038_api_balances`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -10,11 +10,10 @@ Status: **partial ownership (TASK-631 slice 6).** Head is `0037_small_stores`.
 `0004_gates` owns the gate family (`system_gates`, `gate_members`, `gate_escalations`,
 `ops_resume_notices`) and drops the retired `gate_members` control-pump columns
 where they still exist.
-`0005_playground` owns `playground_artifacts`, including its indexes and the
-nullable archive/trash timestamp additions; it has no data transitions.
-`0006_utility_usage` owns `utility_usage` and its creation-time index. It preserves
-all rows, defaults and sequence state; a complete runtime-bootstrapped table needs
-no DDL. Runtime ownership is checked on the existing turn-log bootstrap connection.
+`0005_playground`, `0007_playground_revisions` and `0013_playground_versions` to
+`0015_playground_approved` own `playground_artifacts`, `playground_retired_blobs` and
+`playground_versions`; they have no data transitions.
+`0006_utility_usage` and `0016_utility_usage_cost` own `utility_usage`.
 `0009_drop_gate_custody_columns` drops the retired gate-custody and spawn-hold
 `ops_jobs` columns and the gate-attempt index (TASK-2879).
 `0010_drop_old_memory` removes the retired long-term memory system's tables, jobs,
@@ -56,7 +55,9 @@ schedules of early releases kept. A new `JobType` needs a revision that adds its
 `recall_evidence_ledgers`, `history_read_cursors`, `guidance_proposals` and `guidance_run_receipts`.
 `0035_ops_catalog_proposals` owns the table of the same name.
 `0037_small_stores` owns the event, content provenance, prompt, app secret, phone notice and home audio tables.
-Nothing creates or alters the 0002, 0004, 0020 to 0029 and 0033 to 0037 tables at runtime, except that the app creates
+`0038_api_balances` owns `api_balances` and `api_balance_ledger`. An install from before the ledger gets it
+filled from its turn logs, and a balance kept in the `anthropic_api_balance_anchor` setting moves over.
+Nothing creates or alters the 0002 to 0007, 0013 to 0016, 0020 to 0029 and 0033 to 0038 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).

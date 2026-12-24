@@ -35,8 +35,6 @@ class UsageAdapter(ABC):
     balance_mode: str | None = None
     # Seconds a successful report is reused; None = LLM_BAWT_USAGE_CACHE_TTL.
     report_ttl: float | None = None
-    # Runtime-setting key of a pre-counter anchor to migrate once, if any.
-    legacy_balance_setting: str | None = None
 
     @abstractmethod
     async def fetch(self) -> ProviderUsage:

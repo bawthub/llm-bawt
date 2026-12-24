@@ -16,7 +16,6 @@ from sqlmodel import Session, delete, select
 
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
-from ..utils.schema import SchemaBootstrapGuard
 from .tool_call_store import ToolCallRecord, ToolCallStore
 from .turn_log_schema import (  # noqa: F401 — re-exported for existing importers
     TERMINAL_TURN_STATUSES,
@@ -55,14 +54,6 @@ if TYPE_CHECKING:
 DeliveryTargetBusy = TargetBusy
 
 
-def _bootstrap_usage_schema(conn) -> None:
-    from .usage.balance import bootstrap_balance_schema
-    from .usage.utility_usage import ensure_utility_usage_schema
-
-    bootstrap_balance_schema(conn)
-    ensure_utility_usage_schema(conn)
-
-
 class TurnLogStore(DatabaseStore):
     """DB access helper for persistent turn logs."""
 
@@ -70,16 +61,12 @@ class TurnLogStore(DatabaseStore):
     config: Config | None = None
     _last_cleanup_at: float = 0.0
     _cleanup_interval_seconds: float = 300.0
-    _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config, ttl_hours: int | None = None):
         self.config = config
         # None disables expiry entirely — turn logs are retained forever.
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
         self._open(config)
-
-    def _ensure_tables_exist(self) -> None:
-        self._schema_guard.run(self.engine, "api-usage", _bootstrap_usage_schema)
 
     def _cleanup_expired_if_due(self, force: bool = False) -> None:
         if self.engine is None or self.ttl_hours is None:

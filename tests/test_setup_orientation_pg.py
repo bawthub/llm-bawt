@@ -212,7 +212,6 @@ def _check_orientation_pin(bawt, settings, registry, session, render):
     bot, user = bawt.bot_id, bawt.user_id
     settings.set_value("bot", bot, "working_memory_enabled", True)
     memory_service = WorkingMemoryService(settings.engine)
-    memory_service.store.ensure_schema()
     task_context = TaskTurnContext(
         session_id=session, turn_id=f"turn-{uuid4()}", trigger_message_id=str(uuid4()),
         bot_id=bot, user_id=user, issued_at=0,
