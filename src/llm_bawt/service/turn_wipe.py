@@ -2,7 +2,8 @@
 
 Unlike ``DELETE /v1/history/{id}`` (which moves rows to the recoverable
 ``forgotten_messages`` archive), this hard-deletes. A turn's messages are its
-trigger (user prompt), its assistant reply and any input sent while it ran
+trigger (user prompt), its assistant reply, the tool results saved with that
+reply and any input sent while it ran
 (``interrupt_source_message_id`` = the trigger); tool calls live in
 ``tool_call_records`` keyed by the turn. Any archived copies of those message
 rows are removed too, then the turn log row itself, so nothing re-injects them.
@@ -26,6 +27,7 @@ from sqlalchemy import text
 
 from ..utils.bot_partition import sanitize_table_name
 from .tool_call_store import delete_unreferenced_blobs
+from .turn_terminal_protocol import terminal_tools_message_id
 
 #: What a finished queue row shows instead of a wiped message.
 WIPED_TEXT = "[Message deleted]"
@@ -61,6 +63,9 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
         # Another turn can share the trigger (a retry); leave a message another
         # surviving turn still points at.
         ids = _unshared(conn, turn_id, turn.bot_id, ids)
+        # The reply's tool results are a history row of their own.
+        if turn.assistant_message_id in ids:
+            ids.append(terminal_tools_message_id(turn.assistant_message_id))
         # Input sent while the turn ran is anchored to its trigger. A kept
         # trigger keeps its input, and input that started its own turn stays.
         if turn.trigger_message_id in ids:

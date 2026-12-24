@@ -381,7 +381,7 @@ def test_a_wipe_during_the_save_takes_the_saved_reply(projection_case, monkeypat
     project_terminal_history(frozen, rows)
     wipe.join(timeout=10)
     assert not wipe.is_alive()
-    assert frozen["assistant_message_id"] not in {row["id"] for row in history_rows(rows)}
+    assert history_rows(rows) == []  # the reply and its tool results
 
 
 def test_interruption_during_the_save_is_not_lost(projection_case, heard_events, monkeypatch):

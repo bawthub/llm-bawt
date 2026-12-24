@@ -151,6 +151,15 @@ def _db_now(session: Session) -> datetime:
     return _connection_now(session.connection())
 
 
+def terminal_tools_message_id(assistant_message_id: str | None) -> str:
+    """The history row holding a reply's tool results.
+
+    messages.id is VARCHAR(36); a literal ":tools" suffix on an assistant UUID
+    would fail on PostgreSQL.
+    """
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"llm-bawt:terminal-tools:{assistant_message_id}"))
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
 
@@ -482,11 +491,7 @@ class TurnTerminalProtocol:
             snapshot = {
                 "version": 1, "turn_id": row.id,
                 "assistant_message_id": row.assistant_message_id,
-                # messages.id is VARCHAR(36); a literal ":tools" suffix on an
-                # assistant UUID would fail on PostgreSQL.
-                "tools_message_id": str(uuid.uuid5(
-                    uuid.NAMESPACE_URL, f"llm-bawt:terminal-tools:{row.assistant_message_id}",
-                )),
+                "tools_message_id": terminal_tools_message_id(row.assistant_message_id),
                 "history_session_id": row.history_session_id,
                 "history_disposition": "unbound" if unbound else "bound",
                 "history_timestamp": now.timestamp(),
