@@ -26,6 +26,8 @@ from typing import Any
 
 from sqlalchemy import inspect, text
 
+from ..utils.bot_partition import sanitize_table_name, storage_id_sql
+
 logger = logging.getLogger(__name__)
 
 TABLE = "companion_moments"
@@ -231,13 +233,13 @@ def _assign_users(conn) -> None:
         UPDATE {TABLE} c SET user_id = (
             SELECT lower(COALESCE(CASE WHEN m.author_entity_type='user' THEN m.author_entity_id END, s.user_id))
             FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
-            WHERE m.bot_id = c.bot_id AND m.role = 'user'
+            WHERE m.bot_id = {storage_id_sql('c.bot_id')} AND m.role = 'user'
               AND COALESCE(m.author_entity_type, '') <> 'bot'
               AND m.timestamp <= EXTRACT(EPOCH FROM c.told_at AT TIME ZONE 'UTC') + 1
             ORDER BY m.timestamp DESC LIMIT 1)
         WHERE c.user_id IS NULL AND NOT EXISTS (
             -- a window that mixed two people belongs to neither
-            SELECT 1 FROM messages m WHERE m.bot_id = c.bot_id AND m.role = 'user'
+            SELECT 1 FROM messages m WHERE m.bot_id = {storage_id_sql('c.bot_id')} AND m.role = 'user'
               AND m.author_entity_type = 'user'
               AND m.id IN (SELECT jsonb_array_elements_text(
                   CASE WHEN jsonb_typeof(c.source_message_ids) = 'array'
@@ -356,7 +358,7 @@ def _new_turns(conn, messages_table: str, bot_id: str, after: float) -> list[dic
         "WHERE m.bot_id=:b AND m.timestamp > :after AND m.role IN ('user', 'assistant') "
         "AND NOT COALESCE(m.recalled_history, FALSE) "
         "AND NOT (m.role='user' AND COALESCE(m.author_entity_type, '')='bot') "
-        "ORDER BY m.timestamp, m.id"), {"b": bot_id, "after": after}).mappings()]
+        "ORDER BY m.timestamp, m.id"), {"b": sanitize_table_name(bot_id), "after": after}).mappings()]
     speakers: dict[Any, str | None] = {}
     for turn in turns:
         session, person = turn["session_id"], person_key(turn.pop("author"))
@@ -419,7 +421,7 @@ def lagging_bots(conn, *, now: datetime, grace: timedelta = EXTRACTION_GRACE) ->
             f"SELECT min(timestamp) FROM {MESSAGES_PARENT} WHERE bot_id=:b AND role='user' "
             "AND NOT COALESCE(recalled_history, FALSE) AND COALESCE(author_entity_type, '')<>'bot' "
             "AND timestamp > :after AND timestamp < :cutoff"),
-            {"b": bot_id, "after": max(cursor or 0.0, now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()),
+            {"b": sanitize_table_name(bot_id), "after": max(cursor or 0.0, now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()),
              "cutoff": cutoff}).scalar()
         if waiting is not None:
             lagging.append({"bot_id": bot_id, "oldest_unread": datetime.fromtimestamp(
@@ -446,7 +448,7 @@ def has_unread(conn, bot_id: str) -> bool:
         f"SELECT 1 FROM {MESSAGES_PARENT} WHERE bot_id=:b AND timestamp > :after "
         "AND role IN ('user', 'assistant') AND NOT COALESCE(recalled_history, FALSE) "
         "AND NOT (role='user' AND COALESCE(author_entity_type, '')='bot') LIMIT 1"),
-        {"b": bot_id, "after": float(cursor)}).first() is not None
+        {"b": sanitize_table_name(bot_id), "after": float(cursor)}).first() is not None
 
 
 def get_cursor(conn, bot_id: str) -> float | None:

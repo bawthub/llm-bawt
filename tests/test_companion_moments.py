@@ -207,28 +207,31 @@ def test_each_person_keeps_their_own_moments():
 
 
 def test_lagging_bots_flags_companion_turns_left_unread():
-    """TASK-2935: the health check that rings when extraction stops."""
+    """TASK-2935: the health check that rings when extraction stops.
+
+    Message rows hold a hyphenated bot under its storage id (TASK-3805).
+    """
     engine = _engine()
     with engine.connect() as conn:
         conn.execute(text("CREATE TABLE runtime_settings (scope_type TEXT, scope_id TEXT, key TEXT, value_json TEXT)"))
-        conn.execute(text("INSERT INTO runtime_settings VALUES ('bot','dash','companion_memory','true'),"
+        conn.execute(text("INSERT INTO runtime_settings VALUES ('bot','my-dash','companion_memory','true'),"
                           "('bot','nova','companion_memory','false')"))
         conn.execute(text(
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
             "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
-        rows = [("dash", "d1", "user", 4 * 3600, "user"), ("dash", "d2", "user", 3600, "user"),
-                ("dash", "p1", "user", 5 * 3600, "bot"), ("nova", "n1", "user", 5 * 3600, "user")]
+        rows = [("mydash", "d1", "user", 4 * 3600, "user"), ("mydash", "d2", "user", 3600, "user"),
+                ("mydash", "p1", "user", 5 * 3600, "bot"), ("nova", "n1", "user", 5 * 3600, "user")]
         for bot, mid, role, ago, author in rows:
             conn.execute(text("INSERT INTO messages VALUES (:b,:id,:r,'x',:t,0,:a)"),
                          {"b": bot, "id": mid, "r": role, "t": NOW.timestamp() - ago, "a": author})
         conn.commit()
         # A user turn unread for 4 hours: flagged. Bot-sent probes and non-companion bots never are.
         lagging = cm.lagging_bots(conn, now=NOW)
-        assert [row["bot_id"] for row in lagging] == ["dash"]
+        assert [row["bot_id"] for row in lagging] == ["my-dash"]
         assert lagging[0]["oldest_unread"] == datetime.fromtimestamp(NOW.timestamp() - 4 * 3600, tz=UTC).isoformat(
             timespec="seconds")
         # Read through the 4-hour turn: the 1-hour one is still inside the grace window.
-        cm._set_cursor(conn, "dash", NOW.timestamp() - 4 * 3600)
+        cm._set_cursor(conn, "my-dash", NOW.timestamp() - 4 * 3600)
         assert cm.lagging_bots(conn, now=NOW) == []
 
 
@@ -240,19 +243,19 @@ def test_has_unread_wakes_the_job_for_a_kept_window():
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
             "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
             "session_id TEXT)"))
-        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user','sam',NULL),"
-                          "('dash','p1','user','x',:p,0,'bot','vex',NULL)"),
+        conn.execute(text("INSERT INTO messages VALUES ('mydash','d1','user','x',:t,0,'user','sam',NULL),"
+                          "('mydash','p1','user','x',:p,0,'bot','vex',NULL)"),
                      {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
         conn.commit()
         # Never read yet: the first pass starts on the next new message.
-        assert cm.has_unread(conn, "dash") is False
+        assert cm.has_unread(conn, "my-dash") is False
     # A failed first pass still leaves its turns unread, so the job retries it.
-    stats = cm.extract_new_turns(engine, "messages", "dash", lambda t, d, k: None, now=NOW)
+    stats = cm.extract_new_turns(engine, "messages", "my-dash", lambda t, d, k: None, now=NOW)
     assert stats["failed"] == 1
     with engine.connect() as conn:
-        assert cm.has_unread(conn, "dash") is True
-        cm._set_cursor(conn, "dash", NOW.timestamp() - 2 * 3600)
-        assert cm.has_unread(conn, "dash") is True
+        assert cm.has_unread(conn, "my-dash") is True
+        cm._set_cursor(conn, "my-dash", NOW.timestamp() - 2 * 3600)
+        assert cm.has_unread(conn, "my-dash") is True
         # Read through the user turn: a bot-sent probe after it is not unread.
-        cm._set_cursor(conn, "dash", NOW.timestamp() - 3600)
-        assert cm.has_unread(conn, "dash") is False
+        cm._set_cursor(conn, "my-dash", NOW.timestamp() - 3600)
+        assert cm.has_unread(conn, "my-dash") is False
