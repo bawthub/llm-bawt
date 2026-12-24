@@ -12,6 +12,10 @@ class ExecutorError(RuntimeError):
     pass
 
 
+class ReleaseImagePulling(ExecutorError):
+    """The approved release image is still downloading; retry the preflight."""
+
+
 class SpawnDeferred(ExecutorError):
     """No spawn attempt: retry through reconciliation after a transient fence.
 

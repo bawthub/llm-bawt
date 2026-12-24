@@ -6,12 +6,14 @@ and the GitHub verifier against a fake opener. No network, no Docker.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import fcntl
 import hashlib
 import io
 import json
 import struct
+import threading
 import urllib.error
 import zipfile
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -25,7 +27,7 @@ from llm_bawt.ops.release_models import RELEASE_AWAITING_DEPLOY_APPROVAL, Releas
 from llm_bawt.ops import OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, RENDER_PATH
 from llm_bawt.ops.executor import (ConfigCheckError, DispatchResult, DockerExecutor, Executor, ExecutorError,
-                                   ReconcileResult, validate_spec)
+                                   ReconcileResult, ReleaseImagePulling, validate_spec)
 from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeployer,
                                        clone_create_body, parse_deployment)
 from llm_bawt.ops.release import (GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
@@ -683,10 +685,32 @@ def test_execution_settings_carry_no_credential_plumbing():
         "worker_image": "sha256:" + "0" * 64, "receipt_volume": "receipts", "receipt_root": "/receipts"}
 
 
+def _await_pull(executor, ref=f"{REPO}@{DIGEST}"):
+    """The first preflight starts the download; the one after it has the outcome."""
+    with pytest.raises(ReleaseImagePulling):
+        executor.ensure_release_image(ref)
+    concurrent.futures.wait([executor._pulls[ref]], timeout=10)
+    executor.ensure_release_image(ref)
+
+
+def test_a_slow_release_download_never_blocks_the_job_loop():
+    images, release = _FakeImages(), threading.Event()
+    pull = images.pull
+    images.pull = lambda *args, **kwargs: (release.wait(10), pull(*args, **kwargs))
+    executor = _pull_executor(images)
+    for _ in range(3):  # Every pass returns at once and starts no second download.
+        with pytest.raises(ReleaseImagePulling, match="downloading"):
+            executor.ensure_release_image(f"{REPO}@{DIGEST}")
+    release.set()
+    concurrent.futures.wait([executor._pulls[f"{REPO}@{DIGEST}"]], timeout=10)
+    executor.ensure_release_image(f"{REPO}@{DIGEST}")
+    assert len(images.pulls) == 1
+
+
 def test_preflight_pulls_absent_release_image_with_db_credential():
     images = _FakeImages()
     executor = _pull_executor(images)
-    executor.ensure_release_image(f"{REPO}@{DIGEST}")
+    _await_pull(executor)
     assert images.pulls == [(f"{REPO}@{DIGEST}", {"username": "puller", "password": "s3cret"})]
     executor.ensure_release_image(f"{REPO}@{DIGEST}")  # idempotent: already local
     assert len(images.pulls) == 1
@@ -696,7 +720,7 @@ def test_preflight_pull_failures_are_prerequisite_errors_without_secrets():
     with pytest.raises(ExecutorError, match="connect the ghcr-pull"):
         _pull_executor(_FakeImages(), auth=lambda: None).ensure_release_image(f"{REPO}@{DIGEST}")
     with pytest.raises(ExecutorError, match="pull failed") as caught:
-        _pull_executor(_FakeImages(pull_error=RuntimeError("denied"))).ensure_release_image(f"{REPO}@{DIGEST}")
+        _await_pull(_pull_executor(_FakeImages(pull_error=RuntimeError("denied"))))
     assert "s3cret" not in str(caught.value)
 
 
@@ -714,7 +738,9 @@ def test_preflight_only_pulls_for_deploy(monkeypatch):
     executor.preflight({"spec": {**SPEC, "action": "rollback_image"}, "execution": {}})
     executor.preflight({"spec": {"action": "restart"}, "execution": {}})
     assert images.pulls == []
-    executor.preflight({"spec": SPEC, "execution": {}, "release": _release()})
+    with pytest.raises(ReleaseImagePulling):
+        executor.preflight({"spec": SPEC, "execution": {}, "release": _release()})
+    concurrent.futures.wait(executor._pulls.values(), timeout=10)
     assert [ref for ref, _a in images.pulls] == [f"{REPO}@{DIGEST}"]
 
 

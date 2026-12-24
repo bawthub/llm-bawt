@@ -41,7 +41,7 @@ from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
 from .sequence import initial_ledger, interrupted, read_ledger
 from .validation import canonical_json, validate_catalog
-from .worker_slots import worker_slot_free
+from .worker_slots import WAITING_WORKER_SLOT, worker_slot_free
 from .wake_on_lan import ACTION as WAKE_ACTION, validate_budget as validate_wake_budget
 from .host_key import ACTION as HOST_KEY_ACTION, validate_budget as validate_host_key_budget
 from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
@@ -708,7 +708,12 @@ class OpsStore:
             values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None)
             worker_slot = worker_slot_free(conn, snapshot, job_id=job_id) if snapshot else None
             if worker_slot is False:
-                return False  # Waiting on a slot only: no error_text, so the S1e deadline never runs.
+                # Shown while it waits. The preflight deadline runs only after a
+                # failed preflight, so this note never starts it.
+                session.execute(update(OpsJob).where(OpsJob.id == job_id, OpsJob.state == JOB_QUEUED)
+                    .values(error_text=WAITING_WORKER_SLOT).execution_options(synchronize_session=False))
+                session.commit()
+                return False
             if worker_slot:
                 values["worker_slot_at"] = values["dispatched_at"]
             conditions = [OpsJob.id == job_id, OpsJob.state == JOB_QUEUED]
@@ -846,7 +851,8 @@ class OpsStore:
           QUEUED CAS; whichever commits first wins, so a claimed job never fails
           here, and nothing is submitted before a claim.
         - ``error_text IS NOT NULL`` limits it to a job whose latest preflight
-          failed (``claim_job`` clears it): one waiting on a slot never expires.
+          failed: the caller notes that failure first, and never calls this for
+          a job whose preflight passed, so one waiting on a slot never expires.
         - ``submitted_at`` is the start; the caller folds the snapshot's start
           delay into ``deadline_seconds``.
 

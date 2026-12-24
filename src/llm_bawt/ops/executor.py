@@ -12,7 +12,9 @@ import logging
 import os
 import re
 from abc import ABC, abstractmethod
+from concurrent.futures import Future
 from pathlib import Path
+from threading import Thread
 
 from ..service.providers.github_deploy import GhcrPullAdapter
 from ..utils.config import Config
@@ -28,7 +30,7 @@ from .compose_config import (GPU_PROFILE_LABEL, DEV_PROFILE, HARDENED_PROFILE, H
                              selected_profile)
 # TASK-1169 S4: the error/result types live in executor_types; re-exported here.
 from .executor_types import (ConfigCheckError, DispatchResult, ExecutorError,  # noqa: F401
-                             QuiesceFenceUnsupported, ReconcileResult)
+                             QuiesceFenceUnsupported, ReconcileResult, ReleaseImagePulling)
 from .dev_config_reconcile import (ACTION as DEV_CONFIG_ACTION, WORKER_CAPABILITY_LABEL as DEV_CONFIG_WORKER_LABEL,
                                    dev_config_binding, validate_dev_spec)
 from .compose_render import ComposeError, ComposeRenderer
@@ -399,6 +401,7 @@ class DockerExecutor(Executor):
         # TASK-997: release images are pulled HERE (deploy preflight) with the
         # DB-stored ghcr-pull credential; the worker never holds one.
         self._pull_auth = pull_auth or _stored_pull_auth
+        self._pulls: dict[str, Future] = {}  # Release image downloads by ref.
         # TASK-1169 S4: the worker runtime. Isolated mode is the container
         # launcher; process mode runs the same pinned worker code as a bounded
         # child of this service. Job-level request/receipt handling stays here.
@@ -941,9 +944,22 @@ class DockerExecutor(Executor):
             self.ensure_release_image(snapshot["release"]["image_ref"])
 
     def ensure_release_image(self, ref):
-        """Pull the approved ``repo@digest`` if absent. Idempotent and touches no
+        """Have the approved ``repo@digest`` locally. Idempotent and touches no
         container, so a failure leaves the job QUEUED with a visible reason. The
-        worker still re-verifies RepoDigest and release labels before any swap."""
+        worker still re-verifies RepoDigest and release labels before any swap.
+
+        An absent image downloads on its own thread: this runs in the only job
+        loop, where a large download would hold up every other job and trip the
+        silence watchdog. Each preflight raises ``ReleaseImagePulling`` until
+        the download ends; a failed one is reported once, then tried again."""
+        pull = self._pulls.get(ref)
+        if pull is not None:
+            if not pull.done():
+                raise ReleaseImagePulling("downloading the release image")
+            del self._pulls[ref]
+            if (exc := pull.exception()) is not None:
+                # Docker errors carry the registry message, never the credential.
+                raise ExecutorError(f"release image pull failed: {exc}") from exc
         try:
             self.client.images.get(ref)
             return
@@ -956,11 +972,17 @@ class DockerExecutor(Executor):
             raise ExecutorError(f"registry pull credential unavailable: {type(exc).__name__}") from exc
         if not auth:
             raise ExecutorError("connect the ghcr-pull provider credential (Providers: GitHub container registry pull)")
+        self._pulls[ref] = pull = Future()
+        Thread(target=self._pull_release_image, args=(ref, auth, pull), name="ops-image-pull", daemon=True).start()
+        raise ReleaseImagePulling("downloading the release image")
+
+    def _pull_release_image(self, ref, auth, pull):
         try:
             self.client.images.pull(ref, auth_config=auth)
-        except Exception as exc:
-            # Docker errors carry the registry message, never the credential.
-            raise ExecutorError(f"release image pull failed: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - reported by the next preflight
+            pull.set_exception(exc)
+        else:
+            pull.set_result(None)
 
     def _check_prerequisites(self, settings):
         """Settings + daemon reachability; every failure is an ExecutorError."""

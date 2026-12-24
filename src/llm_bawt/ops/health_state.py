@@ -166,6 +166,13 @@ class OpsHealthState:
             if not self._stopping:
                 self._swap(self._samples, name, sample)
 
+    def confirm(self, name: str):
+        """Re-stamp the last sample: its producer is mid-pass, not silent."""
+        now = self.sample_time()
+        with self._lock:
+            if not self._stopping:
+                self._samples[name] = replace(self._samples[name], sampled=now)
+
     def publish_mode(self, mode: str, sample: ExecutorModeSample):
         if mode not in ("process", "isolated"):
             raise ValueError("unknown executor mode")

@@ -26,7 +26,8 @@ from llm_bawt.ops import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, J
 from llm_bawt.ops.executor import DockerExecutor, worker_request
 from llm_bawt.ops.store import OpsStore, slot_holders
 from llm_bawt.ops.worker import atomic_json
-from llm_bawt.ops.worker_slots import WORKER_CONCURRENCY_ENV, WORKER_SLOT_LOCK, live_worker_slots
+from llm_bawt.ops.worker_slots import (WAITING_WORKER_SLOT, WORKER_CONCURRENCY_ENV, WORKER_SLOT_LOCK,
+                                       live_worker_slots)
 from llm_bawt.ops.validation import canonical_json
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_executor import IMAGE, FakeContainer, setup as docker_setup
@@ -235,7 +236,8 @@ def test_two_dispatchers_racing_for_the_last_worker_slot_let_exactly_one_win(rig
     assert sorted(results) == [False, True]
     winner, loser = (rig.job(job_id) for job_id in (jobs if results[0] else jobs[::-1]))
     assert (winner.state, winner.worker_slot_at is not None) == (JOB_DISPATCHING, True)
-    assert (loser.state, loser.error_text, loser.dispatched_at, loser.worker_slot_at) == (JOB_QUEUED, None, None, None)
+    assert (loser.state, loser.error_text, loser.dispatched_at, loser.worker_slot_at) == (
+        JOB_QUEUED, WAITING_WORKER_SLOT, None, None)
 
 
 def test_isolated_jobs_take_no_worker_slot(rig, monkeypatch):

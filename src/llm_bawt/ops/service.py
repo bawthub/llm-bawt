@@ -21,6 +21,7 @@ from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # T
 from .runtime_source import valid_runtime_binding
 from . import compose_secrets, host_key, sequence
 from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, QuiesceFenceUnsupported,
+                       ReleaseImagePulling,
                        validate_spec)
 from .execution_mode import snapshot_execution_mode
 from .operation_revision import OperationChanged, changed_reason
@@ -993,6 +994,10 @@ class OpsService:
                     if current.test_run_pin_json is None:
                         current = self.store.pin_test_run(job.id, self._test_run_pin(current, snapshot))
                     snapshot = self._pinned_snapshot(current, snapshot)
+            except ReleaseImagePulling as exc:
+                # Progress, not a failure: shown, and never expires the job.
+                self.store.note_queued_error(job.id, str(exc))
+                return
             except ExecutorError as exc:
                 # No target action can have been submitted before the claim. Keep
                 # QUEUED for an operator fixing prerequisites, with a visible reason,
@@ -1260,15 +1265,19 @@ class OpsService:
             except Exception:  # noqa: BLE001 - housekeeping never fails the pump
                 logger.exception("ops worker reap failed; retried next sweep")
 
-    def reconcile_active_jobs(self, *, limit=100, offset=0):
+    def reconcile_active_jobs(self, *, limit=100, offset=0, progress=None):
         """Recovery pump for independent reconciler, safe for multiple processes.
 
         Snapshot IDs before transitions; caller should cycle pages (or use the
         standalone reconciler) so long-running oldest jobs cannot starve others.
+        ``progress`` is called after each job, so a long pass is not mistaken
+        for a stuck one.
         """
         jobs = self.store.find_active_jobs(limit=limit, offset=offset)
         for job in jobs:
             self.get_job_status(job.id)
+            if progress is not None:
+                progress()
         self._reap_finished_workers()
         if self.quiesce_driver is not None:
             self.quiesce_driver.release_terminal()

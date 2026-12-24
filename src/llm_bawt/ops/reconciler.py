@@ -20,6 +20,7 @@ import math
 import os
 import select
 import time
+from functools import partial
 from threading import Event
 
 from .approved_admission import ApprovedOpsAdmission
@@ -154,13 +155,13 @@ class OpsReconciler:
             # Probe unavailable (timeout, lock, outage): keep the last verdict.
             return self._schema_verdict
 
-    def tick(self):
+    def tick(self, progress=None):
         # Each half runs even when the other fails; the cycle reports the first
         # failure afterwards so the loop's health sample turns degraded.
         failure = None
         count = 0
         try:
-            count = self.service.reconcile_active_jobs(limit=self.batch_size, offset=self.offset)
+            count = self.service.reconcile_active_jobs(limit=self.batch_size, offset=self.offset, progress=progress)
             # Jobs may leave the active set while paginating. Cycle back to zero
             # after the final page; skipped shifted rows are seen on the next cycle.
             self.offset = self.offset + count if count == self.batch_size else 0
@@ -196,7 +197,7 @@ class OpsReconciler:
             while not stop.is_set():
                 sampled = health.sample_time() if health else None
                 try:
-                    self.tick()
+                    self.tick(partial(health.confirm, "reconciler.loop") if health else None)
                     stale = self._schema_stale()
                     if health:
                         health.publish("reconciler.loop", HealthSample(

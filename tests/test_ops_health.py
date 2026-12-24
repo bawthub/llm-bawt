@@ -281,6 +281,23 @@ def test_startup_stale_future_and_shutdown_are_never_ready():
     assert state.ready()[0] == state.containers()[0] == 503
 
 
+def test_a_long_reconcile_pass_reports_progress_after_each_job():
+    clock = Clock()
+    state = clock.state()
+    seed(state)
+
+    def slow_pass(*, limit, offset, progress):
+        for _ in range(4):
+            clock.advance(100)
+            progress()
+            assert "reconciler.loop" not in state.silent(180)
+        return 0
+
+    service = SimpleNamespace(reconcile_active_jobs=slow_pass)
+    stop = SimpleNamespace(is_set=Mock(side_effect=[False, True]), wait=Mock())
+    OpsReconciler(service, interval=0).run(stop, state)
+
+
 def test_reconciler_loop_failure_recovery_updates_actual_progress():
     clock = Clock()
     state = clock.state()

@@ -213,7 +213,7 @@ class _Service:
         self.error = error
         self.calls = 0
 
-    def reconcile_active_jobs(self, *, limit, offset):
+    def reconcile_active_jobs(self, *, limit, offset, progress):
         self.calls += 1
         if self.error:
             raise self.error

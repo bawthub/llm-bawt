@@ -434,7 +434,7 @@ class CountingService:
     def __init__(self):
         self.ticks = 0
 
-    def reconcile_active_jobs(self, *, limit, offset):
+    def reconcile_active_jobs(self, *, limit, offset, progress):
         self.ticks += 1
         return 0
 
