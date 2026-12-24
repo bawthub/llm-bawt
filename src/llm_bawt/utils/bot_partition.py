@@ -68,6 +68,18 @@ def storage_id_sql(column: str) -> str:
     return f"COALESCE(NULLIF(regexp_replace(lower({column}), '[^a-z0-9_]', '', 'g'), ''), 'default')"
 
 
+def unusable_slugs_sql() -> str:
+    """SQL form of :func:`unusable_bot_slugs`: the saved slugs it denies.
+
+    Uncorrelated, so a query computes the set once however many rows it checks.
+    """
+    storage = storage_id_sql("slug")
+    return f"""SELECT slug FROM (
+            SELECT slug, length({storage}) AS size,
+                   count(*) OVER (PARTITION BY left({storage}, {MAX_BOT_SLUG})) AS owners
+            FROM bot_profiles) AS saved WHERE owners > 1 OR size > {MAX_BOT_SLUG}"""
+
+
 def lock_bot_storage(conn, storage_id: str) -> None:
     """Serialize create/purge of any slugs that share a partition identity."""
     from sqlalchemy import text

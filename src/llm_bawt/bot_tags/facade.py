@@ -20,7 +20,7 @@ from types import MappingProxyType
 
 from sqlalchemy import text
 
-from ..utils.bot_partition import unusable_bot_slugs
+from ..utils.bot_partition import unusable_bot_slugs, unusable_slugs_sql
 from .vocabulary import OPT_IN_BEHAVIOR_TAGS, TAG_SLUG, BehaviorTag, is_canonical_bot_slug
 
 logger = logging.getLogger(__name__)
@@ -235,7 +235,7 @@ def sql_allowed(column: str, exclude: Iterable[str], *, prefix: str = "tagx") ->
     be qualified with its table alias (``d.target_bot_id``). Excluding
     ``no_global_search`` also excludes ``private``; excluding ``private`` also
     requires a profile row whose legacy column is true (unknown bot = private,
-    BOT_TAGS.md §5.3). A missing table errors, which fails closed.
+    BOT_TAGS.md §5.3) and a usable storage name (a denied bot is private). A missing table errors, which fails closed.
     """
     if not _COLUMN.fullmatch(column) or not _PREFIX.fullmatch(prefix):
         raise ValueError("unsafe column or prefix for sql_allowed")
@@ -251,4 +251,5 @@ def sql_allowed(column: str, exclude: Iterable[str], *, prefix: str = "tagx") ->
     if _PRIVATE in excluded:
         clauses.append(f"""EXISTS (SELECT 1 FROM bot_profiles {prefix}_p
             WHERE {prefix}_p.slug = lower({column}) AND {prefix}_p.include_in_global_search)""")
+        clauses.append(f"lower({column}) NOT IN ({unusable_slugs_sql()})")
     return "(" + " AND ".join(clauses) + ")", {param: sorted(excluded)}

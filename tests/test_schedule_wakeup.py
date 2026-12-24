@@ -26,7 +26,8 @@ def anyio_backend():
 
 
 class Tags:
-    def __init__(self, known=("al", "byte", "mira"), private=("mira",), available=True):
+    def __init__(self, known=("al", "byte", "mira"), private=("mira",), available=True, denied=()):
+        self.denied = {bot: "reason" for bot in denied}
         self.known_bots, self.private, self.available = frozenset(known), set(private), available
 
     def has(self, bot, tag):
@@ -190,8 +191,10 @@ async def test_invalid_create_writes_nothing(rig, kwargs, needle):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("target,tags,needle", [
-    ("mira", Tags(), "private"),
-    ("ghost", Tags(), "unknown"),
+    ("mira", Tags(), "'mira' is unknown or private;"),
+    ("ghost", Tags(), "'ghost' is unknown or private;"),
+    ("byte", Tags(denied=["byte"]), "denied"),  # itself, and anyone else
+    ("al", Tags(denied=["byte"]), "denied"),
     ("al", Tags(available=False), "unavailable"),
 ])
 async def test_other_targets_are_checked(rig, target, tags, needle):

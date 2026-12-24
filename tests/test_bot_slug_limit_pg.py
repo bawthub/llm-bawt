@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.bot_create_transaction import BotCreateTransaction
-from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.utils.bot_partition import MAX_BOT_SLUG, BotSlugRefused
 from tests.bot_policy_helpers import warm_policy_resolver
 from tests.pg_isolation import require_test_db_config
@@ -18,7 +18,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def store():
-    return BotProfileStore(require_test_db_config())
+    config = require_test_db_config()
+    RuntimeSettingsStore(config)  # the create transaction locks its table
+    return BotProfileStore(config)
 
 
 def by_store(store, slug):
