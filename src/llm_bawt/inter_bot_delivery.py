@@ -509,9 +509,9 @@ class InterBotDeliveryStore:
         self, target_bot_id: str, *, claim_owner: str, steer_capable: bool | frozenset[str],
         lease_seconds: int = 300,
     ) -> DeliveryRecord | None:
-        from .inter_bot_delivery_claim import DeliveryClaim
+        from .inter_bot_delivery_claim import claim_next
 
-        return DeliveryClaim.claim_next(
+        return claim_next(
             self, target_bot_id, claim_owner=claim_owner,
             steer_capable=steer_capable, lease_seconds=lease_seconds,
         )

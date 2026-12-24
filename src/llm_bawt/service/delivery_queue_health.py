@@ -1,7 +1,7 @@
 """``deliveries.queue`` health: name what waits, flag only waits nothing explains (TASK-1458).
 
 The dispatcher acts on one row per target, so each target's waits are judged
-by the row its claim (``DeliveryClaim.claim_next``) would take next, read with
+by the row its claim (``inter_bot_delivery_claim.claim_next``) would take next, read with
 the claim's own selectors and authorities:
 
 * the candidate is the FIFO head (``inter_bot_preclaim.head_candidate``), or,

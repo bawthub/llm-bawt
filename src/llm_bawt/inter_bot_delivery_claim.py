@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import text as sa_text
 
@@ -62,55 +65,38 @@ def note_claim_error(store, target: str, delivery_id: str, exc: Exception) -> No
                "delay": CLAIM_ERROR_BACKOFF_SECONDS * 2 ** (count - 1)})
 
 
-class DeliveryClaim:
-    """Choose the next target action against a locked store transaction."""
+#: What a decision can ask for instead of ending the claim.
+_PASS_HEAD = object()     # this head waits for the turn to end; try one later steer row
+_BACK_TO_HEAD = object()  # that later row turned out to wait too; try another behind the head
 
-    def claim_next(
-        store,
-        target_bot_id: str,
-        *,
-        claim_owner: str,
-        steer_capable: bool | frozenset[str],
-        lease_seconds: int = 300,
-    ) -> DeliveryRecord | None:
-        """Atomically choose STEERING for an active steerable run or safe dispatch.
 
-        Whether the active run can be steered is its own pinned capability
-        (TASK-1243, ``steer_capabilities``). ``steer_capable`` is only what a
-        run of this bot would bind now: it decides for a run not bound yet.
-        A bool is the legacy form (True = every capability).
-        """
-        if store.engine is None:
-            return None
-        target = target_bot_id.strip().lower()
-        attempt: dict[str, str] = {}
-        try:
-            return DeliveryClaim._claim(
-                store, target, attempt, claim_owner=claim_owner, steer_capable=steer_capable,
-                lease_seconds=lease_seconds,
-            )
-        except Exception as exc:
-            if "id" in attempt and is_bad_input(exc):
-                note_claim_error(store, target, attempt["id"], exc)
-            raise
+def claim_next(
+    store,
+    target_bot_id: str,
+    *,
+    claim_owner: str,
+    steer_capable: bool | frozenset[str],
+    lease_seconds: int = 300,
+) -> DeliveryRecord | None:
+    """Atomically choose STEERING for an active steerable run or safe dispatch.
 
-    def _claim(
-        store, target: str, attempt: dict[str, str], *, claim_owner: str,
-        steer_capable: bool | frozenset[str], lease_seconds: int,
-    ) -> DeliveryRecord | None:
-        """The claim transaction; ``attempt["id"]`` is the row it was working on."""
-        claim_token = f"claim-{uuid.uuid4().hex}"
-        from .service.turn_admission import lock_target
-        from .service.turn_gates import GateActor, gate_blocks, live_gate_for_owner
-        from .service.user_stop_hold import hold_owner
+    Whether the active run can be steered is its own pinned capability
+    (TASK-1243, ``steer_capabilities``). ``steer_capable`` is only what a
+    run of this bot would bind now: it decides for a run not bound yet.
+    A bool is the legacy form (True = every capability).
+    """
+    if store.engine is None:
+        return None
+    from .inter_bot_control_lane import ControlClaim
+    from .service.turn_admission import lock_target
 
+    target = target_bot_id.strip().lower()
+    claim = None
+    try:
         with store.engine.begin() as conn:
             # The one per-bot admission lock, so a claim linearizes with gate
             # activation and every other admission edge (TASK-1233).
             lock_target(conn, target)
-            from .inter_bot_control_lane import ControlClaim
-            from .inter_bot_preclaim import load_claim_head, load_user_bypass
-
             # TASK-1431: a control row steers its pinned run past a held head.
             # It reserves nothing; a head settled here comes back terminal.
             control = ControlClaim.claim(
@@ -118,320 +104,394 @@ class DeliveryClaim:
             )
             if control is not None:
                 return control
-            # A user-Stop hold lets the user's own chat run ahead of the held
-            # backlog; every other gate still applies to it (TASK-1327).
-            head, exempt_owner = None, None
-            if live_gate_for_owner(conn, hold_owner(target), fresh=True) is not None:
-                head = load_user_bypass(conn, target, store.config)
-                exempt_owner = hold_owner(target) if head else None
-            if head is None:
-                # TASK-1749: the user's Send now row passes the gates it names.
-                head = load_user_bypass(conn, target, store.config, send_now=True)
-            if head is None:
-                head = load_claim_head(conn, target, store.config)
-            from .service.gate_steer_escalation import roster_send_now_turn, send_now_exemption
+            claim = _Claim(store, conn, target, claim_owner, lease_seconds,
+                           _provisional_caps(steer_capable))
+            return claim.run()
+    except Exception as exc:
+        if claim is not None and claim.working_on and is_bad_input(exc):
+            note_claim_error(store, target, claim.working_on, exc)
+        raise
 
-            jumped = False  # TASK-1758: at most one steer row passes a held head
-            while True:
-                if head:
-                    attempt["id"] = head["id"]
-                forced = send_now_exemption(conn, head) if head else frozenset()
-                if (
-                    not head
-                    or head["status"] != QUEUED
-                    or head["available_at"] > datetime.now(timezone.utc)
-                ):
-                    return None
-                if store._explicit_stop_requested(conn, head["turn_id"]):
-                    settle_stopped(conn, head["id"], head["turn_id"], expect=QUEUED)
-                    return None
-                from .service.approval_fanout import claim_fence
-                from .service.house_continuation import claim_fence as house_move_fence
 
-                # TASK-1661: an approval notice whose approver lost eligibility (or
-                # whose card was decided) since enqueue is cancelled, not run.
-                fenced, fence_code = claim_fence(conn, head), "approval_fenced"
-                if fenced is None:
-                    # TASK-3935: so is a house move's follow-up after a Stop, or
-                    # once another message already started the next turn.
-                    fenced = house_move_fence(conn, head, stop_requested=store._explicit_stop_requested)
-                    fence_code = "house_move_not_needed"
-                if fenced is not None:
-                    cancelled = settle(conn, head["id"], CANCELLED, expect=QUEUED, error=fenced,
-                                       reason_code=fence_code)
-                    if cancelled is not None:
-                        # TASK-2142: a requeued notice's re-armed row must not outlive it.
-                        from .service.turn_terminal_reservations import interrupt_protocol_reservation
-                        interrupt_protocol_reservation(
-                            conn, cancelled["turn_id"], audit={"cause": fenced, "by": "delivery_cancelled"})
-                    return None
-                if gate_blocks(conn, target, GateActor("delivery_claim", head["turn_id"]),
-                               exclude_owner_id=exempt_owner, exclude_gate_ids=forced) is not None:
-                    # A live system gate holds the head: it stays QUEUED with no
-                    # attempt spent and nothing written, and the target's FIFO
-                    # waits behind it. The first sweep after release claims it.
-                    # An explicit Stop above still settles under a gate.
-                    return None
-                from .service.session_lifecycle.recovery import NewSessionRecovery
+@dataclass(frozen=True)
+class _Message:
+    """One locked queued row and what its sender asked for."""
 
-                if NewSessionRecovery.refuse_accepted_replay(conn, head):
-                    return None
-                if (head.get("metadata_json") or {}).get("new_session_intent"):
-                    from .service.session_lifecycle.lifecycle import NewSessionLifecycle
+    head: Mapping[str, Any]
+    payload: dict
+    policy: SessionPolicy
+    unprotected: bool  # a private row an earlier version queued with its words
+    private: bool      # never steered
+    prefer_steer: bool
+    steer_only: bool
+    forced: frozenset  # the gates the user's Send now names
 
-                    if NewSessionLifecycle.skip_stale_claim(conn, head):
-                        return None
-                payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
-                policy = SessionPolicy(head.get("session_policy") or SessionPolicy.CONTINUE.value)
-                # TASK-3968: the session decides, not the marker: an earlier
-                # version queued private rows with their words and no marker.
-                unprotected = PROMPT_KEY not in payload and session_is_private(conn, payload.get("session_id"))
-                if unprotected and not (
-                    head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is not None
-                ):
-                    settle_unprotected(store, conn, head)
-                    return None
-                private = unprotected or PROMPT_KEY in payload  # never steered
-                prefer_steer = bool(payload.get("prefer_steer", True)) and not private
-                steer_only = is_steer_only(payload)
-                from .service.turn_admission import (
-                    classify_target, private_reservation, write_reservation,
-                )
-                # Same classified view save_turn admits against (TASK-1082). Only an
-                # unambiguous executing row is a steer target; a fenced reservation
-                # or several open rows fail closed (wait), never "newest row wins".
-                state = classify_target(conn, target, exclude_turn_id=head["turn_id"])
-                busy = not state.idle
-                active = state.executing
-                if active is None and state.kind == "reserved" and len(state.rows) == 1:
-                    # TASK-1067: a fallback reservation whose own delivery the target
-                    # already accepted is a committed start, not an idle fence. Later
-                    # deliveries steer into it (the bridge answers "not ready" until
-                    # the run registers) instead of queueing behind it.
-                    committed = conn.execute(sa_text("""
-                        SELECT 1 FROM inter_bot_deliveries
-                        WHERE turn_id=:turn_id AND status='DISPATCHING'
-                          AND transport_accepted_at IS NOT NULL
-                    """), {"turn_id": state.rows[0]["id"]}).first()
-                    if committed:
-                        active = state.rows[0]
-                if (busy and active is not None and is_auto(payload)
-                        and (head.get("delivery_mode") != "steer" or unsent_steer(head))
-                        and not on_same_card(conn, active, head.get("task_id"), payload)):
-                    # TASK-2773: an auto row steers only a turn on its own card;
-                    # otherwise it waits for that turn to end, for good. A
-                    # possibly-sent steer generation keeps its pinned target.
-                    converted = hold_for_next_turn(conn, head)
-                    if converted is None:
-                        return None
-                    if jumped:
-                        # It may not pass the held head as a wait row; look
-                        # for another jumper behind it instead.
-                        head, jumped, exempt_owner = held_head, False, held_exempt
-                        continue
-                    head = converted
-                    payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
-                    prefer_steer = False
-                # TASK-1243: the active run's own pinned capability decides; the
-                # bot's current answer only stands in for a run not bound yet.
-                provisional = _provisional_caps(steer_capable)
-                run_caps = provisional if active is None else run_steer_caps(
-                    backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"),
-                    provisional=provisional,
-                )
-                can_steer = NEXT in run_caps
-                if payload.get("voice_input"):
-                    from .service.steer_session import voice_steer_target_ready
 
-                    can_steer = can_steer and voice_steer_target_ready(
-                        conn, active, bot_id=target, user_id=payload.get("user"),
-                        session_id=payload.get("session_id"),
-                    )
-                elif (payload.get("user_text_steer") and prefer_steer
-                      and not (head.get("delivery_mode") == "steer" and head.get("target_turn_id"))):
-                    # A pinned steer generation keeps its retry (existing_steer
-                    # below); only an unsent row is fenced here.
-                    # TASK-3406: queued user text steers only a ready run in its
-                    # own conversation; otherwise it is an ordinary wait row
-                    # (later rows may still jump it, as before).
-                    from .service.ordinary_turn_queue import payload_steer_attachment_ids
-                    from .service.steer_session import voice_steer_target_ready
+@dataclass(frozen=True)
+class _Target:
+    """The bot's open turns, and the one a message could steer into."""
 
-                    # TASK-3718: stored images ride only a run that takes them.
-                    if payload_steer_attachment_ids(payload):
-                        can_steer = can_steer and IMAGES in run_caps
-                    prefer_steer = can_steer and voice_steer_target_ready(
-                        conn, active, bot_id=target, user_id=payload.get("user"),
-                        session_id=payload.get("session_id"),
-                    )
-                    if busy and not prefer_steer:
-                        # Record it as a wait row, so the jumper fence (TASK-1803/
-                        # 3257) treats it exactly like any other turn-end wait.
-                        conn.execute(sa_text("""
-                            UPDATE inter_bot_deliveries
-                            SET payload_json = jsonb_set(payload_json, '{prefer_steer}', 'false')
-                            WHERE id=:id AND status='QUEUED'
-                        """), {"id": head["id"]})
-                # TASK-1749: a forced chat row interrupts a run that takes `now`;
-                # any other run is never silently `next`-steered: the row waits
-                # for that turn to end, then starts past the hold.
-                # TASK-3968: a row sent from a selected conversation interrupts
-                # only a run in that conversation.
-                prefer_steer = prefer_steer or (
-                    bool(forced) and NOW in run_caps and not private
-                    and _same_conversation(conn, active, target, payload)
-                )
-                if steer_only and not can_steer:
-                    # TASK-1431: nothing here can be steered, so the row is not
-                    # needed; it never waits for or starts a turn.
-                    return settle_not_needed(conn, head["id"], UNSUPPORTED_BACKEND)
-                try:
-                    delivery_user_id = resolve_delivery_user(store.config, payload.get("user"))
-                except ValueError as exc:
-                    fail_unstarted(store, conn, head, str(exc), reason_code="user_unresolved")
-                    return None
-                if any(str(row.get("user_id") or "") != delivery_user_id for row in state.rows):
-                    return None
-                if busy and policy != SessionPolicy.CONTINUE:
-                    # Reset is an ordered precondition, never an interrupt. Wait until
-                    # the authoritative active turn ends; do not steer or rotate under it.
-                    return None
-                existing_steer = (
-                    head.get("delivery_mode") == "steer"
-                    and head.get("target_turn_id")
-                    and prefer_steer
-                )
-                rejected_same_turn = (
-                    head.get("delivery_mode") == "steer_rejected"
-                    and head.get("target_turn_id")
-                    and active
-                    and active["id"] == head["target_turn_id"]
-                )
-                if existing_steer:
-                    # A steer RPC may have reached the bridge even if the app timed
-                    # out before seeing its result. Always retry the SAME deterministic
-                    # RPC/message against the SAME turn until it proves not accepted;
-                    # only then may the dispatcher clear steer intent for idle fallback.
-                    status = STEERING
-                    target_turn_id = head["target_turn_id"]
-                    delivery_mode = "steer"
-                elif MaintenanceBarrier(conn, target).prepare(head) is not None:
-                    return None
-                elif busy:
-                    if active is None:
-                        # Reserved by another producer, or ambiguous open rows.
-                        return None
-                    if rejected_same_turn:
-                        # This exact active row definitively rejected the deterministic
-                        # steer RPC. Wait for it to end rather than hot-looping or
-                        # starting an overlapping fallback turn. A newer active row
-                        # may still be steered on the next claim.
-                        return None
-                    if can_steer and not prefer_steer and not jumped:
-                        # TASK-1758: this head waits for the turn to end; a
-                        # later steer row may still steer into that run.
-                        from .inter_bot_preclaim import load_steer_jumper, mark_waiting_for_turn_end
+    rows: Sequence[Mapping[str, Any]]
+    busy: bool
+    active: Mapping[str, Any] | None
+    caps: frozenset[str]
 
-                        mark_waiting_for_turn_end(conn, head["id"])
-                        jumper = load_steer_jumper(conn, head, store.config)
-                        if jumper is None or jumper["status"] != QUEUED:
-                            return None
-                        held_head, held_exempt = head, exempt_owner
-                        head, jumped, exempt_owner = jumper, True, None
-                        continue
-                    if not can_steer or not prefer_steer:
-                        return None
-                    status = STEERING
-                    target_turn_id = active["id"]
-                    delivery_mode = "steer"
-                elif steer_only:
-                    # Idle target: a steer_only row settles as not needed under this
-                    # lock, with no reservation and no fallback turn (TASK-1431).
-                    return settle_not_needed(conn, head["id"], NO_ACTIVE_RUN)
-                else:
-                    status = DISPATCHING
-                    target_turn_id = head["turn_id"]
-                    delivery_mode = "turn"
-                    user_id = delivery_user_id
-                    from .service.session_lifecycle.lifecycle import NewSessionLifecycle
 
-                    preparation = conn.begin_nested()
-                    payload, _, _ = NewSessionLifecycle.rotate_delivery_claim(
-                        conn, head=head, payload=payload,
-                        target_bot_id=target, user_id=user_id,
-                    )
-                    NewSessionLifecycle.bind_wait_predecessor(
-                        conn, head, bot_id=target, user_id=user_id,
-                    )
-                    user_prompt = head["message"]
-                    from . import inter_bot_batch
+def _payload(head) -> dict:
+    return head["payload_json"] if isinstance(head["payload_json"], dict) else {}
 
-                    # TASK-1252 S1: an idle opted-in bot drains the plain rows
-                    # behind this head in the same turn. The head keeps owning it.
-                    if not forced and inter_bot_batch.enabled(conn, target):
-                        followers = inter_bot_batch.take_followers(
-                            conn, head, user_id=user_id, config=store.config,
-                        )
-                        if followers:
-                            payload, user_prompt = inter_bot_batch.attach(
-                                conn, head, followers, payload,
-                            )
-                    assistant_message_id = payload.get("assistant_message_id")
-                    if unprotected:
-                        # A turn its bridge already accepted: reattach to that run
-                        # without writing the words again.
-                        user_prompt, payload = "", private_reservation(payload)
-                    if not write_reservation(
-                        conn,
-                        turn_id=head["turn_id"],
-                        bot_id=target,
-                        user_id=user_id,
-                        user_prompt=user_prompt,
-                        request_json=payload,
-                        trigger_message_id=head["user_message_id"],
-                        assistant_message_id=assistant_message_id,
-                    ):
-                        # Undo preparation, but settle the unusable queue head
-                        # in the outer transaction so it cannot wedge later work.
-                        preparation.rollback()
-                        return settle_refused_reservation(conn, head)
-                    preparation.commit()
-                    if forced:
-                        roster_send_now_turn(conn, bot_id=target, turn_id=head["turn_id"],
-                                             delivery_id=head["id"], gate_ids=forced)
-                row = conn.execute(sa_text("""
-                    UPDATE inter_bot_deliveries SET
-                        status=:status, attempt_count=attempt_count+1,
-                        dispatch_started_at=now(),
-                        lease_expires_at=now() + (:lease * interval '1 second'),
-                        claim_token=:claim_token, claim_owner=:claim_owner,
-                        target_turn_id=:target_turn_id, delivery_mode=:delivery_mode,
-                        kind=CASE WHEN :status='STEERING' THEN 'ADDITION' ELSE 'START' END,
-                        metadata_json=metadata_json || CAST(:claim_merge AS jsonb),
-                        next_retry_at=NULL, last_error=NULL, updated_at=now()
+
+@dataclass
+class _Claim:
+    """Choose the next action for one bot, inside its locked transaction.
+
+    ``run`` picks the row, ``may_run`` drops or holds one that must not run,
+    ``decide`` compares it with the bot's open turns, and ``steer`` or
+    ``start`` takes it.
+    """
+
+    store: Any
+    conn: Any
+    target: str
+    owner: str
+    lease_seconds: int
+    provisional_caps: frozenset[str]
+    #: The row being worked on, for the caller's error count.
+    working_on: str | None = None
+
+    def run(self) -> DeliveryRecord | None:
+        from .inter_bot_preclaim import load_steer_jumper, mark_waiting_for_turn_end
+        from .service.gate_steer_escalation import send_now_exemption
+
+        head, exempt_owner = self.first_row()
+        held = None  # TASK-1758: at most one steer row passes a held head
+        while head:
+            self.working_on = head["id"]
+            forced = send_now_exemption(self.conn, head)
+            if not self.may_run(head, exempt_owner, forced):
+                return None
+            step = self.decide(head, forced, jumped=held is not None)
+            if step is _PASS_HEAD:
+                mark_waiting_for_turn_end(self.conn, head["id"])
+                held = head, exempt_owner
+                head, exempt_owner = load_steer_jumper(self.conn, head, self.store.config), None
+            elif step is _BACK_TO_HEAD:
+                (head, exempt_owner), held = held, None
+            else:
+                return step
+        return None
+
+    def first_row(self) -> tuple[Mapping[str, Any] | None, str | None]:
+        """The row to consider, and the hold it may pass."""
+        from .inter_bot_preclaim import load_claim_head, load_user_bypass
+        from .service.turn_gates import live_gate_for_owner
+        from .service.user_stop_hold import hold_owner
+
+        conn, target, config = self.conn, self.target, self.store.config
+        # A user-Stop hold lets the user's own chat run ahead of the held
+        # backlog; every other gate still applies to it (TASK-1327).
+        if live_gate_for_owner(conn, hold_owner(target), fresh=True) is not None:
+            if head := load_user_bypass(conn, target, config):
+                return head, hold_owner(target)
+        # TASK-1749: the user's Send now row passes the gates it names.
+        head = load_user_bypass(conn, target, config, send_now=True)
+        return (load_claim_head(conn, target, config) if head is None else head), None
+
+    def may_run(self, head, exempt_owner: str | None, forced: frozenset) -> bool:
+        """Whether this row may go now; one that must never run is settled here."""
+        conn = self.conn
+        if head["status"] != QUEUED or head["available_at"] > datetime.now(timezone.utc):
+            return False
+        if self.store._explicit_stop_requested(conn, head["turn_id"]):
+            settle_stopped(conn, head["id"], head["turn_id"], expect=QUEUED)
+            return False
+        if self.cancel_unneeded(head):
+            return False
+        from .service.turn_gates import GateActor, gate_blocks
+
+        if gate_blocks(conn, self.target, GateActor("delivery_claim", head["turn_id"]),
+                       exclude_owner_id=exempt_owner, exclude_gate_ids=forced) is not None:
+            # A live system gate holds the head: it stays QUEUED with no
+            # attempt spent and nothing written, and the target's FIFO
+            # waits behind it. The first sweep after release claims it.
+            # An explicit Stop above still settles under a gate.
+            return False
+        from .service.session_lifecycle.recovery import NewSessionRecovery
+
+        if NewSessionRecovery.refuse_accepted_replay(conn, head):
+            return False
+        if (head.get("metadata_json") or {}).get("new_session_intent"):
+            from .service.session_lifecycle.lifecycle import NewSessionLifecycle
+
+            return not NewSessionLifecycle.skip_stale_claim(conn, head)
+        return True
+
+    def cancel_unneeded(self, head) -> bool:
+        """Cancel an automatic row whose reason to run is gone; True when it was."""
+        from .service.approval_fanout import claim_fence
+        from .service.house_continuation import claim_fence as house_move_fence
+
+        # TASK-1661: an approval notice whose approver lost eligibility (or
+        # whose card was decided) since enqueue is cancelled, not run.
+        reason, code = claim_fence(self.conn, head), "approval_fenced"
+        if reason is None:
+            # TASK-3935: so is a house move's follow-up after a Stop, or
+            # once another message already started the next turn.
+            reason = house_move_fence(self.conn, head, stop_requested=self.store._explicit_stop_requested)
+            code = "house_move_not_needed"
+        if reason is None:
+            return False
+        cancelled = settle(self.conn, head["id"], CANCELLED, expect=QUEUED, error=reason, reason_code=code)
+        if cancelled is not None:
+            # TASK-2142: a requeued notice's re-armed row must not outlive it.
+            from .service.turn_terminal_reservations import interrupt_protocol_reservation
+            interrupt_protocol_reservation(
+                self.conn, cancelled["turn_id"], audit={"cause": reason, "by": "delivery_cancelled"})
+        return True
+
+    def decide(self, head, forced: frozenset, *, jumped: bool):
+        """Settle, hold, steer or start one row that may run."""
+        conn = self.conn
+        message = self.read(head, forced)
+        if message.unprotected and not (
+            head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is not None
+        ):
+            settle_unprotected(self.store, conn, head)
+            return None
+        target = self.look_at_target(head)
+        if self.auto_row_waits(message, target):
+            converted = hold_for_next_turn(conn, head)
+            if converted is None:
+                return None
+            if jumped:
+                # It may not pass the held head as a wait row; look
+                # for another jumper behind it instead.
+                return _BACK_TO_HEAD
+            head = converted
+            message = replace(message, head=head, payload=_payload(head), prefer_steer=False)
+        can_steer, prefer_steer = self.steer_choice(message, target)
+        if message.steer_only and not can_steer:
+            # TASK-1431: nothing here can be steered, so the row is not
+            # needed; it never waits for or starts a turn.
+            return settle_not_needed(conn, head["id"], UNSUPPORTED_BACKEND)
+        try:
+            user_id = resolve_delivery_user(self.store.config, message.payload.get("user"))
+        except ValueError as exc:
+            fail_unstarted(self.store, conn, head, str(exc), reason_code="user_unresolved")
+            return None
+        if any(str(row.get("user_id") or "") != user_id for row in target.rows):
+            return None
+        if target.busy and message.policy != SessionPolicy.CONTINUE:
+            # Reset is an ordered precondition, never an interrupt. Wait until
+            # the authoritative active turn ends; do not steer or rotate under it.
+            return None
+        if head.get("delivery_mode") == "steer" and head.get("target_turn_id") and prefer_steer:
+            # A steer RPC may have reached the bridge even if the app timed
+            # out before seeing its result. Always retry the SAME deterministic
+            # RPC/message against the SAME turn until it proves not accepted;
+            # only then may the dispatcher clear steer intent for idle fallback.
+            return self.steer(head, head["target_turn_id"])
+        if MaintenanceBarrier(conn, self.target).prepare(head) is not None:
+            return None
+        if not target.busy:
+            if message.steer_only:
+                # Idle target: a steer_only row settles as not needed under this
+                # lock, with no reservation and no fallback turn (TASK-1431).
+                return settle_not_needed(conn, head["id"], NO_ACTIVE_RUN)
+            return self.start(message, user_id)
+        if target.active is None:
+            # Reserved by another producer, or ambiguous open rows.
+            return None
+        if head.get("delivery_mode") == "steer_rejected" and target.active["id"] == head.get("target_turn_id"):
+            # This exact active row definitively rejected the deterministic
+            # steer RPC. Wait for it to end rather than hot-looping or
+            # starting an overlapping fallback turn. A newer active row
+            # may still be steered on the next claim.
+            return None
+        if can_steer and prefer_steer:
+            return self.steer(head, target.active["id"])
+        # TASK-1758: this head waits for the turn to end; a later steer row may
+        # still steer into that run.
+        return _PASS_HEAD if can_steer and not jumped else None
+
+    def read(self, head, forced: frozenset) -> _Message:
+        payload = _payload(head)
+        # TASK-3968: the session decides, not the marker: an earlier
+        # version queued private rows with their words and no marker.
+        unprotected = PROMPT_KEY not in payload and session_is_private(self.conn, payload.get("session_id"))
+        private = unprotected or PROMPT_KEY in payload
+        return _Message(
+            head=head, payload=payload,
+            policy=SessionPolicy(head.get("session_policy") or SessionPolicy.CONTINUE.value),
+            unprotected=unprotected, private=private,
+            prefer_steer=bool(payload.get("prefer_steer", True)) and not private,
+            steer_only=is_steer_only(payload), forced=forced,
+        )
+
+    def look_at_target(self, head) -> _Target:
+        """Same classified view save_turn admits against (TASK-1082).
+
+        Only an unambiguous executing row is a steer target; a fenced
+        reservation or several open rows fail closed (wait), never "newest row
+        wins".
+        """
+        from .service.turn_admission import classify_target
+
+        state = classify_target(self.conn, self.target, exclude_turn_id=head["turn_id"])
+        active = state.executing
+        if active is None and state.kind == "reserved" and len(state.rows) == 1:
+            # TASK-1067: a fallback reservation whose own delivery the target
+            # already accepted is a committed start, not an idle fence. Later
+            # deliveries steer into it (the bridge answers "not ready" until
+            # the run registers) instead of queueing behind it.
+            committed = self.conn.execute(sa_text("""
+                SELECT 1 FROM inter_bot_deliveries
+                WHERE turn_id=:turn_id AND status='DISPATCHING'
+                  AND transport_accepted_at IS NOT NULL
+            """), {"turn_id": state.rows[0]["id"]}).first()
+            if committed:
+                active = state.rows[0]
+        # TASK-1243: the active run's own pinned capability decides; the
+        # bot's current answer only stands in for a run not bound yet.
+        caps = self.provisional_caps if active is None else run_steer_caps(
+            backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"),
+            provisional=self.provisional_caps,
+        )
+        return _Target(rows=state.rows, busy=not state.idle, active=active, caps=caps)
+
+    def auto_row_waits(self, message: _Message, target: _Target) -> bool:
+        """TASK-2773: an auto row steers only a turn on its own card.
+
+        Otherwise it waits for that turn to end, for good. A possibly-sent
+        steer generation keeps its pinned target.
+        """
+        head = message.head
+        return (target.busy and target.active is not None and is_auto(message.payload)
+                and (head.get("delivery_mode") != "steer" or unsent_steer(head))
+                and not on_same_card(self.conn, target.active, head.get("task_id"), message.payload))
+
+    def steer_choice(self, message: _Message, target: _Target) -> tuple[bool, bool]:
+        """Whether the running turn can take this row, and whether the row wants that."""
+        head, payload, active = message.head, message.payload, target.active
+        can_steer, prefer_steer = NEXT in target.caps, message.prefer_steer
+        if payload.get("voice_input"):
+            can_steer = can_steer and self.ready_in_own_conversation(active, payload)
+        elif (payload.get("user_text_steer") and prefer_steer
+              and not (head.get("delivery_mode") == "steer" and head.get("target_turn_id"))):
+            # A pinned steer generation keeps its retry (see ``decide``);
+            # only an unsent row is fenced here.
+            # TASK-3406: queued user text steers only a ready run in its
+            # own conversation; otherwise it is an ordinary wait row
+            # (later rows may still jump it, as before).
+            from .service.ordinary_turn_queue import payload_steer_attachment_ids
+
+            # TASK-3718: stored images ride only a run that takes them.
+            if payload_steer_attachment_ids(payload):
+                can_steer = can_steer and IMAGES in target.caps
+            prefer_steer = can_steer and self.ready_in_own_conversation(active, payload)
+            if target.busy and not prefer_steer:
+                # Record it as a wait row, so the jumper fence (TASK-1803/
+                # 3257) treats it exactly like any other turn-end wait.
+                self.conn.execute(sa_text("""
+                    UPDATE inter_bot_deliveries
+                    SET payload_json = jsonb_set(payload_json, '{prefer_steer}', 'false')
                     WHERE id=:id AND status='QUEUED'
-                    RETURNING *
-                """), {
-                    "id": head["id"],
-                    "status": status,
-                    "lease": max(60, lease_seconds),
-                    "claim_token": claim_token,
-                    "claim_owner": claim_owner,
-                    "target_turn_id": target_turn_id,
-                    "delivery_mode": delivery_mode,
-                    # TASK-2773: from here this generation may reach the bridge.
-                    "claim_merge": json.dumps(claimed_generation(head) if status == STEERING else {}),
-                }).mappings().first()
-                DeliveryTransitionEvents.stage(conn, row)
-                if row is not None:
-                    from .delivery import events
-                    from .delivery.state import EventKind
+                """), {"id": head["id"]})
+        # TASK-1749: a forced chat row interrupts a run that takes `now`;
+        # any other run is never silently `next`-steered: the row waits
+        # for that turn to end, then starts past the hold.
+        # TASK-3968: a row sent from a selected conversation interrupts
+        # only a run in that conversation.
+        prefer_steer = prefer_steer or (
+            bool(message.forced) and NOW in target.caps and not message.private
+            and _same_conversation(self.conn, active, self.target, payload)
+        )
+        return can_steer, prefer_steer
 
-                    # TASK-2480: per-attempt evidence starts at the claim.
-                    events.record(conn, row["id"], int(row.get("attempt_no") or 1), EventKind.CLAIMED,
-                                  {"mode": row.get("delivery_mode"), "turn_id": row.get("target_turn_id")})
-                break
-        return DeliveryRecord.from_mapping(row) if row else None
+    def ready_in_own_conversation(self, active, payload: dict) -> bool:
+        from .service.steer_session import voice_steer_target_ready
+
+        return voice_steer_target_ready(
+            self.conn, active, bot_id=self.target, user_id=payload.get("user"),
+            session_id=payload.get("session_id"),
+        )
+
+    def start(self, message: _Message, user_id: str) -> DeliveryRecord | None:
+        """Reserve the row's own turn on an idle bot, then take the row."""
+        from . import inter_bot_batch
+        from .service.gate_steer_escalation import roster_send_now_turn
+        from .service.session_lifecycle.lifecycle import NewSessionLifecycle
+        from .service.turn_admission import private_reservation, write_reservation
+
+        conn, head = self.conn, message.head
+        preparation = conn.begin_nested()
+        payload, _, _ = NewSessionLifecycle.rotate_delivery_claim(
+            conn, head=head, payload=message.payload, target_bot_id=self.target, user_id=user_id,
+        )
+        NewSessionLifecycle.bind_wait_predecessor(conn, head, bot_id=self.target, user_id=user_id)
+        user_prompt = head["message"]
+        # TASK-1252 S1: an idle opted-in bot drains the plain rows
+        # behind this head in the same turn. The head keeps owning it.
+        if not message.forced and inter_bot_batch.enabled(conn, self.target):
+            followers = inter_bot_batch.take_followers(
+                conn, head, user_id=user_id, config=self.store.config)
+            if followers:
+                payload, user_prompt = inter_bot_batch.attach(conn, head, followers, payload)
+        assistant_message_id = payload.get("assistant_message_id")
+        if message.unprotected:
+            # A turn its bridge already accepted: reattach to that run
+            # without writing the words again.
+            user_prompt, payload = "", private_reservation(payload)
+        if not write_reservation(
+            conn, turn_id=head["turn_id"], bot_id=self.target, user_id=user_id,
+            user_prompt=user_prompt, request_json=payload,
+            trigger_message_id=head["user_message_id"], assistant_message_id=assistant_message_id,
+        ):
+            # Undo preparation, but settle the unusable queue head
+            # in the outer transaction so it cannot wedge later work.
+            preparation.rollback()
+            return settle_refused_reservation(conn, head)
+        preparation.commit()
+        if message.forced:
+            roster_send_now_turn(conn, bot_id=self.target, turn_id=head["turn_id"],
+                                 delivery_id=head["id"], gate_ids=message.forced)
+        return self.take(head, DISPATCHING, kind="START", mode="turn", target_turn_id=head["turn_id"])
+
+    def steer(self, head, target_turn_id: str) -> DeliveryRecord | None:
+        # TASK-2773: from here this generation may reach the bridge.
+        return self.take(head, STEERING, kind="ADDITION", mode="steer", target_turn_id=target_turn_id,
+                         metadata=claimed_generation(head))
+
+    def take(self, head, status: str, *, kind: str, mode: str, target_turn_id: str,
+             metadata: dict | None = None) -> DeliveryRecord | None:
+        """Give the row to this worker under a new claim and lease."""
+        row = self.conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET
+                status=:status, attempt_count=attempt_count+1,
+                dispatch_started_at=now(),
+                lease_expires_at=now() + (:lease * interval '1 second'),
+                claim_token=:claim_token, claim_owner=:claim_owner,
+                target_turn_id=:target_turn_id, delivery_mode=:mode, kind=:kind,
+                metadata_json=metadata_json || CAST(:metadata AS jsonb),
+                next_retry_at=NULL, last_error=NULL, updated_at=now()
+            WHERE id=:id AND status='QUEUED'
+            RETURNING *
+        """), {
+            "id": head["id"], "status": status, "kind": kind, "mode": mode,
+            "lease": max(60, self.lease_seconds), "target_turn_id": target_turn_id,
+            "claim_token": f"claim-{uuid.uuid4().hex}", "claim_owner": self.owner,
+            "metadata": json.dumps(metadata or {}),
+        }).mappings().first()
+        DeliveryTransitionEvents.stage(self.conn, row)
+        if row is None:
+            return None
+        from .delivery import events
+        from .delivery.state import EventKind
+
+        # TASK-2480: per-attempt evidence starts at the claim.
+        events.record(self.conn, row["id"], int(row.get("attempt_no") or 1), EventKind.CLAIMED,
+                      {"mode": mode, "turn_id": target_turn_id})
+        return DeliveryRecord.from_mapping(row)
 
 
 def _same_conversation(conn, active, target: str, payload: dict) -> bool:

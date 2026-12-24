@@ -3,10 +3,8 @@
 ``DeliverySender`` admits every producer's sends. ``admit`` is the existing
 single-target route, byte-compatible; ``submit`` is a fan-out batch: one
 normal delivery per resolved target, each in its own target-locked
-transaction, in sorted target order. ``_admit_one`` is ``create_delivery``'s
-per-target body, extracted unchanged (its HTTP errors raise
-:class:`DeliveryRefused`, an ``HTTPException`` with the same status and
-detail), plus the ``steer_only`` mode.
+transaction, in sorted target order. A refusal is a :class:`DeliveryRefused`, an
+``HTTPException`` with its status and detail.
 """
 from __future__ import annotations
 
@@ -344,6 +342,98 @@ def _steer_only_receipt(
     return status_code, result
 
 
+def _author(request: Any, body: DeliveryCreate, sender: str) -> tuple[str, AuthorReference, bool]:
+    """(sender slug, author, is a System notice), or refused."""
+    try:
+        explicit_author = normalize_author(
+            body.author_entity_type,
+            body.author_entity_id,
+        )
+    except ValueError as exc:
+        raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
+    author = explicit_author or AuthorReference.bot(sender)
+    if body.remote_sender is not None:
+        sender, author = _remote_author(request, body)
+    system_notice = author.entity_type == "bot" and author.entity_id == SYSTEM_BOT_ID
+    if system_notice:
+        # TASK-2927: an automated notice (GitHub failure, monitor wake) lands
+        # in the owner's chat with the target, shown as System rather than
+        # as the owner. System is a presentation identity, not a runnable
+        # bot: service callers only, and only for a plain one-way notice.
+        _refuse_bot_privileged(request, ["author_entity_id"])
+        if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
+                or body.reset_requested or body.steer_only):
+            raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
+    elif body.owner_user_id is not None and body.remote_sender is None and author.entity_type != "bot":
+        # Remote mail also names its owner: the person whose connection carried it.
+        # A bot-authored service dispatch (a card one bot assigned another,
+        # TASK-3136) names the owner whose chat it lands in; owner_user_id
+        # is privileged, so a bot-capability caller is refused above.
+        raise DeliveryRefused(status_code=422, detail="owner_user_id is only for bot-authored or System deliveries")
+    return sender, author, system_notice
+
+
+def _refuse_unusable_pins(body: DeliveryCreate, bot: Any, target: str, privileged: list[str],
+                          *, remote: bool) -> None:
+    """Refuse a service dispatch, or a pinned field, that this send can't honour."""
+    # A service dispatch: fail typed before admission rather than leaving a
+    # FAILED row that also burns the caller's pinned UUID.
+    # Remote mail's owner only picks whose chat it lands in; it is ordinary
+    # bot mail, so chat bots take it like any local delivery.
+    dispatch_fields = [f for f in privileged if not (remote and f == "owner_user_id")]
+    service_dispatch = bool(dispatch_fields) or body.user_message_id is not None
+    if service_dispatch and bot is None:
+        raise DeliveryRefused(status_code=404, detail={
+            "error": "unknown_target", "detail": f"Unknown target bot {target!r}",
+        })
+    if service_dispatch and not (bot and durable_agent_backend(bot)):
+        # Service dispatch needs a durable agent turn; say so instead of
+        # leaving a FAILED row the caller would have to discover.
+        raise DeliveryRefused(status_code=422, detail={
+            "error": "target_not_durable",
+            "detail": f"Target bot {target!r} does not support durable agent delivery",
+        })
+    # A reset admits through NewSessionLifecycle, which mints its own identity
+    # and rotates the active thread, so neither pinned field survives it.
+    reset_requested = body.reset_requested
+    for pinned in ("session_id", "user_message_id"):
+        if getattr(body, pinned) is not None and reset_requested:
+            raise DeliveryRefused(status_code=422, detail=f"{pinned} cannot be combined with a session reset")
+    # Steering joins whatever turn is running, in the active thread, whose
+    # capability signs that turn's trigger, not the caller's pinned UUID.
+    for pinned in ("session_id", "user_message_id"):
+        if getattr(body, pinned) is not None and body.prefer_steer:
+            raise DeliveryRefused(status_code=422, detail=f"{pinned} requires prefer_steer=false")
+
+
+def _wire_text(body: DeliveryCreate, author: AuthorReference, backend: str | None) -> str:
+    """What the target reads: the message with its sender's line, or a verbatim command."""
+    # Maintenance is a harness command, not a conversational bot callback.
+    # Prefixing it with sender attribution prevents the CLI recognizing /compact.
+    # Keep author metadata on the durable row; never unwrap ordinary messages.
+    compact_maintenance = (
+        body.message_kind == "CONTEXT_MAINTENANCE"
+        and body.metadata.get("context_action") == "compact"
+    )
+    if compact_maintenance and (
+        backend != "claude-code"
+        or body.prefer_steer
+        or body.reply_mode == "waited"
+        or body.message.split(maxsplit=1)[0] != "/compact"
+    ):
+        raise DeliveryRefused(status_code=422, detail="Compaction maintenance requires an idle Claude /compact command")
+    if not compact_maintenance and _BARE_SLASH_COMMAND.fullmatch(body.message.strip()):
+        # A delivered "/new" arrives as sender-attributed text and resets nothing (TASK-1594).
+        raise DeliveryRefused(status_code=422, detail=(
+            f"A bare {body.message.strip()!r} is delivered as plain text, not run as a command. "
+            "To reset the target session, send your follow-up message with "
+            "session_policy='reset_retain_history' (or 'reset_without_history') and delivery='when_idle'."
+        ))
+    if compact_maintenance or body.raw_message:
+        return body.message
+    return _format_delivery_message(body.message, author)
+
+
 class DeliverySender:
     """Admits durable sends for every producer."""
 
@@ -450,33 +540,8 @@ class DeliverySender:
         privileged = _privileged_fields(body)
         _refuse_bot_privileged(request, privileged)
         on_gate = _gate_disposition(request, body, sender, target)
-        try:
-            explicit_author = normalize_author(
-                body.author_entity_type,
-                body.author_entity_id,
-            )
-        except ValueError as exc:
-            raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
-        author = explicit_author or AuthorReference.bot(sender)
+        sender, author, system_notice = _author(request, body, sender)
         remote = body.remote_sender is not None
-        if remote:
-            sender, author = _remote_author(request, body)
-        system_notice = author.entity_type == "bot" and author.entity_id == SYSTEM_BOT_ID
-        if system_notice:
-            # TASK-2927: an automated notice (GitHub failure, monitor wake) lands
-            # in the owner's chat with the target, shown as System rather than
-            # as the owner. System is a presentation identity, not a runnable
-            # bot: service callers only, and only for a plain one-way notice.
-            _refuse_bot_privileged(request, ["author_entity_id"])
-            if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
-                    or body.reset_requested or body.steer_only):
-                raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
-        elif body.owner_user_id is not None and not remote and author.entity_type != "bot":
-            # Remote mail also names its owner: the person whose connection carried it.
-            # A bot-authored service dispatch (a card one bot assigned another,
-            # TASK-3136) names the owner whose chat it lands in; owner_user_id
-            # is privileged, so a bot-capability caller is refused above.
-            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for bot-authored or System deliveries")
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -496,166 +561,154 @@ class DeliverySender:
                 self._refuse_unselectable, target, sender, bot_caller=author.entity_type == "bot",
             )
         caller = _signed_sender_context(request, sender) if author.entity_type == "bot" else None
-        sender_turn_id = caller.turn_id if caller else None
         metadata = dict(body.metadata)
         if caller is not None and author.entity_id == sender == caller.bot_id:
             from .inter_bot_failure import ORIGIN, FailureOrigin
 
             metadata[ORIGIN] = FailureOrigin.capture(caller)
-        target_bot = bots.get_bot(target)
-        target_exists = target_bot is not None
-        durable_capable = bool(target_bot and durable_agent_backend(target_bot))
+        bot = bots.get_bot(target)
         # Chat bots take deliveries as an ordinary chat turn (TASK-2817).
-        deliverable = bool(target_bot and accepts_delivery(target_bot))
-        if deliverable and not durable_capable:
+        deliverable = bool(bot and accepts_delivery(bot))
+        if deliverable and not durable_agent_backend(bot):
             metadata[NATIVE_TURN] = True
-        # A service dispatch: fail typed before admission rather than leaving a
-        # FAILED row that also burns the caller's pinned UUID.
-        # Remote mail's owner only picks whose chat it lands in; it is ordinary
-        # bot mail, so chat bots take it like any local delivery.
-        dispatch_fields = [f for f in privileged if not (remote and f == "owner_user_id")]
-        service_dispatch = bool(dispatch_fields) or body.user_message_id is not None
-        if service_dispatch and not target_exists:
-            raise DeliveryRefused(status_code=404, detail={
-                "error": "unknown_target", "detail": f"Unknown target bot {target!r}",
-            })
-        if service_dispatch and not durable_capable:
-            # Service dispatch needs a durable agent turn; say so instead of
-            # leaving a FAILED row the caller would have to discover.
-            raise DeliveryRefused(status_code=422, detail={
-                "error": "target_not_durable",
-                "detail": f"Target bot {target!r} does not support durable agent delivery",
-            })
-        # A reset admits through NewSessionLifecycle, which mints its own identity
-        # and rotates the active thread, so neither pinned field survives it.
-        reset_requested = body.reset_requested
-        for pinned in ("session_id", "user_message_id"):
-            if getattr(body, pinned) is not None and reset_requested:
-                raise DeliveryRefused(status_code=422, detail=f"{pinned} cannot be combined with a session reset")
-        # Steering joins whatever turn is running, in the active thread, whose
-        # capability signs that turn's trigger, not the caller's pinned UUID.
-        for pinned in ("session_id", "user_message_id"):
-            if getattr(body, pinned) is not None and body.prefer_steer:
-                raise DeliveryRefused(status_code=422, detail=f"{pinned} requires prefer_steer=false")
+        _refuse_unusable_pins(body, bot, target, privileged, remote=remote)
+        backend = (bot.agent_backend or bot.harness) if bot else None
         try:
-            delivery_user = resolve_delivery_user(
+            user_id = resolve_delivery_user(
                 self.service.config,
                 author.entity_id if author.entity_type == "user" else body.owner_user_id,
                 caller.user_id if caller is not None else None,
             )
-            policy = normalize_session_policy(
-                body.session_policy,
-                reset_session_before_delivery=body.reset_session_before_delivery,
-                retain_history=body.retain_history,
-            )
-            backend = (target_bot.agent_backend or target_bot.harness) if target_bot else None
-            automatic_reason = None
-            policy_was_explicit = any(
-                value is not None
-                for value in (
-                    body.session_policy,
-                    body.reset_session_before_delivery,
-                    body.retain_history,
-                )
-            )
-            # TASK-3303: an explicit "continue" keeps the session even when an
-            # automatic fresh session would be due. Server-owned: always
-            # overwritten, so caller metadata cannot claim or hide it.
-            metadata["_session_policy_explicit"] = policy_was_explicit
-            # A pinned thread is not the active one, so active-thread health must
-            # not reset anything on its behalf; and an automatic reset would drop
-            # a caller's pinned trigger UUID. A steer_only send never starts a
-            # turn, so it never takes the reset turn either.
-            from .service.task_session_route import routes_to_card
-
-            if (target_bot and policy.value == "continue" and not policy_was_explicit
-                    and body.session_id is None and body.user_message_id is None
-                    and not body.steer_only
-                    # TASK-3261: a send asking for another session (task or
-                    # fresh) never takes the current session's health reset.
-                    and not routes_to_card(body.task_id, body.message_kind, metadata)):
-                from .runtime_settings import RuntimeSettingsResolver
-                from .setting_definitions import setting_default
-
-                def thresholds() -> tuple[int, int, str, Any]:
-                    resolver = RuntimeSettingsResolver(
-                        self.service.config, bot=target_bot
-                    )
-                    warning = max(1, min(99, int(resolver.resolve(
-                        "agent_context_warning_percent",
-                        fallback=setting_default("agent_context_warning_percent", 75),
-                    ))))
-                    critical = max(
-                        warning + 1,
-                        min(100, int(resolver.resolve(
-                            "agent_context_critical_percent",
-                            fallback=setting_default("agent_context_critical_percent", 90),
-                        ))),
-                    )
-                    critical_policy = str(resolver.resolve(
-                        "agent_context_critical_policy",
-                        fallback=setting_default(
-                            "agent_context_critical_policy", "reset_retain_history"
-                        ),
-                    ))
-                    # The window can fall back to a global settings read too.
-                    window = _target_context_window(self.service.config, target_bot)
-                    return warning, critical, critical_policy, window
-
-                # TASK-2819: the settings read hits the DB on a cache miss.
-                warning_percent, critical_percent, critical_policy, ceiling = (
-                    await asyncio.to_thread(thresholds)
-                )
-                # A sync DB read; keep it off the serving loop (TASK-2672 soak).
-                health = await asyncio.to_thread(
-                    AgentContextStore(self.service.config).health,
-                    bot_id=target,
-                    user_id=delivery_user,
-                    backend=backend,
-                    configured_ceiling=ceiling,
-                    warning_ratio=warning_percent / 100,
-                    critical_ratio=critical_percent / 100,
-                )
-                policy, automatic_reason = preventive_session_policy(
-                    requested=policy,
-                    health_state=health["state"],
-                    configured_critical_policy=critical_policy,
-                    backend=backend,
-                )
-            if target_bot:
-                validate_session_policy(backend, policy)
+            policy, automatic_reason = await self._session_policy(
+                body, bot, target, user_id=user_id, backend=backend, metadata=metadata)
         except ValueError as exc:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise DeliveryRefused(status_code=503, detail=str(exc)) from exc
-
-        # Maintenance is a harness command, not a conversational bot callback.
-        # Prefixing it with sender attribution prevents the CLI recognizing /compact.
-        # Keep author metadata on the durable row; never unwrap ordinary messages.
-        compact_maintenance = (
-            body.message_kind == "CONTEXT_MAINTENANCE"
-            and body.metadata.get("context_action") == "compact"
+        payload, image_note = await self._payload(body, bot, target, user_id, _wire_text(body, author, backend))
+        dispatcher = self._dispatcher()  # refuses here, before anything is written
+        unknown, not_durable = admission_refusals(target)
+        record, duplicate = await self._enqueue(
+            dispatcher.store, body, payload, target=target, sender=sender, author=author, user_id=user_id, policy=policy,
+            metadata=metadata, reset_reason=body.reset_reason or automatic_reason, on_gate=on_gate,
+            sender_turn_id=caller.turn_id if caller else None,
+            refusal=unknown if bot is None else (None if deliverable else not_durable),
         )
-        if compact_maintenance and (
-            backend != "claude-code"
-            or body.prefer_steer
-            or body.reply_mode == "waited"
-            or body.message.split(maxsplit=1)[0] != "/compact"
-        ):
-            raise DeliveryRefused(status_code=422, detail="Compaction maintenance requires an idle Claude /compact command")
-        if not compact_maintenance and _BARE_SLASH_COMMAND.fullmatch(body.message.strip()):
-            # A delivered "/new" arrives as sender-attributed text and resets nothing (TASK-1594).
-            raise DeliveryRefused(status_code=422, detail=(
-                f"A bare {body.message.strip()!r} is delivered as plain text, not run as a command. "
-                "To reset the target session, send your follow-up message with "
-                "session_policy='reset_retain_history' (or 'reset_without_history') and delivery='when_idle'."
+        if not duplicate:
+            await dispatcher._emit(record)
+        if deliverable:
+            dispatcher.wake(target)
+        current = await asyncio.to_thread(dispatcher.store.get, record.id) or record
+        stored_payload = await asyncio.to_thread(dispatcher.store.payload, current.id) or {}
+        status_code, result = submission_result(
+            current,
+            duplicate=duplicate,
+            target_exists=bot is not None,
+            requested_delivery=(
+                AUTO if requested_auto(stored_payload)
+                else STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
+            ),
+        )
+        if stored_payload.get(STEER_ONLY_KEY):
+            status_code, result = _steer_only_receipt(current, status_code, result)
+        if system_notice or (body.owner_user_id is not None and author.entity_type == "bot"):
+            # TASK-2927/3136: the owner whose chat it reached, for the caller to verify.
+            result["owner_user_id"] = stored_payload.get("user")
+        if image_note:
+            result["image_warning"] = image_note
+        return status_code, result
+
+    async def _session_policy(self, body: DeliveryCreate, bot: Any, target: str, *, user_id: str,
+                              backend: str | None, metadata: dict[str, Any]) -> tuple[Any, str | None]:
+        """The session the send runs in, and why when the server chose a fresh one."""
+        from .service.task_session_route import routes_to_card
+
+        asked = (body.session_policy, body.reset_session_before_delivery, body.retain_history)
+        policy = normalize_session_policy(
+            body.session_policy,
+            reset_session_before_delivery=body.reset_session_before_delivery,
+            retain_history=body.retain_history,
+        )
+        explicit = any(value is not None for value in asked)
+        # TASK-3303: an explicit "continue" keeps the session even when an
+        # automatic fresh session would be due. Server-owned: always
+        # overwritten, so caller metadata cannot claim or hide it.
+        metadata["_session_policy_explicit"] = explicit
+        automatic_reason = None
+        # A pinned thread is not the active one, so active-thread health must
+        # not reset anything on its behalf; and an automatic reset would drop
+        # a caller's pinned trigger UUID. A steer_only send never starts a
+        # turn, so it never takes the reset turn either.
+        if (bot and policy.value == "continue" and not explicit
+                and body.session_id is None and body.user_message_id is None
+                and not body.steer_only
+                # TASK-3261: a send asking for another session (task or
+                # fresh) never takes the current session's health reset.
+                and not routes_to_card(body.task_id, body.message_kind, metadata)):
+            policy, automatic_reason = await self._preventive_policy(bot, target, user_id, backend, policy)
+        if bot:
+            validate_session_policy(backend, policy)
+        return policy, automatic_reason
+
+    async def _preventive_policy(self, bot: Any, target: str, user_id: str, backend: str | None,
+                                 policy: Any) -> tuple[Any, str | None]:
+        """Reset first when the target's context is nearly full (its own settings decide)."""
+        from .runtime_settings import RuntimeSettingsResolver
+        from .setting_definitions import setting_default
+
+        def thresholds() -> tuple[int, int, str, Any]:
+            resolver = RuntimeSettingsResolver(
+                self.service.config, bot=bot
+            )
+            warning = max(1, min(99, int(resolver.resolve(
+                "agent_context_warning_percent",
+                fallback=setting_default("agent_context_warning_percent", 75),
+            ))))
+            critical = max(
+                warning + 1,
+                min(100, int(resolver.resolve(
+                    "agent_context_critical_percent",
+                    fallback=setting_default("agent_context_critical_percent", 90),
+                ))),
+            )
+            critical_policy = str(resolver.resolve(
+                "agent_context_critical_policy",
+                fallback=setting_default(
+                    "agent_context_critical_policy", "reset_retain_history"
+                ),
             ))
-        verbatim = compact_maintenance or bool(body.raw_message)
-        formatted = body.message if verbatim else _format_delivery_message(body.message, author)
-        user_message: dict[str, Any] = {"role": "user", "content": formatted}
+            # The window can fall back to a global settings read too.
+            window = _target_context_window(self.service.config, bot)
+            return warning, critical, critical_policy, window
+
+        # TASK-2819: the settings read hits the DB on a cache miss.
+        warning_percent, critical_percent, critical_policy, ceiling = (
+            await asyncio.to_thread(thresholds)
+        )
+        # A sync DB read; keep it off the serving loop (TASK-2672 soak).
+        health = await asyncio.to_thread(
+            AgentContextStore(self.service.config).health,
+            bot_id=target,
+            user_id=user_id,
+            backend=backend,
+            configured_ceiling=ceiling,
+            warning_ratio=warning_percent / 100,
+            critical_ratio=critical_percent / 100,
+        )
+        return preventive_session_policy(
+            requested=policy,
+            health_state=health["state"],
+            configured_critical_policy=critical_policy,
+            backend=backend,
+        )
+
+    async def _payload(self, body: DeliveryCreate, bot: Any, target: str, user_id: str,
+                       text: str) -> tuple[dict[str, Any], str | None]:
+        """The turn request this delivery stores, and any warning about its images."""
+        user_message: dict[str, Any] = {"role": "user", "content": text}
         image_note = None
         if body.image_asset_ids:
-            image_ids, image_note = await self._delivery_images(body.image_asset_ids, target, target_bot)
+            image_ids, image_note = await self._delivery_images(body.image_asset_ids, target, bot)
             if image_ids:
                 user_message["attachment_ids"] = image_ids
         payload = {
@@ -663,7 +716,7 @@ class DeliverySender:
             "reply_mode": body.reply_mode,
             "prefer_steer": body.prefer_steer,
             "bot_id": target,
-            "user": delivery_user,
+            "user": user_id,
             "max_tokens": body.max_tokens,
             "temperature": body.temperature,
             "augment_memory": True if body.augment_memory is None else body.augment_memory,
@@ -681,48 +734,45 @@ class DeliverySender:
                     payload[ALIASES_KEY] = aliases
         if body.session_id is not None:
             await asyncio.to_thread(
-                self._require_owned_session, body.session_id, target, delivery_user)
+                self._require_owned_session, body.session_id, target, user_id)
             payload["session_id"] = body.session_id
-        dispatcher = self._dispatcher()
-        unknown, not_durable = admission_refusals(target)
-        refusal = unknown if not target_exists else (None if deliverable else not_durable)
-        # Admission is a synchronous DB transaction (target lock, row write, the
-        # commit-time delivery ledger); run it off the event loop (TASK-2552).
-        def admit() -> tuple[Any, bool]:
-            if policy.value != "continue":
-                from .service.session_lifecycle.intent import Admission, Continuity, NewSessionIntent, Origin
-                from .service.session_lifecycle.lifecycle import NewSessionLifecycle
+        return payload, image_note
 
-                intent = NewSessionIntent(
-                    bot_id=target, user_id=delivery_user, author=author,
-                    continuity=(Continuity.RETAIN if policy.value == "reset_retain_history"
-                                else Continuity.CLEAN),
-                    admission=Admission.WAIT, origin=Origin.BOT_DELIVERY,
-                    idempotency_key=body.idempotency_key or f"bot-reset:{uuid4()}",
-                    follow_up=body.message, reason=body.reset_reason or automatic_reason,
-                )
-                return NewSessionLifecycle(self.service).admit_bot_delivery(
-                    intent, payload=payload, metadata=metadata,
-                    sender_bot_id=sender, project_id=body.project_id, task_id=body.task_id,
-                    message_kind=body.message_kind, max_attempts=body.max_attempts,
-                    reset_reason=body.reset_reason or automatic_reason, producer="bot",
-                    on_gate=on_gate, sender_turn_id=sender_turn_id, refusal=refusal,
-                )
-            else:
-                return dispatcher.store.enqueue(
-                    sender_bot_id=sender, target_bot_id=target, message=body.message,
-                    payload=payload, author=author,
+    async def _enqueue(self, store: Any, body: DeliveryCreate, payload: dict[str, Any], *, target: str,
+                       sender: str, author: AuthorReference, user_id: str, policy: Any, metadata: dict[str, Any],
+                       reset_reason: str | None, **admission: Any) -> tuple[Any, bool]:
+        """Write the row (a reset through its own lifecycle); (record, already there)."""
+        common = {
+            "payload": payload, "metadata": metadata, "sender_bot_id": sender,
+            "project_id": body.project_id, "task_id": body.task_id, "message_kind": body.message_kind,
+            "max_attempts": body.max_attempts, "reset_reason": reset_reason, "producer": "bot",
+            **admission,
+        }
+
+        def write() -> tuple[Any, bool]:
+            if policy.value == "continue":
+                return store.enqueue(
+                    target_bot_id=target, message=body.message, author=author,
                     idempotency_key=body.idempotency_key or body.user_message_id,
-                    user_message_id=body.user_message_id,
-                    project_id=body.project_id, task_id=body.task_id,
-                    message_kind=body.message_kind, metadata=metadata,
-                    max_attempts=body.max_attempts, session_policy=policy,
-                    reset_reason=body.reset_reason or automatic_reason, producer="bot",
-                    on_gate=on_gate, sender_turn_id=sender_turn_id, refusal=refusal,
+                    user_message_id=body.user_message_id, session_policy=policy, **common,
                 )
+            from .service.session_lifecycle.intent import Admission, Continuity, NewSessionIntent, Origin
+            from .service.session_lifecycle.lifecycle import NewSessionLifecycle
+
+            intent = NewSessionIntent(
+                bot_id=target, user_id=user_id, author=author,
+                continuity=(Continuity.RETAIN if policy.value == "reset_retain_history"
+                            else Continuity.CLEAN),
+                admission=Admission.WAIT, origin=Origin.BOT_DELIVERY,
+                idempotency_key=body.idempotency_key or f"bot-reset:{uuid4()}",
+                follow_up=body.message, reason=reset_reason,
+            )
+            return NewSessionLifecycle(self.service).admit_bot_delivery(intent, **common)
 
         try:
-            record, duplicate = await asyncio.to_thread(admit)
+            # Admission is a synchronous DB transaction (target lock, row write, the
+            # commit-time delivery ledger); run it off the event loop (TASK-2552).
+            return await asyncio.to_thread(write)
         except SystemGateRefused as exc:
             # TASK-2853: a definite, typed refusal (reason, owner, expiry), never a bare 503.
             raise DeliveryRefused(status_code=exc.status_code,
@@ -733,29 +783,6 @@ class DeliverySender:
             raise DeliveryRefused(status_code=exc.status_code, detail=exc.detail) from exc
         except ValueError as exc:
             raise DeliveryRefused(status_code=409, detail=str(exc)) from exc
-        if not duplicate:
-            await dispatcher._emit(record)
-        if deliverable:
-            dispatcher.wake(target)
-        current = await asyncio.to_thread(dispatcher.store.get, record.id) or record
-        stored_payload = await asyncio.to_thread(dispatcher.store.payload, current.id) or {}
-        status_code, result = submission_result(
-            current,
-            duplicate=duplicate,
-            target_exists=target_exists,
-            requested_delivery=(
-                AUTO if requested_auto(stored_payload)
-                else STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
-            ),
-        )
-        if stored_payload.get(STEER_ONLY_KEY):
-            status_code, result = _steer_only_receipt(current, status_code, result)
-        if system_notice or (body.owner_user_id is not None and author.entity_type == "bot"):
-            # TASK-2927/3136: the owner whose chat it reached, for the caller to verify.
-            result["owner_user_id"] = stored_payload.get("user")
-        if image_note:
-            result["image_warning"] = image_note
-        return status_code, result
 
     async def _delivery_images(
         self, asset_ids: list[str], target: str, target_bot: Any,
