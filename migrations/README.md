@@ -57,6 +57,12 @@ What this slice does NOT provide:
 - **Drift detection.** That comes in a later slice, along with schema reconstruction
   and retiring runtime DDL.
 
+## Where schema changes go
+
+Every new table, column, index, constraint, trigger or function is an Alembic
+revision. `tests/test_schema_ddl_ratchet.py` counts the runtime DDL still left in
+`src/` and fails when any file gains some.
+
 ## Changing an ops or gate table
 
 The ops reconciler runs from its own pinned image. Raise the number in
