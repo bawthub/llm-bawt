@@ -11,7 +11,9 @@ API flow for video generation:
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -27,27 +29,43 @@ DEFAULT_TIMEOUT = 60.0
 
 NO_XAI_KEY = f"An xAI API key is required for the grok media provider (connect xAI in {MODELS_SETTINGS})"
 
+
+class _CurrentKey(httpx.Auth):
+    """Look the key up for every request: Studio keeps one client for the life
+    of the process, so a key connected or rotated later has to reach it."""
+
+    def __init__(self, resolve: Callable[[], str]):
+        self._resolve = resolve
+
+    async def async_auth_flow(self, request: httpx.Request) -> AsyncIterator[httpx.Request]:
+        key = await asyncio.to_thread(self._resolve)
+        if not key:
+            raise RuntimeError(NO_XAI_KEY)
+        request.headers["Authorization"] = f"Bearer {key}"
+        yield request
+
+
 class GrokMediaClient(MediaClient):
     """xAI media generation client using httpx."""
 
     def __init__(self, api_key: str | None = None, base_url: str = XAI_BASE_URL, config=None):
-        # The stored xAI connection first, then the legacy env vars (TASK-1612).
-        self.api_key = resolve_media_api_key(
-            config, "xai", ("XAI_API_KEY", "LLM_BAWT_XAI_API_KEY"), explicit=api_key, config_attr="XAI_API_KEY",
-        )
+        self._explicit_key = api_key
+        self._config = config
         self.base_url = base_url.rstrip("/")
-
-        if not self.api_key:
-            logger.warning("GrokMediaClient: %s", NO_XAI_KEY)
-
         self._client = httpx.AsyncClient(
             verify=shared_tls(),
             base_url=self.base_url,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers={"Content-Type": "application/json"},
+            auth=_CurrentKey(lambda: self.api_key),
             timeout=httpx.Timeout(DEFAULT_TIMEOUT, connect=10.0),
+        )
+
+    @property
+    def api_key(self) -> str:
+        """The stored xAI connection first, then the legacy env vars (TASK-1612)."""
+        return resolve_media_api_key(
+            self._config, "xai", ("XAI_API_KEY", "LLM_BAWT_XAI_API_KEY"),
+            explicit=self._explicit_key, config_attr="XAI_API_KEY",
         )
 
     async def close(self):
@@ -71,8 +89,6 @@ class GrokMediaClient(MediaClient):
         num_outputs: int = 1,
     ) -> GenerationResult:
         """Submit a video or image generation request to xAI."""
-        if not self.api_key:
-            raise RuntimeError(NO_XAI_KEY)
         if media_type == "video":
             return await self._generate_video(
                 prompt=prompt,

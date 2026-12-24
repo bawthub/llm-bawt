@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 from llm_bawt.media.clients import grok_media, openai_images
@@ -32,6 +33,26 @@ def keyless(monkeypatch):
 def test_keyless_generate_raises_settings_hint(keyless, client_cls):
     with pytest.raises(RuntimeError, match="Settings"):
         asyncio.run(client_cls().generate("x", "image", "m"))
+
+
+def test_a_key_connected_later_reaches_the_client_studio_already_holds(monkeypatch):
+    current, sent = {"key": ""}, []
+    monkeypatch.setattr(grok_media, "resolve_media_api_key", lambda *a, **k: current["key"])
+
+    def reply(request):
+        sent.append(request.headers["Authorization"])
+        return httpx.Response(200, json={"request_id": "job", "status": "pending"})
+
+    async def scenario():
+        client = grok_media.GrokMediaClient()
+        client._client._transport = httpx.MockTransport(reply)
+        with pytest.raises(RuntimeError, match="Settings"):
+            await client.generate("x", "video", "m")
+        for current["key"] in ("first", "rotated"):
+            await client.generate("x", "video", "m")
+
+    asyncio.run(scenario())
+    assert sent == ["Bearer first", "Bearer rotated"]
 
 
 def _local_video(monkeypatch, running):
