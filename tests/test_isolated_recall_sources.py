@@ -188,7 +188,9 @@ async def test_postgres_read_projects_bounded_excerpt_without_legacy_mutating_se
     assert "m.content ~* :exact_0" in exact and "m.content ILIKE :exact_1" in exact
     assert "__EXACT_ANY__" not in exact
     # One substring pass over history serves every exact tier (TASK-2738).
+    # The role is checked before a message's text is read (TASK-4028).
     assert exact.count("m.content ~* :exact_any") == 1
+    assert "CASE WHEN m.role IN ('user', 'assistant') THEN m.content ~* :exact_any END" in exact
     assert db.timeouts == [4000]
 
 

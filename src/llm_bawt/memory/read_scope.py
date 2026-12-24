@@ -94,9 +94,13 @@ _NO_AUTHOR = ("(COALESCE(m.author_entity_type, '') = ''"
 
 # Recall searches a positive public partition map, not an exclusion filter.
 # Unknown authors, sessions without a user, summaries and deleted sessions do
-# not establish provenance. The caller's own history uses the same rule.
+# not establish provenance. The caller's own history uses the same rule. The
+# :parts list repeats the join so PostgreSQL never searches another bot's
+# partition, and the role check comes first so long system notes, never
+# returnable, are dropped before their text or word list is read (TASK-4028).
 PUBLIC_HISTORY_AUTHORITY = f"""
-    m.bot_id = p.partition AND s.bot_id = p.source_bot AND s.user_id = :user
+    m.bot_id = ANY(CAST(:parts AS text[])) AND m.role IN ('user', 'assistant')
+    AND m.bot_id = p.partition AND s.bot_id = p.source_bot AND s.user_id = :user
     AND {LIVE_SESSION}
     AND (({_by_human(':user')})
       OR ({_by_own_bot('p.source_bot')})

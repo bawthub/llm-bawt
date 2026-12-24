@@ -420,7 +420,12 @@ class MessageSource(PostgresSource):
                          if clauses else "0")
                 # One regex alternation reads each message once; one ILIKE per
                 # literal re-read every long message per literal (TASK-2738).
-                .replace("__EXACT_ANY__", "m.content ~* :exact_any" if clauses else "FALSE")
+                # CASE checks the role before the text is read, and keeps the
+                # trigram index out: it matched nearly every message for these
+                # patterns and re-read long system notes in full, which recall
+                # can never return (TASK-4028).
+                .replace("__EXACT_ANY__", "CASE WHEN m.role IN ('user', 'assistant')"
+                                          " THEN m.content ~* :exact_any END" if clauses else "FALSE")
                 .replace("__LEXICAL_ORDER__", _WINDOW_LEXICAL_ORDER if windowed else ""))
 
     def extra_params(self, scope: RecallScope, query: str) -> dict:
