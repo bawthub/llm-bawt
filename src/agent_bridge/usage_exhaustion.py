@@ -5,7 +5,8 @@ be confused with a transient error (rate limit, overload, 5xx, auth, setup).
 Only exhaustion triggers the per-bot secondary model; everything else follows
 the ordinary failure path.
 
-Precedence: auth -> overload/5xx -> structured provider quota code -> not quota.
+Precedence: spending-limit code -> auth -> overload/5xx -> structured provider
+quota code or HTTP 402 -> not quota. xAI sends its spending limit as a 403.
 Only structured, provider-scoped codes count. The single text rule is the
 native Claude main-loop terminal result with status 429, anchored to the
 CLI's own "You've hit your <window> limit" wording.
@@ -27,6 +28,9 @@ _QUOTA_CODES = frozenset({
     "usage_limit_exceeded",
     "1113",                    # Z.AI: balance exhausted
 })
+
+#: xAI: "<team>:spending-limit".
+_SPENDING_LIMIT_SUFFIX = ":spending-limit"
 
 _AUTH_STATUSES = frozenset({401, 403})
 _OVERLOAD_STATUSES = frozenset({500, 502, 503, 504, 529})
@@ -75,6 +79,8 @@ def classify(
     main-loop terminal ResultMessage) and status is 429.
     """
     c, t = _norm(code), _norm(error_type)
+    if c.endswith(_SPENDING_LIMIT_SUFFIX):
+        return Verdict(True, "code:spending-limit")
     if status in _AUTH_STATUSES or c in _AUTH_CODES or t in _AUTH_CODES:
         return Verdict(False, "auth")
     if status in _OVERLOAD_STATUSES or c in _OVERLOAD_CODES or t in _OVERLOAD_CODES:
@@ -83,6 +89,8 @@ def classify(
         return Verdict(True, "proxy_marker")
     if c in _QUOTA_CODES or t in _QUOTA_CODES:
         return Verdict(True, f"code:{c or t}")
+    if status == 402:
+        return Verdict(True, "status:402")
     if native_claude_result and status == 429 and message and _CLAUDE_LIMIT_RE.match(message):
         return Verdict(True, "claude_limit")
     return _NO
@@ -91,10 +99,10 @@ def classify(
 def classify_payload(payload: Mapping[str, Any] | None, *, status: int | None = None) -> Verdict:
     """Classify a provider JSON error body (``{"error": {...}}`` or flat)."""
     if not isinstance(payload, Mapping):
-        return Verdict(False, "auth") if status in _AUTH_STATUSES else _NO
-    err = payload.get("error", payload)
+        return classify(status=status)
+    err = payload.get("error")
     if not isinstance(err, Mapping):
-        err = {}
+        err = payload  # flat, or xAI's {"code": ..., "error": "<text>"}
     info = err.get("codexErrorInfo") or payload.get("codexErrorInfo")
     return classify(
         status=status,

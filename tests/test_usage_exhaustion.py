@@ -15,6 +15,8 @@ from agent_bridge.usage_exhaustion import PROXY_MARKER, classify, classify_paylo
         (dict(code="usageLimitExceeded"), "code:usagelimitexceeded"),
         (dict(status=429, code=1113), "code:1113"),
         (dict(status=429, marker=True), "proxy_marker"),
+        (dict(status=403, code="team-blocked:spending-limit"), "code:spending-limit"),  # xAI
+        (dict(status=402), "status:402"),
     ],
 )
 def test_quota_cases(kwargs, reason):
@@ -53,6 +55,8 @@ def test_payload_shapes():
     assert classify_payload({"codexErrorInfo": "usageLimitExceeded"})
     assert classify_payload({"error": {"code": "1113", "message": "余额不足"}}, status=429)
     assert classify_payload({PROXY_MARKER: True}, status=429)
+    assert classify_payload({"code": "team-blocked:spending-limit", "error": "limit reached"}, status=403)  # xAI
+    assert classify_payload(None, status=402)
     assert not classify_payload({"error": {"type": "rate_limit_error"}}, status=429)
     assert not classify_payload({"error": {"type": "overloaded_error"}}, status=529)
     assert not classify_payload(None, status=429)

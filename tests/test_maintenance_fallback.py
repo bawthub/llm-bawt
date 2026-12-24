@@ -34,7 +34,9 @@ class _StatusError(Exception):
 
 
 def _spend(headers=None):
-    return _StatusError(403, "personal-team-blocked:spending-limit", headers)
+    error = _StatusError(403, headers=headers)
+    error.body = {"code": "personal-team-blocked:spending-limit"}
+    return error
 
 
 class Clock:

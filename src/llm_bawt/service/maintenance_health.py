@@ -15,8 +15,9 @@ success.
 State is process-local: a restart forgets failures, and the next scheduled run
 of that job re-records them.
 
-``classify_failure`` is the shared error classifier slice B's failover uses:
-it reads the provider's error *code* first and the HTTP status second.
+``classify_failure`` is the error classifier slice B's failover uses: out of
+credit is decided by ``agent_bridge.usage_exhaustion``, as for bot turns, and
+the HTTP status decides the rest.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
+
+from agent_bridge.usage_exhaustion import classify_payload
 
 from ..utils.provider_errors import ProviderError, causes, is_timeout
 from .logging import get_service_logger
@@ -41,7 +44,6 @@ UNAVAILABLE = "unavailable"
 EMPTY_RESPONSE = "empty_response"
 UNKNOWN = "unknown"
 
-_SPENDING_CODE = re.compile(r"[\w-]*:spending-limit|insufficient_quota", re.I)
 _STATUS_IN_TEXT = re.compile(r"(?:error code|status(?: code)?|HTTP)[:\s]+(\d{3})", re.I)
 
 
@@ -58,20 +60,26 @@ def _status_of(error: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _error_body(error: BaseException) -> Any:
+    """The provider's JSON error reply. The SDK's own ``body`` drops xAI's code."""
+    try:
+        return error.response.json()
+    except Exception:  # noqa: BLE001 - no response, not JSON, or an unread stream
+        return getattr(error, "body", None)
+
+
 def classify_failure(error: BaseException) -> str:
     """Error class for a failed model call.
 
-    Code before status: a 403 is ``spending_limit`` only when the provider's
-    code says so; a bare 403 is ``auth``. 429 is always ``rate_limit``.
+    ``spending_limit`` needs the provider's structured code or a 402, never
+    message text: failing over on a rate-limit blip would burn paid credit.
     """
     text = str(error)
     status = _status_of(error)
-    if status == 429:
-        # Never spending_limit, whatever the message text says: failing over
-        # on a rate-limit blip would burn paid credit.
-        return RATE_LIMIT
-    if status == 402 or (status in (None, 403) and _SPENDING_CODE.search(text)):
+    if any(classify_payload(_error_body(cause), status=status) for cause in causes(error)):
         return SPENDING_LIMIT
+    if status == 429:
+        return RATE_LIMIT
     if status in (401, 403):
         return AUTH
     if is_timeout(error) or "timed out" in text.lower():

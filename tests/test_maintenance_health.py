@@ -4,6 +4,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
+import openai
 import pytest
 
 from llm_bawt.service import maintenance_health as mh
@@ -12,9 +14,10 @@ from llm_bawt.utils.provider_errors import ProviderError
 
 
 class _StatusError(Exception):
-    def __init__(self, status: int, text: str = ""):
+    def __init__(self, status: int, text: str = "", body: dict | None = None):
         super().__init__(text or f"Error code: {status}")
         self.status_code = status
+        self.body = body
 
 
 class APITimeoutError(Exception):
@@ -31,8 +34,18 @@ def _raised_from(cause: Exception, text: str = "no reply") -> ProviderError:
     return error
 
 
+def _openai_error(status: int, body: dict) -> Exception:
+    """The exception the OpenAI SDK raises for one HTTP error reply."""
+    request = httpx.Request("POST", "https://model.example.test")
+    return openai.OpenAI(api_key="synthetic")._make_status_error_from_response(
+        httpx.Response(status, json=body, request=request))
+
+
 @pytest.mark.parametrize("error, expected", [
-    (_StatusError(403, "Error code: 403 - {'code': 'personal-team-blocked:spending-limit'}"), mh.SPENDING_LIMIT),
+    (_openai_error(403, {"code": "personal-team-blocked:spending-limit", "error": "limit reached"}), mh.SPENDING_LIMIT),
+    (_openai_error(429, {"error": {"code": "insufficient_quota", "message": "quota"}}), mh.SPENDING_LIMIT),
+    (_openai_error(429, {"error": {"code": "rate_limit_exceeded", "message": "slow down"}}), mh.RATE_LIMIT),
+    (_raised_from(_openai_error(429, {"error": {"type": "insufficient_quota"}})), mh.SPENDING_LIMIT),
     (_StatusError(402), mh.SPENDING_LIMIT),
     (_StatusError(429, "rate limited"), mh.RATE_LIMIT),
     (_StatusError(403, "forbidden"), mh.AUTH),
@@ -40,7 +53,6 @@ def _raised_from(cause: Exception, text: str = "no reply") -> ProviderError:
     (_StatusError(503), mh.UNAVAILABLE),
     (TimeoutError("read timed out"), mh.TIMEOUT),
     (ValueError("weird"), mh.UNKNOWN),
-    (ProviderError("OpenAI API Error - Error code: 403 - {'code': 'personal-team-blocked:spending-limit'}"), mh.SPENDING_LIMIT),
     (ProviderError("OpenAI API Error - slow down", status_code=429), mh.RATE_LIMIT),
     (_raised_from(APITimeoutError()), mh.TIMEOUT),
     (_raised_from(APIConnectionError()), mh.UNAVAILABLE),
@@ -61,7 +73,7 @@ def _only(health):
 def test_repeated_failures_collapse_into_one_row_and_success_clears_it():
     health = MaintenanceHealth()
     inner = MagicMock()
-    inner.query.side_effect = _StatusError(403, "personal-team-blocked:spending-limit")
+    inner.query.side_effect = _StatusError(403, body={"code": "personal-team-blocked:spending-limit"})
     client = _client(health, inner)
     for _ in range(3):
         with pytest.raises(_StatusError):
