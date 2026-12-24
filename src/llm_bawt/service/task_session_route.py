@@ -106,6 +106,11 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
            "warm": CACHE_WARM_SECONDS}).mappings().first()
 
 
+# Repeats the predicate of ix_inter_bot_delivery_task_aliases, so it is used.
+_NAMES_CARD = ("payload_json ? 'task_aliases'"
+               " AND payload_json->'task_aliases' ?| CAST(:refs AS text[])")
+
+
 def card_aliases(conn, task_ref: str) -> list[str]:
     """Every name of the card, upper-cased: ``TASK-N`` and its id.
 
@@ -114,11 +119,9 @@ def card_aliases(conn, task_ref: str) -> list[str]:
     none of those in the last week matches its own name only.
     """
     ref = task_ref.strip()
-    found = conn.execute(text("""
+    found = conn.execute(text(f"""
         SELECT payload_json->'task_aliases' FROM inter_bot_deliveries
-        WHERE created_at > now() - interval '7 days'
-          AND payload_json ? 'task_aliases'
-          AND payload_json->'task_aliases' ?| CAST(:refs AS text[])
+        WHERE created_at > now() - interval '7 days' AND {_NAMES_CARD}
         ORDER BY created_at DESC LIMIT 1
     """), {"refs": [ref, ref.upper(), ref.lower()]}).scalar()
     names = {ref.upper()}

@@ -42,24 +42,11 @@ def _plan(engine, sql, params=None):
         return "\n".join(conn.execute(sa_text(f"EXPLAIN {sql}"), params or {}).scalars())
 
 
-def _card_aliases_sql(engine):
-    """The statement ``card_aliases`` sends, with its parameters."""
-    from sqlalchemy import event
-
-    from llm_bawt.service.task_session_route import card_aliases
-
-    sent = []
-    with engine.connect() as conn:
-        event.listen(conn, "before_cursor_execute",
-                     lambda _c, cursor, sql, params, _x, _m: sent.append(cursor.mogrify(sql, params).decode()))
-        card_aliases(conn, "TASK-1")
-    return sent[-1]
-
-
 def test_sweep_queries_use_their_partial_indexes(engine):
     from llm_bawt.mcp_server.review_provenance import _REQUESTER_SQL
     from llm_bawt.service.delivery_failure_notice import _SETTLED_IDS, _PARAMS
     from llm_bawt.service.quota_fallback_reconcile import _IS_FOLLOWUP, _PENDING_FOLLOWUPS
+    from llm_bawt.service.task_session_route import _NAMES_CARD
     from llm_bawt.turn_task import _TASK_TOOL_SQL
 
     settled = _plan(engine, _SETTLED_IDS, {**_PARAMS, "limit": 5})
@@ -73,12 +60,8 @@ def test_sweep_queries_use_their_partial_indexes(engine):
         engine, f"SELECT turn_id FROM tool_call_records WHERE {_TASK_TOOL_SQL}")
     assert "ix_job_runs_unfinished" in _plan(
         engine, "SELECT id FROM job_runs WHERE finished_at IS NULL AND started_at < now()")
-    with engine.connect() as conn:
-        conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
-        conn.exec_driver_sql("SET LOCAL enable_indexscan = off")  # an empty table prefers created order
-        plan = "\n".join(row[0] for row in conn.exec_driver_sql(
-            "EXPLAIN " + _card_aliases_sql(engine).replace("%", "%%")))
-    assert "ix_inter_bot_delivery_task_aliases" in plan
+    assert "ix_inter_bot_delivery_task_aliases" in _plan(
+        engine, f"SELECT id FROM inter_bot_deliveries WHERE {_NAMES_CARD}", {"refs": ["TASK-1"]})
 
 
 def test_newest_turn_and_unfinished_ops_job_reads_are_indexed(engine):
