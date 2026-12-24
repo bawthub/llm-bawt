@@ -248,15 +248,16 @@ def test_has_unread_wakes_the_job_for_a_kept_window():
                           "('mydash','p1','user','x',:p,0,'bot','vex',NULL)"),
                      {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
         conn.commit()
-        # Never read yet: the first pass starts on the next new message.
-        assert cm.has_unread(conn, "my-dash") is False
+        # Never read yet (TASK-4051): turns inside the first pass's lookback are waiting, older ones aren't.
+        assert cm.has_unread(conn, "my-dash", now=NOW) is True
+        assert cm.has_unread(conn, "my-dash", now=NOW + cm.FIRST_PASS_LOOKBACK) is False
     # A failed first pass still leaves its turns unread, so the job retries it.
     stats = cm.extract_new_turns(engine, "messages", "my-dash", lambda t, d, k: None, now=NOW)
     assert stats["failed"] == 1
     with engine.connect() as conn:
-        assert cm.has_unread(conn, "my-dash") is True
+        assert cm.has_unread(conn, "my-dash", now=NOW) is True
         cm._set_cursor(conn, "my-dash", NOW.timestamp() - 2 * 3600)
-        assert cm.has_unread(conn, "my-dash") is True
+        assert cm.has_unread(conn, "my-dash", now=NOW) is True
         # Read through the user turn: a bot-sent probe after it is not unread.
         cm._set_cursor(conn, "my-dash", NOW.timestamp() - 3600)
-        assert cm.has_unread(conn, "my-dash") is False
+        assert cm.has_unread(conn, "my-dash", now=NOW) is False

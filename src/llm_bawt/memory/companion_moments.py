@@ -355,13 +355,14 @@ def lagging_bots(conn, *, now: datetime, grace: timedelta = EXTRACTION_GRACE) ->
     return lagging
 
 
-def has_unread(conn, bot_id: str) -> bool:
-    """Whether a bot's moment pass has turns left to read past its cursor.
+def has_unread(conn, bot_id: str, *, now: datetime) -> bool:
+    """Whether a companion bot's moment pass has turns left to read.
 
     The summarization job only runs on fresh conversation, so a window kept
     after a failed call, or a backlog past MAX_WINDOWS_PER_RUN, would wait
     for the user's next message without this. A bot with no cursor yet has
-    never had a pass; its first pass stores its lower bound as the cursor.
+    never had a pass: its first one reads back FIRST_PASS_LOOKBACK, so turning
+    companion memory on takes effect without a new message (TASK-4051).
     """
     from .message_store import MESSAGES_PARENT
 
@@ -369,7 +370,7 @@ def has_unread(conn, bot_id: str) -> bool:
         return False
     cursor = get_cursor(conn, bot_id)
     if cursor is None:
-        return False
+        cursor = now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()
     return conn.execute(text(
         f"SELECT 1 FROM {MESSAGES_PARENT} WHERE bot_id=:b AND timestamp > :after "
         "AND role IN ('user', 'assistant') AND NOT COALESCE(recalled_history, FALSE) "

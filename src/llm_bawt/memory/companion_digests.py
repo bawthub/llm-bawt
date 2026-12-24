@@ -190,6 +190,16 @@ def _load_summaries(conn, messages_table: str) -> list[SourceSummary]:
             for r in rows if (person := person_key(r["user_id"]))]
 
 
+def first_roll_up_due(conn, messages_table: str, bot_id: str, *, keep_recent: int) -> bool:
+    """Whether a bot with no digests yet has summaries to make them from (TASK-4051)."""
+    if conn.execute(text(f"SELECT 1 FROM {TABLE} WHERE bot_id=:b LIMIT 1"), {"b": bot_id}).first():
+        return False
+    by_person: dict[str, list[SourceSummary]] = {}
+    for summary in _load_summaries(conn, messages_table):
+        by_person.setdefault(summary.user_id, []).append(summary)
+    return any(plan_weeks(theirs, keep_recent, [])[0] for theirs in by_person.values())
+
+
 # --------------------------------------------------------------------------- LLM
 
 def write_digest(client: Any, config: Any, bot_id: str, build: Build) -> str | None:
