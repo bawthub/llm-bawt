@@ -89,7 +89,10 @@ class LeaderSidePumps:
     async def run_pass(self, emit: Emit) -> None:
         """One pass over every pump."""
         if getattr(self.store, "engine", None) is not None:
-            await self._settle_session_receipts(emit)
+            try:
+                await self._settle_session_receipts(emit)
+            except Exception:  # retained in the DB; the next pass retries
+                logger.exception("Session receipt pass failed")
         if self.talk_replies is not None and (self.talk_reply_task is None or self.talk_reply_task.done()):
             self.talk_reply_task = asyncio.create_task(
                 self.talk_replies.drain(self.store, self.service._turn_log_store),

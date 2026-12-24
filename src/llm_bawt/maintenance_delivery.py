@@ -68,7 +68,7 @@ class MaintenanceBarrier:
             "SELECT * FROM turn_logs WHERE id=:id AND bot_id=:target"
         ), {"id": source_id, "target": self.target}).mappings().first()
         if source is None:
-            raise RuntimeError("Maintenance source turn is missing; refusing to release queued work")
+            return None  # Deleted (cancelled or wiped): nothing is left to wait for.
         pending = {"turn_id": source_id, "published": False}
         if barrier != pending:
             metadata["maintenance_barrier"] = pending

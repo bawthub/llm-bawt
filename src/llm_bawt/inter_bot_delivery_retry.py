@@ -608,7 +608,7 @@ def restart_retry_recovered(store: InterBotDeliveryStore) -> list[DeliveryRecord
     repeat from inserting a second child.
 
     Each delivery gets its own transaction in the admission lock order
-    (target lock, then rows): ``recover_expired`` holds delivery row locks
+    (target lock, then rows): ``recover_expired`` holds a delivery row lock
     without the target lock, so retrying inside it would invert that order.
     Returns the inserted children.
     """

@@ -125,6 +125,17 @@ def settle_expired_accepted(conn, row) -> None:
                                    audit={"cause": "recovery_window_expired"})
 
 
+def fail_reserved_turn(conn, turn_id: str, error: str) -> None:
+    """End the never-started turn of a delivery that just failed.
+
+    Left open, a reserved turn makes its bot look busy and holds its queue.
+    """
+    from .service.turn_terminal_reservations import interrupt_protocol_reservation
+
+    interrupt_protocol_reservation(conn, turn_id, status="error",
+                                   error_text=error[:4000], audit={"cause": "delivery_failed"})
+
+
 class InterBotDeliveryStore:
     """PostgreSQL outbox with FIFO-per-target claims and durable recovery."""
 
@@ -868,9 +879,7 @@ class InterBotDeliveryStore:
                     "UPDATE inter_bot_deliveries SET outcome='unknown' WHERE id=:id RETURNING *"
                 ), {"id": row["id"]}).mappings().first()
             if row:
-                from .service.turn_terminal_reservations import interrupt_protocol_reservation
-                interrupt_protocol_reservation(conn, row["turn_id"], status="error",
-                                               error_text=error[:4000], audit={"cause": "delivery_failed"})
+                fail_reserved_turn(conn, row["turn_id"], error)
         return DeliveryRecord.from_mapping(row) if row else None
 
     def mark_failed(self, delivery_id: str, error: str) -> DeliveryRecord | None:
@@ -890,9 +899,7 @@ class InterBotDeliveryStore:
         """), {"id": delivery_id, "error": error[:4000]}).mappings().first()
         DeliveryTransitionEvents.stage(conn, row)
         if row:
-            from .service.turn_terminal_reservations import interrupt_protocol_reservation
-            interrupt_protocol_reservation(conn, row["turn_id"], status="error",
-                                           error_text=error[:4000], audit={"cause": "delivery_failed"})
+            fail_reserved_turn(conn, row["turn_id"], error)
         return DeliveryRecord.from_mapping(row) if row else None
 
     @staticmethod

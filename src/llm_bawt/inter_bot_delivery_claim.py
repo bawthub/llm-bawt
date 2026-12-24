@@ -23,10 +23,45 @@ from .sessions.private_prompts import (
     PROMPT_KEY, UNPROTECTED_MESSAGE, UNPROTECTED_STEER_MESSAGE, session_is_private,
 )
 from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
+from .utils.error_text import is_bad_input
 
 QUEUED = "QUEUED"
 STEERING = "STEERING"
 DISPATCHING = "DISPATCHING"
+
+
+# A queued row whose claim keeps raising holds its bot's whole queue. It waits
+# longer after each failure, then fails with the reason so the queue moves on.
+MAX_CLAIM_ERRORS = 5
+CLAIM_ERROR_BACKOFF_SECONDS = 5
+
+
+def note_claim_error(store, target: str, delivery_id: str, exc: Exception) -> None:
+    """Count a failed claim on its row; fail the row once it has had enough."""
+    from .service.turn_admission import lock_target
+
+    error = f"{type(exc).__name__}: {exc}"[:500]
+    with store.engine.begin() as conn:
+        lock_target(conn, target)
+        head = conn.execute(sa_text(
+            "SELECT * FROM inter_bot_deliveries WHERE id=:id AND status='QUEUED' FOR UPDATE"
+        ), {"id": delivery_id}).mappings().first()
+        if head is None:
+            return
+        metadata = head["metadata_json"] if isinstance(head["metadata_json"], dict) else {}
+        count = int(metadata.get("claim_errors") or 0) + 1
+        if count >= MAX_CLAIM_ERRORS:
+            fail_unstarted(store, conn, head, f"Could not be started after {count} tries: {error}",
+                           reason_code="claim_failed")
+            return
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET last_error=:error, updated_at=now(),
+                metadata_json=CAST(:metadata AS jsonb),
+                available_at=now() + make_interval(secs => :delay)
+            WHERE id=:id
+        """), {"id": delivery_id, "error": error,
+               "metadata": json.dumps({**metadata, "claim_errors": count}, default=str),
+               "delay": CLAIM_ERROR_BACKOFF_SECONDS * 2 ** (count - 1)})
 
 
 class DeliveryClaim:
@@ -53,6 +88,22 @@ class DeliveryClaim:
         target = target_bot_id.strip().lower()
         if inbox_run is not None and inbox_run.bot_id != target:
             return None
+        attempt: dict[str, str] = {}
+        try:
+            return DeliveryClaim._claim(
+                store, target, attempt, claim_owner=claim_owner, steer_capable=steer_capable,
+                lease_seconds=lease_seconds, inbox_run=inbox_run,
+            )
+        except Exception as exc:
+            if "id" in attempt and is_bad_input(exc):
+                note_claim_error(store, target, attempt["id"], exc)
+            raise
+
+    def _claim(
+        store, target: str, attempt: dict[str, str], *, claim_owner: str,
+        steer_capable: bool | frozenset[str], lease_seconds: int, inbox_run: InboxRunBinding | None,
+    ) -> DeliveryRecord | None:
+        """The claim transaction; ``attempt["id"]`` is the row it was working on."""
         claim_token = f"claim-{uuid.uuid4().hex}"
         from .service.turn_admission import lock_target
         from .service.turn_gates import GateActor, gate_blocks, live_gate_for_owner
@@ -87,6 +138,8 @@ class DeliveryClaim:
 
             jumped = False  # TASK-1758: at most one steer row passes a held head
             while True:
+                if head:
+                    attempt["id"] = head["id"]
                 forced = send_now_exemption(conn, head) if head else frozenset()
                 if (
                     not head

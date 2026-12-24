@@ -432,7 +432,11 @@ class InterBotDeliveryDispatcher:
                 # the workers, so no sweep may claim anything after it.
                 break
             try:
-                await self._recover_expired()
+                try:
+                    await self._recover_expired()
+                except Exception:
+                    # New messages still go out; the next sweep retries this.
+                    logger.exception("lease recovery failed; dispatching anyway")
                 if self._stop_event.is_set():
                     # stop() may have detached/cancelled workers during recovery.
                     break

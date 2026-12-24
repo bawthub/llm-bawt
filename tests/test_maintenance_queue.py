@@ -192,6 +192,13 @@ def test_fifo_heads_keep_independent_publication_receipts(rig):
     assert [event["assistant_message_id"] for event in events] == ["assistant", "assistant"]
 
 
+def test_a_deleted_source_turn_releases_the_queue(rig):
+    assert blocked(rig)
+    with rig.engine.begin() as conn:
+        conn.execute(text("DELETE FROM turn_logs WHERE id='compact'"))
+    assert not blocked(rig)
+
+
 def test_new_compaction_between_publish_and_claim_is_fenced(rig):
     finish(rig)
     asyncio.run(rig.queue.publish_ready("fixture"))

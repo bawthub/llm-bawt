@@ -69,6 +69,15 @@ def names_infrastructure(exc: BaseException) -> bool:
     return False
 
 
+def is_bad_input(exc: BaseException) -> bool:
+    """True when this one row or job is at fault, so it alone is failed.
+
+    False for database trouble (outage, lock timeout, deadlock), which passes.
+    """
+    return type(exc).__name__ in {"DataError", "IntegrityError"} or not (
+        isinstance(exc, StoreUnavailable) or names_infrastructure(exc))
+
+
 @contextmanager
 def store_errors(action: str) -> Iterator[None]:
     """Raise :class:`StoreUnavailable` ("Couldn't {action}") for a driver error.

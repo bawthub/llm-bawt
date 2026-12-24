@@ -586,7 +586,7 @@ class ReservationContended(RuntimeError):
 
 
 # The head read is unlocked, so the row's producer can change before it is
-# locked (recover_expired re-arms without the target lock). Retry, bounded.
+# locked (lease recovery re-arms without the target lock). Retry, bounded.
 _REVOKE_ATTEMPTS = 3
 _PRODUCER_CHANGED = object()
 
@@ -747,9 +747,9 @@ def activate_hold(
     here, or it sees this gate. Lock order: sorted target locks, then every
     producer row a revoke will lock (``_lock_producers``), then the captured
     turn rows (``_lock_rows``), then member rows.
-    No path locks a producer row before its target lock, and the one
-    multi-row delivery locker without a target lock (``recover_expired``)
-    also locks in ordinal order, so no cycle forms. Only a job-owned gate's
+    No path locks a producer row before its target lock, and lease recovery,
+    which takes no target lock, holds one delivery row at a time, so no
+    cycle forms. Only a job-owned gate's
     members are steered; an operator gate's roster exists for revocation and
     the C1 exemption (``control_state='not_needed'``).
 
@@ -796,10 +796,10 @@ def activate_hold(
 def _lock_producers(conn, rows) -> None:
     """Lock every producer row the capture will revoke, one table per statement in its canonical order.
 
-    Per-member locking would take deliveries in bot/created order, while
-    ``recover_expired`` locks lease-expired deliveries in ordinal order with
-    no target lock: two such rows in opposite orders deadlock. Each producer
-    is picked exactly as ``_lock_open_reservation`` picks it.
+    Per-member locking would take rows in bot/created order, while a path
+    without a target lock may take several in this one (``purge_ops`` for
+    approvals): opposite orders deadlock. Each producer is picked exactly as
+    ``_lock_open_reservation`` picks it.
     """
     payloads = [_reservation_payload(row["request_json"]) for row in rows
                 if row["status"] == RESERVED and not has_execution_evidence(row)]

@@ -429,9 +429,9 @@ def test_activation_takes_target_locks_in_sorted_order(gated):
 
 
 @pytest.mark.integration
-def test_activation_locks_producers_in_ordinal_order_like_recover_expired(gated):
-    """recover_expired locks lease-expired deliveries in ordinal order with no
-    target lock; activation must take the same order or the two deadlock."""
+def test_activation_locks_producers_in_ordinal_order(gated):
+    """Activation locks deliveries in ordinal order, so a path holding the
+    lower one without a target lock can always take the higher."""
     store = gated.store
     first_bot, second_bot = gated.bot(), gated.bot()  # sorted: first_bot locks first
     deliveries, low = _claimed_delivery(gated, second_bot)  # lower ordinal, later bot
@@ -447,8 +447,8 @@ def test_activation_locks_producers_in_ordinal_order_like_recover_expired(gated)
         activation.start()
         try:
             wait_blocked_by(store.engine, pid, activation)
-            # recover_expired's next row: free, because activation waits on the
-            # lower ordinal before it locks any higher one.
+            # The next row is free: activation waits on the lower ordinal
+            # before it locks any higher one.
             recover.execute(sa_text("SELECT 1 FROM inter_bot_deliveries WHERE id=:id FOR UPDATE NOWAIT"),
                             {"id": high.id})
         finally:
