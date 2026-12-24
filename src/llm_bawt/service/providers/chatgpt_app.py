@@ -30,8 +30,8 @@ _pending: dict[str, auth.PendingSignIn] = {}
 
 
 class ChatGPTAppLogin(RotatingLogin):
-    """The connected account. Used inside the adapter's transaction, whose lock
-    also covers other app workers."""
+    """The connected account, renewed only by the one app process: a renewal
+    waiting to be saved lives in its memory."""
 
     label = "ChatGPT app"
 
