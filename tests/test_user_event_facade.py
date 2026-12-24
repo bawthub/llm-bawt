@@ -136,7 +136,7 @@ def test_thread_switched_still_starts_a_daemon_without_running_transport(monkeyp
 def test_delegated_ops_fixture_records_public_subscriber_events_without_a_database(monkeypatch):
     """Catch fixture interface drift before the private-PG integration gate."""
     from tests import test_ops_approvals_pg as delegated
-    monkeypatch.setattr(delegated, "ToolApprovalPolicyStore", lambda *a, **kw: object())
+    monkeypatch.setattr(delegated, "approval_store", lambda engine: object())
     api = SimpleNamespace(
         rig=SimpleNamespace(engine=object()),
         client=SimpleNamespace(app=SimpleNamespace(include_router=Mock(), dependency_overrides={})),
