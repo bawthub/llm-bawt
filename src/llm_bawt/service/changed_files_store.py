@@ -52,7 +52,8 @@ logger = logging.getLogger(__name__)
 _WORKTREE_SEGMENT = re.compile(r"/\.worktrees/([^/]+)/")
 _VALID_KINDS = {"added", "modified", "deleted", "renamed"}
 
-DEFAULT_DIFFBLOBS_FS_ROOT = "/var/lib/llm-bawt/turn-diffs"
+# Inside the media volume: elsewhere the container drops it at the next update.
+DEFAULT_DIFFBLOBS_FS_ROOT = "/var/lib/llm-bawt/media/turn-diffs"
 
 _DIFF_BLOB_BACKEND: "BlobBackend | None" = None
 _DIFF_BLOB_RESOLVED = False

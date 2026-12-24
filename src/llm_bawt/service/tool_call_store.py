@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 # once and cached; if it can't be built (fs misconfig, S3 creds missing) the
 # write path degrades to the legacy tool_call_result_payloads table so a result
 # is never lost. Default FS root keeps dev/test working without S3.
-DEFAULT_TOOLBLOBS_FS_ROOT = "/var/lib/llm-bawt/tool-results"
+# Inside the media volume: elsewhere the container drops it at the next update.
+DEFAULT_TOOLBLOBS_FS_ROOT = "/var/lib/llm-bawt/media/tool-results"
 
 _TOOL_BLOB_BACKEND: "BlobBackend | None" = None
 _TOOL_BLOB_RESOLVED = False
