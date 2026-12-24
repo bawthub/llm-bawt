@@ -735,8 +735,10 @@ An operator setting up a new installation must:
    `git archive "$sha" | docker build --build-arg SOURCE_SHA="$sha" -f Dockerfile.app-cpu -t "$tag" -`.
    Set `LLM_BAWT_OPS_RECONCILER_IMAGE` to its immutable image ID/digest and
    `LLM_BAWT_OPS_RECONCILER_SOURCE_SHA` to that full SHA. Preserve historical
-   images/volumes while jobs are active. When a release changes reconciler code
-   or raises `migrations/ops_schema_version`, rebuild and repin the reconciler;
+   images/volumes while jobs are active. When a release changes reconciler code,
+   changes a delivery module listed in `src/llm_bawt/ops/outside_modules.txt`
+   (`scripts/image-pin-drift` reports this) or raises
+   `migrations/ops_schema_version`, rebuild and repin the reconciler;
    restarting it will not load changes from the checkout. Other migrations need
    no repin: the reconciler runs on a database newer than its image as long as
    the ops tables match that number. `make ops-images SHA=<landed sha>`

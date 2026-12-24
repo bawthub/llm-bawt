@@ -6,7 +6,8 @@ silent drift: the next unrelated recreate suddenly ships it. For each project
 directory given, this renders the Compose config through scripts/compose-secrets
 (so .env interpolation is the real one), resolves every service's declared image
 to an image ID, and compares it with the running container's image ID. It also
-reports ops jobs whose list of known mounts is behind their container.
+reports ops jobs whose list of known mounts is behind their container, and an
+ops image older than the delivery rules it shares with the app.
 
 Prints one line per drifted service and exits 1 when any drift exists, 0 when
 none, 2 when it could not check. With --ping-url and --ping-token-file it pings
@@ -149,6 +150,24 @@ def worker_skew(project_dir: str) -> list[tuple[str, str]]:
     return []
 
 
+def stale_delivery_rules(project_dir: str) -> list[tuple[str, str]]:
+    """Delivery modules (turn admission, turn gates, settlement) that changed
+    since the ops image was built. The app and the ops service apply them to
+    the same tables, so both must run the same version (TASK-3994)."""
+    built = _env(project_dir).get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
+    listing = Path(project_dir, "src", "llm_bawt", "ops", "outside_modules.txt")
+    if not built or not listing.exists():
+        return []
+    paths = ["src/" + line.replace(".", "/") + ".py" for line in listing.read_text().splitlines()
+             if line.startswith("llm_bawt.delivery.")]
+    changed = _run(["git", "diff", "--name-only", built, "HEAD", "--", *paths], cwd=project_dir).split()
+    if not changed:
+        return []
+    return [(f"delivery-rules/{built}", f"ops service image built from {built[:8]} has older delivery rules than the"
+                                        f" app ({', '.join(Path(p).stem for p in changed)}): rebuild it with"
+                                        f" scripts/build-ops-images and recreate app + ops-reconciler")]
+
+
 def job_mounts(project_dir: str) -> list[tuple[str, str]]:
     """Ops jobs that would refuse because their container has a mount they
     don't list (TASK-3905). The llm-bawt app compares, since it can read the
@@ -189,7 +208,7 @@ def main() -> int:
     drift: list[tuple[str, str]] = []
     try:
         for directory in args.project_dirs:
-            drift += check(directory) + worker_skew(directory) + job_mounts(directory)
+            drift += check(directory) + worker_skew(directory) + stale_delivery_rules(directory) + job_mounts(directory)
     except Exception as exc:  # a broken check must not look clean
         print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
