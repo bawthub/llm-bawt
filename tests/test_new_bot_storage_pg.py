@@ -167,7 +167,7 @@ def test_repeat_delivery_bootstrap_takes_no_table_locks(new_bot):
     """TASK-3320: a second delivery bootstrap (catalog already current) runs no locking DDL."""
     from sqlalchemy import event
 
-    from llm_bawt.inter_bot_delivery_schema import bootstrap_delivery_schema
+    from llm_bawt.delivery.schema import bootstrap_delivery_schema
 
     with new_bot.engine.begin() as conn:
         bootstrap_delivery_schema(conn)

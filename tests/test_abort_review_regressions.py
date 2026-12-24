@@ -417,7 +417,7 @@ def test_agent_worker_carries_the_bridge_abort_cause_to_the_turn_row(store, monk
     """TASK-1231B: the worker's turn_cancelled branch passes the bridge's cause on."""
     from dataclasses import fields
     from agent_bridge.abort_contract import HOST_SHUTDOWN
-    from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+    from llm_bawt.delivery.retry import restart_abort_cause
     from llm_bawt.service.turn_stream_context import TurnStreamContext
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
     from tests.test_turn_termination import finalizer_context, lease_worker

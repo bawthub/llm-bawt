@@ -52,7 +52,7 @@ def test_auto_contradicts_queue_if_busy_and_a_wait_is_when_idle() -> None:
 
 
 def test_http_body_without_prefer_steer_is_auto_and_explicit_flags_are_not() -> None:
-    from llm_bawt.inter_bot_send import BatchDeliveryCreate, DeliveryCreate
+    from llm_bawt.delivery.send import BatchDeliveryCreate, DeliveryCreate
 
     def body(**kw):
         return DeliveryCreate(target_bot_id="b", message="m", **kw)
@@ -374,7 +374,7 @@ def test_await_delivery_surfaces_failed_terminal(monkeypatch) -> None:
 
 
 def test_a_held_auto_row_still_reports_auto_and_no_longer_steers():
-    from llm_bawt.inter_bot_auto_delivery import AUTO_KEY, is_auto, requested_auto
+    from llm_bawt.delivery.auto import AUTO_KEY, is_auto, requested_auto
 
     held = {AUTO_KEY: "held", "prefer_steer": False}
     assert requested_auto(held) and not is_auto(held)
@@ -387,7 +387,7 @@ def test_a_held_auto_row_still_reports_auto_and_no_longer_steers():
     ({"steer_generation": 1}, False),  # claimed before the field existed: ambiguous
 ])
 def test_unsent_steer_needs_a_newer_generation_than_the_claim(metadata, unsent):
-    from llm_bawt.inter_bot_auto_delivery import unsent_steer
+    from llm_bawt.delivery.auto import unsent_steer
 
     assert unsent_steer({"delivery_mode": "steer", "metadata_json": metadata}) is unsent
     assert unsent_steer({"delivery_mode": None, "metadata_json": metadata}) is False
@@ -401,7 +401,7 @@ def test_unsent_steer_needs_a_newer_generation_than_the_claim(metadata, unsent):
     ({"delivery_mode": "steer", "metadata_json": {}}, None),           # legacy: unknown
 ])
 def test_unclaim_hands_back_only_a_generation_this_attempt_first_claimed(row, after):
-    from llm_bawt.inter_bot_auto_delivery import claimed_generation, unclaim, unsent_steer
+    from llm_bawt.delivery.auto import claimed_generation, unclaim, unsent_steer
 
     meta = {**row["metadata_json"], **claimed_generation(row)}
     merged = unclaim(meta)

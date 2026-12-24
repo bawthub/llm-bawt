@@ -15,12 +15,12 @@ import pytest
 from sqlalchemy import event, text
 from sqlmodel import Session
 
-from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
-from llm_bawt.inter_bot_preclaim import load_claim_head
+from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
+from llm_bawt.delivery.preclaim import load_claim_head
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.prompt_capabilities import resolve_prompt_target
+from llm_bawt.delivery.prompt_capabilities import resolve_prompt_target
 from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
 from llm_bawt.service.prompt_delivery_state import receipt
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
@@ -65,8 +65,9 @@ class LocalDeliveryStore:
             payload = dict(kwargs["payload"], user_message_id=message_id,
                            inter_bot_delivery_id=delivery_id, inter_bot_turn_id=turn_id,
                            inter_bot_bridge_request_id="req_delivery_" + delivery_id[9:])
+            author = kwargs.get("author") or AuthorReference.bot(kwargs["sender_bot_id"])
             values = dict(id=delivery_id, sender=kwargs["sender_bot_id"],
-                          author_type=kwargs["author"].entity_type, owner=kwargs["author"].entity_id, target=kwargs["target_bot_id"],
+                          author_type=author.entity_type, owner=author.entity_id, target=kwargs["target_bot_id"],
                           message=kwargs["message"], key=kwargs["idempotency_key"],
                           message_id=message_id, turn_id=turn_id,
                           payload=json.dumps(payload), meta=json.dumps(kwargs["metadata"]))
@@ -128,7 +129,7 @@ def rig(tmp_path, monkeypatch):
             idempotency_key TEXT UNIQUE, status TEXT DEFAULT 'QUEUED', attempt_count INTEGER DEFAULT 0,
             max_attempts INTEGER DEFAULT 5, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP, available_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            transport_accepted_at TEXT, last_error TEXT, response_model TEXT, response_chars INTEGER,
+            transport_accepted_at TEXT, delivered_at TEXT, last_error TEXT, response_model TEXT, response_chars INTEGER,
             next_retry_at TEXT, claim_token TEXT, claim_owner TEXT, lease_expires_at TEXT,
             session_policy TEXT DEFAULT 'continue', lane TEXT DEFAULT 'normal',
             delivery_mode TEXT, batch_head_id TEXT, kind TEXT, target_turn_id TEXT)"""))
@@ -583,6 +584,7 @@ def test_persistent_schedule_enqueue_retry_retains_original_session(rig, status,
 def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkeypatch):
     import copy
     import llm_bawt.bots as bots
+    from llm_bawt import route_dispatch_gate
     from llm_bawt.service import message_routing
 
     other_id = "disposable-schedule-bot-two"
@@ -605,7 +607,7 @@ def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkey
 
     monkeypatch.setattr(message_routing.MessageRouter, "_ensure_schema", lambda self: None)
     monkeypatch.setattr(message_routing.MessageRouter, "preview", preview)
-    monkeypatch.setattr(message_routing, "route_opted_in", lambda *args: True)
+    monkeypatch.setattr(route_dispatch_gate, "route_opted_in", lambda *args: True)
     job = rig.worker.store.create(
         owner=OWNER, bot_id=BOT, name="Automatic automation", prompt="Literal saved prompt",
         now=NOW, timing=PromptTiming(kind="interval", interval_seconds=60,

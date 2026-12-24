@@ -5,10 +5,24 @@ from sqlalchemy import text
 
 from agent_bridge.maintenance import is_new_command
 
-from ...inter_bot_delivery_ledger import DeliveryTransitionEvents
-from ...inter_bot_delivery_record import DeliveryRecord
+from ...delivery.settle import FAILED, QUEUED, settle, settle_stopped, settle_where
+from ...delivery.ledger import DeliveryTransitionEvents
+from ...delivery.record import DeliveryRecord
 from ..turn_terminal_protocol import OBSERVATION_STATES
 from ..turn_terminal_reservations import interrupt_protocol_reservation
+
+
+def _fail_without_receipt(conn, delivery_id: str, reason: str, which: str):
+    """Fail one accepted, DELIVERED reset (``which`` kind) that has no receipt."""
+    rows = settle_where(
+        conn, FAILED,
+        "d.id=:id AND d.status='DELIVERED' AND d.transport_accepted_at IS NOT NULL"
+        f" AND {which} AND d.metadata_json->'new_session_receipt' IS NULL"
+        " AND NOT (d.metadata_json @>"
+        """ '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)""",
+        {"id": delivery_id}, error=reason, metadata={"new_session_ambiguous": True},
+        reason_code="reset_receipt_missing")
+    return rows[0] if rows else None
 
 
 class NewSessionRecovery:
@@ -16,41 +30,20 @@ class NewSessionRecovery:
     def fail_missing_typed_receipt(engine, delivery_id: str, reason: str) -> DeliveryRecord | None:
         """Never advertise a completed typed reset without an exact receipt."""
         with engine.begin() as conn:
-            row = conn.execute(text("""
-                UPDATE inter_bot_deliveries SET status='FAILED',
-                    next_retry_at=NULL, last_error=:reason,
-                    metadata_json=jsonb_set(metadata_json, '{new_session_ambiguous}',
-                                            'true'::jsonb), updated_at=now()
-                WHERE id=:id AND status='DELIVERED'
-                  AND transport_accepted_at IS NOT NULL
-                  AND metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler')
-                  AND session_policy='continue'
-                  AND metadata_json->'new_session_receipt' IS NULL
-                  AND NOT (metadata_json @>
-                      '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)
-                RETURNING *
-            """), {"id": delivery_id, "reason": reason[:4000]}).mappings().one_or_none()
-            DeliveryTransitionEvents.stage(conn, row, reason_code="reset_receipt_missing")
+            row = _fail_without_receipt(
+                conn, delivery_id, reason,
+                "d.metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler')"
+                " AND d.session_policy='continue'")
         return DeliveryRecord.from_mapping(row) if row else None
 
     @staticmethod
     def fail_missing_policy_receipt(engine, delivery_id: str, reason: str) -> DeliveryRecord | None:
         """Terminalize a delivered follow-up with no verified provider reset."""
         with engine.begin() as conn:
-            row = conn.execute(text("""
-                UPDATE inter_bot_deliveries SET status='FAILED',
-                    next_retry_at=NULL, last_error=:reason,
-                    metadata_json=jsonb_set(metadata_json, '{new_session_ambiguous}',
-                                            'true'::jsonb), updated_at=now()
-                WHERE id=:id AND status='DELIVERED'
-                  AND transport_accepted_at IS NOT NULL AND delivery_mode='turn'
-                  AND session_policy IN ('reset_retain_history', 'reset_without_history')
-                  AND metadata_json->'new_session_receipt' IS NULL
-                  AND NOT (metadata_json @>
-                      '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)
-                RETURNING *
-            """), {"id": delivery_id, "reason": reason[:4000]}).mappings().one_or_none()
-            DeliveryTransitionEvents.stage(conn, row, reason_code="reset_receipt_missing")
+            row = _fail_without_receipt(
+                conn, delivery_id, reason,
+                "d.delivery_mode='turn'"
+                " AND d.session_policy IN ('reset_retain_history', 'reset_without_history')")
         return DeliveryRecord.from_mapping(row) if row else None
 
     @classmethod
@@ -59,13 +52,8 @@ class NewSessionRecovery:
         if head.get("transport_accepted_at") is None or not cls.is_reset(head):
             return False
         reason = "accepted reset was requeued; outcome ambiguous without replay proof"
-        DeliveryTransitionEvents.stage(conn, conn.execute(text("""
-            UPDATE inter_bot_deliveries SET status='FAILED',
-                next_retry_at=NULL, last_error=:reason,
-                metadata_json=jsonb_set(metadata_json, '{new_session_ambiguous}',
-                                        'true'::jsonb), updated_at=now()
-            WHERE id=:id AND status='QUEUED' RETURNING *
-        """), {"id": head["id"], "reason": reason}).mappings().first(), reason_code="reset_ambiguous")
+        settle(conn, head["id"], FAILED, expect=QUEUED, error=reason,
+               metadata={"new_session_ambiguous": True}, reason_code="reset_ambiguous")
         interrupt_protocol_reservation(conn, head["turn_id"], status="error", error_text=reason,
                                        audit={"cause": "reset_ambiguous"})
         return True
@@ -102,7 +90,7 @@ class NewSessionRecovery:
         """), params).mappings().one_or_none()
         if row is None:
             return None
-        from ...inter_bot_delivery import InterBotDeliveryStore
+        from ...delivery.store import InterBotDeliveryStore
 
         # Hold the delivery fence, then serialize with Stop's audit writer.
         # Choose once before writing: a transient FAILED would also fire the
@@ -112,7 +100,7 @@ class NewSessionRecovery:
             WHERE id=:turn FOR NO KEY UPDATE
         """), {"turn": row["turn_id"]}).mappings().one_or_none()
         user_stopped = (row["delivery_mode"] == "turn"
-                        and InterBotDeliveryStore._explicit_stop_requested(conn, row["turn_id"]))
+                        and InterBotDeliveryStore.explicit_stop_requested(conn, row["turn_id"]))
         if (not user_stopped and turn is not None
                 and turn["terminal_protocol_state"] in OBSERVATION_STATES):
             pending = conn.execute(text("""
@@ -122,10 +110,6 @@ class NewSessionRecovery:
             """), params).mappings().one()
             DeliveryTransitionEvents.stage(conn, pending, reason_code="terminal_recovery_pending")
             return DeliveryRecord.from_mapping(pending)
-        settlement = "status='FAILED', last_error=:reason"
-        reason_code = "reset_ambiguous"
-        if user_stopped:
-            settlement, reason_code = InterBotDeliveryStore._stopped_turn_settlement(conn, row["turn_id"])
         # Evidence is metadata-only, not a second terminal transition. Keep it
         # separate because the shared started-Stop settlement also merges metadata.
         conn.execute(text("""
@@ -134,14 +118,9 @@ class NewSessionRecovery:
                 '{new_session_ambiguous_reason}', to_jsonb(CAST(:reason AS text)))
             WHERE id=:id
         """), params)
-        row = conn.execute(text(f"""
-            UPDATE inter_bot_deliveries SET {settlement},
-                claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL,
-                next_retry_at=NULL, updated_at=now()
-            WHERE id=:id AND status=:status AND claim_token=:token
-              AND transport_accepted_at IS NOT NULL RETURNING *
-        """), params).mappings().one()
-        DeliveryTransitionEvents.stage(conn, row, reason_code=reason_code)
+        fence = {"expect": status, "claim_token": claim_token}
+        row = (settle_stopped(conn, delivery_id, row["turn_id"], **fence) if user_stopped else
+               settle(conn, delivery_id, FAILED, error=reason, reason_code="reset_ambiguous", **fence))
         # A turn that is already running belongs to its terminal owner.
         if user_stopped:
             interrupt_protocol_reservation(

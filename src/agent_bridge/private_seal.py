@@ -19,7 +19,7 @@ FIELD = "private_sealed"
 #: Routing metadata the bridge reads before unsealing. No content.
 CLEAR = frozenset({
     "action", "backend", "request_id", "session_key", "private_session",
-    "house_epoch", "inbox_next", "model", "bot_id",
+    "house_epoch", "model", "bot_id",
 })
 
 _INFO = b"llm-bawt private-session seal v1"

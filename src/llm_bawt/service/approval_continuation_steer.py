@@ -24,8 +24,8 @@ from sqlalchemy import text as sa_text
 
 from ..approval_policies import KIND_MCP
 from ..bot_identities import SYSTEM_BOT_ID
-from ..inter_bot_delivery_steer_fence import steer_started, steer_uncertain
-from ..inter_bot_steer_only import STEER_ONLY_KEY
+from ..delivery.notice import announcer, send_system_notice
+from ..delivery.steer_fence import steer_started, steer_uncertain
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def request_steer(service, row, prompt: str) -> None:
     from .content_lineage import APPROVAL_ORIGIN_KEY
 
     _enqueue(service, row, prompt, key=steer_key(row), kind=MESSAGE_KIND,
-             metadata={APPROVAL_ORIGIN_KEY: row.id}, delivery={"prefer_steer": True, STEER_ONLY_KEY: True})
+             metadata={APPROVAL_ORIGIN_KEY: row.id}, steer_only=True)
 
 
 def notify_undelivered(service, row) -> None:
@@ -135,35 +135,22 @@ def notify_undelivered(service, row) -> None:
     except Exception:
         log.exception("Approval continuation id=%s: could not write the failure notice", row.id)
         return
-    _enqueue(service, row, notice, key=f"approval-result-failed:{row.id}", kind=FAILED_KIND,
-             metadata={}, delivery={"prefer_steer": False})
+    _enqueue(service, row, notice, key=f"approval-result-failed:{row.id}", kind=FAILED_KIND)
 
 
-def _enqueue(service, row, prompt: str, *, key: str, kind: str, metadata: dict, delivery: dict) -> None:
+def _enqueue(service, row, prompt: str, *, key: str, kind: str, metadata: dict | None = None,
+             steer_only: bool = False) -> None:
     dispatcher = _dispatcher(service)
     if dispatcher is None:
         return
     try:
-        record, duplicate = dispatcher.store.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=row.bot_id, message=prompt,
-            idempotency_key=key, message_kind=kind, on_gate="hold",
-            metadata={"approval_continuation_id": row.id, **metadata},
-            payload={
-                "bot_id": row.bot_id, "user": row.user_id, "session_id": None,
-                "messages": [{"role": "user", "content": prompt}],
-                "reply_mode": "async", "augment_memory": False, "stream": True, **delivery,
-            },
+        send_system_notice(
+            dispatcher.store, row.bot_id, prompt, key=key, kind=kind, user=row.user_id,
+            steer_only=steer_only, metadata={"approval_continuation_id": row.id, **(metadata or {})},
+            announce=announcer(dispatcher),
         )
     except Exception:
         log.exception("Approval continuation id=%s could not queue %s", row.id, kind)
-        return
-    try:
-        if duplicate:
-            dispatcher.wake(record.target_bot_id)
-        else:
-            dispatcher.announce_admitted(record)
-    except Exception:  # the row is durable; the dispatcher sweep still finds it
-        log.exception("%s announce failed for continuation id=%s", kind, row.id)
 
 
 __all__ = ["FALLBACK", "LANDED", "NONE", "PENDING", "UNCERTAIN", "request_steer", "steer_key", "steer_lane", "steerable"]

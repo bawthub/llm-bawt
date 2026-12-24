@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service import quota_fallback as qf
 from llm_bawt.service.quota_fallback_reconcile import QuotaFallbackReconcile
 from tests.test_turn_gates_pg import gated  # noqa: F401 -- shared fixture

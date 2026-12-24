@@ -183,7 +183,7 @@ def test_task425_payload_has_media_reads_last_user_message():
 
 
 def test_task3718_queued_steer_carries_stored_ids_never_inline_media():
-    from llm_bawt.service.ordinary_turn_queue import payload_steer_attachment_ids
+    from llm_bawt.delivery.images import payload_steer_attachment_ids
 
     def p(content, **extra):
         return {"messages": [{"role": "user", "content": content, **extra}]}

@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from llm_bawt.inter_bot_send_targets import SelectorError, TargetSelector
+from llm_bawt.delivery.send_targets import SelectorError, TargetSelector
 
 from .inter_bot_send_mode import SendMode
 from .task_association import with_sender_turn

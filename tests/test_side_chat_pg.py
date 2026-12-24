@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from llm_bawt.service import side_chat
 from llm_bawt.service.session_lifecycle.admission import accept_session_binding
-from llm_bawt.service.turn_admission import (
+from llm_bawt.delivery.turn_admission import (
     MAIN_LANE, SIDE_LANE, AdmissionFenceLost, TargetBusy, classify_target,
 )
 from llm_bawt.service.turn_logs import TurnLogStore

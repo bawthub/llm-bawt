@@ -20,13 +20,14 @@ from pydantic import ValidationError
 
 import llm_bawt.mcp_server.server as server  # registers tools; import first
 import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
-from llm_bawt import bot_tags, inter_bot_send as send
+from llm_bawt import bot_tags
+from llm_bawt.delivery import send
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_tags.facade import TagSnapshot
-from llm_bawt.inter_bot_send_targets import (
+from llm_bawt.delivery.send_targets import (
     MAX_FANOUT_TARGETS, SelectorError, TargetExpander, TargetSelector,
 )
-from llm_bawt.inter_bot_steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
+from llm_bawt.delivery.steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
 from llm_bawt.mcp_server import inter_bot_fanout, task_association
 from llm_bawt.mcp_server.inter_bot_send_mode import (
     SendMode, SendModeError, require_one_recipient, resolve_send_mode,

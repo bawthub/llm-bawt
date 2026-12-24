@@ -14,8 +14,8 @@ from sqlalchemy import create_engine
 
 from llm_bawt.request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import AdmissionClaim, SystemGateRefused, TargetBusy
-from llm_bawt.service.turn_gates import (
+from llm_bawt.delivery.turn_admission import AdmissionClaim, SystemGateRefused, TargetBusy
+from llm_bawt.delivery.turn_gates import (
     GateActor,
     GateBlock,
     GateScope,
@@ -134,7 +134,7 @@ def _member_row(*, turn_present=None, request_id="req-1", member_exit=None, turn
     (_member_row(turn_present="t", turn_exit=_EXIT), (True, "execution_exit:a")),
 ])
 def test_a_missing_turn_drains_on_member_row_evidence_or_never_bound(row, expected):
-    from llm_bawt.service.turn_gates import _drain_status
+    from llm_bawt.delivery.turn_gates import _drain_status
 
     status = _drain_status(row)
     assert (status.drained, status.reason) == expected
@@ -229,7 +229,7 @@ def _terminal(exited=True, request_id="req-1", backend="claude-code"):
 
 
 def test_execution_exit_record_is_the_shape_the_drain_rule_reads():
-    from llm_bawt.service.turn_gates import execution_exit_record
+    from llm_bawt.delivery.turn_gates import execution_exit_record
 
     at = datetime(2026, 10, 22, 18, 0, tzinfo=timezone.utc)
     record = execution_exit_record(source="b", request_id="req-1", backend="claude-code",
@@ -245,7 +245,7 @@ def test_execution_exit_record_is_the_shape_the_drain_rule_reads():
     {"exited": 1}, {"at": datetime(2026, 10, 22, 18, 0)},
 ])
 def test_execution_exit_record_refuses_what_the_drain_rule_could_misread(override):
-    from llm_bawt.service.turn_gates import execution_exit_record
+    from llm_bawt.delivery.turn_gates import execution_exit_record
 
     args = {"source": "a", "request_id": "req-1", "backend": "claude-code", "boot_id": "boot-1",
             "exited": True, **override}
@@ -261,7 +261,7 @@ def test_execution_exit_record_refuses_what_the_drain_rule_could_misread(overrid
     ({"request_id": "req-0", "exited": True}, {"request_id": "req-1", "exited": False}, True),  # another request
 ])
 def test_a_record_never_replaces_a_confirmed_exit_of_the_same_request(existing, record, replaces):
-    from llm_bawt.service.turn_gates import _replaces
+    from llm_bawt.delivery.turn_gates import _replaces
 
     assert _replaces(existing, record) is replaces
 

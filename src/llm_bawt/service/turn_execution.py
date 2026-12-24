@@ -15,7 +15,7 @@ from typing import Any
 
 from agent_bridge.run_contract import RunTerminal
 
-from .turn_gates import execution_exit_record, stamp_turn_exit
+from ..delivery.turn_gates import execution_exit_record, stamp_turn_exit
 
 log = logging.getLogger(__name__)
 

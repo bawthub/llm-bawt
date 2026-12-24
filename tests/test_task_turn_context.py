@@ -88,7 +88,7 @@ def test_mint_rejects_sentinel_actor_ids(fernet: Fernet, sentinel: str) -> None:
 
 def test_mint_accepts_delivery_shape_turn_id(fernet: Fernet) -> None:
     # Regression for TASK-783: inter-bot delivery turns use ``turn-delivery-<hex>``
-    # (see ``llm_bawt.inter_bot_delivery.stable_ids``). Rejecting that shape
+    # (see ``llm_bawt.delivery.store.stable_ids``). Rejecting that shape
     # silently killed the whole ``associate_current_turn`` chain on every
     # delivery-dispatched claude-code turn — mint raised, exception was
     # swallowed to a warning at ``chat_streaming.py:365-373``, no capability

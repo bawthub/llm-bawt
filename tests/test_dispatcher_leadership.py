@@ -31,8 +31,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.service import dispatcher_leadership as leadership
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery import dispatcher_leadership as leadership
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.service.inter_bot_dispatcher_recovery import StartupRecoveryRunner
 from tests import virtual_clock

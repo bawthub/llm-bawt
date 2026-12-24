@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from llm_bawt.task_refs import task_ref
 
 Source = Literal["messages", "tasks", "task_details", "tool_evidence", "tool_args"]
 # Shared tasks are searched by default (key fields only); their reviews and
@@ -41,8 +42,6 @@ MAX_INPUT_TOKENS = 6000
 MAX_QUERY_TOKENS = 256
 MAX_MODEL_BYTES = 16_384
 MAX_SECONDS = 30.0
-TASK_REF = re.compile(r"(?:TASK-[1-9][0-9]{0,9}|c[a-z0-9]{20,31})\Z")
-CUID = re.compile(r"c[a-z0-9]{20,31}\Z")
 
 
 class RecallError(Exception):
@@ -97,9 +96,10 @@ class RecallRequest(BaseModel):
     @field_validator("task_ids")
     @classmethod
     def valid_tasks(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not TASK_REF.fullmatch(ref) for ref in value):
+        refs = tuple(task_ref(ref) for ref in value)
+        if None in refs:
             raise ValueError("invalid task reference")
-        return tuple(dict.fromkeys(value))
+        return tuple(dict.fromkeys(refs))
 
     @model_validator(mode="after")
     def task_scope(self):

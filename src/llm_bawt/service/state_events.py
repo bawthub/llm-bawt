@@ -219,7 +219,7 @@ def read_fingerprints(engine: Any, extra: dict[str, Callable[[Any], Any]] | None
 
 
 def _queue_hold_fingerprint(conn) -> tuple:
-    from .user_stop_hold import live_hold_counts
+    from ..delivery.user_stop_hold import live_hold_counts
 
     return live_hold_counts(conn)
 

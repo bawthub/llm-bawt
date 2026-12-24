@@ -14,9 +14,9 @@ import pytest
 
 from agent_bridge.steer_contract import STEER_ITEMS_SLOT
 from llm_bawt import steer_prompts
-from llm_bawt.inter_bot_delivery_steer_fence import IGNORED, PENDING, REOPENED
+from llm_bawt.delivery.steer_fence import IGNORED, PENDING, REOPENED
 from llm_bawt.service import inter_bot_steer_lifecycle as lifecycle
-from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
+from llm_bawt.delivery.dispatcher_steer import SteerGeneration
 from llm_bawt.prompt_synced_defaults import shipped_body
 
 HEX = "0123456789abcdef0123456789abcdef"
@@ -152,7 +152,7 @@ def test_a_published_delivery_event_carries_the_rows_revision():
     from datetime import datetime, timezone
     from unittest.mock import AsyncMock
 
-    from llm_bawt.inter_bot_delivery import DeliveryRecord
+    from llm_bawt.delivery.store import DeliveryRecord
     from tests.test_inter_bot_dispatcher_supervision import _make_dispatcher
 
     now = datetime.now(timezone.utc)

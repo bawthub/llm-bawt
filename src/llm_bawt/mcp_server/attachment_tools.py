@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 from typing import Any
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
+
+from llm_bawt.task_refs import short_task_ref
 
 from .media_generation_tools import _sniff_image_format
 from .server import mcp
@@ -31,7 +32,6 @@ from .task_api import api_get, path_id
 from .task_images import ImageRefError, parse_image_ref
 from mcp.types import ToolAnnotations
 
-_TASK_REF = re.compile(r"TASK-\d+", re.IGNORECASE)
 #: BawtHub's internal web address; its upload serve route needs no sign-in.
 _DEFAULT_UPLOADS_URL = "http://frontend-prod:3000"
 #: Refuse anything larger: an image block this big is not useful in context.
@@ -110,7 +110,7 @@ async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
     value = (ref or "").strip()
     limit = max(1, min(int(max_images or 1), MAX_IMAGES_CAP))
     try:
-        if _TASK_REF.fullmatch(value):
+        if short_task_ref(value):
             refs = await _task_image_refs(value)
             if not refs:
                 return [{"ref": value.upper(), "images": 0, "note": "this task has no images"}]

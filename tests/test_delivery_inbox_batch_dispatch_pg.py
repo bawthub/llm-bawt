@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.inter_bot_delivery_retry import fail_claim_with_restart_retry
+from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 from llm_bawt.service.inter_bot_claims import turn_admission_claim, validate_inter_bot_claim
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.service.schemas import ChatCompletionRequest
-from llm_bawt.service.turn_admission import turn_start_extensions, write_reservation
+from llm_bawt.delivery.turn_admission import turn_start_extensions, write_reservation
 from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from tests.test_delivery_inbox_batch_pg import _claim, _opt_in, _send
 from tests.test_delivery_inbox_batch_review_pg import _shutdown
@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.mark.parametrize("recovery", [False, True])
 def test_restart_child_keeps_interruption_note_at_actual_dispatch(gated, monkeypatch, recovery):  # noqa: F811
-    monkeypatch.setattr("llm_bawt.inter_bot_delivery_retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, _ = _send(gated, bot, "head-A")

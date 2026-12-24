@@ -29,15 +29,15 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 
 from ..steer_capabilities import ESCALATE
-from .gate_steer_escalation import (
+from ..delivery.gate_steer_escalation import (
     KIND_QUIESCE_ABORT,
     KIND_QUIESCE_ESCALATE,
     record_gate_escalation,
     set_escalation_outcome,
 )
 from ..ops.quiesce import ABORT_MARKER
-from .system_gate_admission import LIVE_MEMBER_SQL, control_target
-from .turn_admission import lock_target
+from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
+from ..delivery.turn_admission import lock_target
 
 log = logging.getLogger(__name__)
 

@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from llm_bawt.inter_bot_reply_channel import (
+from llm_bawt.delivery.reply_channel import (
     append_request_reply_channel_note, delivery_reply_channel_note, request_reply_channel_note,
     resolve_reply_channel_note,
 )

@@ -24,6 +24,7 @@ from llm_bawt.service.routes import history_search
 from llm_bawt.service.routes.memory import get_memory_stats
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1] / "src" / "llm_bawt" / "service"
+DELIVERY_ROOT = SERVICE_ROOT.with_name("delivery")
 LEAK = 'connection to server at "db.internal" (192.0.2.7) failed for user "tenant_user"'
 
 # Ratchet: catch-all handlers that still put exception text in an
@@ -72,7 +73,7 @@ def _broad_scopes(tree: ast.AST):
                     yield node, arg.arg
 
 
-def _catch_all_echo_sites(root: Path = SERVICE_ROOT) -> list[str]:
+def _catch_all_echo_sites(root: Path) -> list[str]:
     """Catch-all scopes raising HTTPException(detail=<uses the exception's text>)."""
     sites = set()
     for path in sorted(root.rglob("*.py")):
@@ -108,8 +109,9 @@ def _catch_all_echo_sites(root: Path = SERVICE_ROOT) -> list[str]:
     return sorted(sites, key=lambda s: (s.split(":")[0], int(s.split(":")[1])))
 
 
-def test_catch_all_handlers_do_not_echo_exception_text():
-    sites = _catch_all_echo_sites()
+@pytest.mark.parametrize("root", [SERVICE_ROOT, DELIVERY_ROOT], ids=lambda root: root.name)
+def test_catch_all_handlers_do_not_echo_exception_text(root):
+    sites = _catch_all_echo_sites(root)
     assert len(sites) <= MAX_CATCH_ALL_ECHO_SITES, (
         "Catch-all handler echoes exception text in an HTTP body; use "
         f"llm_bawt.service.http_errors.internal_error instead: {sites}"

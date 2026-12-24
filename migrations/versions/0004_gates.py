@@ -32,7 +32,7 @@ def upgrade() -> None:
         raise RuntimeError("0004_gates inspects the live catalog; run it online, not with --sql")
     from sqlalchemy import inspect
 
-    from llm_bawt.service.turn_gates import _MEMBER_RETIRED_COLUMNS, bootstrap_gate_schema
+    from llm_bawt.delivery.turn_gates import _MEMBER_RETIRED_COLUMNS, bootstrap_gate_schema
 
     conn = op.get_bind()
     bootstrap_gate_schema(conn)

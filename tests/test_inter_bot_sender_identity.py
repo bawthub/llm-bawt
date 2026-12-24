@@ -18,7 +18,7 @@ from llm_bawt.mcp_server.inter_bot_sender import (
     resolve_message_sender,
     resolve_sender_bot_id,
 )
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import send
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, TagSnapshot
 from llm_bawt.service.routes import inter_bot_deliveries as route

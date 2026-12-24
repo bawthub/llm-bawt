@@ -3,7 +3,7 @@
 * ``GET  /v1/houses/self``          houses, their live harnesses and tenants
 * ``POST /v1/houses/self/move-in``  ``{"house": "h1"}`` or ``{}`` for any free one
   and, when the bot's house changed, one queued turn that carries on in it
-  (:mod:`..house_continuation`); the result then says ``end_turn: true``
+  (:mod:`...delivery.house_continuation`); the result then says ``end_turn: true``
 * ``POST /v1/houses/self/move-out`` vacate the caller's own house
 
 The caller is the bot in the signed turn capability
@@ -108,7 +108,7 @@ def _after_move(slug: str, result: house_tenancy.MoveResult) -> None:
 
 def _continue_in_house(context: TaskTurnContext, house: str) -> bool:
     """Queue the turn that carries on inside ``house``; False when none was queued."""
-    from ..house_continuation import enqueue
+    from ...delivery.house_continuation import enqueue
 
     return enqueue(getattr(get_service(), "_inter_bot_dispatcher", None), context, house) is not None
 

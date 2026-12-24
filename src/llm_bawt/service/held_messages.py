@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..inter_bot_delivery import DeliveryRecord
+from ..delivery.store import DeliveryRecord
 from ..message_authorship import AuthorReference
 
 WAITING_STATUSES = frozenset({"QUEUED", "STEERING"})

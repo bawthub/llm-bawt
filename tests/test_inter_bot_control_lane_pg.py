@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.inter_bot_control_lane import (
+from llm_bawt.delivery.control_lane import (
     CONTROL_LANE,
     GRANT_REFUSED,
     ControlSteerFailure,
@@ -21,14 +21,14 @@ from llm_bawt.inter_bot_control_lane import (
     enqueue_control,
 )
 from llm_bawt.ops.quiesce import release_job_gates
-from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
-from llm_bawt.service.system_gate_admission import (
+from llm_bawt.delivery.dispatcher_steer import SteerGeneration
+from llm_bawt.delivery.system_gate_admission import (
     ControlGrantRefused,
     ControlTarget,
     SteerGateRefused,
     check_steer,
 )
-from llm_bawt.service.turn_admission import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from llm_bawt.steer_capabilities import LEGACY_STEER_CAPS
 from tests.test_ops_quiesce_pg import rig  # noqa: F401
 
@@ -135,7 +135,7 @@ def test_a_held_head_is_passed_by_the_control_row_and_normal_order_survives(rig)
     # A STEERING control row does not head or fence the normal FIFO.
     with rig.engine.begin() as conn:
         lock_target(conn, rig.bot)
-        from llm_bawt.inter_bot_preclaim import load_claim_head
+        from llm_bawt.delivery.preclaim import load_claim_head
         assert load_claim_head(conn, rig.bot, rig.deliveries.config)["id"] == first.id
 
     assert rig.deliveries.mark_delivered(control.id, claimed.claim_token, response_model=None,

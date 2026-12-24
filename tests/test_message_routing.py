@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import event, text
 
 from llm_bawt.bots import Bot, BotManager
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.message_routing import MessageRouter, RouteConflict, RouteRequest
 from llm_bawt.bot_tags import TagSnapshot

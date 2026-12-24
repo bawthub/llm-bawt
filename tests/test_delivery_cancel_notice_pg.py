@@ -14,8 +14,9 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.service import delivery_cancel_notice as cn
-from llm_bawt.service.turn_admission import lock_target
+from llm_bawt.delivery import notice as notice_jobs
+from llm_bawt.delivery import cancel_notice as cn
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import gated  # noqa: F401  (gated is a fixture)
@@ -25,7 +26,7 @@ pytestmark = pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def notices(gated):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     gated.senders.append(SYSTEM_BOT_ID)  # the notices: this module's private database only
     gated.deliveries = InterBotDeliveryStore(gated.store.config)
@@ -223,7 +224,7 @@ def test_a_private_bot_is_never_read_stamped_or_notified(notices, mode, side):
     with notices.deliveries.engine.begin() as conn:
         make_private(conn, private, mode)
 
-    assert notices.pump.report()["pending"] == 1
+    assert notices.pump.pending() == 1
     with notices.deliveries.engine.connect() as conn:
         candidates = {row["id"] for row in notices.pump._candidates()}
         locked = conn.execute(sa_text(
@@ -237,13 +238,15 @@ def test_a_private_bot_is_never_read_stamped_or_notified(notices, mode, side):
     assert (result.skipped, result.errors) == (0, 0)
     assert _stamp(notices, hidden.id) is None and _notices_for(notices, hidden.id) == []
     assert notices.pump._decide({"id": hidden.id, "sender_bot_id": sender,
-                                 "target_bot_id": target}) == (cn._GONE, None)
+                                 "target_bot_id": target}) is False
     assert _stamp(notices, hidden.id) is None
 
 
 @pytest.mark.integration
 def test_cancel_all_notifies_every_sender_of_the_held_rows(notices):
-    from llm_bawt.service.user_stop_hold import HOLD_CANCEL_REASON, cancel_all, hold_owner, open_or_extend
+    from llm_bawt.delivery.user_stop_hold import (
+        HOLD_CANCEL_REASON, cancel_all, hold_owner, open_or_extend,
+    )
 
     bot, first, second = notices.bot(), notices.bot(), notices.bot()
     rows = [_send(notices, first, bot, "one"), _send(notices, second, bot, "two")]
@@ -263,7 +266,7 @@ def test_cancel_all_notifies_every_sender_of_the_held_rows(notices):
 
 @pytest.mark.integration
 def test_the_notice_survives_a_freeze_and_waits_behind_it(notices):
-    from llm_bawt.service.turn_gates import GateScope
+    from llm_bawt.delivery.turn_gates import GateScope
     from tests.test_turn_gates_pg import _activate, _spec
 
     sender, target = notices.bot(), notices.bot()
@@ -278,7 +281,7 @@ def test_the_notice_survives_a_freeze_and_waits_behind_it(notices):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", [cn.REPORT, cn.OFF, "bogus"])
+@pytest.mark.parametrize("mode", [notice_jobs.REPORT, notice_jobs.OFF, "bogus"])
 def test_report_and_off_modes_write_nothing(notices, monkeypatch, mode):
     import llm_bawt.runtime_setting_resolution as resolution
 
@@ -288,10 +291,10 @@ def test_report_and_off_modes_write_nothing(notices, monkeypatch, mode):
     monkeypatch.setattr(resolution, "resolve_global_runtime_setting",
                         lambda config, key, fallback=None: mode if key == cn.MODE_SETTING else fallback)
 
-    report = notices.pump.report()
+    pending = notices.pump.pending()
     result = notices.pump.run_pass()
 
-    assert report["pending"] >= 1 and report["oldest"] is not None
+    assert pending >= 1
     assert (result.notified, result.skipped, result.errors) == ([], 0, 0)
     assert _stamp(notices, source.id) is None and _notices_for(notices, source.id) == []
 
@@ -322,8 +325,8 @@ def test_a_prompt_failure_stamps_nothing_and_the_row_retries_after_its_backoff(n
     assert (failed.notified, failed.errors) == ([], 1)
     assert _stamp(notices, source.id) is None and _notices_for(notices, source.id) == []
     failing.clear()
-    now[0] += cn.RETRY_BASE_S - 1
-    assert pump.run_pass() == cn.PassResult()  # still backing off: not read
+    now[0] += notice_jobs.RETRY_BASE_S - 1
+    assert pump.run_pass() == notice_jobs.PassResult()  # still backing off: not read
     now[0] += 2
 
     [notice] = pump.run_pass().notified
@@ -347,10 +350,10 @@ def test_rows_that_keep_failing_never_starve_newer_ones(notices, monkeypatch):
 
     assert notice.metadata["cancelled_delivery_id"] == new.id
     assert _stamp(notices, old.id) is None
-    now[0] += cn.RETRY_BASE_S + 1
+    now[0] += notice_jobs.RETRY_BASE_S + 1
     assert pump.run_pass().errors == 1
     assert pump._backoff[old.id][0] == 2  # the delay doubles per consecutive failure
-    assert pump._backoff[old.id][1] == now[0] + 2 * cn.RETRY_BASE_S
+    assert pump._backoff[old.id][1] == now[0] + 2 * notice_jobs.RETRY_BASE_S
 
 
 @pytest.mark.integration
@@ -438,6 +441,5 @@ def test_target_first_lock_order_never_deadlocks_with_cancel_and_a_multibot_gate
 
     assert not pump.is_alive() and not errors, errors
     assert outcome[0] is None  # the cancel saw a row that is already CANCELLED
-    status, notice = outcome[1]
-    assert status == cn._NOTIFIED and notice.target_bot_id == sender
+    assert outcome[1].target_bot_id == sender
     assert len(_notices_for(notices, source.id)) == 1

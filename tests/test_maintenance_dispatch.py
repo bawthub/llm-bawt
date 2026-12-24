@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
-from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
+from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from tests.test_inter_bot_dispatcher_supervision import _make_dispatcher
 from tests.turn_fakes import finished_turn
 

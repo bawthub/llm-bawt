@@ -161,7 +161,7 @@ def test_a_turn_the_app_never_sent_is_resent_after_recovery(pipeline, rig, stopp
     The old worker let go in setup, after binding, or after it began to
     publish. Only the last may have run, so only it isn't resent.
     """
-    from llm_bawt.inter_bot_delivery_retry import never_reached_bridge
+    from llm_bawt.delivery.retry import never_reached_bridge
 
     h = pipeline
     h.abort.side_effect = None

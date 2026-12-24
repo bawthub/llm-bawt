@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 from ..core.base import uses_tool_loop
-from ..inter_bot_reply_channel import append_request_reply_channel_note
+from ..delivery.reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
 from .chat_turn_files import chat_file_note

@@ -276,7 +276,7 @@ def test_agent_client_preserves_empty_seed_per_call():
 def test_durable_message_id_fits_canonical_history_schema():
     import uuid as uuid_module
 
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     _delivery_id, message_id, _turn_id = InterBotDeliveryStore.stable_ids()
     assert str(uuid_module.UUID(message_id)) == message_id
@@ -605,7 +605,7 @@ def test_agent_client_threads_the_stable_request_id_into_config(monkeypatch):
 
 
 def test_failed_delivery_response_is_non_2xx_with_stable_id():
-    from llm_bawt.inter_bot_delivery import submission_result
+    from llm_bawt.delivery.store import submission_result
 
     failed = SimpleNamespace(
         status="FAILED",

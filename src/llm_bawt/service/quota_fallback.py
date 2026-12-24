@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..bot_identities import SYSTEM_BOT_ID
+from ..delivery.notice import announcer, send_system_notice
 from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ def exit_proven(row: Any) -> tuple[bool, str]:
     A missing, mismatched or unconfirmed ``execution_exit`` stamp is no proof:
     the turn then gets the ordinary failure notice, never a follow-up.
     """
-    from .turn_gates import EXECUTION_EXIT_KEY, execution_exit_drains
+    from ..delivery.turn_gates import EXECUTION_EXIT_KEY, execution_exit_drains
     from .turn_termination import turn_payload
 
     record = turn_payload(getattr(row, "request_json", None)).get(EXECUTION_EXIT_KEY)
@@ -172,32 +172,19 @@ def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: An
     secondary, ref = bundle
     prompt = build_prompt(user_prompt=str(getattr(row, "user_prompt", "") or ""),
                           tool_details=details)
-    record, duplicate = dispatcher.store.enqueue(
-        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=row.bot_id, message=prompt,
-        idempotency_key=fallback_key(turn_id), message_kind=MESSAGE_KIND,
-        on_gate="hold",
+    record, _ = send_system_notice(
+        dispatcher.store, row.bot_id, prompt,
+        key=fallback_key(turn_id), kind=MESSAGE_KIND, user=row.user_id,
+        # Pinned to the failed turn's canonical thread, not whichever
+        # thread is active when the delivery runs.
+        session_id=getattr(row, "history_session_id", None) or None, augment_memory=True,
         # The admitted dispatch bundle: the executor runs exactly this
         # endpoint, never whatever the bot's secondary is at dequeue time.
         metadata={METADATA_KEY: turn_id, "secondary_endpoint_id": secondary,
                   "secondary_endpoint_ref": ref,
                   "history_session_id": getattr(row, "history_session_id", None)},
-        payload={
-            "bot_id": row.bot_id, "user": row.user_id,
-            # Pinned to the failed turn's canonical thread, not whichever
-            # thread is active when the delivery runs.
-            "session_id": getattr(row, "history_session_id", None) or None,
-            "messages": [{"role": "user", "content": prompt}],
-            "prefer_steer": False, "reply_mode": "async", "stream": True,
-            "augment_memory": True,
-        },
+        announce=announcer(dispatcher),
     )
-    try:
-        if duplicate:
-            dispatcher.wake(record.target_bot_id)
-        else:
-            dispatcher.announce_admitted(record)
-    except Exception:  # durable row; the dispatcher sweep still finds it
-        log.warning("Quota fallback announce failed for %s", turn_id)
     return record
 
 

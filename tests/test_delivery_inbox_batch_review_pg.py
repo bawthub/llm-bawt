@@ -4,8 +4,8 @@ import json
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.inter_bot_delivery_retry import fail_claim_with_restart_retry
-from llm_bawt.service.gate_steer_escalation import stamp_send_now
+from llm_bawt.delivery.retry import fail_claim_with_restart_retry
+from llm_bawt.delivery.gate_steer_escalation import stamp_send_now
 from tests.test_delivery_claim_gate_pg import _backstop_gate
 from tests.test_delivery_inbox_batch_pg import _claim, _opt_in, _send
 from tests.test_inter_bot_delivery_events_pg import _events, ledger  # noqa: F401
@@ -26,7 +26,7 @@ def _shutdown(deliveries, head):
 
 
 def test_live_shutdown_retries_the_followers_with_the_head(gated, monkeypatch):
-    monkeypatch.setattr("llm_bawt.inter_bot_delivery_retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, a = _send(gated, bot, "head-A")
@@ -42,7 +42,7 @@ def test_live_shutdown_retries_the_followers_with_the_head(gated, monkeypatch):
 
 
 def test_whole_stack_recovery_keeps_original_batch_order(gated, monkeypatch):
-    monkeypatch.setattr("llm_bawt.inter_bot_delivery_retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, a = _send(gated, bot, "head-A")

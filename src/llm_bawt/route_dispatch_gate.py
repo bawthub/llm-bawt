@@ -10,6 +10,14 @@ from .bots import BotManager
 from .service.request_model_execution import resolve_execution_endpoint
 
 
+def route_opted_in(conn, owner: str, bot_id: str) -> bool:
+    """Authoritative owner-specific consent; absent membership is disabled."""
+    return bool(conn.execute(text("""
+        SELECT enabled FROM message_route_eligibility
+        WHERE owner_user_id=:owner AND bot_id=:bot
+    """), {"owner": owner, "bot": bot_id}).scalar_one_or_none())
+
+
 def check_route_claim(conn, candidate: dict, config) -> dict | None:
     """Return a claimable row or cancel an unaccepted/revoked route.
 
@@ -28,8 +36,6 @@ def check_route_claim(conn, candidate: dict, config) -> dict | None:
                delivery_id, session_policy, state FROM message_routes WHERE id=:id
     """), {"id": route.get("route_id")}).mappings().first()
     payload = candidate.get("payload_json") or {}
-    from .service.message_routing import route_opted_in
-
     reason = None
     if not route_opted_in(conn, owner, target):
         reason = "Routing opt-in was revoked before dispatch"
@@ -68,7 +74,7 @@ def check_route_claim(conn, candidate: dict, config) -> dict | None:
             except ValueError as exc:
                 reason = reason or str(exc)
     if reason:
-        from .inter_bot_delivery import InterBotDeliveryStore
+        from .delivery.store import InterBotDeliveryStore
 
         InterBotDeliveryStore.cancel_unaccepted_locked(conn, candidate, reason)
         return None

@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from sqlalchemy import text
 
-from ..bot_identities import SYSTEM_BOT_ID
+from ..delivery.notice import send_system_notice
 from .models import JOB_RUNNING
 from ..prompt_text import prompt_text
 
@@ -69,19 +69,9 @@ class WaitNoticeSender:
         return sent
 
     def _send(self, job_id: str, bot_id: str, message: str) -> str:
-        record, duplicate = self.deliveries.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
-            idempotency_key=f"ops-wait:{job_id}:{bot_id}", message_kind="OPS_WAIT",
-            on_gate="hold", metadata={"ops_job_id": job_id, "ops_wait": True},
-            payload={"bot_id": bot_id, "user": None, "session_id": None,
-                     "messages": [{"role": "user", "content": message}],
-                     "prefer_steer": False, "reply_mode": "async",
-                     "augment_memory": False, "stream": True})
-        if self.on_enqueued is not None and not duplicate:
-            try:
-                self.on_enqueued(record, duplicate)
-            except Exception:
-                logger.exception("ops wait notice announce failed for job %s", job_id)
+        record, _ = send_system_notice(
+            self.deliveries, bot_id, message, key=f"ops-wait:{job_id}:{bot_id}", kind="OPS_WAIT",
+            user=None, metadata={"ops_job_id": job_id, "ops_wait": True}, announce=self.on_enqueued)
         return record.id
 
 

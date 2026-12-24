@@ -1,7 +1,7 @@
 """B1 sources (b) and (c): judge a held member's ``run.status`` into exit evidence (TASK-1233).
 
 The quiesce driver drains a member only on a confirmed ``execution_exit``
-(:func:`..service.turn_gates.execution_exit_drains`). Source (a) is written
+(:func:`..delivery.turn_gates.execution_exit_drains`). Source (a) is written
 from the run's own terminal. This module is the pure rule and the DB half of
 the sweep (:mod:`..service.quiesce_exit_sweep`) that writes sources (b) and (c)
 for members (a) never covered:
@@ -72,7 +72,7 @@ from agent_bridge.run_status import (ABSENT_STATES, LIVE_STATES, RunSighting, Ru
                                      proves_restart)
 
 from ..service.run_accepts import ensure_accept_schema
-from ..service.turn_gates import (ensure_gate_schema, execution_exit_record, gate_drain_status, stamp_member_exit,
+from ..delivery.turn_gates import (ensure_gate_schema, execution_exit_record, gate_drain_status, stamp_member_exit,
                                   stamp_turn_exit)
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .models import JOB_QUIESCING

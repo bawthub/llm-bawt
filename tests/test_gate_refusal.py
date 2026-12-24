@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from llm_bawt.service.gate_refusal import gate_owner_label, refusal_detail, refusal_detail_for
-from llm_bawt.service.turn_admission import SystemGateRefused
-from llm_bawt.service.turn_gates import GateBlock
+from llm_bawt.delivery.gate_refusal import gate_owner_label, refusal_detail, refusal_detail_for
+from llm_bawt.delivery.turn_admission import SystemGateRefused
+from llm_bawt.delivery.turn_gates import GateBlock
 
 UNTIL = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
 

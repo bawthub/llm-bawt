@@ -26,11 +26,11 @@ from llm_bawt.ops import (
 from llm_bawt.ops.executor import ExecutorError, QuiesceFenceUnsupported, ReconcileResult
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.models import JOB_QUIESCING
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.ops.quiesce import MARGIN_SECONDS, QuiesceDriver, TurnGates, caller_instruction, record_ack
 from llm_bawt.ops.receipt_callback import QuiesceReceiptSender
-from llm_bawt.service.turn_admission import lock_target
-from llm_bawt.service.turn_gates import EXECUTION_EXIT_KEY, EXIT_SOURCES, GateActor, gate_blocks
+from llm_bawt.delivery.turn_admission import lock_target
+from llm_bawt.delivery.turn_gates import EXECUTION_EXIT_KEY, EXIT_SOURCES, GateActor, gate_blocks
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_service import FakeExecutor, _op_data
 

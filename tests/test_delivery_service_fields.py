@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER

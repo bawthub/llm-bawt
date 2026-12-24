@@ -33,7 +33,6 @@ from .steer_contract import (
 )
 from .ui_stream import UiStreamReader, unified_stream_keys
 from .publisher import (
-    INBOX_WAKE_CHANNEL,
     READ_TIMEOUT_S,
     RUN_STREAM_PREFIX,
     UNIFIED_EVENTS_PREFIX,
@@ -343,12 +342,6 @@ class RedisSubscriber(CommandPublisherMixin):
         logger.info(
             "Sent approval.grant: session=%s grant_key=%s backend=%s ttl=%ds",
             session_key, grant_key[:12], backend or "?", ttl_seconds,
-        )
-
-    async def publish_inbox_wake(self, bot_id: str, backend: str) -> int:
-        """Backend-wide scheduling hint, never a command or write permission."""
-        return await self._pub_redis.publish(
-            INBOX_WAKE_CHANNEL, json.dumps({"bot_id": bot_id, "backend": backend}),
         )
 
     async def publish_approval_reload(self) -> int:

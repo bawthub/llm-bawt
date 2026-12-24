@@ -18,7 +18,7 @@ from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_types import normalize_bot_type
 from .bot_access_deliveries import ScopedDeliveryReader
 from .delivery_receipt_compact import compact_send_receipt
-from llm_bawt.inter_bot_send_targets import SelectorError, TargetSelector
+from llm_bawt.delivery.send_targets import SelectorError, TargetSelector
 from llm_bawt.remote_mail.address import is_remote_address
 from .inter_bot_fanout import (
     gate_refusal_receipt, selector_error, send_batch, send_outcome_unknown, single_explicit_target,

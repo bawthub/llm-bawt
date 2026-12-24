@@ -11,9 +11,9 @@ import asyncio
 import logging
 import time
 
+from ..delivery.notice import announcer
 from ..task_chain.checker import ChainChecker
 from .dependencies import get_runtime_settings_store
-from .ops_receipt_outbox import announce
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def build_checker(service) -> ChainChecker | None:
     def settings() -> dict:
         return store.get_scope_settings("global", "*")
 
-    return ChainChecker(engine, dispatcher.store, on_enqueued=announce(dispatcher), settings=settings)
+    return ChainChecker(engine, dispatcher.store, on_enqueued=announcer(dispatcher), settings=settings)
 
 
 async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:

@@ -10,13 +10,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.service.gate_steer_escalation import (
+from llm_bawt.delivery.gate_steer_escalation import (
     KIND_USER_SEND_NOW,
     SendNowRefused,
     gate_escalations,
     stamp_send_now,
 )
-from llm_bawt.service.turn_gates import GateScope, release_gates
+from llm_bawt.delivery.turn_gates import GateScope, release_gates
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
 from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401  (gated is a fixture)
 from tests.test_user_stop_hold_pg import _user_chat as _shared_user_chat
@@ -92,7 +92,7 @@ def test_stamped_user_row_runs_under_a_live_quiesce_and_is_rostered(gated):
 @pytest.mark.integration
 def test_a_revoked_unstarted_capture_of_the_same_turn_becomes_accepted(gated):
     """Codex r1 B1: a requeued row's earlier revoked reservation shares its turn id."""
-    from llm_bawt.service.turn_gates import REVOKED_UNSTARTED, GateMember, insert_member
+    from llm_bawt.delivery.turn_gates import REVOKED_UNSTARTED, GateMember, insert_member
 
     bot = gated.bot()
     deliveries, _ = _enqueue(gated, bot, "bot callback")
@@ -146,7 +146,7 @@ def test_busy_target_takes_the_stamped_row_as_a_steer(gated):
 
 @pytest.mark.integration
 def test_composer_steer_refused_under_quiesce_can_enqueue_then_send_now(gated):
-    from llm_bawt.service.system_gate_admission import SteerGateRefused, check_steer
+    from llm_bawt.delivery.system_gate_admission import SteerGateRefused, check_steer
 
     bot = gated.bot()
     deliveries, bot_row = _enqueue(gated, bot, "bot callback")
@@ -178,7 +178,7 @@ def test_composer_steer_refused_under_quiesce_can_enqueue_then_send_now(gated):
 
 @pytest.mark.integration
 def test_steer_check_passes_only_the_stamped_generations(gated):
-    from llm_bawt.service.system_gate_admission import SteerGateRefused, check_steer
+    from llm_bawt.delivery.system_gate_admission import SteerGateRefused, check_steer
 
     bot = gated.bot()
     deliveries, bot_row = _enqueue(gated, bot, "bot callback")

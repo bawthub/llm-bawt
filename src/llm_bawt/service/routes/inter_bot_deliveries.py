@@ -12,9 +12,9 @@ from pydantic import BaseModel
 from ...bot_types import accepts_delivery
 from ...bots import BotManager
 from ...default_user import default_user_id
-from ...inter_bot_delivery_query import IN_FLIGHT_STATUSES, parse_statuses
-from ...inter_bot_delivery_retry import DeliveryRetryConflict, retry_failed_delivery
-from ...inter_bot_send import (  # noqa: F401  (re-exported for importers and tests)
+from ...delivery.query import IN_FLIGHT_STATUSES, parse_statuses
+from ...delivery.retry import DeliveryRetryConflict, retry_failed_delivery
+from ...delivery.send import (  # noqa: F401  (re-exported for importers and tests)
     PRIVILEGED_FIELDS,
     BatchDeliveryCreate,
     DeliveryCreate,
@@ -90,7 +90,7 @@ def delivery_queue_view(user_id: OwnerUser = None):
 
     ``user_id`` blanks the preview of a message in someone else's chat.
     """
-    from ...inter_bot_delivery_queue_view import delivery_queues
+    from ...delivery.queue_view import delivery_queues
 
     store = _dispatcher().store
     return delivery_queues(store.engine, user_id=user_id, default_user=default_user_id(store.config))
@@ -146,7 +146,7 @@ def get_inter_bot_answer(
         # distinct, idempotent delivery with no send tool call in the origin
         # thread. Keep the original card as its single anchor and follow only
         # the verified retry child.
-        from ...inter_bot_delivery_retry import verified_retry_child
+        from ...delivery.retry import verified_retry_child
 
         child = verified_retry_child(dispatcher.store, record)
         if child is not None and (dispatcher.store.payload(child.id) or {}).get("user") == user_id:
@@ -270,7 +270,7 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     rosters, so a pending restart waits for it.
     """
 
-    from ..gate_steer_escalation import stamp_send_now
+    from ...delivery.gate_steer_escalation import stamp_send_now
 
     dispatcher = _dispatcher()
     # TASK-3718: the user's button also adds a turn-end wait to the running turn.

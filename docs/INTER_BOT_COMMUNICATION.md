@@ -4,7 +4,7 @@ Inter-bot messaging is exposed through MCP. Tool registration and immediate-send
 compatibility live in
 [`src/llm_bawt/mcp_server/inter_bot_tools.py`](../src/llm_bawt/mcp_server/inter_bot_tools.py).
 Durable delivery state lives in
-[`src/llm_bawt/inter_bot_delivery.py`](../src/llm_bawt/inter_bot_delivery.py),
+[`src/llm_bawt/delivery/store.py`](../src/llm_bawt/delivery/store.py),
 and the application-owned drain loop lives in
 [`src/llm_bawt/service/inter_bot_dispatcher.py`](../src/llm_bawt/service/inter_bot_dispatcher.py).
 
@@ -99,7 +99,7 @@ path:
 1. active Claude Code turn + `steer_or_idle`, or `auto` with the turn on the
    row's task -> `QUEUED -> STEERING` against that exact turn ID (an `auto` row
    for any other turn becomes a wait-for-turn-end row, see
-   `inter_bot_auto_delivery.py`);
+   `delivery/auto.py`);
 2. active unsupported backend or explicit `when_idle` -> remain `QUEUED`;
 3. no active turn -> reserve deterministic `turn-delivery-*` and transition to
    `DISPATCHING`.

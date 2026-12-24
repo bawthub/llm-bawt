@@ -34,7 +34,7 @@ from llm_bawt.service.approval_continuations import (
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from tests.approval_tables import approval_store
 from tests.test_mcp_approval_continuations import FakeTurnStore as SharedFakeTurnStore
-from llm_bawt.service.turn_admission import (
+from llm_bawt.delivery.turn_admission import (
     AdmissionClaim,
     AdmissionFenceLost,
     TargetBusy,
@@ -253,7 +253,7 @@ def test_persist_turn_log_propagates_admission_outcomes(stream, error):
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
 @pytest.mark.parametrize("with_claim", [False, True], ids=["ordinary", "claimed"])
 def test_persist_turn_log_fails_closed_on_store_error(stream, with_claim):
-    from llm_bawt.service.turn_admission import AdmissionUnavailable
+    from llm_bawt.delivery.turn_admission import AdmissionUnavailable
     from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 
     class BrokenStore:
@@ -296,7 +296,7 @@ def test_persist_turn_log_returns_admission_authority_without_reclaiming():
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
 @pytest.mark.parametrize("admission", ["start", "idle_only", "claimed"])
 def test_no_turn_starts_without_a_database(stream, admission):
-    from llm_bawt.service.turn_admission import AdmissionUnavailable
+    from llm_bawt.delivery.turn_admission import AdmissionUnavailable
     from llm_bawt.service.turn_logs import TurnLogStore
 
     store = object.__new__(TurnLogStore)
@@ -551,7 +551,7 @@ def test_delivery_claim_is_fenced_at_consumption(sqlite_turns, stream):
     # Entry can validate a steer, but only an exact DISPATCHING claim may
     # consume this fallback reservation. Every identity component is fenced.
     with turns.engine.begin() as conn:
-        from llm_bawt.inter_bot_claim_validation import validate_delivery_claim
+        from llm_bawt.delivery.claim_validation import validate_delivery_claim
 
         conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='STEERING' WHERE id=:id"),
                      {"id": delivery_id})
@@ -809,7 +809,7 @@ class PeekingTurnStore(FakeTurnStore):
         self.peeks = []
 
     def peek_target_state(self, bot_id, *, exclude_turn_id=None):
-        from llm_bawt.service.turn_admission import TargetState
+        from llm_bawt.delivery.turn_admission import TargetState
 
         self.peeks.append((bot_id, exclude_turn_id))
         return TargetState(tuple(self.peek_rows))

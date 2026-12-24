@@ -7,7 +7,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 
 from ..dependencies import get_service
-from ..user_stop_hold import cancel_all, resume, snapshot
+from ...delivery.user_stop_hold import cancel_all, resume, snapshot
 
 router = APIRouter()
 

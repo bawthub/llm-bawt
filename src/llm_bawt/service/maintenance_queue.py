@@ -11,13 +11,14 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from agent_bridge.maintenance import is_compact_command
-from ..inter_bot_preclaim import load_claim_head
+from ..delivery.preclaim import load_claim_head
 from ..maintenance_delivery import MaintenanceBarrier, as_dict
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 from .owned_thread import run_in_thread
+from ..delivery.turn_admission import lock_target
 
 
 class MaintenanceQueue:
@@ -40,7 +41,7 @@ class MaintenanceQueue:
             message_id = str(uuid.UUID(request.message_id))
         except ValueError as exc:
             raise HTTPException(400, "Maintenance message requires a UUID") from exc
-        from .steer_session import require_steer_session, revalidate_steer_target
+        from ..delivery.steer_session import require_steer_session, revalidate_steer_target
 
         session_id = await asyncio.to_thread(require_steer_session, self.service, request, turn)
         client = self.service.get_memory_client(turn.bot_id, turn.user_id)
@@ -97,8 +98,7 @@ class MaintenanceQueue:
 
     def _pending(self, target):
         with self.store.engine.begin() as conn:
-            if conn.dialect.name == "postgresql":
-                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:target))"), {"target": target})
+            lock_target(conn, target)
             head = load_claim_head(conn, target, self.store.config)
             if not head or head["status"] != "QUEUED":
                 return None
@@ -112,8 +112,7 @@ class MaintenanceQueue:
 
     def _release(self, target, delivery_id, source_id):
         with self.store.engine.begin() as conn:
-            if conn.dialect.name == "postgresql":
-                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:target))"), {"target": target})
+            lock_target(conn, target)
             head = conn.execute(text(
                 "SELECT * FROM inter_bot_deliveries WHERE id=:id AND status='QUEUED'"
             ), {"id": delivery_id}).mappings().first()

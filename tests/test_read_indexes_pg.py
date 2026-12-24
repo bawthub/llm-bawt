@@ -17,10 +17,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def engine():
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.service.delivery_failure_notice import ensure_failure_notice_schema
+    from llm_bawt.delivery.failure_notice import ensure_failure_notice_schema
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.turn_logs import TurnLogStore
 
@@ -44,7 +44,7 @@ def _plan(engine, sql, params=None):
 
 def test_sweep_queries_use_their_partial_indexes(engine):
     from llm_bawt.mcp_server.review_provenance import _REQUESTER_SQL
-    from llm_bawt.service.delivery_failure_notice import _SETTLED_IDS, _PARAMS
+    from llm_bawt.delivery.failure_notice import _SETTLED_IDS, _PARAMS
     from llm_bawt.service.quota_fallback_reconcile import _IS_FOLLOWUP, _PENDING_FOLLOWUPS
     from llm_bawt.service.task_session_route import _NAMES_CARD
     from llm_bawt.turn_task import _TASK_TOOL_SQL

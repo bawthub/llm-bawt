@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 from llm_bawt.agent_context import AgentContextStore
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, PARENT_TABLES, ensure_bot_partitions, partition_name
 from tests.pg_isolation import require_test_db_config
 from tests.test_turn_terminal_protocol import end_turn, start_run

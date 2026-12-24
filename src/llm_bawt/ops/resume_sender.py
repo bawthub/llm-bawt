@@ -36,8 +36,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
+from ..delivery.notice import send_system_notice, with_facts
 from ..prompt_text import prompt_text
 from .models import JOB_SUCCEEDED, JOB_TERMINAL_STATES
 from .quiesce import ACK_FINISHED
@@ -217,26 +217,11 @@ class QuiesceResumeSender:
 
     def _send(self, job, bot_id: str, user_id: str | None, prompt_key: str,
               facts: dict[str, Any], *, key: str, kind: str):
-        message = (prompt_text(prompt_key, bot_id) + "\n"
-                   + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str))
-        record, duplicate = self.deliveries.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
-            idempotency_key=key, message_kind=kind,
-            # A system notice: held behind a live gate, never refused by one.
-            on_gate="hold",
-            metadata={"ops_job_id": job.id, "ops_resume": True},
-            payload={
-                "bot_id": bot_id, "user": user_id, "session_id": None,
-                "messages": [{"role": "user", "content": message}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
+        record, _ = send_system_notice(
+            self.deliveries, bot_id, with_facts(prompt_text(prompt_key, bot_id), facts),
+            key=key, kind=kind, user=user_id,
+            metadata={"ops_job_id": job.id, "ops_resume": True}, announce=self.on_enqueued,
         )
-        if self.on_enqueued is not None:
-            try:
-                self.on_enqueued(record, duplicate)
-            except Exception:  # the row is durable; the dispatcher sweep still finds it
-                logger.exception("ops resume announce failed for job %s", job.id)
         return record
 
     def _mark(self, job_id: str, bot_id: str, kind: str, delivery_id: str | None) -> None:

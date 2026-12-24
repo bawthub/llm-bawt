@@ -45,7 +45,7 @@ from ..operator_freeze import (
     thaw,
     valid_actor,
 )
-from ..turn_gates import GateScope, GateScopeError
+from ...delivery.turn_gates import GateScope, GateScopeError
 from .service_auth import NO_STORE, require_service_token
 from .service_auth import read_body as _read
 

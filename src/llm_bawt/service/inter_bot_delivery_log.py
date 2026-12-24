@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Any
 
-from ..inter_bot_delivery_record import DeliveryRecord
+from ..delivery.record import DeliveryRecord
 
 logger = logging.getLogger("llm_bawt.delivery_event")
 
@@ -21,7 +21,6 @@ _ERROR_KINDS: tuple[tuple[str, str], ...] = (
     ("Stopped by user", "user_stop"),
     ("delivery attempts exhausted", "attempts_exhausted"),
     ("delivery lease expired", "lease_expired"),
-    ("inbox claim expired", "inbox_claim_expired"),
 )
 
 
@@ -68,7 +67,7 @@ def delivery_event_line(record: DeliveryRecord, *, steer_uncertain: bool) -> str
 def log_delivery_event(record: DeliveryRecord) -> None:
     """Never raises: logging must not break the lifecycle it describes."""
     try:
-        from ..inter_bot_delivery_steer_fence import steer_uncertain
+        from ..delivery.steer_fence import steer_uncertain
 
         uncertain = steer_uncertain(record) is not None
         logger.info("%s", delivery_event_line(record, steer_uncertain=uncertain))

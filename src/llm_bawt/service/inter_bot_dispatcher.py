@@ -11,13 +11,13 @@ from typing import Any
 import httpx
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
-from ..inter_bot_auto_delivery import unclaim
-from ..inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
-from ..inter_bot_delivery_retry import fail_claim_with_restart_retry
-from ..inter_bot_delivery_user import resolve_delivery_user
-from ..steer_capabilities import INBOX_NEXT, bot_steer_caps
+from ..delivery.auto import unclaim
+from ..delivery.store import DeliveryRecord, InterBotDeliveryStore
+from ..delivery.retry import fail_claim_with_restart_retry
+from ..delivery.user import resolve_delivery_user
+from ..steer_capabilities import bot_steer_caps
 from ..utils.error_text import FailureLog
-from .dispatcher_leadership import (
+from ..delivery.dispatcher_leadership import (
     PROBE_TIMEOUT_SECONDS,
     SESSION_GONE_ERRORS,
     close_quietly,
@@ -25,7 +25,7 @@ from .dispatcher_leadership import (
 )
 from .inter_bot_delivery_log import log_delivery_event
 from .inter_bot_dispatcher_recovery import StartupCheck, StartupRecoveryRunner
-from .inter_bot_dispatcher_steer import (
+from ..delivery.dispatcher_steer import (
     APP_RUN_NOT_READY,
     BRIDGE_RUN_NOT_READY,
     DEFINITIVE_NOT_ACCEPTED,
@@ -60,7 +60,7 @@ SETTLED_DELIVERY_STATUSES = frozenset({"DELIVERED", "FAILED", "CANCELLED"})
 
 
 def _queued_steer_attachments(payload: dict) -> list[str] | None:
-    from .ordinary_turn_queue import payload_steer_attachment_ids
+    from ..delivery.images import payload_steer_attachment_ids
 
     return payload_steer_attachment_ids(payload) or None
 
@@ -68,6 +68,55 @@ def _queued_steer_attachments(payload: dict) -> list[str] | None:
 def delivery_run_request_id(delivery_id: str) -> str:
     """The deterministic bridge run id a delivery uses."""
     return f"req_delivery_{delivery_id.removeprefix('delivery-')}"
+
+
+def _is_send_now(record: DeliveryRecord) -> bool:
+    """The user's Send now steers at ``now`` (interrupt and replace, TASK-1749/2853).
+
+    The bridge acks only after the replacement query entered the run, and a
+    ``now`` steer publishes no ``started`` lifecycle, so parking it would settle
+    it uncertain at run end and resend it.
+    """
+    return bool((record.metadata or {}).get("send_now"))
+
+
+def _retry_delay(record: DeliveryRecord, *, cap: float) -> float:
+    return min(cap, float(2 ** max(0, record.attempt_count - 1)))
+
+
+def _reattaches(record: DeliveryRecord, payload: dict) -> bool:
+    """Whether a second try joins the same bridge run instead of starting another.
+
+    Automatic retries are safe before target acceptance (reserved/no turn) and
+    for deterministic agent runs, where Redis request-id dedupe reattaches
+    rather than launching a second SDK turn. Local backends are
+    capability-gated out of durable mode.
+    TASK-2817: an in-process chat turn carries the same request-id prefix but
+    nothing deduplicates on it, so it is never reattachable.
+    """
+    from ..bot_types import is_native_turn
+
+    request_id = payload.get("inter_bot_bridge_request_id")
+    return (not is_native_turn(record.metadata) and isinstance(request_id, str)
+            and request_id.startswith("req_delivery_"))
+
+
+def _turn_payload(record: DeliveryRecord, payload: dict) -> tuple[dict, list[str] | None]:
+    """The chat request of the delivery's own turn, and the batch it carries."""
+    batch = getattr(record, "metadata", None) or {}
+    delivery_ids = None
+    if isinstance(batch.get("batch_prompt"), str) and payload.get("messages"):
+        # TASK-1252 S1: this head's turn carries its inbox batch; the
+        # stored payload stays the head's own message for any replay.
+        messages = list(payload["messages"])
+        messages[-1] = {**messages[-1], "content": batch["batch_prompt"]}
+        payload = {**payload, "messages": messages}
+        delivery_ids = [record.id, *batch.get("batch_member_ids", [])]
+    payload = {**payload, "inter_bot_claim_token": record.claim_token or "", "stream": True}
+    # The claim validator restores provenance from the durable row,
+    # never from the public request model.
+    payload.pop(INSPECTION_QUEUE_FIELD, None)
+    return payload, delivery_ids
 
 
 class InterBotDeliveryDispatcher:
@@ -513,9 +562,8 @@ class InterBotDeliveryDispatcher:
             return interval
         return next_wait_seconds(due, db_now, time.monotonic() - started, interval)
 
-    def _schedule_eligible_targets(self, eligible: list[str] | None = None) -> None:
-        """Start a drain task per eligible target. ``eligible`` is read off the
-        loop by run(); the fallback read is for direct (test) callers only."""
+    def _schedule_eligible_targets(self, eligible: list[str]) -> None:
+        """Start a drain task per eligible target."""
         subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None or not getattr(subscriber, "connected", False):
             # Silent-dead-consumer guard: if the Redis subscriber isn't
@@ -523,14 +571,6 @@ class InterBotDeliveryDispatcher:
             # no-op when ripe deliveries are sitting in the queue. Log once
             # per gap (throttled) so ops can see it in the same shape as the
             # 2026-08-07 stuck-delivery incident.
-            try:
-                if eligible is None:
-                    eligible = list(self.store.eligible_targets())
-            except Exception:
-                logger.exception(
-                    "eligible_targets probe failed while Redis subscriber offline"
-                )
-                return
             if eligible and not self._subscriber_gap_logged:
                 logger.warning(
                     "Redis subscriber offline; %d target(s) with QUEUED deliveries "
@@ -543,8 +583,6 @@ class InterBotDeliveryDispatcher:
         if self._subscriber_gap_logged:
             logger.info("Redis subscriber back online; resuming dispatch sweeps")
             self._subscriber_gap_logged = False
-        if eligible is None:
-            eligible = list(self.store.eligible_targets())
         for target in eligible:
             existing = self._target_tasks.get(target)
             if existing and not existing.done():
@@ -568,18 +606,6 @@ class InterBotDeliveryDispatcher:
 
         bot = await self._db(lambda: BotManager(self.service.config).get_bot(target_bot_id))
         caps = bot_steer_caps(bot)
-        if INBOX_NEXT in caps:
-            # Existing commit/gate/release wakes reach this async path even
-            # when the durable app claim yields a head to the bridge owner.
-            # The broadcast is only a hint; houses retain actual run ownership.
-            subscriber = getattr(self.service, "_redis_subscriber", None)
-            try:
-                if subscriber is not None:
-                    await asyncio.wait_for(
-                        subscriber.publish_inbox_wake(target_bot_id, bot.agent_backend), timeout=2,
-                    )
-            except Exception:
-                logger.warning("Inbox wake publication failed for %s", target_bot_id, exc_info=True)
         from .maintenance_queue import MaintenanceQueue
         await MaintenanceQueue(self.service, dispatcher=self).publish_ready(target_bot_id)
         # Admission and rollout settings read the DB; keep them off the API loop.
@@ -628,108 +654,38 @@ class InterBotDeliveryDispatcher:
             logger.error("inter-bot fallback dispatch failed", exc_info=task.exception())
         self._wake_event.set()
 
+    async def _commit(self, action, *args, **kwargs) -> DeliveryRecord | None:
+        """Run one store action and announce the row it changed; None if it lost its claim."""
+        changed = await self._db(action, *args, **kwargs)
+        if changed:
+            await self._emit(changed)
+        return changed
+
     async def _steer(self, record: DeliveryRecord) -> None:
-        from ..inter_bot_control_lane import ControlSteerFailure, DeliveryControlGrant
-        from ..inter_bot_reply_channel import delivery_reply_channel_note
+        from ..delivery.control_lane import ControlSteerFailure, DeliveryControlGrant
         from ..sessions.private_prompts import PRIVATE_PROMPTS, PrivatePromptLost
-        from .routes.chat import ChatSteerRequest, steer_active_turn
-        from .system_gate_admission import SteerGateRefused
+        from ..delivery.system_gate_admission import SteerGateRefused
 
         # TASK-1431: a control row steers under its delivery grant, and a miss
         # settles there; it never falls back to a turn.
         control = DeliveryControlGrant.of(record)
-        # TASK-1749/2853: the user's Send now steers at ``now`` (interrupt and
-        # replace). The bridge acks only after the replacement query entered
-        # the run, and a ``now`` steer publishes no ``started`` lifecycle, so
-        # parking it would settle it uncertain at run end and resend it.
-        send_now = bool((record.metadata or {}).get("send_now"))
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id) or {}
         try:
             payload = PRIVATE_PROMPTS.restore(payload)
         except PrivatePromptLost as exc:
-            failed = await self._db(self.store.fail_claim, record.id, claim_token, str(exc))
-            if failed:
-                await self._emit(failed)
+            await self._commit(self.store.fail_claim, record.id, claim_token, str(exc))
             return
-        message = str((payload.get("messages") or [{}])[-1].get("content") or record.message)
         user_id = resolve_delivery_user(self.service.config, payload.get("user"))
         # TASK-1251: the claimed row names the steer RPC this attempt uses.
         steer = SteerGeneration.of(record)
-        target_turn_id = record.target_turn_id or ""
         heartbeat = asyncio.create_task(
             self._heartbeat(record.id, claim_token),
             name=f"inter-bot-steer-heartbeat:{record.id}",
         )
         try:
-            # Registry and tag reads are synchronous DB work; keep them off the loop.
-            wire_suffix = await asyncio.to_thread(delivery_reply_channel_note, record)
-            response = await steer_active_turn(
-                self.service,
-                ChatSteerRequest(
-                    turn_id=target_turn_id,
-                    message=message,
-                    message_id=record.user_message_id,
-                    bot_id=record.target_bot_id,
-                    user_id=user_id,
-                    session_id=(payload.get("session_id")
-                                if send_now or payload.get("voice_input")
-                                or payload.get("user_text_steer") else None),
-                    # Bot deliveries never kill running tools (TASK-934); only
-                    # the user's own Send now may (TASK-1749, decided per run).
-                    priority="next",
-                    # TASK-3718: a queued user send's stored images ride its steer.
-                    attachment_ids=(_queued_steer_attachments(payload)
-                                    if payload.get("user_text_steer") else None),
-                ),
-                steer_request_id=steer.request_id, author=record.author,
-                wire_suffix=wire_suffix, control=control,
-                content_delivery_id=record.id,
-                **({"send_now_delivery_id": record.id} if send_now else {}),
-            )
-            if response.ok:
-                await asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token)
-            if response.ok and response.persisted and control is None and not send_now:
-                # TASK-2480: accepted is not delivered. The row waits STEERING
-                # (claim released) until the command's own ``started``.
-                parked = await asyncio.to_thread(
-                    self.store.park_accepted_steer, record.id, claim_token,
-                )
-                if parked:
-                    await self._emit(parked)
-            elif response.ok and response.persisted:
-                delivered = await asyncio.to_thread(
-                    self.store.mark_delivered,
-                    record.id,
-                    claim_token,
-                    response_model=None,
-                    response_chars=0,
-                )
-                if delivered:
-                    await self._emit(delivered)
-            elif control is not None:
-                settled = await self._db(
-                    ControlSteerFailure.settle,
-                    self.store, record, response.detail or "steer_not_persisted",
-                )
-                if settled:
-                    await self._emit(settled)
-            else:
-                current = await self._db(self.store.get, record.id) or record
-                if current.attempt_count >= current.max_attempts:
-                    settled = await self._db(self.store.fail_claim,
-                        record.id, claim_token,
-                        "steered_persistence_failed: accepted by run but not saved; do not resend",
-                    )
-                else:
-                    # Keep the accepted target and generation: retry persistence,
-                    # never replay the accepted message as a new turn.
-                    settled = await self._db(self.store.requeue,
-                        record.id, claim_token, response.detail,
-                        delay_seconds=min(30.0, float(2 ** max(0, current.attempt_count - 1))),
-                    )
-                if settled:
-                    await self._emit(settled)
+            response = await self._send_steer(record, payload, user_id, steer, control)
+            await self._settle_steer_response(record, response, control)
         except SteerGateRefused as refused:
             # A live system gate refused before any RPC (TASK-1233). Not an
             # attempt, and the steer target is kept: the claim gate holds the
@@ -737,105 +693,137 @@ class InterBotDeliveryDispatcher:
             # run ended meanwhile, the usual fallback applies. TASK-2773: a
             # generation this attempt was first to claim goes back unsent, so
             # an auto row checks the turn's card again before steering it.
-            queued = await self._db(self.store.requeue,
-                record.id,
-                claim_token,
-                str(refused.detail),
+            await self._commit(
+                self.store.requeue, record.id, claim_token, str(refused.detail),
                 delay_seconds=self.TARGET_BUSY_REQUEUE_SECONDS,
                 refund_attempt=True,
                 metadata_merge=unclaim((await self._db(self.store.get, record.id) or record).metadata),
             )
-            if queued:
-                await self._emit(queued)
         except Exception as exc:
             error = str(getattr(exc, "detail", None) or exc or exc.__class__.__name__)
             if control is not None:
-                settled = await self._db(ControlSteerFailure.settle, self.store, record, error)
-                if settled:
-                    await self._emit(settled)
-                return
-            current = await self._db(self.store.get, record.id) or record
-            accepted = current.transport_accepted_at is not None
-            not_ready_count = steer.not_ready_count_for(target_turn_id)
-            failure_action = self._steer_failure_action(
-                error,
-                accepted=accepted,
-                target_open=(
-                    not accepted and error in BRIDGE_RUN_NOT_READY
-                    and await self._db(self._steer_target_open, target_turn_id)
-                ),
-                not_ready_count=not_ready_count,
-            )
-
-            if failure_action == "wait_ready_next_generation":
-                # TASK-1251: the target turn is still open but its run has not
-                # registered with the bridge yet. Generation k definitively did
-                # not reach a run, so the next claim steers the same target
-                # under a fresh RPC id; retrying k would only re-read its
-                # cached rejection. Not a delivery attempt.
-                queued = await self._db(self.store.requeue,
-                    record.id,
-                    claim_token,
-                    f"steer target not ready: {error} (generation {steer.generation})",
-                    delay_seconds=SteerGeneration.backoff_seconds(not_ready_count + 1),
-                    refund_attempt=True,
-                    metadata_merge=steer.advance(not_ready_target=target_turn_id),
-                )
-                if queued:
-                    await self._emit(queued)
-            elif failure_action == "fallback":
-                # Steer RPC k proved it did not reach the target's run. Clear
-                # that stale target exactly once; the next locked claim will
-                # steer whichever run is current (under generation k+1, so the
-                # bridge's cached rejection of k is never replayed) or reserve
-                # one idle fallback turn. The failed probe is not an attempt.
-                queued = await self._db(self.store.requeue,
-                    record.id,
-                    claim_token,
-                    error,
-                    delay_seconds=1,
-                    reject_steer_target=True,
-                    refund_attempt=True,
-                    metadata_merge=steer.advance(),
-                )
-                if queued:
-                    await self._emit(queued)
-            elif failure_action == "wait_ready":
-                # Turn metadata registration races its first tool/model work.
-                # Waiting for agent_session_key must not consume the bounded
-                # delivery attempt budget or prematurely dead-letter the message.
-                # No RPC was published: hand back a generation this attempt
-                # was first to claim (TASK-2773 same-card check on reclaim).
-                queued = await self._db(self.store.requeue,
-                    record.id,
-                    claim_token,
-                    error,
-                    delay_seconds=1,
-                    refund_attempt=True,
-                    metadata_merge=unclaim(current.metadata),
-                )
-                if queued:
-                    await self._emit(queued)
-            elif current.attempt_count >= current.max_attempts:
-                failed = await self._db(self.store.fail_claim, record.id, claim_token, error)
-                if failed:
-                    await self._emit(failed)
+                await self._commit(ControlSteerFailure.settle, self.store, record, error)
             else:
-                # Timeouts and accepted-but-unpersisted steers retain the exact
-                # target turn + steer generation, so the replay reuses the RPC id
-                # the bridge may already have accepted. Replaying repairs message
-                # persistence without issuing a second interrupt or idle turn.
-                queued = await self._db(self.store.requeue,
-                    record.id,
-                    claim_token,
-                    error,
-                    delay_seconds=min(30.0, float(2 ** max(0, current.attempt_count - 1))),
-                )
-                if queued:
-                    await self._emit(queued)
+                await self._settle_failed_steer(record, steer, error)
         finally:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
+
+    async def _send_steer(self, record: DeliveryRecord, payload: dict, user_id: str,
+                          steer: SteerGeneration, control):
+        """Put the message into the turn its claim names, exactly as the composer does."""
+        from ..delivery.reply_channel import delivery_reply_channel_note
+        from .routes.chat import ChatSteerRequest, steer_active_turn
+
+        send_now = _is_send_now(record)
+        # Registry and tag reads are synchronous DB work; keep them off the loop.
+        wire_suffix = await self._db(delivery_reply_channel_note, record)
+        return await steer_active_turn(
+            self.service,
+            ChatSteerRequest(
+                turn_id=record.target_turn_id or "",
+                message=str((payload.get("messages") or [{}])[-1].get("content") or record.message),
+                message_id=record.user_message_id,
+                bot_id=record.target_bot_id,
+                user_id=user_id,
+                session_id=(payload.get("session_id")
+                            if send_now or payload.get("voice_input")
+                            or payload.get("user_text_steer") else None),
+                # Bot deliveries never kill running tools (TASK-934); only
+                # the user's own Send now may (TASK-1749, decided per run).
+                priority="next",
+                # TASK-3718: a queued user send's stored images ride its steer.
+                attachment_ids=(_queued_steer_attachments(payload)
+                                if payload.get("user_text_steer") else None),
+            ),
+            steer_request_id=steer.request_id, author=record.author,
+            wire_suffix=wire_suffix, control=control,
+            content_delivery_id=record.id,
+            **({"send_now_delivery_id": record.id} if send_now else {}),
+        )
+
+    async def _settle_steer_response(self, record: DeliveryRecord, response, control) -> None:
+        """Move the row on after the steer route answered without an error."""
+        from ..delivery.control_lane import ControlSteerFailure
+
+        claim_token = record.claim_token or ""
+        if response.ok:
+            await self._db(self.store.mark_transport_accepted, record.id, claim_token)
+        if response.ok and response.persisted:
+            if control is None and not _is_send_now(record):
+                # TASK-2480: accepted is not delivered. The row waits STEERING
+                # (claim released) until the command's own ``started``.
+                await self._commit(self.store.park_accepted_steer, record.id, claim_token)
+            else:
+                await self._commit(self.store.mark_delivered, record.id, claim_token,
+                                   response_model=None, response_chars=0)
+            return
+        if control is not None:
+            await self._commit(ControlSteerFailure.settle, self.store, record,
+                               response.detail or "steer_not_persisted")
+            return
+        current = await self._db(self.store.get, record.id) or record
+        if current.attempt_count >= current.max_attempts:
+            await self._commit(
+                self.store.fail_claim, record.id, claim_token,
+                "steered_persistence_failed: accepted by run but not saved; do not resend")
+        else:
+            # Keep the accepted target and generation: retry persistence,
+            # never replay the accepted message as a new turn.
+            await self._commit(self.store.requeue, record.id, claim_token, response.detail,
+                               delay_seconds=_retry_delay(current, cap=30.0))
+
+    async def _settle_failed_steer(self, record: DeliveryRecord, steer: SteerGeneration, error: str) -> None:
+        """Hand a steer that raised back to the queue, or fail it once its attempts are spent."""
+        target_turn_id = record.target_turn_id or ""
+        current = await self._db(self.store.get, record.id) or record
+        accepted = current.transport_accepted_at is not None
+        not_ready_count = steer.not_ready_count_for(target_turn_id)
+        action = self._steer_failure_action(
+            error,
+            accepted=accepted,
+            target_open=(
+                not accepted and error in BRIDGE_RUN_NOT_READY
+                and await self._db(self._steer_target_open, target_turn_id)
+            ),
+            not_ready_count=not_ready_count,
+        )
+        if action == "wait_ready_next_generation":
+            # TASK-1251: the target turn is still open but its run has not
+            # registered with the bridge yet. Generation k definitively did
+            # not reach a run, so the next claim steers the same target
+            # under a fresh RPC id; retrying k would only re-read its
+            # cached rejection. Not a delivery attempt.
+            error = f"steer target not ready: {error} (generation {steer.generation})"
+            requeue = {"delay_seconds": SteerGeneration.backoff_seconds(not_ready_count + 1),
+                       "refund_attempt": True,
+                       "metadata_merge": steer.advance(not_ready_target=target_turn_id)}
+        elif action == "fallback":
+            # Steer RPC k proved it did not reach the target's run. Clear
+            # that stale target exactly once; the next locked claim will
+            # steer whichever run is current (under generation k+1, so the
+            # bridge's cached rejection of k is never replayed) or reserve
+            # one idle fallback turn. The failed probe is not an attempt.
+            requeue = {"delay_seconds": 1, "reject_steer_target": True, "refund_attempt": True,
+                       "metadata_merge": steer.advance()}
+        elif action == "wait_ready":
+            # Turn metadata registration races its first tool/model work.
+            # Waiting for agent_session_key must not consume the bounded
+            # delivery attempt budget or prematurely dead-letter the message.
+            # No RPC was published: hand back a generation this attempt
+            # was first to claim (TASK-2773 same-card check on reclaim).
+            requeue = {"delay_seconds": 1, "refund_attempt": True,
+                       "metadata_merge": unclaim(current.metadata)}
+        elif current.attempt_count >= current.max_attempts:
+            await self._commit(self.store.fail_claim, record.id, record.claim_token or "", error)
+            return
+        else:
+            # Timeouts and accepted-but-unpersisted steers retain the exact
+            # target turn + steer generation, so the replay reuses the RPC id
+            # the bridge may already have accepted. Replaying repairs message
+            # persistence without issuing a second interrupt or idle turn.
+            requeue = {"delay_seconds": _retry_delay(current, cap=30.0)}
+        await self._commit(self.store.requeue, record.id, record.claim_token or "", error, **requeue)
 
     async def _accept_transport(self, record: DeliveryRecord, claim_token: str) -> bool:
         """Record transport acceptance; a cancelled dispatch takes it back.
@@ -865,201 +853,153 @@ class InterBotDeliveryDispatcher:
             raise
 
     async def _dispatch(self, record: DeliveryRecord) -> None:
-        claim_token = record.claim_token or ""
-        payload = await self._db(self.store.payload, record.id)
-        if not payload:
-            failed = await self._db(self.store.fail_claim, record.id, claim_token, "delivery payload is missing")
-            if failed:
-                await self._emit(failed)
-            return
-
         from ..sessions.private_prompts import PRIVATE_PROMPTS
         from .private_attachments import InlineAttachmentLost, restore_inline_data
 
+        claim_token = record.claim_token or ""
+        payload = await self._db(self.store.payload, record.id)
+        if not payload:
+            await self._commit(self.store.fail_claim, record.id, claim_token, "delivery payload is missing")
+            return
         try:
             payload = restore_inline_data(PRIVATE_PROMPTS.restore(payload))
         except InlineAttachmentLost as exc:
             # TASK-3360: never run a private turn without its text or file.
-            failed = await self._db(self.store.fail_claim, record.id, claim_token, str(exc))
-            if failed:
-                await self._emit(failed)
+            await self._commit(self.store.fail_claim, record.id, claim_token, str(exc))
             return
-
         heartbeat = asyncio.create_task(
             self._heartbeat(record.id, claim_token),
             name=f"inter-bot-heartbeat:{record.id}",
         )
-        finalize_awaited = False
-        batch_metadata = getattr(record, "metadata", None) or {}
-        batch_prompt = batch_metadata.get("batch_prompt")
-        batch_delivery_ids = None
-        if isinstance(batch_prompt, str) and payload.get("messages"):
-            # TASK-1252 S1: this head's turn carries its inbox batch; the
-            # stored payload stays the head's own message for any replay.
-            messages = list(payload["messages"])
-            messages[-1] = {**messages[-1], "content": batch_prompt}
-            payload = {**payload, "messages": messages}
-            batch_delivery_ids = [record.id, *batch_metadata.get("batch_member_ids", [])]
+        drained = False
+        payload, batch_delivery_ids = _turn_payload(record, payload)
         try:
-            payload = {
-                **payload,
-                "inter_bot_claim_token": claim_token,
-                "stream": True,
-            }
-            # The claim validator restores provenance from the durable row,
-            # never from the public request model.
-            payload.pop(INSPECTION_QUEUE_FIELD, None)
             request = ChatCompletionRequest.model_validate(payload)
             request._internal_inter_bot_delivery_ids = batch_delivery_ids
             # TASK-2814: store writes run off the event loop.
             if not await self._accept_transport(record, claim_token):
                 return
-            started = False
-            # No client is reading: live text, tools, persistence and
-            # turn_complete come from the turn's own worker.
-            async for item in (await self.service.start_turn(request)).items():
-                if not started and is_execution_item(item):
-                    # TASK-2480: the START attempt RAN.
-                    started = True
-                    try:
-                        await asyncio.to_thread(self.store.note_start_started, record.id, claim_token)
-                    except Exception:
-                        logger.exception("could not record STARTED for delivery %s", record.id)
-            await self._await_turn_finalized(record.turn_id)
-            finalize_awaited = True
-            turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
-            if turn is None or turn.ended_at is None:
-                # TASK-1148: never mask a recorded terminal cause behind the
-                # generic message; say which state the turn row was left in.
-                raise RuntimeError(self._unfinalized_turn_error(record.turn_id, turn))
-            if turn.status not in {"ok", "completed"} or turn.error_text:
-                raise RuntimeError(
-                    turn.error_text
-                    or f"streamed durable turn ended with status={turn.status}"
-                )
-            content = turn.response_text or ""
-            delivered = await asyncio.to_thread(
-                self.store.mark_delivered,
-                record.id,
-                claim_token,
-                response_model=turn.model,
-                response_chars=len(content),
-            )
-            if delivered:
-                await self._finish_delivered(delivered)
+            await self._run_turn(record, request)
+            drained = True
+            await self._deliver_finished_turn(record)
         except DeliveryTargetBusy as exc:
             # save_turn, the turn's first write, refused it: another producer
             # won the target, or a system gate went live after the claim
             # (SystemGateRefused is a TargetBusy). Nothing reached the
             # transport, so this is no attempt and no acceptance; under a
             # gate the claim then holds the row until release (TASK-1233).
-            queued = await self._db(self.store.requeue,
-                record.id, claim_token, str(exc),
+            await self._commit(
+                self.store.requeue, record.id, claim_token, str(exc),
                 delay_seconds=self.TARGET_BUSY_REQUEUE_SECONDS,
                 clear_delivery_mode=True, refund_attempt=True,
             )
-            if queued:
-                await self._emit(queued)
-        except Exception as exc:  # classification is intentionally centralized
-            error = str(exc) or exc.__class__.__name__
-            if not finalize_awaited:
+        except Exception as exc:
+            if not drained:
                 await self._await_turn_finalized(record.turn_id)
-            current = await self._db(self.store.get, record.id) or record
-            turn_status, turn_ended_at = await self._db(self.store.turn_state, record.id)
-            turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
-            turn_error = getattr(turn, "error_text", None) if turn else None
-            if turn_status in {"aborted", "cancelled", "cancelling"}:
-                stopped = await self._db(self.store.cancel_stopped_claim, record.id, claim_token)
-                if stopped:
-                    await self._emit(stopped)
-                    return
-                if turn_status in {"aborted", "cancelled"}:
-                    # TASK-1231B: a turn its bridge host killed while shutting
-                    # down gets one restart-retry child, committed with FAILED.
-                    failed, child = await self._db(
-                        fail_claim_with_restart_retry, self.store, record, claim_token, error,
-                    )
-                    if failed:
-                        await self._emit(failed)
-                    if child:
-                        await self._emit(child)
-                    return
-            from .session_lifecycle.recovery import NewSessionRecovery
-
-            if current.transport_accepted_at is not None and NewSessionRecovery.is_reset({
-                "session_policy": current.session_policy, "metadata_json": current.metadata,
-                "payload_json": payload,
-            }) and not (turn_ended_at is not None and turn_status in {"ok", "completed"} and not turn_error):
-                def mark_ambiguous():
-                    with self.store.engine.begin() as conn:
-                        return NewSessionRecovery.mark_ambiguous(
-                            conn, delivery_id=record.id, claim_token=claim_token,
-                            reason=f"accepted reset outcome is ambiguous: {error}",
-                        )
-
-                ambiguous = await self._db(mark_ambiguous)
-                if ambiguous:
-                    await self._emit(ambiguous)
-                return
-            if self._is_context_overflow(error):
-                # A run's turn is never replayed, so sending it again can't help.
-                reason = "context overflow: the message did not fit in the bot's context window"
-                failed = await self._db(self.store.fail_claim, record.id, claim_token, reason)
-                if failed:
-                    await self._emit(failed)
-                return
-            # Automatic retries are safe before target acceptance (reserved/no
-            # turn) and for deterministic agent runs, where Redis request-id
-            # dedupe reattaches rather than launching a second SDK turn. Local
-            # backends are capability-gated out of durable mode.
-            # TASK-2817: an in-process chat turn carries the same request-id
-            # prefix but nothing deduplicates on it, so it is never reattachable.
-            from ..bot_types import is_native_turn
-            deterministic_agent_run = (
-                not is_native_turn(current.metadata)
-                and isinstance(payload.get("inter_bot_bridge_request_id"), str)
-                and payload["inter_bot_bridge_request_id"].startswith("req_delivery_")
-            )
-            if (
-                turn_ended_at is not None
-                and turn_status in {"ok", "completed"}
-                and not turn_error
-            ):
-                delivered = await asyncio.to_thread(
-                    self.store.mark_delivered,
-                    record.id,
-                    claim_token,
-                    response_model=None,
-                    response_chars=0,
-                )
-                if delivered:
-                    await self._finish_delivered(delivered)
-            elif (
-                self._is_terminal(exc)
-                or current.attempt_count >= current.max_attempts
-                # TASK-1095: reattaching to a deterministic run only helps while
-                # it may still be live. Once the turn has ended unsuccessfully,
-                # every retry re-reads the same finished Redis stream from the
-                # start (re-broadcasting its whole history) and fails again.
-                or turn_ended_at is not None
-                or not (turn_status in (None, "reserved") or deterministic_agent_run)
-            ):
-                # TASK-3843: say it as chat does when the model was the cause.
-                failure = failure_in(getattr(turn, "response_text", None))
-                failed = await self._db(
-                    self.store.fail_claim, record.id, claim_token, failure.message if failure else error)
-                if failed:
-                    await self._emit(failed)
-            else:
-                delay = min(60.0, float(2 ** max(0, current.attempt_count - 1)))
-                queued = await self._db(self.store.requeue,
-                    record.id, claim_token, error, delay_seconds=delay
-                )
-                if queued:
-                    await self._emit(queued)
+            await self._settle_failed_dispatch(record, payload, exc)
         finally:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
+
+    async def _run_turn(self, record: DeliveryRecord, request: ChatCompletionRequest) -> None:
+        """Run the delivery's own turn to its end.
+
+        No client is reading: live text, tools, persistence and turn_complete
+        come from the turn's own worker.
+        """
+        started = False
+        async for item in (await self.service.start_turn(request)).items():
+            if not started and is_execution_item(item):
+                # TASK-2480: the START attempt RAN.
+                started = True
+                try:
+                    await self._db(self.store.note_start_started, record.id, record.claim_token or "")
+                except Exception:
+                    logger.exception("could not record STARTED for delivery %s", record.id)
+        await self._await_turn_finalized(record.turn_id)
+
+    async def _deliver_finished_turn(self, record: DeliveryRecord) -> None:
+        """Settle DELIVERED from the turn's own row; raises what that row says went wrong."""
+        turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
+        if turn is None or turn.ended_at is None:
+            # TASK-1148: never mask a recorded terminal cause behind the
+            # generic message; say which state the turn row was left in.
+            raise RuntimeError(self._unfinalized_turn_error(record.turn_id, turn))
+        if turn.status not in {"ok", "completed"} or turn.error_text:
+            raise RuntimeError(
+                turn.error_text
+                or f"streamed durable turn ended with status={turn.status}"
+            )
+        delivered = await self._db(
+            self.store.mark_delivered, record.id, record.claim_token or "",
+            response_model=turn.model, response_chars=len(turn.response_text or ""),
+        )
+        if delivered:
+            await self._finish_delivered(delivered)
+
+    async def _settle_failed_dispatch(self, record: DeliveryRecord, payload: dict, exc: Exception) -> None:
+        """Settle or requeue a turn that raised, from what its rows prove happened."""
+        from .session_lifecycle.recovery import NewSessionRecovery
+
+        claim_token = record.claim_token or ""
+        error = str(exc) or exc.__class__.__name__
+        current = await self._db(self.store.get, record.id) or record
+        turn_status, turn_ended_at = await self._db(self.store.turn_state, record.id)
+        turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
+        turn_error = getattr(turn, "error_text", None) if turn else None
+        succeeded = turn_ended_at is not None and turn_status in {"ok", "completed"} and not turn_error
+        if turn_status in {"aborted", "cancelled", "cancelling"}:
+            if await self._commit(self.store.cancel_stopped_claim, record.id, claim_token):
+                return
+            if turn_status in {"aborted", "cancelled"}:
+                # TASK-1231B: a turn its bridge host killed while shutting
+                # down gets one restart-retry child, committed with FAILED.
+                failed, child = await self._db(
+                    fail_claim_with_restart_retry, self.store, record, claim_token, error,
+                )
+                for changed in (failed, child):
+                    if changed:
+                        await self._emit(changed)
+                return
+        if current.transport_accepted_at is not None and not succeeded and NewSessionRecovery.is_reset({
+            "session_policy": current.session_policy, "metadata_json": current.metadata,
+            "payload_json": payload,
+        }):
+            def mark_ambiguous():
+                with self.store.engine.begin() as conn:
+                    return NewSessionRecovery.mark_ambiguous(
+                        conn, delivery_id=record.id, claim_token=claim_token,
+                        reason=f"accepted reset outcome is ambiguous: {error}",
+                    )
+
+            await self._commit(mark_ambiguous)
+        elif self._is_context_overflow(error):
+            # A run's turn is never replayed, so sending it again can't help.
+            await self._commit(
+                self.store.fail_claim, record.id, claim_token,
+                "context overflow: the message did not fit in the bot's context window")
+        elif succeeded:
+            delivered = await self._db(self.store.mark_delivered, record.id, claim_token,
+                                       response_model=None, response_chars=0)
+            if delivered:
+                await self._finish_delivered(delivered)
+        elif (
+            self._is_terminal(exc)
+            or current.attempt_count >= current.max_attempts
+            # TASK-1095: reattaching to a deterministic run only helps while
+            # it may still be live. Once the turn has ended unsuccessfully,
+            # every retry re-reads the same finished Redis stream from the
+            # start (re-broadcasting its whole history) and fails again.
+            or turn_ended_at is not None
+            or not (turn_status in (None, "reserved") or _reattaches(current, payload))
+        ):
+            # TASK-3843: say it as chat does when the model was the cause.
+            failure = failure_in(getattr(turn, "response_text", None))
+            await self._commit(self.store.fail_claim, record.id, claim_token,
+                               failure.message if failure else error)
+        else:
+            await self._commit(self.store.requeue, record.id, claim_token, error,
+                               delay_seconds=_retry_delay(current, cap=60.0))
 
     async def _finish_delivered(self, record: DeliveryRecord) -> None:
         """A delivered reset still needs an exact app-authored receipt.

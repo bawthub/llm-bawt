@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.service import session_resumption as receipts
 from llm_bawt.service.session_lifecycle.admission import accept_session_binding
-from llm_bawt.service.turn_admission import AdmissionFenceLost
+from llm_bawt.delivery.turn_admission import AdmissionFenceLost
 
 
 @pytest.fixture

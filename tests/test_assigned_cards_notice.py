@@ -133,7 +133,7 @@ def test_render_default_body_coordinator_and_not():
 @pytest.mark.parametrize("unavailable", [False, True])
 def test_coordinator_reads_live_turns_for_visible_board_bots(stubs, monkeypatch, unavailable):
     from llm_bawt.bot_tags.facade import TagSnapshot
-    from llm_bawt.service.turn_admission import TargetState
+    from llm_bawt.delivery.turn_admission import TargetState
 
     rows = [row(12, "WAITING", bot="worker"), row(13, "QUEUED", bot="private-worker")]
     tags = TagSnapshot(tags={"worker": frozenset(), "private-worker": frozenset({"private"})})
@@ -148,7 +148,7 @@ def test_coordinator_reads_live_turns_for_visible_board_bots(stubs, monkeypatch,
             raise RuntimeError("turn log unavailable")
         return {"worker": TargetState(({"status": "streaming"},))}
 
-    monkeypatch.setattr("llm_bawt.service.turn_admission.peek_targets", peek)
+    monkeypatch.setattr("llm_bawt.delivery.turn_admission.peek_targets", peek)
     out = acn.assigned_cards_notice(object(), bot_id="coordinator", session_id="s", decision=object())
     status = "unknown" if unavailable else "busy"
     assert out is not None and f"worker {status} — W1" in out

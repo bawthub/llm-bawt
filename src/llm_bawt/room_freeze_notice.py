@@ -22,7 +22,7 @@ ROOM_FREEZE_NOTICE_KEY = "agents.room_freeze_notice"
 
 def in_room(engine, bot_id: str) -> bool:
     """Whether a live "in the room" freeze covers ``bot_id`` now."""
-    from .service.turn_gates import room_gate_ids
+    from .delivery.turn_gates import room_gate_ids
 
     with engine.connect() as conn:
         return bool(room_gate_ids(conn, bot_id))

@@ -22,7 +22,7 @@ from ..message_authorship import AuthorReference
 from ..model_catalog import bot_model_ref
 from ..utils.bot_partition import sanitize_table_name
 from ..utils.schema import SchemaBootstrapGuard
-from .turn_admission import classify_target, lock_target
+from ..delivery.turn_admission import classify_target, lock_target
 
 
 class RouteConflict(ValueError):
@@ -31,14 +31,6 @@ class RouteConflict(ValueError):
 
 class SelectionChanged(RuntimeError):
     """The selected target lost admission before its lock was obtained."""
-
-
-def route_opted_in(conn, owner: str, bot_id: str) -> bool:
-    """Authoritative owner-specific consent; absent membership is disabled."""
-    return bool(conn.execute(text("""
-        SELECT enabled FROM message_route_eligibility
-        WHERE owner_user_id=:owner AND bot_id=:bot
-    """), {"owner": owner, "bot": bot_id}).scalar_one_or_none())
 
 
 def lock_routing_pool(conn, owner: str) -> None:

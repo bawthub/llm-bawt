@@ -15,8 +15,8 @@ from sqlalchemy import event, text as sa_text
 
 from llm_bawt.bot_live_state import BotIdentity, BotLiveStateReader
 from llm_bawt.bot_session_state import BotSessionState
-from llm_bawt.service.turn_admission import peek_target
-from llm_bawt.service.turn_gates import GateScope, GateSpec, insert_gate
+from llm_bawt.delivery.turn_admission import peek_target
+from llm_bawt.delivery.turn_gates import GateScope, GateSpec, insert_gate
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -27,7 +27,7 @@ def rig():
     from types import SimpleNamespace
 
     from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 
     config = require_test_db_config()

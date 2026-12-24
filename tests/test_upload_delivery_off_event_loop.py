@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import send
 from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.service.routes import inter_bot_deliveries as route
 from llm_bawt.service.routes import uploads
@@ -138,4 +138,3 @@ def test_unknown_target_refusal_is_settled_inside_admission(delivery):
     asyncio.run(route.create_delivery(_body(target_bot_id="fixture-missing", idempotency_key="fixture-key"),
                                       SimpleNamespace(headers={})))
     assert "fixture-missing" in delivery.store.enqueue.call_args.kwargs["refusal"]
-    delivery.store.mark_failed.assert_not_called()

@@ -27,7 +27,7 @@ from llm_bawt.service import quiesce_exit_sweep
 from llm_bawt.service.quiesce_exit_sweep import WRITE_DEADLINE, QuiesceExitSweep
 from llm_bawt.service.run_accepts import purge_accepts, record_accept
 from llm_bawt.service.turn_execution import TurnExecution
-from llm_bawt.service.turn_gates import gate_drain_status
+from llm_bawt.delivery.turn_gates import gate_drain_status
 from tests import test_ops_quiesce_pg as _quiesce
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

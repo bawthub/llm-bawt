@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import pytest
 
+from llm_bawt.delivery.session_choice import requested_mode, routes_to_card
 from llm_bawt.service import task_session_route as route
-from llm_bawt.service.task_session_route import Delivery, choose, requested_mode, resumable
+from llm_bawt.service.task_session_route import Delivery, choose, resumable
 
 FRESH = "fresh-session"
 
@@ -116,7 +117,6 @@ def test_bots_send_message_publishes_session():
 
 
 def test_only_task_and_fresh_ask_for_their_own_turn():
-    routes_to_card = route.routes_to_card
     assert routes_to_card("TASK-1", None, {"session": "task"})
     assert routes_to_card("TASK-1", None, {"session": "fresh"})
     # Auto (handoffs and receipts included) batches and resets like any delivery.
@@ -141,9 +141,9 @@ def test_model_key_is_the_catalog_key_on_both_paths():
 def test_task_sends_never_batch(monkeypatch):
     import json
 
-    from llm_bawt import inter_bot_batch
+    from llm_bawt.delivery import batch as inter_bot_batch
 
-    monkeypatch.setattr("llm_bawt.inter_bot_delivery_user.resolve_delivery_user",
+    monkeypatch.setattr("llm_bawt.delivery.user.resolve_delivery_user",
                         lambda *a, **k: "u", raising=False)
     row = {"session_policy": "continue", "task_id": "TASK-1", "message_kind": None,
            "payload_json": json.dumps({"messages": [{"role": "user", "content": "hi"}]}),

@@ -10,7 +10,7 @@ from tests.test_alembic_ops_store_pg import HEAD, make_db, new_process, stamp  #
 
 pytest.importorskip("alembic")
 
-from llm_bawt.service import turn_gates
+from llm_bawt.delivery import turn_gates
 from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]

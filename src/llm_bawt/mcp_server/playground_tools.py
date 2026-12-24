@@ -21,7 +21,6 @@ that bot.
 from __future__ import annotations
 
 import asyncio
-import re
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image
@@ -42,13 +41,13 @@ from llm_bawt.playground.service import (
     source_from_inline,
 )
 from llm_bawt.playground.store import ReviseRefused, public_view, status_of
+from llm_bawt.task_refs import task_ref
 
 from .registry import mcp
 
 MAX_TITLE = 200
 MAX_NOTE = 300
 MAX_ID = 64
-_TASK_REF = re.compile(r"^(TASK-\d+|c[a-z0-9]{20,40})$", re.IGNORECASE)
 
 _REVISE_REFUSALS = {
     "not_found": "replaces: no artifact with that id for this user",
@@ -98,9 +97,10 @@ async def _task(task_id: str | None, *, revising: bool) -> tuple[str | None, str
     """``(TASK-N, error)``: the given card, else (new sends only) the turn's card."""
     from .schedule_tools import current_turn_task, short_task_id
     if task_id:
-        if not _TASK_REF.match(task_id):
+        ref = task_ref(task_id)
+        if ref is None:
             return None, "task_id must be TASK-N or a task id"
-        short = await short_task_id(task_id.upper() if task_id.upper().startswith("TASK-") else task_id)
+        short = await short_task_id(ref)
         return (short, None) if short else (None, f"task_id: no task {task_id}")
     if revising:  # a revision keeps the artifact's card unless one is given
         return None, None

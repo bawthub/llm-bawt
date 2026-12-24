@@ -3,8 +3,9 @@
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.inter_bot_batch import enabled
+from llm_bawt.delivery.batch import enabled
 from llm_bawt.runtime_settings import RuntimeSettingsStore
+from tests.delivery_support import fail_queued
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_delivery_inbox_batch_pg import _opt_in, _send, _claim
 from tests.test_delivery_steer_past_held_head_pg import _wait_for_turn_end
@@ -51,7 +52,7 @@ def test_preclaim_failure_cannot_overwrite_claimed_or_terminal_row(gated, status
     with deliveries.engine.begin() as conn:
         conn.execute(text("UPDATE inter_bot_deliveries SET status=:status WHERE id=:id"),
                      {"status": status, "id": row.id})
-    changed = deliveries.mark_failed(row.id, "unknown target")
+    changed = fail_queued(deliveries, row.id, "unknown target")
     assert (changed is not None) is (status == "QUEUED")
     assert deliveries.get(row.id).status == ("FAILED" if status == "QUEUED" else status)
 

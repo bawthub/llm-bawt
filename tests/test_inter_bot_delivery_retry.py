@@ -13,15 +13,16 @@ import pytest
 from sqlalchemy import event, text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
-from llm_bawt.inter_bot_delivery_retry import (
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING
+from llm_bawt.delivery.retry import (
     RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )
 from llm_bawt.prompt_synced_defaults import shipped_body
-from llm_bawt.inter_bot_reply_channel import delivery_reply_channel_note
+from llm_bawt.delivery.reply_channel import delivery_reply_channel_note
 from llm_bawt.message_authorship import AuthorReference
-from llm_bawt.service.turn_admission import write_reservation
+from llm_bawt.delivery.turn_admission import write_reservation
+from tests.delivery_support import fail_queued
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
 from tests.turn_fakes import finished_turn
@@ -56,7 +57,7 @@ def submit(store, slug, *, metadata=None, session_policy="continue", key="origin
 def test_manual_retry_and_cancel_failed_original_do_not_deadlock(delivery, monkeypatch):
     store, slug = delivery
     original = submit(store, slug)
-    store.mark_failed(original.id, "transient error")
+    fail_queued(store, original.id, "transient error")
     retry_has_row = threading.Event()
     resume_retry = threading.Event()
     retry_result, cancel_result = [], []
@@ -120,7 +121,7 @@ def test_manual_retry_and_cancel_failed_original_do_not_deadlock(delivery, monke
 def test_failed_retry_is_new_idempotent_delivery_with_original_provenance(delivery):
     store, slug = delivery
     original = submit(store, slug, metadata={"source": "test", "maintenance_barrier": {"turn_id": "old-turn"}})
-    store.mark_failed(original.id, "transient error")
+    fail_queued(store, original.id, "transient error")
 
     retried, duplicate = retry_failed_delivery(store, original.id)
     again, repeated = retry_failed_delivery(store, original.id)
@@ -142,7 +143,7 @@ def test_failed_retry_is_new_idempotent_delivery_with_original_provenance(delive
 def test_manual_retry_preserves_waited_instruction_and_reply_mode(delivery):
     store, slug = delivery
     original = submit(store, slug, reply_mode="waited")
-    store.mark_failed(original.id, "transient error")
+    fail_queued(store, original.id, "transient error")
     retried, duplicate = retry_failed_delivery(store, original.id)
     assert not duplicate
     assert retried.reply_mode == "waited"
@@ -162,14 +163,14 @@ def test_only_failed_normal_bot_callbacks_can_be_retried(delivery):
     with pytest.raises(DeliveryRetryConflict, match="Only failed"):
         retry_failed_delivery(store, queued.id)
     failed = submit(store, slug, key="failed-original")
-    store.mark_failed(failed.id, "no transport")
+    fail_queued(store, failed.id, "no transport")
     retry_failed_delivery(store, failed.id)
     for metadata in ({"ordinary_chat": {"session_id": None}},
                      {"prompt_schedule": {}}, {"maintenance_user_queue": True}):
         # Each row needs a distinct original key in the same sender namespace.
         other_slug = f"{slug}-{uuid.uuid4().hex[:6]}"
         row = submit(store, other_slug, metadata=metadata)
-        store.mark_failed(row.id, "test")
+        fail_queued(store, row.id, "test")
         assert retry_failed_delivery(store, row.id) is None
         with store.engine.begin() as conn:
             conn.execute(text("DELETE FROM inter_bot_deliveries WHERE sender_bot_id=:slug"), {"slug": other_slug})
@@ -179,7 +180,7 @@ def test_only_failed_normal_bot_callbacks_can_be_retried(delivery):
 def test_failed_session_reset_requires_explicit_new_send(delivery):
     store, slug = delivery
     original = submit(store, slug, session_policy="reset_retain_history")
-    store.mark_failed(original.id, "test")
+    fail_queued(store, original.id, "test")
     with pytest.raises(DeliveryRetryConflict, match="Session-reset"):
         retry_failed_delivery(store, original.id)
     assert len(store.list(sender_bot_id=slug)) == 1
@@ -217,7 +218,7 @@ def test_restart_retry_continues_a_host_shutdown_turn(delivery, turn_cleanup):
     original = submit(store, slug, metadata={
         "ordinary_chat": {"session_id": "s-1", "stream": True, "digest": "d", "assistant_supplied": True},
     })
-    store.mark_failed(original.id, "streamed durable turn ended with status=aborted")
+    fail_queued(store, original.id, "streamed durable turn ended with status=aborted")
     end_turn(store, original, audit=SHUTDOWN)
 
     child, duplicate = restart_retry_delivery(store, original.id)
@@ -246,7 +247,7 @@ def test_restart_child_of_bot_request_replies_to_the_original_sender(delivery, t
     store, slug = delivery
     original = submit(store, slug)
     assert original.author == AuthorReference.bot(slug)
-    store.mark_failed(original.id, "aborted")
+    fail_queued(store, original.id, "aborted")
     end_turn(store, original, audit=SHUTDOWN)
     child, _ = restart_retry_delivery(store, original.id)
 
@@ -265,7 +266,7 @@ def test_forged_original_author_on_a_user_request_is_replaced(delivery, turn_cle
         idempotency_key="user-original",
         metadata={"retry_original_author": {"entity_type": "bot", "entity_id": "victim"}},
     )[0]
-    store.mark_failed(original.id, "aborted")
+    fail_queued(store, original.id, "aborted")
     end_turn(store, original, audit=SHUTDOWN)
     child, _ = restart_retry_delivery(store, original.id)
 
@@ -282,7 +283,7 @@ def test_forged_original_author_on_a_user_request_is_replaced(delivery, turn_cle
 def test_restart_retry_refuses_turns_not_killed_by_host_shutdown(delivery, turn_cleanup, status, audit):
     store, slug = delivery
     original = submit(store, slug)
-    store.mark_failed(original.id, "failed")
+    fail_queued(store, original.id, "failed")
     end_turn(store, original, status=status, audit=audit)
     assert restart_retry_delivery(store, original.id) is None
     assert len(store.list(sender_bot_id=slug)) == 1
@@ -294,13 +295,13 @@ def test_restart_retry_refuses_session_intents_resets_and_chains(delivery, turn_
                      {"maintenance_user_queue": True}, {"restart_retry_of": "delivery-x"}):
         other = f"{slug}-{uuid.uuid4().hex[:6]}"
         row = submit(store, other, metadata=metadata)
-        store.mark_failed(row.id, "failed")
+        fail_queued(store, row.id, "failed")
         end_turn(store, row, audit=SHUTDOWN)
         assert restart_retry_delivery(store, row.id) is None, metadata
         with store.engine.begin() as conn:
             conn.execute(text("DELETE FROM inter_bot_deliveries WHERE sender_bot_id=:s"), {"s": other})
     reset = submit(store, slug, session_policy="reset_retain_history", key="reset")
-    store.mark_failed(reset.id, "failed")
+    fail_queued(store, reset.id, "failed")
     end_turn(store, reset, audit=SHUTDOWN)
     with pytest.raises(DeliveryRetryConflict, match="Session-reset"):
         restart_retry_delivery(store, reset.id)
@@ -309,14 +310,14 @@ def test_restart_retry_refuses_session_intents_resets_and_chains(delivery, turn_
 def test_one_retry_per_original_across_producers(delivery, turn_cleanup):
     store, slug = delivery
     restarted = submit(store, slug, key="restarted")
-    store.mark_failed(restarted.id, "failed")
+    fail_queued(store, restarted.id, "failed")
     end_turn(store, restarted, audit=SHUTDOWN)
     child, _ = restart_retry_delivery(store, restarted.id)
     with pytest.raises(DeliveryRetryConflict, match=child.id):
         retry_failed_delivery(store, restarted.id)
 
     manual = submit(store, slug, key="manual")
-    store.mark_failed(manual.id, "failed")
+    fail_queued(store, manual.id, "failed")
     end_turn(store, manual, audit=SHUTDOWN)
     manual_child, _ = retry_failed_delivery(store, manual.id)
     with pytest.raises(DeliveryRetryConflict, match=manual_child.id):
@@ -433,10 +434,10 @@ def test_restart_child_killed_again_stays_failed(delivery, turn_cleanup):
     """Depth one: the child is never restart-retried, so a second restart is visible."""
     store, slug = delivery
     original = submit(store, slug)
-    store.mark_failed(original.id, "aborted")
+    fail_queued(store, original.id, "aborted")
     end_turn(store, original, audit=SHUTDOWN)
     child, _ = restart_retry_delivery(store, original.id)
-    store.mark_failed(child.id, "aborted again")
+    fail_queued(store, child.id, "aborted again")
     end_turn(store, child, audit=SHUTDOWN)
     assert restart_retry_delivery(store, child.id) is None
     assert store.get(child.id).status == "FAILED" and not _children(store, child.id)
@@ -607,7 +608,7 @@ def _expire_restart_retry_backoff(store, delivery_id):
 def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 SHOULD_FIX: FAILED commits before the retry transaction.
     A DB error there leaves the pending marker, and the next sweep retries."""
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
 
     store, slug = delivery
     original = submit(store, slug)
@@ -641,7 +642,7 @@ def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(deliver
 def test_a_transient_error_inside_the_retry_keeps_it_pending(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 recheck: an error the live dispatcher would swallow
     (here reading the turn row) must not clear recovery's pending marker."""
-    from llm_bawt import inter_bot_delivery_retry as retry
+    from llm_bawt.delivery import retry
 
     store, slug = delivery
     original = submit(store, slug)
@@ -691,7 +692,7 @@ def test_lease_expiry_never_restart_retries_other_endings(delivery, turn_cleanup
 def test_restart_retry_backoff_stays_capped_at_high_counts(delivery, turn_cleanup):
     """Codex TASK-2285: the exponent is clamped, so a long-failing row still
     gets a one-hour deferral instead of an interval overflow."""
-    from llm_bawt import inter_bot_delivery_retry as retry
+    from llm_bawt.delivery import retry
 
     store, slug = delivery
     original = submit(store, slug)

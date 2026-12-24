@@ -153,7 +153,7 @@ def test_requeued_head_releases_its_followers_once(gated):
 
 @pytest.mark.integration
 def test_restart_pending_failure_holds_and_plain_failure_fails_followers(gated):
-    from llm_bawt.inter_bot_delivery_retry import restart_retry_recovered
+    from llm_bawt.delivery.retry import restart_retry_recovered
 
     bot = gated.bot()
     _opt_in(gated, bot)
@@ -200,7 +200,7 @@ def test_lease_recovery_requeues_the_batch_as_a_unit(gated):
 
 @pytest.mark.integration
 def test_row_cap_and_head_always_admitted(gated, monkeypatch):
-    from llm_bawt import inter_bot_batch
+    from llm_bawt.delivery import batch as inter_bot_batch
 
     bot = gated.bot()
     _opt_in(gated, bot)

@@ -14,8 +14,9 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.ops.freeze_executor import FreezeExecutor, job_actor
 from llm_bawt.ops.models import JOB_FAILED, JOB_SUCCEEDED
-from llm_bawt.service import operator_freeze, turn_gates
-from llm_bawt.service.turn_gates import GateScope
+from llm_bawt.service import operator_freeze
+from llm_bawt.delivery import turn_gates
+from llm_bawt.delivery.turn_gates import GateScope
 from tests.pg_isolation import isolated_pg_store
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

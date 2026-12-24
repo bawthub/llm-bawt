@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.service.routes import chat
-from llm_bawt.service.steer_session import owned_turn_sessions
+from llm_bawt.delivery.steer_session import owned_turn_sessions
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_hyphenated_bot_uses_storage_partition_without_relaxing_session_owner(ri
     rig.turn.bot_id = "fixture-agent"
     result = run(rig, bot_id="fixture-agent")
     assert result.ok and result.session_id == "durable-A"
-    from llm_bawt.service.steer_session import voice_steer_target_ready
+    from llm_bawt.delivery.steer_session import voice_steer_target_ready
     with rig.engine.begin() as conn:
         assert voice_steer_target_ready(conn, vars(rig.turn), bot_id="fixture-agent",
                                         user_id="operator", session_id="durable-A")

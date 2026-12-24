@@ -17,8 +17,8 @@ from sqlalchemy import text as sa_text
 from llm_bawt.service.delivery_wait_reason import annotate_rows, wait_reason
 from llm_bawt.service.gate_change_republisher import next_expiry_wait, republish_waiting
 from llm_bawt.service.inter_bot_delivery_events import lifecycle_event
-from llm_bawt.service.turn_gates import GATE_CHANGED_CHANNEL, GateScope, release_gates
-from llm_bawt.service.user_stop_hold import hold_spec
+from llm_bawt.delivery.turn_gates import GATE_CHANGED_CHANNEL, GateScope, release_gates
+from llm_bawt.delivery.user_stop_hold import hold_spec
 from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -34,7 +34,7 @@ def _reason(ctx, bot):
 
 
 def _chat_row(ctx, bot):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.message_authorship import AuthorReference
 
     deliveries = InterBotDeliveryStore(ctx.store.config)
@@ -91,7 +91,7 @@ def test_hydrate_rows_and_lifecycle_event_carry_the_reason(gated):
 
 def test_a_bot_message_waits_behind_a_user_stop_and_relabels(gated):
     """TASK-4004: the hold the user's own chat runs past does hold a bot's message."""
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     bot, sender = gated.bot(), gated.bot()
     deliveries = InterBotDeliveryStore(gated.store.config)
@@ -155,7 +155,7 @@ def test_gate_open_and_release_notify_and_republish(gated):
 
 
 def test_rolled_back_gate_is_never_announced(gated):
-    from llm_bawt.service.turn_admission import activate_hold
+    from llm_bawt.delivery.turn_admission import activate_hold
 
     bot = gated.bot()
     raw = gated.store.engine.raw_connection()

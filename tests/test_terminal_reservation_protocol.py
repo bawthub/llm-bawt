@@ -93,7 +93,7 @@ class TestPostgresReservationHandoff:
 
     @staticmethod
     def reserve(handoff):
-        from llm_bawt.service.turn_admission import lock_target, write_reservation
+        from llm_bawt.delivery.turn_admission import lock_target, write_reservation
 
         rig, store, _, turn = handoff  # noqa: F811
         with store.engine.begin() as conn:
@@ -146,7 +146,7 @@ class TestPostgresReservationHandoff:
         from types import SimpleNamespace
 
         from llm_bawt.service.approval_continuations import _continuation_identity
-        from llm_bawt.service.turn_admission import AdmissionClaim
+        from llm_bawt.delivery.turn_admission import AdmissionClaim
 
         owner, store, _, turn = handoff
         identity = _continuation_identity(SimpleNamespace(continuation_id=turn))

@@ -68,7 +68,7 @@ def _trusted_caller() -> TaskTurnContext | None:
 
 async def _get_active_session(bot_id: str) -> dict:
     """The active thread for ``bot_id`` where this turn's deliveries run."""
-    from ..inter_bot_delivery_user import resolve_delivery_user
+    from ..delivery.user import resolve_delivery_user
     from ..utils.config import Config
 
     context = _trusted_caller()

@@ -29,7 +29,7 @@ from typing import Callable
 from sqlalchemy import text as sa_text
 
 from ..service import operator_freeze
-from ..service.turn_gates import GateScope
+from ..delivery.turn_gates import GateScope
 from .executor_types import DispatchResult, ExecutorError, ReconcileResult
 from .executor import Executor
 from .freeze_spec import FREEZE_EXECUTOR_KIND, validate_freeze_spec

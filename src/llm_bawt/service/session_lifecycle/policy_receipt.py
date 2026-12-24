@@ -20,7 +20,7 @@ class BotPolicyReceipt:
     @classmethod
     def reconcile(cls, engine) -> list:
         """Settle delivered follow-ups after a dispatcher crash, without replay."""
-        from ...inter_bot_delivery_record import DeliveryRecord
+        from ...delivery.record import DeliveryRecord
         from .recovery import NewSessionRecovery
 
         with engine.connect() as conn:

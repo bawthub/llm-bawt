@@ -47,7 +47,7 @@ _REQUESTER_SQL = """
 
 def _received(row: Any) -> bool:
     """Durable receipt: an accepted idle turn, or a steer whose generation started."""
-    from llm_bawt.inter_bot_delivery_steer_fence import steer_started
+    from llm_bawt.delivery.steer_fence import steer_started
 
     if row["delivery_mode"] == "turn":
         return bool(row["accepted"]) and row["status"] in {"DISPATCHING", "DELIVERED"}

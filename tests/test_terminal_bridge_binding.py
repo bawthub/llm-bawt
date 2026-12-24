@@ -92,7 +92,7 @@ def test_a_bound_command_is_unsent_until_its_owner_starts_publishing(protocol, s
 
 
 def test_in_process_start_is_recorded_under_the_lease_and_is_not_unsent(protocol, store):  # noqa: F811
-    from llm_bawt.inter_bot_delivery_retry import bridge_command_never_sent
+    from llm_bawt.delivery.retry import bridge_command_never_sent
 
     started, unstarted = insert_turn(protocol.engine), insert_turn(protocol.engine)
     old = protocol.claim(started)
@@ -123,7 +123,7 @@ def test_a_worker_recovery_replaced_cannot_publish(protocol, store):  # noqa: F8
 @pytest.mark.parametrize("from_reservation", [True, False])
 def test_admission_records_that_nothing_has_run_yet(protocol, store, from_reservation):  # noqa: F811
     """TASK-3826: only a turn admitted with the record can prove it did nothing."""
-    from llm_bawt.inter_bot_delivery_retry import bridge_command_never_sent
+    from llm_bawt.delivery.retry import bridge_command_never_sent
     from llm_bawt.service.turn_terminal_protocol import protocol_reservation_fields
 
     turn = f"turn-{uuid.uuid4().hex}"

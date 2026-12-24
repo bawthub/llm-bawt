@@ -29,7 +29,7 @@ from llm_bawt.service.http_errors import (
 )
 from llm_bawt.service.runtime_health import LoopHealth
 from llm_bawt.service.schemas import ChatCompletionRequest
-from llm_bawt.service.turn_admission import AdmissionUnavailable
+from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 
 LEAK = 'connection to server at "db.internal" (192.0.2.7) failed for user "tenant_user"'
 HTTP_ERRORS_LOGGER = "llm_bawt.service.http_errors"

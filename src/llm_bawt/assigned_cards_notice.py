@@ -216,7 +216,7 @@ def fleet_roster(engine) -> dict[str, frozenset[str]]:
 def fleet_activity(engine, rows: list[dict], roster: dict[str, frozenset[str]] | None = None) -> dict[str, str]:
     """One advisory admission snapshot, only for visible roster bots and card holders."""
     from .bot_tags.facade import BotTags
-    from .service.turn_admission import peek_targets
+    from .delivery.turn_admission import peek_targets
 
     bots = {row["agentBotId"] for row in _fleet_rows(rows)} | set(roster or ())
     if not bots:

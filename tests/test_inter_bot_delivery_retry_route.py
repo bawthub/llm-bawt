@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.inter_bot_delivery_retry import DeliveryRetryConflict
+from llm_bawt.delivery.retry import DeliveryRetryConflict
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 
 

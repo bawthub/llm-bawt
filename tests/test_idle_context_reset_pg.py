@@ -25,6 +25,7 @@ from llm_bawt.service.session_lifecycle.intent import NewSessionResult, Outcome,
 
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private, tag
+from tests.delivery_support import fail_queued
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -300,12 +301,12 @@ def test_real_scheduler_never_confirms_transport_only_delivery(rig, real_lifecyc
 @pytest.mark.parametrize("change", [None, "pointer", "usage", "new_work"])
 def test_manual_retry_of_failed_scheduled_reset_is_fenced_at_claim(rig, real_lifecycle, change):
     """TASK-1217: a manual retry copies the scheduler's intent; its stale fences still hold."""
-    from llm_bawt.inter_bot_delivery_retry import retry_failed_delivery
+    from llm_bawt.delivery.retry import retry_failed_delivery
 
     store = real_lifecycle.store
     original = store.get(asyncio.run(real_lifecycle.submit(
         scheduled_intent(rig), timeout_seconds=0)).delivery_id)
-    store.mark_failed(original.id, "transport failed")
+    fail_queued(store, original.id, "transport failed")
     child, duplicate = retry_failed_delivery(store, original.id)
     assert not duplicate and child.id != original.id
     assert child.metadata["manual_retry_of"] == original.id

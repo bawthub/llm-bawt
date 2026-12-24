@@ -379,7 +379,7 @@ def _consume_inside_the_lock_window(monkeypatch, store, turn_id):
     """Start the turn on another connection after the revoke's unlocked head
     read and before its target lock: the window only the under-lock
     re-check of ``_lock_open_reservation`` closes (Loopy S2)."""
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
 
     real_lock_target = turn_admission.lock_target
     consumed = []
@@ -405,7 +405,7 @@ def test_a_sweep_revoke_racing_the_claimants_start_inside_the_lock_window_keeps_
         delivery_store, approvals, monkeypatch):  # noqa: F811
     from datetime import datetime, timezone
 
-    from llm_bawt.service.turn_admission import requeue_stale_reservation
+    from llm_bawt.delivery.turn_admission import requeue_stale_reservation
 
     store, _, target = delivery_store
     request_id, token = _dispatching(approvals)
@@ -427,7 +427,7 @@ def test_a_user_stop_racing_the_claimants_start_inside_the_lock_window_leaves_th
         delivery_store, approvals, monkeypatch):  # noqa: F811
     """Slice A's B1 on the user-Stop path: a reservation consumed after the
     head read is no longer a reservation, so its producer keeps its claim."""
-    from llm_bawt.service.turn_admission import revoke_reservation
+    from llm_bawt.delivery.turn_admission import revoke_reservation
 
     store, _, target = delivery_store
     request_id, token = _dispatching(approvals)
@@ -447,7 +447,7 @@ def test_a_stale_claim_is_not_revoked_for_a_reservation_another_owner_holds(deli
     now reserved for another claimant, so nothing is written."""
     from datetime import datetime, timezone
 
-    from llm_bawt.service.turn_admission import requeue_stale_reservation
+    from llm_bawt.delivery.turn_admission import requeue_stale_reservation
 
     store, _, target = delivery_store
     request_id, token = _dispatching(approvals)
@@ -463,7 +463,7 @@ def test_a_stale_claim_is_not_revoked_for_a_reservation_another_owner_holds(deli
 
 
 def _idle(store, target):
-    from llm_bawt.service.turn_admission import classify_target
+    from llm_bawt.delivery.turn_admission import classify_target
 
     with store.engine.connect() as conn:
         return classify_target(conn, target, exclude_turn_id=None).idle

@@ -19,14 +19,14 @@ from ...default_user import default_user_id, request_user_id
 from ...message_authorship import AuthorReference
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
-from ..gate_steer_escalation import SendNow
+from ...delivery.gate_steer_escalation import SendNow
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from ...prompt_text import prompt_text
 
 if TYPE_CHECKING:
-    from ...inter_bot_control_lane import DeliveryControlGrant
+    from ...delivery.control_lane import DeliveryControlGrant
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -127,7 +127,7 @@ async def chat_abort(request: ChatAbortRequest, http_request: Request) -> ChatAb
 
 
 async def _queue_hold_summary(engine, bot_id: str | None, source: str) -> dict | None:
-    from ..user_stop_hold import USER_STOP_SOURCES, snapshot
+    from ...delivery.user_stop_hold import USER_STOP_SOURCES, snapshot
 
     if source not in USER_STOP_SOURCES or not bot_id:
         return None
@@ -309,7 +309,7 @@ async def steer_active_turn(
     # Inter-bot steers pass their sender; a composer steer is the turn owner's.
     author = author or AuthorReference.user(user_id)
     from agent_bridge.maintenance import is_compact_command
-    from ..steer_session import require_steer_session, revalidate_steer_target
+    from ...delivery.steer_session import require_steer_session, revalidate_steer_target
 
     maintenance = not steer_request_id and (
         is_compact_command(getattr(turn, "user_prompt", None)) or is_compact_command(request.message)
@@ -335,7 +335,7 @@ async def steer_active_turn(
         await asyncio.to_thread(require_steer_session, service, request, turn, composer=True)
         return ChatSteerResponse(**await MaintenanceQueue(service).enqueue_user(request, turn))
     # A maintenance-time message above is an enqueue and asks the gate there.
-    from ..system_gate_admission import check_steer
+    from ...delivery.system_gate_admission import check_steer
     engine = getattr(service._turn_log_store, "engine", None)
     target = None
     if control is not None:
@@ -540,7 +540,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
             or turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
         raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
-    from ..system_gate_admission import check_steer
+    from ...delivery.system_gate_admission import check_steer
 
     await asyncio.to_thread(
         check_steer, getattr(service._turn_log_store, "engine", None), turn.bot_id, turn_id=turn.id,

@@ -11,7 +11,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access.service import SERVICE_HEADER, open_service_capability
 
 from ..dependencies import get_profile_manager, get_service
-from ..prompt_capabilities import resolve_prompt_target
+from ...delivery.prompt_capabilities import resolve_prompt_target
 from ..prompt_schedule_identity import CREATE_PURPOSE, create_invocation
 from ..prompt_schedule_management import PromptManagement
 from ..prompt_timing import PromptTiming, resolve_local

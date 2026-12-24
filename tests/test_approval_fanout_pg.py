@@ -12,7 +12,8 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.approval_models import REQ_DENIED
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.inter_bot_steer_only import STEER_ONLY_KEY
+from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
+from llm_bawt.delivery.steer_only import STEER_ONLY_KEY
 from llm_bawt.service import approval_fanout as fanout
 from llm_bawt.utils import alembic_state
 from llm_bawt.utils.bot_partition import sanitize_table_name
@@ -26,7 +27,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def fan(ops, monkeypatch):  # noqa: F811
-    from llm_bawt import inter_bot_delivery
+    from llm_bawt.delivery import store as inter_bot_delivery
     from llm_bawt.utils.config import Config
 
     # The delivery store on the rig's database, beside the approval rows.
@@ -38,7 +39,7 @@ def fan(ops, monkeypatch):  # noqa: F811
         conn.exec_driver_sql(
             alembic_state._script().get_revision("0024_approvals").module.TABLES[fanout.TABLE])
     deliveries = inter_bot_delivery.InterBotDeliveryStore(Config())
-    monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: fanout.NOTIFY)
+    monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: NOTIFY)
     ops.deliveries = deliveries
     ops.pump = fanout.ApprovalFanoutPump(deliveries)
     return ops
@@ -85,6 +86,31 @@ def test_a_pending_card_reaches_each_eligible_approver_once_masked(fan):
     assert request_id in notice["message"] and "fixture.restart" in notice["message"]
     assert SECRET not in notice["message"] and "***" in notice["message"]
     assert _pair(fan, request_id, HOLDER) == fanout.REQUESTED
+
+
+def test_a_pair_that_keeps_failing_backs_off_and_never_starves_a_newer_one(fan, monkeypatch):
+    old, new = fan.card(), fan.card()
+    now, real = [1000.0], fanout.notice_text
+
+    def notice_text(key, bot_id, variables):
+        if variables["request_id"] == old:
+            raise RuntimeError("prompt registry down")
+        return real(key, bot_id, variables)
+
+    monkeypatch.setattr(fanout, "notice_text", notice_text)
+    pump = fanout.ApprovalFanoutPump(fan.deliveries, batch_size=1, clock=lambda: now[0])
+
+    failed = pump.run_pass()  # the oldest pair is first in line, and fails whole
+    assert (failed.notified, failed.errors) == ([], 1) and _notices(fan) == []
+    [notice] = pump.run_pass().notified
+    assert notice.metadata[fanout.REQUEST_ID_KEY] == new
+
+    monkeypatch.setattr(fanout, "notice_text", real)
+    now[0] += RETRY_BASE_S - 1
+    assert pump.run_pass().notified == []  # still backing off: not read
+    now[0] += 2
+    [notice] = pump.run_pass().notified
+    assert notice.metadata[fanout.REQUEST_ID_KEY] == old
 
 
 def test_bots_without_the_grant_and_private_requesters_get_nothing(fan):
@@ -305,10 +331,10 @@ def test_delegated_only_when_another_bot_will_be_asked_to_decide(fan, monkeypatc
     assert fanout.delegated_to_approver(store, private_card) is False
     # Notices off or report-only: the person is the approver again.
     card = _row(fan, fan.card())
-    for mode in (fanout.OFF, fanout.REPORT):
+    for mode in (OFF, REPORT):
         monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self, m=mode: m)
         assert fanout.delegated_to_approver(store, card) is False
-    monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: fanout.NOTIFY)
+    monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: NOTIFY)
     # With the grant revoked, no bot holds approve_ops.
     assert fan.api.as_person(HOLDER, granted=False).status_code == 200
     assert fanout.delegated_to_approver(store, card) is False

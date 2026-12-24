@@ -116,7 +116,7 @@ async def test_session_storage_refuses_a_userless_caller_and_filters_by_the_boun
 
 
 def test_delivery_participant_predicate_precedes_limit_and_receipt_materialization(rig):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     # Minimal local table: no production receipts or store provisioning.
     with rig.engine.begin() as conn:

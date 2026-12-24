@@ -128,8 +128,6 @@ class SendRequest:
     # quota/usage exhaustion: {model, access_path, access_path_provider,
     # endpoint_id}. None = no fallback.
     secondary_route: dict | None = None
-    # Explicit app-pinned capability; absent/legacy commands never attach a drain.
-    inbox_next: bool = False
     user_id: str | None = None
     # TASK-3002: the private session id; the harness runs in a temporary home.
     private_session: str | None = None
@@ -342,7 +340,6 @@ class SendRequest:
             ),
             access_path_provider=str(fields.get("access_path_provider") or "").strip() or None,
             secondary_route=_parse_secondary_route(fields.get("secondary_route")),
-            inbox_next=fields.get("inbox_next") == "1",
             user_id=str(fields.get("user_id") or "").strip() or None,
             private_session=str(fields.get("private_session") or "").strip() or None,
         )

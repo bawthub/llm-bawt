@@ -8,7 +8,7 @@ import pytest
 
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import AdmissionClaim
+from llm_bawt.delivery.turn_admission import AdmissionClaim
 from tests.test_nonstream_turn_execution import _isolate, _service
 
 __all__ = ["_isolate"]

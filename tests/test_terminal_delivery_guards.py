@@ -6,6 +6,7 @@ import json
 import pytest
 from sqlalchemy import text
 
+from tests.delivery_support import fail_queued
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -134,7 +135,7 @@ def protocol_delivery(delivery_store, monkeypatch):  # noqa: F811
 
 
 def test_hold_requeue_reclaim_and_consume_preserves_producer_assistant_id(protocol_delivery):
-    from llm_bawt.service.turn_admission import AdmissionClaim, revoke_reservation
+    from llm_bawt.delivery.turn_admission import AdmissionClaim, revoke_reservation
     from llm_bawt.service.turn_logs import TurnLogStore
     from tests.test_turn_terminal_protocol import read
 
@@ -169,7 +170,7 @@ def test_hold_requeue_reclaim_and_consume_preserves_producer_assistant_id(protoc
 
 @pytest.mark.parametrize("action", ["stop", "fail"])
 def test_terminal_producer_outcome_freezes_unconsumed_reservation(protocol_delivery, action):
-    from llm_bawt.service.turn_admission import revoke_reservation
+    from llm_bawt.delivery.turn_admission import revoke_reservation
     from tests.test_turn_terminal_protocol import read
 
     store, delivery, claim, _ = protocol_delivery
@@ -189,7 +190,7 @@ def test_preclaim_dead_letter_cannot_freeze_a_claimed_reservation(protocol_deliv
 
     store, delivery, claim, _ = protocol_delivery
     before = read(store.engine, claim.turn_id).model_dump()
-    assert store.mark_failed(delivery.id, "late validation failure") is None
+    assert fail_queued(store, delivery.id, "late validation failure") is None
     assert read(store.engine, claim.turn_id).model_dump() == before
     current = store.get(delivery.id)
     assert current.status == "DISPATCHING" and current.claim_token == claim.claim_token

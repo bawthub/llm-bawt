@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.service import house_continuation as follow
+from llm_bawt.delivery import house_continuation as follow
 from tests.test_approval_fanout_pg import fan  # noqa: F401
 from tests.test_bot_grants_pg import grant_api  # noqa: F401
 from tests.test_bot_tag_api_pg import api  # noqa: F401
@@ -115,7 +115,7 @@ def test_a_user_stop_after_the_move_drops_it(move):
 
 
 def test_a_stop_that_only_left_its_queue_hold_drops_it(move):
-    from llm_bawt.service.user_stop_hold import hold_quietly
+    from llm_bawt.delivery.user_stop_hold import hold_quietly
 
     move.turn(MOVING, ended=False)
     record = move.enqueue()

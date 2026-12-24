@@ -349,7 +349,7 @@ class AgentContextStore:
         if self.engine is None:
             raise RuntimeError("Context-health database unavailable")
         with self.engine.begin() as conn:
-            from .service.turn_admission import classify_target, lock_target
+            from .delivery.turn_admission import classify_target, lock_target
 
             lock_target(conn, bot_id)
             state = classify_target(conn, bot_id, exclude_turn_id=None)

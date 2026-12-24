@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import JSON, text
 
 from ..content_provenance import ContentTurn
-from ..inter_bot_failure import FailureOrigin
+from ..delivery.failure import FailureOrigin
 from .dependencies import get_content_provenance_store
 
 log = logging.getLogger(__name__)

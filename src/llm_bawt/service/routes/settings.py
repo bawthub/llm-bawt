@@ -36,7 +36,7 @@ from ...working_memory.contracts import WorkingMemoryError
 from ...working_memory.policy import WorkingMemoryPolicy
 from ..profile_route_gate import ProfileRouteGate, ProfileSaveGuard, RouteIneligible
 from ..profile_switch_gate import ProfileSwitchGate
-from ..turn_admission import SystemGateRefused
+from ...delivery.turn_admission import SystemGateRefused
 from ..runtime_switch_rotation import (
     RUNTIME_SWITCH_SOURCE,
     rotate_active_threads,

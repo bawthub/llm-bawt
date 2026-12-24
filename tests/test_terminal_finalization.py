@@ -376,7 +376,7 @@ def test_the_ending_records_which_tools_the_turn_was_offered(protocol, stream_ca
 def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case):
     """Delivery retry reads this to resend a turn a bridge restart cut off."""
     from agent_bridge.abort_contract import HOST_SHUTDOWN
-    from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+    from llm_bawt.delivery.retry import restart_abort_cause
 
     ctx, finalizer, *_ = stream_case
     ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN

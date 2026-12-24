@@ -195,16 +195,17 @@ def test_producers_only_stage_appends_for_commit():
 
     import llm_bawt
 
-    allowed = {"system_events.py", "inter_bot_delivery_ledger.py"}
+    allowed = {"system_events.py", "delivery/ledger.py"}
+    root = Path(llm_bawt.__file__).parent
     offenders = []
-    for path in Path(llm_bawt.__file__).parent.rglob("*.py"):
+    for path in root.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         if "event_key" not in source:  # parse only candidate files (unit time budget)
             continue
         for node in ast.walk(ast.parse(source)):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "append" and any(k.arg == "event_key" for k in node.keywords)
-                    and path.name not in allowed):
+                    and path.relative_to(root).as_posix() not in allowed):
                 offenders.append(f"{path.name}:{node.lineno}")
     assert offenders == []
 

@@ -13,12 +13,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service.operator_freeze import freeze, thaw
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import SystemGateRefused
-from llm_bawt.service.turn_gates import GateScope, GateScopeError, GateSpec, room_gate_ids
+from llm_bawt.delivery.turn_admission import SystemGateRefused
+from llm_bawt.delivery.turn_gates import GateScope, GateScopeError, GateSpec, room_gate_ids
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
 from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
 
@@ -173,7 +173,7 @@ def _user_sends_anyway(gated, deliveries, bot, *, sender=None, text="send it any
 @pytest.mark.integration
 def test_send_anyway_passes_a_plain_freeze_for_one_user_message(gated):
     """TASK-2853: the confirmed user message runs; bot work stays frozen."""
-    from llm_bawt.service.gate_steer_escalation import gate_escalations
+    from llm_bawt.delivery.gate_steer_escalation import gate_escalations
 
     bot = gated.bot()
     _actor, frozen = _freeze(gated, bot, admit_user=False)

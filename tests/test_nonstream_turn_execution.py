@@ -102,7 +102,7 @@ def _claimed(request: ChatCompletionRequest) -> ChatCompletionRequest:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     from llm_bawt.service import chat_streaming
-    from llm_bawt.service.turn_admission import AdmissionClaim
+    from llm_bawt.delivery.turn_admission import AdmissionClaim
 
     install_fake_ending(monkeypatch)
     # These service fakes have no delivery database. The provenance regression
@@ -226,7 +226,7 @@ def test_agent_nonstream_turn_registers_execution_and_capability(_isolate) -> No
 @pytest.mark.parametrize("model_type", ["claude-code", "openai"])
 def test_claimed_nonstream_delivery_gets_outbound_only_reply_note(_isolate, model_type) -> None:
     """Loopy r1: claimed stream=false turns must carry the note too (agents only)."""
-    from llm_bawt.inter_bot_reply_channel import delivery_reply_channel_note
+    from llm_bawt.delivery.reply_channel import delivery_reply_channel_note
     from llm_bawt.message_authorship import AuthorReference
 
     record = SimpleNamespace(reply_mode="async", author=AuthorReference.bot("vex"),
@@ -460,7 +460,7 @@ def test_direct_usage_is_carried_from_worker_to_nonstream_terminal_event(monkeyp
 
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
 def test_failed_admission_does_not_cancel_running_chat_generation(stream, monkeypatch):
-    from llm_bawt.service.turn_admission import AdmissionUnavailable
+    from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 
     execute = Mock(side_effect=AssertionError("unadmitted request reached inference"))
     service = _service(execute, model_type="openai")
@@ -488,7 +488,7 @@ def test_failed_admission_does_not_cancel_running_chat_generation(stream, monkey
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
 @pytest.mark.parametrize("explicit", [False, True], ids=["active", "explicit"])
 def test_rejected_agent_new_has_no_thread_side_effects(explicit, monkeypatch, _isolate, stream):
-    from llm_bawt.service.turn_admission import AdmissionUnavailable
+    from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 
     service = _service(Mock(side_effect=AssertionError("unadmitted bridge execution")))
     service._persist_turn_log.side_effect = AdmissionUnavailable("DB unavailable")

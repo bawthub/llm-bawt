@@ -28,7 +28,7 @@ from .turn_attachments import TurnAttachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
 from .tool_event_coordinator import ToolEventCoordinator
-from .turn_admission import (
+from ..delivery.turn_admission import (
     MAIN_LANE,
     SIDE_LANE,
     AdmissionFenceLost,

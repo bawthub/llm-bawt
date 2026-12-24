@@ -15,7 +15,7 @@ from ...approval_models import (
     CONTINUATION_LEASE_SECONDS,
     REQ_CANCELLED,
 )
-from ..turn_admission import peek_target
+from ...delivery.turn_admission import peek_target
 from ..turn_logs import TurnLog
 from ..turn_termination import interrupt_unresolved_tools, merge_audit
 from .base import Plan, RecoveryStep, SweepScope

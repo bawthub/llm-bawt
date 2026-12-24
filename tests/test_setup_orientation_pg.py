@@ -11,8 +11,8 @@ from sqlalchemy import text
 
 from llm_bawt.bot_create_transaction import BotCreateTransaction
 from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.inter_bot_delivery_ledger import delivery_audience
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.ledger import delivery_audience
 from llm_bawt.memory.model_catalog_migration import migrate_model_catalog
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.message_authorship import AuthorReference, SETUP_ORIENTATION_AUTHOR_ID
@@ -27,7 +27,7 @@ from llm_bawt.service.setup_orientation import (
     ORIENTATION_PROMPT_KEY, SETTING_KEY, profile_name_line, record_choice,
 )
 from llm_bawt.service.system_prompt_pin import COMPACTION, SystemPromptPinStore, apply_session_pin
-from llm_bawt.service.turn_admission import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.task_turn_context import TaskTurnContext
 from llm_bawt.working_memory.service import WorkingMemoryService

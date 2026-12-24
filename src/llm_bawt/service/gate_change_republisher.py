@@ -32,7 +32,7 @@ from sqlalchemy import text as sa_text
 
 from ..ops.reconciler import JobCreatedWaiter
 from .delivery_wait_reason import is_waiting
-from .turn_gates import GATE_CHANGED_CHANNEL
+from ..delivery.turn_gates import GATE_CHANGED_CHANNEL
 
 log = logging.getLogger(__name__)
 

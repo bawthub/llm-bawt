@@ -23,7 +23,7 @@ from llm_bawt.ops.models import JOB_CANCELLED, JOB_DISPATCHING, JOB_QUIESCING
 from llm_bawt.utils.temporal import iso_utc
 from llm_bawt.ops.quiesce import cancel_quiesce_job
 from llm_bawt.ops.quiesce_status import attach_members, live_holds
-from llm_bawt.service.turn_gates import bootstrap_gate_schema
+from llm_bawt.delivery.turn_gates import bootstrap_gate_schema
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_quiesce_pg import _as_caller, _receipt_deliveries, rig  # noqa: F401  (fixture)
 

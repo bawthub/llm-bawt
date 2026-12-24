@@ -29,7 +29,6 @@ import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import AgentSpawnIndex
 from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
-from .inbox_consumer import InboxRun
 from .local_command import local_command_text
 from .native_limits import TurnNativeLimits
 from .response_tracker import ResponseTracker
@@ -110,8 +109,6 @@ class SendAttempt:
         self._responses = ResponseTracker()
         self._client: Any = None
         self._run: ClaudeActiveRun | None = None
-        self._inbox: InboxRun | None = None
-        self._inbox_consumer = getattr(self.bridge, "_inbox_consumer", None)
 
     @property
     def steering_attempted(self) -> bool:
@@ -325,28 +322,16 @@ class SendAttempt:
         )
 
     def _register(self) -> None:
-        """Let chat.steer and the inbox reach this run.
+        """Let chat.steer reach this run.
 
         chat.abort only cancels the send task; both paths end the client
         through the one RunTeardown (TASK-1232 P4/S1).
         """
-        turn, req = self.turn, self.req
-        if not turn.session_key:
-            return
-        self.bridge._session_queue.set_active_client(turn.session_key, self._run)
-        consumer = self._inbox_consumer
-        if (getattr(req, "inbox_next", False) and consumer is not None
-                and req.trigger_message_id and req.thread_session_id
-                and getattr(req, "user_id", None)):
-            self._inbox = InboxRun(
-                req.bot_slug, req.user_id, self.bridge._backend_name,
-                turn.session_key, self._run, req.trigger_message_id, req.thread_session_id,
-            )
-            consumer.attach(self._inbox)
+        session_key = self.turn.session_key
+        if session_key:
+            self.bridge._session_queue.set_active_client(session_key, self._run)
 
     def _on_command_lifecycle(self, payload: dict) -> None:
-        if self._inbox is not None:
-            payload = self._inbox_consumer.observe(self._inbox, payload)
         self.turn.publish(AgentEventKind.STEER_LIFECYCLE, extra_raw=payload)
 
     def _on_turn_health(self, health: dict) -> None:
@@ -709,8 +694,6 @@ class SendAttempt:
             self._usage.limits.stop_read()
         if self._run is not None:
             self._run.mark_completed()
-        if self._inbox is not None:
-            self._inbox_consumer.detach(self._inbox)
         # Pop only if the registry still points at our client; a successor may
         # already own the slot.
         queue = bridge._session_queue

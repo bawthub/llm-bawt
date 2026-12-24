@@ -19,7 +19,7 @@ from llm_bawt.service.delivery_reply import (
 )
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnDecision, admit_ordinary_agent_turn
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import (
+from llm_bawt.delivery.turn_admission import (
     ADMISSION_KEY, AdmissionClaim, AdmissionUnavailable, TurnAdmission, turn_start_extensions,
 )
 from tests.test_nonstream_turn_execution import _service
