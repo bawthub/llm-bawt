@@ -29,8 +29,9 @@ from llm_bawt.service.routes.service_auth import require_service_token
 from tests.support.stores import settings_store
 
 SECRET = "fixture-secret-do-not-echo"
+SONARR_SPEC = FieldSpec(secret=("api_key",), meta=("url",))
 VALID = {
-    "unraid": {"url": "https://unraid.example", "api_key": SECRET},
+    "sonarr": {"url": "https://sonarr.example", "api_key": SECRET},
     "object-store": {
         "endpoint": "https://s3.example", "region": "garage", "bucket": "blobs",
         "access_key_id": "fixture-access-id", "secret_access_key": SECRET,
@@ -66,14 +67,12 @@ def test_read_contract_field_names_are_frozen():
     # BawtHub's consumer depends on these exact names; the reader derives them
     # from the writer's definitions, so a rename must fail here first.
     assert {k: v for k, v in BAWTHUB_READABLE.items() if k[0] == "integration"} == {
-        ("integration", "unraid"): FieldSpec(secret=("api_key",), meta=("url",)),
         ("integration", "object-store"): FieldSpec(
             secret=("access_key_id", "secret_access_key"), meta=("endpoint", "region", "bucket"),
         ),
         ("integration", "azure-speech"): FieldSpec(
             secret=("key",), meta_any=("region", "endpoint"), meta_optional=("region", "endpoint"),
         ),
-        ("integration", "home-assistant"): FieldSpec(secret=("token",), meta=("url",)),
         ("integration", "moshi"): FieldSpec(secret=(), meta=("url",), secret_optional=("api_key",)),
     }
 
@@ -82,9 +81,10 @@ def test_only_bawthub_readable_integrations_are_on_the_bawthub_allowlist():
     assert {("integration", i) for i, d in CREDENTIAL_INTEGRATIONS.items() if d.bawthub_readable} == {
         k for k in BAWTHUB_READABLE if k[0] == "integration"
     }
-    # The media stack's, Reddit's and the mailbox's credentials are read in-process by llm-bawt only.
+    # The media stack's, Reddit's, Home Assistant's and the mailbox's credentials
+    # are read in-process by llm-bawt only.
     assert {i for i, d in CREDENTIAL_INTEGRATIONS.items() if not d.bawthub_readable} == {
-        "sonarr", "radarr", "sabnzbd", "reddit", "email",
+        "sonarr", "radarr", "sabnzbd", "reddit", "email", "home-assistant",
     }
 
 
@@ -108,7 +108,7 @@ def test_saving_again_keeps_an_optional_secret_the_server_cannot_read(manager, s
     assert store.load("moshi").secret == {"api_key": SECRET}
 
 
-@pytest.mark.parametrize("integration_id", list(VALID))
+@pytest.mark.parametrize("integration_id", [i for i in VALID if ("integration", i) in BAWTHUB_READABLE])
 def test_saved_credentials_read_back_through_the_internal_contract(manager, store, integration_id):
     descriptor = manager.configure(integration_id, VALID[integration_id])
     assert descriptor["connection"]["connected"] is True
@@ -131,22 +131,22 @@ def test_secrets_are_encrypted_at_rest_and_never_echoed(manager, store, integrat
 
 
 def test_descriptor_before_save_reports_nothing_set(manager):
-    descriptor = manager.descriptor("unraid")
+    descriptor = manager.descriptor("sonarr")
     assert descriptor["configured"] is False
     assert descriptor["connection"]["connected"] is False
     assert {f["name"]: f.get("set", f.get("value")) for f in descriptor["fields"]} == {"url": "", "api_key": False}
 
 
 def test_blank_secret_keeps_the_stored_one(manager, store):
-    manager.configure("unraid", VALID["unraid"])
-    manager.configure("unraid", {"url": "https://unraid.example", "api_key": "  "})
-    result = read_connection(None, "integration", "unraid", BAWTHUB_READABLE[("integration", "unraid")], store=store)
-    assert result.meta == {"url": "https://unraid.example"}
+    manager.configure("sonarr", VALID["sonarr"])
+    manager.configure("sonarr", {"url": "https://sonarr.example", "api_key": "  "})
+    result = read_connection(None, "integration", "sonarr", SONARR_SPEC, store=store)
+    assert result.meta == {"url": "https://sonarr.example"}
     assert result.secret == {"api_key": SECRET}
 
 
 @pytest.mark.parametrize("integration_id, url_field", [
-    ("unraid", "url"), ("home-assistant", "url"), ("object-store", "endpoint")])
+    ("sonarr", "url"), ("home-assistant", "url"), ("object-store", "endpoint")])
 def test_new_address_never_inherits_the_stored_secret(manager, store, integration_id, url_field):
     # TASK-2370: a blank secret with a changed URL would send the stored token
     # to the new server, so the save is refused and nothing changes.
@@ -160,10 +160,10 @@ def test_new_address_never_inherits_the_stored_secret(manager, store, integratio
 
 
 def test_new_address_with_every_secret_reentered_saves(manager, store):
-    manager.configure("unraid", VALID["unraid"])
-    manager.configure("unraid", {"url": "https://unraid2.example", "api_key": "fresh-key"})
-    result = store.load("unraid")
-    assert result.meta == {"url": "https://unraid2.example"} and result.secret == {"api_key": "fresh-key"}
+    manager.configure("sonarr", VALID["sonarr"])
+    manager.configure("sonarr", {"url": "https://sonarr2.example", "api_key": "fresh-key"})
+    result = store.load("sonarr")
+    assert result.meta == {"url": "https://sonarr2.example"} and result.secret == {"api_key": "fresh-key"}
 
 
 def test_new_address_with_one_secret_left_blank_is_refused(manager, store):
@@ -213,31 +213,31 @@ def test_region_must_be_one_hostname_label(manager, store, region):
 
 
 def test_new_secret_replaces_the_stored_one(manager, store):
-    manager.configure("unraid", VALID["unraid"])
-    manager.configure("unraid", {"api_key": "rotated-key"})
-    result = read_connection(None, "integration", "unraid", BAWTHUB_READABLE[("integration", "unraid")], store=store)
+    manager.configure("sonarr", VALID["sonarr"])
+    manager.configure("sonarr", {"api_key": "rotated-key"})
+    result = read_connection(None, "integration", "sonarr", SONARR_SPEC, store=store)
     assert result.secret == {"api_key": "rotated-key"}
-    assert result.meta == {"url": "https://unraid.example"}
+    assert result.meta == {"url": "https://sonarr.example"}
 
 
 def test_reconfigure_keeps_original_connected_at(manager, store):
-    manager.configure("unraid", VALID["unraid"])
-    first = _raw_row(store, "unraid")["connected_at"]
-    manager.configure("unraid", {"url": "https://other.example", "api_key": SECRET})
-    assert _raw_row(store, "unraid")["connected_at"] == first
+    manager.configure("sonarr", VALID["sonarr"])
+    first = _raw_row(store, "sonarr")["connected_at"]
+    manager.configure("sonarr", {"url": "https://other.example", "api_key": SECRET})
+    assert _raw_row(store, "sonarr")["connected_at"] == first
 
 
 # --- validation -------------------------------------------------------------------
 
 @pytest.mark.parametrize("values", [
-    {"url": "https://unraid.example"},                    # no key yet
+    {"url": "https://sonarr.example"},                    # no key yet
     {"api_key": SECRET},                                  # no url
-    {"url": "https://unraid.example", "api_key": ""},
+    {"url": "https://sonarr.example", "api_key": ""},
 ])
 def test_missing_required_field_saves_nothing(manager, store, values):
     with pytest.raises(IntegrationError, match="missing_required_field"):
-        manager.configure("unraid", values)
-    assert store.load("unraid") is None
+        manager.configure("sonarr", values)
+    assert store.load("sonarr") is None
 
 
 def test_azure_needs_region_or_endpoint(manager, store):
@@ -249,21 +249,21 @@ def test_azure_needs_region_or_endpoint(manager, store):
     assert store.load("azure-speech").meta == {"endpoint": "https://speech.example"}
 
 
-@pytest.mark.parametrize("url", ["ftp://unraid.example", "unraid.example", "https://", "https://user:pw@unraid.example"])
+@pytest.mark.parametrize("url", ["ftp://sonarr.example", "sonarr.example", "https://", "https://user:pw@sonarr.example"])
 def test_url_fields_must_be_http_urls_without_userinfo(manager, url):
     with pytest.raises(IntegrationError, match="invalid_url"):
-        manager.configure("unraid", {"url": url, "api_key": SECRET})
+        manager.configure("sonarr", {"url": url, "api_key": SECRET})
 
 
 def test_unknown_field_is_refused(manager, store):
     with pytest.raises(IntegrationError, match="invalid_field"):
-        manager.configure("unraid", {**VALID["unraid"], "extra": "x"})
-    assert store.load("unraid") is None
+        manager.configure("sonarr", {**VALID["sonarr"], "extra": "x"})
+    assert store.load("sonarr") is None
 
 
 def test_overlong_value_is_refused(manager):
     with pytest.raises(IntegrationError, match="field_too_long"):
-        manager.configure("unraid", {"url": "https://unraid.example", "api_key": "x" * 5000})
+        manager.configure("sonarr", {"url": "https://sonarr.example", "api_key": "x" * 5000})
 
 
 def test_unknown_integration_is_refused(manager):
@@ -274,10 +274,10 @@ def test_unknown_integration_is_refused(manager):
 def test_store_unavailable_is_refused(manager, store):
     store._store.engine = None
     with pytest.raises(IntegrationError, match="storage_unavailable"):
-        manager.configure("unraid", VALID["unraid"])
+        manager.configure("sonarr", VALID["sonarr"])
 
 
-def _plant_foreign(store, integration_id="unraid", value=None):
+def _plant_foreign(store, integration_id="sonarr", value=None):
     """Write a row this form didn't create; returns its exact stored bytes."""
     if value is None:
         store.save(ConnectionRecord(provider=integration_id, status=STATUS_CONNECTED, auth_method="imported",
@@ -290,31 +290,31 @@ def _plant_foreign(store, integration_id="unraid", value=None):
 @pytest.mark.parametrize("value", [None, "not-an-object", ["list"]])
 def test_foreign_or_unreadable_row_is_reported_and_never_overwritten(manager, store, value):
     before = _plant_foreign(store, value=value)
-    descriptor = manager.descriptor("unraid")
+    descriptor = manager.descriptor("sonarr")
     assert descriptor["configured"] is False and descriptor["managed_elsewhere"] is True
     with pytest.raises(IntegrationError, match="managed_elsewhere"):
-        manager.configure("unraid", VALID["unraid"])
-    assert store.snapshot("unraid").raw == before
+        manager.configure("sonarr", VALID["sonarr"])
+    assert store.snapshot("sonarr").raw == before
 
 
 @pytest.mark.parametrize("value", [None, "not-an-object"])
 def test_foreign_or_unreadable_row_is_never_disconnected(manager, store, value):
     before = _plant_foreign(store, value=value)
     with pytest.raises(IntegrationError, match="managed_elsewhere"):
-        manager.disconnect("unraid")
-    assert store.snapshot("unraid").raw == before
+        manager.disconnect("sonarr")
+    assert store.snapshot("sonarr").raw == before
 
 
 def test_own_row_reports_not_managed_elsewhere(manager):
-    assert manager.descriptor("unraid")["managed_elsewhere"] is False
-    assert manager.configure("unraid", VALID["unraid"])["managed_elsewhere"] is False
+    assert manager.descriptor("sonarr")["managed_elsewhere"] is False
+    assert manager.configure("sonarr", VALID["sonarr"])["managed_elsewhere"] is False
 
 
 def test_disconnect_removes_the_record(manager, store):
-    manager.configure("unraid", VALID["unraid"])
-    assert manager.disconnect("unraid") is True
-    assert store.load("unraid") is None
-    assert manager.disconnect("unraid") is False
+    manager.configure("moshi", VALID["moshi"])
+    assert manager.disconnect("moshi") is True
+    assert store.load("moshi") is None
+    assert manager.disconnect("moshi") is False
 
 
 # --- concurrent writers -----------------------------------------------------------
@@ -334,13 +334,13 @@ def _interleave(monkeypatch, store, write):
 
 
 def test_blank_secret_save_racing_a_rotation_keeps_the_new_key(manager, store, monkeypatch):
-    manager.configure("unraid", {"url": "https://unraid.example", "api_key": "K0"})
+    manager.configure("sonarr", {"url": "https://sonarr.example", "api_key": "K0"})
     other = CredentialIntegrations(None, store=store)
-    _interleave(monkeypatch, store, lambda: other.configure("unraid", {"api_key": "K1"}))
-    manager.configure("unraid", {"url": "https://unraid.example", "api_key": ""})
-    result = store.load("unraid")
+    _interleave(monkeypatch, store, lambda: other.configure("sonarr", {"api_key": "K1"}))
+    manager.configure("sonarr", {"url": "https://sonarr.example", "api_key": ""})
+    result = store.load("sonarr")
     assert result.secret == {"api_key": "K1"}
-    assert result.meta == {"url": "https://unraid.example"}
+    assert result.meta == {"url": "https://sonarr.example"}
 
 
 def test_first_save_racing_another_first_save_retries_onto_its_row(manager, store, monkeypatch):
@@ -356,27 +356,27 @@ def test_first_save_racing_another_first_save_retries_onto_its_row(manager, stor
 
 
 def test_save_racing_a_foreign_writer_does_not_overwrite_it(manager, store, monkeypatch):
-    manager.configure("unraid", VALID["unraid"])
+    manager.configure("sonarr", VALID["sonarr"])
     _interleave(monkeypatch, store, lambda: _plant_foreign(store))
     with pytest.raises(IntegrationError, match="managed_elsewhere"):
-        manager.configure("unraid", {"url": "https://unraid2.example", "api_key": SECRET})
-    assert store.load("unraid").auth_method == "imported"
+        manager.configure("sonarr", {"url": "https://sonarr2.example", "api_key": SECRET})
+    assert store.load("sonarr").auth_method == "imported"
 
 
 def test_disconnect_racing_a_foreign_writer_does_not_delete_it(manager, store, monkeypatch):
-    manager.configure("unraid", VALID["unraid"])
+    manager.configure("sonarr", VALID["sonarr"])
     _interleave(monkeypatch, store, lambda: _plant_foreign(store))
     with pytest.raises(IntegrationError, match="managed_elsewhere"):
-        manager.disconnect("unraid")
-    assert store.load("unraid").auth_method == "imported"
+        manager.disconnect("sonarr")
+    assert store.load("sonarr").auth_method == "imported"
 
 
 def test_save_that_keeps_losing_the_race_reports_conflict(manager, store, monkeypatch):
-    manager.configure("unraid", VALID["unraid"])
+    manager.configure("sonarr", VALID["sonarr"])
     monkeypatch.setattr(store, "replace", lambda *_args: False)
     with pytest.raises(IntegrationError, match="conflict"):
-        manager.configure("unraid", {"url": "https://unraid2.example", "api_key": SECRET})
-    assert store.load("unraid").meta == {"url": "https://unraid.example"}
+        manager.configure("sonarr", {"url": "https://sonarr2.example", "api_key": SECRET})
+    assert store.load("sonarr").meta == {"url": "https://sonarr.example"}
 
 
 # --- routes -----------------------------------------------------------------------
@@ -392,16 +392,16 @@ def client(manager, monkeypatch):
 
 
 def test_put_credentials_saves_and_never_echoes_secret(client, store):
-    response = client.put("/v1/integrations/unraid/credentials", json={"values": VALID["unraid"]})
+    response = client.put("/v1/integrations/sonarr/credentials", json={"values": VALID["sonarr"]})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert SECRET not in response.text
     assert response.json()["connection"]["connected"] is True
-    assert store.load("unraid").secret == {"api_key": SECRET}
+    assert store.load("sonarr").secret == {"api_key": SECRET}
 
 
 def test_put_credentials_validation_error_is_400(client, store):
-    response = client.put("/v1/integrations/unraid/credentials", json={"values": {"url": "nope", "api_key": SECRET}})
+    response = client.put("/v1/integrations/sonarr/credentials", json={"values": {"url": "nope", "api_key": SECRET}})
     assert response.status_code == 400
     assert response.json()["detail"] == "invalid_url"
     assert SECRET not in response.text
@@ -409,7 +409,7 @@ def test_put_credentials_validation_error_is_400(client, store):
 
 @pytest.mark.parametrize("body", [
     {"values": {f"f{i}": SECRET for i in range(17)}},          # too many values
-    {"values": {"url": "https://unraid.example", "api_key": [SECRET]}},  # nested type error
+    {"values": {"url": "https://sonarr.example", "api_key": [SECRET]}},  # nested type error
     {"values": {"api_key": {"nested": SECRET}}},
     {"values": {"api_key": 7}, "extra": SECRET},
     {"values": [SECRET]},
@@ -417,15 +417,15 @@ def test_put_credentials_validation_error_is_400(client, store):
     SECRET,
 ])
 def test_put_credentials_malformed_body_never_echoes_input(client, store, body):
-    response = client.put("/v1/integrations/unraid/credentials", json=body)
+    response = client.put("/v1/integrations/sonarr/credentials", json=body)
     assert response.status_code == 400
     assert response.json() == {"detail": "invalid_field"}
     assert SECRET not in response.text
-    assert store.load("unraid") is None
+    assert store.load("sonarr") is None
 
 
 def test_put_credentials_invalid_json_never_echoes_input(client):
-    response = client.put("/v1/integrations/unraid/credentials", content=f'{{"values": "{SECRET}',
+    response = client.put("/v1/integrations/sonarr/credentials", content=f'{{"values": "{SECRET}',
                           headers={"Content-Type": "application/json"})
     assert response.status_code == 400
     assert SECRET not in response.text
@@ -433,12 +433,12 @@ def test_put_credentials_invalid_json_never_echoes_input(client):
 
 def test_put_and_delete_refuse_a_foreign_row(client, store):
     before = _plant_foreign(store)
-    put = client.put("/v1/integrations/unraid/credentials", json={"values": VALID["unraid"]})
+    put = client.put("/v1/integrations/sonarr/credentials", json={"values": VALID["sonarr"]})
     assert put.status_code == 400 and put.json()["detail"] == "managed_elsewhere"
     assert SECRET not in put.text
-    delete = client.delete("/v1/integrations/unraid")
+    delete = client.delete("/v1/integrations/sonarr")
     assert delete.status_code == 400 and delete.json()["detail"] == "managed_elsewhere"
-    assert store.snapshot("unraid").raw == before
+    assert store.snapshot("sonarr").raw == before
 
 
 def test_put_credentials_unknown_integration_is_404():
@@ -450,7 +450,7 @@ def test_put_credentials_unknown_integration_is_404():
 
 
 def test_delete_routes_credential_integrations_to_their_manager(client, store):
-    client.put("/v1/integrations/unraid/credentials", json={"values": VALID["unraid"]})
-    response = client.delete("/v1/integrations/unraid")
+    client.put("/v1/integrations/moshi/credentials", json={"values": VALID["moshi"]})
+    response = client.delete("/v1/integrations/moshi")
     assert response.status_code == 200 and response.json() == {"disconnected": True}
-    assert store.load("unraid") is None
+    assert store.load("moshi") is None

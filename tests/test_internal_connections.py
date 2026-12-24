@@ -38,13 +38,11 @@ SECRET_VALUE = "fixture-secret-value-do-not-leak"
 
 FIXTURES = {
     ("provider", "xai"): ({}, {"api_key": SECRET_VALUE}),
-    ("integration", "unraid"): ({"url": "https://unraid.example"}, {"api_key": SECRET_VALUE}),
     ("integration", "object-store"): (
         {"endpoint": "https://s3.example", "region": "garage", "bucket": "blobs"},
         {"access_key_id": "fixture-access-id", "secret_access_key": SECRET_VALUE},
     ),
     ("integration", "azure-speech"): ({"region": "eastus"}, {"key": SECRET_VALUE}),
-    ("integration", "home-assistant"): ({"url": "https://ha.example"}, {"token": SECRET_VALUE}),
     ("integration", "moshi"): ({"url": "http://gpu.example:8089"}, {"api_key": SECRET_VALUE}),
 }
 
@@ -125,7 +123,7 @@ def test_absent_record_is_404_not_configured(client, key):
 
 
 @pytest.mark.parametrize("path", ["provider/anthropic-api", "integration/google-keep", "bogus/xai",
-                                  "integration/xai", "provider/unraid"])
+                                  "integration/xai", "integration/home-assistant", "provider/moshi"])
 def test_not_allowlisted_is_404_even_when_stored(client, stores, path):
     kind, cid = path.split("/")
     if kind in stores:
@@ -136,22 +134,22 @@ def test_not_allowlisted_is_404_even_when_stored(client, stores, path):
 
 
 def test_not_connected_is_409(client, stores):
-    _save(stores, "integration", "unraid", meta={"url": "https://u"}, secret={"api_key": SECRET_VALUE},
+    _save(stores, "integration", "azure-speech", meta={"region": "eastus"}, secret={"key": SECRET_VALUE},
           status=STATUS_ERROR)
-    response = client.get(f"{URL}/integration/unraid", headers=AUTH)
+    response = client.get(f"{URL}/integration/azure-speech", headers=AUTH)
     assert response.status_code == 409
     assert response.json() == {"detail": "not_connected"}
     assert SECRET_VALUE not in response.text
 
 
 @pytest.mark.parametrize("meta,secret", [
-    ({"url": "https://u"}, {}),                       # secret field missing
-    ({"url": "https://u"}, {"api_key": "  "}),        # blank
-    ({}, {"api_key": SECRET_VALUE}),                  # required meta missing
+    ({"region": "eastus"}, {}),                       # secret field missing
+    ({"region": "eastus"}, {"key": "  "}),        # blank
+    ({}, {"key": SECRET_VALUE}),                      # required meta missing
 ])
 def test_malformed_record_is_503_unreadable(client, stores, meta, secret):
-    _save(stores, "integration", "unraid", meta=meta, secret=secret)
-    response = client.get(f"{URL}/integration/unraid", headers=AUTH)
+    _save(stores, "integration", "azure-speech", meta=meta, secret=secret)
+    response = client.get(f"{URL}/integration/azure-speech", headers=AUTH)
     assert response.status_code == 503
     assert response.json() == {"detail": "unreadable"}
     assert SECRET_VALUE not in response.text

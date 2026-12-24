@@ -90,15 +90,6 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
     definition.id: definition
     for definition in (
         CredentialIntegration(
-            id="unraid",
-            label="Unraid",
-            description="Container status from your Unraid server's API.",
-            fields=(
-                CredentialField("url", "Server URL", "url", placeholder="https://unraid.example"),
-                CredentialField("api_key", "API key", "secret"),
-            ),
-        ),
-        CredentialIntegration(
             id="object-store",
             label="Object storage",
             description="S3-compatible bucket for uploads and media.",
@@ -161,7 +152,8 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
                 CredentialField("url", "Home Assistant URL", "url", placeholder="https://homeassistant.example"),
                 CredentialField("token", "Long-lived access token", "secret"),
             ),
-            # llm-bawt and BawtHub both fall back to legacy env without a record.
+            bawthub_readable=False,
+            # llm-bawt falls back to legacy env without a record.
             keeps_disconnected_record=True,
         ),
         *(
