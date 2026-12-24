@@ -44,7 +44,8 @@ class World:
 
     def session(self, sid, bot, user=USER, status="active"):
         with self.engine.begin() as conn:
-            conn.execute(text("INSERT INTO sessions VALUES (:id, :bot, :user, :status)"),
+            conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status) "
+                              "VALUES (:id, :bot, :user, :status)"),
                          {"id": sid, "bot": bot, "user": user, "status": status})
         return sid
 
@@ -95,7 +96,8 @@ def world(private_app_pg):
         catalog.ensure_schema(conn)
         catalog.seed(conn)
         catalog.assign(conn, "tagged", ["private"], "test")
-        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text)"))
+        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text, "
+                          "is_private boolean NOT NULL DEFAULT FALSE)"))
     w = World(eng)
     for bot in ("pub", "pub2", "priv", "tagged"):
         w.session(f"s_{bot}", bot)
@@ -419,3 +421,12 @@ def test_no_match_issues_no_handle(world):
     world.handles._entries.clear()
     assert "handle" not in world.find(query="TASK-795")
     assert not world.handles._entries  # nothing stored for a page that never served
+
+
+def test_a_private_sessions_leftover_message_is_never_found(world):
+    """TASK-3968: rows an older version saved stay out of every search."""
+    world.message("pub", world.session("s_hidden", "pub", status="archived"), "zebracorn plans")
+    assert world.find(query="zebracorn")["total"] == 1
+    with world.engine.begin() as conn:
+        conn.execute(text("UPDATE sessions SET is_private = TRUE WHERE id = 's_hidden'"))
+    assert world.find(query="zebracorn")["status"] == "no_match"

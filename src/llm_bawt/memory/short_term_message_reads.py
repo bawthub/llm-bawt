@@ -14,20 +14,23 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 
-def history_owner_clause(params: dict, *, bot_id: str, user_id: str) -> str:
+def history_owner_clause(params: dict, *, bot_id: str, user_id: str,
+                         include_private: bool = False) -> str:
     """SQL predicate limiting a ``messages_p_<bot>`` read to one user (TASK-1774).
 
     A bot's partition holds every user's conversations; only the durable
     ``sessions`` row records whose thread a message belongs to. Context reads
     for a request must carry this predicate, or one user's history (raw turns
     and rolling summaries) is served to another. Adds its bind parameters to
-    ``params`` and returns the clause.
+    ``params`` and returns the clause. Private sessions are never history
+    (TASK-3968); only a delete covers them.
     """
     params["owner_bot"] = bot_id
     params["owner_user"] = user_id
     return (
         "session_id IN (SELECT id FROM sessions"
-        " WHERE bot_id = :owner_bot AND user_id = :owner_user)"
+        " WHERE bot_id = :owner_bot AND user_id = :owner_user"
+        + (")" if include_private else " AND NOT COALESCE(is_private, FALSE))")
     )
 
 

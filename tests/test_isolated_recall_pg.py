@@ -532,3 +532,13 @@ def test_sql_window_matches_python_twin_and_opens_on_word_start(engine, content,
     # Window parity only: the twins' `truncated` flags already differ (SQL compares
     # total length to the window size; Python also counts a skipped head).
     assert (row["excerpt"], row["start_char"], row["window_kind"]) == (excerpt, start, kind)
+
+
+def test_a_private_sessions_leftover_message_is_never_recalled(rig):
+    """TASK-3968: rows an older version saved are not history."""
+    session = rig.add_session(str(uuid.uuid4()), status="archived")
+    hidden = rig.add("zebracorn migration plan", at=rig.now - 60, session=session)
+    assert hidden in {row.id for row in rig.recall("zebracorn migration plan")}
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE sessions SET is_private = TRUE WHERE id = :id"), {"id": session})
+    assert hidden not in {row.id for row in rig.recall("zebracorn migration plan")}

@@ -356,6 +356,7 @@ class DeliveryClaim:
                         session_policy=head.get("session_policy"),
                         reset_intent=bool((head.get("metadata_json") or {}).get("new_session_intent")),
                         reset_only=bool(payload.get("inter_bot_reset_only")),
+                        session_id=payload.get("session_id"),
                     ):
                         protocol_options = {"terminal_protocol": True,
                                             "assistant_message_id": payload.get("assistant_message_id")}

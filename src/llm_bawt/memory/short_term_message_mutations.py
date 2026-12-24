@@ -17,7 +17,7 @@ class ShortTermMessageMutationsMixin:
         """Delete only this user's messages, including their rolling summaries."""
         owner = self._message_mutation_owner(user_id)
         params: dict = {}
-        clause = history_owner_clause(params, bot_id=self.bot_id, user_id=owner)
+        clause = history_owner_clause(params, bot_id=self.bot_id, user_id=owner, include_private=True)
         with self._backend.engine.begin() as conn:
             result = conn.execute(text(
                 f"DELETE FROM {self._backend._messages_table_name} WHERE {clause}"

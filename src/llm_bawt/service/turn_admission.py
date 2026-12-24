@@ -445,6 +445,11 @@ def reserve_turn(
         state = classify_target(conn, bot_id, exclude_turn_id=turn_id)
         if not state.idle:
             raise TargetBusy(f"target '{bot_id}' is {state.describe()}")
+        from ..sessions.private_prompts import session_is_private
+
+        if session_is_private(conn, request_json.get("session_id")):
+            # TASK-3968: a private session's reservation carries no words.
+            user_prompt, request_json = "", {**request_json, "messages": []}
         if not write_reservation(
             conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
             user_prompt=user_prompt,

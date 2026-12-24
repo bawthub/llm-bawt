@@ -15,6 +15,7 @@ from ..inter_bot_preclaim import load_claim_head
 from ..maintenance_delivery import MaintenanceBarrier, as_dict
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
+from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 
 
@@ -66,15 +67,17 @@ class MaintenanceQueue:
             raise HTTPException(exc.status_code, str(exc)) from exc
         # Durable outbox is the acceptance boundary. Normal dispatch persists
         # this SAME UUID; eager history persistence makes reload safe while queued.
-        persisted = False
+        # A private session's copy lives in app memory; dispatch writes it once.
+        persisted = private = await asyncio.to_thread(is_private_session, session_id)
         try:
-            await asyncio.to_thread(
-                client.add_message, "user",
-                self.store.payload(record.id)["messages"][-1]["content"],
-                session_id, None, record.user_message_id,
-                None, None, "user", turn.user_id,
-            )
-            persisted = True
+            if not private:
+                await asyncio.to_thread(
+                    client.add_message, "user",
+                    self.store.payload(record.id)["messages"][-1]["content"],
+                    session_id, None, record.user_message_id,
+                    None, None, "user", turn.user_id,
+                )
+                persisted = True
         except Exception:
             logging.getLogger(__name__).exception("Queued maintenance message history will be repaired by dispatch")
         finally:

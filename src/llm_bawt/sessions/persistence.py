@@ -163,7 +163,10 @@ def end_private_session(session_id: str | None, bot_id: str | None = None,
                         publish: Callable[[dict], None] | None = None) -> None:
     """Drop a private session's messages for good, and tell the agent bridges
     to delete its harness home now (no content in the command)."""
+    from .private_prompts import PRIVATE_PROMPTS
+
     PRIVATE_HISTORY.end(session_id)
+    PRIVATE_PROMPTS.end(session_id)
     if session_id and bot_id:
         try:
             (publish or _publish_command)({"action": "private.end", "bot": bot_id,

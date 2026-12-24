@@ -390,6 +390,7 @@ async def dispatch_mcp_result_continuation(
             user_prompt=request.messages[0].content,
             session_policy=getattr(request, "inter_bot_session_policy", None),
             reset_only=bool(getattr(request, "inter_bot_reset_only", False)),
+            session_id=request.session_id,
         ):
             protocol_options = {"terminal_protocol": True,
                                 "assistant_message_id": identity["assistant_message_id"]}

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -79,6 +79,8 @@ class DeliveryRecord:
     user_attachment_ids: tuple[str, ...] = ()
     # TASK-3812: whose conversation the row runs in, resolved at admission.
     delivery_user_id: str | None = None
+    # TASK-3968: a private message's held words, for its sender's queue view only.
+    private_text: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_mapping(cls, row: Any) -> "DeliveryRecord":
@@ -94,6 +96,8 @@ class DeliveryRecord:
                 payload = json.loads(payload)
             except (ValueError, TypeError):
                 payload = {}
+        from .sessions.private_prompts import PRIVATE_PROMPTS
+
         reply_mode = payload.get("reply_mode") if isinstance(payload, dict) else None
         return cls(
             id=row["id"],
@@ -139,6 +143,7 @@ class DeliveryRecord:
             lane=row.get("lane") or "normal",
             user_attachment_ids=_last_user_attachment_ids(payload),
             delivery_user_id=(payload.get("user") or None) if isinstance(payload, dict) else None,
+            private_text=PRIVATE_PROMPTS.text(payload),
         )
 
     @property
@@ -240,7 +245,7 @@ class DeliveryRecord:
             "duplicate": duplicate,
             # TASK-1822: a user's own held chat message isn't in history until it
             # dispatches, so a reloaded client rebuilds its row from this text.
-            "user_text": self.message if self.is_user_chat_queued else None,
+            "user_text": (self.private_text or self.message) if self.is_user_chat_queued else None,
             # TASK-3660: tiny refs; the list route resolves them to URL blocks.
             "user_attachments": (
                 [{"asset_id": aid} for aid in self.user_attachment_ids]

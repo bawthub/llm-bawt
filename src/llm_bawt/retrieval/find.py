@@ -92,6 +92,7 @@ _SCOPE_FROM = f"""
          AS p(bot_id, partition, authority) ON m.bot_id = p.partition
     JOIN sessions s ON s.id = m.session_id AND s.bot_id = p.bot_id
          AND s.user_id = :authority_user AND s.status IN ('active', 'archived')
+         AND NOT COALESCE(s.is_private, FALSE)
     CROSS JOIN LATERAL (
         SELECT CASE WHEN p.authority = 'global'
                     THEN ({EffectiveAuthorRule.aggregate_case()})

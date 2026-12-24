@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # not establish provenance. An imported bot message is not caller-owned evidence.
 MESSAGE_AUTHORITY = """
     m.bot_id = :partition AND s.bot_id = :bot AND s.user_id = :user
-    AND s.status IN ('active', 'archived')
+    AND s.status IN ('active', 'archived') AND NOT COALESCE(s.is_private, FALSE)
     AND m.role IN ('user', 'assistant')
     AND ((m.author_entity_type = 'user' AND m.author_entity_id = :user)
       OR (m.author_entity_type = 'bot' AND m.author_entity_id = :bot))
@@ -54,7 +54,7 @@ HISTORY_AUTHORITY = MESSAGE_AUTHORITY.rstrip().removesuffix(")") + """
 # The caller's own history uses the same rule; tools stay caller-only.
 PUBLIC_HISTORY_AUTHORITY = """
     m.bot_id = p.partition AND s.bot_id = p.source_bot AND s.user_id = :user
-    AND s.status IN ('active', 'archived')
+    AND s.status IN ('active', 'archived') AND NOT COALESCE(s.is_private, FALSE)
     AND ((m.role = 'user' AND m.author_entity_type = 'user'
           AND m.author_entity_id = :user)
       OR (m.role = 'assistant' AND m.author_entity_type = 'bot'

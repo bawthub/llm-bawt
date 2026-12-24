@@ -657,6 +657,7 @@ class InterBotDeliveryDispatcher:
     async def _steer(self, record: DeliveryRecord) -> None:
         from ..inter_bot_control_lane import ControlSteerFailure, DeliveryControlGrant
         from ..inter_bot_reply_channel import delivery_reply_channel_note
+        from ..sessions.private_prompts import PRIVATE_PROMPTS, PrivatePromptLost
         from .routes.chat import ChatSteerRequest, steer_active_turn
         from .system_gate_admission import SteerGateRefused
 
@@ -670,6 +671,13 @@ class InterBotDeliveryDispatcher:
         send_now = bool((record.metadata or {}).get("send_now"))
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id) or {}
+        try:
+            payload = PRIVATE_PROMPTS.restore(payload)
+        except PrivatePromptLost as exc:
+            failed = await self._db(self.store.fail_claim, record.id, claim_token, str(exc))
+            if failed:
+                await self._emit(failed)
+            return
         message = str((payload.get("messages") or [{}])[-1].get("content") or record.message)
         user_id = resolve_delivery_user(self.service.config, payload.get("user"))
         # TASK-1251: the claimed row names the steer RPC this attempt uses.
@@ -890,12 +898,13 @@ class InterBotDeliveryDispatcher:
                 await self._emit(failed)
             return
 
+        from ..sessions.private_prompts import PRIVATE_PROMPTS
         from .private_attachments import InlineAttachmentLost, restore_inline_data
 
         try:
-            payload = restore_inline_data(payload)
+            payload = restore_inline_data(PRIVATE_PROMPTS.restore(payload))
         except InlineAttachmentLost as exc:
-            # TASK-3360: never run a private file turn as text alone.
+            # TASK-3360: never run a private turn without its text or file.
             failed = await self._db(self.store.fail_claim, record.id, claim_token, str(exc))
             if failed:
                 await self._emit(failed)

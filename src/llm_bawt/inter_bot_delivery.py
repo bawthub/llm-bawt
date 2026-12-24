@@ -277,6 +277,7 @@ class InterBotDeliveryStore:
         idem = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
         policy = SessionPolicy(str(session_policy))
         from .request_identity import RequestIdentityResolver
+        from .sessions.private_prompts import PLACEHOLDER, PRIVATE_PROMPTS, PROMPT_KEY, session_is_private
 
         values = {
             "sender": sender, "author_type": resolved_author.entity_type,
@@ -295,6 +296,14 @@ class InterBotDeliveryStore:
             # a queued delivery could appear between the reset's queue check
             # and its durable thread rotation.
             lock_target(conn, target)
+            session_id = payload.get("session_id")
+            if PROMPT_KEY not in payload and session_is_private(conn, session_id):
+                # TASK-3968: a private message's words never enter the row.
+                payload = PRIVATE_PROMPTS.hide(
+                    payload, session_id=session_id,
+                    key=f"{target}:{user_message_id}" if user_message_id else None,
+                )
+                values["message"] = PLACEHOLDER
             # Inbox ownership is server execution state, never caller metadata
             # (including on a new retry child).
             submitted_metadata = {key: value for key, value in (metadata or {}).items() if key != INBOX}
