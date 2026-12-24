@@ -19,6 +19,7 @@ from local_model_bridge.bridge import LocalModelBridge
 def make_bridge(kind):
     if kind == "codex":
         bridge = CodexCommandMixin()
+        bridge._app_api_url = ""
         bridge._default_model = "test-model"
         bridge._cleanup_tmp_files = MagicMock()
         bridge._discard_changed_file_request = MagicMock()
