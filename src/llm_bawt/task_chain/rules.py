@@ -64,6 +64,12 @@ def owner(card: dict) -> str | None:
     return bot.strip().lower() if isinstance(bot, str) and bot.strip() else None
 
 
+def waits_on(card: dict, kind: str) -> bool:
+    """Whether an open card is WAITING for this kind of event."""
+    return (card.get("status") == "WAITING" and not card.get("archivedAt")
+            and str(card.get("waitingOn") or "").upper() == kind.upper())
+
+
 def is_checked(card: dict) -> bool:
     return (card.get("status") in CHECKED_STATUSES and not card.get("archivedAt")
             and owner(card) is not None)
@@ -103,4 +109,5 @@ def missing(card: dict) -> str:
 
 
 __all__ = ["CHECKED_STATUSES", "Evidence", "NAMED_WAITS", "TRACKED_WAITS", "card_key", "card_refs",
-           "is_checked", "missing", "next_event", "owner", "running"]
+           "is_checked", "missing", "next_event", "owner", "running",
+           "waits_on"]

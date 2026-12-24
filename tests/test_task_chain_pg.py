@@ -306,6 +306,168 @@ def test_a_release_event_wakes_each_card_waiting_on_releases_once(chain):
     assert {"event": restart, "woken": []} in result["events"]
 
 
+def _event(chain, kind="restart"):
+    event = f"api:test-{uuid.uuid4().hex}"
+    chain.sql("INSERT INTO task_chain_events (id, kind) VALUES (:id, :k)", id=event, k=kind)
+    return event
+
+
+def _queued(chain, bot=None):
+    return [n for n in chain.notices(bot) if n["status"] == "QUEUED"]
+
+
+def _event_ids(notice):
+    from llm_bawt.task_chain.event_notices import events_in
+
+    return [e["id"] for e in events_in(_facts(notice))]
+
+
+def _drop(chain, bot=None, card=..., **kwargs):
+    from llm_bawt.task_chain.event_notices import drop_stale
+
+    return drop_stale(chain.checker.deliveries, bot or chain.owner, protected=lambda b: b in chain.protected,
+                      fetch=kwargs.pop("fetch", lambda ref: chain.board[0] if card is ... else card))
+
+
+@pytest.mark.parametrize("passes", [1, 2])
+def test_two_events_before_delivery_make_one_notice(chain, passes):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    events = [_event(chain)]
+    if passes == 2:
+        chain.checker.run_pass()
+    events.append(_event(chain))
+    chain.checker.run_pass()
+    [notice] = chain.notices(chain.owner)
+    assert _event_ids(notice) == events
+    payload = chain.sql("SELECT payload_json FROM inter_bot_deliveries WHERE id = :i", i=notice["id"]).scalar()
+    assert payload["messages"][-1]["content"] == notice["message"]  # what the turn is sent
+
+    # A replay after a crash (the events unmarked again) adds nothing.
+    chain.sql("UPDATE task_chain_events SET processed_at = NULL WHERE id = ANY(:e)", e=events)
+    chain.checker.run_pass()
+    assert [n["message"] for n in chain.notices(chain.owner)] == [notice["message"]]
+
+    # Once it has been delivered, a later event is a new notice.
+    chain.handled(chain.owner)
+    later = _event(chain)
+    chain.checker.run_pass()
+    assert [_event_ids(n) for n in _queued(chain)] == [[later]]
+
+
+def test_a_notice_that_may_have_started_is_never_rewritten(chain):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+    chain.sql("UPDATE inter_bot_deliveries SET delivery_mode = 'turn', transport_accepted_at = now()"
+              " WHERE target_bot_id = :b", b=chain.owner)
+    second = _event(chain)
+    chain.checker.run_pass()
+    first, new = chain.notices(chain.owner)
+    assert _event_ids(new) == [second] and second not in first["message"]
+
+
+@pytest.mark.parametrize("moved,why", [
+    ({"status": "REVIEW"}, "in REVIEW"),
+    ({"status": "IN_PROGRESS"}, "no longer waiting on a restart"),
+    ({"status": "WAITING", "waitingOn": "RELEASE"}, "no longer waiting on a restart"),
+    ({"status": "WAITING", "waitingOn": "RESTART", "archivedAt": "2026-01-01"}, "archived"),
+])
+def test_a_notice_whose_card_moved_on_is_dropped_and_the_card_checked_again(chain, moved, why):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+    chain.card(**moved)
+    [dropped] = _drop(chain)
+    assert dropped.status == "CANCELLED" and why in dropped.last_error
+    assert _queued(chain) == []
+    judged = chain.checker.run_pass()["judged"]  # no turn ended, yet a stranded card is found
+    assert judged == ({chain.short: "broken"} if moved == {"status": "IN_PROGRESS"}
+                      else {chain.short: "chained"} if moved.get("waitingOn") == "RELEASE" else {})
+
+
+def test_a_card_still_waiting_or_unreadable_keeps_its_notice(chain):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+    assert _drop(chain) == [] and _drop(chain, card=None) == []
+    assert len(_queued(chain, chain.owner)) == 1
+
+
+def test_a_busy_owner_is_not_checked(chain):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+    chain.sql("INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), '/test', true, :b, 'operator', 'streaming', '', '')",
+              id=f"turn-busy-{uuid.uuid4().hex}", b=chain.owner)
+    assert _drop(chain, fetch=lambda ref: pytest.fail("read the card")) == []
+
+
+def test_an_event_that_arrives_during_the_card_read_keeps_the_notice(chain):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+
+    def fetch(_ref):
+        read = dict(chain.board[0], status="IN_PROGRESS")
+        _event(chain)  # the owner parked the card again and the next restart came
+        chain.checker.run_pass()
+        return read
+
+    assert _drop(chain, fetch=fetch) == []
+    assert len(_queued(chain, chain.owner)) == 1
+
+
+def test_a_waiting_card_takes_its_notice_to_its_new_owner_and_back(chain):
+    chain.card(status="WAITING", waitingOn="RESTART")
+    event = _event(chain)
+    chain.checker.run_pass()
+    for old, new in ((chain.owner, chain.lead), (chain.lead, chain.owner)):
+        chain.card(status="WAITING", waitingOn="RESTART", agentBotId=new)
+        assert {(r.target_bot_id, r.status) for r in _drop(chain, old)} == {(old, "CANCELLED"), (new, "QUEUED")}
+        [notice] = _queued(chain)
+        assert notice["target_bot_id"] == new and _event_ids(notice) == [event]
+
+
+def test_queued_duplicates_collapse_to_the_latest(chain):
+    """Notices queued one per event, as before TASK-4062."""
+    from llm_bawt.delivery.notice import send_system_notice, with_facts
+
+    chain.card(status="WAITING", waitingOn="RESTART")
+    for event in ("one", "two"):
+        send_system_notice(
+            chain.checker.deliveries, chain.owner,
+            with_facts("Event.", {"event": {"id": event}, "task": chain.short, "waiting_on": "RESTART"}),
+            key=f"task-chain-event:{event}:{chain.short}", kind="TASK_CHAIN_EVENT", user=None,
+            task_id=chain.short, metadata={})
+    [dropped] = _drop(chain)
+    assert dropped.last_error.startswith("superseded")
+    assert [_event_ids(n) for n in _queued(chain)] == [["two"]]
+
+
+def test_the_dispatcher_drops_a_stale_notice_before_it_claims(chain, monkeypatch):
+    import asyncio
+
+    from llm_bawt.service import wakeup_staleness
+    from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+
+    chain.card(status="WAITING", waitingOn="RESTART")
+    _event(chain)
+    chain.checker.run_pass()
+    monkeypatch.setattr(wakeup_staleness, "fetch_task", lambda ref: dict(chain.board[0], status="COMPLETED"))
+    emitted = []
+
+    async def emit(record):
+        emitted.append(record.status)
+
+    dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
+    dispatcher.store = chain.checker.deliveries
+    dispatcher._emit = emit
+    asyncio.run(dispatcher._drop_stale_event_notices(chain.owner))
+    assert emitted == ["CANCELLED"]
+    assert dispatcher.store.claim_next(chain.owner, claim_owner="test", steer_capable=False) is None
+
+
 def test_a_pending_catalog_edit_chains_its_card_until_decided(chain):
     """TASK-2719: an ops catalog batch waiting on a person is the proposing card's next event."""
     from llm_bawt.ops import catalog_proposals

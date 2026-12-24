@@ -16,8 +16,10 @@ One pass, under a session advisory lock so only one app process runs it:
    and is idle again, one coordinator is told, once. A card whose owner has no
    working model (its server is off or too slow) is marked BLOCKED for the
    user instead: a notice would only go to the bot that can't answer.
-4. Each unprocessed release or restart event wakes the owner of every card
-   WAITING on that kind of event.
+4. The unprocessed release or restart events wake the owner of every card
+   WAITING on that kind of event, with one notice per card: a later event joins
+   the notice still queued, and the dispatcher drops one whose card has moved on
+   (:mod:`.event_notices`).
 
 Every notice is a durable system delivery with an idempotency key derived
 from the break or event row, so a crash mid-pass resends nothing. Each break,
@@ -42,8 +44,9 @@ from ..prompt_text import prompt_text
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
-from .evidence import ESCALATION_KIND, EVENT_KIND, OWNER_KIND, gather
-from .rules import card_key, card_refs, is_checked, missing, next_event, owner, running
+from .event_notices import wake_owner
+from .evidence import ESCALATION_KIND, OWNER_KIND, gather
+from .rules import card_key, card_refs, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT, ensure_schema
 
 logger = logging.getLogger(__name__)
@@ -238,7 +241,8 @@ class ChainChecker:
             except Exception:  # one bad card (say, an owner that can't be messaged) can't stall the rest
                 logger.exception("chain check of %s failed; judged again on its next check", key)
                 judged[key] = "error"
-        woken = [self._fire_event(event, board) for event in events]
+        woken = [result for kind in dict.fromkeys(e["kind"] for e in events)
+                 for result in self._fire_events([e for e in events if e["kind"] == kind], board)]
         if checks:
             with self.engine.begin() as conn:
                 conn.execute(text("UPDATE task_chain_checks SET processed_at = now()"
@@ -375,31 +379,38 @@ class ChainChecker:
                         " ON CONFLICT DO NOTHING"),
                         {"id": f"ops:{job['id']}", "kind": kind, "note": f"ops job {job['id']} {slug} succeeded"})
 
-    def _fire_event(self, event: dict, board: list[dict]) -> dict[str, Any]:
-        kind = str(event["kind"]).upper()
+    def _fire_events(self, events: list[dict], board: list[dict]) -> list[dict[str, Any]]:
+        """Wake each card waiting on these events, all of one kind and oldest first."""
+        kind = events[0]["kind"]
+        told = [{"id": e["id"], "kind": kind, "note": e.get("note")} for e in events]
         woken = []
         for card in board:
             bot = owner(card)
-            if (card.get("status") != "WAITING" or str(card.get("waitingOn") or "").upper() != kind
-                    or card.get("archivedAt") or bot is None or self.protected(bot)):
+            if not waits_on(card, kind) or bot is None or self.protected(bot):
                 continue
             key = card_key(card)
-            facts = {"event": {"id": event["id"], "kind": event["kind"], "note": event.get("note")},
-                     "task": key, "title": card.get("title"), "waiting_on": card.get("waitingOn"),
-                     "waiting_reason": card.get("waitingReason")}
             try:
-                record = self._send(bot, prompts.EVENT_KEY, facts, key,
-                                    key=f"task-chain-event:{event['id']}:{key}", kind=EVENT_KIND)
+                record, duplicate = wake_owner(self.deliveries, bot, card, told)
             except Exception:
-                logger.exception("chain event %s: waking %s for %s failed", event["id"], bot, key)
+                logger.exception("chain events %s: waking %s for %s failed", [e["id"] for e in told], bot, key)
                 continue
-            self.activity(key, "task_chain.event_wake", {"event": event["id"], "kind": event["kind"],
-                                                          "owner": bot, "delivery_id": record.id})
+            self._announce(record, duplicate)
+            for event in told:
+                self.activity(key, "task_chain.event_wake", {"event": event["id"], "kind": kind,
+                                                              "owner": bot, "delivery_id": record.id})
             woken.append(key)
         with self.engine.begin() as conn:
-            conn.execute(text("UPDATE task_chain_events SET processed_at = now() WHERE id = :id"),
-                         {"id": event["id"]})
-        return {"event": event["id"], "woken": woken}
+            conn.execute(text("UPDATE task_chain_events SET processed_at = now() WHERE id = ANY(:ids)"),
+                         {"ids": [e["id"] for e in told]})
+        return [{"event": e["id"], "woken": woken} for e in told]
+
+    def _announce(self, record, duplicate: bool) -> None:
+        if self.on_enqueued is None:
+            return
+        try:
+            self.on_enqueued(record, duplicate)
+        except Exception:  # the row is durable; the dispatcher sweep still finds it
+            logger.exception("chain notice %s could not be announced", record.id)
 
     def _record_settled(self) -> None:
         """Queue a check for each settled approval and each dropped delivery."""

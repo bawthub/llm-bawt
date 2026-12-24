@@ -608,6 +608,7 @@ class InterBotDeliveryDispatcher:
         caps = bot_steer_caps(bot)
         from .maintenance_queue import MaintenanceQueue
         await MaintenanceQueue(self.service, dispatcher=self).publish_ready(target_bot_id)
+        await self._drop_stale_event_notices(target_bot_id)
         # Admission and rollout settings read the DB; keep them off the API loop.
         claiming = asyncio.create_task(asyncio.to_thread(
             self.store.claim_next, target_bot_id,
@@ -646,6 +647,21 @@ class InterBotDeliveryDispatcher:
             self._dispatch_records[task] = record
             task.add_done_callback(self._dispatch_done)
         return True
+
+    async def _drop_stale_event_notices(self, target_bot_id: str) -> None:
+        """TASK-4062: no turn starts for a restart or release notice whose card
+        has moved on. A failure leaves the notices queued, to run as before."""
+        from ..task_chain.event_notices import drop_stale
+
+        try:
+            changed = await self._db(drop_stale, self.store, target_bot_id)
+        except Exception:
+            logger.exception("could not check queued event notices for %s", target_bot_id)
+            return
+        for record in changed:
+            await self._emit(record)
+            if record.status not in SETTLED_DELIVERY_STATUSES:
+                self.wake(record.target_bot_id)  # it moved to the card's new owner
 
     def _dispatch_done(self, task: asyncio.Task) -> None:
         self._dispatch_tasks.discard(task)
