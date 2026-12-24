@@ -163,6 +163,15 @@ def test_a_slow_check_never_replaces_what_a_newer_one_decided(env, newer_error, 
     assert sc.chosen_endpoint_id(None) == kept
 
 
+def test_a_check_the_person_gave_up_saves_nothing(env, monkeypatch):
+    monkeypatch.setattr(sc, "_agent_route", lambda *_a: None)
+    env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
+    env.reply.side_effect = lambda *_a, **_k: sc.drop_running(None)
+    sc.check(None, "openrouter")
+    assert sc.chosen_endpoint_id(None) == 4
+    assert sc.drop_running(None)["endpoint_id"] == 4
+
+
 def test_a_model_from_the_full_list_joins_the_options_and_must_be_on_this_connection(env, monkeypatch):
     def route(_config, endpoint_id):
         return SimpleNamespace(id=endpoint_id, upstream_model_id="x/other", model=SimpleNamespace(key="other"),

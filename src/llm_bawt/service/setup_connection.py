@@ -35,8 +35,8 @@ _LOCAL_REPLY_SECONDS = 300
 _NO_CREDIT = re.compile(r"credit balance is too low|insufficient (?:credits|balance|quota)|\bHTTP 402\b", re.IGNORECASE)
 _REFUSED = re.compile(r"\bHTTP 40[13]\b|invalid[ _](?:api[ _]key|authentication)", re.IGNORECASE)
 
-# The newest check decides; one that finishes after a newer one began saves
-# nothing. The app is one process, and a restart ends every running check.
+# The newest check decides; one that finishes after a newer one began, or after
+# the person gave it up, saves nothing. The app is one process, and a restart ends every running check.
 _choice_lock = threading.Lock()
 _newest_check = 0
 
@@ -192,6 +192,14 @@ def check(config: Any, provider_id: str, *, model_id: str | None = None,
         if mine == _newest_check:
             get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
     return result
+
+
+def drop_running(config: Any) -> dict[str, Any] | None:
+    """The person gave up a running check: it saves nothing. Returns the choice that holds."""
+    global _newest_check
+    with _choice_lock:
+        _newest_check += 1
+    return saved(config)
 
 
 def saved(config: Any) -> dict[str, Any] | None:

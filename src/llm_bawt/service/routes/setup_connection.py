@@ -4,6 +4,8 @@
 - ``POST /v1/setup/connection``: pick a model on a saved connection, get a real
   reply from it and keep it as the new bots' model. A connection that doesn't
   work is an answer (``status``), not an HTTP error.
+- ``DELETE /v1/setup/connection/check``: give up a running check, so it can't
+  change the choice any more. Returns the choice that holds.
 """
 from __future__ import annotations
 
@@ -31,6 +33,14 @@ class ConnectionCheck(BaseModel):
 async def get_connection():
     try:
         return {"chosen": await run_in_threadpool(setup_connection.saved, get_service().config)}
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc, what="Setup connection") from exc
+
+
+@router.delete("/v1/setup/connection/check", tags=["Setup"])
+async def drop_check():
+    try:
+        return {"chosen": await run_in_threadpool(setup_connection.drop_running, get_service().config)}
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc, what="Setup connection") from exc
 

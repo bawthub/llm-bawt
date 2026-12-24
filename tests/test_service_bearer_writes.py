@@ -251,6 +251,7 @@ OPEN_WRITES = {
     "POST /v1/setup/first-bot",
     # setup_connection
     "POST /v1/setup/connection",
+    "DELETE /v1/setup/connection/check",
     # setup_presets
     "POST PUT /v1/setup/bot-presets",
     # sessions
