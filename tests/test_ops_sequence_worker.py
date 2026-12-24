@@ -275,9 +275,8 @@ def test_malformed_or_incomplete_ledgers_are_rejected(tmp_path, monkeypatch, mut
 @pytest.mark.parametrize("state", ["succeeded", "failed", "lost"])
 def test_one_terminal_callback_preserves_all_six_steps_after_service_recreation(monkeypatch, state):
     from tests.test_mcp_approval_continuations import (
-        OpsServiceHost, _ready_row, _store as approval_store,
+        OpsServiceHost, _ready_row, _store as approval_store, dispatch_pass,
     )
-    from llm_bawt.service.approval_continuations import dispatch_due_continuations_once
     from tests.test_ops_sequence_admission import child
 
     r = rig([child(f"test.step-{i}", name=f"target-{i}") for i in range(6)])
@@ -297,14 +296,14 @@ def test_one_terminal_callback_preserves_all_six_steps_after_service_recreation(
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     active_service = OpsServiceHost({"job_id": "job-1", "state": "running", "terminal": False})
-    asyncio.run(dispatch_due_continuations_once(active_service, store))
+    asyncio.run(dispatch_pass(active_service, store))
     assert active_service.requests == []
     # The original app/calling bridge is gone. A fresh host imports the one
     # parent result and ordinary continuation ownership deduplicates delivery.
     terminal = {"job_id": "job-1", "state": state, "terminal": True, "sequence": ledger}
     fresh = OpsServiceHost(terminal)
-    asyncio.run(dispatch_due_continuations_once(fresh, store))
-    asyncio.run(dispatch_due_continuations_once(fresh, store))
+    asyncio.run(dispatch_pass(fresh, store))
+    asyncio.run(dispatch_pass(fresh, store))
     assert len(fresh.requests) == 1
     payload = fresh.requests[0].continuation_payload
     assert payload.result["sequence"] == ledger

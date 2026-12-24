@@ -22,6 +22,12 @@ from llm_bawt.service.approval_continuations import (
 )
 
 
+async def dispatch_pass(service, store):
+    """One outbox pass, returning once the deliveries it started have ended."""
+    async with asyncio.TaskGroup() as deliveries:
+        return await dispatch_due_continuations_once(service, store, deliveries=deliveries)
+
+
 def _store():
     store = object.__new__(ToolApprovalPolicyStore)
     store.engine = create_engine(
@@ -189,7 +195,7 @@ def test_outbox_does_not_claim_ops_continuation_before_job_is_terminal(monkeypat
         lambda _store: asyncio.sleep(0),
     )
 
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
 
     current = store.get_request(row.id)
     assert current.continuation_state == CONT_PENDING
@@ -216,8 +222,8 @@ def test_outbox_dispatches_ops_continuation_once_after_terminal_receipt(monkeypa
         lambda _store: asyncio.sleep(0),
     )
 
-    asyncio.run(dispatch_due_continuations_once(service, store))
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
+    asyncio.run(dispatch_pass(service, store))
 
     current = store.get_request(row.id)
     assert current.continuation_state == CONT_DELIVERED
@@ -267,8 +273,8 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
     service._inter_bot_dispatcher = dispatcher
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
-    asyncio.run(dispatch_due_continuations_once(service, store))
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
+    asyncio.run(dispatch_pass(service, store))
     assert len(calls) == 2 and len(admitted) == 1
     assert dispatcher.announce_admitted.call_count == 1
     assert store.get_request(row.id).continuation_state == CONT_PENDING
@@ -282,11 +288,11 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
 
     # A different blocker is new evidence, not an endless repeat of one alert.
     blocked["error_text"] = "worker image missing"
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
     assert len(admitted) == 2
     service._ops_service.result = {"job_id": "job-1", "state": "succeeded", "terminal": True}
-    asyncio.run(dispatch_due_continuations_once(service, store))
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
+    asyncio.run(dispatch_pass(service, store))
     assert len(service.requests) == 1
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
@@ -305,8 +311,8 @@ def test_blocked_ops_warning_failure_leaves_receipt_pending_for_retry(monkeypatc
     service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue))
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
-    asyncio.run(dispatch_due_continuations_once(service, store))
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
+    asyncio.run(dispatch_pass(service, store))
     assert enqueue.call_count == 2
     assert store.get_request(row.id).continuation_state == CONT_PENDING
     assert service.requests == []
@@ -718,7 +724,7 @@ def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
     service._turn_log_store = SimpleNamespace(engine=object())
     service._ops_service = SimpleNamespace(get_job_status=lambda *a, **k: pytest.fail("no job to read"))
 
-    asyncio.run(dispatch_due_continuations_once(service, store))
+    asyncio.run(dispatch_pass(service, store))
 
     assert written == [{"tool_use_id": "toolu-1", "approval_request_id": row.id,
                         "approval_status": REQ_APPROVED, "result": failure, "is_error": True}]
@@ -765,7 +771,7 @@ def test_pass_parks_continuations_waiting_on_an_active_ops_job(monkeypatch):
     service = OpsServiceHost({"job_id": "job-1", "state": "running", "terminal": False})
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
-    parked = asyncio.run(dispatch_due_continuations_once(service, store))
+    parked = asyncio.run(dispatch_pass(service, store))
     assert set(parked) == {row.id}
     assert store.seconds_until_next_continuation(exclude_ids=parked) is None  # no spin
 

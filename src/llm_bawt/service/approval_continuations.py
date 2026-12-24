@@ -518,10 +518,30 @@ async def recover_approval_requests(store):
         await asyncio.to_thread(store.prepare_harness_continuation, row.id)
 
 
+async def _deliver_claimed(service, store, claimed, *, result_override, wake) -> None:
+    """Deliver one claimed continuation; its failure is recorded on its own row."""
+    try:
+        await dispatch_mcp_result_continuation(
+            service, store, claimed, result_override=result_override)
+    except Exception:
+        log.exception("Approval continuation failed id=%s", claimed.id)
+    finally:
+        # The loop went back to sleep when this started: let it see the retry
+        # time this delivery may just have written.
+        if wake is not None:
+            wake.set()
+
+
 async def dispatch_due_continuations_once(
-    service, store, *, limit: int = 20, exclude_ids: Collection[str] = (),
+    service, store, *, deliveries: asyncio.TaskGroup, wake: asyncio.Event | None = None,
+    limit: int = 20, exclude_ids: Collection[str] = (),
 ) -> dict[str, Any]:
     """Run one recover/dispatch pass for the durable continuation outbox.
+
+    Each claimed row is delivered in its own task in ``deliveries``: a delivery
+    lasts as long as the bot's whole follow-up turn, and one bot's turn must
+    not hold back another bot's approval. A second result for the same bot
+    finds it busy and is offered to the running turn as a steer.
 
     Returns every inspected id with the retry stamp it had. Rows still due
     afterwards with that stamp unchanged wait on
@@ -568,17 +588,8 @@ async def dispatch_due_continuations_once(
         )
         if claimed is None:
             continue
-        try:
-            await dispatch_mcp_result_continuation(
-                service,
-                store,
-                claimed,
-                result_override=terminal_ops_result or None,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("Approval continuation failed id=%s", claimed.id)
+        deliveries.create_task(_deliver_claimed(
+            service, store, claimed, result_override=terminal_ops_result or None, wake=wake))
     return parked
 
 
@@ -593,24 +604,27 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
 
     wake = subscribe(service)
     held: dict[str, Any] = {}  # id -> stamp inspected this drain; rechecked once it ends
-    while True:
-        delay = idle_seconds
-        draining = False
-        try:
-            held.update(await dispatch_due_continuations_once(service, store, exclude_ids=held))
-            if wake is not None:
-                delay = backstop(service, idle_seconds)
-                due = await asyncio.to_thread(store.seconds_until_next_continuation, exclude_ids=held)
-                if due is not None:
-                    draining = due <= 0
-                    delay = min(delay, max(due, 0.05))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("Approval recovery/outbox pass failed; retrying")
-        if not draining:
-            held = {}  # the next pass (wake, retry due or backstop) rechecks parked rows
-        await wait_for_wake(wake, delay)
+    # Cancelling the loop (shutdown) also cancels and awaits running deliveries.
+    async with asyncio.TaskGroup() as deliveries:
+        while True:
+            delay = idle_seconds
+            draining = False
+            try:
+                held.update(await dispatch_due_continuations_once(
+                    service, store, deliveries=deliveries, wake=wake, exclude_ids=held))
+                if wake is not None:
+                    delay = backstop(service, idle_seconds)
+                    due = await asyncio.to_thread(store.seconds_until_next_continuation, exclude_ids=held)
+                    if due is not None:
+                        draining = due <= 0
+                        delay = min(delay, max(due, 0.05))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Approval recovery/outbox pass failed; retrying")
+            if not draining:
+                held = {}  # the next pass (wake, retry due or backstop) rechecks parked rows
+            await wait_for_wake(wake, delay)
 
 
 log = logging.getLogger(__name__)

@@ -272,13 +272,13 @@ class _ContinuationStore:
         return 0.0 if due else None
 
 
-def _continuation_loop(monkeypatch, store, seconds):
+def _continuation_loop(monkeypatch, store, seconds, dispatch=None):
     from llm_bawt.service import approval_continuations as mod
 
     async def no_recovery(_store):
         return None
 
-    async def dispatch(service, store_, claimed, result_override=None):
+    async def deliver(service, store_, claimed, result_override=None):
         store_.dispatched.append(claimed.id)
         store_.rows[claimed.id] = "delivered"
 
@@ -286,7 +286,7 @@ def _continuation_loop(monkeypatch, store, seconds):
     monkeypatch.setattr(mod, "_terminal_ops_result",
                         lambda service, pending: None if pending.id in store.parked else {})
     monkeypatch.setattr(mod, "_admission_card_result", lambda pending: None)
-    monkeypatch.setattr(mod, "dispatch_mcp_result_continuation", dispatch)
+    monkeypatch.setattr(mod, "dispatch_mcp_result_continuation", dispatch or deliver)
 
     async def main():
         service = SimpleNamespace(_commit_wake_hub=WakeHub())
@@ -308,3 +308,39 @@ def test_all_parked_rows_do_not_spin_the_loop(monkeypatch):
     store = _ContinuationStore(5, parked=[f"r{i:02d}" for i in range(5)])
     _continuation_loop(monkeypatch, store, 0.5)
     assert store.dispatched == [] and store.finds == 1
+
+
+def test_one_bots_long_turn_does_not_hold_back_another_approval(monkeypatch):
+    """r00's follow-up turn never ends; r01 is still delivered, and stopping
+    the loop ends r00's delivery instead of leaving it behind."""
+    store = _ContinuationStore(2, parked=[])
+    stopped = []
+
+    async def dispatch(service, store_, claimed, result_override=None):
+        if claimed.id == "r00":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(claimed.id)
+        store_.dispatched.append(claimed.id)
+
+    _continuation_loop(monkeypatch, store, 0.3, dispatch)
+    assert store.dispatched == ["r01"]
+    assert stopped == ["r00"]
+
+
+def test_a_finished_delivery_wakes_the_loop_to_see_its_retry(monkeypatch):
+    """The loop sleeps while a delivery runs, so a retry it writes must wake it."""
+    store = _ContinuationStore(1, parked=[])
+    attempts = []
+
+    async def dispatch(service, store_, claimed, result_override=None):
+        attempts.append(claimed.id)
+        await asyncio.sleep(0.05)
+        if len(attempts) == 1:
+            store_.rows[claimed.id] = "pending"
+            raise RuntimeError("first attempt failed")
+        store_.rows[claimed.id] = "delivered"
+
+    _continuation_loop(monkeypatch, store, 0.5, dispatch)
+    assert attempts == ["r00", "r00"]
