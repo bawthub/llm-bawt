@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -44,9 +45,12 @@ def test_non_streaming_route_buffers_sse_into_message(monkeypatch) -> None:
                 "stream": False,
             }
 
+        async def receive(self):
+            await asyncio.Event().wait()  # the caller stays connected
+
     monkeypatch.setattr(proxy_routes, "lookup", lambda provider: FakeAdapter())
 
-    res = __import__("asyncio").run(proxy_routes.messages(FakeRequest()))
+    res = asyncio.run(proxy_routes.messages(FakeRequest()))
 
     assert res.status_code == 200
     body = json.loads(res.body)

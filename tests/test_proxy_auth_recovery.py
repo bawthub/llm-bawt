@@ -86,6 +86,9 @@ def harness(monkeypatch):
             return {"model": "openai_chatgpt/fixture", "stream": self.stream,
                     "messages": [{"role": "user", "content": "fixture"}]}
 
+        async def receive(self):
+            await asyncio.Event().wait()  # the caller stays connected
+
     async def send(stream=True):
         response = await routes.messages(Request(stream))
         if stream:

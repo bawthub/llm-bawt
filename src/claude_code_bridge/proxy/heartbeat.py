@@ -25,6 +25,8 @@ import asyncio
 import logging
 from typing import AsyncIterator
 
+import anyio
+
 logger = logging.getLogger(__name__)
 
 _PING_FRAME = b'event: ping\ndata: {"type":"ping"}\n\n'
@@ -75,17 +77,22 @@ async def with_heartbeat(
             yield chunk
             at_boundary = chunk.endswith(b"\n\n")
     finally:
-        if pending is not None and not pending.done():
-            pending.cancel()
-            try:
-                await pending
-            except (asyncio.CancelledError, StopAsyncIteration, Exception):  # noqa: BLE001
-                pass
-        # Best-effort close of the underlying async generator so the upstream
-        # HTTP connection / subprocess is released promptly on early exit.
-        aclose = getattr(source_iter, "aclose", None)
-        if aclose is not None:
-            try:
-                await aclose()
-            except Exception:  # noqa: BLE001
-                pass
+        # When the caller hangs up, Starlette cancels this task again at every
+        # await. Unshielded, a repeat reaches ``pending`` while it is closing
+        # the upstream socket, and nothing closes that socket afterwards: the
+        # model then generates the whole reply for nobody (TASK-4042).
+        with anyio.CancelScope(shield=True):
+            if pending is not None and not pending.done():
+                pending.cancel()
+                try:
+                    await pending
+                except (asyncio.CancelledError, StopAsyncIteration, Exception):  # noqa: BLE001
+                    pass
+            # Best-effort close of the underlying async generator so the upstream
+            # HTTP connection / subprocess is released promptly on early exit.
+            aclose = getattr(source_iter, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:  # noqa: BLE001
+                    pass

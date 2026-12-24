@@ -23,6 +23,7 @@ from starlette.background import BackgroundTask
 from agent_bridge import bridge_token
 
 from .._bridge_helpers import _fetch_broker_token
+from .client_gone import while_connected
 from .stream_idle import UpstreamStreamIdle, cut_when_idle
 
 logger = logging.getLogger(__name__)
@@ -144,14 +145,22 @@ class ClaudeOAuthGateway:
         )
 
 
+async def _forward(request: Request, path: str, account: int = 1):
+    """Forward to Anthropic, giving up if the CLI leaves before it answers."""
+    await request.body()  # cached for the gateway; while_connected eats the rest
+    return await while_connected(
+        request, request.app.state.claude_oauth_gateway.forward(request, path, account),
+    )
+
+
 @router.post("/v1/messages")
 async def messages(request: Request):
-    return await request.app.state.claude_oauth_gateway.forward(request, "messages")
+    return await _forward(request, "messages")
 
 
 @router.post("/v1/messages/count_tokens")
 async def count_tokens(request: Request):
-    return await request.app.state.claude_oauth_gateway.forward(request, "messages/count_tokens")
+    return await _forward(request, "messages/count_tokens")
 
 
 # TASK-3033: a later Claude subscription. The account number only selects
@@ -160,16 +169,14 @@ async def count_tokens(request: Request):
 async def account_messages(request: Request, account: int):
     if account < 2:
         return _bad_account()
-    return await request.app.state.claude_oauth_gateway.forward(request, "messages", account)
+    return await _forward(request, "messages", account)
 
 
 @router.post("/account/{account}/v1/messages/count_tokens")
 async def account_count_tokens(request: Request, account: int):
     if account < 2:
         return _bad_account()
-    return await request.app.state.claude_oauth_gateway.forward(
-        request, "messages/count_tokens", account,
-    )
+    return await _forward(request, "messages/count_tokens", account)
 
 
 def _bad_account() -> JSONResponse:

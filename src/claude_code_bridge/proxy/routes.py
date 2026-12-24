@@ -23,6 +23,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
+from .client_gone import while_connected
 from .errors import (
     UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error,
     final_error_frame,
@@ -747,9 +748,9 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             cancellations=cancellations,
         )
         try:
-            message, error_payload = await _anthropic_sse_to_message(
+            message, error_payload = await while_connected(request, _anthropic_sse_to_message(
                 source, fallback_model=body.get("model") or upstream_model,
-            )
+            ))
         finally:
             await source.aclose()  # parser stops early on an error frame
         if error_payload is not None:

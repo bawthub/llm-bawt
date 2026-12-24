@@ -156,6 +156,9 @@ def test_route_rejects_in_flight_duplicate_without_second_upstream_call(monkeypa
             async def json(self):
                 return self.body
 
+            async def receive(self):
+                await asyncio.Event().wait()  # the caller stays connected
+
         body = {"model": "fixture/model", "stream": True,
                 "messages": [{"role": "user", "content": "fixture"}]}
         first = await routes.messages(Request(body))
@@ -216,6 +219,9 @@ def test_stream_and_json_sdk_resends_spend_one_shared_budget(monkeypatch):
             async def json(self):
                 return {"model": "fixture/model", "stream": self.stream,
                         "messages": [{"role": "user", "content": "fixture"}]}
+
+            async def receive(self):
+                await asyncio.Event().wait()  # the caller stays connected
 
         first = await routes.messages(Request(True))
         assert _frames(await _collect(first))[0]["type"] == "error"
