@@ -388,26 +388,6 @@ def _reload_catalog_after_endpoint_change() -> None:
         logger.warning("model catalog reload after endpoint change failed: %s", exc)
 
 
-# --- OpenRouter key broker (TASK-822) ----------------------------------------
-@router.get("/v1/providers/openrouter/token")
-async def openrouter_api_key(request: Request):
-    """Internal: hand a reader the stored OpenRouter API key.
-
-    The claude-code bridge proxy adapter calls this instead of reading env
-    vars — the DB-backed CredentialStore is the sole source of truth. Static
-    key, so no refresh chain; ``expires_at`` is always null. Same trust model
-    as the Claude/ChatGPT brokers above: internal network plus the
-    ``X-Bridge-Token`` broker gate.
-    """
-    bridge_gate.check(request, bridge_gate.BROKER)
-
-    adapter = _adapter_or_404("openrouter")
-    key = await run_in_threadpool(adapter.api_key)
-    if not key:
-        raise HTTPException(status_code=503, detail="no OpenRouter credential installed")
-    return {"access_token": key, "expires_at": None, "state": "ok"}
-
-
 # --- Agent vault password (TASK-2386) ---------------------------------------
 @router.get("/v1/providers/vaultwarden/password")
 async def vaultwarden_password(request: Request, response: Response):
@@ -803,13 +783,13 @@ async def chatgpt_app_access_token(
 
 
 # --- Generic API-key broker (TASK-825) ---------------------------------------
-# Registered LAST so the specific claude / openai_chatgpt / openrouter routes
+# Registered LAST so the specific claude / openai_chatgpt routes
 # above always match first (FastAPI resolves in registration order).
 @router.get("/v1/providers/{provider_id}/token")
 async def api_key_token(provider_id: str, request: Request):
     """Internal: hand a reader the stored API key for any api-key provider.
 
-    Serves xai / openai-api / anthropic-api (and any future ApiKeyAdapter)
+    Serves xai / openai-api / anthropic-api / openrouter (and any future ApiKeyAdapter)
     from the DB-backed CredentialStore — bridges and internal consumers call
     this instead of reading env vars. Static keys, so ``expires_at`` is null.
     Same trust model as the brokers above: internal network plus the

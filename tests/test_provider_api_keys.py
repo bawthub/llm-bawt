@@ -61,6 +61,19 @@ def test_api_key_adapter_validates_before_persisting() -> None:
     assert adapter.api_key() == "valid-key"
 
 
+def test_every_api_key_provider_keeps_its_connection_date_when_the_same_key_is_saved(monkeypatch) -> None:
+    from llm_bawt.service.providers.openrouter import OpenRouterAdapter
+
+    monkeypatch.setattr(OpenRouterAdapter, "_probe", lambda self, key: ("label", None))
+    for cls, key in ((DummyKeyAdapter, "valid-key"), (OpenRouterAdapter, "sk-or-synthetic")):
+        adapter = object.__new__(cls)
+        adapter.store = FakeStore()
+        adapter.set_api_key(key)
+        adapter.store.record.connected_at = "2026-01-01T00:00:00+00:00"
+        adapter.set_api_key(key)
+        assert adapter.store.record.connected_at == "2026-01-01T00:00:00+00:00"
+
+
 def test_resolve_api_key_prefers_explicit_then_store_then_env(monkeypatch) -> None:
     config = SimpleNamespace(LEGACY_KEY="config-key")
     record = ConnectionRecord(

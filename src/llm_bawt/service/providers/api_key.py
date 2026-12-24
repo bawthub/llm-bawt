@@ -3,10 +3,9 @@
 Two pieces live here:
 
 - :class:`ApiKeyAdapter` — base class for straight API-key providers (xAI,
-  OpenAI platform, Anthropic API). Subclasses supply ``id``/``label`` and a
-  ``_probe`` that validates the key upstream and returns an account label.
-  OpenRouter (TASK-822) predates this base and keeps its own copy of the same
-  shape; consolidating it here is a follow-up, not a requirement.
+  OpenAI platform, Anthropic API, OpenRouter). Subclasses supply
+  ``id``/``label`` and a ``_probe`` that validates the key upstream and
+  returns an account label.
 
 - :func:`resolve_api_key` — the DB-first key resolution used by the LLM
   clients: explicit key -> encrypted CredentialStore. Providers not yet
