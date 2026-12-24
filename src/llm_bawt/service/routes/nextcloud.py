@@ -4,6 +4,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from ..connection_secrets import ConnectionUnavailable
 from ..dependencies import get_bot_profile_store, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
@@ -78,6 +79,8 @@ async def provision_nextcloud_talk(request: NextcloudProvisionRequest):
             nextcloud_bot_name=result.bot_name,
         )
 
+    except ConnectionUnavailable as e:
+        raise HTTPException(status_code=400, detail=f"{e}; reconnect it under Integrations") from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

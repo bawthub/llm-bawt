@@ -21,6 +21,10 @@ DEFAULT_TIMEOUT = 30
 AVAILABILITY_TTL_SECONDS = 60.0
 
 
+class WebFetchError(Exception):
+    """A page could not be fetched. The message is shown to the bot."""
+
+
 class WebFetchClient:
     """Fetches web pages via Crawl4AI and returns markdown content."""
 
@@ -62,9 +66,12 @@ class WebFetchClient:
 
         Returns:
             Formatted string with metadata header and markdown content.
+
+        Raises:
+            WebFetchError: The page could not be fetched; the message says why.
         """
         if not url or not url.startswith(("http://", "https://")):
-            return f"Error: Invalid URL: {url}"
+            raise WebFetchError(f"Invalid URL: {url}")
 
         try:
             client = self._get_client()
@@ -92,7 +99,7 @@ class WebFetchClient:
             result = data["results"][0]
             if not result.get("success"):
                 error_msg = result.get("error_message", "Unknown crawl error")
-                return f"Error fetching {url}: {error_msg}"
+                raise WebFetchError(f"Could not fetch {url}: {error_msg}")
 
             # Extract markdown - can be a dict (v0.8+) or string (older)
             md_data = result.get("markdown", "")
@@ -121,24 +128,24 @@ class WebFetchClient:
             return _bound_output(header, markdown, self._max_content_chars)
 
         except httpx.HTTPStatusError as e:
-            return self._handle_http_error(e)
-        except httpx.ConnectError:
+            raise WebFetchError(self._http_problem(e)) from e
+        except httpx.ConnectError as e:
             logger.error(f"Cannot connect to Crawl4AI at {self._base_url}")
-            return f"Error: Cannot connect to web fetch service at {self._base_url}. Is the crawl4ai container running?"
+            raise WebFetchError(
+                f"Cannot connect to web fetch service at {self._base_url}. Is the crawl4ai container running?"
+            ) from e
         except httpx.RequestError as e:
             logger.error(f"Web fetch request failed: {e}")
-            return f"Error: Web fetch request failed: {e}"
-        except Exception as e:
-            logger.error(f"Web fetch failed: {e}")
-            return f"Error: {e}"
+            raise WebFetchError(f"Web fetch request failed: {e}") from e
 
-    def _handle_http_error(self, e: httpx.HTTPStatusError) -> str:
-        """Handle HTTP errors from Crawl4AI."""
+    @staticmethod
+    def _http_problem(e: httpx.HTTPStatusError) -> str:
+        """What an HTTP error from Crawl4AI means for the caller."""
         status = e.response.status_code
         if status == 401:
-            return "Error: Crawl4AI API token is invalid."
+            return "Crawl4AI API token is invalid."
         elif status == 429:
-            return "Error: Crawl4AI rate limit exceeded. Try again later."
+            return "Crawl4AI rate limit exceeded. Try again later."
         else:
             logger.error(f"Crawl4AI HTTP error: {e}")
             # Say why (TASK-3471): a site's anti-bot 403 reaches us as a 500
@@ -150,7 +157,7 @@ class WebFetchClient:
             except Exception:
                 detail = ""
             detail = " ".join(detail.split())[:200]
-            return f"Error: Crawl4AI HTTP {status}" + (f": {detail}" if detail else "")
+            return f"Crawl4AI HTTP {status}" + (f": {detail}" if detail else "")
 
     def is_available(self) -> bool:
         """Check if the Crawl4AI service is reachable (cached briefly, TASK-2672)."""

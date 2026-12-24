@@ -176,7 +176,7 @@ def sonarr_client():
 
     ``async with sonarr_client() as sonarr:``. Credentials are resolved on
     entry; it raises ``ArrNotConfigured`` when there is no stored connection
-    and no legacy env, ``ArrUnavailable`` when the stored connection can't be
+    and no legacy env, ``ConnectionUnavailable`` when the stored connection can't be
     used. Callers in the MCP tool layer surface both as a structured error.
     """
     return _slot.lease(_credentials)

@@ -384,7 +384,7 @@ def test_an_unusable_talk_record_never_falls_back_to_env(monkeypatch, code):
     monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", "env-token")
     stub_integrations(monkeypatch, {"talk-provisioner": ConnectionUnavailable(code)})
 
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(ConnectionUnavailable) as raised:
         get_provisioner_client(_config(TALK_PROVISIONER_TOKEN="config-token"))
 
     assert raised.value.code == code
@@ -437,7 +437,7 @@ def test_a_real_talk_record_is_read_and_a_disconnect_turns_it_off(monkeypatch):
         assert get_provisioner_client(_config()).token == TOKEN
 
         assert manager.disconnect("talk-provisioner") is True
-        with pytest.raises(ValueError) as raised:
+        with pytest.raises(ConnectionUnavailable) as raised:
             get_provisioner_client(_config())
         assert raised.value.code == "not_connected"
 

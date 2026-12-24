@@ -8,7 +8,8 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Query
 
-from ...integrations.ha_credentials import HomeAssistantUnavailable, resolve_ha_credentials
+from ...integrations.ha_credentials import resolve_ha_credentials
+from ..connection_secrets import ConnectionUnavailable
 from ..dependencies import get_service
 
 router = APIRouter()
@@ -38,7 +39,7 @@ async def get_ha_weather(entity_id: str = Query(default="weather.home")):
     service = get_service()
     try:
         base_url, token = await asyncio.to_thread(_ha_credentials, service.config)
-    except HomeAssistantUnavailable as error:
+    except ConnectionUnavailable as error:
         return {"error": f"Home Assistant connection unavailable: {error.code}"}
 
     if not base_url or not token:

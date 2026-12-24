@@ -5,7 +5,7 @@ credentials form, shared with BawtHub's weather card) is authoritative.
 Legacy URL/token settings are not a credential source, even without a row.
 
 A record that exists but can't be used (disconnected, undecryptable, store
-down) raises :class:`HomeAssistantUnavailable` and never falls back to env: a
+down) raises :class:`ConnectionUnavailable` and never falls back to env: a
 disconnect must not bring an old token back. Disconnect therefore keeps a
 credential-free ``disconnected`` record (``keeps_disconnected_record``).
 
@@ -17,21 +17,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from llm_bawt.service.connection_secrets import ConnectionUnavailable, integration_spec, read_connection
+from llm_bawt.service.connection_secrets import integration_spec, read_connection
 
 INTEGRATION_ID = "home-assistant"
 _MCP_PATH = "/api/mcp"
-
-
-class HomeAssistantUnavailable(RuntimeError):
-    """A stored connection exists (or the store is down) but can't be used.
-
-    ``code`` is ``not_connected``, ``unreadable`` or ``store_unavailable``.
-    """
-
-    def __init__(self, code: str):
-        super().__init__(f"Home Assistant connection unavailable: {code}")
-        self.code = code
 
 
 @dataclass(frozen=True)
@@ -53,16 +42,13 @@ def _base_url(url: str) -> str:
 
 def _stored(config):
     """The usable record, ``None`` when none exists; raises when unusable."""
-    try:
-        return read_connection(config, "integration", INTEGRATION_ID, integration_spec(INTEGRATION_ID))
-    except ConnectionUnavailable as error:
-        raise HomeAssistantUnavailable(error.code) from None
+    return read_connection(config, "integration", INTEGRATION_ID, integration_spec(INTEGRATION_ID))
 
 
 def check_stored_connection(config) -> bool:
     """Whether a usable record exists (``False`` when none does).
 
-    Raises :class:`HomeAssistantUnavailable` for a record that exists but
+    Raises :class:`ConnectionUnavailable` for a record that exists but
     can't be used, so env-only clients (the legacy MCP server) stay off after
     a disconnect, the same as the native readers.
     """
@@ -79,7 +65,6 @@ def resolve_ha_credentials(config) -> HACredentials | None:
 
 __all__ = [
     "HACredentials",
-    "HomeAssistantUnavailable",
     "INTEGRATION_ID",
     "check_stored_connection",
     "resolve_ha_credentials",

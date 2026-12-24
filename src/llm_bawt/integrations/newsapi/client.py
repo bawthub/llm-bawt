@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 NEWSAPI_BASE = "https://newsapi.org/v2"
 
 
+class NewsAPIError(Exception):
+    """NewsAPI could not answer. The message is shown to the bot."""
+
+
 class NewsAPIClient:
     """NewsAPI (newsapi.org) client."""
 
@@ -96,7 +100,7 @@ class NewsAPIClient:
             Formatted string of articles
         """
         if not self._api_key:
-            return f"Error: NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}."
+            raise NewsAPIError(f"NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}.")
 
         try:
             client = self._get_client()
@@ -150,13 +154,10 @@ class NewsAPIClient:
             return self._format_articles(articles[:max_results])
 
         except httpx.HTTPStatusError as e:
-            return self._handle_http_error(e, "search")
+            raise self._http_error(e, "search") from e
         except httpx.RequestError as e:
             logger.error(f"NewsAPI search request failed: {e}")
-            return f"Error: NewsAPI request failed: {e}"
-        except Exception as e:
-            logger.error(f"NewsAPI search failed: {e}")
-            return f"Error: {e}"
+            raise NewsAPIError(f"NewsAPI request failed: {e}") from e
 
     def headlines(
         self,
@@ -177,7 +178,7 @@ class NewsAPIClient:
             Formatted string of headlines
         """
         if not self._api_key:
-            return f"Error: NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}."
+            raise NewsAPIError(f"NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}.")
 
         try:
             client = self._get_client()
@@ -230,25 +231,23 @@ class NewsAPIClient:
             return self._format_articles(articles[:max_results])
 
         except httpx.HTTPStatusError as e:
-            return self._handle_http_error(e, "headlines")
+            raise self._http_error(e, "headlines") from e
         except httpx.RequestError as e:
             logger.error(f"NewsAPI headlines request failed: {e}")
-            return f"Error: NewsAPI request failed: {e}"
-        except Exception as e:
-            logger.error(f"NewsAPI headlines failed: {e}")
-            return f"Error: {e}"
+            raise NewsAPIError(f"NewsAPI request failed: {e}") from e
 
-    def _handle_http_error(self, e: httpx.HTTPStatusError, context: str) -> str:
-        """Handle HTTP errors from NewsAPI."""
+    @staticmethod
+    def _http_error(e: httpx.HTTPStatusError, context: str) -> NewsAPIError:
+        """What an HTTP error from NewsAPI means for the caller."""
         if e.response.status_code == 401:
             logger.error("NewsAPI key is invalid")
-            return "Error: NewsAPI key is invalid."
+            return NewsAPIError("NewsAPI key is invalid.")
         elif e.response.status_code == 429:
             logger.warning("NewsAPI rate limit exceeded")
-            return "Error: NewsAPI rate limit exceeded. Try again later."
+            return NewsAPIError("NewsAPI rate limit exceeded. Try again later.")
         else:
             logger.error(f"NewsAPI {context} HTTP error: {e}")
-            return f"Error: NewsAPI HTTP {e.response.status_code}"
+            return NewsAPIError(f"NewsAPI HTTP {e.response.status_code}")
 
     def is_available(self) -> bool:
         """Check if NewsAPI is configured."""

@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from llm_bawt.bawthub_auth import voice_backend_auth
-from llm_bawt.integrations.ha_credentials import HomeAssistantUnavailable, resolve_ha_credentials
+from llm_bawt.integrations.ha_credentials import resolve_ha_credentials
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 
 
@@ -114,7 +115,7 @@ class HomeAudioSettings:
 def _current_home(config) -> str | None:
     try:
         credentials = resolve_ha_credentials(config)
-    except HomeAssistantUnavailable:
+    except ConnectionUnavailable:
         return None
     return credentials.base_url if credentials else None
 
@@ -261,7 +262,7 @@ class HomeAudioClient:
         # a saved or rotated token is used without a restart.
         try:
             credentials = await asyncio.to_thread(resolve_ha_credentials, self.config)
-        except HomeAssistantUnavailable as error:
+        except ConnectionUnavailable as error:
             raise ValueError(f"Home Assistant connection unavailable: {error.code}") from None
         if credentials is None:
             raise ValueError("Home Assistant URL/token are not configured")

@@ -83,13 +83,17 @@ BAWTHUB_READABLE: dict[tuple[str, str], FieldSpec] = {
 class ConnectionUnavailable(Exception):
     """A record exists (or the store is down) but can't be used.
 
-    ``code`` is one of ``not_connected``, ``unreadable``, ``store_unavailable``.
-    It never carries a value.
+    ``code`` is one of ``not_connected``, ``unreadable``, ``store_unavailable``
+    and ``connection_id`` names the integration or provider. Callers report it
+    as is rather than falling back to an old value. It never carries a value.
     """
 
-    def __init__(self, code: str):
-        super().__init__(code)
+    def __init__(self, code: str, connection_id: str = ""):
+        known = CREDENTIAL_INTEGRATIONS.get(connection_id)
+        name = known.label if known else connection_id
+        super().__init__(f"{name} connection unavailable: {code}".strip())
         self.code = code
+        self.connection_id = connection_id
 
 
 @dataclass(frozen=True)
@@ -134,18 +138,18 @@ def _read_row(store: CredentialStore, connection_id: str) -> str | None:
             ).first()
     except Exception:  # noqa: BLE001 - any read failure means the store is down
         logger.warning("connection store read failed for %s", connection_id)
-        raise ConnectionUnavailable("store_unavailable") from None
+        raise ConnectionUnavailable("store_unavailable", connection_id) from None
     return None if row is None else row.value_json
 
 
-def _decode(value_json: str) -> tuple[dict, dict, dict]:
+def _decode(value_json: str, connection_id: str) -> tuple[dict, dict, dict]:
     """``(raw, meta, secret)`` from a stored row; ``unreadable`` when malformed."""
     try:
         raw = json.loads(value_json)
     except Exception:  # noqa: BLE001
-        raise ConnectionUnavailable("unreadable") from None
+        raise ConnectionUnavailable("unreadable", connection_id) from None
     if not isinstance(raw, dict):
-        raise ConnectionUnavailable("unreadable")
+        raise ConnectionUnavailable("unreadable", connection_id)
     meta = raw.get("meta") or {}
     secret: object = {}
     enc = raw.get("secret_enc")
@@ -153,9 +157,9 @@ def _decode(value_json: str) -> tuple[dict, dict, dict]:
         try:
             secret = json.loads(crypto.decrypt(enc))
         except Exception:  # noqa: BLE001 - never log the exception: it may echo input
-            raise ConnectionUnavailable("unreadable") from None
+            raise ConnectionUnavailable("unreadable", connection_id) from None
     if not isinstance(meta, dict) or not isinstance(secret, dict):
-        raise ConnectionUnavailable("unreadable")
+        raise ConnectionUnavailable("unreadable", connection_id)
     return raw, meta, secret
 
 
@@ -166,22 +170,22 @@ def read_connection(config, kind: str, connection_id: str, spec: FieldSpec,
         store = store if store is not None else _store(config, kind)
         available = store.available
     except Exception:  # noqa: BLE001
-        raise ConnectionUnavailable("store_unavailable") from None
+        raise ConnectionUnavailable("store_unavailable", connection_id) from None
     if not available:
-        raise ConnectionUnavailable("store_unavailable")
+        raise ConnectionUnavailable("store_unavailable", connection_id)
     value_json = _read_row(store, connection_id)
     if value_json is None:
         return None
-    raw, meta, secret = _decode(value_json)
+    raw, meta, secret = _decode(value_json, connection_id)
     if raw.get("status") != STATUS_CONNECTED:
-        raise ConnectionUnavailable("not_connected")
+        raise ConnectionUnavailable("not_connected", connection_id)
     # A missing or blank required field is "unreadable", never "absent".
     if not all(_present(secret.get(name)) for name in spec.secret):
-        raise ConnectionUnavailable("unreadable")
+        raise ConnectionUnavailable("unreadable", connection_id)
     if not all(_present(meta.get(name)) for name in spec.meta):
-        raise ConnectionUnavailable("unreadable")
+        raise ConnectionUnavailable("unreadable", connection_id)
     if spec.meta_any and not any(_present(meta.get(name)) for name in spec.meta_any):
-        raise ConnectionUnavailable("unreadable")
+        raise ConnectionUnavailable("unreadable", connection_id)
     meta_out = {name: meta[name] for name in (*spec.meta, *spec.meta_optional) if _present(meta.get(name))}
     return ConnectionSecret(
         kind=kind,

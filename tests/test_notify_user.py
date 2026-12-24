@@ -11,7 +11,8 @@ import pytest
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.integrations import notify, notify_bell, notify_web_push
-from llm_bawt.integrations.ha_credentials import HACredentials, HomeAssistantUnavailable
+from llm_bawt.integrations.ha_credentials import HACredentials
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 from llm_bawt.integrations.notify import (
     MAX_TEXT, Notifier, NotifyNotConfigured, NotifySettings, build_payload, push_text,
     resolve_link,
@@ -203,7 +204,7 @@ async def test_no_device_and_no_home_assistant_is_not_configured_and_not_counted
 async def test_disconnected_home_assistant(rig, store):
     rig.credentials = None
     assert (await send(rig, store))["result"] == "not_configured"
-    rig.credentials = HomeAssistantUnavailable("not_connected")
+    rig.credentials = ConnectionUnavailable("not_connected", "home-assistant")
     assert (await send(rig, store))["result"] == "ha_error:not_connected"
     assert rig.requests == []
 
@@ -530,7 +531,7 @@ async def test_both_channels_and_mixed_results(rig, store):
     receipt = await send(rig, store, bot="other-bot")
     assert receipt["result"] == "partial:webpush_error:failed"
     # HA broken but a device got it: delivered, and counted toward limits.
-    rig.web_push_result, rig.credentials = "sent", HomeAssistantUnavailable("not_connected")
+    rig.web_push_result, rig.credentials = "sent", ConnectionUnavailable("not_connected", "home-assistant")
     receipt = await send(rig, store, bot="third-bot")
     assert receipt["result"] == "partial:ha_error:not_connected"
 

@@ -24,11 +24,12 @@ from typing import Any
 from llm_bawt.media.arr import (
     ArrAPIError,
     ArrNotConfigured,
-    ArrUnavailable,
     radarr_client,
     sabnzbd_client,
     sonarr_client,
 )
+
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 
 from .registry import mcp
 from mcp.types import ToolAnnotations
@@ -44,8 +45,8 @@ def _err(e: Exception) -> dict:
     """Convert client errors into a structured response."""
     if isinstance(e, ArrNotConfigured):
         return {"error": str(e), "service": e.service, "configured": False}
-    if isinstance(e, ArrUnavailable):
-        return {"error": str(e), "service": e.service, "configured": True, "code": e.code}
+    if isinstance(e, ConnectionUnavailable):
+        return {"error": str(e), "service": e.connection_id, "configured": True, "code": e.code}
     if isinstance(e, ArrAPIError):
         return {
             "error": e.message,

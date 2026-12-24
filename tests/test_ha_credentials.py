@@ -20,7 +20,8 @@ from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
-from llm_bawt.integrations.ha_credentials import HACredentials, HomeAssistantUnavailable, resolve_ha_credentials
+from llm_bawt.integrations.ha_credentials import HACredentials, resolve_ha_credentials
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 from llm_bawt.integrations.ha_mcp.client import HAToolError, HomeAssistantNativeClient
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
@@ -85,7 +86,7 @@ def test_no_record_and_incomplete_env_is_not_configured(store, url, token):
 def test_disconnect_through_the_form_never_falls_back_to_env(store, forms):
     _save(forms)
     assert forms.disconnect("home-assistant") is True
-    with pytest.raises(HomeAssistantUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         resolve_ha_credentials(_config())
     assert caught.value.code == "not_connected"
     record = store.load("home-assistant")
@@ -96,7 +97,7 @@ def test_disconnect_through_the_form_never_falls_back_to_env(store, forms):
 def test_undecryptable_record_never_falls_back_to_env(forms, monkeypatch):
     _save(forms)
     monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))  # rotated root
-    with pytest.raises(HomeAssistantUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         resolve_ha_credentials(_config())
     assert caught.value.code == "unreadable"
 
@@ -106,7 +107,7 @@ def test_store_down_never_falls_back_to_env(monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(connection_secrets, "_store", down)
-    with pytest.raises(HomeAssistantUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         resolve_ha_credentials(_config())
     assert caught.value.code == "store_unavailable"
 

@@ -95,8 +95,8 @@ def test_web_fetch_error_names_crawl4ai_detail():
         json={"detail": "Crawl request failed: Blocked by anti-bot protection: HTTP 403"})
     error = httpx.HTTPStatusError("500", request=request, response=response)
     client = WebFetchClient.__new__(WebFetchClient)
-    assert client._handle_http_error(error) == (
-        "Error: Crawl4AI HTTP 500: Crawl request failed: Blocked by anti-bot protection: HTTP 403")
+    assert client._http_problem(error) == (
+        "Crawl4AI HTTP 500: Crawl request failed: Blocked by anti-bot protection: HTTP 403")
     bare = httpx.HTTPStatusError(
         "502", request=request, response=httpx.Response(502, request=request, text="bad gateway"))
-    assert client._handle_http_error(bare) == "Error: Crawl4AI HTTP 502"
+    assert client._http_problem(bare) == "Crawl4AI HTTP 502"

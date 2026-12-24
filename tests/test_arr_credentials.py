@@ -22,7 +22,6 @@ from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.mcp_server import media_tools
 from llm_bawt.media.arr import (
     ArrNotConfigured,
-    ArrUnavailable,
     RadarrClient,
     SabnzbdClient,
     SonarrClient,
@@ -33,7 +32,7 @@ from llm_bawt.media.arr import (
 from llm_bawt.media.arr import base as arr_base
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service import connection_secrets
-from llm_bawt.service.connection_secrets import BAWTHUB_READABLE
+from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, ConnectionUnavailable
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import STATUS_DISCONNECTED
 
@@ -133,7 +132,7 @@ def test_disconnect_through_the_form_never_falls_back_to_env(store, monkeypatch,
     _save(store, service)
     forms = CredentialIntegrations(None, store=store)
     assert forms.disconnect(service) is True
-    with pytest.raises(ArrUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         _resolve(service)
     assert caught.value.code == "not_connected"
     record = store.load(service)
@@ -165,7 +164,7 @@ def test_undecryptable_record_never_falls_back_to_env(store, monkeypatch):
     _env(monkeypatch, "sabnzbd")
     _save(store, "sabnzbd")
     monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))  # rotated root
-    with pytest.raises(ArrUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         _resolve("sabnzbd")
     assert caught.value.code == "unreadable"
     assert STORED_KEY not in str(caught.value) and ENV_KEY not in str(caught.value)
@@ -191,14 +190,14 @@ def test_store_down_never_falls_back_to_env(monkeypatch):
     monkeypatch.setattr(connection_secrets, "has_connection_store", lambda config: True)
     monkeypatch.setattr(connection_secrets, "_store", lambda config, kind: _store(None))
     _env(monkeypatch, "sonarr")
-    with pytest.raises(ArrUnavailable) as caught:
+    with pytest.raises(ConnectionUnavailable) as caught:
         _resolve("sonarr")
     assert caught.value.code == "store_unavailable"
 
 
 def test_unavailable_surfaces_as_a_structured_tool_error():
-    assert media_tools._err(ArrUnavailable("sonarr", "unreadable")) == {
-        "error": "[sonarr] stored connection unavailable: unreadable",
+    assert media_tools._err(ConnectionUnavailable("unreadable", "sonarr")) == {
+        "error": "Sonarr connection unavailable: unreadable",
         "service": "sonarr", "configured": True, "code": "unreadable",
     }
 
@@ -316,12 +315,12 @@ def test_a_cancelled_operation_still_closes_its_replaced_client():
 
 def test_credential_errors_build_nothing():
     def unavailable():
-        raise ArrUnavailable("sonarr", "unreadable")
+        raise ConnectionUnavailable("unreadable", "sonarr")
 
     async def scenario():
         built = []
         slot = arr_base.ClientSlot(lambda *pair: built.append(pair))
-        with pytest.raises(ArrUnavailable):
+        with pytest.raises(ConnectionUnavailable):
             async with slot.lease(unavailable):
                 pass
         assert built == []

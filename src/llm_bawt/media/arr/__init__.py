@@ -19,7 +19,7 @@ Only when no record exists are the deprecated env vars read:
 closed after the last operation holding it ends.
 """
 
-from .base import ArrAPIError, ArrNotConfigured, ArrUnavailable
+from .base import ArrAPIError, ArrNotConfigured
 from .radarr import RadarrClient, radarr_client
 from .sabnzbd import SabnzbdClient, sabnzbd_client
 from .sonarr import SonarrClient, sonarr_client
@@ -27,7 +27,6 @@ from .sonarr import SonarrClient, sonarr_client
 __all__ = [
     "ArrAPIError",
     "ArrNotConfigured",
-    "ArrUnavailable",
     "RadarrClient",
     "SabnzbdClient",
     "SonarrClient",

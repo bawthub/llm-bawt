@@ -97,3 +97,18 @@ def test_legacy_reddit_search_alias_normalizes_to_search_tool() -> None:
     assert 'status="success"' in result
     assert "Reddit result" in result
     assert search_client.last_call == ("reddit", "local llm setup", "w")
+
+
+def test_a_failed_page_fetch_or_news_call_is_an_error_result() -> None:
+    from llm_bawt.integrations.newsapi.client import NewsAPIClient
+    from llm_bawt.integrations.web_fetch.client import WebFetchClient
+
+    executor = ToolExecutor(user_id="test-user", news_client=NewsAPIClient(api_key=""),
+                            web_fetch_client=WebFetchClient(base_url="http://127.0.0.1:1"))
+    calls = [("web_fetch", {"url": "https://example.com"}, "Cannot connect to web fetch service"),
+             ("web_fetch", {"url": "ftp://example.com"}, "Invalid URL"),
+             ("news", {"query": "q"}, "NewsAPI key not configured"),
+             ("news", {"action": "headlines"}, "NewsAPI key not configured")]
+    for name, arguments, problem in calls:
+        result = executor.execute(ToolCall(name=name, arguments=arguments, raw_text=""))
+        assert 'status="error"' in result and problem in result, name

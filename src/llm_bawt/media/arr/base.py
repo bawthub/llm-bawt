@@ -121,20 +121,6 @@ def _read_env_pair(service: str, url_var: str, key_var: str) -> tuple[str, str]:
     return url, key  # type: ignore[return-value]
 
 
-class ArrUnavailable(RuntimeError):
-    """A stored connection exists (or the store is down) but can't be used.
-
-    ``code`` is ``not_connected``, ``unreadable`` or ``store_unavailable``. The
-    legacy env vars are never consulted in this case: a broken record must
-    surface, not be silently replaced by an old value.
-    """
-
-    def __init__(self, service: str, code: str):
-        super().__init__(f"[{service}] stored connection unavailable: {code}")
-        self.service = service
-        self.code = code
-
-
 def resolve_credentials(service: str, url_var: str, key_var: str, *, config=None) -> tuple[str, str]:
     """``(url, api_key)`` for one service, from its encrypted connection first.
 
@@ -142,17 +128,14 @@ def resolve_credentials(service: str, url_var: str, key_var: str, *, config=None
     credentials form) wins. Only when no record exists are the legacy env vars
     read, with a one-time deprecation warning naming the vars, never a value.
     """
-    from llm_bawt.service.connection_secrets import ConnectionUnavailable, resolve_integration
+    from llm_bawt.service.connection_secrets import resolve_integration
 
     if config is None:
         from llm_bawt.utils.config import Config
 
         config = Config()
     legacy = {"url": os.getenv(url_var), "api_key": os.getenv(key_var)}
-    try:
-        found = resolve_integration(config, service, legacy, legacy_names=(url_var, key_var))
-    except ConnectionUnavailable as e:
-        raise ArrUnavailable(service, e.code) from None
+    found = resolve_integration(config, service, legacy, legacy_names=(url_var, key_var))
     if found is None:
         _read_env_pair(service, url_var, key_var)  # raises ArrNotConfigured naming the missing vars
         raise ArrNotConfigured(service, [url_var, key_var])  # set but blank
@@ -187,7 +170,7 @@ class ClientSlot:
         """Hold the client for ``resolve()``'s credentials for one operation.
 
         ``resolve`` is the blocking credential lookup; it runs off the event
-        loop and raises ``ArrNotConfigured``/``ArrUnavailable`` before anything
+        loop and raises ``ArrNotConfigured``/``ConnectionUnavailable`` before anything
         is built.
         """
         pair = await asyncio.to_thread(resolve)

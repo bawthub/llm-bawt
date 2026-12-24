@@ -19,9 +19,10 @@ from typing import Any
 from ...utils.config import Config
 from ..ha_credentials import (
     HACredentials,
-    HomeAssistantUnavailable,
     resolve_ha_credentials,
 )
+
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,7 @@ class HomeAssistantNativeClient:
         """Current credentials; ``None`` when none are configured or usable."""
         try:
             return resolve_ha_credentials(self._config)
-        except HomeAssistantUnavailable as error:
+        except ConnectionUnavailable as error:
             logger.warning("HA native MCP unavailable: %s", error.code)
             return None
 
