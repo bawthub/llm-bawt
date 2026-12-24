@@ -1298,3 +1298,10 @@ def test_queued_call_message_the_user_ended_is_quiet(monkeypatch, reply):
         assert await _collect(service, extensions="data") == [_sse(warning), DONE]
 
     asyncio.run(scenario())
+
+
+def test_a_broken_observation_is_logged_with_its_delivery(resolver, caplog):
+    resolver.side_effect = KeyError("binding")
+    assert asyncio.run(_observe(_service(), _Reader([]))) is None
+    [record] = [r for r in caplog.records if r.name == voice_step.logger.name]
+    assert RECEIPT["delivery_id"] in record.getMessage() and record.exc_info

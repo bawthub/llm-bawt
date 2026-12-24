@@ -16,6 +16,7 @@ from ..inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
 from ..inter_bot_delivery_retry import fail_claim_with_restart_retry
 from ..inter_bot_delivery_user import resolve_delivery_user
 from ..steer_capabilities import INBOX_NEXT, bot_steer_caps
+from ..utils.error_text import FailureLog
 from .dispatcher_leadership import (
     PROBE_TIMEOUT_SECONDS,
     SESSION_GONE_ERRORS,
@@ -1134,14 +1135,25 @@ class InterBotDeliveryDispatcher:
         await self._emit(ambiguous)
 
     LEASE_RENEW_INTERVAL_SECONDS = 60
+    LEASE_RENEW_RETRY_SECONDS = 10
 
     async def _heartbeat(self, delivery_id: str, claim_token: str) -> None:
+        """Renew the claim until it is no longer ours; a failed renewal retries sooner."""
+        renewals = FailureLog(f"Renewing the claim on {delivery_id}", logger)
+        wait = self.LEASE_RENEW_INTERVAL_SECONDS
         while True:
-            await asyncio.sleep(self.LEASE_RENEW_INTERVAL_SECONDS)
+            await asyncio.sleep(wait)
             # The transaction and commit can wait on PostgreSQL. The same
             # claim token fences an in-flight renewal against terminalization.
-            if not await asyncio.to_thread(self.store.renew_lease, delivery_id, claim_token):
-                return
+            try:
+                if not await asyncio.to_thread(self.store.renew_lease, delivery_id, claim_token):
+                    return
+            except Exception as exc:  # noqa: BLE001 - the lease outlasts several retries
+                renewals.failed(exc)
+                wait = self.LEASE_RENEW_RETRY_SECONDS
+                continue
+            renewals.succeeded()
+            wait = self.LEASE_RENEW_INTERVAL_SECONDS
 
     @staticmethod
     def _steer_failure_action(

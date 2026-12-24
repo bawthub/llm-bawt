@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -11,6 +12,8 @@ from agent_bridge.steer_contract import PROOF_USER_CANCEL
 from ..default_user import request_user_id
 from ..inter_bot_delivery_steer_fence import USER_CANCELLED
 from .delivery_reply import resolve_delivery_reply
+
+logger = logging.getLogger(__name__)
 
 VOICE_STEP_TIMEOUT_SECONDS = 60.0
 # TASK-3027: a steered utterance waits for the absorbing turn's final reply;
@@ -334,5 +337,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
     except Exception:
         # Database/reader failures are observation failures, not failed work.
         # CancelledError still propagates; never swallow call cancellation.
+        logger.warning("Voice step observation failed (delivery %s, turn %s)",
+                       receipt["delivery_id"], receipt.get("turn_id"), exc_info=True)
         return None
     return None
