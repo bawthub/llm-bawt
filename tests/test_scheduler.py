@@ -166,6 +166,7 @@ class TestJobActivityGates:
     def test_history_job_runs_for_an_idle_bot_with_a_replaceable_summary(self):
         """F055: once a model works again, no new message is needed to use it."""
         scheduler = JobScheduler(engine=None, task_processor=None)
+        scheduler._has_pending_history_summaries = lambda _bot_id, _config: (False, 0)  # type: ignore[method-assign]
         last_run = datetime.utcnow()
         job = ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="nova", last_run_at=last_run)
         scheduler._max_timestamp_message_activity = lambda _bot_id: last_run.timestamp() - 60  # type: ignore[method-assign]
