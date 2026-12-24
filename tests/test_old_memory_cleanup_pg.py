@@ -1,4 +1,4 @@
-"""TASK-2875: retired memory data goes on stamped (0010) and unstamped (runtime) databases."""
+"""TASK-2875: retired memory data goes with revision 0010."""
 
 from __future__ import annotations
 
@@ -52,17 +52,6 @@ def assert_clean(engine) -> None:
         assert [r[0] for r in conn.execute(text("SELECT key FROM runtime_settings"))] == ["other"]
         assert [r[0] for r in conn.execute(text("SELECT key FROM prompt_templates"))] == ["companion.digest"]
         conn.execute(text("INSERT INTO prompt_schedules (id) VALUES ('new')"))  # no NOT NULL leftover
-
-
-def test_unstamped_database_is_cleaned_by_runtime_bootstrap(make_db):
-    engine = make_db()
-    seed_old_memory(engine)
-    old_memory_cleanup._guard.reset_for_tests()
-    old_memory_cleanup.ensure_old_memory_dropped(engine)
-    assert_clean(engine)
-    old_memory_cleanup._guard.reset_for_tests()
-    old_memory_cleanup.ensure_old_memory_dropped(engine)  # idempotent
-    assert_clean(engine)
 
 
 def test_stamped_database_is_cleaned_by_0010(make_db):

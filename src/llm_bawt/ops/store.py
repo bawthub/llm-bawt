@@ -231,7 +231,7 @@ class OpsStore(DatabaseStore):
 
     def _ensure_tables_exist(self):
         if not owns(self.engine, OPS_SCHEMA_REVISION):
-            # Unstamped DB: runtime DDL stays authoritative (TASK-631).
+            # This process got to a fresh database before the app upgraded it.
             self._schema_guard.run(self.engine, "ops-store-task861-v1", bootstrap_ops_store_schema)
 
         def repair(conn):
@@ -880,8 +880,8 @@ class OpsStore(DatabaseStore):
 def bootstrap_ops_store_schema(conn):
     """The ops store's DDL and one-time column migrations (TASK-861/1169/1484).
 
-    Runtime bootstrap on unstamped databases, and revision 0002_ops_store on
-    stamped ones. Idempotent; each data transition runs only when its column is
+    Revision 0002_ops_store, and any process that reaches a fresh database before
+    the app has upgraded it. Idempotent; each data transition runs only when its column is
     added, so existing admin choices are never rewritten.
     """
     SQLModel.metadata.create_all(bind=conn, tables=[OpsOperation.__table__, OpsJob.__table__,

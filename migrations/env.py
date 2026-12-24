@@ -21,6 +21,8 @@ from sqlalchemy import text
 config = context.config
 target_metadata = None
 
+from llm_bawt.utils.alembic_state import VERSION_TABLE  # noqa: E402
+
 
 def _database_url() -> str:
     explicit = os.environ.get("LLM_BAWT_ALEMBIC_URL")
@@ -41,7 +43,7 @@ def _database_url() -> str:
 def run_migrations_offline() -> None:
     context.configure(
         url=os.environ.get("LLM_BAWT_ALEMBIC_URL", "postgresql+psycopg2://offline/offline"),
-        target_metadata=target_metadata,
+        target_metadata=target_metadata, version_table=VERSION_TABLE,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -72,7 +74,7 @@ def run_migrations_online() -> None:
         # App startup (utils.alembic_state): the caller owns the connection, its
         # transaction and the schema advisory lock. Never build a second engine or
         # honor LLM_BAWT_ALEMBIC_URL here, so lock, check and DDL hit one database.
-        context.configure(connection=supplied, target_metadata=target_metadata,
+        context.configure(connection=supplied, target_metadata=target_metadata, version_table=VERSION_TABLE,
                           on_version_apply=record_ops_schema_version)
         with context.begin_transaction():
             context.run_migrations()
@@ -83,7 +85,7 @@ def run_migrations_online() -> None:
     engine = create_engine(_database_url(), poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection, target_metadata=target_metadata,
+            context.configure(connection=connection, target_metadata=target_metadata, version_table=VERSION_TABLE,
                               on_version_apply=record_ops_schema_version)
             with context.begin_transaction():
                 context.run_migrations()

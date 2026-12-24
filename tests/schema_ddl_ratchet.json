@@ -80,6 +80,7 @@
   "llm_bawt/system_events.py": 1,
   "llm_bawt/task_chain/schema.py": 7,
   "llm_bawt/turn_task.py": 1,
+  "llm_bawt/utils/alembic_state.py": 1,
   "llm_bawt/utils/schema.py": 8,
   "llm_bawt/vault_import.py": 1,
   "llm_bawt/working_memory/store.py": 14

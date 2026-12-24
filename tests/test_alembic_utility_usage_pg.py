@@ -141,9 +141,9 @@ def test_invalid_revision_fails_runtime_before_schema_ddl(make_db, revisions):
     engine = make_db()
     stamp(engine, "0005_playground")
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM alembic_version"))
+        conn.execute(text("DELETE FROM schema_revision"))
         for revision in revisions:
-            conn.execute(text("INSERT INTO alembic_version VALUES (:r)"), {"r": revision})
+            conn.execute(text("INSERT INTO schema_revision VALUES (:r)"), {"r": revision})
     with pytest.raises(alembic_state.AlembicStateError):
         bootstrap(engine)
     with engine.connect() as conn:

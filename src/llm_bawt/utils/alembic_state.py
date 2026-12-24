@@ -1,18 +1,19 @@
-"""Alembic revision state for runtime schema ownership (TASK-631 slice 2).
+"""Alembic revision state for runtime schema ownership (TASK-631, TASK-3977).
 
-A database is in one of three states:
+The app and its MCP server bring the database to this source's head before they
+use it, whichever starts first. The recorded revision is in one of these states:
 
-* **unstamped** (no ``alembic_version`` table): compatibility mode. Every runtime
-  ``ensure_*`` bootstrap runs exactly as before; nothing here changes behavior.
-* **stamped** at one known revision: the app upgrades it to head at startup,
-  and runtime bootstraps whose DDL a revision now owns are skipped.
-* **newer** (numbered past this source's head): a newer app migrated it. The app
-  itself refuses to start, but other processes built from older source (the ops
-  reconciler above all) keep running: every revision they know is behind it.
+* **none**: a fresh database, or one an older release's runtime code built. Every
+  revision runs from the start; each is a no-op where its tables already exist.
+* **known**: upgraded to head. Runtime bootstraps whose DDL a revision now owns
+  are skipped.
+* **newer** (numbered past this source's head): a newer release migrated it and was
+  then rolled back, or this is an older ops image. This source runs on it as it
+  is, so a migration must leave the previous release working.
 * **invalid** (empty table, unrecognizable revision, several rows): fail closed.
 
-The app's startup upgrade uses one connection for the advisory lock, the state
-read and every migration statement, so all three target the same database.
+The startup upgrade uses one connection for the advisory lock, the state read and
+every migration statement, so all three target the same database.
 """
 
 from __future__ import annotations
@@ -31,7 +32,11 @@ from .schema import _ADVISORY_LOCK_NAME
 
 logger = logging.getLogger(__name__)
 
-VERSION_TABLE = "alembic_version"
+#: Not Alembic's default name: releases up to v0.1.222 refuse to start on an
+#: ``alembic_version`` revision they don't know, which would break rolling an
+#: install back to them. Without that table they run as they always did.
+VERSION_TABLE = "schema_revision"
+_OLD_VERSION_TABLE = "alembic_version"
 
 _cache_lock = threading.Lock()
 # Filled only after a committed startup upgrade; a pre-upgrade read is never cached.
@@ -82,7 +87,7 @@ def _newer(rev: str) -> bool:
 
 
 def read_revision(conn: Connection) -> str | None:
-    """Return the stamped revision, None when unstamped; raise when invalid."""
+    """Return the recorded revision, None when there is none; raise when invalid."""
     if not inspect(conn).has_table(VERSION_TABLE):
         return None
     rows = [r[0] for r in conn.execute(text(f"SELECT version_num FROM {VERSION_TABLE}"))]
@@ -110,7 +115,8 @@ def is_at_or_after(current: str | None, target: str) -> bool:
 def owns(engine: Engine | None, target: str) -> bool:
     """True when a revision at or before the database's state owns ``target``'s DDL.
 
-    False for unstamped databases, so their runtime bootstrap keeps running.
+    False before the app's first upgrade, so a process that got there first still
+    creates its own tables.
     Raises ``AlembicStateError`` on an invalid state rather than guessing.
     """
     if engine is None or engine.dialect.name != "postgresql":
@@ -130,37 +136,47 @@ def owns(engine: Engine | None, target: str) -> bool:
 
 
 def upgrade_on_startup(engine: Engine | None) -> str | None:
-    """Upgrade a stamped database to head; leave an unstamped one alone.
+    """Bring the database to this source's head; return the resulting revision.
 
-    Returns the resulting revision, or None in compatibility mode. Raises on an
-    invalid state or a failed migration so the app does not serve on a
-    half-applied schema; the transaction (and the lock) roll back together.
+    None only without PostgreSQL. Raises on an invalid state or a failed migration
+    so the process does not serve on a half-applied schema; the transaction (and
+    the lock) roll back together.
     """
     if engine is None or engine.dialect.name != "postgresql":
         return None
+    from alembic import command
+
     with engine.connect() as conn, conn.begin():
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:n))"), {"n": _ADVISORY_LOCK_NAME})
+        tables = inspect(conn)
+        if tables.has_table(_OLD_VERSION_TABLE) and not tables.has_table(VERSION_TABLE):
+            conn.execute(text(f"ALTER TABLE {_OLD_VERSION_TABLE} RENAME TO {VERSION_TABLE}"))
         current = read_revision(conn)
-        if current is None:
-            logger.info("schema: no %s table; runtime bootstrap stays authoritative", VERSION_TABLE)
-            return None
-        from alembic import command  # only stamped databases need Alembic
-
         heads = _script().get_heads()
         if len(heads) != 1:
             raise AlembicStateError(f"source has {len(heads)} Alembic heads; expected one")
-        if _newer(current):
-            raise AlembicStateError(
-                f"database is at {current!r}, newer than this app ({heads[0]}); run the release that migrated it"
-            )
-        if current != heads[0]:
-            logger.info("schema: upgrading %s -> %s", current, heads[0])
+        if current is not None and _newer(current):
+            logger.warning("schema: database is at %s, newer than this release (%s); running on it as it is",
+                           current, heads[0])
+        elif current != heads[0]:
+            logger.info("schema: upgrading %s -> %s", current or "an unmarked database", heads[0])
             command.upgrade(alembic_config(conn), "head")
         result = read_revision(conn)
     with _cache_lock:
         _upgraded[engine] = result
-    logger.info("schema: database at Alembic revision %s", result)
+    logger.info("schema: database at revision %s", result)
     return result
+
+
+def upgrade_configured_database() -> None:
+    """What the app and the MCP server do first: both start together, and the
+    lock makes the second one find the work done."""
+    from .config import Config, has_database_credentials
+    from .db import get_shared_engine
+
+    config = Config()
+    if has_database_credentials(config):
+        upgrade_on_startup(get_shared_engine(config))
 
 
 def _reset_cache_for_tests() -> None:

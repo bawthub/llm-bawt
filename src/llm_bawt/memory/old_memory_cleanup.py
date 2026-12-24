@@ -1,8 +1,7 @@
 """Drop the retired long-term memory system's data (TASK-2875).
 
-One idempotent cleanup shared by Alembic revision ``0010_drop_old_memory`` and
-the runtime bootstrap of unstamped databases, so the two paths cannot diverge.
-It removes the ``memories`` parent with every ``memories_p_*`` partition, the
+The idempotent cleanup behind Alembic revision ``0010_drop_old_memory``. It
+removes the ``memories`` parent with every ``memories_p_*`` partition, the
 retired scheduled jobs and their runs, runtime settings and prompts, and the
 extraction-only columns. Companion memory, summaries, profiles and working
 memory are untouched. No backup by request.
@@ -13,14 +12,12 @@ from __future__ import annotations
 import logging
 
 from sqlalchemy import inspect, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import OperationalError
 
-from ..utils.schema import LOCK_NOT_AVAILABLE, SchemaBootstrapGuard, drop_columns
+from ..utils.schema import LOCK_NOT_AVAILABLE, drop_columns
 
 logger = logging.getLogger(__name__)
-
-REVISION = "0010_drop_old_memory"
 
 JOB_TYPES = ("MEMORY_EXTRACTION", "MEMORY_CONSOLIDATION", "MEMORY_DECAY")
 SETTING_KEYS = (
@@ -37,8 +34,6 @@ RETIRED_COLUMNS = (
     ("forgotten_messages", "processed"),
     ("messages", "processed"),
 )
-
-_guard = SchemaBootstrapGuard()
 
 
 def drop_old_memory(conn: Connection, *, lock_timeout: str = "5s") -> list[str]:
@@ -107,20 +102,3 @@ def drop_old_memory(conn: Connection, *, lock_timeout: str = "5s") -> list[str]:
         savepoint.commit()
         conn.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": previous})
     return left
-
-
-def ensure_old_memory_dropped(engine: Engine | None) -> None:
-    """Runtime path for unstamped databases; stamped ones get revision 0010."""
-    if engine is None or engine.dialect.name != "postgresql":
-        return
-    from ..utils.alembic_state import owns
-
-    if owns(engine, REVISION):
-        return
-
-    def _run(conn: Connection) -> None:
-        left = drop_old_memory(conn)
-        if left:
-            logger.warning("old memory cleanup left %s; the next start retries", left)
-
-    _guard.run(engine, "old-memory-cleanup", _run)

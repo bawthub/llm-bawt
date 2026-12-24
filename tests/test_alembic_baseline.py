@@ -47,19 +47,20 @@ def test_baseline_upgrade_touches_only_version_table(monkeypatch: pytest.MonkeyP
     stmts = _statements(sql)
     assert stmts, sql
     for stmt in stmts:
-        assert re.match(r"^(BEGIN|COMMIT)$", stmt) or "alembic_version" in stmt, stmt
+        assert re.match(r"^(BEGIN|COMMIT)$", stmt) or "schema_revision" in stmt, stmt
 
 
 def test_baseline_downgrade_touches_only_version_table(monkeypatch: pytest.MonkeyPatch) -> None:
     sql = _offline_sql(monkeypatch, lambda cfg: command.downgrade(cfg, "0001_baseline:base", sql=True))
     for stmt in _statements(sql):
-        assert re.match(r"^(BEGIN|COMMIT)$", stmt) or "alembic_version" in stmt, stmt
+        assert re.match(r"^(BEGIN|COMMIT)$", stmt) or "schema_revision" in stmt, stmt
 
 
 def test_env_does_not_import_runtime_bootstrap() -> None:
     env = (ROOT / "migrations" / "env.py").read_text()
     imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", env, re.MULTILINE)
-    allowed = {"__future__", "os", "pathlib", "alembic", "sqlalchemy", "llm_bawt.utils.config", "llm_bawt.utils.db"}
+    allowed = {"__future__", "os", "pathlib", "alembic", "sqlalchemy", "llm_bawt.utils.config", "llm_bawt.utils.db",
+               "llm_bawt.utils.alembic_state"}
     assert set(imports) <= allowed, imports
     assert "target_metadata = None" in env
 

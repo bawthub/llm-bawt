@@ -9,8 +9,7 @@ memory, summaries, profiles, working memory and the
 ``memory_ownership_activations`` markers are untouched; the ``jobtype`` enum
 keeps its labels.
 
-This calls the same idempotent cleanup the runtime bootstrap runs on unstamped
-databases, so the two paths cannot diverge. No backup by request; downgrade
+The cleanup itself is ``llm_bawt.memory.old_memory_cleanup``. No backup by request; downgrade
 restores nothing.
 
 Revision ID: 0010_drop_old_memory

@@ -82,7 +82,7 @@ def test_only_a_known_ops_schema_is_usable(make_db):  # noqa: F811
         with engine.begin() as conn:
             conn.execute(text(sql))
 
-    execute("UPDATE alembic_version SET version_num = '0999_other_tables'")
+    execute("UPDATE schema_revision SET version_num = '0999_other_tables'")
     require_ops_schema(engine)  # a newer migration of other tables
     execute("UPDATE schema_contracts SET version = version + 1")
     with pytest.raises(OpsSchemaStale):
@@ -91,7 +91,7 @@ def test_only_a_known_ops_schema_is_usable(make_db):  # noqa: F811
         execute(lost)
         with pytest.raises(OpsSchemaStale):
             require_ops_schema(engine)
-    execute("UPDATE alembic_version SET version_num = '0018_schema_contracts'")
+    execute("UPDATE schema_revision SET version_num = '0018_schema_contracts'")
     with pytest.raises(OpsSchemaStale):
         require_ops_schema(engine)
 

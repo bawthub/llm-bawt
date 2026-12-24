@@ -499,6 +499,11 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
     if is_standalone:
         logger.info("Starting MCP server: transport=%s host=%s port=%s", transport, host, port)
 
+        # TASK-3977: this process can reach the database before the app does.
+        from llm_bawt.utils.alembic_state import upgrade_configured_database
+
+        upgrade_configured_database()
+
     if transport == "stdio":
         mcp.run(transport="stdio")
     else:

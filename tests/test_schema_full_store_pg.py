@@ -234,3 +234,34 @@ def test_guarded_drop_constraint_still_drops_a_present_one(full_store_db):
     with pytest.raises(ProgrammingError, match="does not exist"):
         guard.run(engine, "missing", lambda conn: conn.execute(text(
             "ALTER TABLE no_such_table DROP CONSTRAINT IF EXISTS some_key")))
+
+
+def test_fresh_and_existing_installs_end_with_the_same_schema(full_store_db):
+    """TASK-3977: the app marks and upgrades every database at startup. On a fresh
+    one that runs before the stores build their tables, on an existing one after."""
+    from llm_bawt.schema_bootstrap import bootstrap_full_store
+    from llm_bawt.utils import alembic_state, schema
+
+    config, engine = full_store_db
+    tool = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/schema_catalog.py"))
+
+    def catalog(*steps):
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            conn.exec_driver_sql("CREATE SCHEMA public")
+        for guard in list(schema._guards):
+            guard.reset_for_tests()
+        alembic_state._reset_cache_for_tests()
+        for step in steps:
+            step()
+        return tool["parse_catalog"](tool["capture_test"](config.POSTGRES_DATABASE)[0])
+
+    def start():
+        assert alembic_state.upgrade_on_startup(engine)
+
+    def stores():
+        bootstrap_full_store(config, engine)
+
+    fresh = catalog(start, stores)
+    existing = catalog(stores, start)
+    assert tool["compare"](fresh, existing) == []

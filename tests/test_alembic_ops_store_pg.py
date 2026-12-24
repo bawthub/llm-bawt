@@ -189,38 +189,61 @@ def test_guard_skips_owned_ddl_only_when_stamped(make_db, monkeypatch):
 
 # --- revision state --------------------------------------------------------------
 
-def test_unstamped_is_compatibility_mode(make_db):
+def test_a_database_without_a_revision_is_upgraded(make_db):
+    fresh = make_db()
+    assert alembic_state.owns(fresh, "0002_ops_store") is False
+    assert alembic_state.upgrade_on_startup(fresh) == HEAD
+    expected = owned_schema(fresh)
+
+    # An install built by an older release's runtime code: same result, rows kept.
+    existing = make_db()
+    store = runtime_bootstrap(existing)
+    with existing.begin() as conn:
+        conn.execute(text("CREATE TABLE unrelated (id int)"))
+        conn.execute(text("INSERT INTO unrelated VALUES (1)"))
+    assert store.list_jobs(limit=1) == []
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert owned_schema(existing) == expected
+    with existing.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM unrelated")).scalar_one() == 1
+
+
+def test_the_recorded_revision_moves_to_the_new_table(make_db):
+    """Releases up to v0.1.222 only look at alembic_version, so none may be left."""
     engine = make_db()
-    assert alembic_state.upgrade_on_startup(engine) is None
-    assert alembic_state.owns(engine, "0002_ops_store") is False
-    assert "alembic_version" not in inspect(engine).get_table_names()
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        conn.execute(text("INSERT INTO alembic_version VALUES ('0017_ops_job_indexes')"))
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
+    tables = inspect(engine).get_table_names()
+    assert "schema_revision" in tables and "alembic_version" not in tables
 
 
 @pytest.mark.parametrize("rows", [[], ["nope_rev"], ["0001_baseline", "0002_ops_store"]])
 def test_invalid_states_fail_closed(make_db, rows):
     engine = make_db()
     with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        conn.execute(text("CREATE TABLE schema_revision (version_num VARCHAR(32) NOT NULL)"))
         for rev in rows:
-            conn.execute(text("INSERT INTO alembic_version VALUES (:r)"), {"r": rev})
+            conn.execute(text("INSERT INTO schema_revision VALUES (:r)"), {"r": rev})
     with pytest.raises(alembic_state.AlembicStateError):
         alembic_state.upgrade_on_startup(engine)
     with pytest.raises(alembic_state.AlembicStateError):
         alembic_state.owns(engine, "0002_ops_store")
 
 
-def test_older_source_runs_on_a_newer_database_but_the_app_refuses(make_db):
-    """TASK-3977: an app migration must not lock out the ops reconciler's older image."""
+def test_older_source_runs_on_a_newer_database(make_db):
+    """TASK-3977: neither the ops reconciler's older image nor an app rolled back
+    to its previous release may be locked out by a migration."""
     engine = make_db()
     stamp(engine, "0001_baseline")
     alembic_state.upgrade_on_startup(engine)
     with engine.begin() as conn:
-        conn.execute(text("UPDATE alembic_version SET version_num = '9999_from_a_newer_app'"))
+        conn.execute(text("UPDATE schema_revision SET version_num = '9999_from_a_newer_app'"))
     older = new_process(engine)
     assert alembic_state.owns(older, "0002_ops_store")
     assert ops_store.OpsStore(None, engine=older).list_jobs(limit=1) == []
-    with pytest.raises(alembic_state.AlembicStateError, match="newer than this app"):
-        alembic_state.upgrade_on_startup(older)
+    assert alembic_state.upgrade_on_startup(older) == "9999_from_a_newer_app"
     older.dispose()
 
 
