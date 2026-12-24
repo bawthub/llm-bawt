@@ -559,7 +559,11 @@ class RedisSubscriber(CommandPublisherMixin):
         user_id: str,
         event: dict,
     ) -> str | None:
-        """Publish a tool_start/tool_end event to the unified stream."""
+        """Publish a tool_start/tool_end event to the unified stream.
+
+        Never raises. None means Redis did not take the event (already logged);
+        a caller that needs it stored must check for that.
+        """
         stream_key = f"{UNIFIED_EVENTS_PREFIX}{bot_id}:{user_id}"
         try:
             fields = {"payload": json.dumps(event, ensure_ascii=False, default=str)}

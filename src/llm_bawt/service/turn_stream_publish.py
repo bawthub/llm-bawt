@@ -27,24 +27,21 @@ class TurnStreamPublishMixin:
     """Redis event publishing + durable approval/question persistence."""
 
     async def _publish_unified(self, event_dict):
-        ctx = self.ctx
-        _redis_sub = ctx._redis_sub
-        bot_id = ctx.bot_id
-        user_id = ctx.user_id
         """Single source of truth for publishing to the unified SSE stream.
 
         Race-free when awaited directly on the turn setup path (loop
         thread). Worker-thread callers must NOT call this directly —
         they go through _publish_event_direct, which marshals onto the
         loop with run_coroutine_threadsafe.
+
+        Returns the stream id, or None when the event was not published.
         """
+        ctx = self.ctx
+        _redis_sub = ctx._redis_sub
         if not _redis_sub:
-            return
-        try:
-            async with ctx.publish_lock:
-                await _redis_sub.publish_tool_event(bot_id, user_id, event_dict)
-        except Exception as pub_err:
-            log.debug("Unified event publish failed: %s", pub_err)
+            return None
+        async with ctx.publish_lock:
+            return await _redis_sub.publish_tool_event(ctx.bot_id, ctx.user_id, event_dict)
 
     def _publish_event_direct(self, event_dict):
         ctx = self.ctx

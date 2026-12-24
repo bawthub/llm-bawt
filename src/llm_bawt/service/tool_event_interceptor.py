@@ -684,7 +684,8 @@ class ToolEventInterceptor:
                 # Preserve public ordering: tool_end first, then file_changed.
                 if tool_end_future is not None:
                     try:
-                        tool_end_future.result(timeout=5)
+                        if not tool_end_future.result(timeout=5):
+                            log.warning("tool_end was not published before file_changed turn=%s", self.turn_id)
                     except Exception as order_err:
                         log.debug(
                             "tool_end ordering wait failed turn=%s: %s",
