@@ -32,7 +32,6 @@ from .dispatcher_leadership import (
     probe_lock_session,
     release_lock_session,
 )
-from ..service.approval_fanout import ensure_fanout_schema
 from .cancel_notice import ensure_cancel_notice_schema
 from .failure_notice import ensure_failure_notice_schema
 from .turn_gates import ensure_gate_schema
@@ -154,7 +153,6 @@ class InterBotDeliveryStore:
         # The delivery claim asks the system gate under the target lock (TASK-1233).
         ensure_gate_schema(self.engine)
         ensure_cancel_notice_schema(self.engine)  # TASK-1327 sender notices
-        ensure_fanout_schema(self.engine)  # TASK-1661 approver notices
         ensure_failure_notice_schema(self.engine)  # TASK-2886 undecided-origin index
 
     def acquire_dispatcher_lock(

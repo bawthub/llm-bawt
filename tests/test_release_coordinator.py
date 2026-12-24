@@ -205,11 +205,11 @@ def test_failed_deploy_state_is_honest_about_restoration(rig, phase, restored, e
 
 def test_denied_deploy_never_dispatches_child_and_keeps_verified_build(rig):
     from llm_bawt.approval_models import REQ_DENIED
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
     from llm_bawt.ops.release_models import RELEASE_DEPLOY_DECLINED
 
     coordinator, store, gateway, advance = rig
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
+    approvals = approval_store(store.engine)
     parent = SimpleNamespace(caller_bot_id="test-bot", caller_user_id="test-user",
                              caller_turn_id="turn-1", caller_session_key="test-bot:test-user",
                              caller_backend="claude-code")
@@ -253,12 +253,12 @@ def test_complete_build_requires_separate_approval_and_dispatches_one_child(rig)
     import json
 
     from llm_bawt.approval_models import REQ_APPROVED
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
     from llm_bawt.ops.image_deploy import DEPLOY_SCHEMA
     from llm_bawt.ops.models import JOB_SUCCEEDED
 
     coordinator, store, gateway, advance = rig
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
+    approvals = approval_store(store.engine)
     published = []
     parent = SimpleNamespace(caller_bot_id="test-bot", caller_user_id="test-user",
                              caller_turn_id="turn-1", caller_session_key="test-bot:test-user",

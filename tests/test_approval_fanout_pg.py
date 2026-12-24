@@ -15,6 +15,7 @@ from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
 from llm_bawt.delivery.steer_only import STEER_ONLY_KEY
 from llm_bawt.service import approval_fanout as fanout
+from llm_bawt.utils import alembic_state
 from llm_bawt.utils.bot_partition import sanitize_table_name
 from tests.test_ops_approvals_pg import BYSTANDER, HOLDER, REQUESTER, SECRET, USER, _private, ops  # noqa: F401
 from tests.test_bot_grants_pg import grant_api  # noqa: F401
@@ -34,6 +35,9 @@ def fan(ops, monkeypatch):  # noqa: F811
     # Enqueue stamps the target's latest turn (maintenance barrier); the rig has no turn log.
     from llm_bawt.service.turn_log_schema import TurnLog
     TurnLog.__table__.create(ops.api.rig.engine, checkfirst=True)
+    with ops.api.rig.engine.begin() as conn:
+        conn.exec_driver_sql(
+            alembic_state._script().get_revision("0024_approvals").module.TABLES[fanout.TABLE])
     deliveries = inter_bot_delivery.InterBotDeliveryStore(Config())
     monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: NOTIFY)
     ops.deliveries = deliveries
@@ -186,19 +190,6 @@ def test_the_resolver_gets_no_follow_up(fan):
 
     assert len(_notices(fan)) == 1
     assert _pair(fan, request_id, HOLDER) == fanout.SELF
-
-
-def test_cards_pending_when_the_table_is_created_are_baselined(fan):
-    request_id = fan.card()
-    with fan.deliveries.engine.begin() as conn:
-        conn.execute(sa_text(f"DROP TABLE {fanout.TABLE}"))
-    fanout._schema_guard._completed.clear()
-    fanout.ensure_fanout_schema(fan.deliveries.engine)
-
-    fan.pump.run_pass()
-
-    assert _notices(fan) == []
-    assert _pair(fan, request_id, HOLDER) == fanout.BASELINE
 
 
 def _deliver(ctx, delivery_id):

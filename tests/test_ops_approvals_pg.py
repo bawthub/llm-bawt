@@ -22,13 +22,13 @@ from llm_bawt.approval_models import (
     RESOLVED_VIA_BOT_GRANT,
     RESOLVED_VIA_USER,
 )
-from llm_bawt.approval_policies import ToolApprovalPolicyStore
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.service.routes import approval_policies as approval_routes
 from llm_bawt.service.routes import ops_approvals as routes
 from llm_bawt.service.routes import turn_logs as turn_log_routes
 from llm_bawt.service.routes.service_auth import require_service_token
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError
+from tests.approval_tables import approval_store
 from tests.bot_tag_fixtures import tag
 from tests.test_approval_mcp_state import _mcp_req
 from tests.test_bot_grants_pg import grant_api  # noqa: F401
@@ -54,7 +54,7 @@ SNAPSHOT = {
 
 @pytest.fixture
 def ops(grant_api, monkeypatch):  # noqa: F811
-    store = ToolApprovalPolicyStore(None, engine=grant_api.rig.engine)
+    store = approval_store(grant_api.rig.engine)
     events, cards = [], []
 
     def open_turn(token):

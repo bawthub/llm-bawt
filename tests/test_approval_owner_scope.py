@@ -12,10 +12,11 @@ from sqlmodel import Session, create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.approval_policies import (
-    EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalPolicyStore,
+    EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED,
     ToolApprovalRequest,
 )
 from llm_bawt.service.routes import approval_policies as routes
+from tests.approval_tables import approval_store
 from tests.test_mcp_approval_resolve import _mcp_req
 from llm_bawt.service.routes.service_auth import require_service_token
 
@@ -26,7 +27,7 @@ OTHER = "fixture-other-user"
 @pytest.fixture
 def scope(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    store = ToolApprovalPolicyStore(None, engine=engine)
+    store = approval_store(engine)
     events = []
 
     async def publish(*args, **kwargs):

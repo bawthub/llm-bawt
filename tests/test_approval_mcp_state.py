@@ -45,6 +45,7 @@ try:
         ToolApprovalPolicyStore,
         ToolApprovalRequest,
     )
+    from tests.approval_tables import create_approval_tables
 
     _OK = True
     _SKIP_REASON = ""
@@ -60,7 +61,7 @@ def _store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    store._ensure_tables_exist()
+    create_approval_tables(store.engine)
     return store
 
 
@@ -110,29 +111,6 @@ def _approve(store, request_id):
         row.status = _APPROVED
         session.add(row)
         session.commit()
-
-
-def test_postgres_migration_terminalizes_orphans_before_enforcing_constraint():
-    class FakeConnection:
-        dialect = type("Dialect", (), {"name": "postgresql"})()
-
-        def __init__(self):
-            self.statements = []
-
-        def execute(self, statement):
-            self.statements.append(str(statement))
-
-    connection = FakeConnection()
-    store = object.__new__(ToolApprovalPolicyStore)
-    store._migrate_add_columns(connection)
-    sql = "\n".join(connection.statements)
-
-    remediation = sql.index("superseded unroutable legacy MCP approval")
-    constraint = sql.index("ck_tool_approval_requests_pending_mcp_routable")
-    assert remediation < constraint
-    assert "continuation_capable IS NOT TRUE" in sql
-    assert "lower(btrim(bot_id)) IN ('unknown','none','null','undefined')" in sql
-    assert "VALIDATE CONSTRAINT ck_tool_approval_requests_pending_mcp_routable" in sql
 
 
 # ---- default policy seeding ------------------------------------------------

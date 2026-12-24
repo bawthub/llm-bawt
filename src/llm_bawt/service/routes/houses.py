@@ -3,7 +3,7 @@
 * ``GET  /v1/houses/self``          houses, their live harnesses and tenants
 * ``POST /v1/houses/self/move-in``  ``{"house": "h1"}`` or ``{}`` for any free one
   and, when the bot's house changed, one queued turn that carries on in it
-  (:mod:`..house_continuation`); the result then says ``end_turn: true``
+  (:mod:`...delivery.house_continuation`); the result then says ``end_turn: true``
 * ``POST /v1/houses/self/move-out`` vacate the caller's own house
 
 The caller is the bot in the signed turn capability

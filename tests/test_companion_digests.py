@@ -128,6 +128,18 @@ def test_failed_write_keeps_going_and_retries_later():
     assert stats["failed"] == 2 and stats["weeks_written"] == 0
 
 
+def test_first_roll_up_is_due_only_until_a_digest_exists():
+    """TASK-4051: turning companion memory on makes digests without a new message."""
+    engine = _engine()
+    with engine.connect() as conn:
+        assert cd.first_roll_up_due(conn, "msgs", "dash", keep_recent=3) is True
+        # Every summary still fits the prompt window: nothing to roll up.
+        assert cd.first_roll_up_due(conn, "msgs", "dash", keep_recent=50) is False
+    cd.roll_up(engine, "msgs", "dash", keep_recent=3, write=lambda b: "x", today=date(2026, 12, 2))
+    with engine.connect() as conn:
+        assert cd.first_roll_up_due(conn, "msgs", "dash", keep_recent=3) is False
+
+
 def test_prompts_registered_with_their_variables():
     weekly = DEFAULT_PROMPT_DEFINITIONS["companion.digest.weekly"]
     monthly = DEFAULT_PROMPT_DEFINITIONS["companion.digest.monthly"]

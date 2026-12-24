@@ -22,6 +22,7 @@ from llm_bawt.approval_policies import (
 )
 from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.approval_tables import create_approval_tables
 
 
 def _store():
@@ -31,7 +32,7 @@ def _store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    store._ensure_tables_exist()
+    create_approval_tables(store.engine)
     return store
 
 

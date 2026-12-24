@@ -966,8 +966,8 @@ def _app_service(api=None):
 
 
 def _approval_system(service):
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
-    return SimpleNamespace(service=service, approvals=ToolApprovalPolicyStore(None, engine=service.store.engine))
+    from tests.approval_tables import approval_store
+    return SimpleNamespace(service=service, approvals=approval_store(service.store.engine))
 
 
 def test_an_approved_ops_run_is_admitted_and_a_key_replay_stays_a_read():

@@ -138,6 +138,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_alembic_sessions_pg.py::",
     "test_alembic_messages_pg.py::",
     "test_alembic_companion_memory_pg.py::",
+    "test_alembic_approvals_pg.py::",
     "test_old_memory_cleanup_pg.py::",
     "test_ops_preflight_deadline_pg.py::",
     "test_ops_competing_dispatch_pg.py::",

@@ -650,18 +650,34 @@ class JobScheduler:
         count = len(summarizer.preview_summarizable_sessions())
         return count > 0, count
 
-    def _companion_moments_unread(self, bot_id: str) -> bool:
-        """Whether the companion moment pass still has turns to read (TASK-2935)."""
+    def _companion_work_waiting(self, bot_id: str) -> str | None:
+        """Why the companion memory passes should run without new messages, if they should.
+
+        Only for a bot with companion memory on: the job skips those passes
+        otherwise, so the work would never clear and the job would rerun forever.
+        """
         if self.engine is None:
-            return False
-        from ..memory import companion_moments
+            return None
+        from ..memory import companion_digests, companion_moments
+        from ..memory.message_store import MESSAGES_PARENT
+        from ..memory.postgresql import partition_name
+        from ..setting_definitions import setting_default
 
         try:
+            settings = RuntimeSettingsResolver(config=self.task_processor.config, bot_id=bot_id)
+            if settings.resolve("companion_memory", False) is not True:
+                return None
             with self.engine.connect() as conn:
-                return companion_moments.has_unread(conn, bot_id)
+                if companion_moments.has_unread(conn, bot_id, now=datetime.now(timezone.utc)):
+                    return "Companion moments have unread turns"
+                if companion_digests.first_roll_up_due(
+                    conn, partition_name(MESSAGES_PARENT, bot_id), bot_id,
+                    keep_recent=int(settings.resolve("summary_count", setting_default("summary_count", 5))),
+                ):
+                    return "Companion digests have not been written yet"
         except Exception as e:  # noqa: BLE001 - the gate falls back to activity only
-            logger.debug("Companion moment probe failed for bot %s: %s", bot_id, e)
-            return False
+            logger.warning("Companion memory check failed for bot %s: %s", bot_id, e)
+        return None
 
     def _heuristic_summaries_waiting(self, bot_id: str, job_config: dict) -> bool:
         """Whether a model could still replace a stored heuristic summary."""
@@ -718,8 +734,8 @@ class JobScheduler:
                     return False, "No eligible sessions yet"
                 if latest_ts > last_run_at.timestamp():
                     return True, "New conversation activity detected"
-                if self._companion_moments_unread(job.bot_id):
-                    return True, "Companion moments have unread turns"
+                if companion_reason := self._companion_work_waiting(job.bot_id):
+                    return True, companion_reason
                 if self._heuristic_summaries_waiting(job.bot_id, config):
                     return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
