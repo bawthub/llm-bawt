@@ -28,7 +28,7 @@ import warnings
 from collections.abc import AsyncIterable
 
 from agent_bridge.events import AgentEventKind
-from agent_bridge.mcp_call_context import MCP_TASK_TURN_CONTEXT_ENV
+from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER, MCP_TASK_TURN_CONTEXT_ENV
 from claude_agent_sdk import ClaudeAgentOptions, StreamEvent
 from claude_agent_sdk.types import (
     HookMatcher,
@@ -188,6 +188,11 @@ class ClaudeStreamMixin:
         # the dedicated tools" line. The variable is undocumented; unset, a
         # vendor rollout decides. Verified on 2.1.357 by diffing requests.
         sdk_env["CLAUDE_CODE_THRIFTY_SONIC"] = "0"
+        # TASK-4044: the CLI otherwise asks the model to name each new session.
+        # The app titles its own chats and nothing reads that name, and on a
+        # local server the extra request runs before the reply. Verified on
+        # 2.1.357 by recording requests.
+        sdk_env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
         # Force Task/Agent subagents to run SYNCHRONOUSLY. CLI 2.1.x
         # backgrounds agents by default: the tool returns immediately,
         # the model ends its turn ("agents launched, standing by"),
@@ -352,8 +357,11 @@ class ClaudeStreamMixin:
 
             browser_sessions.configure(str(playwright["url"]))
             playwright["url"] = browser_sessions.run_url(self._proxy_base_url, run_id)
+        bawthub = mcp_servers.get("bawthub")
+        if (model.startswith("local/") and isinstance(bawthub, dict)
+                and bawthub.get("type") == "http"):
+            bawthub["headers"] = {**(bawthub.get("headers") or {}), LOCAL_MODEL_HEADER: "1"}
         if task_turn_capability:
-            bawthub = mcp_servers.get("bawthub")
             if isinstance(bawthub, dict) and bawthub.get("type") == "http":
                 headers = dict(bawthub.get("headers") or {})
                 headers["X-LLM-Bawt-Task-Turn-Context"] = task_turn_capability

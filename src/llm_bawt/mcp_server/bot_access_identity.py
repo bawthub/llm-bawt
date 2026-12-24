@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 
+from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER
+
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from llm_bawt.task_turn_context import (
     TASK_TURN_CONTEXT_HEADER, TASK_TURN_CONTEXT_TTL_SECONDS,
@@ -12,6 +14,8 @@ from .approval_interceptor import current_approved_caller_context
 from .task_association import current_task_turn_capability
 
 _raw_turn_capability: ContextVar[str | None] = ContextVar("mcp_raw_turn_capability", default=None)
+#: Whether the calling turn's model runs locally (LOCAL_MODEL_HEADER).
+local_model_turn: ContextVar[bool] = ContextVar("mcp_local_model_turn", default=False)
 
 
 def current_turn_trigger_message_id(bot_id: str, user_id: str | None) -> str | None:
@@ -120,7 +124,9 @@ class BotAccessMiddleware:
             await self.app(scope, receive, send)
             return
         turn = _raw_turn_capability.set(strict_header(scope, TASK_TURN_CONTEXT_HEADER))
+        local = local_model_turn.set(strict_header(scope, LOCAL_MODEL_HEADER) == "1")
         try:
             await self.app(scope, receive, send)
         finally:
+            local_model_turn.reset(local)
             _raw_turn_capability.reset(turn)

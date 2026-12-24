@@ -186,3 +186,13 @@ def test_every_route_turns_off_the_bash_file_editing_note(monkeypatch) -> None:
     flag = "CLAUDE_CODE_THRIFTY_SONIC"
     assert _env(use_proxy=False, ttl=None)[flag] == "0"
     assert _env(use_proxy=True, ttl=None, model="local/qwen3.8:27b-64k")[flag] == "0"
+
+
+def test_every_route_turns_off_the_cli_session_naming_request(monkeypatch) -> None:
+    # TASK-4044: nothing reads that name, and a local server runs it first.
+    monkeypatch.setattr(
+        "claude_code_bridge.native_auth._get_fresh_oauth_token", lambda **_: None
+    )
+    flag = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE"
+    assert _env(use_proxy=False, ttl=None)[flag] == "1"
+    assert _env(use_proxy=True, ttl=None, model="local/qwen3.8:27b-64k")[flag] == "1"

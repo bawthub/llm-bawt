@@ -86,6 +86,15 @@ because those Anthropic server-side tools cannot execute through a non-Anthropic
 upstream. An explicit empty list enables every base SDK tool while retaining
 those two proxy transport exclusions.
 
+Bots on a local model (Ollama or llama.cpp) also go without the tools in
+`claude_code_local_model_disallowed_tools`, because a home computer reads every
+prompt token at local speed. By default that is `Agent`, `AskUserQuestion`,
+`ListAgents`, `ReportFindings`, `ScheduleWakeup`, `SendMessage` and `Workflow`.
+They ask in plain text, and use `bots_send_message` and `schedule_wakeup`
+instead. The same turns load no BawtHub tool definitions up front (the
+`local_model` list in `mcp_always_loaded_tools`); the names are listed and
+`ToolSearch` loads any of them.
+
 Manage it in BawtHub under **Tools → Settings → Defaults & Tuning → Global**, or
 through `PUT /v1/settings` with a JSON array of tool-name strings. The policy
 normalizer trims names, removes duplicates, and safely falls back to the defaults

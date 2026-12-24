@@ -14,6 +14,8 @@ from typing import Any
 
 from agent_bridge.tool_policy import (
     CLAUDE_CODE_DISALLOWED_TOOLS_KEY,
+    DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS,
+    LOCAL_MODEL_DISALLOWED_TOOLS_KEY,
     configured_disallowed_tools,
 )
 
@@ -130,6 +132,12 @@ class ClaudeCodeBackend(AgentBridgeBackend):
             CLAUDE_CODE_DISALLOWED_TOOLS_KEY,
         )
         disallowed_tools = configured_disallowed_tools(configured)
+        if config.get("access_path_provider") == "local":
+            extra = configured_disallowed_tools(
+                resolve_global_runtime_setting(self._config, LOCAL_MODEL_DISALLOWED_TOOLS_KEY),
+                DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS,
+            )
+            disallowed_tools += [name for name in extra if name not in disallowed_tools]
         augmented_config = {
             **config,
             "system_prompt": augmented_sp,

@@ -20,7 +20,7 @@ from mcp.types import CallToolResult, TextContent, Tool
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
 from .catalog_contracts import TOOL_SUMMARIES, tool_description
 from .bot_access import ToolBotAccess
-from .bot_access_identity import trusted_caller
+from .bot_access_identity import local_model_turn, trusted_caller
 from .content_provenance import ToolContentProvenance
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 # the global ``mcp_always_loaded_tools`` setting: {"default": [...], "<tag>": [...]}.
 # A caller gets the union of its tags' lists, else "default". Bot identity is
 # fixed for an SDK session, so each bot's list stays byte-stable for caching.
+# TASK-4044: a turn on a local model gets only the "local_model" list (empty by
+# default), whatever its tags; the rest stay one ToolSearch away.
+LOCAL_MODEL_LIST = "local_model"
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 ALWAYS_LOADED_SETTING = "mcp_always_loaded_tools"
 
@@ -80,9 +83,10 @@ def published_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
 
 
 MAX_ALWAYS_LOADED = 20  # one tag must not preload the whole catalog
-# Last good list per bot: a transient DB error keeps a bot's tools array (and
-# so its cached prompt prefix) unchanged instead of flipping to the default.
-_last_resolved: dict[str, frozenset[str]] = {}
+# Last good list per bot and model locality: a transient DB error keeps a bot's
+# tools array (and so its cached prompt prefix) unchanged instead of flipping
+# to the default.
+_last_resolved: dict[tuple[str, bool], frozenset[str]] = {}
 
 
 def _code_default() -> dict:
@@ -90,12 +94,15 @@ def _code_default() -> dict:
     return SETTING_DEFINITIONS[ALWAYS_LOADED_SETTING].default
 
 
-def always_loaded_tools(config: dict, caller_tags=None) -> frozenset[str]:
-    """Tool names to preload: the union of the caller's tag lists, else "default"."""
+def always_loaded_tools(config: dict, caller_tags=None, *, local_model=False) -> frozenset[str]:
+    """Tool names to preload: the union of the caller's tag lists, else "default";
+    on a local model, its own list alone."""
     def names(key):
         value = config.get(key)
         return {n for n in value if isinstance(n, str)} if isinstance(value, list) else set()
 
+    if local_model:
+        return frozenset(sorted(names(LOCAL_MODEL_LIST))[:MAX_ALWAYS_LOADED])
     selected: set[str] = set()
     for tag in sorted(caller_tags or ()):
         selected |= names(tag)
@@ -117,7 +124,7 @@ def _caller_bot() -> str | None:
     return None
 
 
-def _resolve_from_db(bot_id: str | None) -> frozenset[str]:
+def _resolve_from_db(bot_id: str | None, local_model: bool) -> frozenset[str]:
     from llm_bawt.bot_tags.facade import BotTags
     from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
     from llm_bawt.utils.config import Config
@@ -126,12 +133,12 @@ def _resolve_from_db(bot_id: str | None) -> frozenset[str]:
     if not isinstance(config, dict):
         config = _code_default()
     tags = frozenset()
-    if bot_id:
+    if bot_id and not local_model:
         snapshot = BotTags().snapshot()
         if not snapshot.available:
             raise RuntimeError("tag snapshot unavailable")
         tags = snapshot.tags.get(bot_id, frozenset())
-    return always_loaded_tools(config, tags)
+    return always_loaded_tools(config, tags, local_model=local_model)
 
 
 async def resolve_always_loaded() -> frozenset[str]:
@@ -139,14 +146,17 @@ async def resolve_always_loaded() -> frozenset[str]:
     the DB reads run off-loop with a short bound; any failure or timeout keeps
     the caller's last good list so its cached prompt prefix doesn't flip."""
     bot_id = _caller_bot()
+    local_model = local_model_turn.get()
+    key = (bot_id or "", local_model)
     try:
         result = await asyncio.wait_for(
-            asyncio.to_thread(_resolve_from_db, bot_id), PRELOAD_RESOLVE_TIMEOUT)
+            asyncio.to_thread(_resolve_from_db, bot_id, local_model), PRELOAD_RESOLVE_TIMEOUT)
     except Exception as exc:
         logger.warning("Always-loaded tools unresolved (%s); keeping last list",
                        type(exc).__name__)
-        return _last_resolved.get(bot_id or "", always_loaded_tools(_code_default()))
-    _last_resolved[bot_id or ""] = result
+        return _last_resolved.get(
+            key, always_loaded_tools(_code_default(), local_model=local_model))
+    _last_resolved[key] = result
     return result
 
 

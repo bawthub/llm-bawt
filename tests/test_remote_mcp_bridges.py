@@ -87,14 +87,14 @@ def test_send_request_parses_the_field():
     assert SendRequest.from_fields(FIELDS).remote_mcp == ()
 
 
-def _options(capability, remote):
+def _options(capability, remote, model="test-model"):
     bridge = SimpleNamespace(
         _mcp_servers={"bawthub": {"type": "http", "url": BAWTHUB}},
         _cwd="/tmp", _permission_mode="default", _add_dirs=[],
         _make_external_failure_hook=lambda *a: None,
     )
     return ClaudeStreamMixin._build_agent_options(
-        bridge, model="test-model", system_prompt="p", disallowed_tools=[], resume_id=None,
+        bridge, model=model, system_prompt="p", disallowed_tools=[], resume_id=None,
         sdk_env={}, settings_path=None, bot_effort=None, bot_max_turns=None,
         can_use_tool_cb=None, pre_tool_use_cb=None, post_tool_use_cb=None, stderr=None,
         task_turn_capability=capability, remote_mcp=remote,
@@ -106,6 +106,14 @@ def test_claude_options_add_granted_servers_only_with_capability():
     assert servers["alpha"]["url"] == "http://app.test:8001/remote-mcp/alpha/mcp"
     assert servers["alpha"]["headers"] == {rm.TURN_HEADER: "cap"}
     assert "alpha" not in _options(None, ("alpha",)).mcp_servers
+
+
+def test_only_a_local_model_turn_asks_for_fewer_preloaded_tools():
+    # TASK-4044
+    header = "X-LLM-Bawt-Local-Model"
+    for capability in ("cap", None):
+        assert _options(capability, (), "local/m").mcp_servers["bawthub"]["headers"][header] == "1"
+        assert header not in _options(capability, ()).mcp_servers["bawthub"].get("headers", {})
 
 
 def _publish(**kwargs) -> dict[str, Any]:

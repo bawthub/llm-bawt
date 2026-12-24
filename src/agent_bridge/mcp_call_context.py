@@ -24,6 +24,10 @@ MCP_CALL_CONTEXT_VERSION = 1
 MCP_REQUEST_CONTEXT_VERSION = 1
 MCP_REQUEST_CONTEXT_HEADER = "X-LLM-Bawt-MCP-Request-Context"
 MCP_TASK_TURN_CONTEXT_ENV = "LLM_BAWT_TASK_TURN_CONTEXT"
+#: Set by the Claude bridge on a turn whose model runs on the user's own
+#: computer; the MCP server then loads fewer tools up front (TASK-4044).
+#: A size hint, not an identity: nothing is authorized by it.
+LOCAL_MODEL_HEADER = "X-LLM-Bawt-Local-Model"
 MCP_REQUEST_CONTEXT_ENV = "LLM_BAWT_MCP_REQUEST_CONTEXT"
 _SENTINEL_IDENTITIES = {"unknown", "none", "null", "undefined"}
 

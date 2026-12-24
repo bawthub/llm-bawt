@@ -18,6 +18,19 @@ DEFAULT_DISALLOWED_TOOLS: tuple[str, ...] = (
     "ExitWorktree",
 )
 PROXY_DISALLOWED_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch")
+#: TASK-4044: also left out when the model runs on the user's own computer,
+#: where every prompt token is read at local speed. Their definitions are about
+#: 6k tokens; BawtHub's own tools or a plain message do the same jobs.
+LOCAL_MODEL_DISALLOWED_TOOLS_KEY = "claude_code_local_model_disallowed_tools"
+DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS: tuple[str, ...] = (
+    "Agent",
+    "AskUserQuestion",
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Workflow",
+)
 
 _MAX_TOOL_COUNT = 256
 _MAX_TOOL_NAME_LENGTH = 256
@@ -58,14 +71,16 @@ def validate_disallowed_tools(value: Any) -> list[str]:
     return normalized
 
 
-def configured_disallowed_tools(value: Any) -> list[str]:
-    """Return a safe base policy, falling back to defaults on malformed input."""
+def configured_disallowed_tools(
+    value: Any, default: tuple[str, ...] = DEFAULT_DISALLOWED_TOOLS,
+) -> list[str]:
+    """Return a safe base policy, falling back to ``default`` on malformed input."""
     if value is None:
-        return list(DEFAULT_DISALLOWED_TOOLS)
+        return list(default)
     try:
         return validate_disallowed_tools(value)
     except InvalidToolPolicy:
-        return list(DEFAULT_DISALLOWED_TOOLS)
+        return list(default)
 
 
 def decode_disallowed_tools_field(raw: Any) -> list[str]:

@@ -368,6 +368,26 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "Built-in Claude Code tools that no agent may use."
         ),
     ),
+    "claude_code_local_model_disallowed_tools": SettingDefinition(
+        key="claude_code_local_model_disallowed_tools",
+        type="string_list",
+        default=[
+            "Agent",
+            "AskUserQuestion",
+            "ListAgents",
+            "ReportFindings",
+            "ScheduleWakeup",
+            "SendMessage",
+            "Workflow",
+        ],
+        applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Claude Code tools left out for local models",
+        help=(
+            "Built-in Claude Code tools that bots on a local model (Ollama or llama.cpp) also go without, so their first reply starts sooner."
+        ),
+    ),
     "mcp_always_loaded_tools": SettingDefinition(
         key="mcp_always_loaded_tools",
         type="json",
@@ -376,13 +396,13 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "schedule_wakeup", "tasks_associate_current", "tasks_board",
             "tasks_create", "tasks_get_context", "tasks_update",
             "working_memory_update",
-        ]},
+        ], "local_model": []},
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Claude Code preloaded BawtHub tools",
         help=(
-            "BawtHub tools agents have ready from the start instead of looking up. Each change resets their prompt cache once."
+            "BawtHub tools agents have ready from the start instead of looking up. Bots on a local model use only the \"local_model\" list. Each change resets their prompt cache once."
         ),
     ),
     "inbox_batch": SettingDefinition(

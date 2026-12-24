@@ -156,6 +156,9 @@ def test_preload_set_union_of_tags_sorted_and_capped():
     assert always_loaded_tools(config, {"coordinator"}) == {"tasks_board"}
     assert always_loaded_tools(config, set()) == {"tasks_board"}
     assert always_loaded_tools({}, set()) == DEFAULT_PRELOAD
+    # TASK-4044: a local model takes its own list alone, empty unless configured.
+    assert always_loaded_tools(config, {"coder"}, local_model=True) == frozenset()
+    assert always_loaded_tools({**config, "local_model": ["a"]}, {"coder"}, local_model=True) == {"a"}
     big = {"coder": [f"t{i:02d}" for i in range(40)]}
     assert len(always_loaded_tools(big, {"coder"})) == catalog.MAX_ALWAYS_LOADED
 
@@ -190,6 +193,25 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     catalog._last_resolved.clear()
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
     assert await catalog.resolve_always_loaded() == DEFAULT_PRELOAD
+
+
+@pytest.mark.anyio
+async def test_local_model_header_leaves_tools_to_be_searched(monkeypatch):
+    import llm_bawt.runtime_setting_resolution as rsr
+    from llm_bawt.mcp_server.bot_access_identity import BotAccessMiddleware
+
+    monkeypatch.setattr(catalog, "trusted_caller", lambda: None)
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", lambda *_a, **_k: {"default": ["x"]})
+    seen = []
+
+    async def app(_scope, _receive, _send):
+        seen.append(await catalog.resolve_always_loaded())
+
+    catalog._last_resolved.clear()
+    for headers in ([(b"x-llm-bawt-local-model", b"1")], []):
+        await BotAccessMiddleware(app)({"type": "http", "headers": headers}, None, None)
+    catalog._last_resolved.clear()
+    assert seen == [frozenset(), {"x"}]
 
 
 def test_published_schema_drops_null_filler_but_validation_accepts_null():

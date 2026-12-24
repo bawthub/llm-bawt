@@ -20,6 +20,7 @@ GLOBAL_READ_KEYS = (
     "skills_skill_token_cap",
     "skills_total_token_cap",
     "claude_code_disallowed_tools",
+    "claude_code_local_model_disallowed_tools",
     "maintenance_model",
     "extraction_model",
     "profile_maintenance_model",

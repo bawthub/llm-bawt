@@ -12,6 +12,8 @@ import pytest
 from agent_bridge.tool_policy import (
     CLAUDE_CODE_DISALLOWED_TOOLS_KEY,
     DEFAULT_DISALLOWED_TOOLS,
+    DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS,
+    LOCAL_MODEL_DISALLOWED_TOOLS_KEY,
     effective_disallowed_tools,
 )
 
@@ -55,6 +57,43 @@ class TestSettingDefinition:
         assert definition.type == "string_list"
         assert definition.storage == STORAGE_RUNTIME_SETTING
         assert definition.default == list(DEFAULT_DISALLOWED_TOOLS)
+
+
+class TestLocalModels:
+    """TASK-4044: a model on the user's own computer reads fewer tool definitions."""
+
+    def _sent(self, monkeypatch, provider, stored=None):
+        from llm_bawt.agent_backends.agent_bridge import AgentBridgeBackend
+        from llm_bawt.agent_backends.claude_code import ClaudeCodeBackend
+
+        monkeypatch.setattr(
+            "llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting",
+            lambda _config, key: (stored or {}).get(key),
+        )
+        sent: dict = {}
+        monkeypatch.setattr(AgentBridgeBackend, "stream_raw",
+                            lambda self, prompt, config, **_kw: sent.update(config) or iter(()))
+        ClaudeCodeBackend().stream_raw("hi", {
+            "model": "local/m", "system_prompt": "p", "system_prompt_pinned": True,
+            "access_path_provider": provider,
+        })
+        return sent["disallowed_tools"]
+
+    def test_only_local_models_go_without_the_extra_tools(self, monkeypatch):
+        base = list(DEFAULT_DISALLOWED_TOOLS)
+        assert self._sent(monkeypatch, "openrouter") == base
+        assert self._sent(monkeypatch, None) == base
+        assert self._sent(monkeypatch, "local") == base + list(DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS)
+
+    def test_the_operator_can_give_them_back(self, monkeypatch):
+        stored = {LOCAL_MODEL_DISALLOWED_TOOLS_KEY: []}
+        assert self._sent(monkeypatch, "local", stored) == list(DEFAULT_DISALLOWED_TOOLS)
+
+    def test_setting_default_matches_the_policy(self):
+        from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+        assert SETTING_DEFINITIONS[LOCAL_MODEL_DISALLOWED_TOOLS_KEY].default == list(
+            DEFAULT_LOCAL_MODEL_DISALLOWED_TOOLS)
 
 
 class TestGlobalResolution:
