@@ -216,6 +216,7 @@ def private_module_db(private_pg):
 def private_app_pg(private_pg, private_module_db):
     """Select the module's private DB, verify identity, then app-bootstrap."""
     from llm_bawt import prompt_registry
+    from llm_bawt.mcp_server import storage as mcp_storage
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.profiles import ProfileManager
     from llm_bawt.service.turn_logs import TurnLogStore
@@ -232,6 +233,8 @@ def private_app_pg(private_pg, private_module_db):
     # Config (and module DB) of whichever module called it first. Under xdist
     # a later module on the same worker would read a dropped database.
     patched.setattr(prompt_registry, "_DEFAULT_PROMPT_RESOLVER", None)
+    # get_storage() is one per process too, with the same binding.
+    patched.setattr(mcp_storage, "_storage", None)
     patched.setenv("LLM_BAWT_POSTGRES_HOST", str(socket))
     patched.setenv("LLM_BAWT_POSTGRES_PORT", PORT)
     patched.setenv("LLM_BAWT_POSTGRES_USER", "test_user")
