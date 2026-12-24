@@ -5,12 +5,12 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from bridge_command_support import command_for
 
 from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.models.message import Message
 from local_model_bridge.bridge import LocalModelBridge
+from tests.bridge_command_support import command_for
 
 HISTORY = [
     Message("user", "my dog is called Rex"),
