@@ -81,6 +81,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_runtime_settings_upsert_pg.py::",
     "test_new_session_receipt_pg.py::",
     "test_new_session_receipt_review_pg.py::",
+    "test_new_session_terminal_pg.py::",
     "test_new_session_typed_pg.py::",
     "test_new_session_typed_review_pg.py::",
     "test_new_session_typed_follow_up_pg.py::",
