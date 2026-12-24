@@ -214,6 +214,7 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
     def __init__(self):
         self._session_queue = SessionQueue()
         self._publisher = Mock()
+        self._app_api_url = ""
         self._proxy_base_url = None
         self._proxy_request_sessions = {}
         self._turn_phase_trackers = {}
