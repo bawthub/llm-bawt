@@ -41,7 +41,7 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils.alembic_state import upgrade_on_startup
 
-    # Dependencies matter: the migrations come first, as in the app; memory installs sessions and the two fresh FKs;
+    # Dependencies matter: the migrations come first, as in the app; memory's messages table references sessions;
     # model migration needs bot_profiles and creates the referenced catalog.
     return [
         ("utils.alembic_state:upgrade_on_startup", lambda: upgrade_on_startup(engine)),

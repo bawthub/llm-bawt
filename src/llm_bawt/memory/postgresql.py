@@ -30,7 +30,6 @@ from sqlalchemy import Column, DateTime, JSON, MetaData, String, Table, text
 
 from .base import MemoryBackend
 from .postgresql_messages import PostgreSQLMessageMixin
-from .session_unique_index import ensure_fresh_sessions_index
 from .message_store import (
     FORGOTTEN_PARENT,
     MESSAGES_PARENT,
@@ -40,7 +39,7 @@ from .message_store import (
     get_message_table,
     message_parent_indexes,
 )
-from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
+from ..utils.schema import SchemaBootstrapGuard
 # Compatibility export; policy and storage must use exactly the same mapping.
 from ..utils.bot_partition import sanitize_table_name as _sanitize_table_name
 
@@ -304,7 +303,7 @@ class PostgreSQLMemoryBackend(
     def _ensure_tables_exist(self) -> None:
         """Ensure the partitioned parents + this bot's partitions exist.
 
-        Shared parents/extensions/sessions are guarded per engine and embedding
+        Shared parents/extensions are guarded per engine and embedding
         dimension. Bot partitions are guarded separately by sanitized storage
         identity so distinct bots still provision independently.
 
@@ -324,10 +323,10 @@ class PostgreSQLMemoryBackend(
 
     @classmethod
     def provision_shared_schema(cls, engine: Any, embedding_dim: int) -> None:
-        """Provision bot-independent memory schema (parents, sessions).
+        """Provision the bot-independent memory schema (the parent tables).
 
         Needs no bot identity: app startup calls it so read-only paths on a
-        fresh install find ``sessions`` and the parents before any bot has
+        fresh install find the parents before any bot has
         written (TASK-2449). Bot partitions stay lazy.
         """
         def bootstrap_shared(conn) -> None:
@@ -338,83 +337,15 @@ class PostgreSQLMemoryBackend(
                 conn.execute(text("SELECT to_regclass('public.messages') IS NULL")).scalar_one()
             )
             ensure_parent_tables(conn, embedding_dim)
-            sessions_was_new = (
-                conn.dialect.name == "postgresql" and
-                conn.execute(text("SELECT to_regclass('public.sessions') IS NULL")).scalar_one()
-            )
+            # The parent table's FK to sessions (revision 0021). Never retrofit an
+            # existing messages parent at startup.
+            if messages_was_new:
+                conn.execute(text("""
+                    ALTER TABLE public.messages ADD CONSTRAINT fk_messages_session
+                    FOREIGN KEY (session_id) REFERENCES public.sessions(id)
+                    ON DELETE NO ACTION NOT DEFERRABLE
+                """))
 
-            # Shared sessions table (TASK-183). One row per session across
-            # all bots; promotes session_id from a bare UUID to a first-class
-            # entity with start/end timestamps and a status.
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id VARCHAR(36) PRIMARY KEY,
-                    bot_id VARCHAR(64) NOT NULL,
-                    user_id VARCHAR(64),
-                    started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    ended_at TIMESTAMP,
-                    archived_at TIMESTAMP,
-                    status VARCHAR(16) NOT NULL DEFAULT 'active',
-                    session_metadata JSONB
-                )
-            """))
-            # Columns added after the table first shipped (TASK-284 user_id,
-            # TASK-250 archived_at, TASK-3002 is_private). Catalog-checked:
-            # even a no-op ADD COLUMN IF NOT EXISTS takes ACCESS EXCLUSIVE on
-            # live sessions and deadlocked running turns after a restart
-            # (TASK-3320).
-            ensure_columns(conn, "sessions", {
-                "user_id": ("VARCHAR(64)", None),
-                "archived_at": ("TIMESTAMP", None),
-                "is_private": ("BOOLEAN NOT NULL DEFAULT FALSE", None),
-            })
-            # Idempotent legacy-data migration: retire the pre-TASK-250
-            # 'completed' status and stamp archived_at on any archived row
-            # still missing it (backfilled from ended_at). Zero rows touched
-            # on an already-migrated deployment.
-            conn.execute(text("""
-                UPDATE sessions
-                SET status = 'archived',
-                    archived_at = COALESCE(archived_at, ended_at)
-                WHERE status = 'completed'
-            """))
-            conn.execute(text("""
-                UPDATE sessions
-                SET archived_at = ended_at
-                WHERE status = 'archived'
-                  AND archived_at IS NULL
-                  AND ended_at IS NOT NULL
-            """))
-            # A no-op CREATE INDEX IF NOT EXISTS still takes SHARE on
-            # sessions, so only missing indexes are created (TASK-3320).
-            ensure_relations(conn, {
-                "idx_sessions_bot_started":
-                    "CREATE INDEX IF NOT EXISTS idx_sessions_bot_started ON sessions(bot_id, started_at)",
-                "idx_sessions_status":
-                    "CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
-                # TASK-284: the active-session lookup is keyed (bot_id, user_id)
-                # and filtered to the live thread.
-                "idx_sessions_bot_user_active":
-                    "CREATE INDEX IF NOT EXISTS idx_sessions_bot_user_active "
-                    "ON sessions(bot_id, user_id, status, started_at)",
-            })
-            # Enforce the cold-start race invariant on NEW databases. Existing
-            # tables without it require the explicit concurrent upgrade path;
-            # never build a potentially blocking index during app startup.
-            if conn.dialect.name == "postgresql":
-                ensure_fresh_sessions_index(conn, table_was_new=sessions_was_new)
-                # The parent exists before sessions, so its outgoing FK can
-                # only be installed after sessions. Never retrofit an existing
-                # messages parent at startup; that belongs to an explicit plan.
-                if messages_was_new:
-                    conn.execute(text("""
-                        ALTER TABLE public.messages ADD CONSTRAINT fk_messages_session
-                        FOREIGN KEY (session_id) REFERENCES public.sessions(id)
-                        ON DELETE NO ACTION NOT DEFERRABLE
-                    """))
-
-            from ..bot_session_state import BotSessionState
-            BotSessionState.ensure_schema(conn)
             from . import companion_digests, companion_moments
             companion_digests.ensure_schema(conn)
             companion_moments.ensure_schema(conn)

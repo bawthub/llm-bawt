@@ -247,7 +247,6 @@ class NewSessionReceipt:
             return None
         from .outbox import NewSessionOutbox
 
-        NewSessionOutbox(engine)
         receipt_id = str(uuid5(NAMESPACE_URL, f"new-session-receipt:{record.id}"))
         with engine.begin() as conn:
             row = conn.execute(text("""

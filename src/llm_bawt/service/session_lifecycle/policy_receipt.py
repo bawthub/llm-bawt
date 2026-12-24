@@ -77,7 +77,6 @@ class BotPolicyReceipt:
         from ...memory.postgresql import _sanitize_table_name
         from ...memory.session_reset_lineage import SessionResetLineage
 
-        NewSessionOutbox(engine)
         storage_bot = _sanitize_table_name(record.target_bot_id)
         receipt_id = str(uuid5(NAMESPACE_URL, f"new-session-policy-receipt:{record.id}"))
         message_id = str(uuid5(NAMESPACE_URL, f"new-session-policy-message:{record.id}"))
@@ -244,7 +243,6 @@ class BotPolicyReceipt:
                 return None
         else:
             return None
-        NewSessionOutbox(engine)
         storage_bot = _sanitize_table_name(intent.bot_id)
         receipt_id = str(uuid5(NAMESPACE_URL, f"new-session-policy-receipt:{record.id}"))
         with engine.begin() as conn:

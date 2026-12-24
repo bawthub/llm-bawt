@@ -13,13 +13,11 @@ DDL is performed by either proof.
 Do not run integration tests against an inherited DB URL or mistake the
 marker-deselected unit suite for SQL acceptance.
 
-The separate dependent source change establishes the active-session index
-on **fresh** `sessions` tables. An existing unindexed table fails bootstrap
-and requires the separately invoked `upgrade_sessions_one_active_index(engine)`
-(concurrent index build, no data repair or invalid-index deletion). The
-private tests exercise both paths, including concurrent first writes, NULL
-user identities, archived coexistence, conflicting definitions, and duplicate
-active-row failure. These tests never upgrade the operational database.
+Revision `0021_sessions` creates the one-active-session index. On an existing
+database that lacks it, or holds an invalid or different one, the revision
+archives all but the newest active session per bot and person, then builds it.
+`tests/test_alembic_sessions_pg.py` covers that, NULL
+user identities and archived coexistence on private databases.
 
 ## Cases still outside the gate
 

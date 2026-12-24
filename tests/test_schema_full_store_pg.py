@@ -32,7 +32,7 @@ TABLES = set("""
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
     home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs
     llm_response_records media_assets media_generations memory_ownership_activations messages
-    model_endpoints models ops_bell_outbox ops_host_access ops_jobs ops_operation_revisions
+    model_endpoints models new_session_event_outbox ops_bell_outbox ops_host_access ops_jobs ops_operation_revisions
     ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_versions prompt_occurrences prompt_schedules
     prompt_template_versions prompt_templates quiesce_run_sightings runtime_settings scheduled_jobs

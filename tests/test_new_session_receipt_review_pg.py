@@ -354,7 +354,6 @@ def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, s
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.service.turn_termination import TurnAbortCoordinator
 
-    NewSessionOutbox(rig.engine)
     claim = accepted_reset(rig, real_lifecycle, mode)
     # Stop committed, the app died before settling it, and terminal recovery did.
     audit = {"abort_request": {"source": source, "requested_at": "2026-01-01T00:00:00+00:00"}}

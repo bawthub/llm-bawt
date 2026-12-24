@@ -3672,7 +3672,3 @@ ALTER TABLE ONLY public.prompt_occurrences
 
 ALTER TABLE ONLY public.prompt_schedules
     ADD CONSTRAINT prompt_schedules_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.scheduled_jobs(id);
-
-
-
-

@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0020_turn_logs`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0021_sessions`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -25,7 +25,10 @@ reads (see "Changing an ops or gate table").
 `0020_turn_logs` owns the turn log family (`turn_logs`, `tool_call_records`,
 `tool_call_result_payloads`, `llm_response_records`, `worker_lifecycle_records`,
 `turn_changed_files`, `turn_diff_payloads`, `turn_egress_requests`, `session_resumption_receipts`).
-Nothing creates or alters these at runtime.
+`0021_sessions` owns `sessions` and `new_session_event_outbox`. Where the index that
+allows one active session per bot and person is missing or broken, it archives all but
+the newest active session of each pair and builds the index.
+Nothing creates or alters the 0020 and 0021 tables at runtime.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 

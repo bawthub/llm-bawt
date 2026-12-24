@@ -7,37 +7,14 @@ import logging
 
 from sqlalchemy import text
 
-from ...utils.schema import SchemaBootstrapGuard
 from ..runtime_switch_rotation import thread_switched_event
 
 log = logging.getLogger(__name__)
 
 
 class NewSessionOutbox:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine):
         self.engine = engine
-        if engine is not None:
-            self._schema_guard.run(engine, "new-session-outbox", self._bootstrap)
-
-    @staticmethod
-    def _bootstrap(conn) -> None:
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS new_session_event_outbox (
-                delivery_id VARCHAR(96) PRIMARY KEY,
-                bot_id VARCHAR(128) NOT NULL,
-                user_id VARCHAR(128) NOT NULL,
-                new_session_id VARCHAR(36) NOT NULL,
-                payload_json JSONB NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                published_at TIMESTAMPTZ
-            )
-        """))
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS ix_new_session_event_outbox_pending
-            ON new_session_event_outbox (created_at) WHERE published_at IS NULL
-        """))
 
     @staticmethod
     def enqueue(conn, *, delivery_id: str, bot_id: str, user_id: str,
