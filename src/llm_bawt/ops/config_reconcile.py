@@ -15,17 +15,17 @@ import re
 from urllib.parse import quote
 
 if __package__:
-    from .compose_config import apply_desired, canonical_hash, evaluate, selected_profile
+    from .compose_config import apply_desired, canonical_hash, evaluate, port_list, selected_profile
     from .compose_render import (COMPOSE_FILE, COMPOSE_SECRET_NAMES, MAX_COMPOSE_FILES, SAFE_PATH,
-                                 validate_compose_secrets, validate_interpolation_env)
+                                 label_files_valid, validate_compose_secrets, validate_interpolation_env)
     from .health_probe import validate_health_probe
     from .image_deploy import ImageDeployer, clone_create_body, release_from_labels
     from .sealed_container import demux_text
     from .service_identity import SPEC_PATTERNS, ComposeServiceRef
 else:  # standalone immutable worker
-    from compose_config import apply_desired, canonical_hash, evaluate, selected_profile
+    from compose_config import apply_desired, canonical_hash, evaluate, port_list, selected_profile
     from compose_render import (COMPOSE_FILE, COMPOSE_SECRET_NAMES, MAX_COMPOSE_FILES, SAFE_PATH,
-                                validate_compose_secrets, validate_interpolation_env)
+                                label_files_valid, validate_compose_secrets, validate_interpolation_env)
     from health_probe import validate_health_probe
     from image_deploy import ImageDeployer, clone_create_body, release_from_labels
     from sealed_container import demux_text
@@ -140,6 +140,22 @@ def valid_hashes(binding: dict) -> bool:
                     for k in ("current_config_hash", "desired_hash", "rendered_hash")))
 
 
+def base_binding(container: dict, image: dict, ref: str, result: dict) -> dict:
+    """The approval binding every config-reconcile kind starts from."""
+    return {"container_id": container["Id"], "image_id": image["Id"], "image_ref": ref,
+            "source": result["source"], "current_config_hash": current_config_hash(container, image),
+            "desired_hash": result["desired_hash"], "rendered_hash": result["rendered_hash"],
+            "drift": result["drift"], "mounts": result["mounts"], "display": result["display"]}
+
+
+def service_binding(container: dict, image: dict, ref: str, result: dict, tag: str, tag_moved) -> dict:
+    """:func:`base_binding` of a kind that swaps by running image ID."""
+    desired = result["desired"]
+    return {**base_binding(container, image, ref, result), "image_tag": tag, "image_tag_moved": bool(tag_moved(tag)),
+            "ports": port_list(desired["ports"]),
+            "depends_on": [f"{name}:{cond}" for name, cond in desired["depends_on"].items()]}
+
+
 def config_binding(spec: dict, container: dict, image: dict, renderer) -> tuple[dict, dict]:
     """``(public approval binding, private desired config)``; raises ValueError."""
     validate_config_spec(spec)
@@ -153,51 +169,88 @@ def config_binding(spec: dict, container: dict, image: dict, renderer) -> tuple[
     if not release or not all(release.values()):
         raise ValueError("config target has no verifiable release identity")
     result = evaluate(spec, container, image, renderer, ref, selected_profile(spec["compose_config"]))
-    binding = {"container_id": container["Id"], "image_id": image["Id"], "image_ref": ref,
-               "source": result["source"], "current_config_hash": current_config_hash(container, image),
-               "desired_hash": result["desired_hash"], "rendered_hash": result["rendered_hash"],
-               "drift": result["drift"], "mounts": result["mounts"], "display": result["display"],
-               "release": release}
-    return binding, result["desired"]
+    return {**base_binding(container, image, ref, result), "release": release}, result["desired"]
 
 
-def valid_config_binding(snapshot: dict) -> bool:
+def valid_binding(snapshot: dict, keys: frozenset, validate_spec, check) -> bool:
+    """Has the snapshot a binding of exactly ``keys`` whose shared fields are
+    well formed and whose kind-specific ones pass ``check(spec, binding)``?"""
     binding = snapshot.get("config")
-    if snapshot["spec"].get("action") != ACTION:
-        return binding is None
-    if snapshot["resolved_args"] != {} or not isinstance(binding, dict) or set(binding) != _BINDING_KEYS:
+    if not isinstance(binding, dict) or set(binding) != keys:
         return False
     try:
-        spec = validate_config_spec(snapshot["spec"])
-        source = binding["source"]
+        spec = validate_spec(snapshot["spec"])
         return (valid_hashes(binding)
-                and bool(re.fullmatch(re.escape(spec["image_repository"]) + r"@sha256:[0-9a-f]{64}", binding["image_ref"]))
-                and set(source) == {"project_dir", "compose_files"}
-                and source["compose_files"] == [f"{source['project_dir']}/{n}"
-                                                for n in spec["compose_config"]["compose_files"]]
+                and set(binding["source"]) == {"project_dir", "compose_files"}
                 and all(isinstance(x, str) for x in binding["drift"] + binding["mounts"])
                 and set(binding["display"]) == set(spec["display_values"])
-                and set(binding["release"]) == {"version", "source_sha", "workflow_run_id"}
-                and all(isinstance(v, str) and v for v in binding["release"].values()))
+                and bool(check(spec, binding)))
     except (TypeError, ValueError, KeyError, AttributeError):
         return False
 
 
-def approval_text(spec: dict, binding: dict, prefix: str | None) -> str:
-    """Approval card body: names, mounts and A1 enum values only."""
-    drift = ", ".join(binding["drift"]) or "none (verifies only)"
+def valid_service_binding(snapshot: dict, keys: frozenset, validate_spec, check, *,
+                          files_valid=lambda _spec, source: label_files_valid(
+                              source["project_dir"], source["compose_files"])) -> bool:
+    """:func:`valid_binding` for a :func:`service_binding`."""
+    def service_check(spec, binding):
+        return (type(binding["image_tag_moved"]) is bool
+                and bool(SAFE_PATH.fullmatch(binding["source"]["project_dir"]))
+                and files_valid(spec, binding["source"])
+                and all(isinstance(x, str) for x in binding["ports"] + binding["depends_on"])
+                and all(re.fullmatch(r"/[^\s]*", x) for x in binding.get("tmpfs", []))
+                and check(spec, binding))
+    return valid_binding(snapshot, keys, validate_spec, service_check)
+
+
+def valid_config_binding(snapshot: dict) -> bool:
+    if snapshot["spec"].get("action") != ACTION:
+        return snapshot.get("config") is None
+
+    def check(spec, binding):
+        source = binding["source"]
+        return (bool(re.fullmatch(re.escape(spec["image_repository"]) + r"@sha256:[0-9a-f]{64}", binding["image_ref"]))
+                and source["compose_files"] == [f"{source['project_dir']}/{n}"
+                                                for n in spec["compose_config"]["compose_files"]]
+                and set(binding["release"]) == {"version", "source_sha", "workflow_run_id"}
+                and all(isinstance(v, str) and v for v in binding["release"].values()))
+    return snapshot["resolved_args"] == {} and valid_binding(snapshot, _BINDING_KEYS, validate_config_spec, check)
+
+
+def approval_card(spec: dict, binding: dict, title: str, *, image: str, trust: str = "", source: str = "",
+                  no_drift: str = "none (verifies only)", extra: str = "", lead: str = "", note: str = "",
+                  verifies: str = "health") -> str:
+    """The approval card of every config-reconcile kind: names, ports, mounts
+    and A1 enum values only. Kinds add whole lines: ``trust`` above the target,
+    ``image`` under it, ``source`` after the Compose files, ``extra`` before the
+    shown values; ``lead`` and ``note`` surround the no-build sentence."""
     shown = ", ".join(f"{k}={v}" for k, v in sorted(binding["display"].items())) or "none"
-    return (f"{prefix or 'Authorize same-image configuration reconcile?'}\n"
-            f"Target: {spec['container_name']} ({binding['container_id']})\n"
-            f"Unchanged image: {binding['image_ref']}\n"
-            f"Compose source: {', '.join(binding['source']['compose_files'])}\n"
-            f"Drift (names only): {drift}\n"
-            f"Mounts after: {'; '.join(binding['mounts']) or 'none'}\n"
+    ports = (f"Ports after: {', '.join(binding['ports']) or 'none'}\n"
+             f"Requires running: {', '.join(binding['depends_on']) or 'nothing'} (never restarted)\n"
+             ) if "ports" in binding else ""
+    tmpfs = f"Tmpfs after: {', '.join(binding['tmpfs']) or 'none'}\n" if "tmpfs" in binding else ""
+    return (f"{title}\n{trust}"
+            f"Target: {spec['container_name']} ({binding['container_id']})\n{image}"
+            f"Compose source: {', '.join(binding['source']['compose_files'])}\n{source}"
+            f"Drift (names only): {', '.join(binding['drift']) or no_drift}\n{ports}"
+            f"Mounts after: {'; '.join(binding['mounts']) or 'none'}\n{tmpfs}{extra}"
             f"Shown values: {shown}\n"
             f"Fingerprints: current {binding['current_config_hash'][:16]}, desired {binding['desired_hash'][:16]}\n"
-            "No build or pull. Environment values other than those shown are never displayed. "
-            "Restores the previous container if health or release verification fails. "
+            f"{lead}No build or pull. Environment values other than those shown are never displayed. {note}"
+            f"Restores the previous container if {verifies} verification fails. "
             "Any change to the container or the rendered configuration cancels execution.")
+
+
+def running_image_line(binding: dict, tag_name: str, names: str, separate: str) -> str:
+    """The running image a :func:`service_binding` keeps, and whether its tag moved."""
+    moved = (f"Note: tag {binding['image_tag']} now names a different local {names}. This keeps the RUNNING "
+             f"image; {separate} is separate.\n") if binding["image_tag_moved"] else ""
+    return f"Unchanged image: {binding['image_id']} ({tag_name} {binding['image_tag']})\n{moved}"
+
+
+def approval_text(spec: dict, binding: dict, prefix: str | None) -> str:
+    return approval_card(spec, binding, prefix or "Authorize same-image configuration reconcile?",
+                         image=f"Unchanged image: {binding['image_ref']}\n", verifies="health or release")
 
 
 class ConfigReconciler(ImageDeployer):
@@ -301,7 +354,7 @@ class ConfigReconciler(ImageDeployer):
         return text if _STAT.fullmatch(text) else "unreadable"
 
 
-__all__ = ["ACTION", "SCHEMA", "WORKER_CAPABILITY_LABEL", "ConfigReconciler", "approval_text",
-           "check_compose_identity", "config_binding", "current_config_hash", "valid_config_binding",
-           "valid_hashes", "validate_compose_config", "validate_config_spec", "validate_renderer_image",
-           "validate_target_fields"]
+__all__ = ["ACTION", "SCHEMA", "WORKER_CAPABILITY_LABEL", "ConfigReconciler", "approval_card", "approval_text",
+           "check_compose_identity", "config_binding", "current_config_hash", "running_image_line",
+           "service_binding", "valid_config_binding", "valid_service_binding", "validate_compose_config",
+           "validate_config_spec", "validate_renderer_image", "validate_target_fields"]

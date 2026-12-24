@@ -30,18 +30,16 @@ spec parts:
 """
 from __future__ import annotations
 
-import re
-
 if __package__:
     from .app_config_reconcile import (HEALTH_PATTERNS, SourceGuardedReconciler, validate_health_value,
                                        validate_label_compose_config)
     from .health_probe import DOCKER_HEALTH, validate_health_probe
     from .source_state import (compose_source_plan, source_commit, valid_source_commit,
                                validate_compose_source_spec)
-    from .compose_config import PINNED_PROCESS_PROFILE, evaluate, port_list
-    from .compose_render import SAFE_PATH, label_files_valid
-    from .config_reconcile import (CONTAINER_NAME_PATTERN, check_compose_identity, current_config_hash,
-                                   valid_hashes, validate_target_fields)
+    from .compose_config import PINNED_PROCESS_PROFILE, evaluate
+    from .config_reconcile import (CONTAINER_NAME_PATTERN, approval_card, check_compose_identity,
+                                   running_image_line, service_binding, valid_service_binding,
+                                   validate_target_fields)
     from .service_identity import SPEC_PATTERNS
 else:  # standalone immutable worker
     from app_config_reconcile import (HEALTH_PATTERNS, SourceGuardedReconciler, validate_health_value,
@@ -49,10 +47,10 @@ else:  # standalone immutable worker
     from health_probe import DOCKER_HEALTH, validate_health_probe
     from source_state import (compose_source_plan, source_commit, valid_source_commit,
                               validate_compose_source_spec)
-    from compose_config import PINNED_PROCESS_PROFILE, evaluate, port_list
-    from compose_render import SAFE_PATH, label_files_valid
-    from config_reconcile import (CONTAINER_NAME_PATTERN, check_compose_identity, current_config_hash,
-                                  valid_hashes, validate_target_fields)
+    from compose_config import PINNED_PROCESS_PROFILE, evaluate
+    from config_reconcile import (CONTAINER_NAME_PATTERN, approval_card, check_compose_identity,
+                                  running_image_line, service_binding, valid_service_binding,
+                                  validate_target_fields)
     from service_identity import SPEC_PATTERNS
 
 ACTION = "reconcile_tagged_config"
@@ -135,14 +133,8 @@ def tagged_config_binding(spec: dict, container: dict, image: dict, renderer, *,
         raise ValueError("tagged config target must run its declared image tag")
     result = evaluate(spec, container, image, renderer, tag, PINNED_PROCESS_PROFILE)
     desired = result["desired"]
-    binding = {"container_id": container["Id"], "image_id": image["Id"], "image_ref": ref,
-               "image_tag": tag, "image_tag_moved": bool(tag_moved(tag)), "source": result["source"],
-               "current_config_hash": current_config_hash(container, image),
-               "desired_hash": result["desired_hash"], "rendered_hash": result["rendered_hash"],
-               "drift": result["drift"], "mounts": result["mounts"],
-               "tmpfs": sorted(desired.get("tmpfs", {})), "ports": port_list(desired["ports"]),
-               "depends_on": [f"{name}:{cond}" for name, cond in desired["depends_on"].items()],
-               "display": result["display"], "source_commit": None}
+    binding = {**service_binding(container, image, ref, result, tag, tag_moved),
+               "tmpfs": sorted(desired.get("tmpfs", {})), "source_commit": None}
     if source_guarded(spec):
         head = source_checker.check(result["source"]["project_dir"], compose_source_plan(result["source"]))
         binding["source_commit"] = source_commit(spec, head)
@@ -150,50 +142,19 @@ def tagged_config_binding(spec: dict, container: dict, image: dict, renderer, *,
 
 
 def valid_tagged_binding(snapshot: dict) -> bool:
-    binding = snapshot.get("config")
-    if snapshot["resolved_args"] != {} or not isinstance(binding, dict) or set(binding) != _BINDING_KEYS:
-        return False
-    try:
-        spec = validate_tagged_spec(snapshot["spec"])
-        source = binding["source"]
-        lists = binding["drift"] + binding["mounts"] + binding["tmpfs"] + binding["ports"] + binding["depends_on"]
-        return (valid_hashes(binding)
-                and binding["image_tag"] == spec["image_tag"]
+    def check(spec, binding):
+        return (binding["image_tag"] == spec["image_tag"]
                 and binding["image_ref"] in (spec["image_tag"], binding["image_id"])
-                and type(binding["image_tag_moved"]) is bool
-                and set(source) == {"project_dir", "compose_files"}
-                and bool(SAFE_PATH.fullmatch(source["project_dir"]))
-                and label_files_valid(source["project_dir"], source["compose_files"])
-                and all(isinstance(x, str) for x in lists)
-                and all(re.fullmatch(r"/[^\s]*", x) for x in binding["tmpfs"])
-                and set(binding["display"]) == set(spec["display_values"])
                 and (valid_source_commit(spec, binding["source_commit"]) if source_guarded(spec)
                      else binding["source_commit"] is None))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return False
+    return (snapshot["resolved_args"] == {}
+            and valid_service_binding(snapshot, _BINDING_KEYS, validate_tagged_spec, check))
 
 
 def approval_text(spec: dict, binding: dict, prefix: str | None) -> str:
-    """Approval card body: names, ports, mounts and A1 enum values only."""
-    drift = ", ".join(binding["drift"]) or "none (verifies only)"
-    shown = ", ".join(f"{k}={v}" for k, v in sorted(binding["display"].items())) or "none"
-    moved = (f"Note: tag {binding['image_tag']} now names a different local image. This keeps the RUNNING "
-             "image; upgrading it is separate.\n") if binding["image_tag_moved"] else ""
-    return (f"{prefix or 'Authorize same-image service configuration reconcile?'}\n"
-            f"Target: {spec['container_name']} ({binding['container_id']})\n"
-            f"Unchanged image: {binding['image_id']} (tag {binding['image_tag']})\n{moved}"
-            f"Compose source: {', '.join(binding['source']['compose_files'])}\n"
-            f"{_commit_line(binding['source_commit'])}"
-            f"Drift (names only): {drift}\n"
-            f"Ports after: {', '.join(binding['ports']) or 'none'}\n"
-            f"Requires running: {', '.join(binding['depends_on']) or 'nothing'} (never restarted)\n"
-            f"Mounts after: {'; '.join(binding['mounts']) or 'none'}\n"
-            f"Tmpfs after: {', '.join(binding['tmpfs']) or 'none'}\n"
-            f"Shown values: {shown}\n"
-            f"Fingerprints: current {binding['current_config_hash'][:16]}, desired {binding['desired_hash'][:16]}\n"
-            "No build or pull. Environment values other than those shown are never displayed. "
-            "Restores the previous container if health verification fails. "
-            "Any change to the container or the rendered configuration cancels execution.")
+    return approval_card(spec, binding, prefix or "Authorize same-image service configuration reconcile?",
+                         image=running_image_line(binding, "tag", "image", "upgrading it"),
+                         source=_commit_line(binding["source_commit"]))
 
 
 def _commit_line(commit) -> str:

@@ -36,12 +36,11 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 if __package__:
     from . import import_preflight
     from .compose_config import (BUILT_PROFILE, GPU_BUILT_PROFILE, ComposeError, built_image_tag, evaluate,
-                                gpu_preflight, gpu_verify, port_list)
-    from .compose_render import (OPS_JOB_LABEL, SAFE_PATH, label_files_valid, overlay_files_valid, overlay_paths,
-                                 validate_adopt_paths, validate_compose_secrets,
-                                 validate_interpolation_env)
-    from .config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, check_compose_identity,
-                                   current_config_hash, valid_hashes, validate_renderer_image,
+                                gpu_preflight, gpu_verify)
+    from .compose_render import (OPS_JOB_LABEL, overlay_files_valid, overlay_paths, validate_adopt_paths,
+                                 validate_compose_secrets, validate_interpolation_env)
+    from .config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, approval_card, check_compose_identity,
+                                   running_image_line, service_binding, valid_service_binding, validate_renderer_image,
                                    validate_target_fields)
     from .health_probe import DOCKER_HEALTH
     from .image_deploy import ImageDeployer, StepError
@@ -51,12 +50,11 @@ if __package__:
 else:  # standalone immutable worker
     import import_preflight
     from compose_config import (BUILT_PROFILE, GPU_BUILT_PROFILE, ComposeError, built_image_tag, evaluate,
-                                gpu_preflight, gpu_verify, port_list)
-    from compose_render import (OPS_JOB_LABEL, SAFE_PATH, label_files_valid, overlay_files_valid, overlay_paths,
-                                 validate_adopt_paths, validate_compose_secrets,
-                                validate_interpolation_env)
-    from config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, check_compose_identity,
-                                  current_config_hash, valid_hashes, validate_renderer_image,
+                                gpu_preflight, gpu_verify)
+    from compose_render import (OPS_JOB_LABEL, overlay_files_valid, overlay_paths, validate_adopt_paths,
+                                validate_compose_secrets, validate_interpolation_env)
+    from config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, approval_card, check_compose_identity,
+                                  running_image_line, service_binding, valid_service_binding, validate_renderer_image,
                                   validate_target_fields)
     from health_probe import DOCKER_HEALTH
     from image_deploy import ImageDeployer, StepError
@@ -259,15 +257,9 @@ def app_config_binding(spec: dict, container: dict, image: dict, renderer, *,
         raise ValueError("app config target must run its own Compose-built image")
     plan = source_plan(spec, result["source"], container, image, desired)
     head = source_checker.check(result["source"]["project_dir"], plan)
-    binding = {"container_id": container["Id"], "image_id": image["Id"], "image_ref": ref,
-               "image_tag": tag, "image_tag_moved": bool(tag_moved(tag)), "source": result["source"],
-               "current_config_hash": current_config_hash(container, image),
-               "desired_hash": result["desired_hash"], "rendered_hash": result["rendered_hash"],
-               "drift": result["drift"], "mounts": result["mounts"], "ports": port_list(desired["ports"]),
-               "depends_on": [f"{name}:{cond}" for name, cond in desired["depends_on"].items()],
+    binding = {**service_binding(container, image, ref, result, tag, tag_moved),
                "security_opt": list(desired.get("security_opt", [])),
-               "display": result["display"], "source_commit": source_commit(spec, head),
-               "classification": plan["classification"]}
+               "source_commit": source_commit(spec, head), "classification": plan["classification"]}
     return binding, desired
 
 
@@ -278,6 +270,13 @@ def valid_image_tag(spec: dict, tag) -> bool:
         return built_image_tag(tag) == tag
     except ValueError:
         return False
+
+
+def valid_built_image(spec: dict, binding: dict) -> bool:
+    """The container was created from its own Compose-built image, by tag or ID."""
+    return (valid_image_tag(spec, binding["image_tag"])
+            and (binding["image_ref"] == binding["image_id"]
+                 or binding["image_ref"] in image_refs(binding["image_tag"])))
 
 
 def newly_trusted(classification: dict, previous) -> dict | None:
@@ -306,30 +305,17 @@ def snapshot_approval_text(snapshot: dict, prefix: str | None) -> str:
 
 
 def valid_app_binding(snapshot: dict) -> bool:
-    binding = snapshot.get("config")
-    if (not isinstance(binding, dict) or set(binding) != _BINDING_KEYS
-            or "newly_trusted" not in snapshot or not valid_image_swap(snapshot)):
-        return False
-    try:
-        spec = validate_app_spec(snapshot["spec"])
-        source = binding["source"]
-        lists = (binding["drift"] + binding["mounts"] + binding["ports"] + binding["depends_on"]
-                 + binding["security_opt"])
-        return (valid_hashes(binding)
-                and valid_image_tag(spec, binding["image_tag"])
-                and (binding["image_ref"] == binding["image_id"]
-                     or binding["image_ref"] in image_refs(binding["image_tag"]))
-                and type(binding["image_tag_moved"]) is bool
-                and set(source) == {"project_dir", "compose_files"}
-                and bool(SAFE_PATH.fullmatch(source["project_dir"]))
-                and overlay_files_valid(spec["compose_config"], source["project_dir"], source["compose_files"])
-                and all(isinstance(x, str) for x in lists)
-                and set(binding["display"]) == set(spec["display_values"])
+    def check(spec, binding):
+        return (valid_built_image(spec, binding)
+                and all(isinstance(x, str) for x in binding["security_opt"])
                 and valid_source_commit(spec, binding["source_commit"])
                 and valid_classification(spec, binding["classification"])
                 and _valid_newly_trusted(snapshot["newly_trusted"], binding["classification"]))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return False
+    return ("newly_trusted" in snapshot and valid_service_binding(
+        snapshot, _BINDING_KEYS, validate_app_spec, check,
+        files_valid=lambda spec, source: overlay_files_valid(
+            spec["compose_config"], source["project_dir"], source["compose_files"]))
+        and valid_image_swap(snapshot))
 
 
 def _names(values) -> str:
@@ -382,46 +368,34 @@ def _overlay_text(spec: dict) -> str:
             + (f"Adopts a container labelled: {', '.join(adopt)} (matched only, never read)\n" if adopt else ""))
 
 
+def _image_swap_text(spec: dict, binding: dict, swap: dict) -> str:
+    restores = (f" (restores the image before deploy job {swap['deploy_job_id']})" if swap["deploy_job_id"] else "")
+    houses = ("Then every running house (house-*) moves onto the same image, one at a time; a house "
+              "that fails keeps its previous container and is reported.\n"
+              if spec.get("houses_follow") is True else "")
+    return (f"IMAGE {swap['mode'].upper()}: {swap['from_image_id']} -> {swap['target_image_id']}{restores}\n"
+            f"Compose tag {binding['image_tag']} moves to it after a healthy swap; "
+            f"local image only, never pulled.\n{houses}")
+
+
 def approval_text(spec: dict, binding: dict, prefix: str | None, *, operation: dict, newly_trusted,
                   image_swap: dict | None = None) -> str:
-    """Approval card body: names, ports, mounts and A1 enum values only."""
-    drift = ", ".join(binding["drift"]) or "none (recreates to load the approved source)"
-    shown = ", ".join(f"{k}={v}" for k, v in sorted(binding["display"].items())) or "none"
-    moved = (f"Note: tag {binding['image_tag']} now names a different local build. This keeps the RUNNING "
-             "image; rebuilding and redeploying is separate.\n") if binding["image_tag_moved"] else ""
     commit = binding["source_commit"]
-    return (f"{prefix or 'Authorize same-image app configuration reconcile?'}\n"
-            f"{trust_text(binding, operation, newly_trusted)}"
-            f"Target: {spec['container_name']} ({binding['container_id']})\n"
-            + (f"Unchanged image: {binding['image_id']} (Compose tag {binding['image_tag']})\n{moved}"
-               if image_swap is None else
-               f"IMAGE {image_swap['mode'].upper()}: {image_swap['from_image_id']} -> {image_swap['target_image_id']}"
-               + (f" (restores the image before deploy job {image_swap['deploy_job_id']})"
-                  if image_swap["deploy_job_id"] else "")
-               + f"\nCompose tag {binding['image_tag']} moves to it after a healthy swap; "
-                 "local image only, never pulled.\n"
-               + ("Then every running house (house-*) moves onto the same image, one at a time; a house "
-                  "that fails keeps its previous container and is reported.\n"
-                  if spec.get("houses_follow") is True else ""))
-            +
-            f"Source: github.com/{commit['repository']} {commit['branch']} @ {commit['head']} "
-            "(published, clean)\n"
-            f"Compose source: {', '.join(binding['source']['compose_files'])}\n"
-            + _overlay_text(spec) +
-            f"Drift (names only): {drift}\n"
-            f"Ports after: {', '.join(binding['ports']) or 'none'}\n"
-            f"Requires running: {', '.join(binding['depends_on']) or 'nothing'} (never restarted)\n"
-            f"Mounts after: {'; '.join(binding['mounts']) or 'none'}\n"
-            f"Security options after: {', '.join(binding['security_opt']) or 'none'}\n"
-            f"Shown values: {shown}\n"
-            f"Fingerprints: current {binding['current_config_hash'][:16]}, desired {binding['desired_hash'][:16]}\n"
-            "No build or pull. Environment values other than those shown are never displayed. "
-            "A config match cannot prove which bind-mounted source the process loaded; this target "
-            "is recreated even when configuration already matches. "
-            "Recreating this target cuts its in-flight requests and ALL sessions it hosts "
-            "(including every agent session on a bridge); the outcome is recorded "
-            "by the ops reconciler. Restores the previous container if health verification fails. "
-            "Any change to the container or the rendered configuration cancels execution.")
+    image = (running_image_line(binding, "Compose tag", "build", "rebuilding and redeploying")
+             if image_swap is None else _image_swap_text(spec, binding, image_swap))
+    return approval_card(
+        spec, binding, prefix or "Authorize same-image app configuration reconcile?",
+        trust=trust_text(binding, operation, newly_trusted),
+        image=f"{image}Source: github.com/{commit['repository']} {commit['branch']} @ {commit['head']} "
+              "(published, clean)\n",
+        source=_overlay_text(spec),
+        no_drift="none (recreates to load the approved source)",
+        extra=f"Security options after: {', '.join(binding['security_opt']) or 'none'}\n",
+        note="A config match cannot prove which bind-mounted source the process loaded; this target "
+             "is recreated even when configuration already matches. "
+             "Recreating this target cuts its in-flight requests and ALL sessions it hosts "
+             "(including every agent session on a bridge); the outcome is recorded "
+             "by the ops reconciler. ")
 
 
 class ServiceConfigReconciler(ConfigReconciler):
