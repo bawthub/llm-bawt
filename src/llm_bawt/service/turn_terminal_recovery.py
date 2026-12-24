@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from threading import Event
 
 from redis.exceptions import RedisError
@@ -46,6 +47,21 @@ async def retained_terminal(redis, row, boot_id):
     except (RedisError, TimeoutError, RunContractError, UnicodeError):
         # Unknown is not exit proof, and never invents a successful response.
         return None
+
+
+def settle_reset_reply(engine, row, content):
+    """Finish what the lost worker owed a reset the bridge already completed.
+
+    Records the retained acknowledgement (a no-op if the worker got that far)
+    and gives a bare reset the app's own confirmation. Never resets again.
+    """
+    from .session_lifecycle.receipt import NewSessionReceipt
+
+    NewSessionReceipt.record_provider_ack(
+        engine, request_id=row.agent_request_id, bot_id=row.bot_id, event=content.reset_ack,
+    )
+    confirmation = NewSessionReceipt.frozen_text(engine, turn_id=row.id)
+    return content if confirmation is None else replace(content, response_text=confirmation)
 
 
 async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=None, resume=None):
@@ -142,6 +158,9 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
             # Existing request/backend validation preserves truthful independent
             # execution-exit evidence; this is not a terminal-content rewrite.
             await asyncio.to_thread(execution.record_exit, terminal.to_dict())
+        if content is not None and content.reset_ack is not None and not content.cancelled:
+            content = await asyncio.to_thread(settle_reset_reply, protocol.engine, row, content)
+            follower.check()
         # Re-read canonical partial/interaction/tool state after the bounded
         # waits. A competing Stop/commit causes fence loss instead of overwrite.
         evidence = await asyncio.to_thread(load_recovery_evidence, protocol, follower.lease)

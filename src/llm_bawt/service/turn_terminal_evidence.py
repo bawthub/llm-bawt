@@ -68,16 +68,12 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
     """Use durable partials on incomplete replay, never append a replay suffix.
 
     Interaction rows are read, not reconstructed: replay must never recreate an
-    approval/question/reset side effect. Missing required receipts force error.
+    approval/question side effect. Missing required receipts force error.
     Tools merge by stable SDK/call identity; unknown results remain explicit.
     """
     row = evidence.row
     if evidence.limited:
         incomplete_reason = incomplete_reason or "recovery_evidence_limit"
-    if content is not None and content.reset_ack:
-        # Reset receipt owns app-authored text and must be integrated before
-        # protocol rollout to reset turns. Never replay that receipt writer.
-        incomplete_reason = incomplete_reason or "recovery_reset_receipt_unresolved"
     questions = {item.tool_use_id: item for item in evidence.questions}
     approvals = {item.id: item for item in evidence.approvals}
     if content is not None:

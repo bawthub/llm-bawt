@@ -12,7 +12,7 @@ from sqlalchemy import event, text
 
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.session_lifecycle.outbox import NewSessionOutbox
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION, NewSessionReceipt
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -38,15 +38,17 @@ def pending_receipt(rig, real_lifecycle):
             VALUES (:bot, :id, 'user', '/new', 2, :session, 'bot', 'system')
         """), {"bot": rig.bot, "id": claim.user_message_id, "session": successor})
         conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
-            VALUES (:bot, :id, 'assistant', 'untrusted bridge prose', 3, :session)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": successor})
+            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
+                                  author_entity_type, author_entity_id)
+            VALUES (:bot, :id, 'assistant', :reply, 3, :session, 'bot', :bot)
+        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": successor,
+               "reply": RESET_CONFIRMATION})
         conn.execute(text("""
             UPDATE turn_logs SET status='ok', ended_at=now(),
-                response_text='untrusted bridge prose', assistant_message_id=:assistant,
+                response_text=:reply, assistant_message_id=:assistant,
                 trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,
-               "turn": claim.turn_id})
+               "turn": claim.turn_id, "reply": RESET_CONFIRMATION})
     outbox = NewSessionOutbox(rig.engine)
     event = SimpleNamespace(
         run_id=payload["inter_bot_bridge_request_id"], provider="claude-code",
@@ -259,7 +261,7 @@ def test_receipt_and_event_insert_roll_back_together(pending_receipt):
         event.remove(state.rig.engine, "before_cursor_execute", reject_event)
     with state.rig.engine.connect() as conn:
         assert conn.execute(text("SELECT content FROM messages WHERE bot_id=:bot AND id=:id"),
-                            {"bot": state.rig.bot, "id": state.payload["assistant_message_id"]}).scalar_one() == "untrusted bridge prose"
+                            {"bot": state.rig.bot, "id": state.payload["assistant_message_id"]}).scalar_one() == RESET_CONFIRMATION
         metadata = conn.execute(text("SELECT metadata_json FROM inter_bot_deliveries WHERE id=:id"),
                                 {"id": state.claim.id}).scalar_one()
         assert "new_session_receipt" not in metadata

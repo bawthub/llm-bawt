@@ -185,11 +185,11 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
 
 
 def finalizer_context(store, monkeypatch, *, partial="partial"):
-    svc = SimpleNamespace(_turn_log_store=store, _resolve_turn_token_usage=lambda *args: {}, _update_turn_log=store.update_turn)
+    svc = SimpleNamespace(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {}, _update_turn_log=store.update_turn)
     def persist(**kwargs):
         store.update_turn(turn_id="turn", status=kwargs.get("status", "ok"), end_reason=kwargs.get("end_reason"), response_text=kwargs["response_text"])
     svc._finalize_turn = persist
-    ctx = SimpleNamespace(svc=svc, turn_log_id="turn", timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
+    ctx = SimpleNamespace(svc=svc, turn_log_id="turn", bridge_reset_action=None, timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
     monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.append(value))
     return ctx
 

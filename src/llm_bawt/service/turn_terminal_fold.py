@@ -27,7 +27,7 @@ class ReplayContent:
     abort_cause: str | None
     error_text: str | None
     interactions: tuple[AgentEvent, ...]
-    reset_ack: bool
+    reset_ack: AgentEvent | None
 
 
 class IncompleteReplay(ValueError):
@@ -93,7 +93,7 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
     attachments: dict[str, dict] = {}
     interactions: list[AgentEvent] = []
     token_usage = None
-    assistant_done = cancelled = reset_ack = False
+    assistant_done = cancelled = False
     error_text = None
 
     for event in replay.events:
@@ -103,7 +103,6 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
         elif kind is Kind.ASSISTANT_DONE:
             assistant_done = True
             cancelled = cancelled or (event.raw or {}).get("end_reason") == "aborted"
-            reset_ack = reset_ack or bool((event.raw or {}).get("new_session_ack"))
         elif kind in (Kind.TOOL_START, Kind.TOOL_END):
             # Anonymous observations are kept separately rather than guessing
             # a name/LIFO pairing across concurrent calls. Durable reconciliation
@@ -137,5 +136,6 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
         attachments=tuple(attachments.values()), assistant_done=assistant_done,
         cancelled=cancelled, abort_cause=abort_cause_of(aggregate.raw) if cancelled else None,
         error_text=error_text,
-        interactions=tuple(interactions), reset_ack=reset_ack,
+        interactions=tuple(interactions),
+        reset_ack=deepcopy(aggregate) if (aggregate.raw or {}).get("new_session_ack") else None,
     )

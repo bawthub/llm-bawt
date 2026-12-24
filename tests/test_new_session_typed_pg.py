@@ -34,7 +34,7 @@ def _admit(rig, *, explicit: bool = False):
     return deliveries, deliveries.get(decision.delivery_id)
 
 
-def _finish_bridge(rig, deliveries, record):
+def _finish_bridge(rig, deliveries, record, *, reply=RESET_CONFIRMATION):
     claim = deliveries.claim_next(rig.bot, claim_owner="fixture", steer_capable=False)
     assert claim is not None and claim.id == record.id
     assert deliveries.mark_transport_accepted(claim.id, claim.claim_token)
@@ -53,15 +53,17 @@ def _finish_bridge(rig, deliveries, record):
         """), {"bot": rig.bot, "id": claim.user_message_id,
                "session": new_id, "user": rig.user})
         conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
-            VALUES (:bot, :id, 'assistant', 'bridge prose', 3, :session)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id})
+            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
+                                  author_entity_type, author_entity_id)
+            VALUES (:bot, :id, 'assistant', :reply, 3, :session, 'bot', :bot)
+        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
+               "reply": reply})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text='bridge prose',
+            UPDATE turn_logs SET status='ok', response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(),
                 trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"],
-               "trigger": claim.user_message_id, "turn": claim.turn_id})
+               "trigger": claim.user_message_id, "turn": claim.turn_id, "reply": reply})
     event = SimpleNamespace(
         run_id=payload["inter_bot_bridge_request_id"], provider="claude-code",
         trigger_message_id=claim.user_message_id,
@@ -114,7 +116,7 @@ def test_typed_command_admission_to_dispatcher_receipt(rig):
 
 def test_typed_command_missing_bridge_ack_fails_closed(rig):
     deliveries, record = _admit(rig)
-    claim, payload, _new_id, _event = _finish_bridge(rig, deliveries, record)
+    claim, payload, _new_id, _event = _finish_bridge(rig, deliveries, record, reply="bridge prose")
     delivered = deliveries.mark_delivered(claim.id, claim.claim_token,
                                           response_model="fixture", response_chars=12)
     dispatcher = _dispatcher(deliveries)

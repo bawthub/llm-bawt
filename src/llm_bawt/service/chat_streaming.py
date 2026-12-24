@@ -323,7 +323,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             return TurnHandle(model_alias, receipt=decision.receipt())
         from .turn_terminal_admission import direct_protocol_options
         protocol_options = await direct_protocol_options(
-            self.config, bot_id, request, user_prompt, admission_claim,
+            self.config, bot_id, request, admission_claim,
         )
         from ..sessions.persistence import bind_turn_for_session
         # TASK-3002: bind the turn's session sink before its first write.

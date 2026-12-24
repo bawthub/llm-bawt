@@ -384,9 +384,6 @@ async def dispatch_mcp_result_continuation(
         protocol_options = {}
         if await asyncio.to_thread(
             protocol_admission_enabled, service.config, row.bot_id,
-            user_prompt=request.messages[0].content,
-            session_policy=getattr(request, "inter_bot_session_policy", None),
-            reset_only=bool(getattr(request, "inter_bot_reset_only", False)),
             session_id=request.session_id,
         ):
             protocol_options = {"terminal_protocol": True,

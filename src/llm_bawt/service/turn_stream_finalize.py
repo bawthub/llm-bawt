@@ -548,6 +548,18 @@ class TurnStreamFinalizer:
             row = ctx.svc._pending_question_store.get(question)
             if row is not None and row.live_deadline and row.status in ("answered", "skipped"):
                 question = None
+        if not cancelled and not error_text and ctx.bridge_reset_action == "reset_only":
+            from ..utils.db import get_shared_engine
+            from .session_lifecycle.receipt import NewSessionReceipt
+
+            # The app writes this reply; the bridge's words for it are not saved.
+            try:
+                response = NewSessionReceipt.frozen_text(
+                    get_shared_engine(ctx.svc.config), turn_id=ctx.turn_log_id) or response
+            except Exception:
+                # Recovery reads the same record once the database answers.
+                log.exception("Reset confirmation lookup failed for %s", ctx.turn_log_id)
+                return
         if cancelled:
             status, reason = "aborted", "aborted"
         elif error_text:

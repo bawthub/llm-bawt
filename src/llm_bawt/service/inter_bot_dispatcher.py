@@ -1078,8 +1078,12 @@ class InterBotDeliveryDispatcher:
             await asyncio.gather(heartbeat, return_exceptions=True)
 
     async def _finish_delivered(self, record: DeliveryRecord) -> None:
-        """A delivered reset still needs an exact app-authored receipt."""
-        from .session_lifecycle.receipt import NewSessionReceipt
+        """A delivered reset still needs an exact app-authored receipt.
+
+        While its reply is still on the way into history, the receipt sweep
+        owns it and announces the delivery with its receipt.
+        """
+        from .session_lifecycle.receipt import NewSessionReceipt, ReceiptPending
         from .session_lifecycle.recovery import NewSessionRecovery
 
         if record.session_policy in {"reset_retain_history", "reset_without_history"}:
@@ -1089,6 +1093,8 @@ class InterBotDeliveryDispatcher:
                 receipt = await asyncio.to_thread(
                     BotPolicyReceipt.ensure, self.store.engine, record,
                 )
+            except ReceiptPending:
+                return
             except Exception:
                 logger.exception("bot-policy reset receipt verification failed: %s", record.id)
                 receipt = None
@@ -1119,6 +1125,8 @@ class InterBotDeliveryDispatcher:
                 receipt = await asyncio.to_thread(
                     NewSessionReceipt.ensure, self.store.engine, record, intent,
                 )
+            except ReceiptPending:
+                return
             except Exception:
                 logger.exception("typed reset receipt verification failed: %s", record.id)
                 receipt = None

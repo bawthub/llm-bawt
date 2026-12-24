@@ -9,7 +9,9 @@ from sqlalchemy import text
 
 from .intent import NewSessionResult, Origin, Outcome, Stage
 from .outbox import NewSessionOutbox
-from .receipt import receipt_content, reset_confirmation
+from .receipt import (
+    ReceiptPending, is_saved_reply, receipt_content, require_projected_history, reset_confirmation,
+)
 
 
 class BotPolicyReceipt:
@@ -35,7 +37,10 @@ class BotPolicyReceipt:
         settled = []
         for row in rows:
             record = DeliveryRecord.from_mapping(row)
-            result = cls.ensure(engine, record)
+            try:
+                result = cls.ensure(engine, record)
+            except ReceiptPending:
+                continue
             if result is None:
                 current = NewSessionRecovery.fail_missing_policy_receipt(
                     engine, record.id,
@@ -83,7 +88,8 @@ class BotPolicyReceipt:
                        t.response_text AS turn_response_text,
                        t.trigger_message_id AS turn_trigger_id,
                        t.assistant_message_id AS turn_assistant_id,
-                       t.terminal_protocol_state AS turn_protocol_state
+                       t.terminal_protocol_state AS turn_protocol_state,
+                       t.terminal_history_projected_at AS turn_history_projected_at
                 FROM inter_bot_deliveries d JOIN turn_logs t ON t.id=d.turn_id
                 WHERE d.id=:id FOR UPDATE OF d
             """), {"id": record.id}).mappings().one_or_none()
@@ -95,12 +101,12 @@ class BotPolicyReceipt:
                     or row["reset_status"] not in {"ROTATED", "COMPLETED"}
                     or row["turn_status"] not in {"ok", "completed"}
                     or row["turn_ended_at"] is None or row["turn_error"]
-                    or row["turn_protocol_state"] is not None
                     or row["turn_trigger_id"] != row["user_message_id"]
                     or row["new_session_id"] != record.new_session_id
                     or row["old_session_id"] != record.old_session_id
                     or (row["metadata_json"] or {}).get("new_session_provider_ack") != ack):
                 return None
+            require_projected_history(row)
             payload = row["payload_json"] or {}
             messages = payload.get("messages") or []
             supplied = messages[-1].get("content") if messages and isinstance(messages[-1], dict) else None
@@ -122,7 +128,7 @@ class BotPolicyReceipt:
                 WHERE bot_id=:bot AND id=:id AND role='assistant'
             """), {"bot": storage_bot, "id": assistant_id}).mappings().one_or_none()
             if (answer is None or answer["session_id"] != record.new_session_id
-                    or answer["content"] != row["turn_response_text"]):
+                    or not is_saved_reply(answer["content"], row["turn_response_text"])):
                 return None
             successor = conn.execute(text("""
                 SELECT bot_id, user_id, session_metadata FROM sessions WHERE id=:id
@@ -245,9 +251,11 @@ class BotPolicyReceipt:
             row = conn.execute(text("""
                 SELECT d.*, t.status AS turn_status, t.ended_at AS turn_ended_at,
                        t.error_text AS turn_error, t.user_id AS turn_user_id,
+                       t.response_text AS turn_response_text,
                        t.trigger_message_id AS turn_trigger_id,
                        t.assistant_message_id AS turn_assistant_id,
-                       t.terminal_protocol_state AS turn_protocol_state
+                       t.terminal_protocol_state AS turn_protocol_state,
+                       t.terminal_history_projected_at AS turn_history_projected_at
                 FROM inter_bot_deliveries d JOIN turn_logs t ON t.id=d.turn_id
                 WHERE d.id=:id FOR UPDATE OF d
             """), {"id": record.id}).mappings().one_or_none()
@@ -256,7 +264,6 @@ class BotPolicyReceipt:
                     or row["reset_status"] not in {"ROTATED", "COMPLETED"}
                     or row["turn_status"] not in {"ok", "completed"}
                     or row["turn_ended_at"] is None or row["turn_error"]
-                    or row["turn_protocol_state"] is not None
                     or row["turn_user_id"] != intent.user_id
                     or row["target_bot_id"] != intent.bot_id
                     or row["user_message_id"] != row["turn_trigger_id"]
@@ -269,6 +276,7 @@ class BotPolicyReceipt:
                     or (row["payload_json"] or {}).get("messages") != [
                         {"role": "user", "content": "/new"}]):
                 return None
+            require_projected_history(row)
             assistant_id = (row["payload_json"] or {}).get("assistant_message_id")
             if not assistant_id or assistant_id != row["turn_assistant_id"]:
                 return None
@@ -316,24 +324,18 @@ class BotPolicyReceipt:
                 WHERE bot_id=:bot AND id=:id AND role='assistant' AND session_id=:session
             """), {"bot": storage_bot, "id": assistant_id,
                     "session": record.new_session_id}).mappings().one_or_none()
-            if reply is None or (previous is not None and (
-                    reply["content"] != receipt_content(previous)
+            # The turn committed the app's confirmation as its reply; bridge
+            # prose in its place is never a completed reset.
+            confirmation = (receipt_content(previous) if previous is not None
+                            else reset_confirmation(successor["session_metadata"]))
+            if (reply is None or not is_saved_reply(reply["content"], confirmation)
                     or reply["author_entity_type"] != "bot"
-                    or reply["author_entity_id"] != intent.bot_id)):
+                    or reply["author_entity_id"] != intent.bot_id
+                    or (previous is None and row["turn_response_text"] != confirmation)):
                 return None
             if previous is None:
                 if row["reset_status"] != "ROTATED":
                     return None
-                confirmation = reset_confirmation(successor["session_metadata"])
-                conn.execute(text("""
-                    UPDATE messages SET content=:content, author_entity_type='bot',
-                        author_entity_id=:bot
-                    WHERE bot_id=:storage_bot AND id=:assistant
-                """), {"content": confirmation, "bot": intent.bot_id,
-                        "storage_bot": storage_bot, "assistant": assistant_id})
-                conn.execute(text("""
-                    UPDATE turn_logs SET response_text=:content WHERE id=:turn
-                """), {"content": confirmation, "turn": record.turn_id})
                 conn.execute(text("""
                     UPDATE inter_bot_deliveries SET reset_status='COMPLETED',
                         metadata_json=jsonb_set(metadata_json, '{new_session_receipt}',

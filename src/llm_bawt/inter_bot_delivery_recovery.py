@@ -103,8 +103,8 @@ class DeliveryLeaseRecovery:
 
         TASK-1286 #2: a user-stopped ordinary turn whose claim no live
         dispatcher owns (claim_owner != live_owner, so no in-process _dispatch
-        settles it) is cancelled now. Other foreign claims, accepted resets
-        included, wait out the lease. Reset ambiguity recovery honors a recorded
+        settles it) is cancelled now. Other foreign claims whose turn has not
+        ended wait out the lease. Reset ambiguity recovery honors a recorded
         Stop too, while preserving the evidence that forbids reset replay.
         """
         if store.engine is None:
@@ -161,11 +161,10 @@ class DeliveryLeaseRecovery:
                     # putting it back in QUEUED would authorize inference again.
                     # A later pass settles the delivery from the committed row.
                     continue
-                # TASK-3707: an ordinary turn already committed by terminal
-                # recovery under a dead owner settles now; holding it for the
-                # lease left the bot idle with queued work behind it.
-                orphan_ended = (is_turn and row.get("turn_ended_at") is not None
-                                and not NewSessionRecovery.is_reset(row))
+                # TASK-3707: a turn already committed by terminal recovery
+                # under a dead owner settles now; holding it for the lease
+                # left the bot idle with queued work behind it.
+                orphan_ended = is_turn and row.get("turn_ended_at") is not None
                 if not row["lease_expired"] and not orphan_ended and (
                         (accepted and NewSessionRecovery.is_reset(row))
                         or not store._explicit_stop_requested(conn, row["turn_id"])):

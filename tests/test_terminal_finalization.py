@@ -104,6 +104,37 @@ def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_
     bump.assert_called_once()
 
 
+@pytest.mark.parametrize("action, error, expected", [
+    ("reset_only", None, "app confirmation"),
+    ("reset_follow_up", None, "final **reply**"),
+    ("reset_only", "seed failed", None),
+])
+def test_a_bare_reset_freezes_the_app_confirmation(protocol, stream_case, monkeypatch, action, error, expected):
+    ctx, finalizer, *_ = stream_case
+    ctx.bridge_reset_action, ctx.terminal_error_text = action, error
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: protocol.engine)
+    monkeypatch.setattr("llm_bawt.service.session_lifecycle.receipt.NewSessionReceipt.frozen_text",
+                        lambda engine, *, turn_id: "app confirmation")
+    finalizer.finalize(prepared_messages=[])
+    frozen = snapshot(protocol, ctx)["response_text"]
+    if expected is None:
+        assert "app confirmation" not in frozen and read(protocol.engine, ctx.turn_log_id).status == "error"
+    else:
+        assert frozen == expected == ctx.full_response_holder[0]
+
+
+def test_a_failed_confirmation_lookup_commits_nothing(protocol, stream_case, monkeypatch):
+    ctx, finalizer, project, *_ = stream_case
+    ctx.bridge_reset_action = "reset_only"
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: protocol.engine)
+    monkeypatch.setattr("llm_bawt.service.session_lifecycle.receipt.NewSessionReceipt.frozen_text",
+                        Mock(side_effect=ConnectionError("database away")))
+    finalizer.finalize(prepared_messages=[])
+    assert read(protocol.engine, ctx.turn_log_id).terminal_protocol_state == "open"
+    project.assert_not_called()
+    assert ctx.chunk_queue == [None]
+
+
 def test_stream_stop_winner_is_the_only_history_and_publication_source(protocol, stream_case):
     ctx, finalizer, project, bump, _ = stream_case
     winner = protocol.interrupt(

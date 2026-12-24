@@ -48,7 +48,45 @@ def receipt_content(receipt: dict) -> str:
     return content if isinstance(content, str) else ""
 
 
+def is_saved_reply(stored, reply) -> bool:
+    """Whether a history row holds ``reply``, whole or cut to what was heard aloud."""
+    from ...memory.heard_cut import heard_segments
+
+    return isinstance(stored, str) and (stored == reply or heard_segments(stored, reply) is not None)
+
+
+class ReceiptPending(Exception):
+    """The reset's turn has committed but its history row is not written yet."""
+
+
+def require_projected_history(row) -> None:
+    """A receipt cites saved history; the terminal projector may still owe it."""
+    if row["turn_protocol_state"] is not None and row["turn_history_projected_at"] is None:
+        raise ReceiptPending("reset reply is committed but not yet in history")
+
+
 class NewSessionReceipt:
+    @staticmethod
+    def frozen_text(engine, *, turn_id: str) -> str | None:
+        """The confirmation a bare reset turn must commit as its only reply.
+
+        The bridge acknowledges, restores and binds the successor before its
+        final event, so this text is already settled when the turn ends. A
+        follow-up's reply is the model's answer, and a reset without a recorded
+        acknowledgement has nothing to confirm: both return None.
+        """
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT s.session_metadata FROM inter_bot_deliveries d
+                JOIN sessions s ON s.id=d.metadata_json->'new_session_provider_ack'->>'thread_session_id'
+                WHERE d.turn_id=:turn AND d.delivery_mode='turn'
+                  AND (d.payload_json->>'inter_bot_reset_only'='true'
+                       OR (d.metadata_json->'new_session_intent'->>'origin'
+                               IN ('chat_command', 'scheduler')
+                           AND d.payload_json->>'inter_bot_typed_follow_up' IS DISTINCT FROM 'true'))
+            """), {"turn": turn_id}).mappings().one_or_none()
+        return reset_confirmation(row["session_metadata"]) if row is not None else None
+
     @classmethod
     def reconcile_typed(cls, engine) -> list:
         """Repair a crash between DELIVERED and receipt, without replaying /new."""
@@ -73,7 +111,10 @@ class NewSessionReceipt:
                 intent = cls.typed_intent(record)
             except (TypeError, ValueError):
                 intent = None
-            result = cls.ensure(engine, record, intent) if intent is not None else None
+            try:
+                result = cls.ensure(engine, record, intent) if intent is not None else None
+            except ReceiptPending:
+                continue
             if result is None:
                 current = NewSessionRecovery.fail_missing_typed_receipt(
                     engine, record.id, "typed reset finished without provider binding and persisted receipt",
@@ -196,9 +237,9 @@ class NewSessionReceipt:
     def ensure(engine, record, intent) -> NewSessionResult | None:
         """Return completed only after provider evidence and receipt commit.
 
-        This transaction can be retried after an app crash. It preserves the
-        canonical assistant bubble ID and overwrites any bridge-generated ack
-        with deterministic app text; UI history and turn log agree on refresh.
+        This transaction can be retried after an app crash. The turn already
+        committed the app's confirmation as its reply (``frozen_text``); this
+        only verifies it. Raises ReceiptPending until that reply is in history.
         """
         chat = record.metadata.get("new_session_execution") == "chat"
         ack = record.metadata.get("new_session_provider_ack")
@@ -214,20 +255,19 @@ class NewSessionReceipt:
                        d.payload_json, d.metadata_json, t.status AS turn_status,
                        t.ended_at, t.error_text, t.assistant_message_id,
                        t.trigger_message_id, t.user_id,
-                       t.terminal_protocol_state AS turn_protocol_state
+                       t.terminal_protocol_state AS turn_protocol_state,
+                       t.terminal_history_projected_at AS turn_history_projected_at
                 FROM inter_bot_deliveries d JOIN turn_logs t ON t.id=d.turn_id
                 WHERE d.id=:id FOR UPDATE OF d
             """), {"id": record.id}).mappings().one_or_none()
-            if (row is None or row["status"] != "DELIVERED"
-                    or row["ended_at"] is None or row["turn_protocol_state"] is not None):
-                # The legacy reset receipt rewrites the assistant and turn text;
-                # immutable protocol snapshots need a separate pre-commit path.
+            if row is None or row["status"] != "DELIVERED" or row["ended_at"] is None:
                 return None
             if (row["turn_status"] not in {"ok", "completed"} or row["error_text"]
                     or row["user_id"] != intent.user_id
                     or row["trigger_message_id"] != row["user_message_id"]
                     or row["target_bot_id"] != intent.bot_id):
                 return None
+            require_projected_history(row)
             metadata = row["metadata_json"] or {}
             if ((metadata.get("new_session_execution") == "chat") != chat
                     or metadata.get("new_session_provider_ack") != ack):
@@ -341,7 +381,7 @@ class NewSessionReceipt:
                       AND role='assistant' AND session_id=:session
                 """), {"storage_bot": storage_bot, "assistant": row["assistant_message_id"],
                         "session": new_id}).scalar_one_or_none()
-                if committed != receipt_content(prior_receipt):
+                if not is_saved_reply(committed, receipt_content(prior_receipt)):
                     return None
                 return NewSessionResult(
                     outcome=Outcome.COMPLETED, stage=Stage.RECEIPT,
@@ -349,38 +389,20 @@ class NewSessionReceipt:
                     old_session_id=verified_predecessor,
                     new_session_id=new_id, receipt_message_id=row["assistant_message_id"],
                 )
-            # Chat never calls a provider for bare /new. Require that the
-            # normal turn finalizer persisted the app-authored confirmation;
-            # unlike an agent, there is no bridge prose to overwrite.
-            if chat:
-                reply = conn.execute(text("""
-                    SELECT id FROM messages WHERE bot_id=:storage_bot AND id=:assistant
-                      AND role='assistant' AND session_id=:session
-                      AND content=:content AND author_entity_type='bot'
-                      AND author_entity_id=:bot
-                """), {"storage_bot": storage_bot, "assistant": row["assistant_message_id"],
-                        "session": new_id, "content": confirmation,
-                        "bot": intent.bot_id}).scalar_one_or_none()
-                if (not reply or conn.execute(text("""
-                    SELECT response_text FROM turn_logs WHERE id=:turn
-                """), {"turn": row["turn_id"]}).scalar_one() != confirmation):
-                    return None
-            else:
-                # The bridge acknowledgement is real, but its prose is not
-                # completion authority; atomically replace it with app text.
-                reply = conn.execute(text("""
-                    UPDATE messages SET content=:content, author_entity_type='bot',
-                        author_entity_id=:bot
-                    WHERE bot_id=:storage_bot AND id=:assistant AND role='assistant'
-                      AND session_id=:session RETURNING id
-                """), {"content": confirmation, "bot": intent.bot_id,
-                        "storage_bot": storage_bot, "assistant": row["assistant_message_id"],
-                        "session": new_id}).scalar_one_or_none()
-                if not reply:
-                    return None
-                conn.execute(text("""
-                    UPDATE turn_logs SET response_text=:content WHERE id=:turn
-                """), {"content": confirmation, "turn": row["turn_id"]})
+            # The turn must have committed exactly the app's confirmation,
+            # never bridge or model prose.
+            reply = conn.execute(text("""
+                SELECT m.id, m.content FROM messages m JOIN turn_logs t ON t.id=:turn
+                WHERE m.bot_id=:storage_bot AND m.id=:assistant
+                  AND m.role='assistant' AND m.session_id=:session
+                  AND t.response_text=:content
+                  AND m.author_entity_type='bot' AND m.author_entity_id=:bot
+            """), {"storage_bot": storage_bot, "assistant": row["assistant_message_id"],
+                    "session": new_id, "content": confirmation, "turn": row["turn_id"],
+                    "bot": intent.bot_id}).mappings().one_or_none()
+            if reply is None or not is_saved_reply(reply["content"], confirmation):
+                return None
+            reply = reply["id"]
             conn.execute(text("""
                 UPDATE inter_bot_deliveries
                 SET metadata_json=jsonb_set(metadata_json, '{new_session_receipt}',
@@ -429,9 +451,9 @@ class NewSessionReceipt:
                 or (provider_key is None and (
                     answer["author_entity_type"] != "bot"
                     or answer["author_entity_id"] != intent.bot_id))
-                or answer["content"] != conn.execute(text("""
+                or not is_saved_reply(answer["content"], conn.execute(text("""
                     SELECT response_text FROM turn_logs WHERE id=:turn
-                """), {"turn": record.turn_id}).scalar_one()):
+                """), {"turn": record.turn_id}).scalar_one())):
             return None
         message_id = str(uuid5(NAMESPACE_URL, f"new-session-typed-follow-up:{record.id}"))
         previous = (row["metadata_json"] or {}).get("new_session_receipt")

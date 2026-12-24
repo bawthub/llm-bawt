@@ -51,16 +51,18 @@ def test_provider_ack_and_exact_persisted_receipt(rig, real_lifecycle, lifecycle
             VALUES (:bot, :id, 'user', '/new', 2, :session, 'bot', 'system')
         """), {"bot": rig.bot, "id": claim.user_message_id, "session": new_id})
         conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
-            VALUES (:bot, :id, 'assistant', 'bridge prose is not proof', 3, :session)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id})
+            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
+                                  author_entity_type, author_entity_id)
+            VALUES (:bot, :id, 'assistant', :reply, 3, :session, 'bot', :bot)
+        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
+               "reply": RESET_CONFIRMATION})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text='bridge prose is not proof',
+            UPDATE turn_logs SET status='ok', response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(),
                 trigger_message_id=:trigger
             WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,
-               "turn": claim.turn_id})
+               "turn": claim.turn_id, "reply": RESET_CONFIRMATION})
     assert NewSessionReceipt.record_provider_ack(
         rig.engine, request_id="wrong-run", bot_id=rig.bot,
         event=SimpleNamespace(run_id="wrong-run", provider=lifecycle_backend,
@@ -119,7 +121,7 @@ def test_provider_ack_and_exact_persisted_receipt(rig, real_lifecycle, lifecycle
 def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
     rig, real_lifecycle, lifecycle_backend, finisher,
 ):
-    """A seeded reset's bubble cites the restored manifest, never bridge prose."""
+    """A seeded reset's bubble cites the restored manifest."""
     intent = scheduled_intent(rig)
     asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
     claim = real_lifecycle.store.claim_next(rig.bot, claim_owner="fixture", steer_capable=False)
@@ -129,6 +131,7 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
     continuity = {"status": "restored", "summary_count": 0, "message_count": 40,
                   "approx_tokens": 11034, "oldest_timestamp": 1792553315.54,
                   "newest_timestamp": 1792617268.65}
+    expected = "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
     with rig.engine.begin() as conn:
         SessionResetLineage.rotate(
             None, connection=conn, bot_id=rig.bot, user_id=rig.user,
@@ -154,15 +157,17 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
             VALUES (:bot, :id, 'user', '/new', 2, :session, 'bot', 'system')
         """), {"bot": rig.bot, "id": claim.user_message_id, "session": new_id})
         conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
-            VALUES (:bot, :id, 'assistant', 'bridge prose is not proof', 3, :session)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id})
+            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
+                                  author_entity_type, author_entity_id)
+            VALUES (:bot, :id, 'assistant', :reply, 3, :session, 'bot', :bot)
+        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
+               "reply": expected})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text='bridge prose is not proof',
+            UPDATE turn_logs SET status='ok', response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(), trigger_message_id=:trigger
             WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,
-               "turn": claim.turn_id})
+               "turn": claim.turn_id, "reply": expected})
     event = SimpleNamespace(
         run_id=payload["inter_bot_bridge_request_id"], provider=lifecycle_backend,
         session_key=rig.bot, trigger_message_id=claim.user_message_id,
@@ -188,7 +193,6 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
     done = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
     replay = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
     assert done.outcome is Outcome.COMPLETED and done == replay
-    expected = "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
     with rig.engine.connect() as conn:
         assert conn.execute(text("""
             SELECT content, author_entity_id FROM messages WHERE bot_id=:bot AND id=:id

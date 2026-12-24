@@ -7,6 +7,7 @@ from agent_bridge.maintenance import is_new_command
 
 from ...inter_bot_delivery_ledger import DeliveryTransitionEvents
 from ...inter_bot_delivery_record import DeliveryRecord
+from ..turn_terminal_protocol import OBSERVATION_STATES
 
 
 class NewSessionRecovery:
@@ -89,7 +90,12 @@ class NewSessionRecovery:
     @staticmethod
     def mark_ambiguous(conn, *, delivery_id: str, claim_token: str | None,
                        reason: str, status: str = "DISPATCHING") -> DeliveryRecord | None:
-        """Terminalize a single claim, preserving ambiguous acceptance evidence."""
+        """Settle a single claim, preserving ambiguous acceptance evidence.
+
+        A turn its terminal owner still holds open keeps its claim: its outcome
+        is not known yet. The lease expires now, so delivery recovery settles
+        the claim from whatever that owner commits.
+        """
         params = {"id": delivery_id, "token": claim_token or "",
                   "status": status, "reason": reason[:4000]}
         row = conn.execute(text("""
@@ -111,6 +117,15 @@ class NewSessionRecovery:
         """), {"turn": row["turn_id"]}).mappings().one_or_none()
         user_stopped = (row["delivery_mode"] == "turn"
                         and InterBotDeliveryStore._explicit_stop_requested(conn, row["turn_id"]))
+        if (not user_stopped and turn is not None
+                and turn["terminal_protocol_state"] in OBSERVATION_STATES):
+            pending = conn.execute(text("""
+                UPDATE inter_bot_deliveries SET lease_expires_at=now(),
+                    last_error=:reason, updated_at=now()
+                WHERE id=:id RETURNING *
+            """), params).mappings().one()
+            DeliveryTransitionEvents.stage(conn, pending, reason_code="terminal_recovery_pending")
+            return DeliveryRecord.from_mapping(pending)
         settlement = "status='FAILED', last_error=:reason"
         reason_code = "reset_ambiguous"
         if user_stopped:

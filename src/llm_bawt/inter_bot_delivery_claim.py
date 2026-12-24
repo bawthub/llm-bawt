@@ -356,11 +356,7 @@ class DeliveryClaim:
 
                     protocol_options = {}
                     if head.get("transport_accepted_at") is None and protocol_admission_enabled(
-                        store.config, target, user_prompt=user_prompt,
-                        session_policy=head.get("session_policy"),
-                        reset_intent=bool((head.get("metadata_json") or {}).get("new_session_intent")),
-                        reset_only=bool(payload.get("inter_bot_reset_only")),
-                        session_id=payload.get("session_id"),
+                        store.config, target, session_id=payload.get("session_id"),
                     ):
                         protocol_options = {"terminal_protocol": True,
                                             "assistant_message_id": payload.get("assistant_message_id")}

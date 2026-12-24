@@ -68,7 +68,7 @@ def test_interaction_and_reset_evidence_is_retained_without_effects():
     )
     original = deepcopy(proof)
     result = fold_retained_run(proof)
-    assert result.cancelled and result.reset_ack
+    assert result.cancelled and result.reset_ack.raw["new_session_ack"] is True
     assert result.reasoning == "thinking" and result.response_text == ""
     assert len(result.interactions) == 2
     # Repeating or mutating the result cannot mutate input/another fold.

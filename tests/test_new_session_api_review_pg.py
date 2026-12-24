@@ -66,14 +66,17 @@ def finish(rig, lifecycle, record, *, backend, continuity, seed=None):
         """), {"bot": rig.bot, "id": claim.user_message_id,
                 "session": claim.new_session_id, "owner": rig.user})
         conn.execute(text("""
-            INSERT INTO messages (bot_id,id,role,content,timestamp,session_id)
-            VALUES (:bot,:id,'assistant','bridge reset prose',3,:session)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": claim.new_session_id})
+            INSERT INTO messages (bot_id,id,role,content,timestamp,session_id,
+                                  author_entity_type,author_entity_id)
+            VALUES (:bot,:id,'assistant',:reply,3,:session,'bot',:bot)
+        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": claim.new_session_id,
+               "reply": RESET_CONFIRMATION})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok',ended_at=now(),response_text='bridge reset prose',
+            UPDATE turn_logs SET status='ok',ended_at=now(),response_text=:reply,
                 assistant_message_id=:assistant,trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"],
-                "trigger": claim.user_message_id, "turn": claim.turn_id})
+                "trigger": claim.user_message_id, "turn": claim.turn_id,
+                "reply": RESET_CONFIRMATION})
     event = SimpleNamespace(
         run_id=payload["inter_bot_bridge_request_id"], provider=backend,
         trigger_message_id=claim.user_message_id,
