@@ -63,3 +63,15 @@ def test_existing_rook_bot_is_filled_offline():
         assert fill_missing_avatar_renders(engine) == ["rook"]
     fetch.assert_not_called()
     assert _renders(engine)["rook"].startswith("data:image/svg+xml;base64,")
+
+
+def test_an_oversized_picture_is_not_downloaded_whole(monkeypatch):
+    from io import BytesIO
+
+    from llm_bawt.media import avatar
+
+    monkeypatch.setattr(avatar, "AVATAR_SOURCE_MAX_BYTES", 10)
+    monkeypatch.setattr(avatar.urllib.request, "urlopen", lambda url, timeout: BytesIO(b"x" * 1000))
+    assert avatar._read_image_bytes("https://pictures.example/big.png") is None
+    monkeypatch.setattr(avatar.urllib.request, "urlopen", lambda url, timeout: BytesIO(b"x" * 10))
+    assert avatar._read_image_bytes("https://pictures.example/ok.png") == b"x" * 10

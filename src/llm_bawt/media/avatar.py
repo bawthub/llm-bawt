@@ -28,6 +28,8 @@ TWEMOJI_CDN = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg"
 #: Avatars are rendered tiny; cap hard so the inlined blob stays a few KB.
 AVATAR_MAX = (96, 96)
 AVATAR_WEBP_QUALITY = 82
+#: Largest picture downloaded to make an avatar from.
+AVATAR_SOURCE_MAX_BYTES = 25 * 1024 * 1024
 
 _FETCH_TIMEOUT = 8  # socket timeout, not a whole-lookup deadline
 
@@ -98,7 +100,11 @@ def _read_image_bytes(value: str) -> bytes | None:
             with urllib.request.urlopen(value, timeout=_FETCH_TIMEOUT) as resp:
                 if getattr(resp, "status", 200) != 200:
                     return None
-                return resp.read()
+                data = resp.read(AVATAR_SOURCE_MAX_BYTES + 1)
+                if len(data) > AVATAR_SOURCE_MAX_BYTES:
+                    log.warning("avatar: image at %r is over the size limit", value[:80])
+                    return None
+                return data
     except Exception as e:
         log.warning("avatar: image fetch failed for %r: %s", value[:80], e)
     return None
