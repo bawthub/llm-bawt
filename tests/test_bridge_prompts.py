@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 
 import httpx
 import pytest
@@ -80,6 +82,18 @@ def test_saved_hook_texts_reach_the_hook_process_through_its_env(app, monkeypatc
     assert answer["hookSpecificOutput"]["additionalContext"] == "reload your skills"
     assert bridge_prompts.hook_prompt({bridge_prompts.HOOK_PROMPTS_ENV: "not json"},
                                       "bridge.skills_dropped") == shipped_body("bridge.skills_dropped")
+
+
+@pytest.mark.parametrize("letter", ["x", "é"])  # one byte each, and six once encoded
+def test_an_oversized_hook_edit_uses_the_shipped_text_and_the_process_still_starts(
+        app, monkeypatch, letter):
+    big, small = "bridge.git_skill_required", "bridge.skills_dropped"
+    app["rows"] = [row(big, letter * 150 * 1024), row(small, "reload your skills")]
+    refresh(monkeypatch)
+    env = bridge_prompts.hook_prompts_env([big, small])
+    subprocess.run([sys.executable, "-c", ""], env=env, check=True)
+    assert bridge_prompts.hook_prompt(env, small) == "reload your skills"
+    assert bridge_prompts.hook_prompt(env, big) == shipped_body(big)
 
 
 def test_every_hook_text_is_a_bridge_prompt():
