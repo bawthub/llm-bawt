@@ -1,4 +1,6 @@
 """TASK-2216: legacy payload pruning and availability share a DB transaction."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -136,3 +138,75 @@ def test_flag_update_failure_rolls_back_postgres_payload_pruning(gc_db):
         event.remove(gc_db, "before_cursor_execute", fail_update)
     # No object-store deletes in this regression: only DB rollback is asserted.
     assert state(gc_db, old) == (True, None, "preview stays", True)
+
+
+@pytest.mark.parametrize("cleanup", ["wipe", "nightly"])
+def test_a_result_being_adopted_by_another_turn_is_not_deleted(gc_db, monkeypatch, cleanup):
+    """TASK-3999: the writer found the stored file but has not committed its row."""
+    from agent_bridge.tool_results import ToolResultPayload
+    from llm_bawt.service import tool_call_store as store
+
+    payload = ToolResultPayload.from_value("same output\x00" * 4000)
+    key = payload.sha256
+    if cleanup == "nightly":
+        add_record(gc_db, blob=key, payload=False)
+    files, found, finish = {key: b""}, threading.Event(), threading.Event()
+
+    def exists(name):
+        present = name in files
+        found.set()
+        assert finish.wait(10)
+        return present
+
+    backend = SimpleNamespace(exists=exists, delete=files.pop)
+    monkeypatch.setattr(store, "_get_tool_blob_backend", lambda: backend)
+
+    def clean():
+        if cleanup == "wipe":
+            return store.delete_unreferenced_blobs(gc_db, [key])
+        return run_tool_result_gc(None, blob_backend=backend)["blobs_deleted"]
+
+    with ThreadPoolExecutor(2) as pool:
+        saving = pool.submit(
+            store.ToolCallStore(gc_db).save_result, turn_id=None, call_id="b", tool_use_id=None,
+            tool_name="Read", bot_id="b", user_id="u", payload=payload, ended_at=None, is_error=False)
+        try:
+            assert found.wait(10)
+            cleaning = pool.submit(clean)
+            wait_for_key_waiter(gc_db, cleaning)
+        finally:
+            finish.set()
+        record_id, available = saving.result(10)
+        assert cleaning.result(10) == 0
+
+    assert available and state(gc_db, record_id)[1] == key and key in files
+
+
+def wait_for_key_waiter(engine, cleaning):
+    """Return once the cleanup is blocked on the key, or has finished without waiting."""
+    for _ in range(500):
+        with engine.connect() as conn:
+            if conn.execute(text(
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).first():
+                return
+        if cleaning.done():
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError("cleanup neither waited nor finished")
+
+
+def test_a_busy_key_keeps_the_result_in_postgres(gc_db, monkeypatch):
+    from agent_bridge.tool_results import ToolResultPayload
+    from llm_bawt.service import tool_call_store as store
+
+    payload = ToolResultPayload.from_value("x" * 50_000)
+    monkeypatch.setattr(store, "_get_tool_blob_backend", lambda: SimpleNamespace())
+    event.listen(gc_db, "connect", lambda dbapi, _: dbapi.cursor().execute("SET lock_timeout = '100ms'"))
+    gc_db.dispose()
+    with gc_db.begin() as conn:
+        store._lock_blob_key(conn, payload.sha256, shared=False)
+        record_id, available = store.ToolCallStore(gc_db).save_result(
+            turn_id=None, call_id="b", tool_use_id=None, tool_name="Read", bot_id="b", user_id="u",
+            payload=payload, ended_at=None, is_error=False)
+    assert available and state(gc_db, record_id)[1] is None and state(gc_db, record_id)[3]

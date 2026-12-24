@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, Integer, String, Text, text as sa_text
+from sqlalchemy.exc import DBAPIError
 from sqlmodel import Field, SQLModel, Session, select
 
 from agent_bridge.tool_results import ToolResultPayload
@@ -65,26 +66,63 @@ def _get_tool_blob_backend() -> "BlobBackend | None":
     return _TOOL_BLOB_BACKEND
 
 
+def _lock_blob_key(conn, key: str, *, shared: bool) -> None:
+    """Hold one stored result's key until this transaction ends.
+
+    Results are shared by content, so any bot's turn may adopt a file another
+    bot is deleting. A writer holds the key shared from its existence check to
+    its commit; a deleter holds it exclusively from its reference check to the
+    end of the delete. Take it before any row lock: every holder uses that order.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    suffix = "_shared" if shared else ""
+    conn.execute(
+        sa_text(f"SELECT pg_advisory_xact_lock{suffix}(hashtextextended('tool-blob:' || :key, 0))"),
+        {"key": key},
+    )
+
+
+def delete_blob_if_unused(engine, backend, key: str, *, expire_days: int | None = None) -> int | None:
+    """Delete one stored tool result unless a record still needs it.
+
+    Returns None when it is still needed, else how many expired records had
+    their link cleared. With ``expire_days``, records older than that don't keep
+    the file. The only way a tool-result file is deleted; raises if that fails.
+    """
+    needed = "SELECT 1 FROM tool_call_records WHERE result_blob_key = :key"
+    if expire_days is not None:
+        needed += " AND created_at >= NOW() - make_interval(days => :days)"
+    params = {"key": key, "days": expire_days}
+    with engine.begin() as conn:
+        # A wedged store retries for longer than the session default allows;
+        # losing the connection then would drop the lock with the delete running.
+        conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))
+        _lock_blob_key(conn, key, shared=False)
+        if conn.execute(sa_text(needed + " LIMIT 1"), params).first():
+            return None
+        backend.delete(key)  # idempotent
+        if expire_days is None:
+            return 0
+        return conn.execute(sa_text(
+            "UPDATE tool_call_records SET result_blob_key = NULL, result_payload_available = FALSE "
+            "WHERE result_blob_key = :key"), params).rowcount
+
+
 def delete_unreferenced_blobs(engine, keys: Iterable[str]) -> int:
     """Delete stored tool results that no record points at any more.
 
     Called after the records naming ``keys`` were deleted and committed: the
     nightly cleanup finds blobs through those records, so it can't find these.
-    Blobs are shared by content, so a key another record still uses stays.
     """
     keys = {key for key in keys if key}
     backend = _get_tool_blob_backend() if keys else None
     if backend is None:
         return 0
-    with engine.connect() as conn:
-        keys -= set(conn.execute(
-            select(ToolCallRecord.result_blob_key).where(ToolCallRecord.result_blob_key.in_(keys))
-        ).scalars())
     deleted = 0
     for key in sorted(keys):
         try:
-            backend.delete(key)
-            deleted += 1
+            deleted += delete_blob_if_unused(engine, backend, key) is not None
         except Exception as exc:
             logger.warning("tool-result blob delete failed key=%s: %s", key, exc)
     return deleted
@@ -533,6 +571,19 @@ class ToolCallStore:
             return None, False
         try:
             with Session(self.engine) as session:
+                # TASK-1443: Postgres TEXT cannot hold NUL. The preview column gets
+                # a same-length U+FFFD copy; the exact bytes go to the overflow path.
+                has_nul = "\x00" in payload.content
+                overflow = payload.total_chars > len(payload.preview) or has_nul
+                blobs = _get_tool_blob_backend() if overflow else None
+                if blobs is not None:
+                    try:
+                        _lock_blob_key(session.connection(), payload.sha256, shared=True)
+                    except DBAPIError:
+                        # A stuck delete holds the key: keep the result in Postgres.
+                        session.rollback()
+                        logger.warning("tool-result key busy sha=%s; using Postgres", payload.sha256)
+                        blobs = None
                 row = None
                 if turn_id and call_id:
                     row = session.exec(
@@ -564,9 +615,6 @@ class ToolCallStore:
                 row.call_id = call_id or row.call_id
                 if tool_name and tool_name != "unknown":
                     row.tool_name = tool_name
-                # TASK-1443: Postgres TEXT cannot hold NUL. The preview column gets
-                # a same-length U+FFFD copy; the exact bytes go to the overflow path.
-                has_nul = "\x00" in payload.content
                 row.result_text = _pg_text(payload.preview)
                 row.result_total_chars = payload.total_chars
                 row.result_total_bytes = payload.total_bytes
@@ -597,7 +645,7 @@ class ToolCallStore:
                 # full preview. Only persist a SECOND copy when the result exceeds
                 # what the preview captured. Small results (the ~95% case) stop
                 # here — no blob, no payload row, no duplication.
-                if payload.total_chars <= len(payload.preview) and not has_nul:
+                if not overflow:
                     row.result_blob_key = None
                     row.result_payload_available = False
                     session.add(row)
@@ -611,7 +659,7 @@ class ToolCallStore:
                 # in prod). Content-addressed by sha256 -> identical outputs share
                 # one object. Falls back to the legacy Postgres payload table when
                 # no object store is configured or the write fails.
-                blob_key = self._offload_blob(payload)
+                blob_key = self._offload_blob(blobs, payload)
                 if blob_key is not None:
                     row.result_blob_key = blob_key
                     row.result_payload_available = True
@@ -652,14 +700,14 @@ class ToolCallStore:
         if stale is not None:
             session.delete(stale)
 
-    def _offload_blob(self, payload: ToolResultPayload) -> str | None:
+    def _offload_blob(self, backend: "BlobBackend | None", payload: ToolResultPayload) -> str | None:
         """Write full result bytes to the object store; return the blob key or None.
 
         Content-addressed: the key is the sha256, so identical results dedupe to
         one object (put is skipped when it already exists). Never raises — any
-        failure returns None and the caller falls back to Postgres.
+        failure returns None and the caller falls back to Postgres. The caller
+        holds the key's lock, so a file found here can't be deleted before commit.
         """
-        backend = _get_tool_blob_backend()
         if backend is None:
             return None
         key = payload.sha256
