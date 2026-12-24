@@ -24,10 +24,6 @@ from agent_bridge.content_provenance import NATIVE_EXTERNAL_TOOLS
 from ..prompt_text import prompt_text
 
 EXTERNAL_CONTENT_TOOLS = NATIVE_EXTERNAL_TOOLS
-# Provenance marker on memories/traits written in a tainted turn.
-EXTERNAL_CONTENT_TAG = "external-content-turn"
-
-
 
 # Domains an HA native mutator may name to run in a tainted turn.
 SAFE_NATIVE_DOMAINS = frozenset({"light", "switch", "fan", "media_player", "climate"})

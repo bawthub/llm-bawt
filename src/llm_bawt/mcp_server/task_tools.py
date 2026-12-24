@@ -59,7 +59,6 @@ from .task_api import (
     api_get as _api_get,
     api_patch as _api_patch,
     api_post as _api_post,
-    compact_project_list_payload as _compact_project_list_payload,
     compact_task as _compact_task,
     compact_task_list_payload as _compact_task_list_payload,
     get_client as _get_client,
@@ -99,14 +98,6 @@ def _outcome_error(outcome: str | None) -> dict | None:
             "response and review steps in check_links."
         )}
     return None
-
-
-async def list_projects() -> list[dict] | dict:
-    """Compatibility wrapper; the registered tool lives in project_tools."""
-    try:
-        return _compact_project_list_payload(await _api_get("/projects"))
-    except httpx.HTTPStatusError as error:
-        return _http_error(error)
 
 
 def _task_status_docs(function):

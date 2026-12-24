@@ -22,7 +22,6 @@ from .definitions import (
     # Functions
     get_tools_prompt,
     get_tools_list,
-    get_tool_by_name,
     # Types
     Tool,
     ToolParameter,
@@ -48,7 +47,6 @@ __all__ = [
     # Functions
     "get_tools_prompt",
     "get_tools_list",
-    "get_tool_by_name",
     # Types
     "Tool",
     "ToolParameter",

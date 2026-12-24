@@ -79,3 +79,12 @@ async def test_receipt_storage_errors_are_sanitized_not_empty(monkeypatch):
         await reader.list(bot_id=None, sender_bot_id=None, target_bot_id=None,
             status=None, active_only=False, task_id=None, since_minutes=None,
             include_chat=False, limit=10)
+
+
+@pytest.mark.asyncio
+async def test_unknown_status_is_reported_not_raised():
+    reader = ScopedDeliveryReader(BotPolicyResolver._compile(Resolver().rows, None), SimpleNamespace(engine=object()))
+    result = await reader.list(bot_id=None, sender_bot_id=None, target_bot_id=None,
+        status="RUNNING", active_only=False, task_id=None, since_minutes=None,
+        include_chat=False, limit=10)
+    assert "RUNNING" in result["error"]

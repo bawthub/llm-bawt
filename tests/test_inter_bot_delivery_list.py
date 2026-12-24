@@ -234,12 +234,12 @@ def test_route_rejects_unknown_or_conflicting_status(route_client):
 
 # --- MCP tool -----------------------------------------------------------------
 
-def _capture_client(monkeypatch, *, status_code=200, body=None):
+def _capture_client(monkeypatch):
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(status_code, json=body if body is not None else {"deliveries": [], "total": 0})
+        return httpx.Response(200, json={"deliveries": [], "total": 0})
 
     real = httpx.AsyncClient
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient",
@@ -248,34 +248,7 @@ def _capture_client(monkeypatch, *, status_code=200, body=None):
     return seen
 
 
-def test_mcp_list_defaults_to_compact_bot_traffic_small_page(monkeypatch):
-    seen = _capture_client(monkeypatch)
-    asyncio.run(inter_bot_tools.list_deliveries())
-
-    params = dict(seen[0].url.params)
-    assert params == {"include_chat": "false", "view": "compact", "limit": "10", "user_id": "casey"}
-
-
-def test_mcp_list_passes_filters_and_caps_limit(monkeypatch):
-    seen = _capture_client(monkeypatch)
-    asyncio.run(inter_bot_tools.list_deliveries(
-        bot_id="snark", active_only=True, task_id="TASK-1239",
-        since_minutes=30, include_chat=True, limit=500,
-    ))
-
-    params = dict(seen[0].url.params)
-    assert params["bot_id"] == "snark"
-    assert params["active_only"] == "true"
-    assert params["task_id"] == "TASK-1239"
-    assert params["include_chat"] == "true"
-    assert params["limit"] == "50"
-    since = datetime.fromisoformat(params["since"])
-    assert timedelta(minutes=29) < datetime.now(timezone.utc) - since < timedelta(minutes=31)
-
-
 @pytest.mark.parametrize("call", [
-    lambda: inter_bot_tools.list_deliveries(),
-    lambda: inter_bot_tools.get_delivery("d1"),
     lambda: inter_bot_tools.cancel_delivery("d1"),
     lambda: inter_bot_tools._find_delivery_by_key("snark", "loopy", "k1"),
 ])
@@ -291,9 +264,3 @@ def test_a_key_is_not_replayed_when_nobody_can_be_named(monkeypatch):
     monkeypatch.setattr(inter_bot_tools, "current_user_id", lambda: "")
     assert asyncio.run(inter_bot_tools._find_delivery_by_key("snark", "loopy", "k1")) is None
     assert seen == []
-
-
-def test_mcp_list_returns_validation_error_instead_of_raising(monkeypatch):
-    _capture_client(monkeypatch, status_code=422, body={"detail": "unknown delivery status 'RUNNING'"})
-    result = asyncio.run(inter_bot_tools.list_deliveries(status="RUNNING"))
-    assert result == {"error": "unknown delivery status 'RUNNING'"}

@@ -432,16 +432,6 @@ def get_tools_prompt(
     return prompt
 
 
-def get_tool_by_name(name: str, tools: list[Tool] | None = None) -> Tool | None:
-    """Get a tool definition by name."""
-    if tools is None:
-        tools = ALL_TOOLS
-    for tool in tools:
-        if tool.name == name:
-            return tool
-    return None
-
-
 def normalize_legacy_tool_call(name: str, arguments: dict) -> tuple[str, dict]:
     """Convert legacy tool names to new consolidated tools.
 

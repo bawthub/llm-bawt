@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from mcp.server.mcpserver import MCPServer as FastMCP
 
-from llm_bawt.mcp_server import task_tools
+from llm_bawt.mcp_server import project_tools, task_tools
 from llm_bawt.mcp_server.server import mcp
 
 
@@ -232,9 +232,9 @@ def test_projects_list_returns_compact_projects(
             }
         ]
 
-    monkeypatch.setattr(task_tools, "_api_get", fake_get)
+    monkeypatch.setattr(project_tools, "_api_get", fake_get)
 
-    result = _run(task_tools.list_projects())
+    result = _run(project_tools.list_projects())
 
     assert result == [
         {

@@ -29,74 +29,6 @@ except ImportError:
 
 DEFAULT_MAX_ITERATIONS = 20
 
-# How many characters to buffer before deciding if response is tool call or text
-DECISION_THRESHOLD = 80
-
-
-def _looks_like_tool_call_start(text: str) -> bool:
-    """Check if text looks like the start of a tool call in any format."""
-    stripped = text.strip().lower()
-    if not stripped:
-        return False
-    
-    # ReAct format markers - check both directions for partial matches
-    tool_prefixes = ("thought:", "action:", "# tool:", "tool:")
-    for prefix in tool_prefixes:
-        # Either text starts with prefix, or prefix starts with text (partial match)
-        if stripped.startswith(prefix) or prefix.startswith(stripped):
-            # Debug log
-            try:
-                from ..service.logging import ServiceLogger
-                log = ServiceLogger(__name__)
-                log.debug(f"_looks_like_tool_call_start: '{stripped[:20]}' matches '{prefix}' -> True")
-            except Exception:
-                pass
-            return True
-    
-    # JSON code block with tool call
-    if stripped.startswith("```") and "tool" in stripped:
-        return True
-    return False
-
-
-def _looks_like_regular_text(text: str) -> bool:
-    """Check if text clearly looks like regular prose."""
-    stripped = text.strip()
-    if not stripped:
-        return False
-    
-    # Need minimum text to decide - tool calls start with specific patterns
-    # that might not be complete yet in short text
-    if len(stripped) < 10:
-        return False
-
-    first_char = stripped[0]
-    # Starts with letter or common punctuation = regular text
-    if first_char.isalpha():
-        # But not if it's "Thought" or "Action" starting (or partial match)
-        first_word = stripped.split()[0].lower() if stripped.split() else ""
-        # Check for partial matches of tool call patterns
-        tool_prefixes = ("thought", "action", "tool", "#")
-        if any(first_word.startswith(p) or p.startswith(first_word) for p in tool_prefixes):
-            return False
-        return True
-    if first_char in '!?.,;:()[]"\'—–-':
-        return True
-    # Emoji or unicode that's not a tool marker
-    if first_char not in '{<`#':
-        return True
-    return False
-
-
-# Patterns that indicate ReAct junk at end of response
-_REACT_LINE_MARKERS = (
-    "thought:",
-    "action:",
-    "action input:",
-    "observation:",
-    "final answer:",
-)
-
 
 def stream_with_tools(
     messages: list["Message"],
@@ -128,9 +60,9 @@ def stream_with_tools(
     which solves the "hallucinated observation" problem.
 
     Streaming strategy:
-    1. Buffer initial tokens to detect if response is a tool call
-    2. If it looks like regular text -> buffer everything, clean at end, then yield
-    3. If it looks like a tool call -> buffer everything, execute, loop
+    1. Buffer the whole response and parse it for tool calls
+    2. No tool call -> clean it, then yield
+    3. Tool calls -> execute them, loop
 
     Args:
         messages: Initial conversation messages.
@@ -223,10 +155,6 @@ def stream_with_tools(
         # After executing tools, don't use stop sequences - let model complete naturally
         current_stop_sequences = None if has_executed_tools else stop_sequences
         
-        # Buffer for initial detection
-        initial_buffer = ""
-        initial_chunks: list[str] = []
-        is_tool_call = False  # True if response looks like a tool call
         full_response = ""
 
         log.debug(f"Starting stream_fn with {len(current_messages)} messages")
@@ -239,33 +167,6 @@ def stream_with_tools(
             if chunk_count == 1:
                 log.debug(f"Got first chunk: {repr(chunk[:50]) if len(chunk) > 50 else repr(chunk)}")
             full_response += chunk
-            
-            if is_tool_call:
-                # Already decided it's a tool call - keep buffering
-                continue
-            
-            # Still deciding - buffer
-            initial_buffer += chunk
-            initial_chunks.append(chunk)
-            stripped = initial_buffer.strip()
-
-            if _looks_like_tool_call_start(stripped):
-                # Definitely a tool call - keep buffering
-                log.debug("Response looks like tool call - buffering")
-                is_tool_call = True
-                continue
-
-            if _looks_like_regular_text(stripped):
-                # Regular text - will buffer and clean at end
-                # log.debug(f"Response looks like regular text - buffering for cleaning")
-                is_tool_call = False
-                continue
-
-            # Haven't decided yet - check threshold
-            if len(stripped) >= DECISION_THRESHOLD:
-                # Buffered enough without tool markers - assume it's text
-                log.debug("Decision threshold reached - treating as text")
-                is_tool_call = False
 
         log.debug(f"Stream ended: {chunk_count} chunks, {len(full_response)} chars")
 

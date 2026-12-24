@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -725,17 +724,7 @@ async def send_message_to_bot(
 )
 async def get_delivery(delivery_id: str) -> dict:
     """Inspect one durable inter-bot delivery by stable delivery ID."""
-    if access := current_bot_access():
-        return await ScopedDeliveryReader(access).get(delivery_id)
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        response = await client.get(
-            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}",
-            params=await _owner_params(), timeout=10.0,
-        )
-        if response.status_code == 404:
-            return {"delivery_id": delivery_id, "error": "not found"}
-        response.raise_for_status()
-        return response.json()
+    return await ScopedDeliveryReader(current_bot_access()).get(delivery_id)
 
 
 @mcp.tool(
@@ -760,43 +749,12 @@ async def list_deliveries(
     limit: int = _DELIVERY_LIST_DEFAULT_LIMIT,
 ) -> dict:
     """List compact delivery rows; full receipts via bots_delivery_get."""
-    if access := current_bot_access():
-        return await ScopedDeliveryReader(access).list(
-            bot_id=bot_id, sender_bot_id=sender_bot_id, target_bot_id=target_bot_id,
-            status=status, active_only=active_only, task_id=task_id,
-            since_minutes=since_minutes, include_chat=include_chat,
-            limit=min(max(int(limit), 1), _DELIVERY_LIST_MAX_LIMIT),
-        )
-    params: dict[str, Any] = {
-        key: value for key, value in {
-            "bot_id": bot_id,
-            "sender_bot_id": sender_bot_id,
-            "target_bot_id": target_bot_id,
-            "status": status,
-            "task_id": task_id,
-        }.items() if value
-    }
-    if active_only:
-        params["active_only"] = "true"
-    if since_minutes is not None and since_minutes > 0:
-        since = datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
-        params["since"] = since.isoformat()
-    params.update(await _owner_params())
-    params["include_chat"] = "true" if include_chat else "false"
-    params["view"] = "compact"
-    params["limit"] = min(max(int(limit), 1), _DELIVERY_LIST_MAX_LIMIT)
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        response = await client.get(
-            f"{_APP_BASE_URL}/v1/inter-bot-deliveries", params=params, timeout=10.0,
-        )
-        if response.status_code == 422:
-            try:
-                detail = response.json().get("detail")
-            except ValueError:
-                detail = response.text
-            return {"error": detail}
-        response.raise_for_status()
-        return response.json()
+    return await ScopedDeliveryReader(current_bot_access()).list(
+        bot_id=bot_id, sender_bot_id=sender_bot_id, target_bot_id=target_bot_id,
+        status=status, active_only=active_only, task_id=task_id,
+        since_minutes=since_minutes, include_chat=include_chat,
+        limit=min(max(int(limit), 1), _DELIVERY_LIST_MAX_LIMIT),
+    )
 
 
 @mcp.tool(
