@@ -10,6 +10,7 @@ from sqlmodel import Session, SQLModel
 
 from llm_bawt.service.jobs.tool_result_gc import run_tool_result_gc
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
+from tests.pg_lock_wait import wait_blocked_by
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -160,6 +161,14 @@ def test_a_result_being_adopted_by_another_turn_is_not_deleted(gc_db, monkeypatc
 
     backend = SimpleNamespace(exists=exists, delete=files.pop)
     monkeypatch.setattr(store, "_get_tool_blob_backend", lambda: backend)
+    holder, real_lock = {}, store._lock_blob_key
+
+    def lock(conn, name, *, shared):
+        if shared:
+            holder["pid"] = conn.execute(text("SELECT pg_backend_pid()")).scalar_one()
+        real_lock(conn, name, shared=shared)
+
+    monkeypatch.setattr(store, "_lock_blob_key", lock)
 
     def clean():
         if cleanup == "wipe":
@@ -173,27 +182,13 @@ def test_a_result_being_adopted_by_another_turn_is_not_deleted(gc_db, monkeypatc
         try:
             assert found.wait(10)
             cleaning = pool.submit(clean)
-            wait_for_key_waiter(gc_db, cleaning)
+            wait_blocked_by(gc_db, holder["pid"], cleaning, timeout=10)
         finally:
             finish.set()
         record_id, available = saving.result(10)
         assert cleaning.result(10) == 0
 
     assert available and state(gc_db, record_id)[1] == key and key in files
-
-
-def wait_for_key_waiter(engine, cleaning):
-    """Return once the cleanup is blocked on the key, or has finished without waiting."""
-    for _ in range(500):
-        with engine.connect() as conn:
-            if conn.execute(text(
-                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
-                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).first():
-                return
-        if cleaning.done():
-            return
-        threading.Event().wait(0.01)
-    raise AssertionError("cleanup neither waited nor finished")
 
 
 def test_a_busy_key_keeps_the_result_in_postgres(gc_db, monkeypatch):

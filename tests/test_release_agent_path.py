@@ -66,4 +66,5 @@ def test_seeded_patterns_fit_the_store_and_fail_fast():
                           "docker rm " + "name " * 800, "git status && " * 300 + "make"):
             started = time.perf_counter()
             assert re.search(rule["pattern"], near_miss) is None
+            # timing-ok: hang detector; a near miss fails in ms, the exponential backtracking it guards against never ends
             assert time.perf_counter() - started < 1

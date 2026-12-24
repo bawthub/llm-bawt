@@ -105,6 +105,7 @@ def test_redaction_is_fast_on_long_lines():
     started = time.perf_counter()
     for text in ("a" * 200_000, "token" * 40_000, "a.b-" * 50_000, "x=" * 100_000):
         scrub_log(text)
+    # timing-ok: hang detector; a linear scrub takes ms, the quadratic backtracking it guards against takes minutes
     assert time.perf_counter() - started < 5
 
 
