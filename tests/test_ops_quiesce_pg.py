@@ -538,14 +538,15 @@ def test_a_full_worker_bound_waits_before_any_hold_then_takes_the_freed_slot(rig
     assert rig.row(job_id)["worker_slot_at"] is not None and rig.held()
 
 
-def test_a_quiesce_job_keeps_its_worker_slot_and_a_claim_waits_without_an_error(rig, worker_bound):
+def test_a_quiesce_job_keeps_its_worker_slot_and_a_waiting_claim_says_why(rig, worker_bound):
     job_id = rig.job()
     assert rig.driver.step(job_id).outcome == "opened"
     taken = rig.row(job_id)["worker_slot_at"]
     assert taken is not None
     queued = worker_bound.dispatch()
     row = rig.row(queued)
-    assert (row["state"], row["error_text"], row["worker_slot_at"]) == ("queued", None, None)
+    assert (row["state"], row["error_text"], row["worker_slot_at"]) == (
+        "queued", "waiting for a process worker slot", None)
     assert rig.driver.step(job_id).outcome == "dispatched"
     assert rig.row(job_id)["worker_slot_at"] == taken  # Dispatch reuses the slot it opened with.
     rig.service.get_job_status(queued)

@@ -514,7 +514,7 @@ async def _persist_bot_profile(
         family_changed = ("harness" in payload and _harness_family(payload.get("harness"))
                           != _harness_family(getattr(previous, "harness", None)))
         payload["secondary_endpoint_id"] = None if family_changed else stored
-    _validate_profile_payload(payload)
+    await asyncio.to_thread(_validate_profile_payload, payload)
     await _refuse_unrunnable_backend(service, payload, previous)
     if requested_model is not None and payload.get("default_model") != requested_model:
         raise HTTPException(status_code=422, detail="default_model must match the chosen endpoint")

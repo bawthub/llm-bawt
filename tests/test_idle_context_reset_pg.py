@@ -282,7 +282,11 @@ def test_real_scheduler_never_confirms_transport_only_delivery(rig, real_lifecyc
         assert claim is not None
         real_lifecycle.store.mark_delivered(claim.id, claim.claim_token,
                                            response_model="test", response_chars=0)
-    real_lifecycle.dispatcher.wake = wake
+
+    def wake_off_loop(bot):  # as the real dispatcher does
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(wake, bot).result()
+    real_lifecycle.dispatcher.wake = wake_off_loop
     job = schedule(rig)
     asyncio.run(JobScheduler(rig.engine, real_lifecycle.service)._execute_job(job))
     with Session(rig.engine) as session:
