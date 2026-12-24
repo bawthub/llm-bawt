@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 from ..bot_types import NATIVE_TURN
 from ..inter_bot_delivery import DeliveryRecord
+from ..delivery.notice import send_system_notice
 from ..delivery.settle import CANCELLED, QUEUED, settle
 from ..inter_bot_delivery_ledger import scheduler_sender_id
 from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
@@ -204,28 +205,15 @@ class PromptDeliveryWorker:
         Enqueued in the skip's own transaction with a per-occurrence key, so the
         skip and its notice commit together and a retry cannot send it twice.
         """
-        from ..bot_identities import SYSTEM_BOT_ID
-        from ..message_authorship import AuthorReference
-
         creator = snapshot.get("creator_bot_id")
         dispatcher = getattr(self, "_dispatcher", None)
         if not creator or dispatcher is None:
             return
-        message = skipped_notice(snapshot, run_id, reason)
-        record, _ = dispatcher.store.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=creator, message=message,
-            author=AuthorReference.bot(SYSTEM_BOT_ID),
-            idempotency_key=f"wakeup-skipped:{run_id}", message_kind="WAKEUP_SKIPPED",
-            task_id=snapshot.get("task_id"),
-            # A system notice: held behind a live gate, never refused by one.
-            on_gate="hold",
+        record, _ = send_system_notice(
+            dispatcher.store, creator, skipped_notice(snapshot, run_id, reason),
+            key=f"wakeup-skipped:{run_id}", kind="WAKEUP_SKIPPED",
+            user=snapshot["owner_user_id"], task_id=snapshot.get("task_id"),
             metadata={"prompt_schedule_skipped": {"occurrence_id": run_id}},
-            payload={
-                "bot_id": creator, "user": snapshot["owner_user_id"], "session_id": None,
-                "messages": [{"role": "user", "content": message}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
             connection=session.connection(),
         )
         self._notices.append(record)
@@ -254,9 +242,6 @@ class PromptDeliveryWorker:
         replayed notice single. A notice that fails is logged and not retried;
         the occurrence stays terminal either way.
         """
-        from ..bot_identities import SYSTEM_BOT_ID
-        from ..message_authorship import AuthorReference
-
         pending, self._failed_pending = self._failed_pending, []
         dispatcher = (getattr(self, "_dispatcher", None)
                       or getattr(self.service, "_inter_bot_dispatcher", None))
@@ -266,19 +251,11 @@ class PromptDeliveryWorker:
             for target in recipients(snapshot):
                 message = failed_notice(snapshot, run_id, state, error, target)
                 try:
-                    record, _ = dispatcher.store.enqueue(
-                        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=target, message=message,
-                        author=AuthorReference.bot(SYSTEM_BOT_ID),
-                        idempotency_key=f"wakeup-failed:{run_id}:{target}",
-                        message_kind="WAKEUP_FAILED", task_id=snapshot.get("task_id"),
-                        on_gate="hold",
+                    record, _ = send_system_notice(
+                        dispatcher.store, target, message,
+                        key=f"wakeup-failed:{run_id}:{target}", kind="WAKEUP_FAILED",
+                        user=snapshot["owner_user_id"], task_id=snapshot.get("task_id"),
                         metadata={"prompt_schedule_failed": {"occurrence_id": run_id}},
-                        payload={
-                            "bot_id": target, "user": snapshot["owner_user_id"], "session_id": None,
-                            "messages": [{"role": "user", "content": message}],
-                            "prefer_steer": False, "reply_mode": "async",
-                            "augment_memory": False, "stream": True,
-                        },
                     )
                     self._notices.append(record)
                 except Exception:

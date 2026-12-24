@@ -424,10 +424,10 @@ class _Dispatcher:
 
 
 def test_a_new_receipt_is_announced_and_a_duplicate_only_wakes():
-    from llm_bawt.service.ops_receipt_outbox import announce
+    from llm_bawt.delivery.notice import announcer
 
     dispatcher = _Dispatcher()
-    hook = announce(dispatcher)
+    hook = announcer(dispatcher)
     hook(SimpleNamespace(id="d1", target_bot_id="byte"), False)
     hook(SimpleNamespace(id="d1", target_bot_id="byte"), True)
     assert dispatcher.calls == [("announce", "d1"), ("wake", "byte")]

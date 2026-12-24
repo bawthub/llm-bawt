@@ -36,9 +36,8 @@ from typing import Any
 from sqlalchemy import text
 
 from ..assigned_cards_notice import board_rows
-from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
-from ..message_authorship import AuthorReference
+from ..delivery.notice import send_system_notice, with_facts
 from ..prompt_text import prompt_text
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
@@ -443,25 +442,11 @@ class ChainChecker:
 
     def _send(self, bot_id: str, prompt_key: str, facts: dict[str, Any], task_ref: str | None,
               *, key: str, kind: str):
-        message = (prompt_text(prompt_key, bot_id) + "\n"
-                   + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str))
-        record, duplicate = self.deliveries.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
-            author=AuthorReference.bot(SYSTEM_BOT_ID), idempotency_key=key, message_kind=kind,
-            task_id=task_ref, on_gate="hold",  # a system notice: held behind a gate, never refused
-            metadata={"task_chain": {"kind": kind}},
-            payload={
-                "bot_id": bot_id, "user": None, "session_id": None,
-                "messages": [{"role": "user", "content": message}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
+        record, _ = send_system_notice(
+            self.deliveries, bot_id, with_facts(prompt_text(prompt_key, bot_id), facts),
+            key=key, kind=kind, user=None, task_id=task_ref,
+            metadata={"task_chain": {"kind": kind}}, announce=self.on_enqueued,
         )
-        if self.on_enqueued is not None:
-            try:
-                self.on_enqueued(record, duplicate)
-            except Exception:  # the row is durable; the dispatcher sweep still finds it
-                logger.exception("chain notice announce failed for %s", bot_id)
         return record
 
     def _protected(self, bot: str | None) -> bool:

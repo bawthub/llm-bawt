@@ -15,14 +15,13 @@ each decided batch's outcome to ``proposed_by``:
 """
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
 
-from ..bot_identities import SYSTEM_BOT_ID
+from ..delivery.notice import send_system_notice, with_facts
 from ..turn_task import resolve_turn_tasks
 from .catalog_proposals import PENDING, ensure_schema
 from ..prompt_text import prompt_text
@@ -83,24 +82,11 @@ class CatalogDecisionSender:
             "operations": [{"slug": r["operation_slug"], "result_version": r["result_version"]}
                            for r in rows],
         }
-        message = prompt_text("ops.catalog_decision") + "\n" + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
-        record, duplicate = self.deliveries.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
-            idempotency_key=f"ops-catalog-decision:{batch_id}", message_kind=MESSAGE_KIND,
-            task_id=task_ref, on_gate="hold",  # a system notice: held behind a gate, never refused
-            metadata={"ops_catalog_batch_id": batch_id},
-            payload={
-                "bot_id": bot_id, "user": None, "session_id": None,
-                "messages": [{"role": "user", "content": message}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
+        record, _ = send_system_notice(
+            self.deliveries, bot_id, with_facts(prompt_text("ops.catalog_decision"), facts),
+            key=f"ops-catalog-decision:{batch_id}", kind=MESSAGE_KIND, user=None, task_id=task_ref,
+            metadata={"ops_catalog_batch_id": batch_id}, announce=self.on_enqueued,
         )
-        if self.on_enqueued is not None:
-            try:
-                self.on_enqueued(record, duplicate)
-            except Exception:  # the row is durable; the dispatcher sweep still finds it
-                logger.exception("catalog decision announce failed for batch %s", batch_id)
         with self.engine.begin() as conn:
             conn.execute(text(
                 "UPDATE ops_catalog_proposals SET wake_delivery_id = :delivery"

@@ -15,26 +15,21 @@ resume. Prospective signed origins only, never a broadcast/backfill of history.
 from __future__ import annotations
 
 import json
-import logging
 import re
-import time
-from typing import Any, Callable
 
 from sqlalchemy import text as sa_text
 
-from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags import BehaviorTag, sql_allowed
 from ..bot_types import normalize_bot_type
+from ..delivery.notice import NoticePump, PassResult, send_system_notice
+from ..inter_bot_delivery_record import DeliveryRecord
 from ..inter_bot_failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
 from ..task_refs import task_ref
 from ..utils.db import is_postgresql, prefer_indexes
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
-from .delivery_cancel_notice import PassResult
 
-logger = logging.getLogger(__name__)
 PROMPT_KEY = "deliveries.failure_notice"
-_BATCH_SIZE = 20
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
 # A row whose restart retry is undecided waits for that decision, unless the
 # retry already errored and is backing off (TASK-3758).
@@ -130,43 +125,21 @@ _SELECT = """
 _SAFE_DELIVERY = re.compile(r"delivery-[0-9a-f]{32}\Z")
 
 
-class FailureNoticePump:
-    def __init__(self, store: Any, *, batch_size: int = _BATCH_SIZE,
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        self.store = store
-        self.batch_size = batch_size
-        self._clock = clock
-        self._backoff: dict[str, tuple[int, float]] = {}
+class FailureNoticePump(NoticePump):
+    label = "failure notices"
 
-    def run_pass(self) -> PassResult:
-        result = PassResult()
-        if not is_postgresql(self.store.engine):
-            return result
-        waiting = [key for key, (_, until) in self._backoff.items() if until > self._clock()]
+    def decide_rows(self, result: PassResult) -> None:
         self._settle()
-        with self.store.engine.connect() as conn:
+        with self.engine.connect() as conn:
             prefer_indexes(conn)
             candidates = conn.execute(sa_text(f"""
                 SELECT d.id, d.sender_bot_id, d.target_bot_id FROM inter_bot_deliveries d
                 LEFT JOIN turn_logs t ON t.id=d.turn_id
                 WHERE {_PENDING} AND {_ALLOWED} AND d.id <> ALL(:waiting)
                 ORDER BY d.updated_at, d.ordinal LIMIT :limit
-            """), {**_PARAMS, "waiting": waiting, "limit": self.batch_size}).mappings().all()
+            """), {**_PARAMS, "waiting": self.backing_off(), "limit": self.batch_size}).mappings().all()
         for candidate in candidates:
-            try:
-                notice, skipped = self._decide(candidate)
-            except Exception as exc:  # rollback; never log exception bodies/SQL parameters
-                failures = self._backoff.get(candidate["id"], (0, 0))[0] + 1
-                delay = min(900, 30 * 2 ** min(failures - 1, 5))
-                self._backoff[candidate["id"]] = (failures, self._clock() + delay)
-                logger.warning("Failure notice for %s deferred (%s)", candidate["id"], type(exc).__name__)
-                result.errors += 1
-                continue
-            self._backoff.pop(candidate["id"], None)
-            if notice is not None:
-                result.notified.append(notice)
-            result.skipped += int(skipped)
-        return result
+            self.attempt(result, candidate["id"], self._decide, candidate)
 
     def _settle(self) -> int:
         """Stamp a bounded batch of settled origin rows so they leave the set.
@@ -185,7 +158,7 @@ class FailureNoticePump:
                 WHERE d.id IN ({_SETTLED_IDS}) AND {_D_UNDECIDED}
             """), {**_PARAMS, "limit": _SETTLE_BATCH}).rowcount
 
-    def _decide(self, candidate):
+    def _decide(self, candidate) -> DeliveryRecord | bool:
         from .turn_admission import lock_target
 
         with self.store.engine.begin() as conn:
@@ -195,11 +168,11 @@ class FailureNoticePump:
                 f"{_SELECT} WHERE d.id=:id AND {_PENDING} AND {_ALLOWED} FOR UPDATE OF d"
             ), {**_PARAMS, "id": candidate["id"]}).mappings().first()
             if row is None:
-                return None, False
+                return False
             origin = FailureOrigin.from_row(row)
             if origin is None or not self._owned_origin(conn, origin) or self._user_stopped(row):
                 self._stamp(conn, row["id"], "ineligible")
-                return None, True
+                return True
             # A shared turn's terminal state does not confer failure on every
             # accepted steer. FAILED here is this delivery's own send failure.
             variables = self._variables(row, origin)
@@ -219,31 +192,19 @@ class FailureNoticePump:
                 # nothing to do. The child keeps this origin and sends its own
                 # notice if it fails.
                 self._stamp(conn, row["id"], "restart_retried")
-                return None, True
+                return True
             variables["existing_retry_delivery_id"] = existing_retry["id"] if existing_retry else "none"
             from ..prompt_text import prompt_text
 
             message = prompt_text(PROMPT_KEY, origin.bot_id, variables)
-            notice, _ = self.store.enqueue(
-                sender_bot_id=SYSTEM_BOT_ID, target_bot_id=origin.bot_id,
-                message=message, message_kind=NOTICE_KIND,
-                idempotency_key=f"{NOTICE_KEY_PREFIX}{row['id']}",
+            notice, _ = send_system_notice(
+                self.store, origin.bot_id, message, key=f"{NOTICE_KEY_PREFIX}{row['id']}",
+                kind=NOTICE_KIND, user=origin.user_id,
                 project_id=row["project_id"], task_id=row["task_id"],
-                metadata={"failed_delivery_id": row["id"], **variables},
-                payload={
-                    "bot_id": origin.bot_id, "user": origin.user_id,
-                    # Like the cancel notice: never pin the origin session,
-                    # which /new, reset or rotation may have archived since.
-                    # The normal delivery path targets the active session.
-                    "session_id": None,
-                    "messages": [{"role": "user", "content": message}],
-                    "prefer_steer": False, "reply_mode": "async", "stream": True,
-                    "augment_memory": False,
-                },
-                on_gate="hold", connection=conn,
+                metadata={"failed_delivery_id": row["id"], **variables}, connection=conn,
             )
             self._stamp(conn, row["id"], "enqueued", notice.id)
-            return notice, False
+            return notice
 
     @staticmethod
     def _stamp(conn, delivery_id, outcome, notice_id=None):

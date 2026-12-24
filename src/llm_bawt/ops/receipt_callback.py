@@ -29,7 +29,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..bot_identities import SYSTEM_BOT_ID
+from ..delivery.notice import send_system_notice, with_facts
 from ..prompt_text import prompt_text
 from .models import JOB_TERMINAL_STATES
 from .quiesce_prompts import RECEIPT_KEY
@@ -96,33 +96,14 @@ class QuiesceReceiptSender:
         # A read only: the reconciler already recorded the terminal state.
         receipt = self.ops.get_job_status(job_id, output_tail_bytes=OUTPUT_TAIL_BYTES,
                                           reconcile_if_active=False)
-        prefix = receipt_prompt(bot_id)
-        message = (prefix + "\n"
-                   + json.dumps(receipt, ensure_ascii=False, sort_keys=True, default=str))
-        record, duplicate = self.deliveries.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
-            idempotency_key=f"ops-receipt:{job_id}", message_kind="OPS_RECEIPT",
+        record, _ = send_system_notice(
+            self.deliveries, bot_id, with_facts(receipt_prompt(bot_id), receipt),
+            key=f"ops-receipt:{job_id}", kind="OPS_RECEIPT", user=callback.get("user_id"),
             # TASK-3261: the card the submitting turn worked, so the receipt
             # can run in that card's session.
             task_id=self._caller_task(getattr(job, "caller_turn_id", None)),
-            on_gate="hold",
-            metadata={"ops_job_id": job_id, "ops_receipt": True},
-            payload={
-                "bot_id": bot_id, "user": callback.get("user_id"),
-                # Like the cancel notice (TASK-2021): never pin the caller's
-                # session, which /new, reset or rotation may have archived
-                # since. The normal delivery path targets the active session.
-                "session_id": None,
-                "messages": [{"role": "user", "content": message}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
+            metadata={"ops_job_id": job_id, "ops_receipt": True}, announce=self.on_enqueued,
         )
-        if self.on_enqueued is not None:
-            try:
-                self.on_enqueued(record, duplicate)
-            except Exception:  # the row is durable; the dispatcher sweep still finds it
-                logger.exception("ops receipt announce failed for job %s", job_id)
         with self.engine.begin() as conn:
             conn.execute(text(
                 "UPDATE ops_jobs SET receipt_callback_delivery_id=:delivery"

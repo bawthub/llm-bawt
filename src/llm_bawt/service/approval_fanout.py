@@ -22,7 +22,7 @@ that may decide it, and tells them when it is decided.
 * Masked text only: a notice carries the request id, requester, operation and
   ``display_args`` (``x-sensitive`` values masked), never the stored prompt,
   subject or raw arguments, and never the resolver's reason.
-* A pair whose pass fails rolls back whole and is retried on the next pass.
+* A pair whose pass fails rolls back whole and is retried after a backoff.
 * ``approver_fanout_mode``: ``notify`` (default), ``report`` (logs the pending
   count; writes nothing) or ``off``.
 
@@ -34,19 +34,17 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
 from ..approval_models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
-from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags import BehaviorTag
+from ..delivery.notice import NOTIFY, NoticePump, PassResult, send_system_notice
 from ..delivery.settle import CANCELLED as DELIVERY_CANCELLED
 from ..delivery.settle import QUEUED, settle
 from ..inter_bot_delivery_record import DeliveryRecord
-from ..inter_bot_steer_only import STEER_ONLY_KEY
 from ..utils.db import is_postgresql
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .approver_eligibility import approver_eligible, holder_and_tags
@@ -63,10 +61,7 @@ REQUEST_KEY_PREFIX = "approval-request:"
 RESOLVED_KEY_PREFIX = "approval-resolved:"
 #: The delivery metadata key naming the approval request a notice is about.
 REQUEST_ID_KEY = "approval_request_id"
-BATCH_SIZE = 20
 MODE_SETTING = "approver_fanout_mode"
-NOTIFY, REPORT, OFF = "notify", "report", "off"
-MODES = (NOTIFY, REPORT, OFF)
 INELIGIBLE = "approval_ineligible"
 WITHDRAWN = "approval_resolved_before_delivery"
 
@@ -195,73 +190,20 @@ def _request(conn, request_id: Any) -> ToolApprovalRequest | None:
         return row
 
 
-@dataclass
-class PassResult:
-    notified: list[DeliveryRecord] = field(default_factory=list)
-    settled: int = 0
-    errors: int = 0
-
-
-class ApprovalFanoutPump:
+class ApprovalFanoutPump(NoticePump):
     """Request and resolution notices for eligible approver bots."""
 
-    def __init__(self, store: Any, *, batch_size: int = BATCH_SIZE) -> None:
-        self.store = store
-        self.batch_size = batch_size
-        self._last_report: int | None = None
+    label = "approver notices"
+    mode_setting = MODE_SETTING
 
-    @property
-    def engine(self):
-        return self.store.engine
+    def pending(self) -> int:
+        return len(self._new_pairs())
 
-    def mode(self) -> str:
-        from ..runtime_setting_resolution import resolve_global_runtime_setting
-
-        try:
-            mode = str(resolve_global_runtime_setting(self.store.config, MODE_SETTING) or NOTIFY).strip().lower()
-        except Exception:
-            log.exception("Unreadable %s; approver notices report only this pass", MODE_SETTING)
-            return REPORT
-        if mode not in MODES:
-            log.warning("Unknown %s %r; approver notices report only", MODE_SETTING, mode)
-            return REPORT
-        return mode
-
-    def run_pass(self) -> PassResult:
-        """One bounded pass; the notices it enqueued (the caller announces them)."""
-        result = PassResult()
-        if not is_postgresql(self.engine):
-            return result
-        mode = self.mode()
-        if mode == OFF:
-            return result
-        if mode == REPORT:
-            pending = len(self._new_pairs())
-            if pending != self._last_report:
-                log.info("approver notices (report only): %d pending pairs", pending)
-                self._last_report = pending
-            return result
+    def decide_rows(self, result: PassResult) -> None:
         for request_id, approver in self._new_pairs():
-            self._step(result, self._notify, request_id, approver)
+            self.attempt(result, f"{request_id}:{approver}", self._notify, request_id, approver)
         for request_id, approver in self._open_rows():
-            self._step(result, self._settle, request_id, approver)
-        if result.notified or result.settled or result.errors:
-            log.info("approver notices: %d enqueued, %d settled, %d errors",
-                     len(result.notified), result.settled, result.errors)
-        return result
-
-    @staticmethod
-    def _step(result: PassResult, action, request_id: str, approver: str) -> None:
-        try:
-            outcome = action(request_id, approver)
-        except Exception:  # rolled back whole: retried next pass
-            log.exception("approver notice %s -> %s failed", request_id, approver)
-            result.errors += 1
-            return
-        if isinstance(outcome, DeliveryRecord):
-            result.notified.append(outcome)
-        elif outcome:
-            result.settled += 1
+            self.attempt(result, f"{request_id}:{approver}", self._settle, request_id, approver)
 
     def _new_pairs(self) -> list[tuple[str, str]]:
         """Pending ops cards x current holders with no fan-out row yet, oldest first."""
@@ -273,17 +215,20 @@ class ApprovalFanoutPump:
                 SELECT r.id, h.bot FROM tool_approval_requests r
                 CROSS JOIN unnest(CAST(:holders AS text[])) AS h(bot)
                 WHERE {_PENDING_OPS} AND r.bot_id <> h.bot
+                  AND r.id || ':' || h.bot <> ALL(:waiting)
                   AND NOT EXISTS (SELECT 1 FROM {TABLE} f
                                   WHERE f.request_id = r.id AND f.approver_bot_id = h.bot)
                 ORDER BY r.created_at, r.id, h.bot LIMIT :limit
-            """), {"holders": sorted(holders), "limit": self.batch_size}).mappings()]
+            """), {"holders": sorted(holders), "waiting": self.backing_off(),
+                   "limit": self.batch_size}).mappings()]
 
     def _open_rows(self) -> list[tuple[str, str]]:
         with self.engine.connect() as conn:
             return [(r["request_id"], r["approver_bot_id"]) for r in conn.execute(sa_text(f"""
                 SELECT request_id, approver_bot_id FROM {TABLE} WHERE state = '{REQUESTED}'
+                  AND request_id || ':' || approver_bot_id <> ALL(:waiting)
                 ORDER BY updated_at LIMIT :limit
-            """), {"limit": self.batch_size}).mappings()]
+            """), {"waiting": self.backing_off(), "limit": self.batch_size}).mappings()]
 
     def _notify(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Record the pair and enqueue its request notice, or record why not."""
@@ -388,21 +333,12 @@ class ApprovalFanoutPump:
         variables = {**card, "status": row.status, "resolved_by": _resolver_label(row)} if resolved else card
         message = notice_text(RESOLVED_PROMPT_KEY if resolved else REQUEST_PROMPT_KEY, approver, variables)
         prefix = RESOLVED_KEY_PREFIX if resolved else REQUEST_KEY_PREFIX
-        payload = {
-            "bot_id": approver, "user": row.user_id, "session_id": None,
-            "messages": [{"role": "user", "content": message}],
-            "prefer_steer": True, "reply_mode": "async",
-            "augment_memory": False, "stream": True,
-        }
-        if resolved:
-            payload[STEER_ONLY_KEY] = True
-        record, _ = self.store.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=approver, message=message,
-            idempotency_key=f"{prefix}{row.id}:{approver}", message_kind=kind,
-            on_gate="hold", connection=conn,
+        record, _ = send_system_notice(
+            self.store, approver, message, key=f"{prefix}{row.id}:{approver}", kind=kind,
+            user=row.user_id, prefer_steer=True, steer_only=resolved,
             metadata={REQUEST_ID_KEY: row.id, "requested_by": row.bot_id,
                       "operation": card["operation"]},
-            payload=payload,
+            connection=conn,
         )
         return record
 

@@ -23,7 +23,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
-from ..bot_identities import SYSTEM_BOT_ID
+from ..delivery.notice import announcer, send_system_notice
 
 log = logging.getLogger(__name__)
 
@@ -80,33 +80,17 @@ def enqueue(dispatcher: Any, context: Any, house: str) -> Any:
                 return None
             task_id = _task_ref(conn, context.turn_id)
         bot_id = context.bot_id.strip().lower()
-        prompt = render_prompt(house, bot_id)
-        record, duplicate = store.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=prompt,
-            idempotency_key=continuation_key(context.turn_id), message_kind=MESSAGE_KIND,
-            task_id=task_id,
-            # A system notice: held behind a live gate, never refused by one.
-            on_gate="hold",
+        record, _ = send_system_notice(
+            store, bot_id, render_prompt(house, bot_id),
+            key=continuation_key(context.turn_id), kind=MESSAGE_KIND, user=turn["user_id"],
+            # The moving turn's own thread, not whichever is active later.
+            session_id=turn["history_session_id"] or None, task_id=task_id,
             metadata={METADATA_KEY: context.turn_id, "house": house},
-            payload={
-                "bot_id": bot_id, "user": turn["user_id"],
-                # The moving turn's own thread, not whichever is active later.
-                "session_id": turn["history_session_id"] or None,
-                "messages": [{"role": "user", "content": prompt}],
-                "prefer_steer": False, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
-            },
+            announce=announcer(dispatcher),
         )
     except Exception:
         log.exception("house move follow-up not queued for %s", getattr(context, "bot_id", "?"))
         return None
-    try:
-        if duplicate:
-            dispatcher.wake(record.target_bot_id)
-        else:
-            dispatcher.announce_admitted(record)
-    except Exception:  # the row is durable; the dispatcher sweep still finds it
-        log.warning("house move follow-up announce failed for %s", context.turn_id)
     return record
 
 

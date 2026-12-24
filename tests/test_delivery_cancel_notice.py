@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt import runtime_setting_resolution
+from llm_bawt.delivery import notice
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.service import delivery_cancel_notice as cn
 from llm_bawt.service.delivery_cancel_notice import PROMPT_KEY, STARTED_PROMPT_KEY
@@ -87,13 +88,13 @@ def test_notice_text_uses_the_senders_saved_body(monkeypatch):
 
 def test_the_mode_setting_defaults_to_notify():
     definition = SETTING_DEFINITIONS[cn.MODE_SETTING]
-    assert (definition.type, definition.default, definition.applies_to) == ("str", cn.NOTIFY, ())
+    assert (definition.type, definition.default, definition.applies_to) == ("str", notice.NOTIFY, ())
 
 
 @pytest.mark.parametrize("value,mode", [
-    ("notify", cn.NOTIFY), (" Report ", cn.REPORT), ("OFF", cn.OFF), (None, cn.NOTIFY),
-    ("bogus", cn.REPORT),                       # unknown: report only, never notify
-    (RuntimeError("settings store down"), cn.REPORT),
+    ("notify", notice.NOTIFY), (" Report ", notice.REPORT), ("OFF", notice.OFF), (None, notice.NOTIFY),
+    ("bogus", notice.REPORT),                       # unknown: report only, never notify
+    (RuntimeError("settings store down"), notice.REPORT),
 ])
 def test_mode_parsing(monkeypatch, value, mode):
     _setting(monkeypatch, value)
@@ -102,8 +103,8 @@ def test_mode_parsing(monkeypatch, value, mode):
 
 def test_off_postgresql_the_pump_and_schema_do_nothing():
     sqlite = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
-    assert _pump(sqlite).run_pass() == cn.PassResult()
-    assert _pump(None).run_pass() == cn.PassResult()
+    assert _pump(sqlite).run_pass() == notice.PassResult()
+    assert _pump(None).run_pass() == notice.PassResult()
     cn.ensure_cancel_notice_schema(sqlite)  # no connection is ever opened
     cn.ensure_cancel_notice_schema(None)
 
@@ -116,7 +117,7 @@ def test_the_leader_pass_announces_each_notice_and_wakes_only_when_there_are_som
 
     woken, emitted = [], []
     dispatcher = SimpleNamespace(wake=lambda *args: woken.append(args))
-    pump = SimpleNamespace(run_pass=lambda: cn.PassResult(notified=list(notified)))
+    pump = SimpleNamespace(run_pass=lambda: notice.PassResult(notified=list(notified)))
     side = LeaderSidePumps(SimpleNamespace(_inter_bot_dispatcher=dispatcher),
                            SimpleNamespace(engine=None), cancel_notices=pump)
 
@@ -129,8 +130,8 @@ def test_the_leader_pass_announces_each_notice_and_wakes_only_when_there_are_som
 
 
 @pytest.mark.parametrize("failures,delay", [
-    (0, cn.RETRY_BASE_S), (1, 2 * cn.RETRY_BASE_S), (4, 16 * cn.RETRY_BASE_S),
-    (5, cn.RETRY_MAX_S), (1024, cn.RETRY_MAX_S), (10**6, cn.RETRY_MAX_S),  # 2**1024 overflowed a float
+    (0, notice.RETRY_BASE_S), (1, 2 * notice.RETRY_BASE_S), (4, 16 * notice.RETRY_BASE_S),
+    (5, notice.RETRY_MAX_S), (1024, notice.RETRY_MAX_S), (10**6, notice.RETRY_MAX_S),  # 2**1024 overflowed a float
 ])
 def test_the_backoff_doubles_to_its_cap_and_never_overflows(failures, delay):
     pump = cn.CancelNoticePump(SimpleNamespace(engine=None, config=None), clock=lambda: 100.0)

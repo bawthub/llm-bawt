@@ -19,22 +19,13 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from ..delivery.notice import announcer
 from ..ops.catalog_decision_wake import CatalogDecisionSender
 from ..ops.receipt_callback import QuiesceReceiptSender
 from ..ops.resume_sender import COORDINATOR_CAPABILITY_SETTING, QuiesceResumeSender
 from .dependencies import get_ops_service, get_runtime_settings_store
 
 log = logging.getLogger(__name__)
-
-
-def announce(dispatcher):
-    """``on_enqueued`` hook: announce a new row, wake on a duplicate."""
-    def on_enqueued(record, duplicate: bool) -> None:
-        if duplicate:
-            dispatcher.wake(record.target_bot_id)
-        else:
-            dispatcher.announce_admitted(record)
-    return on_enqueued
 
 
 def build_receipt_sender(service) -> QuiesceReceiptSender | None:
@@ -47,7 +38,7 @@ def build_receipt_sender(service) -> QuiesceReceiptSender | None:
     engine = getattr(ops.store, "engine", None)
     if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
         return None
-    return QuiesceReceiptSender(ops, dispatcher.store, on_enqueued=announce(dispatcher))
+    return QuiesceReceiptSender(ops, dispatcher.store, on_enqueued=announcer(dispatcher))
 
 
 def build_resume_sender(service, receipts: QuiesceReceiptSender) -> QuiesceResumeSender:
