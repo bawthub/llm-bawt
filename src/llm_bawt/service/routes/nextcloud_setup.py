@@ -34,14 +34,6 @@ class LoginBody(BaseModel):
     instance_url: str = Field(min_length=1, max_length=2048)
 
 
-class BindingBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    bot_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
-    room_token: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9]+$")
-    nextcloud_bot_id: int = Field(gt=0)
-    user_id: str = Field(min_length=1, max_length=128)
-
-
 class ReconnectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     room_token: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9]+$")
@@ -99,11 +91,6 @@ async def rooms():
 @router.get("/bots")
 async def bots():
     return await call(manager().bots)
-
-
-@router.post("/bindings", dependencies=_SERVICE)
-async def connect_binding(body: BindingBody):
-    return await call(manager().bindings.connect, body.bot_id, body.room_token, body.nextcloud_bot_id, body.user_id)
 
 
 @router.post("/bindings/{bot_id}/reconnect", dependencies=_SERVICE)

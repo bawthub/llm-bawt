@@ -30,9 +30,8 @@ def talk(monkeypatch):
     monkeypatch.setattr(webhook, "verify_nextcloud_signature", lambda *args: True)
     monkeypatch.setattr(webhook.talk_signing, "note_health", lambda *a, **k: None)
     monkeypatch.setattr(webhook.talk_signing, "match_pending", lambda *a: None)
-    monkeypatch.setattr(webhook, "get_nextcloud_manager", lambda: SimpleNamespace(
-        get_bot_by_conversation=lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret")
-    ))
+    monkeypatch.setattr(webhook, "bot_for_conversation",
+                        lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret"))
     calls = []
 
     async def send(**kwargs):
@@ -263,9 +262,8 @@ async def test_inline_reply_uses_real_sender_outcome(monkeypatch, talk, exc, exp
     from llm_bawt.utils.config import config as app_config
     monkeypatch.setattr(app_config, "NEXTCLOUD_URL", "https://talk.example")
     monkeypatch.setattr(webhook, "verify_nextcloud_signature", lambda *args: True)
-    monkeypatch.setattr(webhook, "get_nextcloud_manager", lambda: SimpleNamespace(
-        get_bot_by_conversation=lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret")
-    ))
+    monkeypatch.setattr(webhook, "bot_for_conversation",
+                        lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret"))
     import llm_bawt.bots as bots
     monkeypatch.setattr(bots, "BotManager", lambda config: SimpleNamespace(
         get_bot=lambda bot: SimpleNamespace(agent_backend=None, harness=None)

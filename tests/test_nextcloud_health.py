@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from llm_bawt.integrations.nextcloud import webhook
-from llm_bawt.integrations.nextcloud.config import NextcloudBotConfig
 from llm_bawt.integrations.nextcloud.signing import binding_ref
 from llm_bawt.integrations.nextcloud.setup import INTEGRATION_ID, NextcloudSetup, SetupError
 from llm_bawt.service import dependencies
@@ -48,7 +47,6 @@ def hook(env, monkeypatch):
     monkeypatch.setattr(app_config, "NEXTCLOUD_ALLOWED_ACTORS", None)
     monkeypatch.setattr("llm_bawt.integrations.nextcloud.config.get_all_raw_bot_data",
                         lambda: {"test-bot": {"nextcloud": profile(env)}} if profile(env) else {})
-    monkeypatch.setattr(webhook, "get_nextcloud_manager", lambda: NextcloudBotConfig())
     turns = []
 
     async def complete(request):

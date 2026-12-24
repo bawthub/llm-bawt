@@ -426,7 +426,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
                      # Read-only pin list the weekly harness check reads (TASK-1975); never executed.
                      "/app/docker/agent-bridge-constraints.txt",
                      # TASK-2842: Compose secret files (the env holds only NAME_FILE).
-                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_SECRET_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET", "/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN"],
+                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_SECRET_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET"],
         # Every environment name the container carries beyond the product's
         # own runtime variables is app data, opaque to the approver: the
         # install's operator lists its names here (never values). Empty fails

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.integrations.nextcloud import manager, webhook
+from llm_bawt.integrations.nextcloud import config, webhook
 from llm_bawt.service.talk_reply_outbox import TalkReplySubscription, TalkReplyOutbox
 
 
@@ -57,9 +57,8 @@ def setup(monkeypatch, *, kind="delivery"):
         backend="https://talk.example", conversation_token="room", reply_to=42,
     )
     outbox = Subscriptions(sub)
-    monkeypatch.setattr(manager, "get_nextcloud_manager", lambda: SimpleNamespace(
-        get_bot_by_conversation=lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret"),
-    ))
+    monkeypatch.setattr(config, "bot_for_conversation",
+                        lambda token: SimpleNamespace(llm_bawt_bot="nova", secret="secret"))
 
     async def send(**kwargs):
         calls.append(kwargs)

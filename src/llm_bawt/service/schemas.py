@@ -678,26 +678,6 @@ class ProfileAttributeListResponse(BaseModel):
     filters: dict[str, Any] = Field(default_factory=dict)
 
 # =============================================================================
-# Nextcloud Admin Schemas
-# =============================================================================
-
-class NextcloudProvisionRequest(BaseModel):
-    """Request to provision a Nextcloud Talk room and bot."""
-    bot_id: str = Field(description="llm-bawt bot ID (e.g., helper)")
-    room_name: str | None = Field(default=None, description="Room name (default: bot name)")
-    bot_name: str | None = Field(default=None, description="Bot display name (default: bot ID)")
-    owner_user_id: str = Field(default="user", description="Room owner")
-
-class NextcloudProvisionResponse(BaseModel):
-    """Response from provisioning."""
-    bot_id: str
-    room_token: str
-    room_url: str
-    nextcloud_bot_id: int
-    nextcloud_bot_name: str
-
-
-# =============================================================================
 # Runtime Settings Schemas
 # =============================================================================
 

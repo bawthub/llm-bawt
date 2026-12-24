@@ -73,7 +73,7 @@ def test_pending_subscription_checks_cannot_starve_newer_replies(private_app_pg)
 
 @pytest.mark.integration
 def test_finished_turn_late_reply_uses_real_turn_log_once(private_app_pg, monkeypatch):
-    from llm_bawt.integrations.nextcloud import manager, webhook
+    from llm_bawt.integrations.nextcloud import config, webhook
     from llm_bawt.service.turn_logs import TurnLogStore
 
     turns = TurnLogStore(private_app_pg)
@@ -83,9 +83,8 @@ def test_finished_turn_late_reply_uses_real_turn_log_once(private_app_pg, monkey
     bot_id = f"test-talk-{uuid.uuid4().hex}"
     user_id = f"test-user-{uuid.uuid4().hex}"
     sent = []
-    monkeypatch.setattr(manager, "get_nextcloud_manager", lambda: SimpleNamespace(
-        get_bot_by_conversation=lambda token: SimpleNamespace(llm_bawt_bot=bot_id, secret="secret")
-    ))
+    monkeypatch.setattr(config, "bot_for_conversation",
+                        lambda token: SimpleNamespace(llm_bawt_bot=bot_id, secret="secret"))
 
     async def send(**kwargs):
         sent.append(kwargs)

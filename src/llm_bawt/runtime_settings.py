@@ -342,7 +342,6 @@ class BotProfileStore(DatabaseStore):
                     avatar=payload.get("avatar"),
                     avatar_render=payload.get("avatar_render"),
                     default_voice=payload.get("default_voice"),
-                    nextcloud_config=payload.get("nextcloud_config"),
                     bot_type=normalize_bot_type(payload.get("bot_type"), payload_agent_backend),
                     agent_backend=payload_agent_backend,
                     agent_backend_config=payload.get("agent_backend_config"),
@@ -391,8 +390,6 @@ class BotProfileStore(DatabaseStore):
                     row.avatar_render = payload.get("avatar_render")
                 if "default_voice" in payload:
                     row.default_voice = payload.get("default_voice")
-                if payload.get("nextcloud_config") is not None:
-                    row.nextcloud_config = payload["nextcloud_config"]
                 if "agent_backend" in payload:
                     row.agent_backend = payload_agent_backend
                     if payload_agent_backend is None and "agent_backend_config" not in payload:
@@ -553,7 +550,6 @@ class BotProfileStore(DatabaseStore):
                 "default_model": bot_data.get("default_model"),
                 "harness": bot_data.get("harness"),
                 "endpoint_id": bot_data.get("endpoint_id"),
-                "nextcloud_config": bot_data.get("nextcloud"),
                 "bot_type": normalize_bot_type(
                     bot_data.get("bot_type"),
                     bot_data.get("agent_backend"),

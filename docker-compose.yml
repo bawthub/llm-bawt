@@ -194,7 +194,6 @@ services:
       - LLM_BAWT_STORAGE_BACKEND
       - LLM_BAWT_S3_FALLBACK_FS
       - LLM_BAWT_NEXTCLOUD_URL
-      - LLM_BAWT_TALK_PROVISIONER_URL
       - LLM_BAWT_HA_MCP_TIMEOUT
       - LLM_BAWT_HA_MCP_TOOL_EXCLUDE
       - LLM_BAWT_HA_NATIVE_MCP_URL
@@ -213,7 +212,6 @@ services:
       # subscription readers are store-only and no longer receive env credentials.
       - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
       - LLM_BAWT_REDDIT_CLIENT_SECRET_FILE=/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
-      - LLM_BAWT_TALK_PROVISIONER_TOKEN_FILE=/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN
     ports:
       - "${MCP_PORT:-8001}:8001"
       - "${SERVICE_PORT:-8642}:8642"
@@ -253,12 +251,6 @@ services:
       - type: bind
         source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET
         target: /run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN
-        target: /run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN
         read_only: true
         bind:
           create_host_path: false

@@ -46,7 +46,6 @@ def _request_to_profile_payload(
         "cli_color",
         "avatar",
         "default_voice",
-        "nextcloud_config",
         "bot_type",
         "harness",
         "endpoint_id",

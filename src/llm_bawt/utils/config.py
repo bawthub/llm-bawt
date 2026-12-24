@@ -314,10 +314,6 @@ class Config(RuntimeTunables, BaseSettings):
     NEXTCLOUD_URL: str = Field(default="https://nextcloud.example.com", description="Nextcloud instance URL")
     NEXTCLOUD_ALLOWED_ACTORS: Optional[str] = Field(default=None, description="Comma-separated Talk user ids allowed to drive bots; unset allows any room member")
 
-    # --- Nextcloud Talk Provisioner --- #
-    TALK_PROVISIONER_URL: str = Field(default="http://localhost:8790", description="Nextcloud Talk provisioner service URL")
-    TALK_PROVISIONER_TOKEN: Optional[str] = Field(default=None, description="Bearer token for provisioner service")
-
     # Set at runtime from the bot; unset means prompt_text.system_message's default.
     SYSTEM_MESSAGE: Optional[str] = Field(default=None)
 

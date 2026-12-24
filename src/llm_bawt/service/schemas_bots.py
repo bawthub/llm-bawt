@@ -104,6 +104,8 @@ class BotProfileResponse(BaseModel):
     # (Twemoji SVG for emoji, small WebP for images). Read-only for clients.
     avatar_render: str | None = None
     default_voice: str | None = None
+    # Read-only for clients: Talk rooms are connected under Integrations. Never
+    # carries a signing secret.
     nextcloud_config: dict[str, Any] | None = None
     bot_type: BotKind = "chat"
     harness: str | None = None
@@ -138,7 +140,6 @@ class BotProfileUpsertRequest(BaseModel):
     cli_color: str | None = None
     avatar: str | None = None
     default_voice: str | None = None
-    nextcloud_config: dict[str, Any] | None = None
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None
@@ -170,7 +171,6 @@ class BotProfilePatchRequest(BaseModel):
     cli_color: str | None = None
     avatar: str | None = None
     default_voice: str | None = None
-    nextcloud_config: dict[str, Any] | None = None
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None

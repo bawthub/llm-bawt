@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 
 from llm_bawt.bot_tags import BehaviorTag, BotTags, TagSnapshot
 from llm_bawt.runtime_settings import BotProfile, BotProfileStore
-from .setup import SetupError, PROVISIONING_REASON, canonical_instance
+from .setup import SetupError, canonical_instance
 from .signing import SigningStore, require_durable_key, verify_outbound
 
 
@@ -112,12 +112,6 @@ class NextcloudBindings:
                 "inbound_verified": bool(inbound), "outbound_verified": outbound_ok,
                 "last_inbound_at": inbound, "last_outbound_at": outbound,
                 "last_outbound_failed_at": failed, "pending_inbound_at": health.get("pending_inbound_at")}
-
-    def connect(self, bot_id: str, room_token: str, nextcloud_bot_id: int, user_id: str) -> dict:
-        self._bot_id(bot_id)
-        # Ordinary Nextcloud account APIs redact the installed bot secret. Never
-        # write a binding which cannot validate signatures or return a reply.
-        raise SetupError("provisioning_unavailable", PROVISIONING_REASON, 503)
 
     def _encrypted(self, slug: str) -> bool:
         try:

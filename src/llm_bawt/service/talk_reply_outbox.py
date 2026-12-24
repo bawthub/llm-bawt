@@ -92,7 +92,7 @@ class TalkReplyOutbox:
 
     async def drain(self, deliveries, turns) -> None:
         """Send only an exact, finished answer; never infer text from a transport ACK."""
-        from ..integrations.nextcloud.manager import get_nextcloud_manager
+        from ..integrations.nextcloud.config import bot_for_conversation
         from ..integrations.nextcloud.webhook import send_nextcloud_message
 
         for subscription in await asyncio.to_thread(self.pending):
@@ -125,7 +125,7 @@ class TalkReplyOutbox:
                 if not isinstance(answer, str) or not answer:
                     await asyncio.to_thread(self.defer, subscription.message_id)
                     continue
-                bot_config = get_nextcloud_manager().get_bot_by_conversation(subscription.conversation_token)
+                bot_config = bot_for_conversation(subscription.conversation_token)
                 if not bot_config or bot_config.llm_bawt_bot != subscription.bot_id:
                     logger.error("Talk reply destination no longer matches bot for %s", subscription.message_id)
                     await asyncio.to_thread(self.defer, subscription.message_id)

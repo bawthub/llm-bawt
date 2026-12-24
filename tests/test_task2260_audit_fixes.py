@@ -380,7 +380,7 @@ def test_secret_fields_are_masked_by_name():
     from llm_bawt.utils.config import is_secret_config_field
 
     for name in ("NEWSAPI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY", "REDDIT_CLIENT_SECRET",
-                 "TALK_PROVISIONER_TOKEN", "POSTGRES_PASSWORD"):
+                 "POSTGRES_PASSWORD"):
         assert is_secret_config_field(name)
     assert not is_secret_config_field("MAX_TOKENS")
 

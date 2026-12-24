@@ -195,17 +195,6 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             bawthub_readable=False,
             keeps_disconnected_record=True,
         ),
-        CredentialIntegration(
-            id="talk-provisioner",
-            label="Nextcloud Talk provisioner",
-            description="Creates Nextcloud Talk rooms and bots for your bots.",
-            fields=(
-                CredentialField("url", "Provisioner URL", "url", placeholder="https://talk-provisioner.example"),
-                CredentialField("token", "Bearer token", "secret"),
-            ),
-            bawthub_readable=False,
-            keeps_disconnected_record=True,
-        ),
     )
 }
 

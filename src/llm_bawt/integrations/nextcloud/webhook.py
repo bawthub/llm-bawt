@@ -16,7 +16,7 @@ from fastapi import Request, HTTPException
 
 from ...bot_types import durable_agent_backend
 from ...service.delivery_reply import QUEUED_RECEIPT, is_accepted_receipt
-from .manager import get_nextcloud_manager
+from .config import bot_for_conversation
 from . import signing as talk_signing
 
 log = logging.getLogger(__name__)
@@ -172,8 +172,7 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
     log.info(f"Conversation: {conversation_token}")
 
     # Look up bot configuration
-    bot_config = await asyncio.to_thread(
-        lambda: get_nextcloud_manager().get_bot_by_conversation(conversation_token))
+    bot_config = await asyncio.to_thread(bot_for_conversation, conversation_token)
 
     authenticated = bool(bot_config) and verify_nextcloud_signature(signature, random, body, bot_config.secret)
     if not authenticated:

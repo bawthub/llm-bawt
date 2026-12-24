@@ -206,7 +206,10 @@ def _to_profile_response(profile, settings: dict[str, object] | None = None,
         avatar=profile.avatar,
         avatar_render=getattr(profile, "avatar_render", None),
         default_voice=profile.default_voice,
-        nextcloud_config=profile.nextcloud_config,
+        # An older version's plaintext Talk secret is moved at startup; if that
+        # failed it is still here, and must not leave the app.
+        nextcloud_config=({k: v for k, v in profile.nextcloud_config.items() if k != "secret"}
+                          if profile.nextcloud_config else None),
         bot_type=normalize_bot_type(getattr(profile, "bot_type", None), profile.agent_backend),
         harness=getattr(profile, "harness", None),
         endpoint_id=getattr(profile, "endpoint_id", None),
@@ -1109,7 +1112,6 @@ def _patch_payload(existing, request: BotProfilePatchRequest,
         "cli_color": getattr(existing, "cli_color", None),
         "avatar": existing.avatar,
         "default_voice": existing.default_voice,
-        "nextcloud_config": existing.nextcloud_config,
         # bot_type intentionally omitted here — it is derived from the final
         # merged agent_backend below, never copied from the (possibly stale)
         # stored value. See the derivation note after the field loop.

@@ -130,3 +130,16 @@ def test_profile_write_response_returns_filtered_settings(service, monkeypatch):
 
     _assert_safe(captured["settings"])
     assert captured["settings"]["custom_bot_key"] == "kept"
+
+
+def test_a_talk_signing_secret_is_neither_shown_nor_accepted():
+    from llm_bawt.runtime_settings import BotProfile
+    from llm_bawt.service.schemas_bots import BotProfilePatchRequest, BotProfileUpsertRequest
+
+    profile = BotProfile(slug="probe", name="Probe", description="", system_prompt="x", nextcloud_config={
+        "bot_id": 12, "conversation_token": "room123", "secret": "synthetic-signing-secret"})
+    response = settings._to_profile_response(profile, {})
+    assert response.nextcloud_config == {"bot_id": 12, "conversation_token": "room123"}
+    assert "synthetic-signing-secret" not in response.model_dump_json()
+    for model in (BotProfilePatchRequest, BotProfileUpsertRequest):
+        assert "nextcloud_config" not in model.model_fields

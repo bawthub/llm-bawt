@@ -59,7 +59,6 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
             "LLM_BAWT_MCP_OAUTH_PRINCIPALS", "LLM_BAWT_MCP_OAUTH_RESOURCE",
             "LLM_BAWT_NEXTCLOUD_URL", "LLM_BAWT_REDDIT_CLIENT_ID",
             "LLM_BAWT_REDDIT_CLIENT_SECRET_FILE", "LLM_BAWT_REDDIT_USER_AGENT",
-            "LLM_BAWT_TALK_PROVISIONER_TOKEN_FILE", "LLM_BAWT_TALK_PROVISIONER_URL",
             "LLM_BAWT_VOICE_BACKEND_ORIGINS",
         ),
         "this host's own operations, logging or library tuning": (

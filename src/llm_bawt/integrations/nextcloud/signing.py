@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 from datetime import datetime, timezone
 
@@ -26,6 +27,8 @@ from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 from llm_bawt.service.commit_wake import notify_in_transaction
 
 from .setup import SetupError
+
+logger = logging.getLogger(__name__)
 
 ACTIVE = "nextcloud-talk-bot:"
 CANDIDATE = "nextcloud-talk-bot-candidate:"
@@ -55,6 +58,16 @@ def row_ref(raw: str | None) -> str | None:
 
 def sign(secret: str, random: str, message: str) -> str:
     return hmac.new(secret.encode(), (random + message).encode(), hashlib.sha256).hexdigest()
+
+
+def _mapping(config) -> dict:
+    """A profile's ``nextcloud_config`` as a new dict (a raw read may give JSON text)."""
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except ValueError:
+            config = None
+    return dict(config) if isinstance(config, dict) else {}
 
 
 class SigningStore(IntegrationStore):
@@ -119,6 +132,41 @@ class SigningStore(IntegrationStore):
             proven = prior.get("pending_ref") in {row_ref(raw), row_ref(bootstrap_raw)} - {None}
             self._write_health(conn, bot_id, {"outbound_at": _now(),
                                               "inbound_at": prior.get("pending_inbound_at") if proven else None})
+            notify_in_transaction(conn, "nextcloud_talk")
+
+    def bots_with_plaintext(self) -> list[str]:
+        """Bots whose profile still holds a signing secret in plain text."""
+        with self._store.engine.connect() as conn:
+            rows = conn.execute(select(BotProfile.slug, BotProfile.nextcloud_config)
+                                .where(BotProfile.nextcloud_config.is_not(None))).all()
+        return [slug for slug, config in rows if _mapping(config).get("secret")]
+
+    def encrypt_plaintext(self, bot_id: str) -> None:
+        """Move one bot's plaintext secret into its encrypted record.
+
+        One transaction under the profile row's lock, like :meth:`commit`. The
+        profile loses its copy only after the encrypted one reads back, so any
+        failure leaves the room working as it was.
+        """
+        with self._store.engine.begin() as conn:
+            row = conn.execute(select(BotProfile.nextcloud_config).where(BotProfile.slug == bot_id)
+                               .with_for_update()).first()
+            config = _mapping(row[0] if row else None)
+            secret = config.pop("secret", None)
+            if not secret:
+                return
+            # An encrypted record already wins over the profile's copy; keep it.
+            if self.load_in(conn, ACTIVE + bot_id) is None:
+                self.save_in(conn, ConnectionRecord(
+                    provider=ACTIVE + bot_id, status="connected", auth_method="moved_from_profile",
+                    meta={"room_token": config.get("conversation_token"), "nextcloud_bot_id": config.get("bot_id"),
+                          "user_id": config.get("user_id"), "actor_id": config.get("actor_id")},
+                    secret={"signing_secret": secret}))
+            stored = self.load_in(conn, ACTIVE + bot_id)
+            if stored is None or not stored.secret.get("signing_secret"):
+                raise RuntimeError("the encrypted record can't be read back")
+            conn.execute(update(BotProfile.__table__).where(BotProfile.slug == bot_id)
+                         .values(nextcloud_config={**config, "signing": "encrypted"}))
             notify_in_transaction(conn, "nextcloud_talk")
 
     def start_bootstrap(self, bot_id: str, mapping: dict) -> str:
@@ -205,13 +253,7 @@ class SigningStore(IntegrationStore):
                                .with_for_update()).first()
             if row is None:
                 return False
-            config = row[0]
-            if isinstance(config, str):
-                try:
-                    config = json.loads(config)
-                except ValueError:
-                    config = None
-            config = config if isinstance(config, dict) else {}
+            config = _mapping(row[0])
             if binding is not None:
                 if not config or self._active_binding_in(conn, bot_id, config) != binding:
                     return False
@@ -270,8 +312,7 @@ def note_health(bot_id: str, room_token: str, secret: str, **fields) -> None:
         if binding and store.available:
             store.note(bot_id, binding=binding, **fields)
     except Exception:  # noqa: BLE001 - health must not break delivery
-        import logging
-        logging.getLogger(__name__).warning("Could not record Talk health for %s", bot_id)
+        logger.warning("Could not record Talk health for %s", bot_id)
 
 
 def match_pending(room_token: str, signature: str, random: str, body: bytes) -> str | None:
@@ -281,10 +322,42 @@ def match_pending(room_token: str, signature: str, random: str, body: bytes) -> 
         return None
 
 
+def encrypt_plaintext_secrets(config) -> int:
+    """Move every signing secret an older version left in a bot profile; returns how many.
+
+    Run at startup. A failure keeps that bot's plaintext, which readers still
+    accept, and is retried at the next start. Logs name the bot and the error
+    type only: a database error's text can carry the value.
+    """
+    moved = 0
+    try:
+        store = SigningStore(config)
+        pending = store.bots_with_plaintext() if store.available else []
+        problem = CredentialStore.durable_key_problem() if pending else None
+    except Exception as exc:  # noqa: BLE001 - startup continues; rooms keep working
+        logger.warning("Could not check for plaintext Talk signing secrets (%s)", type(exc).__name__)
+        return 0
+    if problem:
+        logger.warning("Talk signing secrets of %s stay in plain text: the encryption key isn't usable (%s)",
+                       ", ".join(pending), problem)
+        return 0
+    for bot_id in pending:
+        try:
+            store.encrypt_plaintext(bot_id)
+            moved += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not encrypt the Talk signing secret of %s; its room keeps using the "
+                           "stored one (%s)", bot_id, type(exc).__name__)
+    if moved:
+        logger.info("Encrypted the Talk signing secret of %d bot(s)", moved)
+    return moved
+
+
 def resolve_secret(bot_id: str, legacy: str) -> str:
     """Signing secret for webhook/outbox readers, or "" when there is no usable one.
 
-    The legacy plaintext counts only while no encrypted record exists. A record
+    The legacy plaintext (left when :func:`encrypt_plaintext_secrets` could not
+    move it) counts only while no encrypted record exists. A record
     that can't be read (changed key, damaged row, database error) gives "", which
     signature checks refuse.
     """

@@ -1,7 +1,7 @@
-"""Reddit and Talk provisioner credentials are record-first and fail-closed (TASK-1476).
+"""Reddit credentials are record-first and fail-closed (TASK-1476).
 
-Both live in an ``integration_connection:<id>`` record written by the
-Integrations credentials form. Their legacy settings apply only while no record
+They live in an ``integration_connection:reddit`` record written by the
+Integrations credentials form. The legacy settings apply only while no record
 exists, with one warning naming the settings and never a value. A record that
 exists but can't be used never falls back to them.
 """
@@ -20,18 +20,12 @@ from tests.stored_provider_keys import real_credential_store
 from tests.content_admission_fixtures import _content_store, _native_admission  # noqa: F401
 
 CLIENT_SECRET = "reddit-secret-do-not-echo"
-TOKEN = "provisioner-token-do-not-echo"
 STORED_REDDIT = {"client_id": "stored-id", "client_secret": CLIENT_SECRET}
-STORED_TALK = {"url": "https://talk-provisioner.example", "token": TOKEN}
-_TALK_ENV = ("LLM_BAWT_TALK_PROVISIONER_URL", "TALK_PROVISIONER_URL",
-             "LLM_BAWT_TALK_PROVISIONER_TOKEN", "TALK_PROVISIONER_TOKEN")
 CODES = ["not_connected", "unreadable", "store_unavailable"]
 
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for name in _TALK_ENV:
-        monkeypatch.delenv(name, raising=False)
     if hasattr(connection_secrets, "_legacy_warned"):
         monkeypatch.setattr(connection_secrets, "_legacy_warned", set())
     from llm_bawt.search import credentials
@@ -44,8 +38,7 @@ def _config(**fields):
             "NEWSAPI_API_KEY": "", "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
             "SEARCH_TIMEOUT": 10, "SEARCH_INCLUDE_ANSWER": False, "SEARCH_DEPTH": "basic",
             "BRAVE_SAFESEARCH": "moderate", "REDDIT_CLIENT_ID": "", "REDDIT_CLIENT_SECRET": "",
-            "REDDIT_USER_AGENT": "llm-bawt-test/1.0", "TALK_PROVISIONER_URL": "http://localhost:8790",
-            "TALK_PROVISIONER_TOKEN": None}
+            "REDDIT_USER_AGENT": "llm-bawt-test/1.0"}
     return SimpleNamespace(**{**base, **fields})
 
 
@@ -90,18 +83,16 @@ def _every_search_available(monkeypatch):
 # --- definitions ------------------------------------------------------------------
 
 
-def test_both_are_credential_integrations_llm_bawt_reads_in_process_only():
+def test_reddit_is_a_credential_integration_llm_bawt_reads_in_process_only():
     from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS
     from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, FieldSpec, integration_spec
 
-    for integration_id in ("reddit", "talk-provisioner"):
-        definition = CREDENTIAL_INTEGRATIONS[integration_id]
-        assert definition.bawthub_readable is False
-        assert ("integration", integration_id) not in BAWTHUB_READABLE
-        # Legacy env applies while no record exists, so disconnect must leave one.
-        assert definition.keeps_disconnected_record is True
+    definition = CREDENTIAL_INTEGRATIONS["reddit"]
+    assert definition.bawthub_readable is False
+    assert ("integration", "reddit") not in BAWTHUB_READABLE
+    # Legacy env applies while no record exists, so disconnect must leave one.
+    assert definition.keeps_disconnected_record is True
     assert integration_spec("reddit") == FieldSpec(secret=("client_secret",), meta=("client_id",))
-    assert integration_spec("talk-provisioner") == FieldSpec(secret=("token",), meta=("url",))
 
 
 # --- Reddit -----------------------------------------------------------------------
@@ -329,117 +320,6 @@ def test_a_real_reddit_record_is_read_and_a_disconnect_turns_it_off(monkeypatch)
         manager.configure("reddit", STORED_REDDIT)
         rotate_root()
         assert reddit_credentials(config).problem == "unreadable"
-
-
-# --- Talk provisioner -------------------------------------------------------------
-
-
-def test_talk_record_wins_over_env_and_config(monkeypatch):
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", "env-token")
-    stub_integrations(monkeypatch, {"talk-provisioner": STORED_TALK})
-
-    client = get_provisioner_client(_config(TALK_PROVISIONER_TOKEN="config-token"))
-
-    assert (client.base_url, client.token) == ("https://talk-provisioner.example", TOKEN)
-
-
-def test_talk_token_is_read_per_call_not_at_import(monkeypatch):
-    # The module used to read its token once at import, so a token set (or a
-    # record saved) later was never seen.
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    outcomes: dict[str, object] = {}
-    stub_integrations(monkeypatch, outcomes)
-    config = _config()
-    monkeypatch.setenv("TALK_PROVISIONER_TOKEN", "env-token")
-    assert get_provisioner_client(config).token == "env-token"
-
-    outcomes["talk-provisioner"] = STORED_TALK
-    assert get_provisioner_client(config).token == TOKEN
-
-
-def test_talk_legacy_settings_warn_once_naming_them_only(monkeypatch, caplog):
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    stub_integrations(monkeypatch, {})
-    monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", TOKEN)
-
-    with caplog.at_level(logging.WARNING):
-        first = get_provisioner_client(_config())
-        second = get_provisioner_client(_config())
-
-    assert first.token == second.token == TOKEN
-    assert first.base_url == "http://localhost:8790"
-    warnings = _warnings(caplog)
-    assert len(warnings) == 1
-    assert "LLM_BAWT_TALK_PROVISIONER_TOKEN" in warnings[0] and TOKEN not in warnings[0]
-
-
-@pytest.mark.parametrize("code", CODES)
-def test_an_unusable_talk_record_never_falls_back_to_env(monkeypatch, code):
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", "env-token")
-    stub_integrations(monkeypatch, {"talk-provisioner": ConnectionUnavailable(code)})
-
-    with pytest.raises(ConnectionUnavailable) as raised:
-        get_provisioner_client(_config(TALK_PROVISIONER_TOKEN="config-token"))
-
-    assert raised.value.code == code
-    assert "env-token" not in str(raised.value) and "config-token" not in str(raised.value)
-
-
-def test_talk_without_record_or_token_is_not_configured(monkeypatch):
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    stub_integrations(monkeypatch, {})
-
-    with pytest.raises(ValueError):
-        get_provisioner_client(_config())
-
-
-@pytest.mark.parametrize("code", CODES)
-def test_provision_route_reports_an_unusable_record_as_400(monkeypatch, code):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from llm_bawt.integrations.nextcloud import manager as nextcloud_manager
-    from llm_bawt.service.routes import nextcloud as routes
-
-    monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", "env-token")
-    stub_integrations(monkeypatch, {"talk-provisioner": ConnectionUnavailable(code)})
-    monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=_config()))
-    monkeypatch.setattr(routes, "get_bot_profile_store",
-                        lambda config: SimpleNamespace(get=lambda slug: SimpleNamespace(slug=slug)))
-    monkeypatch.setattr(nextcloud_manager, "get_nextcloud_manager",
-                        lambda: SimpleNamespace(get_bot=lambda _bot: None))
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
-
-    response = TestClient(app).post("/admin/nextcloud-talk/provision", json={"bot_id": "synthetic"})
-
-    assert response.status_code == 400
-    assert code in response.json()["detail"]
-    assert "env-token" not in response.text
-
-
-def test_a_real_talk_record_is_read_and_a_disconnect_turns_it_off(monkeypatch):
-    from llm_bawt.integrations.credential_integrations import CredentialIntegrations
-    from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
-
-    monkeypatch.setenv("LLM_BAWT_TALK_PROVISIONER_TOKEN", "env-token")
-    with real_credential_store(monkeypatch) as _handles:
-        manager = CredentialIntegrations(SimpleNamespace())
-        manager.configure("talk-provisioner", STORED_TALK)
-        assert get_provisioner_client(_config()).token == TOKEN
-
-        assert manager.disconnect("talk-provisioner") is True
-        with pytest.raises(ConnectionUnavailable) as raised:
-            get_provisioner_client(_config())
-        assert raised.value.code == "not_connected"
 
 
 # --- source (TASK-1613) -----------------------------------------------------------

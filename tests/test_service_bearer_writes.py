@@ -96,8 +96,6 @@ PROTECTED = {
     ("POST", "/v1/skills/sources/{source_id}/rollback"),
     ("DELETE", "/v1/skills/sources/{source_id}"),
     # TASK-3999: signing the install in to an account, and the user's own notes and rooms.
-    ("POST", "/admin/nextcloud-talk/provision"),
-    ("POST", "/admin/nextcloud-talk/reload"),
     ("POST", "/v1/providers/{provider_id}/connect/start"),
     ("POST", "/v1/providers/{provider_id}/connect/poll"),
     ("POST", "/v1/providers/{provider_id}/login/start"),
@@ -107,7 +105,6 @@ PROTECTED = {
     ("POST", "/v1/providers/{provider_id}/browser/cancel"),
     ("POST", "/v1/integrations/nextcloud-talk/login"),
     ("POST", "/v1/integrations/nextcloud-talk/login/poll"),
-    ("POST", "/v1/integrations/nextcloud-talk/bindings"),
     ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/reconnect"),
     ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/bootstrap"),
     ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/bootstrap/complete"),
@@ -356,8 +353,6 @@ def test_protected_route_refuses_a_caller_without_the_bearer(monkeypatch, method
     url = path.format(policy_id="p", request_id="r", slug="s", job_id="j", model_key="m",
                       access_key="a", endpoint_id="e", integration_id="unraid", provider_id="openai-api", host_id="h",
                       proposal_id="1", source_id="s", batch_id="b", bot_id="b", note_id="n")
-    # A route that declares its body has it decoded before the check.
-    body = {"json": {"bot_id": "b"}} if path == "/admin/nextcloud-talk/provision" else {}
-    response = TestClient(_app()).request(method, url, **body)
+    response = TestClient(_app()).request(method, url)
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"

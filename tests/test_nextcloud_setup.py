@@ -297,15 +297,13 @@ def _bound_bots(engine, *slugs):
             })
 
 
-def test_binding_blocked_honestly_and_disconnect_only_clears_local_mapping(setup, tags):
+def test_disconnect_only_clears_local_mapping(setup, tags):
     engine = setup.store._store.engine
     _bound_bots(engine, "test-bot")
     reloads = []
     bindings = NextcloudBindings(None, store=SimpleNamespace(engine=engine), reload=lambda: reloads.append(True))
     assert bindings.list()[0]["has_signing_secret"] is True
     assert "synthetic-signing-secret" not in json.dumps(bindings.list())
-    with pytest.raises(SetupError, match="provisioning_unavailable"):
-        bindings.connect("test-bot", "room123", 12, "test-user")
     assert len(bindings.list()) == 1
     assert bindings.disconnect("test-bot") == {"disconnected": True, "remote_rooms_preserved": True,
                                                "room_token": "room123", "nextcloud_bot_id": 12}
@@ -320,7 +318,7 @@ def test_a_private_bot_is_never_listed_connected_or_disconnected(setup, tags):
     tags["private"].add("fixture-private")
     bindings = NextcloudBindings(None, store=SimpleNamespace(engine=engine), reload=lambda: None)
     assert [row["bot_id"] for row in bindings.list()] == ["test-bot"]
-    for attempt in (lambda: bindings.connect("Fixture-Private ", "room123", 12, "test-user"),
+    for attempt in (lambda: bindings.reconnect("Fixture-Private ", "room123", 12, "test-user", "synthetic-secret"),
                     lambda: bindings.disconnect("fixture-private")):
         with pytest.raises(SetupError, match="protected_bot"):
             attempt()
@@ -345,7 +343,7 @@ def test_no_engine_refuses_without_the_process_engine(tags):
     bindings = NextcloudBindings(None, store=SimpleNamespace(engine=None))
     assert bindings.list() == []
     with pytest.raises(SetupError, match="policy_unavailable"):
-        bindings.connect("test-bot", "room123", 12, "test-user")
+        bindings.reconnect("test-bot", "room123", 12, "test-user", "synthetic-secret")
     assert tags["engines"] == []
 
 
@@ -401,11 +399,12 @@ def test_cookie_route_contract_and_no_google_handler_fallthrough(setup, monkeypa
     assert response.json() == {"status": "connected"}
     assert response.headers["cache-control"] == "no-store"
     assert client.get("/v1/integrations/nextcloud-talk/status").json()["account_connected"]
-    response = client.post("/v1/integrations/nextcloud-talk/bindings", json={
-        "bot_id": "test-bot", "room_token": "room123", "nextcloud_bot_id": 12, "user_id": "test-user",
+    response = client.post("/v1/integrations/nextcloud-talk/bindings/test-bot/reconnect", json={
+        "room_token": "room123", "nextcloud_bot_id": 12, "user_id": "test-user", "actor_id": "operator",
+        "secret": "synthetic-secret",
     })
     assert response.status_code == 503
-    # No engine: the private-bot check fails closed before provisioning is tried.
+    # No engine: the private-bot check fails closed before the secret is tried.
     assert response.json()["detail"]["code"] == "policy_unavailable"
     assert client.put("/v1/integrations/nextcloud-talk/workspace", json={"service_account_json": "{}", "subject": "x@y.test"}).status_code == 404
     assert client.delete("/v1/integrations/nextcloud-talk").json()["remote_rooms_preserved"]

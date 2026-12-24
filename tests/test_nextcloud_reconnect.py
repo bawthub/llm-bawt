@@ -15,7 +15,7 @@ from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.integrations.nextcloud import setup_bindings, signing
-from llm_bawt.integrations.nextcloud.config import NextcloudBotConfig
+from llm_bawt.integrations.nextcloud.config import bot_for_conversation
 from llm_bawt.integrations.nextcloud.setup import SetupError
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from llm_bawt.integrations.nextcloud.signing import ACTIVE, CANDIDATE, SigningStore
@@ -114,7 +114,7 @@ def test_verified_reconnect_encrypts_secret_and_scrubs_legacy_plaintext(env, mon
     # Webhook and outbox readers resolve the encrypted secret.
     monkeypatch.setattr("llm_bawt.integrations.nextcloud.config.get_all_raw_bot_data",
                         lambda: {"test-bot": {"nextcloud": profile(env)}})
-    bot = NextcloudBotConfig().get_bot_by_conversation("room123")
+    bot = bot_for_conversation("room123")
     assert bot.secret == NEW and bot.user_id == "test-user"
 
 
@@ -138,7 +138,77 @@ def test_upstream_failures_are_bounded(env, status, code):
 def test_legacy_reader_still_works_before_reconnect(env, monkeypatch):
     monkeypatch.setattr("llm_bawt.integrations.nextcloud.config.get_all_raw_bot_data",
                         lambda: {"test-bot": {"nextcloud": profile(env)}})
-    assert NextcloudBotConfig().get_bot("test-bot").secret == OLD
+    assert bot_for_conversation("room123").secret == OLD
+
+
+@pytest.fixture
+def room(env, monkeypatch):
+    """The bot the webhook and outbox resolve for the room, read fresh each time."""
+    monkeypatch.setattr("llm_bawt.integrations.nextcloud.config.get_all_raw_bot_data",
+                        lambda: {"test-bot": {"nextcloud": profile(env)}})
+    return lambda: bot_for_conversation("room123")
+
+
+def test_a_leftover_plaintext_secret_is_encrypted_and_the_room_still_works(env, room):
+    assert room().secret == OLD
+    assert signing.encrypt_plaintext_secrets(None) == 1
+    assert profile(env) == {"bot_id": 12, "conversation_token": "room123", "signing": "encrypted"}
+    assert env.store.active_secret("test-bot") == OLD
+    assert OLD not in json.dumps(raw_settings(env))
+    assert room().secret == OLD and room().llm_bawt_bot == "test-bot"
+    listed = env.bindings.list()[0]
+    assert listed["has_signing_secret"] and listed["secret_storage"] == "encrypted"
+    # The next start finds nothing to move.
+    before = raw_settings(env)
+    assert signing.encrypt_plaintext_secrets(None) == 0 and raw_settings(env) == before
+
+
+def _break_save(env, monkeypatch):
+    def refuse(_conn, record):
+        raise RuntimeError(f"insert failed, parameters: {record.secret}")
+    monkeypatch.setattr(env.store, "save_in", refuse)
+
+
+def _break_profile_update(env, _monkeypatch):
+    with env.engine.begin() as conn:
+        conn.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON bot_profiles "
+                          "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+
+
+def _break_read_back(_env, monkeypatch):
+    def wrong_key(_value):
+        raise ValueError("wrong key")
+    monkeypatch.setattr(crypto, "decrypt", wrong_key)
+
+
+def _break_key(_env, monkeypatch):
+    monkeypatch.setattr(CredentialStore, "durable_key_problem", staticmethod(lambda: "ephemeral_root"))
+
+
+@pytest.mark.parametrize("break_it", [_break_save, _break_profile_update, _break_read_back, _break_key])
+def test_a_failed_move_keeps_the_original_and_never_logs_it(env, room, monkeypatch, caplog, break_it):
+    original = profile(env)
+    break_it(env, monkeypatch)
+    with caplog.at_level("DEBUG"):
+        assert signing.encrypt_plaintext_secrets(None) == 0
+    assert profile(env) == original and raw_settings(env) == {}
+    assert room().secret == OLD
+    assert "test-bot" in caplog.text and OLD not in caplog.text
+
+
+def test_an_encrypted_secret_wins_over_a_leftover_plaintext_one(env, room):
+    env.store.save(ConnectionRecord(provider=ACTIVE + "test-bot", status="connected", secret={"signing_secret": NEW}))
+    assert signing.encrypt_plaintext_secrets(None) == 1
+    assert "secret" not in profile(env)
+    assert room().secret == NEW
+
+
+def test_an_unreadable_encrypted_secret_keeps_the_leftover_plaintext_one(env, monkeypatch):
+    env.store.save(ConnectionRecord(provider=ACTIVE + "test-bot", status="connected", secret={"signing_secret": NEW}))
+    before = raw_settings(env)
+    _break_read_back(env, monkeypatch)
+    assert signing.encrypt_plaintext_secrets(None) == 0
+    assert profile(env)["secret"] == OLD and raw_settings(env) == before
 
 
 def test_disconnect_during_verification_fences_the_commit(env):
