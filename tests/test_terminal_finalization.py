@@ -225,7 +225,7 @@ def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reaso
 
 
 def test_a_question_that_was_not_saved_ends_the_turn_with_that_error(protocol, stream_case):
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.question_save_failed = True
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)

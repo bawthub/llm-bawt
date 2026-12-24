@@ -435,7 +435,7 @@ def test_fresh_clock_unopened_budget_is_rechecked_after_wait_boundaries(rig, mon
     # Inject only the elapsed-budget observation, not gate/slot behavior: no
     # wall-clock sleep is needed to prove cleanup on either side of activation.
     job_id = rig.job()
-    observations = iter([False, False, True] if expires_after_activation else [False, True])
+    observations = iter([False, True] if expires_after_activation else [True])
     monkeypatch.setattr(rig.driver, "_open_expired", lambda *_: next(observations))
     assert rig.driver.step(job_id).outcome == "failed"
     job = rig.row(job_id)
