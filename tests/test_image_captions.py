@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +122,21 @@ def test_job_model_captions_and_is_checked_once(job_model):
         describe, _answers = model_captioner.model_describer(job_model.service)
         assert asyncio.run(describe("data:image/jpeg;base64,xx")) == "A cat."
     assert len(job_model.asked) == 3  # one check, two captions
+
+
+def test_prompts_are_read_off_the_event_loop(job_model, monkeypatch):
+    job_model.known = True
+    read_on = []
+    monkeypatch.setattr(model_captioner, "prompt_text",
+                        lambda key: read_on.append(threading.current_thread()) or key)
+    describe, answers = model_captioner.model_describer(job_model.service)
+
+    async def both():
+        await describe("data:image/jpeg;base64,xx")
+        await answers()
+
+    asyncio.run(both())
+    assert len(read_on) == 2 and threading.main_thread() not in read_on
 
 
 def test_known_image_model_needs_no_check(job_model):

@@ -32,10 +32,11 @@ _NOT_ABOUT_IMAGES = {401, 402, 403, 408, 409, 429}
 _reads_images: dict[str, bool] = {}
 
 
-def _ask(client: Any, prompt: str, data_url: str) -> str:
+def _ask(client: Any, prompt_key: str, data_url: str) -> str:
+    """Blocking: reads the prompt from the database, then waits for the model."""
     from ..models.message import Message
 
-    message = Message(role="user", content=prompt,
+    message = Message(role="user", content=prompt_text(prompt_key),
                       content_parts=[{"type": "image_url", "image_url": {"url": data_url}}])
     reply = client.query_bounded([message], timeout_seconds=TIMEOUT_SECONDS, max_tokens=MAX_TOKENS)
     reply = str(reply or "").strip()
@@ -56,6 +57,10 @@ def _check_image() -> str:
     return to_jpeg_data_url(buffer.getvalue())
 
 
+def _ask_check(client: Any) -> str:
+    return _ask(client, "media.vision_check", _check_image())
+
+
 def _known(config: Any, ref: str) -> bool | None:
     from ..inter_bot_images import endpoint_accepts_images
 
@@ -72,7 +77,7 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
         return known
     if ref not in _reads_images:
         try:
-            reply = _ask(client, prompt_text("media.vision_check"), _check_image())
+            reply = _ask_check(client)
         except Exception as error:
             status = getattr(error, "status_code", None)
             if not isinstance(status, int) or not 400 <= status < 500 or status in _NOT_ABOUT_IMAGES:
@@ -101,12 +106,12 @@ def model_describer(service: Any) -> tuple[Any, Any] | None:
         return None
 
     async def describe(data_url: str) -> str:
-        return clean_caption(await asyncio.to_thread(_ask, client, prompt_text("media.caption"), data_url))
+        return clean_caption(await asyncio.to_thread(_ask, client, "media.caption", data_url))
 
     async def answers() -> bool:
         """Whether the model replies to the check image now. No: the provider is down or over its limit."""
         try:
-            return bool(await asyncio.to_thread(_ask, client, prompt_text("media.vision_check"), _check_image()))
+            return bool(await asyncio.to_thread(_ask_check, client))
         except Exception:
             return False
 
