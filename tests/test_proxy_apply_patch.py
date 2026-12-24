@@ -338,7 +338,8 @@ def _run(events, *, mode="freeform", state=None, cwd=None, fail_after=None):
 
     async def run():
         return [c async for c in responses_to_anthropic_sse(
-            upstream(), anthropic_model="fixture", request_context=ctx, state=state)]
+            upstream(), anthropic_model="fixture", request_context=ctx,
+            state=state or TranslatorState())]
     return asyncio.run(run())
 
 

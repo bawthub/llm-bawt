@@ -158,6 +158,8 @@ def test_local_abort_waits_for_worker_and_does_not_complete_successfully():
         started, release, stopped = threading.Event(), threading.Event(), threading.Event()
 
         class Client:
+            model_definition: dict = {}
+
             def stream_raw(self, messages):
                 try:
                     started.set()

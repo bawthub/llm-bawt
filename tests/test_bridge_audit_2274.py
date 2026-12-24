@@ -331,6 +331,8 @@ def test_local_generation_deadline_reports_error_after_worker_stops():
         release = threading.Event()
 
         class Client:
+            model_definition: dict = {}
+
             def stream_raw(self, messages):
                 try:
                     yield "first"

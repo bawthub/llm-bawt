@@ -21,7 +21,7 @@ HISTORY = [
 
 def _client(backend: str) -> AgentBackendClient:
     return AgentBackendClient(
-        backend, SimpleNamespace(), bot_config={"model": "small", "bot_id": "b", "user_id": "u"})
+        backend, SimpleNamespace(PLAIN_OUTPUT=True), bot_config={"model": "small", "bot_id": "b", "user_id": "u"})
 
 
 def _bot(monkeypatch, backend: str):

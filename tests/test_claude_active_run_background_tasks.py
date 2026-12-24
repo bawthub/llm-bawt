@@ -245,15 +245,14 @@ async def test_only_a_system_steer_marks_the_wait_as_ending():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("raw", [True, False])
-async def test_idle_wait_is_reported_until_the_model_runs_again(raw):
+async def test_idle_wait_is_reported_until_the_model_runs_again():
     """TASK-3760: the UI is told what the finished text is waiting on."""
     frames = [
         _started("a"), _started("b"), _result("launched"), _killed("b"),
         _notified("a"), {**_result("done"), **NOTE},
     ]
     seen: list = []
-    assert await _drive(frames, raw=raw, on_background_wait=seen.append) == ["done"]
+    assert await _drive(frames, on_background_wait=seen.append) == ["done"]
     assert seen == [["d", "d"], ["d"], None]
 
 

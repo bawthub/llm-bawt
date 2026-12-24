@@ -149,6 +149,7 @@ def _check_onboarding_prompt(config, settings, delivery, setup_author):
     bawt._refresh_history_if_stale = lambda: None
     bawt.debug = False
     bawt.model_definition = {"type": "agent_backend"}
+    bawt.client = None
     bawt._inject_user_prefix = bawt._tts_mode = False
     base = PromptBuilder().add_section("base", "Base persona", position=SectionPosition.BASE_PROMPT)
     bawt._assemble_system_builder = lambda _prompt: base.copy()
