@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .server import mcp
+from .registry import mcp
 from .task_step_types import (
     StepStatus,
     TaskStepInput,

@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .server import mcp
+from .registry import mcp
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
 from mcp.types import ToolAnnotations
 from .task_api import (

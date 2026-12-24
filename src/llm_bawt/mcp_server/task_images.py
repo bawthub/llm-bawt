@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 from llm_bawt.media.asset_kinds import IMAGE_KIND, kind_by_name
 from llm_bawt.media.serializers import PUBLIC_UPLOADS_PREFIX, public_origin
 
+from .storage import get_storage
+
 logger = logging.getLogger(__name__)
 
 _ASSET_ID = re.compile(r"ma_[0-9A-Z]{26}")
@@ -170,9 +172,7 @@ def plan_image_edit(current: list[str], add: list[str], remove: Iterable[Any]) -
 
 
 def _trigger_attachments(bot_id: str, message_id: str) -> list[dict[str, Any]]:
-    from .server import _get_storage
-
-    backend = _get_storage().get_backend(bot_id)
+    backend = get_storage().get_backend(bot_id)
     return backend.get_attachments_for_message_ids([message_id]).get(message_id, [])
 
 

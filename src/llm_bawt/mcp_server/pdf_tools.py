@@ -34,7 +34,7 @@ from agent_bridge.shared_tls import shared_tls
 from llm_bawt.media.serializers import public_urls
 
 from .attachment_tools import _uploads_base
-from .server import mcp
+from .registry import mcp
 from .task_images import ImageRefError, parse_image_ref
 
 logger = logging.getLogger(__name__)

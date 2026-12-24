@@ -10,8 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-import llm_bawt.mcp_server.server as server  # registers tools; import first
-import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
+import llm_bawt.mcp_server.inter_bot_tools as tools
 from llm_bawt.mcp_server import approval_interceptor, task_association
 from llm_bawt.mcp_server.inter_bot_sender import (
     SenderIdentityError,
@@ -213,7 +212,7 @@ def _capture_enqueue(monkeypatch) -> list[dict[str, Any]]:
         calls.append(kwargs)
         return {"delivery_id": "delivery-1", "status": "QUEUED"}
 
-    monkeypatch.setattr(server, "_enqueue_durable", enqueue)
+    monkeypatch.setattr(tools, "_enqueue_durable", enqueue)
     monkeypatch.setattr(tools, "_target_refusal", _no_refusal)
     return calls
 
@@ -221,7 +220,7 @@ def _capture_enqueue(monkeypatch) -> list[dict[str, Any]]:
 def test_send_without_sender_is_stamped_with_signed_bot(monkeypatch) -> None:
     _signed(monkeypatch, "al")
     calls = _capture_enqueue(monkeypatch)
-    result = asyncio.run(server.send_message_to_bot(target_bot_id="snark", message="hi"))
+    result = asyncio.run(tools.send_message_to_bot(target_bot_id="snark", message="hi"))
     assert result["dispatched"] is True
     assert calls[0]["sender_bot_id"] == "al"
 
@@ -229,7 +228,7 @@ def test_send_without_sender_is_stamped_with_signed_bot(monkeypatch) -> None:
 def test_send_with_spoofed_sender_has_no_side_effect(monkeypatch) -> None:
     _signed(monkeypatch, "al")
     calls = _capture_enqueue(monkeypatch)
-    result = asyncio.run(server.send_message_to_bot(
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="snark", message="hi", sender_bot_id="gavel",
     ))
     assert result["dispatched"] is False and "signed caller" in result["error"]
@@ -240,7 +239,7 @@ def test_unattributed_send_without_context_is_refused(monkeypatch) -> None:
     _signed(monkeypatch, None)
     calls = _capture_enqueue(monkeypatch)
     monkeypatch.setattr(tools, "_policy_resolver", _Policy({"al": [], "snark": []}))
-    result = asyncio.run(server.send_message_to_bot(target_bot_id="snark", message="hi"))
+    result = asyncio.run(tools.send_message_to_bot(target_bot_id="snark", message="hi"))
     assert result["dispatched"] is False and "no outside-agent bot is set up" in result["error"]
     assert calls == []
 
@@ -249,7 +248,7 @@ def test_unattributed_send_is_stamped_with_the_outside_agent_bot(monkeypatch) ->
     _signed(monkeypatch, None)
     calls = _capture_enqueue(monkeypatch)
     monkeypatch.setattr(tools, "_policy_resolver", _Policy(_OUTSIDE))
-    result = asyncio.run(server.send_message_to_bot(target_bot_id="snark", message="hi"))
+    result = asyncio.run(tools.send_message_to_bot(target_bot_id="snark", message="hi"))
     assert result["dispatched"] is True
     assert calls[0]["sender_bot_id"] == "outside"
 
@@ -259,7 +258,7 @@ def test_send_with_a_rejected_capability_has_no_side_effect(monkeypatch) -> None
     calls = _capture_enqueue(monkeypatch)
     policy = _Policy(_OUTSIDE)
     monkeypatch.setattr(tools, "_policy_resolver", policy)
-    result = asyncio.run(server.send_message_to_bot(target_bot_id="snark", message="hi"))
+    result = asyncio.run(tools.send_message_to_bot(target_bot_id="snark", message="hi"))
     assert result["dispatched"] is False and "sender_bot_id is required" in result["error"]
     assert calls == [] and policy.reads == 0
 
@@ -458,7 +457,7 @@ def test_send_to_yourself_is_refused_without_side_effect(monkeypatch, recipient)
     """TASK-3132: a self-send queues nothing and points at the card instead."""
     _signed(monkeypatch, "al")
     calls = _capture_enqueue(monkeypatch)
-    result = asyncio.run(server.send_message_to_bot(message="hi", **recipient))
+    result = asyncio.run(tools.send_message_to_bot(message="hi", **recipient))
     assert result["dispatched"] is False
     assert "can't message yourself" in result["error"]
     assert calls == []

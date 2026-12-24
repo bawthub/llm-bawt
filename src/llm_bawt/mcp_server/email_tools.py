@@ -10,7 +10,7 @@ import asyncio
 
 from mcp.types import ToolAnnotations
 
-from .server import mcp
+from .registry import mcp
 
 
 def _error(exc: Exception) -> dict:

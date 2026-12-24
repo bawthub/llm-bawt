@@ -123,12 +123,12 @@ async def search_all_history(
     provider.
     """
     from llm_bawt.bot_access import BotAccessError
-    from llm_bawt.mcp_server.server import _parse_timestamp
     from llm_bawt.mcp_server.storage import get_storage
+    from llm_bawt.mcp_server.timestamps import parse_timestamp
 
     try:
-        since_ts = _parse_timestamp(since)
-        until_ts = _parse_timestamp(until)
+        since_ts = parse_timestamp(since)
+        until_ts = parse_timestamp(until)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     author_ref = _parse_author_filter(author)

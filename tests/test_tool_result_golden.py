@@ -315,7 +315,7 @@ def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
     storage = SimpleNamespace(list_sessions=AsyncMock(return_value=[session, archived]),
                               get_session=AsyncMock(return_value=session),
                               get_active_session=AsyncMock(return_value=session))
-    monkeypatch.setattr(_session_tools, "_get_storage", lambda: storage)
+    monkeypatch.setattr(_session_tools, "get_storage", lambda: storage)
 
 
 async def _no_dreams(rows, *_, **__):
@@ -335,7 +335,7 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
         ("user", "sample-user"): {"display_name": "Sample User", "color": "#336699", "avatar": None, "avatar_render": None}})
     monkeypatch.setattr(EntityPresentationResolver, "_bots", lambda self, ids: {
         "sample-coder": {"name": "Sample Coder", "color": "#996633", "avatar": None, "avatar_render": None}})
-    monkeypatch.setattr(server, "_get_storage", lambda: storage)
+    monkeypatch.setattr(server, "get_storage", lambda: storage)
     monkeypatch.setattr(server, "history_caller_user", lambda bot_id, user_id: "sample-user")
 
 
@@ -699,7 +699,7 @@ def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
         return 3
 
     monkeypatch.setattr(self_tools, "history_caller_user", lambda bot, user: "sample-user")
-    monkeypatch.setattr(_server, "_get_storage", lambda: SimpleNamespace(
+    monkeypatch.setattr(self_tools, "get_storage", lambda: SimpleNamespace(
         get_messages=get_messages, count_messages=count_messages,
         with_dreams=_no_dreams))
 

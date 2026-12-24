@@ -21,86 +21,19 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING
 
 from llm_bawt.shared.logging import LogConfig
 from llm_bawt.memory.ownership import MemoryAuthority
 
-# TASK-639 slice A: the FastMCP instance + host allowlist moved to
-# ``mcp_server/registry.py`` so the approval-aware interceptor (Slice E) can
-# wrap it without importing this 900+ line tool-registration module. We
-# re-export ``mcp`` here so existing ``from .server import mcp`` imports
-# across the tool_modules keep working byte-compatibly.
-from .registry import mcp  # noqa: F401 — re-exported for downstream tool modules
+from .registry import mcp
 from .bot_access_identity import BotAccessMiddleware
 from .agent_view import for_agent
 from .history_owner import history_caller_user
+from .storage import get_storage
+from .timestamps import parse_timestamp
 from mcp.types import ToolAnnotations
 
-if TYPE_CHECKING:
-    pass
-
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Storage accessor (lazy load to avoid import-time DB connection)
-# ---------------------------------------------------------------------------
-
-def _get_storage():
-    from llm_bawt.mcp_server.storage import get_storage
-    return get_storage()
-
-
-def _parse_timestamp(value: str | float | int | None) -> float | None:
-    """Convert a flexible date/time input to a Unix timestamp (float).
-
-    Accepts:
-      - None → None
-      - float/int → returned as-is (assumed Unix seconds)
-      - ISO-8601 date string: "2026-06-01" → start of that day UTC
-      - ISO-8601 datetime: "2026-06-01T14:30:00" → that moment UTC
-      - ISO-8601 with tz: "2026-06-01T14:30:00-04:00" → converted to UTC
-
-    Raises ValueError on unparseable strings.
-    """
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str):
-        return None
-
-    s = value.strip()
-    if not s:
-        return None
-
-    # Try as a bare number first (Unix seconds passed as a string).
-    try:
-        return float(s)
-    except ValueError:
-        pass
-
-    # Try ISO-8601 datetime formats
-    for fmt in (
-        "%Y-%m-%dT%H:%M:%S%z",
-        "%Y-%m-%dT%H:%M:%S.%f%z",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%d",
-    ):
-        try:
-            dt = datetime.strptime(s, fmt)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.timestamp()
-        except ValueError:
-            continue
-
-    raise ValueError(f"Cannot parse timestamp: {value!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -148,13 +81,13 @@ async def search_all_messages(
         timestamp, and full-text rank.
     """
     logger.debug("MCP tool invoked: tools/search_all_messages")
-    storage = _get_storage()
+    storage = get_storage()
     return for_agent(await storage.search_all_messages(
         query=query,
         n_results=n_results,
         role_filter=role_filter,
-        since=_parse_timestamp(since),
-        until=_parse_timestamp(until),
+        since=parse_timestamp(since),
+        until=parse_timestamp(until),
         sort_by=sort_by,
         bot_id=bot_id,
     ))
@@ -176,7 +109,7 @@ async def get_recent_context(
     """
     logger.debug("MCP tool invoked: tools/get_recent_context bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     messages = await storage.get_recent_messages(
         bot_id=bot_id,
         max_messages=n_messages,
@@ -192,7 +125,7 @@ async def stats(bot_id: str = "default") -> dict:
     """Get message stats."""
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.stats(bot_id=bot_id, authority=authority)
 
 
@@ -210,7 +143,7 @@ async def preview_recent_messages(
     bot_id: str = "default", count: int = 10,
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.preview_recent_messages(
         bot_id=bot_id, count=count, user_id=owner)
 
@@ -220,7 +153,7 @@ async def preview_messages_since_minutes(
     bot_id: str = "default", minutes: int = 60,
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.preview_messages_since_minutes(
         bot_id=bot_id, minutes=minutes, user_id=owner)
 
@@ -228,7 +161,7 @@ async def preview_messages_since_minutes(
 @mcp.tool(name="messages_preview_ignored")
 async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
     owner = _forget_owner(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.preview_ignored_messages(bot_id=bot_id, user_id=owner)
 
 
@@ -236,7 +169,7 @@ async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
 async def ignore_recent_messages(
     bot_id: str = "default", count: int = 10) -> int:
     owner = _forget_owner(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.ignore_recent_messages(bot_id=bot_id, count=count, user_id=owner)
 
 
@@ -244,7 +177,7 @@ async def ignore_recent_messages(
 async def ignore_messages_since_minutes(
     bot_id: str = "default", minutes: int = 60) -> int:
     owner = _forget_owner(bot_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
@@ -270,7 +203,7 @@ async def get_message_by_id(
         None if not found.
     """
     user_id = history_caller_user(bot_id, None)
-    storage = _get_storage()
+    storage = get_storage()
     found = await storage.get_message_by_id(
         bot_id=bot_id, message_id=message_id, before=before, after=after, user_id=user_id,
     )
@@ -294,14 +227,14 @@ async def ignore_message_by_id(
 ) -> bool:
     """Move a specific message to the forgotten table by ID (soft delete)."""
     user_id = history_caller_user(bot_id, user_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
 
 
 @mcp.tool(name="messages_restore_ignored")
 async def restore_ignored_messages(bot_id: str = "default", user_id: str | None = None) -> int:
     user_id = history_caller_user(bot_id, user_id)
-    storage = _get_storage()
+    storage = get_storage()
     return await storage.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
 
 
@@ -329,7 +262,7 @@ async def get_messages(
         "MCP tool invoked: tools/get_messages bot_id=%s session_id=%s summaries_only=%s excl_summ=%s",
         bot_id, session_id, summaries_only, exclude_summarized,
     )
-    storage = _get_storage()
+    storage = get_storage()
     rows = await storage.get_messages(
         bot_id=bot_id, since_seconds=since_seconds, limit=limit,
         session_id=session_id, summaries_only=summaries_only,
@@ -344,31 +277,13 @@ async def get_messages(
 # Focused tool modules (registered via import side-effect)
 # ---------------------------------------------------------------------------
 
-from .session_tools import (  # noqa: E402,F401
-    close_session,
-    get_active_session,
-    get_session,
-    list_sessions,
-    rotate_session,
-)
-from .inter_bot_tools import (  # noqa: E402,F401
-    _await_delivery,
-    _bot_send_wait_ceiling_seconds,
-    _check_bot_in_turn,
-    _enqueue_durable,
-    _find_delivery_by_key,
-    _get_json,
-    cancel_delivery,
-    get_delivery,
-    list_available_bots,
-    list_deliveries,
-    send_message_to_bot,
-)
+from . import session_tools as _session_tools  # noqa: E402,F401
+from . import inter_bot_tools as _inter_bot_tools  # noqa: E402,F401
 from . import recall_tools as _recall_tools  # noqa: E402,F401
 from . import find_tools as _find_tools  # noqa: E402,F401
 from . import tool_call_tools as _tool_call_tools  # noqa: E402,F401
 from . import working_memory_tools as _working_memory_tools  # noqa: E402,F401
-from .profile_tools import _get_profile_manager, profile  # noqa: E402,F401
+from . import profile_tools as _profile_tools  # noqa: E402,F401
 
 # ---------------------------------------------------------------------------
 # Task system tools (registered via import side-effect)

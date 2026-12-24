@@ -19,16 +19,11 @@ from llm_bawt.agent_context import (
     validate_session_policy,
 )
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.mcp_server.server import _get_profile_manager
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.routes.inter_bot_deliveries import _target_context_window
 from llm_bawt.utils.config import Config
 from tests.publish_eval_args import split_publish_eval
 from tests.turn_fakes import finished_turn
-
-
-def test_profile_manager_compatibility_alias_remains_importable():
-    assert callable(_get_profile_manager)
 
 
 def test_delivery_context_health_uses_pinned_endpoint_for_ambiguous_model():

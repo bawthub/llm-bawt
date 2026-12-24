@@ -23,6 +23,7 @@ from llm_bawt.retrieval.find import FindRequest, MessageFinder, failure, seriali
 
 from .bot_access_identity import trusted_caller
 from .registry import mcp
+from .timestamps import parse_timestamp
 from .task_association import current_task_turn_context
 from mcp.types import ToolAnnotations
 
@@ -71,9 +72,8 @@ def parse_find_time(field: str, value: str | float | None, *, now: float | None 
             return (time.time() if now is None else now) - count * _UNIT_SECONDS[unit]
     if value is None:
         return None
-    from .server import _parse_timestamp
     try:
-        parsed = _parse_timestamp(value)
+        parsed = parse_timestamp(value)
     except (ValueError, OverflowError):
         raise InvalidTime(field) from None
     # A value was given: blank, an unsupported type or a NaN/inf bound would

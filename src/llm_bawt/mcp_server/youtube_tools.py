@@ -12,7 +12,7 @@ import asyncio
 
 from mcp.types import ToolAnnotations
 
-from .server import mcp
+from .registry import mcp
 
 QUOTA_NOTE = "YouTube allows 100 uploads a day and about 10,000 quota units for other calls (edit ~50, read 1)."
 

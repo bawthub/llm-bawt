@@ -29,7 +29,8 @@ from .inter_bot_send_mode import (
     require_one_recipient, resolve_send_mode,
 )
 from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resolve_sender_bot_id
-from .server import _get_storage, mcp
+from .registry import mcp
+from .storage import get_storage
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
 from .turn_user import current_user_id
@@ -43,12 +44,6 @@ _DELIVERY_LIST_DEFAULT_LIMIT = 10
 _DELIVERY_LIST_MAX_LIMIT = 50
 
 
-def _compat_hook(name: str, default):
-    """Honor legacy tests/importers that monkeypatch helpers on server.py."""
-    from . import server
-
-    candidate = getattr(server, name, default)
-    return candidate if candidate is not default else default
 _BOT_SEND_WAIT_SETTING = "bot_send_wait_seconds"
 _bot_send_settings_resolver = None
 
@@ -59,7 +54,7 @@ def _bot_send_wait_ceiling_seconds() -> float:
         if _bot_send_settings_resolver is None:
             from llm_bawt.runtime_settings import RuntimeSettingsResolver
             _bot_send_settings_resolver = RuntimeSettingsResolver(
-                config=_get_storage().config, bot=None,
+                config=get_storage().config, bot=None,
             )
         value = float(_bot_send_settings_resolver.resolve(
             _BOT_SEND_WAIT_SETTING, fallback=300,
@@ -144,7 +139,7 @@ async def _waited_inbound(sender_bot_id: str) -> tuple[str, str] | None:
         return None
     delivery_id = context.turn_id.replace("turn-delivery-", "delivery-", 1)
     try:
-        record = await _compat_hook("_get_json", _get_json)(
+        record = await _get_json(
             f"/v1/inter-bot-deliveries/{path_id(delivery_id)}"
         )
     except Exception as exc:
@@ -166,7 +161,6 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
     mid-wait (steer, Stop, timeout) can retry with the same idempotency key and
     re-attach to the same delivery/turn instead of creating another.
     """
-    get_json = _compat_hook("_get_json", _get_json)
     delivery_id = receipt.get("delivery_id")
     deadline = _now() + max(1.0, wait_seconds)
     current = receipt
@@ -190,7 +184,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
             }
         await asyncio.sleep(min(delay, remaining))
         delay = min(delay * 2, 3.0)
-        fetched = await get_json(f"/v1/inter-bot-deliveries/{path_id(delivery_id)}")
+        fetched = await _get_json(f"/v1/inter-bot-deliveries/{path_id(delivery_id)}")
         if fetched is None:
             return {**current, "success": False, "dispatched": True,
                     "error": "delivery disappeared", "content": ""}
@@ -201,7 +195,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
         return {**current, "success": False, "dispatched": True,
                 "error": current.get("last_error") or f"delivery {status.lower()}",
                 "content": ""}
-    turn = await get_json(f"/v1/turn-logs/{path_id(current.get('turn_id'))}") or {}
+    turn = await _get_json(f"/v1/turn-logs/{path_id(current.get('turn_id'))}") or {}
     if (current.get("metadata") or {}).get("stopped_after_start") is True:
         partial = turn.get("response") or ""
         return {
@@ -627,7 +621,6 @@ async def send_message_to_bot(
             }
 
     key = (idempotency_key or "").strip()
-    find_existing = _compat_hook("_find_delivery_by_key", _find_delivery_by_key)
     existing = None
     refusal = await _target_refusal(target_bot_id)
     if refusal is not None:
@@ -635,7 +628,7 @@ async def send_message_to_bot(
         # target went inactive; only genuinely new sends are refused.
         if key:
             try:
-                existing = await find_existing(
+                existing = await _find_delivery_by_key(
                     sender_bot_id, target_bot_id.strip().lower(), key)
             except Exception as exc:
                 logger.warning("key lookup for refused send failed: %s", exc)
@@ -644,12 +637,11 @@ async def send_message_to_bot(
                     "bot_id": target_bot_id, "sender": sender_bot_id, **refusal}
 
     durable_kwargs = dict(common, target_bot_id=target_bot_id, reply_mode=mode.label)
-    enqueue = _compat_hook("_enqueue_durable", _enqueue_durable)
     if not mode.wait:
         if existing is not None:
             receipt = {**existing, "duplicate": True}
         else:
-            receipt = await enqueue(
+            receipt = await _enqueue_durable(
                 prefer_steer=mode.prefer_steer,
                 **({"steer_only": True} if mode.steer_only else {}),
                 **({"auto": True} if mode.auto else {}),
@@ -660,9 +652,7 @@ async def send_message_to_bot(
         return compact_send_receipt({**receipt, "mode": mode.label, "dispatched": dispatched})
 
     # A cold resolver cache reads settings from the DB (TASK-3313).
-    ceiling = await asyncio.to_thread(_compat_hook(
-        "_bot_send_wait_ceiling_seconds", _bot_send_wait_ceiling_seconds
-    ))
+    ceiling = await asyncio.to_thread(_bot_send_wait_ceiling_seconds)
     wait_seconds = min(timeout_seconds, ceiling)
     clamp = (
         {
@@ -674,9 +664,9 @@ async def send_message_to_bot(
     )
 
     if existing is None and key:
-        existing = await find_existing(sender_bot_id, target_bot_id.strip().lower(), key)
+        existing = await _find_delivery_by_key(sender_bot_id, target_bot_id.strip().lower(), key)
     if existing is None:
-        active = await _compat_hook("_check_bot_in_turn", _check_bot_in_turn)(target_bot_id)
+        active = await _check_bot_in_turn(target_bot_id)
         if active is not None:
             return {
                 "success": False,
@@ -694,14 +684,14 @@ async def send_message_to_bot(
                 ),
                 **clamp,
             }
-        receipt = await enqueue(prefer_steer=False, **durable_kwargs)
+        receipt = await _enqueue_durable(prefer_steer=False, **durable_kwargs)
         if not receipt.get("delivery_id"):
             dispatched = None if receipt.get("outcome") == "uncertain" else False
             return {**receipt, "mode": mode.label, "dispatched": dispatched, **clamp}
     else:
         receipt = {**existing, "duplicate": True}
 
-    result = await _compat_hook("_await_delivery", _await_delivery)(receipt, wait_seconds)
+    result = await _await_delivery(receipt, wait_seconds)
     return compact_send_receipt({
         **result,
         "mode": mode.label,

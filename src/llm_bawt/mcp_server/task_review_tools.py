@@ -24,7 +24,7 @@ from llm_bawt.bot_access import BotAccessError
 
 from ..bawthub_auth import service_auth
 from .review_provenance import SIGNED_TURN, resolve_review_provenance, signed_review_turn
-from .server import mcp
+from .registry import mcp
 from mcp.types import ToolAnnotations
 from .task_api import (
     TIMEOUT,

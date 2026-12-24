@@ -1,15 +1,7 @@
-"""FastMCP server instance + host/origin allowlist (TASK-639 slice A).
+"""The FastMCP instance every tool module registers on, and its transport config.
 
-Extracted from ``mcp_server/server.py`` so the FastMCP instance can be wrapped
-by the approval-aware interceptor (TASK-639 Slice E) without dragging in the
-full 900+ line tool-registration module. ``server.py`` re-exports ``mcp`` from
-here, so existing ``from .server import mcp`` imports across the tool_modules
-continue to work byte-compatibly.
-
-DO NOT move tool registrations here. This module owns exactly the FastMCP
-transport/security config; tool modules keep registering against the same
-``mcp`` singleton via ``from .server import mcp`` (or, going forward,
-``from .registry import mcp``).
+Tool modules import ``mcp`` from here. Nothing they need lives in ``server.py``,
+which imports all of them to register their tools.
 """
 
 from __future__ import annotations
@@ -106,7 +98,7 @@ def ensure_tools_registered() -> None:
     so a late import loads whatever is on disk *now* into a process still
     holding modules from its start.
     """
-    from . import server  # noqa: F401
+    from . import server  # noqa: F401 — imports every tool module
 
     mcp.mark_tools_registered()
 

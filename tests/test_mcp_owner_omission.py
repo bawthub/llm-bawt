@@ -22,7 +22,7 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
         return 1
     storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record,
                               preview_ignored_messages=record)
-    monkeypatch.setattr(tools, "_get_storage", lambda: storage)
+    monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver(),
                             content_store_provider=lambda: content_store)
     catalog.add_tool(handler, name=name)
@@ -43,7 +43,7 @@ async def test_other_user_is_refused(monkeypatch, name, handler, extra):
         calls.append(kwargs)
         return 1
     storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
-    monkeypatch.setattr(tools, "_get_storage", lambda: storage)
+    monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver())
     catalog.add_tool(handler, name=name)
     with identity(turn(user="user_a")), pytest.raises(Exception):

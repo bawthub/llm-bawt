@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .server import mcp
+from .registry import mcp
 
 _PROFILE_MANAGER_SINGLETON = None
 

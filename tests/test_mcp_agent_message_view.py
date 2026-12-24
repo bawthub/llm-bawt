@@ -54,7 +54,7 @@ def storage(monkeypatch):
 
     fake = SimpleNamespace(search_all_messages=search_all_messages, get_messages=get_messages,
                            get_message_by_id=get_message_by_id, history_calls=history_calls)
-    monkeypatch.setattr(tools, "_get_storage", lambda: fake)
+    monkeypatch.setattr(tools, "get_storage", lambda: fake)
     return fake
 
 

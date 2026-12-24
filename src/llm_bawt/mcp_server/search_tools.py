@@ -17,7 +17,7 @@ import logging
 
 from mcp.types import ToolAnnotations
 
-from .server import mcp
+from .registry import mcp
 
 logger = logging.getLogger(__name__)
 

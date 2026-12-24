@@ -96,7 +96,7 @@ def test_message_tools_show_the_dream_in_its_place(dreamt, monkeypatch):
     from llm_bawt.mcp_server.storage import MemoryStorage
 
     storage = MemoryStorage(dreamt.config)
-    monkeypatch.setattr(server, "_get_storage", lambda: storage)
+    monkeypatch.setattr(server, "get_storage", lambda: storage)
     monkeypatch.setattr(server, "history_caller_user", lambda _bot, _user: "sam")
 
     async def tools():

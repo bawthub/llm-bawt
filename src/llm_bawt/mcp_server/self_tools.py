@@ -11,7 +11,8 @@ import os
 from datetime import datetime, timezone
 
 from .history_owner import history_caller_user
-from .server import mcp
+from .registry import mcp
+from .storage import get_storage
 from .task_api import path_id
 
 logger = logging.getLogger(__name__)
@@ -69,11 +70,9 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
     are excluded. The role filter runs in the query, before its limit, so ``count`` always means N real bubbles.
     """
     count = max(1, int(count))
-    from .server import _get_storage
-
     # Bot visibility does not grant access to another user's conversation.
     user_id = history_caller_user(bot_id, None)
-    storage = _get_storage()
+    storage = get_storage()
     bubbles, total = await asyncio.gather(
         storage.get_messages(bot_id=bot_id, raw=True, user_id=user_id, limit=count, roles=_BUBBLE_ROLES),
         storage.count_messages(bot_id, user_id=user_id, roles=_BUBBLE_ROLES),

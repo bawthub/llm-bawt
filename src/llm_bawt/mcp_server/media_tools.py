@@ -30,7 +30,7 @@ from llm_bawt.media.arr import (
     sonarr_client,
 )
 
-from .server import mcp
+from .registry import mcp
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)

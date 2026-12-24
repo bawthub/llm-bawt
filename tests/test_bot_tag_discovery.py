@@ -14,8 +14,7 @@ from typing import Any
 
 import pytest
 
-import llm_bawt.mcp_server.server as server  # registers tools; import first
-import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
+import llm_bawt.mcp_server.inter_bot_tools as tools
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 
 _CATALOG = ["coder", "inactive", "no_global_search", "private", "reviewer"]
@@ -481,14 +480,14 @@ def _sends(monkeypatch) -> list[dict]:
         calls.append(kwargs)
         return {"delivery_id": "delivery-1", "status": "QUEUED"}
 
-    monkeypatch.setattr(server, "_enqueue_durable", enqueue)
-    monkeypatch.setattr(server, "_find_delivery_by_key", lambda *a: asyncio.sleep(0))
-    monkeypatch.setattr(server, "_check_bot_in_turn", lambda *a: asyncio.sleep(0))
+    monkeypatch.setattr(tools, "_enqueue_durable", enqueue)
+    monkeypatch.setattr(tools, "_find_delivery_by_key", lambda *a: asyncio.sleep(0))
+    monkeypatch.setattr(tools, "_check_bot_in_turn", lambda *a: asyncio.sleep(0))
     return calls
 
 
 def _send(target: str, **kwargs) -> dict:
-    return asyncio.run(server.send_message_to_bot(
+    return asyncio.run(tools.send_message_to_bot(
         target_bot_id=target, message="hi", sender_bot_id="fixture-public", **kwargs))
 
 
@@ -522,10 +521,10 @@ def _retries(monkeypatch, found: Any) -> dict:
     async def in_turn(_target):
         seen["in_turn"] += 1
 
-    monkeypatch.setattr(server, "_find_delivery_by_key", find)
-    monkeypatch.setattr(server, "_await_delivery", await_delivery)
-    monkeypatch.setattr(server, "_check_bot_in_turn", in_turn)
-    monkeypatch.setattr(server, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
+    monkeypatch.setattr(tools, "_find_delivery_by_key", find)
+    monkeypatch.setattr(tools, "_await_delivery", await_delivery)
+    monkeypatch.setattr(tools, "_check_bot_in_turn", in_turn)
+    monkeypatch.setattr(tools, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
     return seen
 
 

@@ -266,7 +266,7 @@ def test_extra_service_arguments_to_the_tool_are_never_forwarded(monkeypatch):
     async def nothing(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(server, "_enqueue_durable", enqueue)
+    monkeypatch.setattr(tools, "_enqueue_durable", enqueue)
     monkeypatch.setattr(tools, "_target_refusal", nothing)
     monkeypatch.setattr(tools, "_waited_reply_origin", nothing)
     from mcp.server.mcpserver import MCPServer as FastMCP

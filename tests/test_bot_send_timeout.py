@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import llm_bawt.mcp_server.server as server
 import llm_bawt.mcp_server.inter_bot_tools as inter_bot_tools
 
 
@@ -39,10 +38,10 @@ def _stub_idle_and_dispatch(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         observed.append(wait_seconds)
         return {**receipt, "status": "DELIVERED", "success": True, "content": "done"}
 
-    monkeypatch.setattr(server, "_check_bot_in_turn", fake_check)
-    monkeypatch.setattr(server, "_find_delivery_by_key", fake_find)
-    monkeypatch.setattr(server, "_enqueue_durable", fake_enqueue)
-    monkeypatch.setattr(server, "_await_delivery", fake_await)
+    monkeypatch.setattr(inter_bot_tools, "_check_bot_in_turn", fake_check)
+    monkeypatch.setattr(inter_bot_tools, "_find_delivery_by_key", fake_find)
+    monkeypatch.setattr(inter_bot_tools, "_enqueue_durable", fake_enqueue)
+    monkeypatch.setattr(inter_bot_tools, "_await_delivery", fake_await)
     monkeypatch.setattr(inter_bot_tools, "_target_refusal", _no_refusal)
     return observed
 
@@ -61,9 +60,9 @@ def test_setting_is_db_backed_with_five_minute_default() -> None:
 
 def test_default_synchronous_wait_is_five_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
     observed = _stub_idle_and_dispatch(monkeypatch)
-    monkeypatch.setattr(server, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
+    monkeypatch.setattr(inter_bot_tools, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
 
-    result = _run(server.send_message_to_bot(
+    result = _run(inter_bot_tools.send_message_to_bot(
         target_bot_id="gavel",
         message="audit this",
         sender_bot_id="snark",
@@ -77,9 +76,9 @@ def test_default_synchronous_wait_is_five_minutes(monkeypatch: pytest.MonkeyPatc
 
 def test_db_ceiling_clamps_wait_with_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     observed = _stub_idle_and_dispatch(monkeypatch)
-    monkeypatch.setattr(server, "_bot_send_wait_ceiling_seconds", lambda: 240.0)
+    monkeypatch.setattr(inter_bot_tools, "_bot_send_wait_ceiling_seconds", lambda: 240.0)
 
-    result = _run(server.send_message_to_bot(
+    result = _run(inter_bot_tools.send_message_to_bot(
         target_bot_id="gavel",
         message="audit this",
         sender_bot_id="snark",

@@ -21,7 +21,7 @@ pytestmark = pytest.mark.usefixtures("signer")
 @pytest.fixture
 def history_catalog(monkeypatch):
     read = AsyncMock(return_value=[{"id": "synthetic", "role": "assistant", "content": "fixture"}])
-    monkeypatch.setattr(tools, "_get_storage", lambda: SimpleNamespace(
+    monkeypatch.setattr(tools, "get_storage", lambda: SimpleNamespace(
         get_messages=read, with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows)))
     server = CatalogFastMCP("history-owners", bot_policy_resolver=Resolver())
     server.add_tool(tools.get_messages, name="messages_get")

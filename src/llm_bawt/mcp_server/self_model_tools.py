@@ -39,7 +39,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
-from .server import mcp
+from .registry import mcp
 from .task_api import path_id
 
 logger = logging.getLogger(__name__)

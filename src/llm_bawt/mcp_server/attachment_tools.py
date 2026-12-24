@@ -27,7 +27,7 @@ from mcp.server.mcpserver import Image
 from llm_bawt.task_refs import short_task_ref
 
 from .media_generation_tools import _sniff_image_format
-from .server import mcp
+from .registry import mcp
 from .task_api import api_get, path_id
 from .task_images import ImageRefError, parse_image_ref
 from mcp.types import ToolAnnotations

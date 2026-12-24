@@ -13,8 +13,7 @@ from typing import Any
 
 import pytest
 
-import llm_bawt.mcp_server.server as server  # registers tools; import first
-import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
+import llm_bawt.mcp_server.inter_bot_tools as tools
 from llm_bawt.mcp_server.inter_bot_send_mode import (
     AUTO,
     STEER_OR_IDLE,
@@ -135,10 +134,10 @@ def _install(monkeypatch: pytest.MonkeyPatch, durable: FakeDurable, *, busy: dic
     async def check(_target: str):
         return busy
 
-    monkeypatch.setattr(server, "_enqueue_durable", durable.enqueue)
-    monkeypatch.setattr(server, "_find_delivery_by_key", durable.find)
-    monkeypatch.setattr(server, "_check_bot_in_turn", check)
-    monkeypatch.setattr(server, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
+    monkeypatch.setattr(tools, "_enqueue_durable", durable.enqueue)
+    monkeypatch.setattr(tools, "_find_delivery_by_key", durable.find)
+    monkeypatch.setattr(tools, "_check_bot_in_turn", check)
+    monkeypatch.setattr(tools, "_bot_send_wait_ceiling_seconds", lambda: 300.0)
     monkeypatch.setattr(tools, "_target_refusal", _no_refusal)
 
 
@@ -149,9 +148,9 @@ def test_interrupted_wait_then_same_key_async_retry_reuses_one_delivery(monkeypa
     async def interrupted(_receipt: dict, _wait: float) -> dict:
         raise asyncio.CancelledError  # caller steered mid-wait
 
-    monkeypatch.setattr(server, "_await_delivery", interrupted)
+    monkeypatch.setattr(tools, "_await_delivery", interrupted)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(server.send_message_to_bot(
+        asyncio.run(tools.send_message_to_bot(
             target_bot_id="caid", message="execute", sender_bot_id="al",
             delivery="when_idle", queue_if_busy=True, fire_and_forget=False,
             idempotency_key="TASK-1013:START", task_id="TASK-1013",
@@ -159,7 +158,7 @@ def test_interrupted_wait_then_same_key_async_retry_reuses_one_delivery(monkeypa
     # The receipt was persisted BEFORE the wait began.
     assert len(durable.rows) == 1
 
-    retry = asyncio.run(server.send_message_to_bot(
+    retry = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="execute (retry)", sender_bot_id="al",
         delivery="when_idle", fire_and_forget=True,
         idempotency_key="TASK-1013:START", task_id="TASK-1013",
@@ -183,8 +182,8 @@ def test_waited_retry_reattaches_even_while_target_busy(monkeypatch) -> None:
         seen.append(receipt)
         return {**receipt, "status": "DELIVERED", "success": True, "content": "report"}
 
-    monkeypatch.setattr(server, "_await_delivery", wait)
-    result = asyncio.run(server.send_message_to_bot(
+    monkeypatch.setattr(tools, "_await_delivery", wait)
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="x", sender_bot_id="al",
         wait_for_reply=True, idempotency_key="K",
     ))
@@ -196,7 +195,7 @@ def test_waited_retry_reattaches_even_while_target_busy(monkeypatch) -> None:
 def test_waited_send_to_busy_target_has_no_side_effect(monkeypatch) -> None:
     durable = FakeDurable()
     _install(monkeypatch, durable, busy={"turn_id": "turn-x", "status": "streaming"})
-    result = asyncio.run(server.send_message_to_bot(
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="x", sender_bot_id="al", wait_for_reply=True,
     ))
     assert result["in_turn"] is True and result["dispatched"] is False
@@ -206,7 +205,7 @@ def test_waited_send_to_busy_target_has_no_side_effect(monkeypatch) -> None:
 def test_conflict_is_rejected_before_any_side_effect(monkeypatch) -> None:
     durable = FakeDurable()
     _install(monkeypatch, durable)
-    result = asyncio.run(server.send_message_to_bot(
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="x", sender_bot_id="al",
         wait_for_reply=True, delivery="steer_or_idle",
     ))
@@ -221,8 +220,8 @@ def test_waited_enqueue_is_when_idle_with_target_budget(monkeypatch) -> None:
     async def wait(receipt: dict, wait_seconds: float) -> dict:
         return {**receipt, "success": True, "wait": wait_seconds}
 
-    monkeypatch.setattr(server, "_await_delivery", wait)
-    result = asyncio.run(server.send_message_to_bot(
+    monkeypatch.setattr(tools, "_await_delivery", wait)
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="x", sender_bot_id="al",
         wait_for_reply=True, timeout_seconds=60,
     ))
@@ -251,14 +250,14 @@ def test_waited_inbound_turn_blocks_duplicate_callback_but_allows_distinct_follo
                 "target_bot_id": "gavel", "sender_bot_id": "nova",
                 "reply_mode": "waited"}
 
-    monkeypatch.setattr(server, "_get_json", get_json)
-    duplicate = asyncio.run(server.send_message_to_bot(
+    monkeypatch.setattr(tools, "_get_json", get_json)
+    duplicate = asyncio.run(tools.send_message_to_bot(
         target_bot_id="nova", message="SPLIT", sender_bot_id="gavel",
     ))
     assert duplicate["dispatched"] is False
     assert duplicate["in_reply_to_delivery_id"] == origin
     assert durable.enqueue_calls == []
-    distinct = asyncio.run(server.send_message_to_bot(
+    distinct = asyncio.run(tools.send_message_to_bot(
         target_bot_id="nova", message="Unrelated update", sender_bot_id="gavel",
         separate_message_reason="New information not part of the decision",
     ))
@@ -267,8 +266,8 @@ def test_waited_inbound_turn_blocks_duplicate_callback_but_allows_distinct_follo
     # An async or misattributed origin never blocks a reverse callback.
     async def async_origin(_path):
         return {**await get_json(_path), "reply_mode": "async"}
-    monkeypatch.setattr(server, "_get_json", async_origin)
-    separate = asyncio.run(server.send_message_to_bot(
+    monkeypatch.setattr(tools, "_get_json", async_origin)
+    separate = asyncio.run(tools.send_message_to_bot(
         target_bot_id="nova", message="READY", sender_bot_id="gavel",
     ))
     assert separate["dispatched"] is True
@@ -291,8 +290,8 @@ def test_waited_inbound_guard_requires_exact_signed_origin(monkeypatch) -> None:
                 "target_bot_id": "gavel", "sender_bot_id": "nova",
                 "reply_mode": "waited"}
 
-    monkeypatch.setattr(server, "_get_json", wrong)
-    result = asyncio.run(server.send_message_to_bot(
+    monkeypatch.setattr(tools, "_get_json", wrong)
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="nova", message="Separate", sender_bot_id="gavel",
     ))
     assert result["dispatched"] is True
@@ -301,7 +300,7 @@ def test_waited_inbound_guard_requires_exact_signed_origin(monkeypatch) -> None:
 def test_async_when_idle_does_not_claim_sender_waits(monkeypatch) -> None:
     durable = FakeDurable()
     _install(monkeypatch, durable)
-    result = asyncio.run(server.send_message_to_bot(
+    result = asyncio.run(tools.send_message_to_bot(
         target_bot_id="caid", message="x", sender_bot_id="al",
         delivery="when_idle", idempotency_key="K",
     ))
@@ -321,7 +320,7 @@ def test_await_delivery_reads_reply_from_exact_turn(monkeypatch) -> None:
     async def get_json(path: str):
         return responses.get(path)
 
-    monkeypatch.setattr(server, "_get_json", get_json)
+    monkeypatch.setattr(tools, "_get_json", get_json)
     result = asyncio.run(tools._await_delivery(
         {"delivery_id": "delivery-1", "status": "QUEUED"}, 5.0,
     ))
@@ -335,7 +334,7 @@ def test_await_delivery_reports_stopped_started_turn_as_failure(monkeypatch) -> 
             return {"response": "partial work", "status": "aborted", "model": "m"}
         return None
 
-    monkeypatch.setattr(server, "_get_json", get_json)
+    monkeypatch.setattr(tools, "_get_json", get_json)
     result = asyncio.run(tools._await_delivery({
         "delivery_id": "delivery-1", "status": "DELIVERED",
         "turn_id": "turn-delivery-1", "last_error": "Stopped by user after it ran",
@@ -352,7 +351,7 @@ def test_await_delivery_timeout_is_in_flight_not_failure_to_dispatch(monkeypatch
     async def get_json(_path: str):
         return {"status": "DISPATCHING"}
 
-    monkeypatch.setattr(server, "_get_json", get_json)
+    monkeypatch.setattr(tools, "_get_json", get_json)
     monkeypatch.setattr(tools, "_now", iter([0.0, 0.0, 10.0]).__next__)
     result = asyncio.run(tools._await_delivery(
         {"delivery_id": "delivery-1", "status": "QUEUED"}, 1.0,
@@ -366,7 +365,7 @@ def test_await_delivery_surfaces_failed_terminal(monkeypatch) -> None:
     async def get_json(_path: str):
         return {"status": "FAILED", "last_error": "dead-lettered"}
 
-    monkeypatch.setattr(server, "_get_json", get_json)
+    monkeypatch.setattr(tools, "_get_json", get_json)
     result = asyncio.run(tools._await_delivery(
         {"delivery_id": "delivery-1", "status": "QUEUED"}, 5.0,
     ))

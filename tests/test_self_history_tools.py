@@ -48,7 +48,7 @@ def test_tail_reads_raw_real_bubbles_without_writes(monkeypatch, history_catalog
         {"role": "assistant", "content": "second", "timestamp": 2.0},
         {"role": "user", "content": "third", "timestamp": 3.0},
     ]))
-    monkeypatch.setattr(server, "_get_storage", lambda: storage)
+    monkeypatch.setattr(self_tools, "get_storage", lambda: storage)
     result = asyncio.run(_invoke(history_catalog, "self_tail", {"bot_id": "public_fixture", "count": 2}))
     storage.get_messages.assert_awaited_once_with(
         bot_id="public_fixture", raw=True, user_id="user_a", limit=2, roles=("user", "assistant"))
@@ -64,7 +64,7 @@ def test_tail_reads_raw_real_bubbles_without_writes(monkeypatch, history_catalog
 
 def test_tail_minimum_count_and_empty_history(monkeypatch, history_catalog):
     storage = SimpleNamespace(with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows), get_messages=AsyncMock(return_value=[]), count_messages=AsyncMock(return_value=0))
-    monkeypatch.setattr(server, "_get_storage", lambda: storage)
+    monkeypatch.setattr(self_tools, "get_storage", lambda: storage)
     result = asyncio.run(_invoke(history_catalog, "self_tail", {"bot_id": "public_fixture", "count": 0}))
     assert result["messages"] == []
     assert result["transcript"] == ""
@@ -111,43 +111,28 @@ def interleaved_history(monkeypatch):
         return len(select(user_id, roles))
 
     read = AsyncMock(side_effect=get_messages)
-    send = AsyncMock(return_value={"success": True})
-    monkeypatch.setattr(server, "_get_storage", lambda: SimpleNamespace(
+    monkeypatch.setattr(self_tools, "get_storage", lambda: SimpleNamespace(
         with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows),
         get_messages=read, count_messages=count_messages))
-    monkeypatch.setattr(server, "send_message_to_bot", send)
-    return read, send
+    return read
 
 
-def _args(name, count=2):
-    if name == "self_tail":
-        return {"bot_id": "public_fixture", "count": count}
-    return {"sender_bot_id": "public_fixture", "target_bot_id": "receiver_fixture", "count": count}
+TAIL = {"bot_id": "public_fixture", "count": 2}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["self_tail"])
 @pytest.mark.parametrize("kind", ["turn", "approved"])
 @pytest.mark.parametrize("user,prefix,other", [("user_a", "A", "B"), ("user_b", "B", "A")])
-async def test_self_history_isolates_interleaved_users(history_catalog, interleaved_history, name, kind, user, prefix, other):
-    read, send = interleaved_history
-    result = await _invoke(history_catalog, name, _args(name), user=user, kind=kind)
+async def test_self_history_isolates_interleaved_users(history_catalog, interleaved_history, kind, user, prefix, other):
+    read = interleaved_history
+    result = await _invoke(history_catalog, "self_tail", TAIL, user=user, kind=kind)
     read.assert_awaited_once_with(
         bot_id="public_fixture", raw=True, user_id=user, limit=2, roles=("user", "assistant"))
     assert result["total_available"] == 3
     assert result["truncated"] is False
-    if name == "self_tail":
-        assert [m["content"] for m in result["messages"]] == [f"{prefix} second", f"{prefix} third"]
-        assert result["count_returned"] == 2
-        transcript = result["transcript"]
-        send.assert_not_awaited()
-    else:
-        assert result["success"] is True
-        assert result["forwarded"] == 2
-        send.assert_awaited_once()
-        assert send.call_args.kwargs["sender_bot_id"] == "public_fixture"
-        assert send.call_args.kwargs["target_bot_id"] == "receiver_fixture"
-        transcript = send.call_args.kwargs["message"]
+    assert [m["content"] for m in result["messages"]] == [f"{prefix} second", f"{prefix} third"]
+    assert result["count_returned"] == 2
+    transcript = result["transcript"]
     assert f"{prefix} second" in transcript
     assert f"{prefix} third" in transcript
     assert f"{prefix} first" not in transcript
@@ -157,15 +142,12 @@ async def test_self_history_isolates_interleaved_users(history_catalog, interlea
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["self_tail"])
 @pytest.mark.parametrize("kind", ["unsigned", "direct"])
-async def test_self_history_requires_user_before_read_or_forward(history_catalog, interleaved_history, name, kind):
-    read, send = interleaved_history
-    args = _args(name)
+async def test_self_history_requires_user_before_read(history_catalog, interleaved_history, kind):
+    read = interleaved_history
     with pytest.raises(Exception, match="caller_unavailable"):
         if kind == "direct":
-            await getattr(self_tools, name)(**args)
+            await self_tools.self_tail(**TAIL)
         else:
-            await history_catalog._tool_manager.call_tool(name, args, None)
+            await history_catalog._tool_manager.call_tool("self_tail", TAIL, None)
     read.assert_not_awaited()
-    send.assert_not_awaited()

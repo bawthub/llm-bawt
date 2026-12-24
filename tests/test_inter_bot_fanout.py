@@ -18,8 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-import llm_bawt.mcp_server.server as server  # registers tools; import first
-import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
+import llm_bawt.mcp_server.inter_bot_tools as tools
 from llm_bawt import bot_tags
 from llm_bawt.delivery import send
 from llm_bawt.bot_tags import BehaviorTag
@@ -466,14 +465,14 @@ def mcp_sends(monkeypatch):
     async def no_refusal(_target):
         return None
 
-    monkeypatch.setattr(server, "_enqueue_durable", enqueue)
+    monkeypatch.setattr(tools, "_enqueue_durable", enqueue)
     monkeypatch.setattr(tools, "_target_refusal", no_refusal)
     monkeypatch.setattr(tools, "send_batch", batch)
     return calls
 
 
 def _send(**kwargs):
-    return asyncio.run(server.send_message_to_bot(message="hi", **kwargs))
+    return asyncio.run(tools.send_message_to_bot(message="hi", **kwargs))
 
 
 def test_one_explicit_target_takes_the_single_path(mcp_sends):

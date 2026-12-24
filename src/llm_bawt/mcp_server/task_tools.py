@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from pydantic import Field
 
-from .server import mcp
+from .registry import mcp
 from .task_association import associate_current_task
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
 from .task_board_state import (

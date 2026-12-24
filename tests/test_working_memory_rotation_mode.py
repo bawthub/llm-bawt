@@ -181,7 +181,7 @@ def test_sessions_rotate_tool_maps_the_flag(monkeypatch, flag, mode):
         seen.update(kwargs)
         return "next"
 
-    monkeypatch.setattr(session_tools, "_get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
+    monkeypatch.setattr(session_tools, "get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
     kwargs = {} if flag is None else {"include_working_memory": flag}
     assert asyncio.run(session_tools.rotate_session(bot_id="test-bot", user_id="test-user", **kwargs)) == "next"
     assert seen["working_memory_mode"] == mode
