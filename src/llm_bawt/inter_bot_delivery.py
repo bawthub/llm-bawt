@@ -38,6 +38,10 @@ from .service.delivery_failure_notice import ensure_failure_notice_schema
 from .service.turn_gates import ensure_gate_schema
 from .delivery.events import kinds_for, record_event
 from .default_user import default_user_id
+from .delivery.settle import (
+    CANCELLED, CLAIMED, DELIVERED, DISPATCHING, FAILED, QUEUED, STEERING,
+    settle, settle_stopped, settle_where,
+)
 from .delivery.state import EventKind
 from .inter_bot_delivery_query import DeliveryListFilter, parse_statuses
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
@@ -52,12 +56,6 @@ from .utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
-QUEUED = "QUEUED"
-STEERING = "STEERING"
-DISPATCHING = "DISPATCHING"
-DELIVERED = "DELIVERED"
-FAILED = "FAILED"
-CANCELLED = "CANCELLED"
 # A requeued delivery whose /new reset already rotated (or completed) keeps
 # its reservation row; every other requeue releases it.
 RESERVATION_KEPT_RESET_STATUSES = frozenset({"ROTATED", "COMPLETED"})
@@ -428,15 +426,10 @@ class InterBotDeliveryStore:
         if self.engine is None:
             return []
         with self.engine.begin() as conn:
-            rows = conn.execute(sa_text("""
-                UPDATE inter_bot_deliveries SET
-                    status='FAILED', next_retry_at=NULL, available_at=now(),
-                    last_error=:error, updated_at=now()
-                WHERE status='QUEUED' AND transport_accepted_at IS NOT NULL
-                  AND transport_accepted_at < now() - interval '7 days'
-                RETURNING *
-            """), {"error": EXPIRED_ACCEPTED_ERROR}).mappings().all()
-            DeliveryTransitionEvents.stage(conn, *rows, reason_code="recovery_window_expired")
+            rows = settle_where(
+                conn, FAILED,
+                "d.status='QUEUED' AND d.transport_accepted_at < now() - interval '7 days'",
+                error=EXPIRED_ACCEPTED_ERROR, reason_code="recovery_window_expired")
             for row in rows:
                 settle_expired_accepted(conn, row)
         return [DeliveryRecord.from_mapping(row) for row in rows]
@@ -496,29 +489,6 @@ class InterBotDeliveryStore:
 
         return isinstance(audit, dict) and audit.get("source") in USER_STOP_SOURCES
 
-    @staticmethod
-    def _stopped_turn_settlement(conn, turn_id: str) -> tuple[str, str]:
-        """A started run was delivered, even when the user stopped it mid-work.
-
-        Transport acceptance alone is not evidence of a run: it is stamped
-        before the stream generator starts. A bound agent request or saved
-        response proves the target actually began work; an unstarted
-        reservation remains cancellable with the original notice semantics.
-        """
-        started = conn.execute(sa_text("""
-            SELECT agent_request_id IS NOT NULL OR NULLIF(response_text, '') IS NOT NULL
-            FROM turn_logs WHERE id=:turn_id
-        """), {"turn_id": turn_id}).scalar_one_or_none()
-        if started:
-            return (
-                "status='DELIVERED', delivered_at=COALESCE(delivered_at, now()), "
-                "metadata_json=jsonb_set(COALESCE(metadata_json, '{}'::jsonb), "
-                "'{stopped_after_start}', 'true'::jsonb), "
-                "last_error='Stopped by user after it ran'",
-                "user_stop_after_start",
-            )
-        return "status='CANCELLED', last_error='Stopped by user'", "user_stop"
-
     def cancel_stopped_claim(self, delivery_id: str, claim_token: str) -> DeliveryRecord | None:
         """Fence an explicitly stopped delivery, but never an unrelated steer."""
         if self.engine is None or not claim_token:
@@ -531,15 +501,8 @@ class InterBotDeliveryStore:
             """), {"id": delivery_id, "claim": claim_token}).mappings().first()
             if not row or row["delivery_mode"] != "turn" or not self._explicit_stop_requested(conn, row["turn_id"]):
                 return None
-            settlement, reason_code = self._stopped_turn_settlement(conn, row["turn_id"])
-            stopped = conn.execute(sa_text(f"""
-                UPDATE inter_bot_deliveries SET {settlement},
-                    lease_expires_at=NULL, claim_token=NULL, claim_owner=NULL,
-                    next_retry_at=NULL, updated_at=now()
-                WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim
-                RETURNING *
-            """), {"id": delivery_id, "claim": claim_token}).mappings().first()
-            DeliveryTransitionEvents.stage(conn, stopped, reason_code=reason_code)
+            stopped = settle_stopped(conn, delivery_id, row["turn_id"], expect=DISPATCHING,
+                                     claim_token=claim_token)
         return DeliveryRecord.from_mapping(stopped) if stopped else None
 
     def claim_next(
@@ -649,8 +612,7 @@ class InterBotDeliveryStore:
         """
         if self.engine is None or not claim_token:
             return None
-        values = {"id": delivery_id, "claim_token": claim_token,
-                  "model": response_model, "chars": response_chars}
+        values = {"id": delivery_id, "claim_token": claim_token}
         with self.engine.begin() as conn:
             claim = conn.execute(sa_text("""
                 SELECT * FROM inter_bot_deliveries
@@ -668,16 +630,10 @@ class InterBotDeliveryStore:
             if claim["status"] == "DISPATCHING":
                 # TASK-2480: the START ran to completion; one terminal per attempt.
                 record_event(conn, claim, EventKind.DONE, {"chars": response_chars})
-            row = conn.execute(sa_text("""
-                UPDATE inter_bot_deliveries SET
-                    status='DELIVERED', delivered_at=now(), lease_expires_at=NULL,
-                    claim_token=NULL, claim_owner=NULL, next_retry_at=NULL, last_error=NULL,
-                    outcome=CASE WHEN status='DISPATCHING' THEN 'done' ELSE outcome END,
-                    response_model=:model, response_chars=:chars, updated_at=now()
-                WHERE id=:id AND status IN ('STEERING','DISPATCHING') AND claim_token=:claim_token
-                RETURNING *
-            """), values).mappings().first()
-            DeliveryTransitionEvents.stage(conn, row)
+            outcome = {"outcome": "done"} if claim["status"] == DISPATCHING else {}
+            row = settle(conn, delivery_id, DELIVERED, expect=CLAIMED, claim_token=claim_token,
+                         error=None, response_model=response_model, response_chars=response_chars,
+                         **outcome)
         return DeliveryRecord.from_mapping(row) if row else None
 
     def requeue(
@@ -764,13 +720,8 @@ class InterBotDeliveryStore:
             WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim_token FOR UPDATE
         """), values).mappings().first()
         if claim and claim["delivery_mode"] == "turn" and cls._explicit_stop_requested(conn, claim["turn_id"]):
-            settlement, reason_code = cls._stopped_turn_settlement(conn, claim["turn_id"])
-            row = conn.execute(sa_text(f"""
-                UPDATE inter_bot_deliveries SET {settlement}, lease_expires_at=NULL,
-                    claim_token=NULL, claim_owner=NULL, next_retry_at=NULL, updated_at=now()
-                WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim_token RETURNING *
-            """), values).mappings().first()
-            DeliveryTransitionEvents.stage(conn, row, reason_code=reason_code)
+            row = settle_stopped(conn, delivery_id, claim["turn_id"], expect=DISPATCHING,
+                                 claim_token=claim_token)
             return DeliveryRecord.from_mapping(row) if row else None
         if claim and claim["delivery_mode"] == "turn":
             protocol_state = conn.execute(sa_text(
@@ -828,17 +779,7 @@ class InterBotDeliveryStore:
         if self.engine is None or not claim_token:
             return None
         with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
-            row = conn.execute(sa_text("""
-                UPDATE inter_bot_deliveries SET status='FAILED',
-                    lease_expires_at=NULL, claim_token=NULL, claim_owner=NULL, next_retry_at=NULL,
-                    last_error=:error, updated_at=now()
-                WHERE id=:id AND status IN ('STEERING','DISPATCHING') AND claim_token=:claim_token                RETURNING *
-            """), {
-                "id": delivery_id,
-                "claim_token": claim_token,
-                "error": error[:4000],
-            }).mappings().first()
-            DeliveryTransitionEvents.stage(conn, row)
+            row = settle(conn, delivery_id, FAILED, expect=CLAIMED, claim_token=claim_token, error=error)
             if row and has_conflict(row):
                 # TASK-2480: conflict precedence holds on failure settlement
                 # too: visible UNKNOWN, and no automatic resend (see retry).
@@ -859,13 +800,7 @@ class InterBotDeliveryStore:
 
     @staticmethod
     def _fail_queued(conn, delivery_id: str, error: str) -> DeliveryRecord | None:
-        row = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='FAILED',
-                lease_expires_at=NULL, claim_token=NULL, claim_owner=NULL, next_retry_at=NULL,
-                last_error=:error, updated_at=now()
-            WHERE id=:id AND status = 'QUEUED' RETURNING *
-        """), {"id": delivery_id, "error": error[:4000]}).mappings().first()
-        DeliveryTransitionEvents.stage(conn, row)
+        row = settle(conn, delivery_id, FAILED, expect=QUEUED, error=error)
         if row:
             fail_reserved_turn(conn, row["turn_id"], error)
         return DeliveryRecord.from_mapping(row) if row else None
@@ -896,16 +831,9 @@ class InterBotDeliveryStore:
                 return None
         elif candidate["status"] != QUEUED:
             return None
-        row = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='CANCELLED',
-                last_error=COALESCE(:reason, last_error),
-                lease_expires_at=NULL, claim_token=NULL, claim_owner=NULL,
-                next_retry_at=NULL, updated_at=now()
-            WHERE id=:id AND status IN ('QUEUED','DISPATCHING')
-              AND (:allow_accepted OR transport_accepted_at IS NULL) RETURNING *
-        """), {"id": candidate["id"], "reason": reason,
-               "allow_accepted": allow_accepted_queued}).mappings().first()
-        DeliveryTransitionEvents.stage(conn, row)
+        row = settle(conn, candidate["id"], CANCELLED, expect=(QUEUED, DISPATCHING),
+                     unaccepted=not allow_accepted_queued,
+                     **({"error": reason} if reason is not None else {}))
         if row and candidate["status"] == QUEUED:
             conn.execute(sa_text(
                 "DELETE FROM turn_logs WHERE id=:turn_id AND status='reserved'"

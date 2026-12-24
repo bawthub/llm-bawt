@@ -26,9 +26,9 @@ from typing import Any, Mapping
 
 from sqlalchemy import text as sa_text
 
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
 from ..inter_bot_delivery_record import DeliveryRecord
 from . import events
+from .settle import FAILED, settle
 from .state import EventKind, unknown_error
 
 logger = logging.getLogger(__name__)
@@ -69,14 +69,8 @@ def _already_resent(conn, row: Mapping[str, Any]) -> bool:
 
 
 def _fail(conn, row: Mapping[str, Any], error: str, outcome: str) -> Mapping[str, Any]:
-    failed = conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET status='FAILED', outcome=:outcome,
-            claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL,
-            next_retry_at=NULL, last_error=:error, updated_at=now()
-        WHERE id=:id RETURNING *
-    """), {"id": row["id"], "error": error[:4000], "outcome": outcome}).mappings().one()
-    DeliveryTransitionEvents.stage(conn, failed, reason_code="outcome_uncertain")
-    return failed
+    return settle(conn, row["id"], FAILED, expect=None, error=error, outcome=outcome,
+                  reason_code="outcome_uncertain")
 
 
 def settle_uncertain(store, conn, row: Mapping[str, Any], cause: str

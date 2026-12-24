@@ -19,9 +19,10 @@ from llm_bawt.inter_bot_delivery_ledger import delivery_audience
 from llm_bawt.service.inter_bot_delivery_events import delivery_event
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "llm_bawt"
-_UPDATE = re.compile(r"UPDATE\s+inter_bot_deliveries(?:\s+\w+)?\s+SET\s+(.*?)(?:\bWHERE\b|\bFROM\b|$)",
+_UPDATE = re.compile(r"UPDATE\s+inter_bot_deliveries(?:\s+(?:AS\s+)?\w+)?\s+SET\s+(.*?)(?:\bWHERE\b|\bFROM\b|$)",
                      re.DOTALL | re.IGNORECASE)
 _STATUS = re.compile(r"(?<![\w.])(?:\w+\.)?status\s*=", re.IGNORECASE)
+_FINISHED = re.compile(r"\bstatus\s*=\s*'(?:DELIVERED|FAILED|CANCELLED)'", re.IGNORECASE)
 _DYNAMIC = "\x00"  # stands in for an f-string hole
 
 
@@ -86,9 +87,22 @@ def test_every_status_write_stages_its_row_after_the_write():
     sites = transition_sites()
     updates = [s for s in sites if not s[4]]
     # Not vacuous: the scan must keep finding the known transition sites.
-    assert len(updates) >= 25, updates
+    assert {("delivery/settle.py", "settle_where"), ("inter_bot_delivery.py", "requeue_claim")} <= {
+        (path, function) for path, function, *_ in updates}
     missing = [f"{p}:{line} {fn}" for p, fn, line, staged, _ in updates if not staged]
     assert missing == [], "status writes with no delivery event staged after the write"
+
+
+def test_only_the_settle_helper_finishes_a_delivery():
+    """The one other writer is the batch trigger's own SQL (TASK-3991)."""
+    writers = {
+        path.relative_to(SRC).as_posix()
+        for path in SRC.rglob("*.py") if "inter_bot_deliveries" in path.read_text()
+        for node in ast.walk(ast.parse(path.read_text()))
+        for update in _UPDATE.finditer(_sql_text(node) or "")
+        if _FINISHED.search(update.group(1))
+    }
+    assert writers == {"inter_bot_batch.py"}
 
 
 def test_the_one_insert_is_staged_by_its_only_caller():

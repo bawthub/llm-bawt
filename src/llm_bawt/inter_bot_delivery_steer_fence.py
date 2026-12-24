@@ -33,6 +33,7 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
+from .delivery.settle import CANCELLED, DELIVERED, FAILED, STEERING, settle
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 
@@ -156,14 +157,9 @@ def not_run_exhausted(row: Mapping[str, Any]) -> bool:
 def fail_not_run_exhausted(conn: Connection, row: Mapping[str, Any], proof: str) -> DeliveryRecord | None:
     """Poison head: the last allowed attempt was proven not run. The FIFO continues."""
     record_not_run(conn, row, proof)
-    failed = conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET status='FAILED', outcome='not_run',
-            claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, next_retry_at=NULL,
-            delivered_at=NULL, last_error=:error, updated_at=now()
-        WHERE id=:id RETURNING *
-    """), {"id": row["id"], "error": f"steer command was not run ({proof}); attempts exhausted"}
-    ).mappings().first()
-    DeliveryTransitionEvents.stage(conn, failed, reason_code="steer_rejected")
+    failed = settle(conn, row["id"], FAILED, expect=None, outcome="not_run", delivered_at=None,
+                    error=f"steer command was not run ({proof}); attempts exhausted",
+                    reason_code="steer_rejected")
     return DeliveryRecord.from_mapping(failed) if failed else None
 
 
@@ -191,19 +187,11 @@ def fail_conflict(conn: Connection, row: Mapping[str, Any], detail: str) -> Deli
     """
     from .delivery.state import unknown_error
 
-    status = "status" if row.get("status") in ("FAILED", "CANCELLED") else "'FAILED'"
-    failed = conn.execute(sa_text(f"""
-        UPDATE inter_bot_deliveries SET status={status}, outcome='unknown',
-            claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, next_retry_at=NULL,
-            last_error=:error,
-            metadata_json=metadata_json || CAST(:merge AS jsonb), updated_at=now()
-        WHERE id=:id RETURNING *
-    """), {
-        "id": row["id"], "error": unknown_error("evidence_conflict"),
-        "merge": json.dumps({STEER_CONFLICT: {"detail": detail}}),
-    }).mappings().first()
+    status = row["status"] if row.get("status") in (FAILED, CANCELLED) else FAILED
+    failed = settle(conn, row["id"], status, expect=None, outcome="unknown",
+                    error=unknown_error("evidence_conflict"),
+                    metadata={STEER_CONFLICT: {"detail": detail}}, reason_code="evidence_conflict")
     logger.warning("delivery %s evidence conflict (%s): outcome unknown", row["id"], detail)
-    DeliveryTransitionEvents.stage(conn, failed, reason_code="evidence_conflict")
     return DeliveryRecord.from_mapping(failed) if failed else None
 
 
@@ -352,13 +340,8 @@ class SteerLifecycleFence:
             if _marker_generation(_metadata(row), STEER_STARTED) == generation:
                 return None
             record_not_run(conn, row, "user_cancel")
-            cancelled = conn.execute(sa_text("""
-                UPDATE inter_bot_deliveries SET status='CANCELLED', outcome='not_run',
-                    claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, next_retry_at=NULL,
-                    last_error=:error, updated_at=now()
-                WHERE id=:id RETURNING *
-            """), {"id": delivery_id, "error": USER_CANCELLED}).mappings().first()
-            DeliveryTransitionEvents.stage(conn, cancelled, reason_code="user_cancel")
+            cancelled = settle(conn, delivery_id, CANCELLED, expect=None, outcome="not_run",
+                               error=USER_CANCELLED, reason_code="user_cancel")
             return DeliveryRecord.from_mapping(cancelled) if cancelled else None
 
     def park_accepted(self, delivery_id: str, claim_token: str) -> DeliveryRecord | None:
@@ -398,12 +381,7 @@ class SteerLifecycleFence:
 
     @staticmethod
     def _deliver(conn: Connection, row: Mapping[str, Any]) -> DeliveryRecord | None:
-        delivered = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='DELIVERED', delivered_at=now(),
-                response_chars=0, updated_at=now()
-            WHERE id=:id AND status='STEERING' RETURNING *
-        """), {"id": row["id"]}).mappings().first()
-        DeliveryTransitionEvents.stage(conn, delivered)
+        delivered = settle(conn, row["id"], DELIVERED, expect=STEERING, response_chars=0)
         return DeliveryRecord.from_mapping(delivered) if delivered else None
 
     def note_steer_started(self, delivery_id: str, generation: int, target_turn_id: str

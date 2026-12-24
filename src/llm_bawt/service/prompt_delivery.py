@@ -13,7 +13,8 @@ from sqlmodel import Session, select
 
 from ..bot_types import NATIVE_TURN
 from ..inter_bot_delivery import DeliveryRecord
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents, scheduler_sender_id
+from ..delivery.settle import CANCELLED, QUEUED, settle
+from ..inter_bot_delivery_ledger import scheduler_sender_id
 from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
 from .prompt_delivery_state import gate_reason, receipt, schedule_author, transition
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
@@ -598,14 +599,8 @@ class PromptDeliveryWorker:
                 reason = gate_reason(*rows, now)
                 if reason:
                     conn = session.connection()
-                    DeliveryTransitionEvents.stage(conn, conn.execute(text("""
-                        UPDATE inter_bot_deliveries SET status='CANCELLED',
-                            last_error=:error, updated_at=CURRENT_TIMESTAMP,
-                            next_retry_at=NULL
-                        WHERE id=:id AND status='QUEUED' AND transport_accepted_at IS NULL
-                        RETURNING *
-                    """), {"id": record.id, "error": reason[1]}).mappings().first(),
-                        reason_code="schedule_gate")
+                    settle(conn, record.id, CANCELLED, expect=QUEUED, unaccepted=True,
+                           error=reason[1], reason_code="schedule_gate")
                     session.connection().execute(text(
                         "DELETE FROM turn_logs WHERE id=:id AND status='reserved'"
                     ), {"id": record.turn_id})

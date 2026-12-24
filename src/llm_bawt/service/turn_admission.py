@@ -37,7 +37,7 @@ from sqlmodel import Session, select
 from ..approval_mcp_store import requeued_continuation_state, returned_claim
 from ..approval_models import CONT_DISPATCHING, CONT_SUPPRESSED, ToolApprovalRequest
 from ..inter_bot_delivery import RESERVATION_KEPT_RESET_STATUSES, InterBotDeliveryStore
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
+from ..delivery.settle import CANCELLED, settle_where
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
 from .turn_gates import (
     ACCEPTED,
@@ -925,14 +925,11 @@ def _revoke_producer(conn, turn_id: str, *, delivery_id: str | None, owner: str 
     """Take the claim back from the reservation's producer (rows already locked)."""
     producer: dict[str, Any] = {"kind": "ordinary", "revoked": False}
     if delivery_id:
-        revoked = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='CANCELLED', claim_token=NULL,
-                claim_owner=NULL, lease_expires_at=NULL, next_retry_at=NULL,
-                last_error='Stopped by user', updated_at=now()
-            WHERE id=:id AND turn_id=:turn_id AND status IN ('QUEUED','DISPATCHING')
-            RETURNING *
-        """), {"id": delivery_id, "turn_id": turn_id}).mappings().first()
-        DeliveryTransitionEvents.stage(conn, revoked, reason_code="user_stop")
+        revoked = settle_where(
+            conn, CANCELLED,
+            "d.id=:id AND d.turn_id=:turn_id AND d.status IN ('QUEUED','DISPATCHING')",
+            {"id": delivery_id, "turn_id": turn_id}, error="Stopped by user", reason_code="user_stop")
+        revoked = revoked[0] if revoked else None
         producer = {"kind": "delivery", "id": delivery_id, "revoked": revoked is not None,
                     "accepted": bool(revoked and revoked["transport_accepted_at"])}
     elif owner:

@@ -10,9 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import text as sa_text
-
-from .inter_bot_delivery_ledger import DeliveryTransitionEvents
+from .delivery.settle import CANCELLED, QUEUED, settle
 from .inter_bot_delivery_record import DeliveryRecord
 
 # The send modes every producer names (MCP ``bots_send_message``, the batch
@@ -40,12 +38,6 @@ def settle_not_needed(conn, delivery_id: str, reason: str) -> DeliveryRecord | N
     Not an attempt: ``attempt_count`` is untouched. Returns the settled row, or
     None when the row was no longer QUEUED.
     """
-    row = conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET status='CANCELLED', delivery_mode=:mode,
-            last_error=:error, next_retry_at=NULL, updated_at=now()
-        WHERE id=:id AND status='QUEUED'
-        RETURNING *
-    """), {"id": delivery_id, "mode": SKIPPED_MODE,
-           "error": f"{NOT_NEEDED_PREFIX}{reason}"}).mappings().first()
-    DeliveryTransitionEvents.stage(conn, row, reason_code="steer_not_needed")
+    row = settle(conn, delivery_id, CANCELLED, expect=QUEUED, delivery_mode=SKIPPED_MODE,
+                 error=f"{NOT_NEEDED_PREFIX}{reason}", reason_code="steer_not_needed")
     return DeliveryRecord.from_mapping(row) if row else None

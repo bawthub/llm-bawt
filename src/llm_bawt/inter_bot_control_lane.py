@@ -31,6 +31,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
 from .bot_identities import SYSTEM_BOT_ID
+from .delivery.settle import CANCELLED, QUEUED, STEERING, settle
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 from .message_authorship import AuthorReference
@@ -299,16 +300,18 @@ class ControlClaim:
 
     @staticmethod
     def _settle(conn: Connection, head: Mapping[str, Any], status: str, reason: str) -> DeliveryRecord:
-        row = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status=:status,
-                delivery_mode=CASE WHEN :status='CANCELLED' THEN 'skipped' ELSE delivery_mode END,
-                last_error=:reason, next_retry_at=NULL, claim_token=NULL, claim_owner=NULL,
-                lease_expires_at=NULL, updated_at=now()
-            WHERE id=:id AND status='QUEUED' AND lane='control'
-            RETURNING *
-        """), {"id": head["id"], "status": status, "reason": reason}).mappings().one()
-        DeliveryTransitionEvents.stage(conn, row, reason_code=reason.split(":", 1)[0])
-        return DeliveryRecord.from_mapping(row)
+        settled = ControlClaim._finish(conn, head, status, reason, expect=QUEUED)
+        if settled is None:
+            raise RuntimeError(f"locked control delivery {head['id']} was not settled")
+        return settled
+
+    @staticmethod
+    def _finish(conn: Connection, row: Mapping[str, Any], status: str, reason: str,
+                **fence: Any) -> DeliveryRecord | None:
+        mode = {"delivery_mode": "skipped"} if status == CANCELLED else {}
+        settled = settle(conn, row["id"], status, error=reason,
+                         reason_code=reason.split(":", 1)[0], **mode, **fence)
+        return DeliveryRecord.from_mapping(settled) if settled else None
 
 
 @dataclass(frozen=True)
@@ -439,17 +442,8 @@ class ControlSteerFailure:
     @staticmethod
     def _settle_claimed(conn: Connection, row: Mapping[str, Any], status: str,
                         reason: str) -> DeliveryRecord | None:
-        settled = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status=:status,
-                delivery_mode=CASE WHEN :status='CANCELLED' THEN 'skipped' ELSE delivery_mode END,
-                last_error=:reason, next_retry_at=NULL, claim_token=NULL, claim_owner=NULL,
-                lease_expires_at=NULL, updated_at=now()
-            WHERE id=:id AND status='STEERING' AND claim_token=:token
-            RETURNING *
-        """), {"id": row["id"], "token": row["claim_token"], "status": status,
-               "reason": reason}).mappings().first()
-        DeliveryTransitionEvents.stage(conn, settled, reason_code=reason.split(":", 1)[0])
-        return DeliveryRecord.from_mapping(settled) if settled else None
+        return ControlClaim._finish(conn, row, status, reason, expect=STEERING,
+                                    claim_token=row["claim_token"])
 
 
 __all__ = [

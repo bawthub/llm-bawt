@@ -43,7 +43,8 @@ from sqlmodel import Session
 from ..approval_models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags import BehaviorTag
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
+from ..delivery.settle import CANCELLED as DELIVERY_CANCELLED
+from ..delivery.settle import QUEUED, settle
 from ..inter_bot_delivery_record import DeliveryRecord
 from ..inter_bot_steer_only import STEER_ONLY_KEY
 from ..utils.db import is_postgresql
@@ -370,13 +371,9 @@ class ApprovalFanoutPump:
         """
         if not delivery_id:
             return False
-        cancelled = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='CANCELLED', next_retry_at=NULL,
-                last_error=:reason, updated_at=now()
-            WHERE id=:id AND status='QUEUED' RETURNING *
-        """), {"id": delivery_id, "reason": reason}).mappings().first()
+        cancelled = settle(conn, delivery_id, DELIVERY_CANCELLED, expect=QUEUED, error=reason,
+                           reason_code="approval_resolved")
         if cancelled is not None:
-            DeliveryTransitionEvents.stage(conn, cancelled, reason_code="approval_resolved")
             # TASK-2142: a requeued notice's re-armed row must not outlive it.
             from .turn_terminal_reservations import interrupt_protocol_reservation
             interrupt_protocol_reservation(

@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Mapping
 
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
+from .delivery.settle import DELIVERED, FAILED, settle, settle_stopped
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 from .inter_bot_delivery_steer_fence import (
-    has_conflict, pending_rejection, steer_started,
+    SteerLifecycleFence, fail_conflict, has_conflict, pending_rejection, steer_started,
 )
 
 logger = logging.getLogger(__name__)
@@ -137,7 +139,6 @@ class DeliveryLeaseRecovery:
         from .service.turn_terminal_reservations import interrupt_protocol_reservation
 
         is_turn = row.get("delivery_mode") != "steer"
-        expired = exhausted = False
         accepted = row.get("transport_accepted_at") is not None
         if (is_turn and row.get("turn_protocol_state") not in (None, "reserved")
                 and row.get("turn_ended_at") is None):
@@ -169,65 +170,49 @@ class DeliveryLeaseRecovery:
         if has_conflict(row) and not user_stopped:
             # TASK-2480: STARTED and a not-run proof for one attempt
             # (this claim's, or an earlier rejected one that ran).
-            from .inter_bot_delivery_steer_fence import fail_conflict
             return fail_conflict(conn, row, "lease_expired_with_conflict")
         if user_stopped:
-            settlement, reason_code = store._stopped_turn_settlement(conn, row["turn_id"])
-            assignments = (f"{settlement}, claim_token=NULL, claim_owner=NULL, "
-                           "lease_expires_at=NULL, next_retry_at=NULL")
-        elif is_turn and row.get("turn_ended_at") is not None:
-            success = (
-                row.get("turn_status") in ("ok", "completed")
-                and not row.get("turn_error_text")
-            )
-            assignments = (
-                "status='DELIVERED', delivered_at=COALESCE(delivered_at, now()), claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error=NULL"
-                if success else
-                # TASK-1258: the pending marker commits with FAILED, so a
-                # restart retry interrupted after this commit is retried
-                # by a later sweep (restart_retry_recovered clears it).
-                "status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error=COALESCE(last_error, 'target turn ended unsuccessfully'), "
-                f"metadata_json=COALESCE(metadata_json, '{{}}'::jsonb) || '{{\"{RESTART_RETRY_PENDING}\": true}}'::jsonb"
-            )
-        elif not is_turn and steer_started(row):
-            # TASK-2480: its own STARTED committed before the claim
-            # settled (app lost between). STARTED is the delivery
-            # proof and is never re-queued.
-            assignments = ("status='DELIVERED', delivered_at=COALESCE(delivered_at, now()), "
-                           "kind='ADDITION', claim_token=NULL, claim_owner=NULL, "
-                           "lease_expires_at=NULL, next_retry_at=NULL, last_error=NULL")
-        elif not is_turn and (proof := pending_rejection(row)) is not None:
-            # TASK-1300: this claim's command is proven not to have run;
-            # leave its target at k+1 instead of replaying the frozen k.
-            # TASK-2480: the same reopen as the lifecycle path, so the
-            # NOT_RUN attempt budget applies here too.
-            from .inter_bot_delivery_steer_fence import SteerLifecycleFence
-            return SteerLifecycleFence.reopen_claimed(conn, row, proof)
-        elif (
-            row.get("transport_accepted_at") is not None
-            and row["transport_accepted_at"]
-            < datetime.now(timezone.utc) - timedelta(days=7)
-        ):
-            expired = True
-            assignments = "status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error=:error"
-        elif int(row["attempt_count"] or 0) < int(row["max_attempts"] or 0):
-            assignments = "status='QUEUED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, available_at=now(), next_retry_at=now(), last_error='delivery lease expired; retrying same logical message'"
-        else:
-            exhausted = True
-            assignments = "status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error='delivery attempts exhausted before completion'"
-        updated = conn.execute(sa_text(
-            f"UPDATE inter_bot_deliveries SET {assignments}, updated_at=now() WHERE id=:id RETURNING *"
-        ), {"id": row["id"], "error": EXPIRED_ACCEPTED_ERROR}).mappings().one()
-        if expired:
-            settle_expired_accepted(conn, updated)
-        if exhausted:
-            fail_reserved_turn(conn, updated["turn_id"], updated["last_error"])
-        if is_turn and not user_stopped and row.get("turn_ended_at") is not None:
-            updated = _stamp_start_terminal(conn, updated) or updated
-        DeliveryTransitionEvents.stage(conn, updated, reason_code=reason_code if user_stopped else "lease_recovery")
-        if user_stopped:
+            updated = settle_stopped(conn, row["id"], row["turn_id"], expect=None)
             # TASK-1232 P4: a user Stop ends the turn too. Settling only
             # the delivery leaves an open turn blocking later messages.
             interrupt_protocol_reservation(
                 conn, row["turn_id"], audit_key="user_stop", audit={"cause": "delivery_stopped"})
-        return DeliveryRecord.from_mapping(updated)
+            return DeliveryRecord.from_mapping(updated)
+        finish = partial(settle, conn, row["id"], expect=None, reason_code="lease_recovery")
+        if is_turn and row.get("turn_ended_at") is not None:
+            if row.get("turn_status") in ("ok", "completed") and not row.get("turn_error_text"):
+                updated = finish(DELIVERED, error=None)
+            else:
+                # TASK-1258: the pending marker commits with FAILED, so a
+                # restart retry interrupted after this commit is retried
+                # by a later sweep (restart_retry_recovered clears it).
+                updated = finish(FAILED, error=row["last_error"] or "target turn ended unsuccessfully",
+                                 metadata={RESTART_RETRY_PENDING: True})
+            return DeliveryRecord.from_mapping(_stamp_start_terminal(conn, updated) or updated)
+        if not is_turn and steer_started(row):
+            # TASK-2480: its own STARTED committed before the claim
+            # settled (app lost between). STARTED is the delivery
+            # proof and is never re-queued.
+            return DeliveryRecord.from_mapping(finish(DELIVERED, error=None, kind="ADDITION"))
+        if not is_turn and (proof := pending_rejection(row)) is not None:
+            # TASK-1300: this claim's command is proven not to have run;
+            # leave its target at k+1 instead of replaying the frozen k.
+            # TASK-2480: the same reopen as the lifecycle path, so the
+            # NOT_RUN attempt budget applies here too.
+            return SteerLifecycleFence.reopen_claimed(conn, row, proof)
+        if accepted and row["transport_accepted_at"] < datetime.now(timezone.utc) - timedelta(days=7):
+            updated = finish(FAILED, error=EXPIRED_ACCEPTED_ERROR)
+            settle_expired_accepted(conn, updated)
+            return DeliveryRecord.from_mapping(updated)
+        if int(row["attempt_count"] or 0) >= int(row["max_attempts"] or 0):
+            updated = finish(FAILED, error="delivery attempts exhausted before completion")
+            fail_reserved_turn(conn, updated["turn_id"], updated["last_error"])
+            return DeliveryRecord.from_mapping(updated)
+        requeued = conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='QUEUED', claim_token=NULL, claim_owner=NULL,
+                lease_expires_at=NULL, available_at=now(), next_retry_at=now(),
+                last_error='delivery lease expired; retrying same logical message', updated_at=now()
+            WHERE id=:id RETURNING *
+        """), {"id": row["id"]}).mappings().one()
+        DeliveryTransitionEvents.stage(conn, requeued, reason_code="lease_recovery")
+        return DeliveryRecord.from_mapping(requeued)

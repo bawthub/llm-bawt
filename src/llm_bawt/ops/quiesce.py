@@ -51,7 +51,7 @@ from typing import Any, Callable, Iterable
 
 from sqlalchemy import text
 
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
+from ..delivery.settle import CANCELLED, settle_where
 from ..prompt_text import prompt_text
 from ..system_events import SystemEventEmitter
 from ..service.turn_admission import activate_hold
@@ -133,14 +133,11 @@ def cancel_pending_controls(conn, *, gate_ids: Iterable[int]) -> int:
     if linked:
         still_linked = LIVE_MEMBER_SQL.format(
             where="m.control_delivery_id = d.id AND m.control_state = 'steering'")
-        DeliveryTransitionEvents.stage(conn, *conn.execute(text(f"""
-            UPDATE inter_bot_deliveries d SET status='CANCELLED', delivery_mode='skipped',
-                last_error=:reason, next_retry_at=NULL, claim_token=NULL, claim_owner=NULL,
-                lease_expires_at=NULL, updated_at=now()
-            WHERE d.id = ANY(:linked) AND d.lane = 'control' AND d.status = 'QUEUED'
-              AND NOT EXISTS ({still_linked})
-            RETURNING d.*
-        """), {"linked": linked, "reason": f"{NOT_NEEDED}:control_released"}).mappings().all(),
+        settle_where(
+            conn, CANCELLED,
+            "d.id = ANY(:linked) AND d.lane = 'control' AND d.status = 'QUEUED'"
+            f" AND NOT EXISTS ({still_linked})",
+            {"linked": linked}, delivery_mode="skipped", error=f"{NOT_NEEDED}:control_released",
             reason_code="control_released")
     return len(links)
 

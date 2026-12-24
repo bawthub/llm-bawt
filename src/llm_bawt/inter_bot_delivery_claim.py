@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 from sqlalchemy import text as sa_text
 
 from .agent_context import SessionPolicy
+from .delivery.settle import (
+    CANCELLED, DELIVERED, DISPATCHING, FAILED, QUEUED, STEERING, settle, settle_stopped,
+)
 from .inter_bot_auto_delivery import (
     claimed_generation, hold_for_next_turn, is_auto, on_same_card, unsent_steer,
 )
@@ -23,10 +26,6 @@ from .sessions.private_prompts import (
 )
 from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 from .utils.error_text import is_bad_input
-
-QUEUED = "QUEUED"
-STEERING = "STEERING"
-DISPATCHING = "DISPATCHING"
 
 
 # A queued row whose claim keeps raising holds its bot's whole queue. It waits
@@ -144,12 +143,7 @@ class DeliveryClaim:
                 ):
                     return None
                 if store._explicit_stop_requested(conn, head["turn_id"]):
-                    settlement, reason_code = store._stopped_turn_settlement(conn, head["turn_id"])
-                    DeliveryTransitionEvents.stage(conn, conn.execute(sa_text(f"""
-                        UPDATE inter_bot_deliveries SET {settlement},
-                            next_retry_at=NULL, updated_at=now()
-                        WHERE id=:id AND status='QUEUED' RETURNING *
-                    """), {"id": head["id"]}).mappings().first(), reason_code=reason_code)
+                    settle_stopped(conn, head["id"], head["turn_id"], expect=QUEUED)
                     return None
                 from .service.approval_fanout import claim_fence
                 from .service.house_continuation import claim_fence as house_move_fence
@@ -163,12 +157,8 @@ class DeliveryClaim:
                     fenced = house_move_fence(conn, head, stop_requested=store._explicit_stop_requested)
                     fence_code = "house_move_not_needed"
                 if fenced is not None:
-                    cancelled = conn.execute(sa_text("""
-                        UPDATE inter_bot_deliveries SET status='CANCELLED',
-                            next_retry_at=NULL, last_error=:reason, updated_at=now()
-                        WHERE id=:id AND status='QUEUED' RETURNING *
-                    """), {"id": head["id"], "reason": fenced}).mappings().first()
-                    DeliveryTransitionEvents.stage(conn, cancelled, reason_code=fence_code)
+                    cancelled = settle(conn, head["id"], CANCELLED, expect=QUEUED, error=fenced,
+                                       reason_code=fence_code)
                     if cancelled is not None:
                         # TASK-2142: a requeued notice's re-armed row must not outlive it.
                         from .service.turn_terminal_reservations import interrupt_protocol_reservation
@@ -473,11 +463,7 @@ def fail_unstarted(store, conn, head, error: str, *, reason_code: str) -> None:
             delivery_id=head["id"], bot_id=head["target_bot_id"],
             trigger_message_id=head["user_message_id"],
         )
-    DeliveryTransitionEvents.stage(conn, conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET status='FAILED',
-            last_error=:error, next_retry_at=NULL, updated_at=now()
-        WHERE id=:id AND status='QUEUED' RETURNING *
-    """), {"id": head["id"], "error": error}).mappings().first(), reason_code=reason_code)
+    settle(conn, head["id"], FAILED, expect=QUEUED, error=error, reason_code=reason_code)
 
 
 def settle_unprotected(store, conn, head) -> None:
@@ -489,12 +475,8 @@ def settle_unprotected(store, conn, head) -> None:
     from .inter_bot_delivery_steer_fence import steer_started
 
     if steer_started(head):
-        DeliveryTransitionEvents.stage(conn, conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='DELIVERED', kind='ADDITION',
-                delivered_at=COALESCE(delivered_at, now()), last_error=NULL,
-                next_retry_at=NULL, updated_at=now()
-            WHERE id=:id AND status='QUEUED' RETURNING *
-        """), {"id": head["id"]}).mappings().first(), reason_code="private_steer_started")
+        settle(conn, head["id"], DELIVERED, expect=QUEUED, error=None, kind="ADDITION",
+               reason_code="private_steer_started")
         return
     maybe_sent = head.get("transport_accepted_at") is not None or (
         head.get("delivery_mode") == "steer" and not unsent_steer(head))
@@ -515,15 +497,8 @@ def settle_refused_reservation(conn, head) -> DeliveryRecord | None:
         turn["error_text"] if turn and turn["ended_at"] is not None and turn["error_text"]
         else "Turn identity already consumed; recovery owns its outcome. A new delivery is required for an explicit retry."
     )
-    row = conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET status=:status, last_error=:error,
-            delivered_at=CASE WHEN :success THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
-            claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL,
-            next_retry_at=NULL, updated_at=now()
-        WHERE id=:id AND status='QUEUED' RETURNING *
-    """), {"id": head["id"], "status": "DELIVERED" if success else "FAILED",
-            "success": success, "error": error}).mappings().first()
-    DeliveryTransitionEvents.stage(conn, row, reason_code="terminal_reservation_refused")
+    row = settle(conn, head["id"], DELIVERED if success else FAILED, expect=QUEUED, error=error,
+                 reason_code="terminal_reservation_refused")
     return DeliveryRecord.from_mapping(row) if row else None
 
 

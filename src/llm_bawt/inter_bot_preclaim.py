@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from .inter_bot_delivery_ledger import DeliveryTransitionEvents
+from .delivery.settle import CANCELLED, DELIVERED, FAILED, QUEUED, settle
 
 
 # A DISPATCHING row whose fallback turn the target accepted and has not ended:
@@ -202,14 +202,10 @@ def load_claim_head(conn, target: str, config):
             """), {"id": head["turn_id"]}).mappings().first()
             if terminal and terminal["ended_at"] is not None:
                 succeeded = terminal["status"] in {"ok", "completed"} and not terminal["error_text"]
-                settled = conn.execute(text("""
-                    UPDATE inter_bot_deliveries SET status=:status, last_error=:error,
-                        next_retry_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=:id
-                    RETURNING *
-                """), {"id": head["id"], "status": "DELIVERED" if succeeded else "FAILED",
-                       "error": None if succeeded else terminal["error_text"] or "Target turn ended unsuccessfully"}
-                ).mappings().first()
-                DeliveryTransitionEvents.stage(conn, settled, reason_code="accepted_turn_ended")
+                settle(conn, head["id"], DELIVERED if succeeded else FAILED, expect=QUEUED,
+                       error=None if succeeded else
+                       terminal["error_text"] or "Target turn ended unsuccessfully",
+                       reason_code="accepted_turn_ended")
                 return None
             return head
         occurrence = session.get(PromptOccurrence, origin.get("occurrence_id"))
@@ -281,16 +277,8 @@ def load_claim_head(conn, target: str, config):
             except ValueError as exc:
                 reason = "failed", str(exc)
         if reason:
-            refused = conn.execute(text("""
-                UPDATE inter_bot_deliveries SET status=:status,
-                    last_error=:error, updated_at=CURRENT_TIMESTAMP,
-                    next_retry_at=NULL, claim_token=NULL, claim_owner=NULL,
-                    lease_expires_at=NULL
-                WHERE id=:id AND status='QUEUED' AND transport_accepted_at IS NULL
-                RETURNING *
-            """), {"id": head["id"], "status": "FAILED" if reason[0] == "failed" else "CANCELLED",
-                   "error": reason[1]}).mappings().first()
-            DeliveryTransitionEvents.stage(conn, refused, reason_code="schedule_gate")
+            settle(conn, head["id"], FAILED if reason[0] == "failed" else CANCELLED, expect=QUEUED,
+                   unaccepted=True, error=reason[1], reason_code="schedule_gate")
             conn.execute(text(
                 "DELETE FROM turn_logs WHERE id=:id AND status='reserved'"
             ), {"id": head["turn_id"]})

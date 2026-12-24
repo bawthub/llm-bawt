@@ -24,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
+from .delivery.settle import FAILED, settle_where
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .utils.schema import trigger_exists
 from .prompt_text import prompt_text
@@ -204,6 +205,9 @@ def hold(conn, head_id: str) -> None:
     conn.execute(sa_text("SELECT set_config('llm_bawt.batch_hold', :id, true)"), {"id": head_id})
 
 
+_HELD_FOLLOWERS = "d.batch_head_id=:id AND d.status='DISPATCHING' AND d.delivery_mode='batched'"
+
+
 def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> Any | None:
     """Settle a FAILED head's held followers once its restart retry is decided.
 
@@ -250,16 +254,9 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
         """), {"id": child.id, "payload": json.dumps(payload), "message": message,
               "ids": json.dumps(meta["batch_member_ids"])}).mappings().one()
         child = DeliveryRecord.from_mapping(updated_child)
-        rows = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='FAILED',
-                last_error='carried by restart retry ' || CAST(:child AS text),
-                metadata_json=COALESCE(metadata_json, '{}'::jsonb)
-                    || jsonb_build_object('batch_carried_by', CAST(:child AS text)),
-                updated_at=now()
-            WHERE batch_head_id=:id AND status='DISPATCHING' AND delivery_mode='batched'
-            RETURNING *
-        """), {"id": head_id, "child": child.id}).mappings().all()
-        DeliveryTransitionEvents.stage(conn, *rows, reason_code="inbox_batch_carried")
+        settle_where(conn, FAILED, _HELD_FOLLOWERS, {"id": head_id},
+                     error=f"carried by restart retry {child.id}",
+                     metadata={"batch_carried_by": child.id}, reason_code="inbox_batch_carried")
     elif shutdown:
         rows = conn.execute(sa_text("""
             UPDATE inter_bot_deliveries SET status='QUEUED', delivery_mode=NULL,
@@ -270,13 +267,9 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
         """), {"id": head_id}).mappings().all()
         DeliveryTransitionEvents.stage(conn, *rows, reason_code="inbox_batch_settled")
     else:
-        rows = conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='FAILED',
-                last_error=COALESCE(CAST(:error AS text), 'inbox batch head ended'), updated_at=now()
-            WHERE batch_head_id=:id AND status='DISPATCHING' AND delivery_mode='batched'
-            RETURNING *
-        """), {"id": head_id, "error": head["last_error"]}).mappings().all()
-        DeliveryTransitionEvents.stage(conn, *rows, reason_code="inbox_batch_settled")
+        settle_where(conn, FAILED, _HELD_FOLLOWERS, {"id": head_id},
+                     error=head["last_error"] or "inbox batch head ended",
+                     reason_code="inbox_batch_settled")
     conn.execute(sa_text("""
         UPDATE inter_bot_deliveries
         SET metadata_json = metadata_json - 'batch_member_ids' - 'batch_prompt'
