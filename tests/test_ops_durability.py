@@ -343,12 +343,12 @@ def ops_gate(system, monkeypatch):
     from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY, mint_mcp_call_context
     from llm_bawt import task_turn_context as codec
     from tests.approval_tables import approval_store
-    from llm_bawt.mcp_server import ops_tools, registry, task_association
+    from llm_bawt.mcp_server import ops_tools, registry, server, task_association
 
     store, service, executor, op = system
     approvals = approval_store(store.engine)
     service.approval_store = approvals
-    registry.ensure_tools_registered()
+    server.ensure_tools_registered()
     monkeypatch.setattr(ops_tools, "_get_ops_service", lambda: service)
     monkeypatch.setattr(registry.mcp, "_approval_store_provider", lambda: approvals)
     monkeypatch.setattr(registry.mcp, "_approval_publisher", lambda payload: None)

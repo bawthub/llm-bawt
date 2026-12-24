@@ -6,11 +6,12 @@ from contextlib import asynccontextmanager
 
 from ..bots import invalidate_bots_cache
 from ..utils.config import Config
-from .background_service import BackgroundService, _ensure_mcp_server
+from .background_service import BackgroundService
 from .dependencies import (
     get_profile_manager,
     set_service,
 )
+from .embedded_mcp import ensure_mcp_server
 from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
 from .runtime_health import LoopHealth, start_loop, stop_loops
@@ -20,17 +21,6 @@ log = get_service_logger(__name__)
 # Configuration
 DEFAULT_HTTP_PORT = 8642
 SERVICE_VERSION = "0.1.0"
-
-def _is_tcp_listening(host: str, port: int) -> bool:
-    import socket
-
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.5)
-            return sock.connect_ex((host, port)) == 0
-    except OSError:
-        return False
-
 
 DEFAULT_WORKERS = 20
 
@@ -145,7 +135,7 @@ async def lifespan(app):
 
     # Prefer MCP tool-based memory retrieval for llm-service.
     # This ensures memory retrieval happens via MCP tools and can be logged clearly.
-    _ensure_mcp_server(config)
+    ensure_mcp_server(config)
 
     # The normalized catalog is the only model authority. Seeding/repair is
     # transactional and intentionally fatal: serving with unresolved bot pins is
@@ -433,7 +423,7 @@ async def lifespan(app):
     # refuse with [tool_registry_unavailable]; /v1/health/checks reports it)
     # rather than taking the whole app down.
     try:
-        from ..mcp_server.registry import ensure_tools_registered
+        from ..mcp_server.server import ensure_tools_registered
 
         ensure_tools_registered()
     except Exception:

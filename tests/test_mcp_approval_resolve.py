@@ -420,7 +420,7 @@ def test_ensure_tools_registered_populates_bare_app_process_singleton():
 
             assert "ops_run" not in asyncio.run(names()), "expected bare singleton"
             assert registry.mcp.tools_registered is False
-            registry.ensure_tools_registered()
+            importlib.import_module("llm_bawt.mcp_server.server").ensure_tools_registered()
             after = asyncio.run(names())
             assert {"ops_run", "ops_job_status"} <= after, after
             assert registry.mcp.tools_registered is True

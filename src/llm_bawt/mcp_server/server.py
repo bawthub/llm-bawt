@@ -559,5 +559,21 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
         uvicorn.Server(config).run(sockets=[sock])
 
 
+def ensure_tools_registered() -> None:
+    """Mark ``mcp`` ready to dispatch: importing this module registered every tool.
+
+    The app and the MCP server are separate processes in one container. The app
+    reaches for the ``mcp`` singleton only when executing an *approved* MCP call,
+    and a bare one fails with "Unknown tool: ops_run" after the user already
+    approved it (TASK-639).
+
+    The app calls this once in its lifespan, before it serves (TASK-1220). It
+    must never run at approval time: the tree is bind-mounted, so a late import
+    loads whatever is on disk *now* into a process still holding modules from
+    its start.
+    """
+    mcp.mark_tools_registered()
+
+
 if __name__ == "__main__":
     run_server()

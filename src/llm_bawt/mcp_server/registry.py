@@ -78,34 +78,9 @@ HTTP_APP_OPTIONS = {
 mcp.settings.log_level = "WARNING"
 
 
-def ensure_tools_registered() -> None:
-    """Import the tool modules so ``mcp`` can actually dispatch by name.
-
-    The app and the MCP server are separate processes in one container. In the
-    MCP process ``server.py`` is the entry point and its module-level imports
-    register every tool. The FastAPI process never imports it — it only reaches
-    for the ``mcp`` singleton when executing an *approved* MCP call server-side.
-    Without this the singleton is bare and trusted execution fails with
-    "Unknown tool: ops_run" after the user already approved it (TASK-639).
-
-    Importing ``server`` is registration-only: ``run_server()`` runs solely
-    under ``__main__``. The import is lazy (``registry`` is imported *by*
-    ``server``, so a module-level import here would cycle) and idempotent via
-    ``sys.modules``.
-
-    The FastAPI process calls this once in its lifespan, before it serves
-    (TASK-1220). It must never run at approval time: the tree is bind-mounted,
-    so a late import loads whatever is on disk *now* into a process still
-    holding modules from its start.
-    """
-    from . import server  # noqa: F401 — imports every tool module
-
-    mcp.mark_tools_registered()
-
-
 def tools_registration_complete() -> bool:
-    """Whether :func:`ensure_tools_registered` finished in this process."""
+    """Whether ``server.ensure_tools_registered`` finished in this process."""
     return mcp.tools_registered
 
 
-__all__ = ["mcp", "ensure_tools_registered", "tools_registration_complete"]
+__all__ = ["mcp", "tools_registration_complete"]
