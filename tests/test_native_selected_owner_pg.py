@@ -398,7 +398,7 @@ def test_actual_http_expired_initial_proof_is_not_renewed_for_final(native_runti
     # The model did reply; the turn's own ending says that saving it was refused.
     _assert_response(response, False)
     assert [(end["status"], end["error_text"]) for end in terminals] == [
-        ("error", "Current-turn context is invalid or expired")]
+        ("error", "finalize_error: Current-turn context is invalid or expired")]
     assert len(proofs) == 1 and proofs[0].capability is not None
     assert [role for role, _, _ in native_runtime.appends] == ["user"]
     assert sum("ON CONFLICT (bot_id, id)" in s for s in sql) == 1
