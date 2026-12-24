@@ -336,6 +336,10 @@ async def upload_asset(
         default=False,
         description="Add to the media library: full resolution, kept until its owner deletes it",
     ),
+    made_by: Optional[str] = Query(
+        default=None,
+        description="The bot that made this picture; a private bot's stays out of the library and other bots' reach",
+    ),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     file: Optional[UploadFile] = File(default=None),
 ):
@@ -354,11 +358,16 @@ async def upload_asset(
     :func:`asset_to_upload_response_dict` for the exact shape.
     """
     entity_id = _require_entity_id(x_entity_id)
+    from ..private_attachments import bot_is_private
+
+    maker = (made_by or "").strip().lower()
+    private_bot_id = maker if maker and await asyncio.to_thread(bot_is_private, maker) else None
+    if library and private_bot_id:
+        # The library lists everything in it, so a private bot's picture can't go there.
+        raise HTTPException(status_code=409, detail="private_maker")
     if target_bot:
         # TASK-3360: the destination's current tags, read now, decide. A
         # stale client roster can't put a private bot's file in storage.
-        from ..private_attachments import bot_is_private
-
         if await asyncio.to_thread(bot_is_private, target_bot):
             raise HTTPException(status_code=409, detail="private_target")
 
@@ -432,6 +441,7 @@ async def upload_asset(
                 owner_user_id=entity_id,
                 filename=filename,
                 kind=kind,
+                private_bot_id=private_bot_id,
             )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.

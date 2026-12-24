@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from agent_bridge.user_scope import session_user
+from agent_bridge.user_scope import session_bot, session_user
 from .bridge_prompts import bridge_prompt
 
 logger = logging.getLogger("agent_bridge.tool_images")
@@ -127,14 +127,14 @@ class ToolImageMixin:
                 continue
             data_b64, mime = img
             artifact = await self._upload_data_url(
-                f"data:{mime};base64,{data_b64}", user_id, tool_use_id,
+                f"data:{mime};base64,{data_b64}", user_id, tool_use_id, session_bot(session_key),
             )
             if artifact:
                 artifacts.append(artifact)
         return artifacts
 
     async def _upload_data_url(
-        self, data_url: str, user_id: str, tool_use_id: str | None,
+        self, data_url: str, user_id: str, tool_use_id: str | None, bot_id: str = "",
     ) -> dict | None:
         """POST image bytes and return the canonical upload-response envelope."""
         import httpx
@@ -143,7 +143,7 @@ class ToolImageMixin:
             async with httpx.AsyncClient(verify=shared_tls(), timeout=15) as client:
                 resp = await client.post(
                     f"{self._app_api_url}/v1/uploads",
-                    params={"source": "agent_attachment"},
+                    params={"source": "agent_attachment", **({"made_by": bot_id} if bot_id else {})},
                     headers={"X-Entity-Id": user_id},
                     json={
                         "data_url": data_url,

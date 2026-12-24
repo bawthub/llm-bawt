@@ -264,8 +264,8 @@ class MediaStore:
         successive uploads replace its bytes and reuse its asset ID/row. Callers
         must serialize usage (including consumers); normal uploads stay immutable.
 
-        ``private_bot_id`` keeps a private bot's picture to that bot (see
-        :meth:`MediaAssetStore.insert`).
+        ``private_bot_id`` keeps a private bot's picture to that bot: its own
+        row and blobs, whoever else stored the same bytes.
 
         ``kind`` defaults to :func:`kind_for_mime` — the four Pillow-safe
         image MIMEs take the normalising image pipeline, everything else is
@@ -309,6 +309,8 @@ class MediaStore:
         # Step 1: prepare. For images this is the only place we hold the
         # full decoded image; everything else just shuffles bytes around.
         prepared = strategy.prepare(raw_bytes, original_mime)
+        if private_bot_id:
+            prepared = strategy.owned_by(prepared, private_bot_id)
         sha256_hex = prepared.sha256
 
         # Step 2: dedup hit? Return early before touching the backend.

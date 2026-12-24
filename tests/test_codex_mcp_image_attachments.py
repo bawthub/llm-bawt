@@ -19,7 +19,7 @@ def _bridge(upload_ids: list[str | None]) -> CodexBridge:
     bridge._publish_run_event_with_changed_file = lambda request_id, event: bridge.emitted.append(event)
     ids = iter(upload_ids)
 
-    async def upload(data_url, user_id, tool_use_id):
+    async def upload(data_url, user_id, tool_use_id, bot_id=""):
         bridge.uploads.append((data_url[:22], user_id, tool_use_id))
         asset_id = next(ids)
         return {"asset_id": asset_id} if asset_id else None
@@ -87,7 +87,7 @@ def test_code_mode_json_wrapped_image_is_unwrapped_and_base64_stripped():
     item = {"type": "mcpToolCall", "id": "w", "tool": "browser_take_screenshot",
             "result": {"content": [{"type": "text", "text": json.dumps(inner)}]}}
 
-    async def upload(data_url, user_id, tool_use_id):
+    async def upload(data_url, user_id, tool_use_id, bot_id=""):
         return {"asset_id": "ma_w", "urls": {"original": "/v1/uploads/ma_w"}}
 
     bridge = _bridge([])

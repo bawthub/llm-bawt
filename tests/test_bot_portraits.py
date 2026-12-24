@@ -227,3 +227,47 @@ def test_only_a_bot_with_a_portrait_and_a_provider_is_told(store, portrait, prov
     assert ("Selfies!" in builder.build()) == ("generate_image" in names) == (portrait and provider)
     # Without a portrait the tool is still there to be searched for.
     assert ("generate_image" in bot.advertised_tools["tool_search_lists"]) == (provider and not portrait)
+
+
+# --- the same picture stored twice ----------------------------------------
+
+
+@pytest.mark.parametrize("order", [(None, "quiet", "hush"), ("quiet", None, "hush"), ("hush", "quiet", None)])
+def test_the_same_bytes_never_share_a_private_bots_record(tmp_path, order):
+    from tests.test_media_store import FakeMediaAssetStore
+    from llm_bawt.media.store import MediaStore
+
+    media = MediaStore(root=tmp_path, db=FakeMediaAssetStore())
+
+    def save(owner):
+        return media.upload(picture(), "image/png", "tool_generated", "sam", private_bot_id=owner)
+
+    saved = {owner: save(owner) for owner in order}
+    assert len({asset.id for asset in saved.values()}) == 3
+    assert {owner: asset.private_bot_id for owner, asset in saved.items()} == {o: o for o in order}
+    assert {save(owner).id for owner in order} == {asset.id for asset in saved.values()}
+    media.delete(saved["quiet"].id)
+    for owner in (None, "hush"):  # deleting one copy leaves the others' files
+        assert media.read_variant(saved[owner].id, "thumb")
+
+
+def test_a_bridge_upload_names_its_bot_and_a_private_one_stays_private(monkeypatch):
+    from llm_bawt.service.routes import uploads
+
+    media = MagicMock()
+    media.upload.side_effect = ValueError("stop here")
+    monkeypatch.setattr(uploads, "_store", lambda: media)
+    monkeypatch.setattr("llm_bawt.service.private_attachments.bot_is_private", lambda bot: bot == "quiet")
+    app = FastAPI()
+    app.include_router(uploads.router)
+    client = TestClient(app)
+    for bot in ("quiet", "pixel"):
+        client.post(f"/v1/uploads?source=agent_attachment&made_by={bot}", json=_data_url(picture()),
+                    headers={"X-Entity-Id": "sam"})
+    assert [c.kwargs["private_bot_id"] for c in media.upload.call_args_list] == ["quiet", None]
+    # The library lists everything in it, so only the other bot can add to it.
+    media.add_to_library.side_effect = ValueError("stop here")
+    replies = [client.post(f"/v1/uploads?library=true&made_by={bot}", json=_data_url(picture()),
+                           headers={"X-Entity-Id": "sam"}) for bot in ("quiet", "pixel")]
+    assert (replies[0].status_code, replies[0].json()["detail"]) == (409, "private_maker")
+    assert media.add_to_library.call_count == 1
