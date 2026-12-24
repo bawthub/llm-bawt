@@ -25,6 +25,7 @@ from typing import Any
 
 from agent_bridge.abort_rpc import answer_abort, cancel_request_handler
 from agent_bridge.consumer_group import GroupReader
+from agent_bridge.houses import gate_send
 from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
 from agent_bridge.run_contract import TeardownReport
 from agent_bridge.send_admission import RunOutcome, admit_send
@@ -212,6 +213,11 @@ class LocalModelBridge:
                             continue
 
                         if action == "chat.send":
+                            if not await gate_send(
+                                None, fields, msg_id, async_redis,
+                                group=CONSUMER_GROUP, publisher=self._publisher,
+                            ):
+                                continue
                             asyncio.create_task(
                                 self._handle_send(fields, msg_id, async_redis)
                             )
@@ -274,6 +280,12 @@ class LocalModelBridge:
 
         if not request_id or not message:
             logger.warning("Invalid send command: missing request_id or message")
+            if request_id:
+                self._publish_event(
+                    request_id, session_key, 1,
+                    kind=AgentEventKind.ERROR,
+                    text="Local model bridge: the message arrived empty.",
+                )
             await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
             return
 
@@ -304,10 +316,10 @@ class LocalModelBridge:
             session_key, request_id=request_id, on_cancel=finalize,
         ):
             logger.info(
-                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%.60s...",
+                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%d chars",
                 request_id, session_key, model_alias,
                 f"{len(system_prompt)} chars" if system_prompt else "none",
-                message,
+                len(message),
             )
 
             # Fresh cooperative-cancel event for this turn.

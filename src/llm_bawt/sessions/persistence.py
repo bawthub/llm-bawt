@@ -167,7 +167,7 @@ PRIVATE_HISTORY = PrivateHistoryStore()
 
 
 def end_private_session(session_id: str | None, bot_id: str | None = None,
-                        publish: Callable[[dict], None] | None = None) -> None:
+                        publish: Callable[..., None] | None = None) -> None:
     """Drop a private session's messages for good, and tell the agent bridges
     to delete its harness home now (no content in the command)."""
     from .private_prompts import PRIVATE_PROMPTS
@@ -176,22 +176,28 @@ def end_private_session(session_id: str | None, bot_id: str | None = None,
     PRIVATE_PROMPTS.end(session_id)
     if session_id and bot_id:
         try:
-            (publish or _publish_command)({"action": "private.end", "bot": bot_id,
-                                           "private_session": session_id})
+            from agent_bridge.houses import commands_stream
+            from ..bots import get_bot
+
+            # A bot in a house is served from that house's stream, or from the
+            # main one when the house is down, so both are told.
+            house = getattr(get_bot(bot_id), "house", None) or ""
+            for stream in dict.fromkeys((commands_stream(""), commands_stream(house))):
+                (publish or _publish_command)({"action": "private.end", "bot": bot_id,
+                                               "private_session": session_id}, stream)
         except Exception:  # noqa: BLE001 - the bridge's idle sweep still ends it
             logger.warning("private.end for %s not published", session_id, exc_info=True)
 
 
-def _publish_command(fields: dict) -> None:
+def _publish_command(fields: dict, stream: str) -> None:
     import redis
 
-    from agent_bridge.publisher import COMMANDS_STREAM
     from ..utils.config import Config
 
     url = getattr(Config(), "REDIS_URL", None)
     if url:
         redis.Redis.from_url(url, socket_timeout=2.0, socket_connect_timeout=2.0).xadd(
-            COMMANDS_STREAM, fields, maxlen=1000, approximate=True)
+            stream, fields, maxlen=1000, approximate=True)
 
 
 class EphemeralSink(SessionPersistence):

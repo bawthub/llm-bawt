@@ -9,7 +9,8 @@ agent each file's local path, type and size, so it reads what it chooses with
 its own file reader.
 
 Cleanup: a turn directory is removed by the first later turn that starts after
-it is an hour old (every save sweeps the root).
+it is an hour old (every save sweeps the root). A private turn's files are saved
+in its private home instead (``private_home.files_root``) and go with it.
 """
 
 from __future__ import annotations
@@ -109,15 +110,16 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
     return images, note
 
 
-async def prepare_turn_files(attachments: list[dict] | None, turn: str) -> tuple[list[dict], str]:
+async def prepare_turn_files(attachments: list[dict] | None, turn: str,
+                             root: Path | None = None) -> tuple[list[dict], str]:
     """:func:`save_turn_files` for a bridge turn: writes go to a worker thread;
     a turn without attachments only sweeps, inline (no thread for a
     virtual-clock test loop to wait on)."""
     if not attachments:
-        return save_turn_files(attachments, turn)
+        return save_turn_files(attachments, turn, root or ROOT)
     import asyncio
 
-    return await asyncio.to_thread(save_turn_files, attachments, turn)
+    return await asyncio.to_thread(save_turn_files, attachments, turn, root or ROOT)
 
 
 def with_note(message: str, note: str) -> str:

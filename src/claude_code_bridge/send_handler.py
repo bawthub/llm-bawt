@@ -17,6 +17,7 @@ from claude_agent_sdk.types import (
 
 from agent_bridge.abort_contract import HOST_SHUTDOWN, aborted_terminal_raw
 from agent_bridge.continuity import seed_receipt
+from agent_bridge.private_home import claude_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_compact_command
@@ -102,10 +103,6 @@ class ClaudeSendMixin(
         responses_transport = req.responses_transport
         mcp_tool_timeout_ms = req.mcp_tool_timeout_ms
         configured_disallowed_tools = req.configured_disallowed_tools
-        # TASK-3368: every attachment is saved for the agent's file tools;
-        # only images go to the model inline, the rest is just a path.
-        attachments, files_note = await prepare_turn_files(req.attachments, request_id)
-        message = with_note(message, files_note)
         thread_session_id = req.thread_session_id
         task_turn_capability = req.task_turn_capability
 
@@ -154,11 +151,17 @@ class ClaudeSendMixin(
             request_id=request_id,
         ):
             logger.info(
-                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%.60s...",
+                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%d chars",
                 request_id, session_key, model,
                 f"{len(system_prompt)} chars" if system_prompt else "none",
-                message,
+                len(message),
             )
+            # TASK-3368: every attachment is saved for the agent's file tools;
+            # only images go to the model inline, the rest is just a path.
+            attachments, files_note = await prepare_turn_files(
+                req.attachments, request_id,
+                files_root("claude", bot_slug, req.private_session))
+            message = with_note(message, files_note)
 
             seq = 0
             text_parts: list[str] = []
@@ -443,7 +446,6 @@ class ClaudeSendMixin(
                     # TASK-3002: a private session's harness writes only into
                     # its per-session temporary home; any turn for this bot
                     # ends the bot's other private homes.
-                    from agent_bridge.private_home import claude_env
                     sdk_env.update(claude_env(bot_slug, req.private_session))
                     if mcp_tool_timeout_ms:
                         # TASK-618: DB-backed app policy, delivered per turn so

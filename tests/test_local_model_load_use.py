@@ -157,3 +157,63 @@ def test_repeated_and_concurrent_stop_share_one_shutdown(caplog):
     assert "Generation still running" not in caplog.text
     assert bridge._model_lock.locked()
     assert bridge._publisher.close.call_count == 1
+
+
+def test_an_empty_message_is_an_error_not_a_blank_reply():
+    async def run():
+        bridge = _bridge(_Loader())
+        redis = Mock(xack=AsyncMock())
+        await bridge._run_send({"request_id": "r", "session_key": "b:u", "model": "A"}, "m", redis)
+        bridge._executor.shutdown()
+        return bridge, redis
+
+    bridge, redis = asyncio.run(run())
+    assert [e.kind for e in _events(bridge, "r")] == [AgentEventKind.ERROR]
+    redis.xack.assert_awaited_once()
+
+
+def test_a_sealed_send_is_opened_before_it_runs(tmp_path, monkeypatch):
+    from agent_bridge import private_seal
+    from local_model_bridge import bridge as module
+
+    key = tmp_path / "key"
+    key.write_text("k")
+    monkeypatch.setenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE", str(key))
+    sealed = private_seal.seal(
+        {"action": "chat.send", "backend": "local", "request_id": "r", "message": "hello"},
+        private_seal.app_key("local"))
+
+    async def run():
+        bridge = _bridge(_Loader())
+        bridge._publisher.redis_url = "redis://test"
+        redis = Mock(ping=AsyncMock(), xdel=AsyncMock(), xack=AsyncMock(), aclose=AsyncMock())
+        monkeypatch.setattr("redis.asyncio.from_url", lambda *a, **k: redis)
+        seen = asyncio.get_running_loop().create_future()
+
+        class Reader:
+            def __init__(self, *a, **k):
+                self.batches = [[("agent:commands", [("m1", sealed)])]]
+
+            async def ensure(self):
+                pass
+
+            async def read(self, **_):
+                if self.batches:
+                    return self.batches.pop()
+                await asyncio.Event().wait()
+
+        async def handle(fields, *_):
+            seen.set_result(dict(fields))
+
+        monkeypatch.setattr(module, "GroupReader", Reader)
+        bridge._handle_send = handle
+        listener = asyncio.create_task(bridge._command_listener())
+        fields = await asyncio.wait_for(seen, 5)
+        listener.cancel()
+        await asyncio.gather(listener, return_exceptions=True)
+        bridge._executor.shutdown()
+        return fields, redis
+
+    fields, redis = asyncio.run(run())
+    assert fields["message"] == "hello"
+    redis.xdel.assert_awaited_once_with("agent:commands", "m1")

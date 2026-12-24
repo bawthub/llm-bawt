@@ -236,7 +236,7 @@ class CommandPublisherMixin:
             # TASK-3002: private content never reaches the persisted stream in clear.
             from .private_seal import app_key, seal
 
-            fields = seal(fields, app_key())
+            fields = seal(fields, app_key(backend))
         dedupe_key = f"agent:command:request:{request_id}"
         flat_fields: list[str] = []
         for key, value in fields.items():

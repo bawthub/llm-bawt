@@ -40,3 +40,18 @@ def test_ordinary_commands_are_untouched():
     fields = {"action": "chat.send", "message": "hi"}
     ps.unseal_in_place(fields)
     assert fields == {"action": "chat.send", "message": "hi"}
+
+
+def test_each_bridge_gets_a_key_it_can_open(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE", raising=False)
+    monkeypatch.delenv("LLM_BAWT_API_KEY_FILE", raising=False)
+    agent, local = tmp_path / "agent", tmp_path / "local"
+    agent.write_text("agent-key")
+    local.write_text("local-key")
+    monkeypatch.setattr(ps, "APP_KEY_FILE", str(agent))
+    monkeypatch.setattr(ps, "APP_KEY_FILES", {"local": str(local)})
+    for backend, mounted in (("claude-code", agent), ("codex", agent), ("local", local)):
+        sealed = ps.seal({"request_id": "r1", "message": "x"}, ps.app_key(backend))
+        monkeypatch.setattr(ps, "BRIDGE_KEY_FILE", str(mounted))
+        ps.unseal_in_place(sealed)
+        assert sealed["message"] == "x"

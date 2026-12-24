@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from agent_bridge.houses import commands_stream
+
 from llm_bawt.sessions import persistence as sp
 from llm_bawt.sessions.persistence import DURABLE, DurableSink, persistence_for_session
 
@@ -160,10 +162,21 @@ def test_privacy_lookup_caches_known_sessions_only():
     assert calls == ["a", "missing", "missing"]
 
 
-def test_ending_a_private_session_tells_the_bridges_without_content():
+def test_ending_a_private_session_tells_the_bridges_without_content(monkeypatch):
+    from types import SimpleNamespace
+
+    from llm_bawt import bots
     from llm_bawt.sessions.persistence import end_private_session
 
+    monkeypatch.setattr(bots, "get_bot", lambda slug: SimpleNamespace(
+        house="h1" if slug == "housed" else None))
     sent = []
-    end_private_session("priv-9", "dash", publish=sent.append)
-    end_private_session("plain-1", None, publish=sent.append)
-    assert sent == [{"action": "private.end", "bot": "dash", "private_session": "priv-9"}]
+    publish = lambda fields, stream: sent.append((stream, fields))  # noqa: E731
+    end_private_session("priv-9", "dash", publish=publish)
+    end_private_session("plain-1", None, publish=publish)
+    ended = {"action": "private.end", "bot": "dash", "private_session": "priv-9"}
+    assert sent == [("agent:commands", ended)]
+    sent.clear()
+    end_private_session("priv-9", "housed", publish=publish)
+    assert sent == [(stream, {**ended, "bot": "housed"})
+                    for stream in ("agent:commands", commands_stream("h1"))]

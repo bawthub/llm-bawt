@@ -8,6 +8,7 @@ from typing import Any
 
 from agent_bridge.abort_rpc import answer_abort
 from agent_bridge.consumer_group import GroupReader
+from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
 from agent_bridge.user_scope import session_user
@@ -280,10 +281,10 @@ class CodexCommandMixin(CodexAppServerMixin):
             session_key, request_id=request_id, on_cancel=on_cancel,
         ):
             logger.info(
-                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%.60s...",
+                "Handling send: request_id=%s session=%s model=%s system_prompt=%s msg=%d chars",
                 request_id, session_key, model,
                 f"{len(system_prompt)} chars" if system_prompt else "none",
-                message,
+                len(message),
             )
             # The CLI never refreshes OAuth itself (TASK-2974): give it the
             # app's current token before each turn. One attempt; on failure
@@ -294,7 +295,9 @@ class CodexCommandMixin(CodexAppServerMixin):
                 await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
             # TASK-3368: every attachment is saved for the agent's file tools;
             # only images go to the model inline, the rest is just a path.
-            attachments, files_note = await prepare_turn_files(attachments, request_id)
+            private_session = (fields.get(PRIVATE_FIELD) or "").strip() or None
+            attachments, files_note = await prepare_turn_files(
+                attachments, request_id, files_root("codex", bot_slug, private_session))
             message = with_note(message, files_note)
 
             seq = 0
@@ -365,9 +368,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                         # TASK-3002: a private session's codex writes only into
                         # its per-session temporary CODEX_HOME; any turn for this
                         # bot ends the bot's other private homes.
-                        from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env
-                        private_env = codex_env(
-                            bot_slug, (fields.get(PRIVATE_FIELD) or "").strip() or None)
+                        private_env = codex_env(bot_slug, private_session)
                         if private_env:
                             codex_environment = {**(codex_environment or os.environ), **private_env}
                         codex = (

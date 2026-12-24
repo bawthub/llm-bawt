@@ -130,6 +130,18 @@ def enter(kind: str, bot: str, session_id: str | None, *, source_home: Path,
         return home
 
 
+def files_root(kind: str, bot: str, session_id: str | None) -> Path | None:
+    """Where a private turn's attachments are saved, or None for an ordinary
+    turn. Inside the session's home, so they go when it does; a home remade
+    here after its session ended is removed by the sweep."""
+    if not session_id:
+        return None
+    home = _dir_for(kind, bot or "_", session_id)
+    with _lock:
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return home / "attachments"
+
+
 def end(kind: str, bot: str, session_id: str) -> None:
     """The app ended this private session: delete its home now."""
     if session_id:

@@ -161,3 +161,20 @@ def test_leftovers_of_a_turn_running_at_end_are_swept(homes):
     (home / "t.jsonl").write_text("secret")
     ph._sweep_idle("claude", time.time())
     assert not home.exists()
+
+
+def test_private_attachments_live_in_the_home_and_go_with_it(homes):
+    import asyncio
+    import base64
+
+    from agent_bridge.turn_files import prepare_turn_files
+
+    assert ph.files_root("claude", "bot", None) is None
+    _, note = asyncio.run(prepare_turn_files(
+        [{"mimeType": "text/plain", "content": base64.b64encode(b"x").decode(), "filename": "a.txt"}],
+        "req-1", ph.files_root("claude", "bot", "priv-1")))
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+    saved = home / "attachments" / "req-1" / "a.txt"
+    assert saved.read_bytes() == b"x" and str(saved) in note
+    ph.end("claude", "bot", "priv-1")
+    assert not home.exists()

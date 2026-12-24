@@ -23,6 +23,9 @@ CLEAR = frozenset({
 })
 
 _INFO = b"llm-bawt private-session seal v1"
+#: The app's copy of the key each bridge mounts at :data:`BRIDGE_KEY_FILE`.
+#: The agent bridges share one; the local model bridge has its own.
+APP_KEY_FILES = {"local": "/run/llm-bawt-api-keys/bridge-local-model/api-key"}
 APP_KEY_FILE = "/run/llm-bawt-api-keys/bridge-claude-code/api-key"
 BRIDGE_KEY_FILE = "/run/llm-bawt-api-key/api-key"
 
@@ -44,8 +47,9 @@ def _key(path: str | None) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO).derive(secret)
 
 
-def app_key() -> bytes:
-    return _key(os.getenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE") or APP_KEY_FILE)
+def app_key(backend: str | None = None) -> bytes:
+    return _key(os.getenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE")
+                or APP_KEY_FILES.get(backend or "", APP_KEY_FILE))
 
 
 def bridge_key() -> bytes:
