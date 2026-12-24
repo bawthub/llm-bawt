@@ -7,7 +7,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from ...prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from ...prompt_registry import COMPACT_SUMMARY_KEY, PromptResolver, PromptTemplate, extract_placeholders
+from ...prompt_registry import (
+    COMPACT_SUMMARY_KEY,
+    PromptResolver,
+    PromptTemplate,
+    extract_placeholders,
+    prompts_read_once,
+)
 from ..dependencies import get_service
 from ..schemas import (
     PersonaCreateRequest,
@@ -121,6 +127,7 @@ def _response_to_summary(item: PromptTemplateResponse) -> PromptTemplateSummary:
     )
 
 
+@prompts_read_once()
 def _collect_prompts(
     *,
     category: str | None,
