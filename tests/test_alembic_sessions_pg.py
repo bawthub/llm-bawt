@@ -45,6 +45,10 @@ def test_previous_release_ends_with_the_same_tables(make_db, revision, expected)
     load_previous_release(engine)
     assert alembic_state.upgrade_on_startup(engine) == HEAD
     assert_same(owned(engine, revision.TABLES), expected)
+    # Otherwise the revision would rebuild a correct index and archive for nothing.
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT pg_get_indexdef(to_regclass(:name))"),
+                            {"name": INDEX}).scalar_one() == revision.ONE_ACTIVE_DEFINITION
 
 
 def test_old_table_gets_later_columns_and_settled_statuses(make_db, revision, expected):  # noqa: F811
@@ -71,6 +75,7 @@ def test_old_table_gets_later_columns_and_settled_statuses(make_db, revision, ex
     None,
     f"CREATE INDEX {INDEX} ON sessions (bot_id, user_id)",
     f"CREATE UNIQUE INDEX {INDEX} ON sessions (bot_id, user_id, id) WHERE status = 'active'",
+    f"CREATE UNIQUE INDEX {INDEX} ON sessions (bot_id, user_id) NULLS NOT DISTINCT WHERE status = 'archived'",
 ])
 def test_missing_or_wrong_index_keeps_the_newest_session_active(make_db, revision, expected, leftover):  # noqa: F811
     engine = make_db()

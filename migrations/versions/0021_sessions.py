@@ -57,6 +57,9 @@ ADDED_COLUMNS = {
 }
 
 ONE_ACTIVE_INDEX = "idx_sessions_one_active_per_bot_user"
+ONE_ACTIVE_DEFINITION = (  # as PostgreSQL prints it; anything else is rebuilt
+    f"CREATE UNIQUE INDEX {ONE_ACTIVE_INDEX} ON public.sessions USING btree (bot_id, user_id)"
+    " NULLS NOT DISTINCT WHERE ((status)::text = 'active'::text)")
 INDEXES = {
     "idx_sessions_bot_started": "sessions (bot_id, started_at)",
     "idx_sessions_status": "sessions (status)",
@@ -90,8 +93,9 @@ def _settle_old_sessions(conn) -> None:
         "UPDATE sessions SET archived_at = ended_at"
         " WHERE status = 'archived' AND archived_at IS NULL AND ended_at IS NOT NULL"))
     usable = conn.execute(text(
-        "SELECT indisvalid AND indisunique AND indnullsnotdistinct AND indpred IS NOT NULL"
-        " FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": ONE_ACTIVE_INDEX}).scalar_one_or_none()
+        "SELECT indisvalid AND indisready AND pg_get_indexdef(indexrelid) = :definition"
+        " FROM pg_index WHERE indexrelid = to_regclass(:name)"),
+        {"name": ONE_ACTIVE_INDEX, "definition": ONE_ACTIVE_DEFINITION}).scalar_one_or_none()
     if not usable:
         conn.execute(text(f"DROP INDEX IF EXISTS {ONE_ACTIVE_INDEX}"))  # a failed or older build
         # Before this index a race could leave a person two active sessions with
