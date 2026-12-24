@@ -128,7 +128,7 @@ async def test_ownership_and_stop_rechecked_after_durable_preparation(change):
     receipt = await accept_inbox_input(client.run, **args)
     assert receipt.outcome == "not_written"
     assert receipt.invocation_id == args["invocation_id"]
-    assert client.frames == [] and not client.run.has_unstarted_command()
+    assert client.frames == [] and client.run._terminal_ready()
     prepare.assert_awaited_once()
 
 

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from claude_code_bridge.proxy.reasoning import ReasoningCodec
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.chatgpt_transport import _event_object
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_probe, pytest.mark.skipif(
@@ -43,7 +43,8 @@ def test_cli_persists_and_replays_opaque_reasoning_on_resume(tmp_path, monkeypat
             ]:
                 yield _event_object(event)
         return b"".join([frame async for frame in responses_to_anthropic_sse(
-            upstream(), "openai_chatgpt/test", reasoning_codec=codec, reports_cache_write_usage=True,
+            upstream(), "openai_chatgpt/test", state=TranslatorState(), reasoning_codec=codec,
+            reports_cache_write_usage=True,
         )])
     wire = asyncio.run(frames())
     if continuation:

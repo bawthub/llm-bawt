@@ -1016,10 +1016,6 @@ class ClaudeActiveRun:
             parts.append(f"{uuid}({held.origin if held else 'unknown'})")
         return ", ".join(parts) or "none"
 
-    def has_unstarted_command(self) -> bool:
-        """True while an injected ``next`` command has not drained into a turn."""
-        return any(state in _UNSTARTED for state in self._commands.values())
-
     def _terminal_ready(self, *, eof: bool = False) -> bool:
         """No accepted work may be cut off by a terminal result, any origin.
 

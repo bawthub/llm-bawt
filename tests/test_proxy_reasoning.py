@@ -70,7 +70,7 @@ async def roundtrip_blocks(items, **kwargs):
         source.extend(native_events(item, **kwargs))
     source.extend([{"type": "response.output_text.delta", "delta": "Answer"}, DONE])
     frames = [frame async for frame in responses_to_anthropic_sse(
-        events(source), "openai_chatgpt/" + MODEL, reasoning_codec=CODEC,
+        events(source), "openai_chatgpt/" + MODEL, state=TranslatorState(), reasoning_codec=CODEC,
     )]
     return await parse_sdk_message(frames)
 

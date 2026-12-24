@@ -6,11 +6,12 @@ the model generate a new call. Completed/parallel tool batches stay fail-closed.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Iterator
 
 from agent_bridge.bridge_prompts import bridge_prompt
+
+from . import sse_frames as frames
 
 CARRIER_NAME = "ToolArgumentsIncomplete"
 
@@ -60,19 +61,10 @@ def recovery_frames(error: ToolArgumentGenerationError, *, index: int, call_id: 
     message = bridge_prompt(
         "bridge.incomplete_call", error=error,
         next_step=error.guidance or bridge_prompt("bridge.incomplete_call.retry"))
-    events = [
-        {"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}},
-        {"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": message}},
-        {"type": "content_block_stop", "index": index},
-        {"type": "content_block_start", "index": index + 1, "content_block": {
-            "type": "tool_use", "id": call_id, "name": CARRIER_NAME, "input": {},
-        }},
-        {"type": "content_block_delta", "index": index + 1,
-         "delta": {"type": "input_json_delta", "partial_json": "{}"}},
-        {"type": "content_block_stop", "index": index + 1},
-        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-         "usage": {"output_tokens": output_tokens}},
-        {"type": "message_stop"},
-    ]
-    for event in events:
-        yield f"event: {event['type']}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n".encode()
+    yield from (
+        frames.text_start(index), frames.text_delta(index, message), frames.block_stop(index),
+        frames.tool_start(index + 1, call_id, CARRIER_NAME),
+        frames.tool_input_delta(index + 1, "{}"), frames.block_stop(index + 1),
+        frames.message_delta("tool_use", {"output_tokens": output_tokens}),
+        frames.message_stop(),
+    )

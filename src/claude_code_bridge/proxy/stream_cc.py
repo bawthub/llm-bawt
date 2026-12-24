@@ -15,8 +15,8 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from .repetition_breaker import RepetitionBreaker, RepetitionLoopError
-from .stream import _sse
-from .tool_sanitizers import recover_trailing_json, sanitize_tool_arguments
+from . import sse_frames as frames
+from .tool_sanitizers import ToolArgumentCleaner
 
 logger = logging.getLogger(__name__)
 
@@ -29,61 +29,6 @@ _STOP_REASON_MAP = {
     "function_call": "tool_use",
     "content_filter": "refusal",
 }
-
-
-def _required_args(tools: list[dict] | None) -> dict[str, frozenset[str]]:
-    required_by_tool: dict[str, frozenset[str]] = {}
-    for tool in tools or []:
-        if not isinstance(tool, dict):
-            continue
-        name = tool.get("name")
-        schema = tool.get("input_schema")
-        if not isinstance(name, str) or not isinstance(schema, dict):
-            continue
-        required_by_tool[name] = frozenset(
-            value for value in schema.get("required") or [] if isinstance(value, str)
-        )
-    return required_by_tool
-
-
-def _clean_tool_arguments(
-    raw: str,
-    *,
-    tool_name: str,
-    required_by_tool: dict[str, frozenset[str]],
-    allowed_skill_names: tuple[str, ...] = (),
-) -> str:
-    """Remove invalid optional empty strings, strip leaked reasoning tokens."""
-    raw = raw or "{}"
-    try:
-        parsed = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        # Try to recover valid JSON with trailing leaked reasoning.
-        recovered = recover_trailing_json(raw)
-        if recovered is not None:
-            try:
-                parsed = json.loads(recovered)
-            except (json.JSONDecodeError, TypeError):
-                return raw
-        else:
-            return raw
-    if not isinstance(parsed, dict):
-        return json.dumps(parsed, separators=(",", ":"))
-
-    required = required_by_tool.get(tool_name)
-    if required is not None:
-        parsed = {
-            key: value
-            for key, value in parsed.items()
-            if value != "" or key in required
-        }
-    if parsed.get("isolation") == "worktree":
-        del parsed["isolation"]
-    # Tool-specific sanitizers (JS trailing-token strip, etc.)
-    parsed = sanitize_tool_arguments(
-        parsed, tool_name, allowed_skill_names=allowed_skill_names
-    )
-    return json.dumps(parsed, separators=(",", ":"))
 
 
 def _usage(payload: dict[str, Any]) -> tuple[int, int, int]:
@@ -108,50 +53,15 @@ async def chat_completions_to_anthropic_sse(
 ) -> AsyncIterator[bytes]:
     """Translate one Chat Completions SSE stream into Anthropic SSE bytes."""
     message_id = f"msg_{uuid.uuid4().hex[:24]}"
-    yield _sse(
-        "message_start",
-        {
-            "type": "message_start",
-            "message": {
-                "id": message_id,
-                "type": "message",
-                "role": "assistant",
-                "content": [],
-                "model": anthropic_model,
-                "stop_reason": None,
-                "stop_sequence": None,
-                "usage": {
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cache_creation_input_tokens": 0,
-                    "cache_read_input_tokens": 0,
-                },
-            },
-        },
-    )
+    yield frames.message_start(message_id, anthropic_model)
 
     next_index = 0
     open_block: tuple[str, int] | None = None
     tool_calls: dict[int, dict[str, str]] = {}
     loop_breaker = RepetitionBreaker()
-    required_by_tool = _required_args(tool_schemas)
+    cleaner = ToolArgumentCleaner(tool_schemas, allowed_skill_names=allowed_skill_names)
     finish_reason: str | None = None
     prompt_tokens = completion_tokens = cached_tokens = 0
-
-    def start_frame(kind: str, index: int) -> bytes:
-        if kind == "thinking":
-            block = {"type": "thinking", "thinking": "", "signature": ""}
-        else:
-            block = {"type": "text", "text": ""}
-        return _sse(
-            "content_block_start",
-            {"type": "content_block_start", "index": index, "content_block": block},
-        )
-
-    def stop_frame(index: int) -> bytes:
-        return _sse(
-            "content_block_stop", {"type": "content_block_stop", "index": index}
-        )
 
     async def close_open(*, sign_thinking: bool = True) -> AsyncIterator[bytes]:
         nonlocal open_block
@@ -159,18 +69,8 @@ async def chat_completions_to_anthropic_sse(
             return
         kind, index = open_block
         if kind == "thinking" and sign_thinking:
-            yield _sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": index,
-                    "delta": {
-                        "type": "signature_delta",
-                        "signature": f"reasoning:{message_id}",
-                    },
-                },
-            )
-        yield stop_frame(index)
+            yield frames.signature_delta(index, f"reasoning:{message_id}")
+        yield frames.block_stop(index)
         open_block = None
 
     try:
@@ -193,15 +93,9 @@ async def chat_completions_to_anthropic_sse(
             if isinstance(error, dict):
                 async for frame in close_open():
                     yield frame
-                yield _sse(
-                    "error",
-                    {
-                        "type": "error",
-                        "error": {
-                            "type": error.get("type") or "upstream_error",
-                            "message": error.get("message") or "Kimi upstream error",
-                        },
-                    },
+                yield frames.error(
+                    error.get("type") or "upstream_error",
+                    error.get("message") or "Kimi upstream error",
                 )
                 return
 
@@ -228,15 +122,8 @@ async def chat_completions_to_anthropic_sse(
                         yield frame
                     open_block = ("thinking", next_index)
                     next_index += 1
-                    yield start_frame(*open_block)
-                yield _sse(
-                    "content_block_delta",
-                    {
-                        "type": "content_block_delta",
-                        "index": open_block[1],
-                        "delta": {"type": "thinking_delta", "thinking": reasoning},
-                    },
-                )
+                    yield frames.thinking_start(open_block[1])
+                yield frames.thinking_delta(open_block[1], reasoning)
 
             content = delta.get("content") or ""
             if content:
@@ -245,15 +132,8 @@ async def chat_completions_to_anthropic_sse(
                         yield frame
                     open_block = ("text", next_index)
                     next_index += 1
-                    yield start_frame(*open_block)
-                yield _sse(
-                    "content_block_delta",
-                    {
-                        "type": "content_block_delta",
-                        "index": open_block[1],
-                        "delta": {"type": "text_delta", "text": content},
-                    },
-                )
+                    yield frames.text_start(open_block[1])
+                yield frames.text_delta(open_block[1], content)
 
             for part in delta.get("tool_calls") or []:
                 if not isinstance(part, dict):
@@ -289,37 +169,9 @@ async def chat_completions_to_anthropic_sse(
             call_id = call["id"] or f"tool_{uuid.uuid4().hex[:20]}"
             index = next_index
             next_index += 1
-            yield _sse(
-                "content_block_start",
-                {
-                    "type": "content_block_start",
-                    "index": index,
-                    "content_block": {
-                        "type": "tool_use",
-                        "id": call_id,
-                        "name": call["name"],
-                        "input": {},
-                    },
-                },
-            )
-            arguments = _clean_tool_arguments(
-                call["arguments"],
-                tool_name=call["name"],
-                required_by_tool=required_by_tool,
-                allowed_skill_names=allowed_skill_names,
-            )
-            yield _sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": index,
-                    "delta": {
-                        "type": "input_json_delta",
-                        "partial_json": arguments,
-                    },
-                },
-            )
-            yield stop_frame(index)
+            yield frames.tool_start(index, call_id, call["name"])
+            yield frames.tool_input_delta(index, cleaner.clean(call["arguments"], call["name"]))
+            yield frames.block_stop(index)
 
         mapped_stop = _STOP_REASON_MAP.get(finish_reason or "", "end_turn")
         # Length outranks tool presence: otherwise the shared route guard
@@ -336,33 +188,19 @@ async def chat_completions_to_anthropic_sse(
             completion_tokens,
             (100.0 * cached_tokens / prompt_tokens) if prompt_tokens else 0.0,
         )
-        yield _sse(
-            "message_delta",
-            {
-                "type": "message_delta",
-                "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-                "usage": {
-                    "input_tokens": uncached,
-                    "output_tokens": completion_tokens,
-                    "cache_creation_input_tokens": 0,
-                    "cache_read_input_tokens": cached_tokens,
-                },
-            },
-        )
-        yield _sse("message_stop", {"type": "message_stop"})
+        yield frames.message_delta(stop_reason, {
+            "input_tokens": uncached,
+            "output_tokens": completion_tokens,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": cached_tokens,
+        })
+        yield frames.message_stop()
     except RepetitionLoopError:
         raise  # a model failure, not a translator bug; the route reports it
     except Exception as exc:  # noqa: BLE001
         logger.exception("Chat Completions stream translation failed")
         async for frame in close_open():
             yield frame
-        yield _sse(
-            "error",
-            {
-                "type": "error",
-                "error": {
-                    "type": "proxy_stream_error",
-                    "message": f"Chat Completions stream translation failed: {exc}",
-                },
-            },
+        yield frames.error(
+            "proxy_stream_error", f"Chat Completions stream translation failed: {exc}",
         )

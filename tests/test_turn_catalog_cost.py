@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from claude_code_bridge.proxy.adapters.openai_chatgpt import OpenAIChatGPTAdapter
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.send_usage import LiveUsagePublisher
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.turn_usage import catalog_turn_cost, encode_token_usage
@@ -154,7 +154,8 @@ async def _responses_request(pub, details, *, kind="completed", oauth=True, outp
 
     delta = None
     async for frame in responses_to_anthropic_sse(
-        upstream(), "fixture", reports_cache_write_usage=oauth and OpenAIChatGPTAdapter.reports_cache_write_usage,
+        upstream(), "fixture", state=TranslatorState(),
+        reports_cache_write_usage=oauth and OpenAIChatGPTAdapter.reports_cache_write_usage,
     ):
         event = json.loads(frame.split(b"\ndata: ", 1)[1])
         pub.observe_stream_event(event)

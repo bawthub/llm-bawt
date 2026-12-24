@@ -56,11 +56,6 @@ from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
 
-# Kimi advertises these via GET /v1/models -> think_efforts.valid_efforts.
-# NOTE there is deliberately no "medium": the API tolerates it silently, but
-# mapping onto an advertised value is the correct behavior.
-VALID_EFFORTS = ("low", "high", "max")
-
 
 def effort_from_budget(budget: Any) -> str | None:
     """Anthropic thinking ``budget_tokens`` → a Kimi ``reasoning_effort``.

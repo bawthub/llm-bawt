@@ -18,6 +18,8 @@ from fastapi.responses import JSONResponse
 from agent_bridge.usage_exhaustion import PROXY_MARKER, classify_payload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import sse_frames
+
 
 async def anthropic_http_exception_handler(
     request: Request, exc: StarletteHTTPException,
@@ -58,7 +60,7 @@ def anthropic_error(
     """Return a FastAPI HTTPException carrying an Anthropic-shaped body.
 
     Use this from routes for non-stream failures. For mid-stream failures,
-    emit an ``error`` SSE frame instead (see ``stream.responses_to_anthropic_sse``).
+    emit :func:`final_error_frame` instead.
     """
     if error_type:
         atype = _TYPE_MAP.get(error_type, error_type)
@@ -81,20 +83,11 @@ def final_error_frame(error_type: str, message: str, *, usage_exhausted: bool = 
     ``usage_exhausted`` (TASK-2836) adds the quota marker to the error object
     and its message, so it survives the CLI's terminal-result text.
     """
-    error: dict[str, Any] = {"type": error_type, "message": message}
     if usage_exhausted:
-        error["message"] = f"{message} [{PROXY_MARKER}]"
-        error[PROXY_MARKER] = True
-    payload = {"type": "error", "error": error}
-    return f"event: error\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
-
-
-def auth_failed_error(message: str | None = None) -> HTTPException:
-    msg = message or (
-        "ChatGPT OAuth bundle is invalid or expired. Re-run `codex login` "
-        "on the bridge host."
-    )
-    return anthropic_error(401, msg, error_type="authentication_error")
+        return sse_frames.error(
+            error_type, f"{message} [{PROXY_MARKER}]", **{PROXY_MARKER: True},
+        )
+    return sse_frames.error(error_type, message)
 
 
 class UpstreamUsageExhausted(RuntimeError):

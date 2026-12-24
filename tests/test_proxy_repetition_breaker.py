@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from claude_code_bridge.proxy import repetition_breaker as rb
 from claude_code_bridge.proxy import routes
 from claude_code_bridge.proxy.retry import RetryBudgetRegistry, RetryPolicy
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.stream_cc import chat_completions_to_anthropic_sse
 
 
@@ -92,7 +92,9 @@ async def source(mode, pieces, consumed):
             yield NS(type="response.function_call_arguments.done", item_id="item", arguments="".join(pieces))
             yield NS(type="response.output_item.done", item=item)
             yield NS(type="response.completed", response=NS(status="completed", usage=None))
-        async for chunk in responses_to_anthropic_sse(events(), anthropic_model="f"):
+        async for chunk in responses_to_anthropic_sse(
+            events(), anthropic_model="f", state=TranslatorState(),
+        ):
             yield chunk
 
 

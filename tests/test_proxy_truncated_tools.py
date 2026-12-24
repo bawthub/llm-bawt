@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from claude_code_bridge.proxy import routes
 from claude_code_bridge.proxy.adapters.anthropic_passthrough import AnthropicPassthroughAdapter
 from claude_code_bridge.proxy.retry import RetryBudgetRegistry, RetryPolicy
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.stream_cc import chat_completions_to_anthropic_sse
 from claude_code_bridge.proxy.tool_guard import ToolCallGuard
 
@@ -87,7 +87,9 @@ async def adapter_source(mode, reason):
             for event in events:
                 yield event
 
-        async for chunk in responses_to_anthropic_sse(upstream(), anthropic_model="fixture"):
+        async for chunk in responses_to_anthropic_sse(
+            upstream(), anthropic_model="fixture", state=TranslatorState(),
+        ):
             yield chunk
 
 
@@ -258,7 +260,9 @@ def test_responses_incomplete_without_response_stays_truncated():
             yield NS(type="response.output_item.added", item=item)
             yield NS(type="response.incomplete", response=None)
 
-        frames = [chunk async for chunk in responses_to_anthropic_sse(upstream(), anthropic_model="fixture")]
+        frames = [chunk async for chunk in responses_to_anthropic_sse(
+            upstream(), anthropic_model="fixture", state=TranslatorState(),
+        )]
         delta = next(json.loads(line[5:]) for chunk in frames for line in chunk.splitlines()
                      if line.startswith(b"data:") and b'"stop_reason"' in line and b'"message_delta"' in line)
         assert delta["delta"]["stop_reason"] == "max_tokens"

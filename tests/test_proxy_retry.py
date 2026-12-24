@@ -34,7 +34,7 @@ from typing import Any, AsyncIterator
 import pytest
 
 from claude_code_bridge.proxy import retry as retry_mod
-from claude_code_bridge.proxy import stream as stream_mod
+from claude_code_bridge.proxy import sse_frames, stream as stream_mod
 from claude_code_bridge.proxy.adapters import base as base_mod
 from claude_code_bridge.proxy.repetition_breaker import RepetitionLoopError
 from claude_code_bridge.proxy.tool_guard import UnsafeToolCallError
@@ -497,24 +497,7 @@ class TestTranslatorStateObservations:
         assert state.inband_error == {"code": "server_error", "message": "upstream boom"}
 
     @pytest.mark.anyio
-    async def test_inband_error_without_state_still_emits_frame(self):
-        """Backcompat: state=None keeps the pre-TASK-714 wire behavior."""
-
-        async def upstream():
-            yield _mk_event(
-                "response.failed",
-                error=types.SimpleNamespace(code="server_error", message="boom"),
-            )
-
-        chunks = await _drain(stream_mod.responses_to_anthropic_sse(
-            upstream(), anthropic_model="foo",
-        ))
-        joined = b"".join(chunks)
-        assert b"event: error" in joined
-        assert b'"type":"error"' in joined
-
-    @pytest.mark.anyio
-    async def test_stream_exception_propagates_when_state_provided(self):
+    async def test_stream_exception_propagates(self):
         state = stream_mod.TranslatorState()
 
         async def upstream():
@@ -526,21 +509,6 @@ class TestTranslatorStateObservations:
             _ = await _drain(stream_mod.responses_to_anthropic_sse(
                 upstream(), anthropic_model="foo", state=state,
             ))
-
-    @pytest.mark.anyio
-    async def test_stream_exception_swallowed_when_state_none(self):
-        """Backcompat: state=None → translator emits error frame + swallows."""
-
-        async def upstream():
-            yield _mk_event("response.output_item.added",
-                            item=types.SimpleNamespace(type="message"))
-            raise RuntimeError("simulated")
-
-        chunks = await _drain(stream_mod.responses_to_anthropic_sse(
-            upstream(), anthropic_model="foo",
-        ))
-        joined = b"".join(chunks)
-        assert b"event: error" in joined
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -574,7 +542,7 @@ class TestSpliceHygiene:
 
         # Retry loop simulates: close the open block, then invoke translator
         # in resumed mode. Capture attempt-2 output for splice validation.
-        stop_frame = base_mod._stop_block_frame(state.open_block["index"])
+        stop_frame = sse_frames.block_stop(state.open_block["index"])
         assert b"content_block_stop" in stop_frame
         state.open_block = None  # simulate loop clearing it
 
@@ -632,7 +600,7 @@ class TestSpliceHygiene:
             parts1.append(chunk)
 
         # Splice hygiene from the retry loop's perspective
-        splice_stop = base_mod._stop_block_frame(state.open_block["index"])
+        splice_stop = sse_frames.block_stop(state.open_block["index"])
         state.open_block = None
 
         async def attempt2():

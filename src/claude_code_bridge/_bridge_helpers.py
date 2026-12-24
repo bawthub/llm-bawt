@@ -26,8 +26,6 @@ from .broker_http import broker_get
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
-SESSION_PREFIX = "claude-code:"
-
 # TASK-615/501 Phase 2: the bridge seed-policy constants (SEED_SETTING_KEY /
 # CONTINUITY_SETTING_KEY) are gone. llm-bawt (maybe_build_session_seed) is the
 # sole seed authority and pushes pre-assembled messages via inject_messages; the

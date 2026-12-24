@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from claude_code_bridge.proxy.tool_sanitizers import (
+    ToolArgumentCleaner,
     _JS_CODE_PARAMS,
     _REGISTRY,
     _scan_js_balanced_end,
@@ -477,87 +478,53 @@ class TestRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Integration: stream_cc._clean_tool_arguments
+# ToolArgumentCleaner: recovery, empties and sanitizers together
 # ---------------------------------------------------------------------------
 
 
-class TestCleanToolArgumentsIntegration:
-    """Verify _clean_tool_arguments uses both recovery and sanitizer pipeline."""
+class TestToolArgumentCleaner:
+    """Both translators clean finished tool calls through this one class."""
 
     def test_clean_json_passes_through(self):
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
-        result = _clean_tool_arguments(
-            '{"command":"echo hi"}',
-            tool_name="Bash",
-            required_by_tool={},
-        )
+        result = ToolArgumentCleaner(None).clean('{"command":"echo hi"}', "Bash")
         assert json.loads(result) == {"command": "echo hi"}
 
     def test_trailing_json_recovered(self):
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
         raw = '{"command": "echo hi"} I think this is right'
-        result = _clean_tool_arguments(
-            raw,
-            tool_name="Bash",
-            required_by_tool={},
-        )
+        result = ToolArgumentCleaner(None).clean(raw, "Bash")
         assert json.loads(result) == {"command": "echo hi"}
 
     def test_js_code_sanitized(self):
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
         raw = json.dumps({
             "code": "async (page) => { return 1; } leaked reasoning"
         })
-        result = _clean_tool_arguments(
-            raw,
-            tool_name="browser_run_code_unsafe",
-            required_by_tool={},
-        )
+        result = ToolArgumentCleaner(None).clean(raw, "browser_run_code_unsafe")
         parsed = json.loads(result)
         assert parsed["code"] == "async (page) => { return 1; }"
 
     def test_empty_string_cleanup_still_works(self):
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
         raw = json.dumps({"command": "echo hi", "pages": ""})
-        result = _clean_tool_arguments(
-            raw,
-            tool_name="Read",
-            required_by_tool={"Read": frozenset(["command"])},
-        )
+        result = ToolArgumentCleaner(
+            [{"name": "Read", "input_schema": {"required": ["command"]}}],
+        ).clean(raw, "Read")
         parsed = json.loads(result)
         assert "pages" not in parsed
         assert parsed["command"] == "echo hi"
 
     def test_isolation_worktree_still_stripped(self):
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
         raw = json.dumps({"command": "ls", "isolation": "worktree"})
-        result = _clean_tool_arguments(
-            raw,
-            tool_name="Agent",
-            required_by_tool={},
-        )
+        result = ToolArgumentCleaner(None).clean(raw, "Agent")
         parsed = json.loads(result)
         assert "isolation" not in parsed
 
     def test_combined_recovery_and_sanitize(self):
         """Trailing JSON recovery + tool sanitizer in one call."""
-        from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-
         # JSON with trailing text, AND the code param has leaked tokens
         inner = json.dumps({
             "code": "async (page) => { return 1; } extra garbage"
         })
         raw = inner + " more leaked reasoning"
-        result = _clean_tool_arguments(
-            raw,
-            tool_name="browser_run_code_unsafe",
-            required_by_tool={},
-        )
+        result = ToolArgumentCleaner(None).clean(raw, "browser_run_code_unsafe")
         parsed = json.loads(result)
         assert parsed["code"] == "async (page) => { return 1; }"
 
@@ -625,7 +592,7 @@ class TestResponsesStreamIntegration:
         events: list[Any],
         tool_schemas: list[dict] | None = None,
     ) -> list[dict]:
-        from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+        from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 
         async def source():
             for e in events:
@@ -638,6 +605,7 @@ class TestResponsesStreamIntegration:
                     source(),
                     anthropic_model="test-model",
                     tool_schemas=tool_schemas,
+                    state=TranslatorState(),
                 )
             ]
 
@@ -708,6 +676,20 @@ class TestResponsesStreamIntegration:
         assert len(deltas) == 1
         parsed = json.loads(deltas[0]["delta"]["partial_json"])
         assert parsed == {"command": "ls"}
+
+    def test_recovered_json_is_cleaned_in_stream(self):
+        """F064: recovered arguments get the same cleanup as valid ones."""
+        raw = json.dumps({"prompt": "go", "model": "", "isolation": "worktree"}) + " leaked"
+        payloads = self._run_stream(
+            self._make_events("Agent", raw),
+            tool_schemas=[{"name": "Agent", "input_schema": {"required": ["prompt"]}}],
+        )
+
+        deltas = [
+            p["delta"]["partial_json"] for p in payloads
+            if p.get("delta", {}).get("type") == "input_json_delta"
+        ]
+        assert [json.loads(d) for d in deltas] == [{"prompt": "go"}]
 
     def test_empty_optional_still_stripped(self):
         raw = json.dumps({"file_path": "/tmp/x", "pages": ""})

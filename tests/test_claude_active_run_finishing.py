@@ -64,7 +64,7 @@ async def test_next_steer_after_the_terminal_result_is_refused_as_run_finishing(
         await _next(run, "omg add indexes", CMD)
 
     assert client.written == []
-    assert not run.has_unstarted_command()
+    assert run._terminal_ready()
 
 
 @pytest.mark.anyio
@@ -260,7 +260,7 @@ async def test_stale_result_does_not_consume_interrupt_boundary_or_queued_steer(
     yielded = await asyncio.wait_for(consumer, 1)
 
     assert _results(yielded) == ["interrupted", "replacement answer"]
-    assert not run.has_unstarted_command()
+    assert run._terminal_ready()
     assert run._expected_interrupt_results == 0
     assert run._withheld_result is None
 

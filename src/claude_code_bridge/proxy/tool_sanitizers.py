@@ -12,7 +12,8 @@ This module provides:
    (browser_run_code_unsafe, browser_evaluate).
 3. A JSON trailing-text recovery function for the json.loads failure path.
 
-Integration: both stream.py and stream_cc.py call through this shared pipeline.
+4. ``ToolArgumentCleaner``, which runs all of it on one finished call. Both
+   stream translators (stream.py, stream_cc.py) use it and nothing else here.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import logging
 import re
 import unicodedata
 from typing import Any, Callable
+
+from .strict_tools import strip_strict_nulls, to_strict_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -379,6 +382,62 @@ def sanitize_tool_arguments(
     if tool_name == "Skill" and allowed_skill_names:
         result = normalize_skill_arguments(result, allowed_skill_names)
     return result
+
+
+class ToolArgumentCleaner:
+    """Cleans one request's finished tool calls before the SDK sees them."""
+
+    def __init__(
+        self,
+        tool_schemas: list[dict] | None,
+        *,
+        allowed_skill_names: tuple[str, ...] = (),
+        strict: bool = False,
+    ) -> None:
+        """``strict``: tools went upstream strict, so their nulls mean "omitted"
+        (TASK-1966)."""
+        self._allowed_skill_names = allowed_skill_names
+        self._required: dict[str, frozenset[str]] = {}
+        self._strict_schemas: dict[str, dict] = {}
+        for tool in tool_schemas or []:
+            name = tool.get("name") if isinstance(tool, dict) else None
+            schema = tool.get("input_schema") if isinstance(tool, dict) else None
+            if not isinstance(name, str) or not isinstance(schema, dict):
+                continue
+            self._required[name] = frozenset(
+                value for value in schema.get("required") or [] if isinstance(value, str)
+            )
+            if strict and to_strict_parameters(schema) is not None:
+                self._strict_schemas[name] = schema
+
+    def clean(self, raw: str, tool_name: str) -> str:
+        """The arguments to forward; ``raw`` itself if it isn't recoverable JSON."""
+        raw = raw or "{}"
+        try:
+            parsed = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            # Valid JSON followed by leaked reasoning.
+            recovered = recover_trailing_json(raw)
+            if recovered is None:
+                return raw
+            parsed = json.loads(recovered)
+        if tool_name in self._strict_schemas:
+            parsed = strip_strict_nulls(parsed, self._strict_schemas[tool_name])
+        if isinstance(parsed, dict):
+            # GPT fills optional params with empty strings (pages: ""), but an
+            # empty string can be an intentional required value (notably
+            # Edit.new_string="" for deletion), so only optional ones go.
+            required = self._required.get(tool_name)
+            if required is not None:
+                parsed = {k: v for k, v in parsed.items() if v != "" or k in required}
+            # Never request worktree isolation: the bridge CWD is not a git
+            # repo, so it always fails.
+            if parsed.get("isolation") == "worktree":
+                del parsed["isolation"]
+            parsed = sanitize_tool_arguments(
+                parsed, tool_name, allowed_skill_names=self._allowed_skill_names,
+            )
+        return json.dumps(parsed, separators=(",", ":"))
 
 
 _SKILL_ARGS_SUFFIX_RE = re.compile(r"^(?P<name>.+?);args=(?P<args>.*?);?$", re.DOTALL)

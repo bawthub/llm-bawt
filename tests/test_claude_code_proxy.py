@@ -7,7 +7,7 @@ from claude_code_bridge.proxy.adapters.openai_chatgpt import (
     OpenAIChatGPTAdapter,
     _prompt_cache_key,
 )
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.translate import anthropic_to_responses
 
 
@@ -154,6 +154,7 @@ async def _collect_stream_frames(
         gen(),
         anthropic_model="openai_chatgpt/gpt-5.4",
         tool_schemas=tool_schemas,
+        state=TranslatorState(),
     ):
         frames.append(frame)
     return frames
@@ -178,6 +179,7 @@ def _tool_argument_events(tool_name: str, arguments: dict) -> list[object]:
             item_id=item.id,
         ),
         SimpleNamespace(type="response.output_item.done", item=item),
+        SimpleNamespace(type="response.completed", response=None),
     ]
 
 
@@ -884,21 +886,6 @@ def test_stream_incomplete_maps_to_max_tokens() -> None:
     payloads = _sse_payloads(__import__("asyncio").run(_collect_stream_frames(events)))
     message_delta = next(p for p in payloads if p["type"] == "message_delta")
     assert message_delta["delta"]["stop_reason"] == "max_tokens"
-
-
-def test_stream_error_closes_open_block_then_errors() -> None:
-    events = [
-        _evt("response.output_item.added",
-             item=SimpleNamespace(type="reasoning", id="r1")),
-        _evt("response.reasoning_summary_text.delta", delta="hmm"),
-        _evt("response.error",
-             error=SimpleNamespace(message="boom", code="server_error")),
-    ]
-    payloads = _sse_payloads(__import__("asyncio").run(_collect_stream_frames(events)))
-    types_seq = [p["type"] for p in payloads]
-    assert types_seq[-1] == "error"
-    assert "content_block_stop" in types_seq      # dangling block was closed
-    assert "message_stop" not in types_seq        # error short-circuits finalize
 
 
 def test_heartbeat_injects_pings_without_extending_stream() -> None:

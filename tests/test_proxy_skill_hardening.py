@@ -9,9 +9,8 @@ from fastapi import HTTPException
 
 from claude_code_bridge.proxy.request_context import ProxyCancellationRegistry
 from claude_code_bridge.proxy.routes import messages
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
-from claude_code_bridge.proxy.stream_cc import _clean_tool_arguments
-from claude_code_bridge.proxy.tool_sanitizers import sanitize_tool_arguments
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
+from claude_code_bridge.proxy.tool_sanitizers import ToolArgumentCleaner, sanitize_tool_arguments
 from claude_code_bridge.proxy.translate import anthropic_to_responses
 from claude_code_bridge.proxy.translate_cc import anthropic_to_chat_completions
 
@@ -56,13 +55,9 @@ def test_removed_skill_is_not_invented() -> None:
     ) == malformed
 
 
-def test_chat_completions_stream_uses_same_skill_repair() -> None:
-    cleaned = _clean_tool_arguments(
-        '{"skill":"bawthub;args=\\"\\";"}',
-        tool_name="Skill",
-        required_by_tool={"Skill": frozenset({"skill"})},
-        allowed_skill_names=SKILLS,
-    )
+def test_argument_cleaner_repairs_skill_selector() -> None:
+    cleaner = ToolArgumentCleaner([SKILL_SCHEMA], allowed_skill_names=SKILLS)
+    cleaned = cleaner.clean('{"skill":"bawthub;args=\\"\\";"}', "Skill")
     assert cleaned == '{"skill":"bawthub"}'
 
 
@@ -82,12 +77,14 @@ def test_responses_stream_uses_skill_repair() -> None:
             yield SimpleNamespace(
                 type="response.function_call_arguments.done", item_id=item.id
             )
+            yield SimpleNamespace(type="response.completed", response=None)
 
         payloads: list[dict] = []
         async for frame in responses_to_anthropic_sse(
             events(),
             anthropic_model="openai_chatgpt/gpt-6-astra",
             allowed_skill_names=SKILLS,
+            state=TranslatorState(),
         ):
             data = next(
                 line[6:]

@@ -15,7 +15,7 @@ from claude_code_bridge.proxy.chatgpt_transport import (
     lite_request,
 )
 from claude_code_bridge.proxy.stream import (
-    IncompleteResponseStreamError, responses_to_anthropic_sse,
+    IncompleteResponseStreamError, TranslatorState, responses_to_anthropic_sse,
 )
 from tests import virtual_clock
 
@@ -288,21 +288,14 @@ def test_426_falls_back_with_lite_body_and_sticky_http_headers():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("state", [None, "provided"])
-def test_missing_terminal_is_never_success(state):
-    from claude_code_bridge.proxy.stream import TranslatorState
+def test_missing_terminal_is_never_success():
     async def run():
         async def events():
             if False:
                 yield None
-        if state:
-            with pytest.raises(IncompleteResponseStreamError):
-                _ = [chunk async for chunk in responses_to_anthropic_sse(
-                    events(), anthropic_model="astra", state=TranslatorState())]
-        else:
-            chunks = [chunk async for chunk in responses_to_anthropic_sse(events(), anthropic_model="astra")]
-            assert b'event: error\n' in chunks[-1]
-            assert not any(b"message_stop" in chunk for chunk in chunks)
+        with pytest.raises(IncompleteResponseStreamError):
+            _ = [chunk async for chunk in responses_to_anthropic_sse(
+                events(), anthropic_model="astra", state=TranslatorState())]
     asyncio.run(run())
 
 
@@ -731,6 +724,7 @@ def test_terminal_does_not_wait_for_transport_eof():
         async def events():
             yield NS(type="response.completed", response=NS(usage=None, status="completed"))
             raise AssertionError("must stop at terminal")
-        chunks = [chunk async for chunk in responses_to_anthropic_sse(events(), anthropic_model="astra")]
+        chunks = [chunk async for chunk in responses_to_anthropic_sse(
+            events(), anthropic_model="astra", state=TranslatorState())]
         assert b"message_stop" in chunks[-1]
     asyncio.run(run())

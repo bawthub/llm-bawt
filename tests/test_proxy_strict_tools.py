@@ -8,7 +8,7 @@ import pytest
 
 from claude_code_bridge.proxy.adapters.base import _held_tool_fields
 from claude_code_bridge.proxy.request_context import ProxyRequestContext, custom_header_env
-from claude_code_bridge.proxy.stream import responses_to_anthropic_sse
+from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.strict_tools import (
     STRICT_TOOLS_HEADER, parse_strict_tools, strip_strict_nulls, to_strict_parameters,
 )
@@ -147,7 +147,8 @@ def test_strict_nulls_round_trip_to_cli_as_absent(strict):
         ctx = ProxyRequestContext(request_id="r", provider="openai_chatgpt", strict_tools=strict)
         return [c async for c in responses_to_anthropic_sse(
             upstream(), anthropic_model="fixture",
-            tool_schemas=[{"name": "Edit", "input_schema": EDIT}], request_context=ctx)]
+            tool_schemas=[{"name": "Edit", "input_schema": EDIT}], request_context=ctx,
+            state=TranslatorState())]
 
     got = _cli_input(asyncio.run(run()))
     # new_string="" is a required deletion and must survive either way.
@@ -350,7 +351,8 @@ def test_explicit_clear_null_reaches_cli_through_translator():
         ctx = ProxyRequestContext(request_id="r", provider="openai_chatgpt", strict_tools=True)
         return [c async for c in responses_to_anthropic_sse(
             upstream(), anthropic_model="fixture",
-            tool_schemas=[{"name": "Set", "input_schema": schema}], request_context=ctx)]
+            tool_schemas=[{"name": "Set", "input_schema": schema}], request_context=ctx,
+            state=TranslatorState())]
 
     assert _cli_input(asyncio.run(run())) == {"value": None}
 

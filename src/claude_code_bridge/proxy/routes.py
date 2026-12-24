@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
 from .errors import (
-    UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error, auth_failed_error,
+    UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error,
     final_error_frame,
 )
 from agent_bridge.usage_exhaustion import PROXY_MARKER
@@ -805,7 +805,3 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             "X-Accel-Buffering": "no",  # disable any proxy buffering en route
         },
     )
-
-
-# Auth-related router exports kept here for future expansion.
-__all__ = ["router", "auth_failed_error"]

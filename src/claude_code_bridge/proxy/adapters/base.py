@@ -34,7 +34,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from ..errors import final_error_frame as _final_error_frame
 from ..request_context import ProxyRequestContext, report_egress
-from .. import retry as retry_mod
+from .. import retry as retry_mod, sse_frames as frames
 from ..stream import TranslatorState
 from ..repetition_breaker import RepetitionLoopError
 from ..tool_guard import UnsafeToolCallError
@@ -55,17 +55,6 @@ def _held_tool_fields(block: dict | None) -> tuple[str, str, str]:
         parses = "no"
     name = block.get("name") or "unknown"
     return str(name)[:64], str(len(held)), parses
-
-
-def _stop_block_frame(index: int) -> bytes:
-    """Emit a well-formed content_block_stop frame for the splice (review #1).
-
-    Kept in adapters/base.py rather than exported from stream.py to avoid
-    coupling the retry loop to the translator's internals — the shape is
-    trivial and stable per the Anthropic Messages API spec.
-    """
-    payload = {"type": "content_block_stop", "index": index}
-    return f"event: content_block_stop\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
 
 
 def _is_unflushed_tool(block: dict) -> bool:
@@ -346,12 +335,6 @@ class ProviderAdapter(ABC):
         state = TranslatorState()
         policy = lease.policy if lease is not None else self.retry_policy(upstream_model, context)
         route_attempt = context.attempt if lease is not None else 0
-        # Per review #4: the on_usage callback wired into context.record_usage
-        # fires INSIDE the translator whenever the upstream emits usage. On
-        # retry we want the FINAL SUCCESSFUL attempt's usage to win. The
-        # translator populates ``state.usage_snapshot`` on every attempt; we
-        # gate the callback to fire only for the terminal successful attempt
-        # by using a local wrapper that we swap out on retry.
         record_usage_fn = context.record_usage if context is not None else None
         anthropic_model_for_translator = anthropic_body.get("model", upstream_model)
         tool_schemas = anthropic_body.get("tools")
@@ -624,7 +607,7 @@ class ProviderAdapter(ABC):
                 # block and needs one content_block_stop before the resumed
                 # translator emits new blocks starting at state.next_block_index.
                 if state.open_block is not None:
-                    yield _stop_block_frame(state.open_block["index"])
+                    yield frames.block_stop(state.open_block["index"])
                     state.open_block = None
                 # Clear the in-band error so the next attempt starts clean.
                 state.inband_error = None
@@ -672,7 +655,7 @@ class ProviderAdapter(ABC):
             # CLI discards the unfinished block and makes its single
             # non-streaming retry of the same request — nothing executes twice.
             if state.open_block is not None and not _is_unflushed_tool(state.open_block):
-                yield _stop_block_frame(state.open_block["index"])
+                yield frames.block_stop(state.open_block["index"])
             state.open_block = None
             discard_stream = getattr(upstream_stream, "discard", None)
             if discard_stream is not None:
