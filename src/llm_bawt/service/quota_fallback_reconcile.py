@@ -36,13 +36,14 @@ _PENDING_FOLLOWUPS = f"""
                       WHERE d.idempotency_key = 'fallback:' || t.id)
     ORDER BY t.ended_at LIMIT :lim
 """
+_IS_FOLLOWUP = f"d.metadata_json ? '{METADATA_KEY}'"  # ix_inter_bot_delivery_quota_fallback
 # Finished follow-ups whose failed primary turn still has no digest.
 _PENDING_DIGESTS = f"""
     SELECT d.metadata_json->>'{METADATA_KEY}' AS failed_id, c.id AS followup_id
     FROM inter_bot_deliveries d
     JOIN turn_logs c ON c.id = d.turn_id
     JOIN turn_logs f ON f.id = d.metadata_json->>'{METADATA_KEY}'
-    WHERE d.metadata_json ? '{METADATA_KEY}'
+    WHERE {_IS_FOLLOWUP}
       AND c.ended_at IS NOT NULL AND c.ended_at > now() - interval '{_WINDOW}'
       AND c.status = ANY(:succeeded) AND f.fallback_digest_json IS NULL
     ORDER BY c.ended_at LIMIT :lim
