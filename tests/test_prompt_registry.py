@@ -106,6 +106,13 @@ def test_chat_system_prompt_refine_instruction_is_registered_and_seeded() -> Non
     assert store.seed_defaults()["created"] == 0
 
 
+def test_agent_global_prompt_points_system_questions_at_the_source() -> None:
+    # TASK-2902: every install puts both checkouts in the bots' workspace.
+    assert "the bawthub folder" in AGENT_GLOBAL_PROMPT
+    assert "the llm-bawt folder" in AGENT_GLOBAL_PROMPT
+    assert "read that source before guessing" in AGENT_GLOBAL_PROMPT
+
+
 def test_agent_global_prompt_fallback_names_no_deployment_tools() -> None:
     assert "Garage" not in AGENT_GLOBAL_PROMPT
     assert "bawt-upload" not in AGENT_GLOBAL_PROMPT
