@@ -800,6 +800,10 @@ class OpsStore(DatabaseStore):
     def note_queued_error(self, job_id, error):
         return self._transition(job_id, (JOB_QUEUED,), {"error_text": error})
 
+    def note_active_error(self, job_id, error):
+        """Show why an open job can't be followed right now; None once it can."""
+        return self._transition(job_id, JOB_OPEN_STATES, {"error_text": error})
+
     @contextmanager
     def preflight_lock(self, job_id):
         """Serialize preflight passes on one queued job (TASK-1169 S1e r1).

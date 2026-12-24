@@ -43,6 +43,7 @@ from .quiesce_settings import quiesce_binding
 from .quiesce_status import attach_members
 from .store import IdempotencyConflict, OpsStore
 from .test_run import ACTION as TEST_RUN_ACTION, REUSE_KEY as TEST_RUN_REUSE_KEY, normalize_test_args
+from ..utils.error_text import is_bad_input
 from .validation import ArgValidationError, canonical_json, validate_args
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,7 @@ class OpsService:
         dispatches and reconciles every job this service creates."""
         self.store = store
         self.approval_store = None
+        self._reconcile_failing: dict[str, float] = {}  # job id -> monotonic time of its first failed read
         # Only the reconciler process drives quiesce jobs (TASK-1233); every
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
@@ -1180,8 +1182,11 @@ class OpsService:
                                 started_at=_timestamp(rec.started_at), finished_at=_timestamp(rec.finished_at),
                                 sequence=rec.sequence)
                             self._release_recreated(job.id, snapshot, rec.state)
+                        self._reconcile_failing.pop(job.id, None)
+                        if job.error_text and rec.state not in JOB_TERMINAL_STATES:
+                            self.store.note_active_error(job.id, None)
                     except (ExecutorError, ValueError) as exc:
-                        logger.warning("ops reconcile unavailable for %s: %s", job.id, exc)
+                        self._note_unreadable(job, snapshot, age, exc)
                     self.store.touch_reconcile(job.id)
         fresh = self.store.get_job(job_id)
         result = attach_members(self.store.engine, [fresh.to_api(include_output=include_output)])[0]
@@ -1191,6 +1196,30 @@ class OpsService:
         if include_output and result.get("output_tail"):
             result["output_tail"] = result["output_tail"].encode()[-min(output_tail_bytes, 1048576):].decode(errors="replace")
         return result
+
+    # How long a job past its own time limit may stay unreadable before it is lost.
+    UNREADABLE_GRACE_SECONDS = 900
+
+    def _note_unreadable(self, job, snapshot, age, exc) -> None:
+        """Show a reconcile failure on the job; give up once it can't still be running.
+
+        Lost needs both: well past the job's time limit, and unreadable the
+        whole grace period in this process, so one bad read after a restart
+        never ends a job.
+        """
+        logger.warning("ops reconcile unavailable for %s: %s", job.id, exc)
+        now = time.monotonic()
+        failing_for = now - self._reconcile_failing.setdefault(job.id, now)
+        execution = snapshot["execution"]
+        limit = int(execution.get("timeout_seconds") or 0) + int(execution.get("start_delay_seconds") or 0)
+        if failing_for >= self.UNREADABLE_GRACE_SECONDS and age > limit + self.UNREADABLE_GRACE_SECONDS:
+            self._reconcile_failing.pop(job.id, None)
+            self.store.mark_terminal(job.id, state=JOB_LOST,
+                error_text=f"no readable result long after its time limit; side effects unknown: {exc}")
+            return
+        error = f"its status can't be read: {exc}"
+        if job.error_text != error:
+            self.store.note_active_error(job.id, error)
 
     def cancel_quiesce_job(self, job_id: str, *, actor: str, reason: str | None = None):
         """Operator cancel of a QUIESCING job before dispatch (TASK-1233 (f)).
@@ -1265,6 +1294,17 @@ class OpsService:
             except Exception:  # noqa: BLE001 - housekeeping never fails the pump
                 logger.exception("ops worker reap failed; retried next sweep")
 
+    def _note_job_error(self, job_id: str, exc: Exception) -> None:
+        """One broken job is shown as broken; the pass goes on to the rest."""
+        logger.exception("ops job %s could not be processed", job_id)
+        error = f"{type(exc).__name__}: {exc}"[:500]
+        current = self.store.get_job(job_id)
+        if current is not None and current.state == JOB_QUEUED:
+            self.store.mark_terminal(job_id, state=JOB_FAILED,
+                error_text=f"could not be started: {error}; no action submitted")
+        else:
+            self.store.note_active_error(job_id, f"could not be processed: {error}")
+
     def reconcile_active_jobs(self, *, limit=100, offset=0, progress=None):
         """Recovery pump for independent reconciler, safe for multiple processes.
 
@@ -1275,7 +1315,12 @@ class OpsService:
         """
         jobs = self.store.find_active_jobs(limit=limit, offset=offset)
         for job in jobs:
-            self.get_job_status(job.id)
+            try:
+                self.get_job_status(job.id)
+            except Exception as exc:
+                if not is_bad_input(exc):
+                    raise
+                self._note_job_error(job.id, exc)
             if progress is not None:
                 progress()
         self._reap_finished_workers()
