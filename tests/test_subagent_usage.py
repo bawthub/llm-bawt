@@ -182,6 +182,26 @@ def test_agent_spawn_index_scans_the_transcript_once_per_request(tmp_path, monke
     assert AgentSpawnIndex(lambda: "missing")("agent_a") is None
 
 
+def test_agent_spawn_index_prepares_off_the_event_loop(monkeypatch):
+    import asyncio
+    import threading
+
+    from claude_code_bridge import _bridge_helpers
+
+    threads = []
+    monkeypatch.setattr(_bridge_helpers, "_read_agent_spawns",
+                        lambda sid: threads.append(threading.current_thread()) or {"agent_a": "t1"})
+    index = _bridge_helpers.AgentSpawnIndex(lambda: "sess")
+
+    async def twice():
+        await index.prepare()
+        await index.prepare()
+
+    asyncio.run(twice())
+    assert index("agent_a") == "t1"
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
 # TASK-2169: Responses-backed proxies send zero usage at message_start and the
 # real counts only in message_delta, after the SDK yielded zero-usage blocks.
 ZERO = dict(input_tokens=0, output_tokens=0, cache_creation_input_tokens=0,

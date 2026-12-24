@@ -7,6 +7,7 @@ here (preserving ``from .bridge import _get_fresh_oauth_token`` in __main__).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -318,7 +319,7 @@ class AgentSpawnIndex:
     The transcript is scanned at most once per session id, on the first lookup
     (review r2 S1: never one full scan per task). ``session_id`` is read at
     lookup time: a fresh-session retry clears the resume id, and then there
-    is nothing earlier to find.
+    is nothing earlier to find. :meth:`prepare` does the scan off the event loop.
     """
 
     def __init__(self, session_id: Callable[[], str | None]) -> None:
@@ -326,21 +327,29 @@ class AgentSpawnIndex:
         self._indexed: tuple[str | None, dict[str, str]] | None = None
         self.scans = 0
 
+    async def prepare(self) -> None:
+        """Scan in a worker thread: a long session's transcript is large."""
+        if self._stale(self._session_id()):
+            await asyncio.to_thread(self._scan, self._session_id())
+
+    def _stale(self, session_id: str | None) -> bool:
+        return bool(session_id) and (self._indexed is None or self._indexed[0] != session_id)
+
+    def _scan(self, session_id: str) -> None:
+        started = time.monotonic()
+        self._indexed = (session_id, _read_agent_spawns(session_id))
+        self.scans += 1
+        logger.info("agent_spawn_scan indexed=%d scan_ms=%.1f",
+                    len(self._indexed[1]), (time.monotonic() - started) * 1000)
+
     def __call__(self, agent_id: str) -> str | None:
         session_id = self._session_id()
         if not session_id:
             return None
-        scan_ms = 0.0
-        if self._indexed is None or self._indexed[0] != session_id:
-            started = time.monotonic()
-            self._indexed = (session_id, _read_agent_spawns(session_id))
-            self.scans += 1
-            scan_ms = (time.monotonic() - started) * 1000
+        if self._stale(session_id):
+            self._scan(session_id)
         spawn = self._indexed[1].get(agent_id)
-        logger.info(
-            "agent_spawn_lookup task_id=%s found=%s indexed=%d scan_ms=%.1f",
-            agent_id, spawn is not None, len(self._indexed[1]), scan_ms,
-        )
+        logger.info("agent_spawn_lookup task_id=%s found=%s", agent_id, spawn is not None)
         return spawn
 
 
