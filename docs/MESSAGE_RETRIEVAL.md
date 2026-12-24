@@ -28,7 +28,7 @@ adapters in `src/llm_bawt/mcp_server/find_tools.py`. Tests:
   scope to nothing. `messages_find` answers `no_match`, the same as an empty
   in-scope bot. `messages_context` answers `not_found`, the same as an id that
   never existed. These tools sit outside the generic bot-access guard
-  (`SCOPED_RETRIEVAL_TOOLS`) because that guard's `access_denied` would
+  (`Access.SCOPES_ITSELF`) because that guard's `access_denied` would
   confirm the bot exists.
 - **The caller's own trigger message is excluded**, so a turn never finds the
   question it is currently asking.

@@ -1,7 +1,7 @@
 """``messages_find`` and ``messages_context``: thin trusted-caller adapters
 over :mod:`llm_bawt.retrieval.find` and :mod:`llm_bawt.retrieval.context`.
 
-Both are deliberately outside the generic bot-access guard (``SCOPED_RETRIEVAL_TOOLS``):
+Both are deliberately outside the generic bot-access guard (``Access.SCOPES_ITSELF``):
 that guard answers ``access_denied`` for an excluded ``bot`` filter, which
 would tell the caller the bot exists. Here access is resolved per call and an
 excluded or unknown bot narrows the scope to nothing, so it answers with the
@@ -23,6 +23,7 @@ from llm_bawt.retrieval.find import FindRequest, MessageFinder, failure, seriali
 
 from .bot_access_identity import trusted_caller
 from .registry import mcp
+from .tool_access import Access
 from .timestamps import parse_timestamp
 from .task_association import current_task_turn_context
 from mcp.types import ToolAnnotations
@@ -89,7 +90,16 @@ def invalid_time(field: str) -> str:
                       "accepted": list(ACCEPTED_TIME_FORMATS)})
 
 
-@mcp.tool(name="messages_find", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="messages_find",
+    access=Access.SCOPES_ITSELF,
+    description=(
+        "Locate messages across bots you may read: compact session cards (best + latest), "
+        "bot/age/speaker facets. Identifiers match exactly. No query browses recent; handle "
+        "alone pages. ok|no_match|unavailable."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def messages_find(
     query: str | None = None,
     bot: str | None = None,
@@ -150,7 +160,16 @@ def _context_runtime() -> MessageContext:
     return MessageContext(get_shared_engine(Config()))
 
 
-@mcp.tool(name="messages_context", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="messages_context",
+    access=Access.SCOPES_ITSELF,
+    description=(
+        "Expand one message with same-session neighbour snippets. Anchor bot+id, or "
+        "handle+card_ref from a messages_find card. Long anchors continue at next_offset; "
+        "cursors page a side. ok|not_found|unavailable."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def messages_context(
     bot: str | None = None,
     id: str | None = None,

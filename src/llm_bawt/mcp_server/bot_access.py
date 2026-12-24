@@ -12,7 +12,7 @@ from llm_bawt.utils.bounded_worker import BoundedWorker
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
 from .bot_access_identity import identity_only_turn, trusted_caller, trusted_session_owner
-from .bot_access_manifest import AGGREGATE_TOOLS, BOT_TARGET_TOOLS, GUARDED_TOOLS
+from .tool_access import Access
 
 _METADATA_WORKER = BoundedWorker(4, "bot-ownership")
 
@@ -20,7 +20,8 @@ _METADATA_WORKER = BoundedWorker(4, "bot-ownership")
 class ToolBotAccess:
     def __init__(self, resolver=None):
         self._resolver = resolver
-        self._signatures: dict[str, inspect.Signature] = {}
+        self.kinds: dict[str, Access] = {}  # every registered tool
+        self._signatures: dict[str, inspect.Signature] = {}  # the guarded ones
 
     @property
     def resolver(self):
@@ -28,20 +29,20 @@ class ToolBotAccess:
             self._resolver = BotPolicyResolver(get_shared_engine(Config()))
         return self._resolver
 
-    def register(self, name, fn):
+    def register(self, name, fn, access: Access):
         signature = inspect.signature(fn, eval_str=True)
-        if name in GUARDED_TOOLS:
+        self.kinds[name] = access
+        if access.guarded:
             self._signatures[name] = signature
 
         @wraps(fn)
         async def guarded(*args, **kwargs):
-            if name not in GUARDED_TOOLS:
+            if not access.guarded:
                 await self.refuse_denied_caller()
                 result = fn(*args, **kwargs)
                 return await result if inspect.isawaitable(result) else result
             bound = signature.bind(*args, **kwargs)
-            access = await self.authorize(name, bound)
-            with bind_bot_access(access):
+            with bind_bot_access(await self.authorize(access, bound)):
                 result = fn(*bound.args, **bound.kwargs)
                 return await result if inspect.isawaitable(result) else result
 
@@ -51,7 +52,7 @@ class ToolBotAccess:
 
     async def preflight(self, name, arguments):
         if name in self._signatures:
-            await self.authorize(name, self._signatures[name].bind(**arguments))
+            await self.authorize(self.kinds[name], self._signatures[name].bind(**arguments))
         else:
             await self.refuse_denied_caller()
 
@@ -69,19 +70,19 @@ class ToolBotAccess:
         if access is not None and caller.bot_id in access.tags.denied:
             raise BotAccessError("caller_unavailable")
 
-    async def authorize(self, name, bound):
+    async def authorize(self, kind: Access, bound):
         """Check one call and narrow its bound arguments in place."""
         bound.apply_defaults()
         values = bound.arguments
         access = await self.resolver.resolve(trusted_caller())
         target = None
-        if name in BOT_TARGET_TOOLS or name == "sessions_list":
+        if kind is Access.BOT:
             target = access.require_target(values["bot_id"])
             values["bot_id"] = target
-        elif name == "profile" and values.get("entity_type") != "user":
+        elif kind is Access.PROFILE and values.get("entity_type") != "user":
             target = access.require_target(values["entity_id"])
             values["entity_id"] = target
-        elif name == "profile" and identity_only_turn():
+        elif kind is Access.PROFILE and identity_only_turn():
             # A regular chat turn speaks for one signed user: its user profile
             # target is that user, never another one or the default user.
             user_id = access.caller.user_id if access.caller is not None else None
@@ -89,11 +90,11 @@ class ToolBotAccess:
             if user_id is None or (supplied and supplied != user_id):
                 raise BotAccessError("access_denied")
             values["entity_id"] = user_id
-        elif name == "bots_deliveries_list":
+        elif kind is Access.DELIVERIES:
             for key in ("bot_id", "sender_bot_id", "target_bot_id"):
                 if values.get(key):
                     values[key] = access.require_target(values[key])
-        elif name in AGGREGATE_TOOLS:
+        elif kind is Access.EVERY_BOT:
             access.aggregate_scope(values.get("bot_id") or None)
         if target is not None and access.caller is not None:
             if target in access.private_bots:

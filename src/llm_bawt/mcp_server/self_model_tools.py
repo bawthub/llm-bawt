@@ -41,6 +41,7 @@ from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
 from .bot_profile_api import http_error, read_profile, write_profile
 from .registry import mcp
+from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,14 @@ def _continue_key(bot_id: str, endpoint_id: int, turn_id: str, prompt: str) -> s
     return f"self_model:{bot_id}:{endpoint_id}:{turn_id}:{digest}"
 
 
-@mcp.tool(name="self_model")
+@mcp.tool(
+    name="self_model",
+    access=Access.BOT,
+    description=(
+        "View or persistently switch bot_id's model endpoint; applies next turn, not this "
+        "one. continue_prompt queues one when_idle follow-up turn on the new model."
+    ),
+)
 async def self_model(
     bot_id: str,
     action: Literal["view", "switch"] = "view",

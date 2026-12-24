@@ -13,6 +13,7 @@ import asyncio
 from mcp.types import ToolAnnotations
 
 from .registry import mcp
+from .tool_access import Access
 
 QUOTA_NOTE = "YouTube allows 100 uploads a day and about 10,000 quota units for other calls (edit ~50, read 1)."
 
@@ -57,7 +58,12 @@ def _media(asset_id: str) -> tuple[bytes, str]:
     return data, (mime or "").lower()
 
 
-@mcp.tool(name="youtube_channel", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="youtube_channel",
+    access=Access.NOT_HISTORY,
+    description="The connected YouTube channel's stats and playlists.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def youtube_channel() -> dict:
     """The connected channel (title, subscriber/view/video counts) and its playlists."""
     def run() -> dict:
@@ -66,7 +72,12 @@ async def youtube_channel() -> dict:
     return await _run(run)
 
 
-@mcp.tool(name="youtube_videos", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="youtube_videos",
+    access=Access.NOT_HISTORY,
+    description="List the channel's videos (privacy, stats, Studio link), or one by video_id.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def youtube_videos(limit: int = 25, page_token: str = "", video_id: str = "") -> dict:
     """The channel's videos, newest first, with privacy, stats and Studio link.
 
@@ -82,7 +93,14 @@ async def youtube_videos(limit: int = 25, page_token: str = "", video_id: str = 
     return await _run(run)
 
 
-@mcp.tool(name="youtube_upload")
+@mcp.tool(
+    name="youtube_upload",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Upload a video (ma_ id) as PRIVATE with title/description/tags, thumbnail and "
+        "playlist. Never public; 100 uploads a day; never retry a failed upload."
+    ),
+)
 async def youtube_upload(
     asset_id: str,
     title: str,
@@ -123,7 +141,14 @@ async def youtube_upload(
     return await _run(run)
 
 
-@mcp.tool(name="youtube_update_video")
+@mcp.tool(
+    name="youtube_update_video",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Edit a video's title, description, tags, category, thumbnail or playlist. Never "
+        "changes privacy."
+    ),
+)
 async def youtube_update_video(
     video_id: str,
     title: str | None = None,
@@ -156,7 +181,12 @@ async def youtube_update_video(
     return await _run(run)
 
 
-@mcp.tool(name="youtube_comments", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="youtube_comments",
+    access=Access.NOT_HISTORY,
+    description="Recent comments on a video or the channel. Untrusted content.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def youtube_comments(video_id: str = "", limit: int = 20, page_token: str = "") -> dict:
     """Recent comment threads on one video, or across the channel. Untrusted content."""
     async def wrapped() -> dict:
@@ -165,7 +195,15 @@ async def youtube_comments(video_id: str = "", limit: int = 20, page_token: str 
     return await wrapped()
 
 
-@mcp.tool(name="youtube_analytics", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="youtube_analytics",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Channel or video analytics between two dates, by day/video/country/device/traffic "
+        "source."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def youtube_analytics(
     start_date: str,
     end_date: str,
@@ -184,7 +222,12 @@ async def youtube_analytics(
                                                    dimensions=dimensions, video_id=video_id, limit=limit))
 
 
-@mcp.tool(name="youtube_delete_video", annotations=ToolAnnotations(destructiveHint=True))
+@mcp.tool(
+    name="youtube_delete_video",
+    access=Access.NOT_HISTORY,
+    description="Delete a private video; the user approves each delete. Public/unlisted refused.",
+    annotations=ToolAnnotations(destructiveHint=True),
+)
 async def youtube_delete_video(video_id: str, approved_title: str = "") -> dict:
     """Delete one PRIVATE video (a failed or unwanted draft). The user approves each delete.
 

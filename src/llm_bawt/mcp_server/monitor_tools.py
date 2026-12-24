@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from .registry import mcp
+from .tool_access import Access
 from .task_api import get_client, http_error, json_body
 from mcp.types import ToolAnnotations
 
@@ -27,7 +28,12 @@ async def _find(monitor: str) -> dict | None:
     return next((c for c in await _checks() if monitor in (c.get("id"), c.get("slug"))), None)
 
 
-@mcp.tool(name="monitors_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="monitors_list",
+    access=Access.NOT_HISTORY,
+    description="List BawtHub monitors with config and current verdict.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def monitors_list() -> dict:
     """List monitor definitions (slug, kind, enabled, config) with their current verdicts."""
     try:
@@ -43,7 +49,11 @@ async def monitors_list() -> dict:
     ]}
 
 
-@mcp.tool(name="monitors_upsert")
+@mcp.tool(
+    name="monitors_upsert",
+    access=Access.NOT_HISTORY,
+    description="Create a monitor, or patch one by id or slug; config replaces the whole object.",
+)
 async def monitors_upsert(definition: dict[str, Any], monitor: str | None = None) -> dict:
     """Create a monitor, or patch the one named by id or slug. config is replaced whole."""
     try:
@@ -57,7 +67,11 @@ async def monitors_upsert(definition: dict[str, Any], monitor: str | None = None
         return http_error(error)
 
 
-@mcp.tool(name="monitors_mute")
+@mcp.tool(
+    name="monitors_mute",
+    access=Access.NOT_HISTORY,
+    description="Mute a monitor's alerts for N minutes (0 unmutes); recovery notices still send.",
+)
 async def monitors_mute(monitor: str, minutes: int = 60) -> dict:
     """Mute a monitor's alerts for minutes (0 unmutes); recovery notices still go out."""
     try:
@@ -75,7 +89,11 @@ async def monitors_mute(monitor: str, minutes: int = 60) -> dict:
         return http_error(error)
 
 
-@mcp.tool(name="monitors_test")
+@mcp.tool(
+    name="monitors_test",
+    access=Access.NOT_HISTORY,
+    description="Run checks now and return one monitor's fresh verdict.",
+)
 async def monitors_test(monitor: str) -> dict:
     """Probe this monitor now (even if its interval isn't due) and return its verdict."""
     try:

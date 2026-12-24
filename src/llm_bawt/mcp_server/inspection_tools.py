@@ -22,12 +22,22 @@ from ..inspection_attestation import (
 )
 from ..task_turn_context import TaskTurnContextError
 from .task_association import current_task_turn_context
+from .tool_access import Access
 
 
 def register_inspection_tool(registry) -> None:
     """Leave the default MCP catalog unchanged without the tenant opt-in."""
     if os.getenv("BAWTHUB_INSPECTION_KEY_EXPORT_FILE", "").strip():
-        registry.add_tool(inspect_bawthub_tasks, structured_output=False)
+        registry.add_tool(
+            inspect_bawthub_tasks,
+            access=Access.NOT_HISTORY,  # signed owner/bot turn and current frontend grant; no target argument
+            description=(
+                "Read-only screenshot of your linked Tasks. Needs a recent owner chat turn and "
+                "Account → Bot inspection approval. Returns a PNG or status, never a login."
+            ),
+            structured_output=False,
+        )
+
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _MAX_PNG = 2 * 1024 * 1024

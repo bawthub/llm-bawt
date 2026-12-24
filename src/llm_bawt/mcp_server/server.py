@@ -26,6 +26,7 @@ from llm_bawt.shared.logging import LogConfig
 from llm_bawt.memory.ownership import MemoryAuthority
 
 from .registry import mcp
+from .tool_access import Access
 from .bot_access_identity import BotAccessMiddleware
 from .agent_view import for_agent
 from .history_owner import history_caller_user
@@ -45,7 +46,16 @@ def _memory_caller_authority(bot_id: str, user_id: str | None = None) -> MemoryA
     return MemoryAuthority(user_id=history_caller_user(bot_id, user_id))
 
 
-@mcp.tool(name="messages_search_all", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="messages_search_all",
+    access=Access.EVERY_BOT,
+    description=(
+        "Full-text search across bots for exact text; try context_recall (decisions) or "
+        "messages_find (locate) first. bot_id restricts scope. since/until: ISO dates or "
+        "Unix seconds; sort_by: relevance|recent. Respect protected bots."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def search_all_messages(
     query: str,
     n_results: int = 10,
@@ -93,7 +103,11 @@ async def search_all_messages(
     ))
 
 
-@mcp.tool(name="context_get_recent")
+@mcp.tool(
+    name="context_get_recent",
+    access=Access.BOT,
+    description="Read recent bot_id messages.",
+)
 async def get_recent_context(
     bot_id: str = "default",
     n_messages: int = 10,
@@ -120,7 +134,12 @@ async def get_recent_context(
         [m.to_dict() for m in messages], bot_id, authority.user_id)}
 
 
-@mcp.tool(name="system_stats", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="system_stats",
+    access=Access.BOT,
+    description="Read bot_id's message statistics.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def stats(bot_id: str = "default") -> dict:
     """Get message stats."""
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)
@@ -138,7 +157,11 @@ def _forget_owner(bot_id: str) -> str:
     return history_caller_user(bot_id, None)
 
 
-@mcp.tool(name="messages_preview_recent")
+@mcp.tool(
+    name="messages_preview_recent",
+    access=Access.BOT,
+    description="Preview bot_id's recent messages without changing history.",
+)
 async def preview_recent_messages(
     bot_id: str = "default", count: int = 10,
 ) -> list[dict]:
@@ -148,7 +171,11 @@ async def preview_recent_messages(
         bot_id=bot_id, count=count, user_id=owner)
 
 
-@mcp.tool(name="messages_preview_since_minutes")
+@mcp.tool(
+    name="messages_preview_since_minutes",
+    access=Access.BOT,
+    description="Preview bot_id's messages within the last minutes without changing history.",
+)
 async def preview_messages_since_minutes(
     bot_id: str = "default", minutes: int = 60,
 ) -> list[dict]:
@@ -158,14 +185,25 @@ async def preview_messages_since_minutes(
         bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
-@mcp.tool(name="messages_preview_ignored")
+@mcp.tool(
+    name="messages_preview_ignored",
+    access=Access.BOT,
+    description="Read your user's newest ignored messages without restoring them.",
+)
 async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
     return await storage.preview_ignored_messages(bot_id=bot_id, user_id=owner)
 
 
-@mcp.tool(name="messages_ignore_recent")
+@mcp.tool(
+    name="messages_ignore_recent",
+    access=Access.BOT,
+    description=(
+        "Move the latest count messages out of active history into ignored storage; preview "
+        "first."
+    ),
+)
 async def ignore_recent_messages(
     bot_id: str = "default", count: int = 10) -> int:
     owner = _forget_owner(bot_id)
@@ -173,7 +211,11 @@ async def ignore_recent_messages(
     return await storage.ignore_recent_messages(bot_id=bot_id, count=count, user_id=owner)
 
 
-@mcp.tool(name="messages_ignore_since_minutes")
+@mcp.tool(
+    name="messages_ignore_since_minutes",
+    access=Access.BOT,
+    description="Ignore messages from the last minutes; preview the affected window first.",
+)
 async def ignore_messages_since_minutes(
     bot_id: str = "default", minutes: int = 60) -> int:
     owner = _forget_owner(bot_id)
@@ -181,7 +223,12 @@ async def ignore_messages_since_minutes(
     return await storage.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
-@mcp.tool(name="messages_get_by_id", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="messages_get_by_id",
+    access=Access.BOT,
+    description="Read UUID/unique prefix (8+ chars), with optional before/after neighbors.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_message_by_id(
     bot_id: str = "default",
     message_id: str = "",
@@ -221,7 +268,14 @@ async def get_message_by_id(
     return for_agent(found)
 
 
-@mcp.tool(name="messages_ignore_by_id")
+@mcp.tool(
+    name="messages_ignore_by_id",
+    access=Access.BOT,
+    description=(
+        "Soft-delete one message into ignored storage; use messages_restore_ignored to "
+        "restore ignored history."
+    ),
+)
 async def ignore_message_by_id(
     bot_id: str = "default", message_id: str = "", user_id: str | None = None,
 ) -> bool:
@@ -231,14 +285,27 @@ async def ignore_message_by_id(
     return await storage.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
 
 
-@mcp.tool(name="messages_restore_ignored")
+@mcp.tool(
+    name="messages_restore_ignored",
+    access=Access.BOT,
+    description="Restore ALL ignored messages for bot_id into history.",
+)
 async def restore_ignored_messages(bot_id: str = "default", user_id: str | None = None) -> int:
     user_id = history_caller_user(bot_id, user_id)
     storage = get_storage()
     return await storage.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
 
 
-@mcp.tool(name="messages_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="messages_get",
+    access=Access.BOT,
+    description=(
+        "Read your user's history for bot_id; trusted caller required. session_id scopes one "
+        "thread; summaries_only selects summaries; exclude_summarized avoids duplicate raw "
+        "context."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_messages(
     bot_id: str = "default",
     since_seconds: int | None = None,

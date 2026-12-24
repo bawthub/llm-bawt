@@ -28,6 +28,7 @@ from .inter_bot_send_mode import (
 )
 from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resolve_sender_bot_id
 from .registry import mcp
+from .tool_access import Access
 from .storage import get_storage
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
@@ -434,7 +435,21 @@ def _names_only_sender(targets: Any, sender_bot_id: str) -> bool:
     return bool(bots) and all(b == sender for b in bots)
 
 
-@mcp.tool(name="bots_send_message")
+@mcp.tool(
+    name="bots_send_message",
+    access=Access.ACTS_ON_BOT,
+    description=(
+        "Send a message to another bot (durable, async). Default auto steers the running "
+        "turn only on the same task_id, else waits for its next turn. steer_or_idle always "
+        "steers; when_idle never; steer_only never starts a turn; wait_for_reply blocks. "
+        "targets fans out (key required). force never permits concurrent turns. bot@install: "
+        "connected install's bot (async)."
+    ),
+    published_fields=(
+        "message", "target_bot_id", "targets", "task_id", "idempotency_key", "message_kind",
+        "delivery", "wait_for_reply", "timeout_seconds", "separate_message_reason", "session",
+    ),
+)
 async def send_message_to_bot(
     target_bot_id: str = "",
     *,
@@ -699,7 +714,15 @@ async def send_message_to_bot(
     })
 
 
-@mcp.tool(name="bots_delivery_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="bots_delivery_get",
+    access=Access.DELIVERIES,
+    description=(
+        "Read durable delivery status/error by delivery_id; accepted or queued is not "
+        "completed."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_delivery(delivery_id: str) -> dict:
     """Inspect one durable inter-bot delivery by stable delivery ID."""
     if access := current_bot_access():
@@ -715,7 +738,16 @@ async def get_delivery(delivery_id: str) -> dict:
         return response.json()
 
 
-@mcp.tool(name="bots_deliveries_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="bots_deliveries_list",
+    access=Access.DELIVERIES,
+    description=(
+        "Compact delivery rows, newest first; bots_delivery_get reads one full receipt. "
+        "bot_id matches either side; active_only=in flight; status takes a comma list; "
+        "chat/self rows hidden unless include_chat. Limit ≤50."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def list_deliveries(
     bot_id: str | None = None,
     sender_bot_id: str | None = None,
@@ -767,7 +799,11 @@ async def list_deliveries(
         return response.json()
 
 
-@mcp.tool(name="bots_delivery_cancel")
+@mcp.tool(
+    name="bots_delivery_cancel",
+    access=Access.ACTS_ON_BOT,
+    description="Cancel a durable delivery only while QUEUED; cannot abort an active turn.",
+)
 async def cancel_delivery(delivery_id: str) -> dict:
     """Cancel a durable delivery while it is still QUEUED."""
     async with httpx.AsyncClient(verify=shared_tls()) as client:
@@ -786,7 +822,15 @@ async def cancel_delivery(delivery_id: str) -> dict:
         return response.json()
 
 
-@mcp.tool(name="agent_context_health", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="agent_context_health",
+    access=Access.BOT,
+    description=(
+        "Read context headroom, estimates, and supported reset/compaction capabilities for a "
+        "bot."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def agent_context_health(
     bot_id: str,
     user_id: str | None = None,
@@ -802,7 +846,14 @@ async def agent_context_health(
         return response.json()
 
 
-@mcp.tool(name="agent_context_reset")
+@mcp.tool(
+    name="agent_context_reset",
+    access=Access.ACTS_ON_BOT,
+    description=(
+        "Reset an idle provider session, preserving durable history. session_policy: "
+        "reset_retain_history|reset_without_history; inspect capabilities first."
+    ),
+)
 async def agent_context_reset(
     bot_id: str,
     session_policy: str,
@@ -827,7 +878,14 @@ async def agent_context_reset(
         return response.json()
 
 
-@mcp.tool(name="agent_context_compact")
+@mcp.tool(
+    name="agent_context_compact",
+    access=Access.ACTS_ON_BOT,
+    description=(
+        "Queue one Claude /compact turn for idle execution; use a stable idempotency_key and "
+        "your sender_bot_id."
+    ),
+)
 async def agent_context_compact(
     bot_id: str,
     idempotency_key: str,

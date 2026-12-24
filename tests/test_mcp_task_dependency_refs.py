@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from llm_bawt.mcp_server import task_tools
-from llm_bawt.mcp_server.catalog_contracts import tool_description
+from llm_bawt.mcp_server.server import mcp
 
 
 def run(coro: Any) -> Any:
@@ -127,6 +127,6 @@ def test_malformed_task_lookup_is_not_used_as_dependency(monkeypatch: pytest.Mon
 
 def test_tool_descriptions_name_cuids_not_uuids() -> None:
     for name in ("tasks_get", "tasks_get_context", "tasks_add_dependency", "tasks_remove_dependency"):
-        text = tool_description(name)
+        text = mcp._tool_manager.get_tool(name).description
         assert "cuid" in text
         assert "UUID" not in text

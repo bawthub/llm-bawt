@@ -15,6 +15,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.integrations import notify_bell
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 AVATAR_PRESET_PATH = "/internal/avatar-preset"
@@ -32,7 +33,13 @@ def _error(response) -> dict:
     return {"error": detail or f"HTTP {response.status_code}"}
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-3460: the caller's own user and avatar
+    description=(
+        "Your avatar's saved presets (outfits). Omit preset to list them and see the active "
+        "one; preset=<name> puts it on, live."
+    ),
+)
 async def avatar_preset(
     bot_id: Identifier,
     preset: Annotated[str | None, Field(min_length=1, max_length=120)] = None,

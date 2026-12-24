@@ -16,6 +16,7 @@ from llm_bawt.bot_policy_events import POLICY_CHANNEL
 from llm_bawt.mcp_server.bot_access import ToolBotAccess
 from tests.test_bot_access_mcp import identity, signer  # noqa: F401 - fixture
 from llm_bawt.task_turn_context import mint_task_turn_context
+from llm_bawt.mcp_server.tool_access import Access
 
 pytestmark = pytest.mark.usefixtures("signer")
 
@@ -62,7 +63,7 @@ async def test_exact_verified_conversation_zero_owner_reads_at_both_stages(monke
     async def write(bot_id, session_id=None, user_id=None):
         received.append((bot_id, session_id, user_id))
 
-    guarded = guard.register("sessions_rotate", write)
+    guarded = guard.register("sessions_rotate", write, Access.BOT)
     session = str(uuid.uuid4())
     args = {"bot_id": "fixture_owner", "session_id": session}
     with identity(token(session)):
@@ -83,7 +84,7 @@ async def test_same_bot_other_user_session_still_denied_not_claimed_zero_read(mo
     async def write(bot_id, session_id=None, user_id=None):
         pytest.fail("spoof reached writer")
 
-    guarded = guard.register("sessions_rotate", write)
+    guarded = guard.register("sessions_rotate", write, Access.BOT)
     own, other = str(uuid.uuid4()), str(uuid.uuid4())
     args = {"bot_id": "fixture_owner", "session_id": other}
     with identity(token(own)):
@@ -116,7 +117,7 @@ async def test_sessions_get_survives_unchanged_refresh_during_owner_lookup(monke
         calls.append((session_id, bot_id))
         return {"id": session_id, "bot_id": bot_id}
 
-    guarded = guard.register("sessions_get", read)
+    guarded = guard.register("sessions_get", read, Access.BOT)
     args = {"session_id": "fixture-session", "bot_id": "fixture_owner"}
     with identity(token(str(uuid.uuid4()))):  # a turn bound to another thread: the owner is read
         if stage == "preflight":
@@ -143,7 +144,7 @@ async def test_expiry_after_async_ownership_work_refuses_admission(monkeypatch):
     async def write(bot_id, session_id=None):
         pytest.fail("invalidated authority reached writer")
 
-    guarded = guard.register("sessions_rotate", write)
+    guarded = guard.register("sessions_rotate", write, Access.BOT)
     with pytest.raises(BotAccessError, match="policy_unavailable"):
         await guarded(bot_id="fixture_peer", session_id="fixture-session")
 
@@ -228,7 +229,7 @@ async def test_approved_retry_reauthorizes_against_real_memory_snapshot(monkeypa
         writes.append(bot_id)
         return {"ok": True}
 
-    server.add_tool(write, name="sessions_rotate")
+    server.add_tool(write, name="sessions_rotate", access=Access.BOT)
     server.mark_tools_registered()
     args = {"bot_id": "fixture_peer"}
     context = ApprovedCallerContext(bot_id="fixture_owner", user_id="user_a")

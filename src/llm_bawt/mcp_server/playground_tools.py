@@ -45,6 +45,7 @@ from llm_bawt.task_refs import task_ref
 
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 
 MAX_TITLE = 200
 MAX_NOTE = 300
@@ -107,7 +108,15 @@ async def _bell(row: dict) -> None:
                                        type(error).__name__)
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Send the user an artifact (chat card + Playground). Revise any artifact by "
+        "`bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for "
+        "a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in "
+        "the HTML for the app's CSS. Don't open/screenshot one you sent."
+    ),
+)
 async def playground_send(
     bot_id: str,
     title: str,
@@ -277,7 +286,15 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict | li
     return result
 
 
-@mcp.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-3948: the caller's own user; hides private bots' items itself
+    description=(
+        "List the user's Playground (pages, pictures), or open one by id (text or picture). "
+        "query: title, note, sender words. Read-only."
+    ),
+    structured_output=False,
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def playground_read(
     id: Annotated[str | None, Field(max_length=MAX_ID)] = None,
     query: Annotated[str | None, Field(max_length=MAX_QUERY)] = None,

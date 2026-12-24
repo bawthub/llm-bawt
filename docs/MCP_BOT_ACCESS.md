@@ -68,8 +68,8 @@ All six `sessions_*` MCP tools require an explicit `bot_id`; the nonexistent
 
 ## Scope and SQL
 
-The explicit inventory is `mcp_server/bot_access_manifest.py`; a registration
-test requires every tool to have a classification. Per-bot message,
+Every tool names its class (`mcp_server/tool_access.py`) where it is registered;
+registering without one is an error. Per-bot message,
 profile, context and session tools authorize before executing their handler.
 Session IDs are checked against the explicit
 bot; session get/close also bind ownership in SQL. Private-bot session operations

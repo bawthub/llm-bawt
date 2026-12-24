@@ -58,6 +58,8 @@ from llm_bawt.mcp_server import session_tools as _session_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import secret_tools as _secret_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
+from llm_bawt.mcp_server.server import mcp
+from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
@@ -1054,11 +1056,12 @@ async def _call(name: str, fn: Callable[..., Any], args: dict[str, Any]) -> dict
     store = SimpleNamespace(compile_bundle=lambda: SimpleNamespace(policies=[]), record_decision=lambda **k: None)
     server = CatalogFastMCP("tool-golden", approval_store_provider=lambda: store,
                             bot_policy_resolver=_Resolver())
+    access = mcp.bot_access.kinds.get(name, Access.NOT_HISTORY)  # a retired tool has none
     # Match attachment_tools: image blocks aren't JSON-serializable.
     if name == "attachment_get":
-        server.add_tool(fn, name=name, structured_output=False)
+        server.add_tool(fn, name=name, access=access, structured_output=False)
     else:
-        server.add_tool(fn, name=name)
+        server.add_tool(fn, name=name, access=access)
     async with Client(server, mode="legacy") as client:
         result = await client.call_tool(name, args)
     assert not result.is_error, result.content

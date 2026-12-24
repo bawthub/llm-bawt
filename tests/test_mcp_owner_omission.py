@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from llm_bawt.mcp_server import server as tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401 (signer is a fixture)
 from tests.content_admission_fixtures import _content_store  # noqa: F401
 
@@ -25,7 +26,7 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
     monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver(),
                             content_store_provider=lambda: content_store)
-    catalog.add_tool(handler, name=name)
+    catalog.add_tool(handler, name=name, access=Access.BOT)
     with identity(turn(user="user_a")):
         await catalog._tool_manager.call_tool(name, {"bot_id": bot, **extra}, None)
     assert len(calls) == 1
@@ -45,7 +46,7 @@ async def test_other_user_is_refused(monkeypatch, name, handler, extra):
     storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
     monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver())
-    catalog.add_tool(handler, name=name)
+    catalog.add_tool(handler, name=name, access=Access.BOT)
     with identity(turn(user="user_a")), pytest.raises(Exception):
         await catalog._tool_manager.call_tool(name, {"bot_id": "public_fixture", "user_id": "user_b", **extra}, None)
     assert calls == []

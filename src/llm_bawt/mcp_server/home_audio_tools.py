@@ -13,6 +13,7 @@ from llm_bawt.integrations.home_audio_store import HomeAudioStore
 from llm_bawt.mcp_server.turn_user import resolve_user_id
 from llm_bawt.utils.config import Config
 from .registry import mcp
+from .tool_access import Access
 
 Text = Annotated[str, Field(min_length=1, max_length=4000)]
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
@@ -38,7 +39,13 @@ def _voice(bot_id: str, voice: str | None) -> str:
     return resolved.voice
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "List allowed Home Assistant speakers/displays, state, and voice catalog URL. "
+        "Read-only."
+    ),
+)
 async def home_audio_devices() -> dict:
     """List allowed home audio targets and available voice catalog location."""
     config = Config()
@@ -49,7 +56,13 @@ async def home_audio_devices() -> dict:
                 "voices_url": settings.tts_url.rstrip("/") + "/v1/tts/voices"}
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Store a WAV; no playback. Voice or bot default only. Returns asset_id for "
+        "home_audio_enqueue; playback_url for people."
+    ),
+)
 async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = None,
                           user_id: str | None = None) -> dict:
     """Generate a stored WAV using an explicit or bot-default voice. No playback."""
@@ -75,7 +88,14 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
                 "download_path": f"/v1/uploads/{asset.id}"}
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Audible: queue text or a generated WAV asset_id to an explicit target. Shared FIFO, "
+        "waits for idle, expires after five minutes. Reuse idempotency_key; queued is not "
+        "played."
+    ),
+)
 async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency_key: Identifier,
                              text: Text | None = None, asset_id: str | None = None,
                              voice: str | None = None, user_id: str | None = None) -> dict:
@@ -97,7 +117,13 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
     return await asyncio.to_thread(store.enqueue, payload, idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read announcement state and errors. completed means observed playback completion; "
+        "interrupted/failed may have played partially and are never auto-replayed."
+    ),
+)
 async def home_audio_status(job_id: Identifier) -> dict:
     """Read a durable announcement outcome; queued is not played."""
     store = await asyncio.to_thread(_store, Config())
@@ -105,7 +131,13 @@ async def home_audio_status(job_id: Identifier) -> dict:
     return job or {"error": "Announcement not found"}
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Cancel only a queued announcement. Does not stop preparing/playing jobs; inspect "
+        "returned status."
+    ),
+)
 async def home_audio_cancel(job_id: Identifier) -> dict:
     """Cancel only a queued announcement; cannot stop active playback."""
     store = await asyncio.to_thread(_store, Config())

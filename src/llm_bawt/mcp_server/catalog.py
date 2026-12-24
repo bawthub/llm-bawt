@@ -1,8 +1,9 @@
 """Compact discovery metadata without changing dispatch or validation.
 
-FastMCP still owns callable signatures and validation. The public list_tools seam
-only replaces model-facing descriptions and removes generated schema titles.
-Titles are annotations, not field names; never recursively strip arbitrary keys.
+FastMCP still owns callable signatures and validation. Each tool declares its
+model-facing description, access and published fields where it is registered; the
+public list_tools seam only trims the published schema. Schema titles are
+annotations, not field names; never recursively strip arbitrary keys.
 
 TASK-1555: call_tool also re-emits JSON result text without whitespace.
 FastMCP renders a tool's dict/list result with ``indent=2``, and every
@@ -12,16 +13,17 @@ newline and indent is a model token: the same payload costs ~45% more.
 import asyncio
 import json
 import logging
+from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
 from mcp.types import CallToolResult, TextContent, Tool
 
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
-from .catalog_contracts import TOOL_SUMMARIES, tool_description
 from .bot_access import ToolBotAccess
 from .bot_access_identity import local_model_turn, trusted_caller
 from .content_provenance import ToolContentProvenance
+from .tool_access import Access
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 
@@ -39,33 +41,26 @@ ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 ALWAYS_LOADED_SETTING = "mcp_always_loaded_tools"
 
 
-# TASK-2973: the heavy tools publish only the fields bots actually use (30-day
-# tool_call_records). Hidden fields stay registered and accepted, so a pinned
-# session that still sends one keeps working. The full tasks_update schema is
-# named in the tool description instead.
-PUBLISHED_FIELDS = {
-    "bots_send_message": frozenset({
-        "message", "target_bot_id", "targets", "task_id", "idempotency_key",
-        "message_kind", "delivery", "wait_for_reply", "timeout_seconds",
-        "separate_message_reason", "session",
-    }),
-    "tasks_update": frozenset({
-        "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",
-        "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id",
-        "add_image_urls", "image_role", "image_captions", "replace_current_results",
-        "check_links", "add_spec_artifacts", "release", "release_components",
-    }),
-    "tasks_create": frozenset({
-        "title", "description", "priority", "status", "bot_id", "agent_bot_id",
-        "associate_current_turn", "image_urls", "image_role", "image_captions",
-        "outcome", "steps", "project_id", "blocked_reason", "waiting_on",
-        "waiting_reason", "spec_artifacts",
-    }),
+# A compact pointer on every tool works even when discovery loads one schema only.
+# Group references are loaded on demand, not injected with the whole catalog.
+REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
+    "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
+    "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_"),
+    "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_"),
+    "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "home_look_at", "avatar_preset", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
 }
 
 
-def published_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
-    keep = PUBLISHED_FIELDS.get(name)
+def tool_reference(name: str) -> str:
+    """Return a skill-relative reference for a known tool family."""
+    for group, prefixes in REFERENCE_GROUPS.items():
+        if name.startswith(prefixes):
+            return f"bawthub-mcp/references/{group}.md"
+    raise ValueError(f"No skill reference for MCP tool {name!r}")
+
+
+def published_schema(schema: dict[str, Any], keep: frozenset[str] | None) -> dict[str, Any]:
+    """The schema with only the ``keep`` fields; all of it when ``keep`` is None."""
     if keep is None:
         return schema
     result = dict(schema)
@@ -296,11 +291,36 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         super().__init__(*args, **kwargs)
         self.bot_access = ToolBotAccess(bot_policy_resolver)
         self.content_provenance = ToolContentProvenance(content_store_provider)
+        self.published_fields: dict[str, frozenset[str]] = {}
 
-    def add_tool(self, fn, name=None, *args, **kwargs):
-        wrapped = self.content_provenance.register(name or fn.__name__, fn)
-        wrapped = self.bot_access.register(name or fn.__name__, wrapped)
-        return super().add_tool(wrapped, name, *args, **kwargs)
+    def add_tool(self, fn, name=None, *, access: Access, description: str | None = None,
+                 published_fields: Iterable[str] | None = None, **kwargs):
+        """Register one tool with everything the server needs to know about it.
+
+        ``description`` is what bots read (at most 100 tokens; the docstring is
+        for developers and stands in only when there is none). Keep side effects
+        and call-critical constraints in it, not types, defaults or tutorials.
+        ``published_fields``: the heavy tools publish only the fields bots
+        actually use. Hidden fields stay registered and accepted, so a pinned
+        session that still sends one keeps working (TASK-2973).
+        Names and fields are contracts: approval policies and saved calls use
+        them. See docs/MCP_TOOL_DESIGN.md.
+        """
+        name = name or fn.__name__
+        if description is not None:
+            description = f"{description} Details: {tool_reference(name)}."
+        wrapped = self.content_provenance.register(name, fn)
+        wrapped = self.bot_access.register(name, wrapped, access)
+        super().add_tool(wrapped, name, description=description, **kwargs)
+        if published_fields is not None:
+            self.published_fields[name] = frozenset(published_fields)
+
+    def tool(self, name: str | None = None, *, access: Access, **kwargs):
+        """Decorator form of ``add_tool``."""
+        def register(fn):
+            self.add_tool(fn, name, access=access, **kwargs)
+            return fn
+        return register
 
     async def call_tool(self, name, arguments, context=None):
         public = dict(arguments or {})
@@ -324,11 +344,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         preload = await resolve_always_loaded()
         return [
             tool.model_copy(update={
-                # Unmigrated/new tools remain callable and discoverable. Tests
-                # require explicit coverage before they can land in this repo.
-                "description": tool_description(tool.name)
-                if tool.name in TOOL_SUMMARIES else tool.description,
-                "input_schema": published_schema(tool.name, compact_schema(tool.input_schema)),
+                "input_schema": published_schema(
+                    compact_schema(tool.input_schema), self.published_fields.get(tool.name)),
                 **({"meta": {**(tool.meta or {}), ALWAYS_LOAD_META: True}}
                    if tool.name in preload else {}),
             })

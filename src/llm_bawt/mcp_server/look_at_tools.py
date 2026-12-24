@@ -17,6 +17,7 @@ from llm_bawt.bot_tags.capabilities import COORDINATE
 from llm_bawt.integrations import notify_bell
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 LOOK_AT_PATH = "/internal/look-at"
@@ -55,7 +56,13 @@ def _error(response) -> dict:
     return {"error": detail or f"HTTP {response.status_code}"}
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-3335: coordinators only; the caller's own user
+    description=(
+        "User's homepage Look at list (coordinators). Omit items to read it; items replaces "
+        "it (max 4, [] clears). link: app path."
+    ),
+)
 async def home_look_at(
     bot_id: Identifier,
     items: Annotated[list[LookAtItemInput] | None, Field(max_length=4)] = None,

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from .bot_profile_api import http_error, read_profile, write_profile
 from .history_owner import history_caller_user
 from .registry import mcp
+from .tool_access import Access
 from .storage import get_storage
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,14 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
     return await storage.with_dreams(bubbles, bot_id, user_id), total
 
 
-@mcp.tool(name="self_tail")
+@mcp.tool(
+    name="self_tail",
+    access=Access.BOT,
+    description=(
+        "Read your bot_id's last count raw conversation bubbles for context restoration. "
+        "Absorb them; do not reprint the transcript unless asked."
+    ),
+)
 async def self_tail(
     bot_id: str = "default",
     count: int = 20,
@@ -133,7 +141,15 @@ async def self_tail(
     }
 
 
-@mcp.tool(name="self_system_prompt")
+@mcp.tool(
+    name="self_system_prompt",
+    access=Access.BOT,
+    description=(
+        "Read your own durable persona (action=view) or fully replace it (edit, new_prompt). "
+        "Use your bot_id; lands next turn, pinned sessions at next boundary; not harness "
+        "wrapper."
+    ),
+)
 async def self_system_prompt(
     bot_id: str = "default",
     action: str = "view",

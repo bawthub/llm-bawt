@@ -28,6 +28,7 @@ from ..utils.config import Config
 from ..utils.db import get_shared_engine
 from .bot_access_identity import trusted_caller
 from .registry import mcp
+from .tool_access import Access
 
 # The expiry choices the form offers; the bot's pick is preselected.
 ExpiryChoice = Literal["1h", "1d", "7d", "30d", "never"]
@@ -55,7 +56,16 @@ def _stored(name: str) -> tuple[bool, str | None] | None:
     return True, info.expires_at.isoformat() if info.expires_at else None
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-2942: returns a name and dates, never a value; signed turn
+    description=(
+        "Ask the user for a password/API key via a form in their chat; the value goes to the "
+        "encrypted store, never to you or the chat. End your turn and wait for their saved "
+        "message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask "
+        "for it in chat. expires preselects the form's expiry."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+)
 async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never") -> SecretRequestResult:
     """Ask the user for a password/API key via a form in chat.
 
@@ -110,7 +120,15 @@ async def show_receipt(name: str) -> SecretShowResult:
         next_step="The card is in the user's chat. Don't repeat the value or read it yourself.")
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-3871: the same; the value goes only to the user's browser
+    description=(
+        "Show the user a stored password/API key on a card in chat; the value goes to their "
+        "browser, never to you. Kept elsewhere? Run: command | bawt-secret --show LABEL "
+        "[USERNAME]. username: shown as plain text."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+)
 async def secret_show(name: str, label: str, username: str = "") -> SecretShowResult:
     """Show the user a stored password/API key on a card in chat.
 

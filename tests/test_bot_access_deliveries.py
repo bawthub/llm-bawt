@@ -10,6 +10,7 @@ from llm_bawt.mcp_server import server  # noqa: F401
 from llm_bawt.mcp_server import inter_bot_tools
 from llm_bawt.mcp_server.bot_access_deliveries import ScopedDeliveryReader
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver
 
 
@@ -31,8 +32,8 @@ async def test_registered_receipt_tools_use_scoped_reader_not_http(monkeypatch):
     monkeypatch.setattr(inter_bot_tools, "ScopedDeliveryReader", Reader)
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", lambda **kw: pytest.fail("operator HTTP bypass"))
     catalog = CatalogFastMCP("receipts", bot_policy_resolver=Resolver())
-    catalog.add_tool(inter_bot_tools.get_delivery, name="bots_delivery_get")
-    catalog.add_tool(inter_bot_tools.list_deliveries, name="bots_deliveries_list")
+    catalog.add_tool(inter_bot_tools.get_delivery, name="bots_delivery_get", access=Access.DELIVERIES)
+    catalog.add_tool(inter_bot_tools.list_deliveries, name="bots_deliveries_list", access=Access.DELIVERIES)
     await catalog._tool_manager.call_tool("bots_delivery_get", {"delivery_id": "private-receipt"}, None)
     await catalog._tool_manager.call_tool("bots_deliveries_list", {"limit": 500}, None)
     assert calls[:2] == [frozenset({"public_fixture"})] * 2

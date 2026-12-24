@@ -11,7 +11,9 @@ from typing import Any
 import httpx
 
 from .registry import mcp
+from .tool_access import Access
 from .task_step_types import (
+    STEP_STATUS_GUIDE,
     StepStatus,
     TaskStepInput,
     normalize_step_inputs,
@@ -69,7 +71,14 @@ async def _fetched_counts(task_id: str) -> dict[str, int] | None:
     steps = task.get("steps") if isinstance(task, dict) else None
     return count_by_status(steps) if isinstance(steps, list) else None
 
-@mcp.tool(name="steps_update")
+@mcp.tool(
+    name="steps_update",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Patch step or batch (step_id required); nonempty updates overrides scalars. Status: "
+        f"{STEP_STATUS_GUIDE}."
+    ),
+)
 async def update_step(
     task_id: str,
     step_id: str | None = None,
@@ -168,7 +177,14 @@ async def update_step(
     return _receipt(task_id, [result], await _fetched_counts(task_id))
 
 
-@mcp.tool(name="steps_delete")
+@mcp.tool(
+    name="steps_delete",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Permanently delete step_id or nonempty step_ids (batch wins). Prefer SKIPPED via "
+        "steps_update to preserve the audit trail."
+    ),
+)
 async def delete_step(
     task_id: str,
     step_id: str | None = None,
@@ -223,7 +239,11 @@ async def delete_step(
         return _http_error(e)
 
 
-@mcp.tool(name="steps_add")
+@mcp.tool(
+    name="steps_add",
+    access=Access.NOT_HISTORY,
+    description=f"Append titled steps (default PLAN/PENDING). Status: {STEP_STATUS_GUIDE}.",
+)
 async def add_steps(
     task_id: str,
     steps: list[TaskStepInput],
@@ -266,7 +286,14 @@ async def add_steps(
     return _receipt(task_id, result, await _fetched_counts(task_id))
 
 
-@mcp.tool(name="steps_set")
+@mcp.tool(
+    name="steps_set",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Atomically replace ENTIRE checklist, deleting old steps; title required; [] needs "
+        f"clear=true. Status: {STEP_STATUS_GUIDE}."
+    ),
+)
 async def set_steps(
     task_id: str,
     steps: list[TaskStepInput],
@@ -317,7 +344,14 @@ async def set_steps(
     return _receipt(task_id, result, count_by_status(result))
 
 
-@mcp.tool(name="steps_reorder")
+@mcp.tool(
+    name="steps_reorder",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Reorder existing steps, preserving IDs/outputs. Use the full nonempty unique "
+        "step_ids list; foreign IDs ignored, omitted indices unchanged (ties possible)."
+    ),
+)
 async def reorder_steps(
     task_id: str,
     step_ids: list[str],

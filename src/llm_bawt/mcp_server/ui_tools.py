@@ -14,6 +14,7 @@ from llm_bawt.task_refs import task_ref
 
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,14 @@ async def _publish(event: dict) -> str:
         await client.aclose()
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Move the user's app view to an in-app path beside your chat. For a task card pass "
+        "task=TASK-N (no path): its popup opens over their current page. Phones get a link "
+        "instead. outcome says if it happened."
+    ),
+)
 async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None = None,
                       task: str | None = None) -> dict:
     """Move the user's app view to an in-app page beside your chat, or open a task card's popup in place."""

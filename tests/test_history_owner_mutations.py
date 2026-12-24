@@ -13,6 +13,7 @@ from llm_bawt.mcp_server import server as tools, storage as storage_module
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.client import MemoryClient, _run_async
+from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("signer")
@@ -24,7 +25,7 @@ def history_catalog(monkeypatch):
     monkeypatch.setattr(tools, "get_storage", lambda: SimpleNamespace(
         get_messages=read, with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows)))
     server = CatalogFastMCP("history-owners", bot_policy_resolver=Resolver())
-    server.add_tool(tools.get_messages, name="messages_get")
+    server.add_tool(tools.get_messages, name="messages_get", access=Access.BOT)
     server.mark_tools_registered()
     return server, read
 

@@ -14,6 +14,7 @@ from llm_bawt.bot_types import normalize_bot_type
 
 from .inter_bot_tools import _policy_resolver
 from .registry import mcp
+from .tool_access import Access
 from .review_provenance import turn_model
 from .task_api import api_get
 
@@ -310,7 +311,17 @@ def _compact_bot(entry: dict) -> dict:
     return row
 
 
-@mcp.tool(name="bots_list_available", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="bots_list_available",
+    access=Access.NOT_HISTORY,
+    description=(
+        "List inter-bot message targets with tags, model/endpoint_id and live state "
+        "(busy/idle turn, queue, gate, approvals, session, last_error when its last turn "
+        "failed); tag filters; recent_work=N adds each bot's last N cards with session, "
+        "turns, context size and its main session. Private and inactive bots are hidden."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def list_available_bots(
     tag: Annotated[str | None, Field(description="Only bots with this tag.")] = None,
     capability: Annotated[str | None, Field(

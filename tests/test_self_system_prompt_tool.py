@@ -12,7 +12,7 @@ import asyncio
 import pytest
 
 from llm_bawt.agent_backends import list_backends
-from llm_bawt.mcp_server import catalog_contracts
+from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server import self_tools as st
 
 _BOUNDARIES = ("session boundary", "/new", "reset", "model switch", "/compact")
@@ -61,7 +61,7 @@ def test_unpinned_bot_note_says_next_turn(monkeypatch, profile: dict) -> None:
 
 
 def test_catalog_summary_distinguishes_pinned_sessions() -> None:
-    summary = catalog_contracts.TOOL_SUMMARIES["self_system_prompt"]
+    summary = mcp._tool_manager.get_tool("self_system_prompt").description
     assert "next turn" in summary
     assert "pinned sessions at next boundary" in summary
 

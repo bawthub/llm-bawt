@@ -4,7 +4,7 @@
 
 1. **Catalog:** purpose, selection distinction, immediate side effects and
    call-critical constraints. Budget: at most 100 o200k_base description tokens
-   per tool, including its skill pointer; 3,200 total for the current 87 tools.
+   per tool, including its skill pointer; `tests/test_mcp_catalog.py` holds the total.
 2. **Typed input schema:** fields, requiredness, defaults, enum values, constraints.
    Never replace a typed input with an unstructured payload to make it shorter.
 3. **On-demand skill:** `bawthub-mcp/SKILL.md` routes to four focused references.
@@ -26,9 +26,17 @@ retain detailed developer documentation; they are not the model-facing catalog.
 - `CatalogFastMCP` extends the existing `ApprovalAwareFastMCP`, overriding only
   the public `list_tools` discovery seam. It does not override tool invocation,
   approval evaluation, trusted execution, ownership, return values or validation.
-- `catalog_contracts.py` owns concise descriptions and skill-reference routing.
-  Tests require exactly one entry for every registered tool; unknown tools fall
-  back to their normal descriptions at runtime rather than disappear.
+- Everything about one tool is declared at its registration, and there is no
+  second list to keep in step:
+  `@mcp.tool(name=, access=Access.…, description=, annotations=, published_fields=)`.
+  - `description` is what bots read; the server appends the skill reference,
+    chosen by name prefix (`REFERENCE_GROUPS` in `catalog.py`; a new tool family
+    adds its prefix there).
+  - `access` (`tool_access.py`) is required: a tool that doesn't say whose data
+    it reaches can't register. See [MCP_BOT_ACCESS.md](MCP_BOT_ACCESS.md).
+  - `annotations=ToolAnnotations(readOnlyHint=True)` marks a tool that only reads.
+  - `published_fields` lists the fields to advertise when a tool has many rare
+    ones. Hidden fields are still accepted.
 - The copied input schema removes generated `title` annotations only at schema
   nodes. A property NAMED title, enum/default/const/examples data, descriptions,
   required fields, nullable types, constraints, `$defs` and `$ref` are preserved.
@@ -66,6 +74,11 @@ with o200k_base. This is a repeatable full-load footprint, NOT a provider usage
 invoice. Results, skill contents, system instructions and provider framing are
 excluded. A skill costs context only after loading it. A names-only discovery
 index and a fully loaded tool catalog have different costs.
+
+The caps in `tests/test_mcp_catalog.py` leave about 5% headroom (TASK-3993:
+measured 5,716 description and 16,671 total tokens, caps 6,000 and 17,500), so an
+ordinary new tool or field needs no cap change. Raising one is a deliberate choice,
+explained in the commit. The measurements below are history, not current limits.
 
 TASK-888 baseline: 87 tools, 19,070 tokens; descriptions 8,705, schemas 7,904.
 First compatibility-preserving refactor: 10,250 total (-46.25%); descriptions

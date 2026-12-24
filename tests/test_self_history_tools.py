@@ -11,6 +11,7 @@ from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.mcp_server import self_tools, server
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("signer")
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.usefixtures("signer")
 @pytest.fixture
 def history_catalog():
     catalog = CatalogFastMCP("self-history-owners", bot_policy_resolver=Resolver())
-    catalog.add_tool(self_tools.self_tail, name="self_tail")
+    catalog.add_tool(self_tools.self_tail, name="self_tail", access=Access.BOT)
     catalog.mark_tools_registered()
     return catalog
 

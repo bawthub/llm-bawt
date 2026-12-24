@@ -18,6 +18,7 @@ from llm_bawt.recall.tool_args import ToolArgSource
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_context
 from mcp.types import ToolAnnotations
 
@@ -43,7 +44,17 @@ def _runtime() -> tuple[RecallDatabase, RecallService]:
     return database, service
 
 
-@mcp.tool(name="context_recall", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="context_recall",
+    access=Access.SELF,
+    description=(
+        "Read-only isolated recall; trusted caller required. Returns bounded cited quotes, "
+        "not transcripts. tasks is default; task_details adds reviews/steps; tool_evidence "
+        "is metadata; tool_args attempted commands. Expiring handles refresh evidence; "
+        "repeat sources/task_ids. Uses configured utility model."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def context_recall(
     request: RecallRequest,
 ) -> str:

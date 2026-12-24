@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.mcp_server import working_memory_tools as tools
-from llm_bawt.mcp_server.catalog_contracts import TOOL_SUMMARIES, tool_reference
+from llm_bawt.mcp_server.server import mcp
 from llm_bawt.working_memory.contracts import (
     WorkingMemoryError,
     create_fingerprint,
@@ -218,8 +218,8 @@ def test_refusal_reaches_the_wire_as_an_error_with_the_actual_length(monkeypatch
 
 def test_tools_are_catalogued_under_memory_history():
     for name in ("working_memory_list", "working_memory_create", "working_memory_update"):
-        assert name in TOOL_SUMMARIES
-        assert tool_reference(name) == "bawthub-mcp/references/memory-history.md"
+        text = mcp._tool_manager.get_tool(name).description
+        assert text.endswith("Details: bawthub-mcp/references/memory-history.md.")
 
 
 def test_plain_chat_bots_are_a_supported_backend():

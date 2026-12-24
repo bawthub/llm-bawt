@@ -5,25 +5,40 @@ from __future__ import annotations
 import logging
 
 from .registry import mcp
+from .tool_access import Access
 from .storage import get_storage
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
 
-@mcp.tool(name="sessions_close")
+@mcp.tool(
+    name="sessions_close",
+    access=Access.BOT,
+    description="Archive session in required bot_id; retain messages.",
+)
 async def close_session(session_id: str, bot_id: str) -> bool:
     """Close a session by archiving it without deleting its messages."""
     return await get_storage().close_session(session_id=session_id, bot_id=bot_id)
 
 
-@mcp.tool(name="sessions_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="sessions_get",
+    access=Access.BOT,
+    description="Read session by ID in required bot_id.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_session(session_id: str, bot_id: str) -> dict | None:
     """Get one durable session record by id."""
     return await get_storage().get_session(session_id=session_id, bot_id=bot_id)
 
 
-@mcp.tool(name="sessions_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="sessions_list",
+    access=Access.BOT,
+    description="List required bot_id's sessions newest first; since: ISO time or Unix seconds.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def list_sessions(
     bot_id: str,
     since: float | str | None = None,
@@ -36,7 +51,12 @@ async def list_sessions(
     )
 
 
-@mcp.tool(name="sessions_get_active", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="sessions_get_active",
+    access=Access.BOT,
+    description="Read required bot_id/user_id's active session; never creates.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_active_session(
     bot_id: str, user_id: str | None = None,
 ) -> dict | None:
@@ -44,7 +64,14 @@ async def get_active_session(
     return await get_storage().get_active_session(bot_id=bot_id, user_id=user_id)
 
 
-@mcp.tool(name="sessions_rotate")
+@mcp.tool(
+    name="sessions_rotate",
+    access=Access.BOT,
+    description=(
+        "Rotate required bot_id's active thread: archive/create successor, not "
+        "provider-context reset."
+    ),
+)
 async def rotate_session(
     bot_id: str, user_id: str | None = None,
     key: str = "", accept_pointer: bool = False,

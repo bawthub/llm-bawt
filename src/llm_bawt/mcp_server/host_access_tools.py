@@ -14,6 +14,7 @@ from ..utils.config import Config
 from ..utils.db import get_shared_engine
 from .bot_access_identity import trusted_caller
 from .registry import mcp
+from .tool_access import Access
 
 
 class HostAccessInventory(BaseModel):
@@ -36,7 +37,15 @@ def _read_inventory() -> HostAccessInventory:
     return HostAccessInventory(status="unavailable")
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # installation inventory; handler requires a signed turn
+    description=(
+        "List up to 25 registered SSH hosts and recorded login outcomes for this "
+        "installation. Trusted turn required. No probe; verification is historical, not live "
+        "reachability or permission. Unmanaged SSH is not listed."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+)
 async def host_access_list() -> HostAccessInventory:
     """List registered SSH destinations for this installation and their recorded login outcomes."""
     # A turn token is signed by this installation. Neither OAuth/service

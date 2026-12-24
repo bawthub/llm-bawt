@@ -35,6 +35,7 @@ from llm_bawt.media.serializers import public_urls
 
 from .attachment_tools import _uploads_base
 from .registry import mcp
+from .tool_access import Access
 from .task_images import ImageRefError, parse_image_ref
 
 logger = logging.getLogger(__name__)
@@ -226,7 +227,14 @@ def _pdf_filename(row: dict[str, Any] | None, ref: str) -> str:
     return f"{stem[:80] or 'document'}.md"
 
 
-@mcp.tool(name="pdf_convert")
+@mcp.tool(
+    name="pdf_convert",
+    access=Access.NOT_HISTORY,
+    description=(
+        "PDF in media (ma_ id or upload URL) to Markdown + figure images; returns URLs, plus "
+        "text with text_from=0. Cached per PDF."
+    ),
+)
 async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES,
                       text_from: int | None = None) -> dict[str, Any]:
     """Convert a PDF in BawtHub media to Markdown plus one image per figure.

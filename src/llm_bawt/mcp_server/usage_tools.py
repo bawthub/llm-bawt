@@ -7,9 +7,17 @@ from __future__ import annotations
 
 from .inter_bot_tools import _get_json
 from .registry import mcp
+from .tool_access import Access
 
 
-@mcp.tool(name="usage_utility_rollup")
+@mcp.tool(
+    name="usage_utility_rollup",
+    access=Access.NOT_HISTORY,  # TASK-1538: aggregate counts, no bot or content
+    description=(
+        "Utility-model calls and tokens per UTC day and caller (recall, title, ...). "
+        "Aggregates only."
+    ),
+)
 async def usage_utility_rollup(days: int = 1) -> dict:
     """Background model calls, tokens and cost per UTC day and job (recall, titles, summaries, images).
 

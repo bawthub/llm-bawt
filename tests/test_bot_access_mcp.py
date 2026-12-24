@@ -16,11 +16,22 @@ from llm_bawt.bot_access import BotAccessError, BotPolicyResolver, TrustedCaller
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.bot_access_identity import BotAccessMiddleware, trusted_caller
-from llm_bawt.mcp_server.bot_access_manifest import BOT_TARGET_TOOLS, CLASSIFIED_TOOLS
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from llm_bawt.mcp_server.server import mcp
+from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.task_association import (
     set_current_task_turn_capability, reset_current_task_turn_capability,
 )
+
+# Tools that read or change one bot's history: each is refused before it runs.
+BOT_TOOLS = [
+    "agent_context_health", "context_get_recent", "messages_get", "messages_get_by_id",
+    "messages_ignore_by_id", "messages_ignore_recent", "messages_ignore_since_minutes",
+    "messages_preview_ignored", "messages_preview_recent", "messages_preview_since_minutes",
+    "messages_restore_ignored", "self_model", "self_system_prompt", "self_tail",
+    "sessions_close", "sessions_get", "sessions_get_active", "sessions_list",
+    "sessions_rotate", "system_stats",
+]
 
 ROWS = [{"slug": "public_fixture", "include_in_global_search": True},
         {"slug": "private_fixture", "include_in_global_search": False}]
@@ -74,8 +85,9 @@ def identity(token):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", sorted(BOT_TARGET_TOOLS))
+@pytest.mark.parametrize("name", BOT_TOOLS)
 async def test_every_bot_target_registered_handler_denies_before_execution(name, signer):
+    assert mcp.bot_access.kinds[name] is Access.BOT
     server = CatalogFastMCP("test", bot_policy_resolver=Resolver())
     calls = []
 
@@ -83,7 +95,7 @@ async def test_every_bot_target_registered_handler_denies_before_execution(name,
         calls.append(bot_id)
         return bot_id
 
-    server.add_tool(handler, name=name)
+    server.add_tool(handler, name=name, access=mcp.bot_access.kinds[name])
     with pytest.raises(Exception, match="access_denied"):
         await server._tool_manager.call_tool(name, {}, None)
     assert calls == []
@@ -103,7 +115,7 @@ async def test_approved_execution_checks_current_policy_and_context_conflicts(si
         calls.append(bot_id)
         return bot_id
 
-    server.add_tool(handler, name="messages_get")
+    server.add_tool(handler, name="messages_get", access=Access.BOT)
     server.mark_tools_registered()
     arguments = {"bot_id": "public_fixture"}
     approved = ApprovedCallerContext(bot_id="private_fixture", user_id="user_a")
@@ -131,7 +143,7 @@ async def test_preflight_denial_precedes_approval_store(signer):
     async def handler(bot_id: str):
         pytest.fail("denied request reached handler")
 
-    server.add_tool(handler, name="messages_ignore_recent")
+    server.add_tool(handler, name="messages_ignore_recent", access=Access.BOT)
     with pytest.raises(BotAccessError, match="access_denied"):
         await server.call_tool("messages_ignore_recent", {"bot_id": "private_fixture"})
 
@@ -165,7 +177,7 @@ async def test_concurrent_principals_and_failure_cleanup(signer):
             raise ValueError("handler failure")
         return bot_id
 
-    server.add_tool(handler, name="messages_get")
+    server.add_tool(handler, name="messages_get", access=Access.BOT)
 
     async def invoke(bot):
         with identity(turn(bot)):
@@ -179,18 +191,19 @@ async def test_concurrent_principals_and_failure_cleanup(signer):
 
 
 @pytest.mark.asyncio
-async def test_registered_catalog_requires_explicit_classification():
-    from llm_bawt.mcp_server.registry import ensure_tools_registered, mcp
-    ensure_tools_registered()
-    registered = {tool.name for tool in await mcp.list_tools()}
-    assert registered <= CLASSIFIED_TOOLS
+async def test_a_tool_cannot_register_without_saying_whose_data_it_reaches():
+    kinds = mcp.bot_access.kinds
+    assert {tool.name for tool in await mcp.list_tools()} <= set(kinds)
+    # Reading or changing a bot's history without this list noticing is the
+    # mistake to catch, so the guarded tools are spelled out.
+    assert {name for name, kind in kinds.items() if kind.guarded} == {
+        *BOT_TOOLS, "messages_search_all", "profile", "bots_delivery_get", "bots_deliveries_list"}
+    with pytest.raises(TypeError, match="access"):
+        CatalogFastMCP("test").add_tool(lambda: None, name="messages_get")
 
 
 @pytest.mark.asyncio
 async def test_all_session_tools_require_explicit_bot_namespace():
-    from llm_bawt.mcp_server.registry import ensure_tools_registered, mcp
-
-    ensure_tools_registered()
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     for name in ("sessions_get", "sessions_close", "sessions_list", "sessions_get_active", "sessions_rotate"):
         assert "bot_id" in tools[name].input_schema["required"], name
@@ -209,8 +222,6 @@ def test_a_caller_without_a_user_is_refused(kind):
     ("sessions_list", {"bot_id": "private_fixture"}),
 ])
 async def test_actual_special_tool_denial_precedes_handler(monkeypatch, name, arguments):
-    from llm_bawt.mcp_server.registry import ensure_tools_registered, mcp
-    ensure_tools_registered()
     monkeypatch.setattr(mcp.bot_access, "_resolver", Resolver())
     with pytest.raises(Exception, match="access_denied"):
         await mcp._tool_manager.call_tool(name, arguments, None)
@@ -225,7 +236,7 @@ async def test_session_indirection_denied_before_registered_handler(monkeypatch,
     async def handler(bot_id: str, session_id: str):
         calls.append(session_id)
 
-    catalog.add_tool(handler, name=name)
+    catalog.add_tool(handler, name=name, access=mcp.bot_access.kinds[name])
     monkeypatch.setattr(catalog.bot_access, "_session_owner", lambda id: ("private_fixture", "user_a"))
     with pytest.raises(Exception, match="access_denied"):
         await catalog._tool_manager.call_tool(name, {"bot_id": "public_fixture", "session_id": "hidden"}, None)
@@ -242,7 +253,7 @@ async def test_protected_session_defaults_pin_user_and_reject_pointer_override(m
     async def handler(bot_id: str, user_id: str | None = None, accept_pointer: bool = False):
         seen.append((bot_id, user_id))
 
-    catalog.add_tool(handler, name="sessions_rotate")
+    catalog.add_tool(handler, name="sessions_rotate", access=Access.BOT)
     with identity(turn()):
         await catalog._tool_manager.call_tool("sessions_rotate", {"bot_id": "private_fixture"}, None)
         with pytest.raises(Exception, match="access_denied"):
@@ -260,7 +271,7 @@ async def test_identity_only_turn_profile_is_bound_to_signed_user(signer):
         seen.append((entity_type, entity_id))
         return "ok"
 
-    catalog.add_tool(handler, name="profile")
+    catalog.add_tool(handler, name="profile", access=Access.PROFILE)
     chat = turn_codec.mint_task_turn_context(
         session_id=str(uuid.uuid4()), turn_id="turn-" + uuid.uuid4().hex,
         trigger_message_id=str(uuid.uuid4()), bot_id="public_fixture", user_id="user_a",
@@ -293,7 +304,7 @@ async def test_a_denied_bot_can_use_no_tool_and_others_still_can(name, signer):
         calls.append(bot_id)
         return "ok"
 
-    server.add_tool(handler, name=name)
+    server.add_tool(handler, name=name, access=mcp.bot_access.kinds[name])
     for bot in ("public-fixture", "publicfixture"):
         with identity(turn(bot)):
             with pytest.raises(BotAccessError, match="^caller_unavailable$"):

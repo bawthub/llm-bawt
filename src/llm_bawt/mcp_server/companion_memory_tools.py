@@ -27,6 +27,7 @@ from llm_bawt.memory.companion_recall import _STOP
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_context
 from mcp.types import ToolAnnotations
 
@@ -167,7 +168,15 @@ def _run(bot_id: str, user_id: str, query: str, kind: str, since: date | None, l
         return _dump(search(conn, bot_id, user_id, query, kind=kind, since=since, limit=limit))
 
 
-@mcp.tool(name="companion_memory_search", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="companion_memory_search",
+    access=Access.SELF,  # TASK-2808: signed caller only, gated by companion_memory
+    description=(
+        "Search your companion memory of this user: significant moments and weekly/monthly "
+        "digests. Empty query lists top moments. Read-only."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def companion_memory_search(query: str = "",
                                   kind: Literal["all", "moments", "digests"] = "all",
                                   since: str | None = None,
@@ -237,7 +246,14 @@ def _optional_day(value: str | None, field: str) -> tuple[date | None, str | Non
         return None, _error("invalid_request", f"{field} must be YYYY-MM-DD")
 
 
-@mcp.tool(name="companion_remember")
+@mcp.tool(
+    name="companion_remember",
+    access=Access.SELF,  # TASK-2873: signed caller only, gated by companion_memory
+    description=(
+        "Keep something the user told you in companion memory now (asked to remember, or "
+        "worth keeping). One sentence about them; shows in their Memories panel."
+    ),
+)
 async def companion_remember(what: str,
                              kind: Literal["life_event", "loss", "milestone", "struggle", "joy",
                                            "disclosure", "open_thread"] = "disclosure",

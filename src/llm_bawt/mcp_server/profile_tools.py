@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from .registry import mcp
+from .tool_access import Access
 
 _PROFILE_MANAGER_SINGLETON = None
 
@@ -39,7 +40,14 @@ def _turn_message_id() -> str | None:
         return None
 
 
-@mcp.tool(name="profile")
+@mcp.tool(
+    name="profile",
+    access=Access.PROFILE,
+    description=(
+        "Structured profile attributes, not semantic memory. action: "
+        "summary|list|get|set|delete; entity_type: user|bot. set/delete mutate."
+    ),
+)
 async def profile(
     action: str,
     entity_type: str = "user",

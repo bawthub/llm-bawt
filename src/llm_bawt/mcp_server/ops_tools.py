@@ -25,12 +25,13 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from ..ops.quiesce_prompts import FINISHED_NOTE_RULE
+from ..ops.quiesce_prompts import FINISHED_DEFINITION, FINISHED_NOTE_RULE
 from ..ops.approved_admission import dispatch_error_text, ops_run_receipt
 from ..ops.service import OpsDispatchError
 from ..task_turn_context import open_task_turn_context
 from .approval_interceptor import current_approved_caller_context
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_capability, current_task_turn_context
 from mcp.types import ToolAnnotations
 
@@ -69,7 +70,15 @@ def _get_ops_service():
 # ops_list_operations
 # ---------------------------------------------------------------------------
 
-@mcp.tool(name="ops_list_operations", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="ops_list_operations",
+    access=Access.NOT_HISTORY,
+    description=(
+        "List ops before ops_run; slug= gives its schema; include_disabled grants no run "
+        "permission."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def ops_list_operations(include_disabled: bool = False, slug: str | None = None) -> dict:
     """List ops you can invoke via ``ops_run``: compact rows (args ``*`` =
     required). slug= returns that op's full row incl. args_schema."""
@@ -150,7 +159,14 @@ def _caller_instruction(ops, result: dict, bot_id: str | None) -> dict | None:
         return None
 
 
-@mcp.tool(name="ops_run")
+@mcp.tool(
+    name="ops_run",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Run a discovered op with validated args and idempotency_key. Approval/queued is not "
+        "success; verify ops_job_status and target health. Never bypass a denial."
+    ),
+)
 async def ops_run(
     operation: str,
     args: dict[str, Any] | None = None,
@@ -218,7 +234,15 @@ def _resolve_job_id(ops, job_id: str) -> str:
     return matches[0] if matches else job_id
 
 
-@mcp.tool(name="ops_job_status", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="ops_job_status",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read-only ops job state and exit code; the reconciler records progress. job_id: "
+        "full id or unique 6+ char prefix. output_tail_bytes: bounded output."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def ops_job_status(
     job_id: str,
     output_tail_bytes: int | None = None,
@@ -259,7 +283,14 @@ async def ops_job_status(
 # ops_job_cancel
 # ---------------------------------------------------------------------------
 
-@mcp.tool(name="ops_job_cancel")
+@mcp.tool(
+    name="ops_job_cancel",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Cancel a test-run job you submitted: queued ends now; running stops and frees its "
+        "capacity; its receipt still arrives."
+    ),
+)
 async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
     """Cancel your own test-run job (TASK-2905): a queued one ends at once; a
     running one stops, its containers and test capacity are freed, and its
@@ -302,7 +333,18 @@ QuiesceAckNote = Annotated[str | None, Field(description=(
     "cannot_stop: what you are waiting on."))]
 
 
-@mcp.tool(name="ops_quiesce_ack")
+@mcp.tool(
+    name="ops_quiesce_ack",
+    access=Access.NOT_HISTORY,
+    # TASK-2121: the user required their "finished" definition verbatim here; this
+    # is the one tool exempt from the 100-token cap.
+    description=(
+        "Answer the quiesce holding this turn: finished|stopping|cannot_stop, with a note. "
+        "A stopping bot is resumed with its note, so it needs no wake-up of its own; "
+        "a finished bot is not.\n"
+        + FINISHED_DEFINITION + "\n" + FINISHED_NOTE_RULE
+    ),
+)
 async def ops_quiesce_ack(status: QuiesceAckStatus, note: QuiesceAckNote = None) -> dict:
     """Answer a quiesce request for your current turn.
 
@@ -351,7 +393,14 @@ def _catalog_propose(items: list, reason: str, bot_id: str, turn_id: str | None)
                                      proposed_by=bot_id, proposer_turn_id=turn_id)
 
 
-@mcp.tool(name="ops_catalog_edit")
+@mcp.tool(
+    name="ops_catalog_edit",
+    access=Access.NOT_HISTORY,
+    description=(
+        "read an op's version and editable fields; propose one batch of exact changes for "
+        "the user to approve. You never apply; stale needs re-read."
+    ),
+)
 async def ops_catalog_edit(
     action: Annotated[str, Field(description="read|propose")],
     slug: Annotated[str | None, Field(description="read: the operation to read")] = None,

@@ -111,9 +111,9 @@ def test_a_pinned_session_always_wins():
 
 
 def test_bots_send_message_publishes_session():
-    from llm_bawt.mcp_server.catalog import PUBLISHED_FIELDS
+    from llm_bawt.mcp_server.server import mcp
 
-    assert "session" in PUBLISHED_FIELDS["bots_send_message"]
+    assert "session" in mcp.published_fields["bots_send_message"]
 
 
 def test_only_task_and_fresh_ask_for_their_own_turn():

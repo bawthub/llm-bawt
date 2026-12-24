@@ -28,6 +28,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from ..bawthub_auth import service_auth
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_context
 
 _MINT_PATH = "/internal/auth/browser-check-session"
@@ -71,7 +72,14 @@ def _host(origin: str) -> str | None:
     return parts.hostname if parts.scheme in ("http", "https") else None
 
 
-@mcp.tool(name="browser_check_session")
+@mcp.tool(
+    name="browser_check_session",
+    access=Access.NOT_HISTORY,
+    description=(
+        "1h non-admin BawtHub session for your UI checks: Playwright cookies; never echo "
+        "them."
+    ),
+)
 async def browser_check_session() -> dict[str, Any]:
     """Mint a 1h non-admin BawtHub browser session for this bot's UI checks.
 

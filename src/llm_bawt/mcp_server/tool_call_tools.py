@@ -15,6 +15,7 @@ from llm_bawt.retrieval.find import failure, serialize
 from llm_bawt.retrieval.tool_calls import CallRequest, ToolCallLookup
 from .find_tools import TOOL_SECONDS, InvalidTime, _caller, invalid_time, parse_find_time
 from .registry import mcp
+from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,16 @@ ID_HINT = ("id is a record id copied from a list result, never a guess or counte
            "To list, call again without id; id cannot be combined with list filters.")
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.SCOPES_ITSELF,
+    description=(
+        "List calls by readable bot/turn (omit id), or inspect an id copied from a list "
+        "result; never guess ids. Args/results are bounded with best-effort secret "
+        "scrubbing, not a secrecy guarantee. Results require id+include_result. List "
+        "defaults to 24h; next plus same filters pages. NULL is_error is not an error; "
+        "unreadable-trigger turns omitted."
+    ),
+)
 async def tool_calls(
     bot: str | None = None,
     turn_id: str | None = None,

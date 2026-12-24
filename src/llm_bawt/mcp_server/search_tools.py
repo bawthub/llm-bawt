@@ -18,6 +18,7 @@ import logging
 from mcp.types import ToolAnnotations
 
 from .registry import mcp
+from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,15 @@ def _x_error(query: str, exc: Exception) -> dict:
             "error_code": "internal_error", "error": "X request failed unexpectedly; check service health."}
 
 
-@mcp.tool(name="x_search", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="x_search",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Paid X search, last 7 days, 10–100 posts/page. sort_order=relevancy for summaries; "
+        "min_likes:/min_reposts: (not min_faves). include_authors adds handles at extra cost."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def x_search(
     query: str,
     max_results: int = 10,
@@ -66,7 +75,12 @@ async def x_search(
         return _x_error(query, exc)
 
 
-@mcp.tool(name="x_counts", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="x_counts",
+    access=Access.NOT_HISTORY,
+    description="Paid X post counts per minute|hour|day, last 7 days. Find peaks, then x_search them.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def x_counts(
     query: str,
     granularity: str = "hour",
@@ -94,7 +108,15 @@ async def x_counts(
 
 
 # Allow clients to dispatch independent calls together; providers still enforce pacing.
-@mcp.tool(name="web_search", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="web_search",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for "
+        "configured fan-out. max_results is per provider. Use crawl4ai for page content."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def web_search(
     query: str,
     max_results: int = 5,

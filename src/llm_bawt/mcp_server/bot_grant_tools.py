@@ -19,6 +19,7 @@ from typing import Any
 
 from ..task_turn_context import TASK_TURN_CONTEXT_HEADER
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_capability
 from .task_api import path_id
 from mcp.types import ToolAnnotations
@@ -76,7 +77,15 @@ def _all_text(*values: object) -> bool:
     return all(isinstance(v, str) and v.strip() for v in values)
 
 
-@mcp.tool(name="bots_grant_set")
+@mcp.tool(
+    name="bots_grant_set",
+    # Resolves the policy itself; refuses private and unknown targets alike, for every caller.
+    access=Access.ACTS_ON_BOT,
+    description=(
+        "Grant or revoke a grant tag (approve_ops) on another bot with a reason; grant "
+        "managers only. Own and private bots refused. Audited, idempotent."
+    ),
+)
 async def bots_grant_set(bot_id: str, tag: str, granted: bool, reason: str) -> str:
     """Grant or revoke a grant tag (such as approve_ops) on another bot.
 
@@ -96,7 +105,15 @@ async def bots_grant_set(bot_id: str, tag: str, granted: bool, reason: str) -> s
                           unknown="the write's outcome is unknown; check GET /v1/bot-grants")
 
 
-@mcp.tool(name="ops_approvals_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="ops_approvals_list",
+    access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
+    description=(
+        "approve_ops holders: other bots' pending ops approvals you may decide; sensitive "
+        "args masked."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def ops_approvals_list() -> str:
     """List other bots' pending ops approvals you may decide (approve_ops holders).
 
@@ -107,7 +124,15 @@ async def ops_approvals_list() -> str:
                           unknown="the approvals list is unavailable; try again")
 
 
-@mcp.tool(name="ops_approvals_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="ops_approvals_get",
+    access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
+    description=(
+        "approve_ops holders: read one ops approval you may decide by ID, pending or "
+        "resolved; sensitive args masked."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def ops_approvals_get(request_id: str) -> str:
     """Read one ops approval you may decide by ID, pending or resolved (approve_ops holders).
 
@@ -123,7 +148,14 @@ async def ops_approvals_get(request_id: str) -> str:
                           unknown="the approval is unavailable; try again")
 
 
-@mcp.tool(name="ops_approval_resolve")
+@mcp.tool(
+    name="ops_approval_resolve",
+    access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
+    description=(
+        "approve_ops holders: approve or deny another bot's pending ops approval with a "
+        "reason; never your own. Loser of a race gets already_resolved."
+    ),
+)
 async def ops_approval_resolve(request_id: str, decision: str, reason: str) -> str:
     """Approve or deny another bot's pending ops approval (approve_ops holders).
 
@@ -144,7 +176,14 @@ async def ops_approval_resolve(request_id: str, decision: str, reason: str) -> s
         unknown="the decision's outcome is unknown; check ops_approvals_list")
 
 
-@mcp.tool(name="ops_approval_withdraw")
+@mcp.tool(
+    name="ops_approval_withdraw",
+    access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
+    description=(
+        "Cancel your own pending ops approval with a reason, no grant required; never "
+        "approves or cancels approved/running work."
+    ),
+)
 async def ops_approval_withdraw(request_id: str, reason: str) -> str:
     """Cancel your own pending ops approval without an approve_ops grant.
 

@@ -14,6 +14,7 @@ from mcp import Client
 
 from llm_bawt.mcp_server import approval_interceptor
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from llm_bawt.mcp_server.tool_access import Access
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ async def test_tool_exception_text_reaches_the_model():
     # 2.x would send only "Error executing tool refuse"; bots act on the reason.
     server = _server()
 
-    @server.tool(name="refuse")
+    @server.tool(name="refuse", access=Access.NOT_HISTORY)
     def refuse() -> str:
         raise ValueError("[args_invalid] use args, not top-level fields")
 
@@ -49,7 +50,7 @@ async def test_tool_exception_text_reaches_the_model():
 async def test_an_exception_without_text_is_named():
     server = _server()
 
-    @server.tool(name="slow")
+    @server.tool(name="slow", access=Access.NOT_HISTORY)
     def slow() -> str:
         raise TimeoutError
 
@@ -64,7 +65,7 @@ async def test_sync_tools_still_run_on_the_event_loop_thread():
     server = _server()
     seen = []
 
-    @server.tool(name="where")
+    @server.tool(name="where", access=Access.NOT_HISTORY)
     def where() -> str:
         seen.append(threading.get_ident())
         return "ok"
@@ -79,7 +80,7 @@ async def test_catalog_context_refusal_keeps_its_wire_form():
     server = _server([ApprovalPolicy(id="p1", tool_name="ops_run", action=PolicyAction.DENY)])
     ran = []
 
-    @server.tool(name="ops_run", structured_output=False)
+    @server.tool(name="ops_run", access=Access.NOT_HISTORY, structured_output=False)
     async def guarded():
         ran.append(True)
         return "ran"
@@ -114,7 +115,7 @@ async def test_policy_outcome_on_an_output_schema_tool_reaches_the_model(outcome
     server = _server([ApprovalPolicy(id="p1", tool_name="ops_run", action=PolicyAction.DENY)])
     ran = []
 
-    @server.tool(name="ops_run")
+    @server.tool(name="ops_run", access=Access.NOT_HISTORY)
     async def guarded() -> str:  # str return => the tool has an output schema
         ran.append(True)
         return "ran"

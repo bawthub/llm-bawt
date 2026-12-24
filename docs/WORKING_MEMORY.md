@@ -143,7 +143,7 @@ Rules:
 - So in reviewer B's histories, H1 (create A with key K, then update to B) followed by retry(K, A) returns the item, now B. H2 (create C with K, then update to B) followed by retry(K, A) is a conflict.
 - A write over a cap is refused; the error names the cap.
 - A storage failure returns "working memory unavailable", distinct from an empty list.
-- The tools join `catalog_contracts.py` TOOL_SUMMARIES/REFERENCE_GROUPS and must fit the `tests/test_mcp_catalog.py` caps. The budget change is logged in `docs/MCP_TOOL_DESIGN.md`.
+- The tools declare their description and access where they are registered and must fit the `tests/test_mcp_catalog.py` caps (`docs/MCP_TOOL_DESIGN.md`).
 
 ### 6.2 REST owner path
 

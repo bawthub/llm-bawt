@@ -16,7 +16,7 @@ import pytest
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import bot_profile_tools as tools
-from llm_bawt.mcp_server.catalog_contracts import TOOL_SUMMARIES
+from llm_bawt.mcp_server.server import mcp
 from llm_bawt.task_turn_context import TaskTurnContext
 
 TARGET = "fixture-target"
@@ -227,7 +227,7 @@ def test_a_policy_outage_fails_closed(rig, monkeypatch):
 
 
 def test_the_catalog_summary_keeps_the_write_contract_inline():
-    summary = TOOL_SUMMARIES["bots_profile_patch"]
+    summary = mcp._tool_manager.get_tool("bots_profile_patch").description
     for words in ("compare-and-set", "409 writes nothing", "Private bots and own tags refused", "rollback"):
         assert words in summary
 

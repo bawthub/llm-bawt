@@ -26,6 +26,7 @@ from llm_bawt.integrations.notify_store import NotifyStore
 from llm_bawt.utils.config import Config
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 
@@ -95,7 +96,16 @@ async def _record_bell(receipt: dict, *, bot_id: str, user_id: str, message: str
                                    type(error).__name__)
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Push to the user's phone. Only for: an approval waiting on the user, a "
+        "release/deploy finished or failed, or a decision blocking work. Never routine "
+        "progress. high passes quiet hours. Rate limited; dedupe_key collapses repeats. "
+        "link: app path for a card/approval; omitted, it opens this turn's message in your "
+        "chat (calls with no turn must pass one)."
+    ),
+)
 async def notify_user(
     bot_id: Identifier,
     message: Annotated[str, Field(min_length=1, max_length=1000)],
@@ -128,7 +138,13 @@ async def notify_user(
 NotificationKind = Literal["bot_reply", "push", "approval", "agent_task", "alert", "other"]
 
 
-@mcp.tool()
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read-only bell history (replies, pushes, approvals, tasks, alerts). Filter kind, "
+        "since, limit."
+    ),
+)
 async def notifications_list(
     bot_id: Identifier,
     kind: NotificationKind | None = None,

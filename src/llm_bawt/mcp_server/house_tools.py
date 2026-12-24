@@ -10,10 +10,19 @@ from typing import Literal
 
 from .bot_grant_tools import _error, _forward
 from .registry import mcp
+from .tool_access import Access
 from mcp.types import ToolAnnotations
 
 
-@mcp.tool(name="self_house", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="self_house",
+    access=Access.SELF,  # TASK-2118: signed caller only, no bot argument
+    description=(
+        "List houses and previews, or move into a free one or out. Never pins. move_in ends "
+        "this turn and resumes there."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def self_house(action: Literal["list", "move_in", "move_out"] = "list",
                      house: str | None = None) -> str:
     """List houses, move yourself into a free one, or move out of your own.

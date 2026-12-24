@@ -28,6 +28,7 @@ from llm_bawt.task_refs import short_task_ref
 
 from .media_generation_tools import _sniff_image_format
 from .registry import mcp
+from .tool_access import Access
 from .task_api import api_get, path_id
 from .task_images import ImageRefError, parse_image_ref
 from mcp.types import ToolAnnotations
@@ -96,7 +97,13 @@ async def _task_image_refs(task_ref: str) -> list[str]:
     return [url for url in urls if isinstance(url, str)]
 
 
-@mcp.tool(name="attachment_get", structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="attachment_get",
+    access=Access.NOT_HISTORY,
+    description="See an uploaded image: ma_ id, upload URL/path, or TASK-N for its card images.",
+    structured_output=False,
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
     """Load an uploaded image into this turn so you can see it.
 

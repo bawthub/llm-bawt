@@ -17,6 +17,7 @@ from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn, _writes
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP, label_external_result
+from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability, set_current_task_turn_capability,
 )
@@ -81,7 +82,7 @@ async def test_working_memory_mutators_are_never_held(setup, name):
         calls.append("changed")
         return {"ok": True}
 
-    mcp.add_tool(mutate, name=name)
+    mcp.add_tool(mutate, name=name, access=Access.SELF)
     store.expose(content_turn(values))
     with identity(capability):
         await mcp._tool_manager.call_tool(name, {}, None)
@@ -103,7 +104,7 @@ async def test_profile_trait_writes_hold_before_storage(setup, action):
         calls.append(action)
         return {"ok": True}
 
-    mcp.add_tool(profile)
+    mcp.add_tool(profile, access=Access.PROFILE)
     store.expose(content_turn(values))
     with identity(capability), pytest.raises(Exception, match="trait write refused"):
         await mcp._tool_manager.call_tool("profile", {
@@ -123,7 +124,7 @@ async def test_tainted_preflight_precedes_approval_payload_persistence(setup):
     async def profile(entity_type: str, entity_id: str, action: str) -> dict:
         pytest.fail("held proposal reached mutator")
 
-    mcp.add_tool(profile)
+    mcp.add_tool(profile, access=Access.PROFILE)
     store.expose(content_turn(values))
     with identity(capability), pytest.raises(Exception, match="no proposal was retained"):
         await mcp.call_tool("profile", TRAIT)
@@ -140,7 +141,7 @@ async def test_approved_execution_cannot_bypass_later_exposure(setup):
         calls.append(action)
         return {"ok": True}
 
-    mcp.add_tool(profile)
+    mcp.add_tool(profile, access=Access.PROFILE)
     mcp.mark_tools_registered()
     args = dict(TRAIT)
     with identity(capability):
@@ -168,7 +169,7 @@ async def test_checkpoint_preflight_callable_and_approved_execution_agree(setup,
         calls.append(objective)
         return {"ok": True}
 
-    mcp.add_tool(working_memory_update)
+    mcp.add_tool(working_memory_update, access=Access.SELF)
     mcp.mark_tools_registered()
     target = content_turn(values)
     origin = ContentTurn("sender", "owner", "source-turn", "source-trigger")
@@ -200,7 +201,7 @@ async def test_exposure_survives_request_boundaries_and_failed_external_call(set
         assert store.seen(content_turn(values))
         raise RuntimeError("fetched error body")
 
-    mcp.add_tool(web_search)
+    mcp.add_tool(web_search, access=Access.NOT_HISTORY)
     with identity(capability), pytest.raises(Exception, match="fetched error body"):
         await mcp._tool_manager.call_tool("web_search", {"query": "q"}, None)
     # Separate request/context binding, same verified turn.
@@ -218,7 +219,7 @@ async def test_registered_clean_write_and_read_only_extraction_stay_usable(setup
         calls.append(store)
         return {"ok": True}
 
-    mcp.add_tool(facts_extract)
+    mcp.add_tool(facts_extract, access=Access.NOT_HISTORY)
     with identity(capability):
         await mcp._tool_manager.call_tool("facts_extract", {}, None)
     store.expose(content_turn(values))
@@ -238,7 +239,7 @@ async def test_inflight_external_call_exposes_before_parallel_write(setup):
         await release.wait()
         return {"text": "external"}
 
-    mcp.add_tool(web_search)
+    mcp.add_tool(web_search, access=Access.NOT_HISTORY)
     with identity(capability):
         read = asyncio.create_task(mcp._tool_manager.call_tool("web_search", {"query": "q"}, None))
         try:

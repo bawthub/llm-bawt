@@ -12,6 +12,7 @@ import httpx
 from pydantic import Field
 
 from .registry import mcp
+from .tool_access import Access
 from .task_association import associate_current_task
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
 from .task_board_state import (
@@ -37,6 +38,7 @@ from .task_images import (
 )
 from .task_step_types import (
     BLOCKED_DEFINITION,
+    BLOCKED_GUIDE,
     CHECK_LINKS_DOC,
     SPEC_ARTIFACTS_DOC,
     TASK_STATUSES,
@@ -120,7 +122,17 @@ def _task_status_docs(function):
     return function
 
 
-@mcp.tool(name="tasks_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_list",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Lean task rows; active work: tasks_board(q=). Literal q, project_id='none' "
+        f"unassigned. One status: {'|'.join(TASK_STATUSES)}. Omitted excludes DELETED. "
+        "focused=true: user's ranked focus; archived=false hides archived; tasks_update "
+        "edits both."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 @_task_status_docs
 async def list_tasks(
     status: str | None = None,
@@ -227,7 +239,17 @@ def _board_mismatch(reply: dict, asked: dict[str, str | None]) -> str | None:
     return None
 
 
-@mcp.tool(name="tasks_board", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_board",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Start here for active work: q=<keyword>. Default 5 rows per open lane, including "
+        "searches; counts stay whole. Completed/history cards require rows=all. \"What did "
+        "you all do today\": rows=finished lists every card finished in 24h (or updated=) by "
+        "bot; pass next as cursor. limit max 50 per lane. Args mirror the board URL."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def tasks_board(
     view: BoardView | None = None,
     updated: BoardUpdated | None = None,
@@ -398,7 +420,15 @@ def _compact_board(reply: dict) -> dict:
     return reply
 
 
-@mcp.tool(name="tasks_search_semantic", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_search_semantic",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Semantic task search by concept; try tasks_board(q=) first. mode reports keyword "
+        "fallback. Exact filters: tasks_list."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def search_tasks_semantic(
     query: str,
     limit: int = SEMANTIC_DEFAULT_LIMIT,
@@ -453,7 +483,16 @@ def _without_descriptions(payload: Any) -> Any:
     return {**payload, "results": results}
 
 
-@mcp.tool(name="tasks_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_get",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Compact task by cuid/TASK-N: owner/blocker, current response, recent steps/reviews. "
+        "Not full history. path=/task or /task/steps/0/output opens lossless bounded detail. "
+        "Follow next, then next_page; changed versions refuse splicing."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_task(
     task_id: str,
     path: ReadPath = None,
@@ -480,7 +519,14 @@ async def get_task(
                            offset=offset, max_chars=max_chars, cursor=cursor, version=version)
 
 
-@mcp.tool(name="tasks_associate_current")
+@mcp.tool(
+    name="tasks_associate_current",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Link trusted turn when actually working a task, never from a mention. Supply cuid "
+        "or TASK-N; unsupported context fails closed."
+    ),
+)
 async def associate_task_to_current_turn(task_id: str) -> dict:
     """Associate the trusted current chat session and exact turn to a task.
 
@@ -503,7 +549,23 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
         return {"error": str(error) or type(error).__name__}
 
 
-@mcp.tool(name="tasks_update")
+@mcp.tool(
+    name="tasks_update",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Patch; UI/UX the user can see → REVIEW with dev URL/steps. Other work: coordinators "
+        "close COMPLETED after review (Tier 0: self-check), attributable push and test/live "
+        "receipt. BUG is human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
+        "do/decide; rules in tasks_create. Own bot_id fills missing owner; "
+        "associate_current_turn links work and its images."
+    ),
+    published_fields=(
+        "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",
+        "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id", "add_image_urls",
+        "image_role", "image_captions", "replace_current_results", "check_links",
+        "add_spec_artifacts", "release", "release_components",
+    ),
+)
 @_task_status_docs
 async def update_task(
     task_id: str,
@@ -919,7 +981,11 @@ def _turn_images(result: Any, attached: list[str], error: str | None) -> Any:
     return result
 
 
-@mcp.tool(name="tasks_delete")
+@mcp.tool(
+    name="tasks_delete",
+    access=Access.NOT_HISTORY,
+    description="Permanently delete task/steps; prefer tasks_update CANCELLED to retain history.",
+)
 async def delete_task(
     task_id: str,
     bot_id: str | None = None,
@@ -981,7 +1047,11 @@ def _dependency_receipt(payload: Any) -> Any:
     return receipt
 
 
-@mcp.tool(name="tasks_add_dependency")
+@mcp.tool(
+    name="tasks_add_dependency",
+    access=Access.NOT_HISTORY,
+    description="Add task_id prerequisite depends_on_id; cuid/TASK-N. Rejects self/cycles.",
+)
 async def add_task_dependency(
     task_id: str,
     depends_on_id: str,
@@ -1021,7 +1091,11 @@ async def add_task_dependency(
         return {"error": str(e)}
 
 
-@mcp.tool(name="tasks_remove_dependency")
+@mcp.tool(
+    name="tasks_remove_dependency",
+    access=Access.NOT_HISTORY,
+    description="Remove prerequisite depends_on_id from task_id; cuid/TASK-N.",
+)
 async def remove_task_dependency(
     task_id: str,
     depends_on_id: str,
@@ -1064,7 +1138,22 @@ async def remove_task_dependency(
         return {"error": str(e)}
 
 
-@mcp.tool(name="tasks_create")
+@mcp.tool(
+    name="tasks_create",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Create task/steps. Own bot_id; associate_current_turn links new work via trusted "
+        "turn. Attach every relevant chat image (screenshots, errors) so bots needn't "
+        "re-capture; linked turns attach theirs unless attach_turn_images=false. "
+        f"{BLOCKED_GUIDE}"
+    ),
+    published_fields=(
+        "title", "description", "priority", "status", "bot_id", "agent_bot_id",
+        "associate_current_turn", "image_urls", "image_role", "image_captions", "outcome",
+        "steps", "project_id", "blocked_reason", "waiting_on", "waiting_reason",
+        "spec_artifacts",
+    ),
+)
 @_task_status_docs
 async def create_task(
     title: str,

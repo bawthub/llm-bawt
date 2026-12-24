@@ -32,6 +32,7 @@ from llm_bawt.media.arr import (
 from llm_bawt.service.connection_secrets import ConnectionUnavailable
 
 from .registry import mcp
+from .tool_access import Access
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -199,7 +200,15 @@ async def _pick_root_folder(list_fn) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(name="media_lookup", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="media_lookup",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Search movie/series titles before media_add; returns exact external IDs and "
+        "existing-library status. kind: auto|movie|series."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def media_lookup(query: str, kind: str = "auto", limit: int = 5) -> dict:
     """Search Sonarr (TV) and/or Radarr (movies) for content to download.
 
@@ -242,7 +251,15 @@ async def media_lookup(query: str, kind: str = "auto", limit: int = 5) -> dict:
     return {"query": query, "kind": kind, "results": results, "errors": errors}
 
 
-@mcp.tool(name="media_add")
+@mcp.tool(
+    name="media_add",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Add movie|series and optionally start downloading (search_now defaults true). "
+        "Prefer external_id from media_lookup; query otherwise picks first match. Advanced "
+        "options: skill reference."
+    ),
+)
 async def media_add(
     kind: str,
     query: str | None = None,
@@ -386,7 +403,11 @@ async def media_add(
         return _err(e)
 
 
-@mcp.tool(name="media_queue")
+@mcp.tool(
+    name="media_queue",
+    access=Access.NOT_HISTORY,
+    description="Read combined Sonarr/Radarr/SABnzbd download queues, bounded per service.",
+)
 async def media_queue(limit_per_service: int = 25) -> dict:
     """Combined download queue across Sonarr, Radarr, and SABnzbd.
 
@@ -441,7 +462,15 @@ async def media_queue(limit_per_service: int = 25) -> dict:
     return out
 
 
-@mcp.tool(name="media_history", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="media_history",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read recent downloads/imports/failures. kind: all|movie|series; event: "
+        "grabbed|imported|failed or omit for all."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def media_history(
     kind: str = "all", limit: int = 20, event: str | None = None
 ) -> dict:
@@ -504,7 +533,15 @@ async def media_history(
     return out
 
 
-@mcp.tool(name="media_pipeline_status", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="media_pipeline_status",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Trace one title through library, downloader, and recent events. kind: "
+        "auto|movie|series."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def media_pipeline_status(query: str, kind: str = "auto") -> dict:
     """Trace one title end-to-end across Sonarr/Radarr → SAB → library.
 
@@ -601,7 +638,12 @@ async def media_pipeline_status(query: str, kind: str = "auto") -> dict:
     return out
 
 
-@mcp.tool(name="media_library_stats", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="media_library_stats",
+    access=Access.NOT_HISTORY,
+    description="Read compact library counts and downloader health/queue summary.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def media_library_stats() -> dict:
     """Quick snapshot of library + downloader state.
 

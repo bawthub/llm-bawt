@@ -49,6 +49,7 @@ from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .bot_profile_api import request_profile
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_context
 
 logger = logging.getLogger(__name__)
@@ -325,7 +326,16 @@ def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
     return None
 
 
-@mcp.tool(name="bots_profile_patch")
+@mcp.tool(
+    name="bots_profile_patch",
+    # Resolves the policy itself; refuses private and unknown targets alike, for every caller.
+    access=Access.ACTS_ON_BOT,
+    description=(
+        "Edit a bot's profile/tags (full set)/model/backend/house with a reason; "
+        "compare-and-set, 409 writes nothing. Private bots and own tags refused. Returns "
+        "diff + rollback. Omit changes to read profile, switchable endpoints and tag catalog."
+    ),
+)
 async def bots_profile_patch(
     bot_id: str,
     changes: dict[str, Any] | None = None,

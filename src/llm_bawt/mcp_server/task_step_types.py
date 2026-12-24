@@ -51,7 +51,7 @@ WAITING_DEFINITION = (
 )
 
 # TASK-1368: the user's definition of BLOCKED, the only gate before COMPLETED.
-# Shared by the tasks_create/tasks_update descriptions and docstrings.
+# Shared by the tasks_create/tasks_update docstrings.
 BLOCKED_DEFINITION = (
     "BLOCKED is the only gate before COMPLETED and makes the task the user's action "
     "item, so it should be rare. Block only for: (1) a design/product decision "
@@ -62,6 +62,12 @@ BLOCKED_DEFINITION = (
     "reviewer nits, bot-vs-bot disagreements (the arbiter mediates) or work waiting "
     "its turn; misusing BLOCKED is a process failure. Entering BLOCKED requires "
     "blocked_reason: what the user must do or decide. Leaving BLOCKED clears it."
+)
+
+# TASK-1368: the compact form for tool descriptions, which have a token cap.
+BLOCKED_GUIDE = (
+    "BLOCKED needs blocked_reason (what the user must do/decide): only their decisions, "
+    "ship/restart/credentials/external deps, or intent. Never nits or bot disputes."
 )
 
 # Mirrors BawtHub's Prisma StepStatus enum (TASK-1313). Anything else used to
@@ -76,6 +82,7 @@ STEP_STATUSES: tuple[StepStatus, ...] = (
     "SKIPPED",
 )
 _STEP_STATUS_SET = frozenset(STEP_STATUSES)
+STEP_STATUS_GUIDE = "|".join(STEP_STATUSES) + "; not IN_PROGRESS"
 
 
 # TASK-1663: argument validation used to drop unknown keys (e.g. description)

@@ -32,6 +32,7 @@ from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
 from .bot_access_identity import signed_caller
 from .registry import mcp
+from .tool_access import Access
 from .task_api import path_id
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,15 @@ def _timing(at: str | None, in_minutes: int | None, cron: str | None,
     return {"kind": "once", "once_at": when.isoformat(), "timezone": timezone_name}, None
 
 
-@mcp.tool(name="schedule_wakeup")
+@mcp.tool(
+    name="schedule_wakeup",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Durable future message to a bot (default you); survives restart, /new, compaction. "
+        "Use instead of CronCreate. at|in_minutes|cron; task_id tags it. list/cancel your "
+        "wake-ups."
+    ),
+)
 async def schedule_wakeup(
     action: Literal["create", "list", "cancel"] = "create",
     message: Annotated[str | None, Field(max_length=20000)] = None,

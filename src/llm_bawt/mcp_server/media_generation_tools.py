@@ -38,6 +38,7 @@ from llm_bawt.media import availability
 from llm_bawt.media.generation_service import MediaGenerationService
 
 from .registry import mcp
+from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,16 @@ def _sniff_image_format(raw: bytes) -> str:
     return "png"
 
 
-@mcp.tool(name="generate_image", structured_output=False)
+@mcp.tool(
+    name="generate_image",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Generate or edit an image; provider: grok|openai, or omit for the first with a key. "
+        "reference_asset_id reuses an image. Returns inline image and asset_id/URLs for "
+        "iteration."
+    ),
+    structured_output=False,
+)
 async def generate_image(
     prompt: str,
     provider: str | None = None,

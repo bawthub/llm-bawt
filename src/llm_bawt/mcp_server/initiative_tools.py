@@ -16,6 +16,7 @@ from agent_bridge.shared_tls import shared_tls
 from ..bawthub_auth import service_auth
 from ..bot_tags import BotTags, TagSnapshot
 from .registry import mcp
+from .tool_access import Access
 from ..task_turn_context import require_conversation_authority
 from .task_association import current_task_turn_context
 from .task_api import path_id
@@ -54,7 +55,15 @@ def _error(error: httpx.HTTPStatusError) -> dict[str, Any]:
     return result
 
 
-@mcp.tool(name="initiative_state", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="initiative_state",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read, acquire an expiring lease, or CAS-checkpoint recurring task state; trusted "
+        "turn identity owns writes and stale owners conflict."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def initiative_state(
     task_id: str,
     action: Literal["get", "acquire", "checkpoint", "hold", "resume"],

@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from .registry import mcp
+from .tool_access import Access
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
 from mcp.types import ToolAnnotations
 from .task_api import (
@@ -28,7 +29,12 @@ from .task_api import (
 
 logger = logging.getLogger(__name__)
 
-@mcp.tool(name="projects_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="projects_list",
+    access=Access.NOT_HISTORY,
+    description="List compact projects with task counts; projects_get returns full context and tasks.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def list_projects() -> list[dict] | dict:
     """List all agent projects with task counts.
 
@@ -46,7 +52,12 @@ async def list_projects() -> list[dict] | dict:
         return _http_error(e)
 
 
-@mcp.tool(name="projects_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="projects_get",
+    access=Access.NOT_HISTORY,
+    description="Read project context and tasks by project ID (cuid).",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_project(
     project_id: str,
 ) -> dict:
@@ -69,7 +80,14 @@ async def get_project(
         return _http_error(e)
 
 
-@mcp.tool(name="projects_create")
+@mcp.tool(
+    name="projects_create",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Create a project; context_prompt carries shared instructions and agent_bot_id is "
+        "its assigned bot."
+    ),
+)
 async def create_project(
     name: str,
     description: str | None = None,
@@ -118,7 +136,11 @@ async def create_project(
         return _http_error(e)
 
 
-@mcp.tool(name="projects_update")
+@mcp.tool(
+    name="projects_update",
+    access=Access.NOT_HISTORY,
+    description="Patch provided project fields by project ID (cuid); omitted fields remain unchanged.",
+)
 async def update_project(
     project_id: str,
     name: str | None = None,
@@ -173,7 +195,12 @@ async def update_project(
         return _http_error(e)
 
 
-@mcp.tool(name="projects_get_context", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="projects_get_context",
+    access=Access.NOT_HISTORY,
+    description="Read only the project's name and instruction briefing, without its task list.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_project_context(
     project_id: str,
 ) -> str:
@@ -202,7 +229,11 @@ async def get_project_context(
         return f"Error fetching project context: HTTP {e.response.status_code}"
 
 
-@mcp.tool(name="projects_delete")
+@mcp.tool(
+    name="projects_delete",
+    access=Access.NOT_HISTORY,
+    description="Permanently delete a project; its tasks remain but become unassigned.",
+)
 async def delete_project(
     project_id: str,
     bot_id: str | None = None,
@@ -246,7 +277,12 @@ def _compact_activity(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@mcp.tool(name="activity_get", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="activity_get",
+    access=Access.NOT_HISTORY,
+    description="Read task/project change history; next_cursor pages, limit ≤100.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_activity(
     task_id: str | None = None,
     project_id: str | None = None,
@@ -296,7 +332,16 @@ async def get_activity(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(name="tasks_get_context", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_get_context",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Compact task/project briefing by cuid/TASK-N before work; excerpts marked, not full "
+        "history. path=/task, /reviews or /project/contextPrompt opens lossless bounded "
+        "detail. Follow next, then next_page; changed versions refuse splicing."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def get_task_context(
     task_id: str,
     path: ReadPath = None,

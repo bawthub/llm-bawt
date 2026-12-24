@@ -25,6 +25,7 @@ from llm_bawt.bot_access import BotAccessError
 from ..bawthub_auth import service_auth
 from .review_provenance import SIGNED_TURN, resolve_review_provenance, signed_review_turn
 from .registry import mcp
+from .tool_access import Access
 from mcp.types import ToolAnnotations
 from .task_api import (
     TIMEOUT,
@@ -94,7 +95,12 @@ def _internal_path(task_id: str, *parts: str) -> str:
     return "/internal/tasks/" + "/".join(segments)
 
 
-@mcp.tool(name="tasks_reviews_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="tasks_reviews_list",
+    access=Access.NOT_HISTORY,
+    description="Task reviews, newest first; cursor paginates. Not response.",
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def list_task_reviews(
     task_id: str,
     limit: int = 20,
@@ -198,7 +204,14 @@ def _deferral_payload(deferral: FindingDeferralInput) -> dict:
     return out
 
 
-@mcp.tool(name="tasks_reviews_add")
+@mcp.tool(
+    name="tasks_reviews_add",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Append review, not response/status. Author: own bot_id; retry: stable "
+        "idempotency_key."
+    ),
+)
 async def add_task_review(
     task_id: str,
     stage: Literal["DESIGN", "IMPLEMENTATION"],
@@ -373,7 +386,11 @@ async def _record_review(
         return _internal_error(error)
 
 
-@mcp.tool(name="tasks_reviews_resolve_finding")
+@mcp.tool(
+    name="tasks_reviews_resolve_finding",
+    access=Access.NOT_HISTORY,
+    description="Settle one non-Blocker finding: FIXED (revision), DEFERRED (task) or WITHDRAWN.",
+)
 async def resolve_review_finding(
     task_id: str,
     review_id: str,

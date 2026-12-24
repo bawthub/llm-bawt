@@ -28,6 +28,7 @@ from llm_bawt.working_memory.contracts import (
 from llm_bawt.working_memory.service import WorkingMemoryService
 
 from .registry import mcp
+from .tool_access import Access
 from .task_association import current_task_turn_context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
@@ -98,7 +99,15 @@ def _without_empty(listing: Any) -> Any:
     return listing
 
 
-@mcp.tool(name="working_memory_list", annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(
+    name="working_memory_list",
+    access=Access.SELF,
+    description=(
+        "Read your own working-memory items for the current user from trusted turn identity; "
+        "open only unless include_archived."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
 async def working_memory_list(include_archived: bool = False, bot_id: str | None = None,
                               item_id: str | None = None) -> str:
     """List working-memory items for this user; open items unless include_archived. Null/empty fields are omitted.
@@ -119,7 +128,14 @@ async def working_memory_list(include_archived: bool = False, bot_id: str | None
     return await _call(lambda service, context: _without_empty(operation(service, context)))
 
 
-@mcp.tool(name="working_memory_create")
+@mcp.tool(
+    name="working_memory_create",
+    access=Access.SELF,
+    description=(
+        "Add an item (objective ≤160 chars, next_action ≤600). Same idempotency_key replays "
+        "a retry; omit it otherwise. Open-item cap 20. initiative_link points at a task."
+    ),
+)
 async def working_memory_create(
     objective: Objective,
     idempotency_key: str | None = None,
@@ -139,7 +155,15 @@ async def working_memory_create(
     return await _call(lambda service, context: service.bot_create(context, fields, key))
 
 
-@mcp.tool(name="working_memory_update")
+@mcp.tool(
+    name="working_memory_update",
+    access=Access.SELF,
+    description=(
+        "CAS edit: send the revision you read; a stale one errors with the current item, "
+        "writes nothing. Omitted fields stay; clear nulls listed fields. done|cancelled "
+        "archives. Max chars: objective 160, next_action 600, checkpoint 600."
+    ),
+)
 async def working_memory_update(
     item_id: str,
     expected_revision: int,
