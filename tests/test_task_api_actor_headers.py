@@ -37,6 +37,8 @@ def test_unreadable_turn_stays_anonymous(monkeypatch):
     token = task_association.set_current_task_turn_capability("cap")
     try:
         assert task_api.headers() == {}
+        with pytest.raises(ValueError, match="invalid or expired"):
+            task_api.headers("other-bot")
     finally:
         task_association.reset_current_task_turn_capability(token)
 

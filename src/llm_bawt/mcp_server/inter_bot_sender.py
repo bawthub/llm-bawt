@@ -119,7 +119,16 @@ def _resolve(claimed: str | None, field: str = "sender_bot_id") -> tuple[str | N
 
 
 def signed_actor(claimed: str | None) -> str | None:
-    """The bot a BawtHub write is recorded under: the signed caller, else the claim, else None."""
+    """The bot a BawtHub write is recorded under: the signed caller, else the claim, else None.
+
+    Unlike a message sender, a claim is refused when the caller's own turn
+    evidence arrived and did not open: the board would record it as fact.
+    """
+    if _normalize(claimed) not in _UNATTRIBUTED and _signed_caller().capability_rejected:
+        raise SenderIdentityError(
+            "This turn's signed identity is invalid or expired, so the write can't be "
+            "recorded under bot_id; it was not sent. Try again in a new turn"
+        )
     return _resolve(claimed, "bot_id")[0]
 
 
