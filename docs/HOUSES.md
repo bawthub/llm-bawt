@@ -259,8 +259,9 @@ start per-house Python backend apps from a preview. Campus links only to a live
 preview; otherwise it says the preview is starting or not running.
 
 Install the generated route file alongside the existing watched Traefik file.
-It clones the owning frontend/frontend-api rules so API prefixes stay in sync;
-unclaimed `/api` traffic still reaches the existing shared voice/backend route.
+It clones the dev frontend's rule, so every path on a house host, `/api`
+included, reaches that house, which forwards `/api/v1` to the shared voice
+backend itself.
 Attach houses to the configured frontend network so Traefik resolves them.
 Page assets and HMR WebSockets reach Vite; `/api/auth` reaches house-local Hono.
 The browser auth client stays same-origin. There is no broad CORS/origin bypass.

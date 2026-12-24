@@ -33,12 +33,8 @@ def config():
 def template():
     return {"http": {"routers": {
         "frontend": {
-            "rule": "Host(`dev.example.test`)", "priority": 10,
+            "rule": "Host(`dev.example.test`)", "priority": 200,
             "entryPoints": ["web"], "service": "frontend",
-        },
-        "frontend-api": {
-            "rule": "(Host(`dev.example.test`)) && (PathPrefix(`/api/auth`) || PathPrefix(`/api/chat`))",
-            "priority": 200, "entryPoints": ["web"], "service": "frontend",
         },
         "backend": {"rule": "PathPrefix(`/api`)", "priority": 100, "service": "backend"},
     }}}
@@ -61,7 +57,7 @@ def test_count_renderer_uses_one_count_without_mutating_settings(config, templat
     assert [h["id"] for h in bundle["pool"]["houses"]] == ["h1", "h2", "h3"]
     assert bundle["pool"]["houses"][2]["origin"] == "https://h3.example.test"
     assert set(bundle["compose"]["services"]) == {"house-h1", "house-h2", "house-h3"}
-    assert len(bundle["routes"]["http"]["routers"]) == 6
+    assert len(bundle["routes"]["http"]["routers"]) == 3
     assert count_pool({}, 0, "") == {"houses": []}
 
 
@@ -80,14 +76,11 @@ def test_count_renderer_refuses_second_house_list_or_repeated_origin(config):
         count_pool(config, 2, "https://shared.example.test")
 
 
-def test_count_bundle_preserves_aliases_voice_route_and_environment(config, template):
+def test_count_bundle_preserves_aliases_and_environment(config, template):
     config.pop("houses")
     config["preview_aliases"] = {
         "h1": ["old-one.example.test"], "h2": ["old-two.example.test"],
     }
-    api = template["http"]["routers"]["frontend-api"]
-    api["rule"] = api["rule"].replace(
-        "PathPrefix(`/api/chat`)", "PathPrefix(`/api/chat`) || PathPrefix(`/api/v1`)")
     before = deepcopy(config)
     bundle = render_bundle({
         "count": 3, "pool": config, "origin_template": "https://{id}.example.test",
@@ -96,16 +89,13 @@ def test_count_bundle_preserves_aliases_voice_route_and_environment(config, temp
     })
     for index in (1, 2, 3):
         service = f"house-h{index}"
-        for suffix in ("frontend", "frontend-api"):
-            rule = bundle["routes"]["http"]["routers"][f"{service}-{suffix}"]["rule"]
-            assert f"Host(`h{index}.example.test`)" in rule
-            aliases = config["preview_aliases"].get(f"h{index}", [])
-            for alias in aliases:
-                assert f"Host(`{alias}`)" in rule
-            for other in {"old-one.example.test", "old-two.example.test"} - set(aliases):
-                assert other not in rule
-        assert "PathPrefix(`/api/v1`)" in bundle["routes"]["http"]["routers"][
-            f"{service}-frontend-api"]["rule"]
+        rule = bundle["routes"]["http"]["routers"][f"{service}-frontend"]["rule"]
+        assert f"Host(`h{index}.example.test`)" in rule
+        aliases = config["preview_aliases"].get(f"h{index}", [])
+        for alias in aliases:
+            assert f"Host(`{alias}`)" in rule
+        for other in {"old-one.example.test", "old-two.example.test"} - set(aliases):
+            assert other not in rule
         rendered = bundle["compose"]["services"][service]
         assert rendered["env_file"] == [config["frontend_env_file"]]
         assert rendered["environment"]["BAWTHUB_VOICE_PROXY_TOKEN_FILE"] == (
@@ -114,7 +104,7 @@ def test_count_bundle_preserves_aliases_voice_route_and_environment(config, temp
     assert config == before
     smaller = count_pool(config, 1, "https://{id}.example.test")
     routes = render_routes(smaller, template)["http"]["routers"]
-    assert len(routes) == 2
+    assert len(routes) == 1
     assert all("old-two.example.test" not in row["rule"] for row in routes.values())
     assert render_routes(count_pool(config, 0, ""), {})["http"]["routers"] == {}
 
@@ -247,21 +237,17 @@ def test_preview_auth_comes_only_from_the_shared_frontend_env(config):
         assert env["DATABASE_URL"] == ""  # never a value; a bound file (TASK-2842)
 
 
-def test_routes_clone_owning_api_prefixes_and_leave_voice_shared(config, template):
+def test_routes_send_every_path_on_a_house_host_to_that_house(config, template):
     before = deepcopy(template)
     routes = render_routes(config, template)["http"]
-    assert len(routes["routers"]) == 4
+    assert len(routes["routers"]) == 2
     assert len(routes["services"]) == 2
     for index in (1, 2):
         prefix = f"house-h{index}"
         page = routes["routers"][prefix + "-frontend"]
-        api = routes["routers"][prefix + "-frontend-api"]
         assert page["rule"] == f"Host(`dev{index}.example.test`)"
-        assert api["priority"] == 200
-        assert api["service"] == prefix
-        assert "PathPrefix(`/api/auth`)" in api["rule"]
-        assert "PathPrefix(`/api/chat`)" in api["rule"]
-        assert "PathPrefix(`/api`)" not in api["rule"]
+        assert page["priority"] == 200
+        assert page["service"] == prefix
         assert routes["services"][prefix]["loadBalancer"]["servers"] == [
             {"url": f"http://{prefix}:5173"},
         ]
@@ -269,7 +255,7 @@ def test_routes_clone_owning_api_prefixes_and_leave_voice_shared(config, templat
 
 
 def test_routes_require_unambiguous_host_rule(config, template):
-    template["http"]["routers"]["frontend-api"]["rule"] = "PathPrefix(`/api/auth`)"
+    template["http"]["routers"]["frontend"]["rule"] = "PathPrefix(`/api/auth`)"
     with pytest.raises(ValueError, match="exactly one Host"):
         render_routes(config, template)
 

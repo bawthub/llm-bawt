@@ -248,7 +248,7 @@ def render_compose(config: object, base_compose: Path) -> dict:
 
 
 def render_routes(config: object, template: dict) -> dict:
-    """Clone the owning frontend route rules, preserving shared voice routing."""
+    """Give each house the dev frontend's route: every path on its own host."""
     pool = validate_pool(config)
     routers = {}
     services = {}
@@ -260,16 +260,14 @@ def render_routes(config: object, template: dict) -> dict:
         host_rule = " || ".join(f"Host(`{host}`)" for host in hosts)
         if len(hosts) > 1:
             host_rule = f"({host_rule})"
-        for source in ("frontend", "frontend-api"):
-            router = copy.deepcopy(template["http"]["routers"][source])
-            rule, count = re.subn(
-                r"Host\(`[^`]+`\)", host_rule, router["rule"],
-            )
-            if count != 1:
-                raise ValueError(f"{source} template must contain exactly one Host rule")
-            router["rule"] = rule
-            router["service"] = service_name
-            routers[f"{service_name}-{source}"] = router
+        router = copy.deepcopy(template["http"]["routers"]["frontend"])
+        router["rule"], count = re.subn(
+            r"Host\(`[^`]+`\)", host_rule, router["rule"],
+        )
+        if count != 1:
+            raise ValueError("frontend template must contain exactly one Host rule")
+        router["service"] = service_name
+        routers[f"{service_name}-frontend"] = router
         services[service_name] = {
             "loadBalancer": {"servers": [{"url": f"http://{service_name}:5173"}]},
         }
