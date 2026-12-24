@@ -58,6 +58,10 @@ class SessionPersistence(ABC):
         """
 
     @abstractmethod
+    def reply_text(self, turn: Any) -> str | None:
+        """A finished turn's reply; ``None`` when it was dropped with its session."""
+
+    @abstractmethod
     def write_debug_turn(self, writer: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         """Write the optional on-disk debug turn file."""
 
@@ -85,6 +89,9 @@ class DurableSink(SessionPersistence):
 
     def turn_log_fields(self, fields):
         return fields
+
+    def reply_text(self, turn):
+        return turn.response_text or ""
 
     def write_debug_turn(self, writer, *args, **kwargs):
         writer(*args, **kwargs)
@@ -250,6 +257,13 @@ class EphemeralSink(SessionPersistence):
                 if isinstance(call, dict)
             ]
         return fields
+
+    def reply_text(self, turn):
+        held = {message.db_id: message.content for message in self._store.messages(self.session_id)}
+        if turn.assistant_message_id in held:
+            return held[turn.assistant_message_id]
+        # The prompt is still held, so the turn itself ended without any text.
+        return "" if turn.trigger_message_id in held else None
 
     def write_debug_turn(self, writer, *args, **kwargs):
         return None

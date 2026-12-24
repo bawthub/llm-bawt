@@ -26,6 +26,37 @@ STOPPED_TURN_STATUSES = frozenset({"aborted", "cancelled"})
 USER_STOP_BEFORE_RUN = "Stopped by user"
 
 
+PRIVATE_REPLY_GONE = "This private conversation has ended, so its reply is no longer available"
+
+
+def _reply_text(turns: Any, turn_id: str, turn: Any) -> str | None:
+    """The turn's reply, or None when a private one is gone (TASK-4010).
+
+    A private turn's row holds no text: its reply is only in app memory, until
+    the conversation ends or the app restarts.
+    """
+    from ..sessions.persistence import persistence_for_turn
+    from ..sessions.private_prompts import turn_is_private
+
+    sink = persistence_for_turn(turn_id)
+    text = sink.reply_text(turn)
+    engine = getattr(turns, "engine", None)
+    if text == "" and not sink.private and engine is not None and turn_is_private(engine, turn_id):
+        return None
+    return text
+
+
+def _with_reply(receipt: dict[str, Any], turns: Any, turn: Any) -> dict[str, Any]:
+    """Fill a finished turn's receipt; a lost reply is an error, never a blank answer."""
+    text = _reply_text(turns, receipt["turn_id"], turn)
+    if text is None:
+        return {**receipt, "status": "UNRESOLVED", "error": PRIVATE_REPLY_GONE}
+    receipt["response_text"] = text
+    if animation := getattr(turn, "animation", None):
+        receipt["animation"] = animation
+    return receipt
+
+
 def is_accepted_receipt(value: Any) -> bool:
     """True when a chat result is an admission receipt rather than a reply."""
     return isinstance(value, dict) and value.get("object") in ACCEPTED_RECEIPTS
@@ -193,15 +224,12 @@ def _receipt(
         return receipt
     if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
         receipt.update(status="FAILED", error="Turn was stopped", stopped=True,
-                       response_text=turn.response_text or "")
+                       response_text=_reply_text(turns, record.turn_id, turn) or "")
         return receipt
     if turn.status not in {"ok", "completed"} or turn.error_text:
         receipt.update(status="FAILED", error="Turn ended without a verified answer")
         return receipt
-    receipt["response_text"] = turn.response_text or ""
-    if animation := getattr(turn, "animation", None):
-        receipt["animation"] = animation
-    return receipt
+    return _with_reply(receipt, turns, turn)
 
 
 def resolve_direct_turn_reply(
@@ -219,13 +247,10 @@ def resolve_direct_turn_reply(
         return {"turn_id": turn_id, "status": "IN_FLIGHT"}
     if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED", "stopped": True,
-                "response_text": turn.response_text or ""}
+                "response_text": _reply_text(turns, turn_id, turn) or ""}
     if turn.status not in {"ok", "completed"} or turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED"}
-    reply = {"turn_id": turn_id, "status": "DELIVERED", "response_text": turn.response_text or ""}
-    if animation := getattr(turn, "animation", None):
-        reply["animation"] = animation
-    return reply
+    return _with_reply({"turn_id": turn_id, "status": "DELIVERED"}, turns, turn)
 
 
 async def _wait_exact_reply(
