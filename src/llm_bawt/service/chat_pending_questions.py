@@ -22,7 +22,7 @@ from sqlmodel import Field, SQLModel, Session, select
 
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
-from ..utils.error_text import store_errors
+from ..utils.error_text import StoreUnavailable, store_errors
 from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,7 @@ class PendingQuestionStore(DatabaseStore):
 
     # ----- writes -----
 
+    @store_errors("save the question")
     def upsert_awaiting(
         self,
         *,
@@ -135,39 +136,35 @@ class PendingQuestionStore(DatabaseStore):
         Called from the chat_streaming layer when it sees the bridge emit an
         ``AWAIT_TOOL_RESULT`` AgentEvent.  Idempotent on tool_use_id — a
         duplicate event (Redis replay, multi-window race) does not advance
-        the row state, even if it was already answered.
+        the row state, even if it was already answered.  Raises when the
+        question isn't stored: a form without a row can't be answered.
         """
         if self.engine is None:
-            return
-        try:
-            with Session(self.engine) as session:
-                existing = session.get(PendingQuestion, tool_use_id)
-                if existing is not None:
-                    # Already recorded — don't clobber the answer if the row
-                    # advanced past awaiting.
-                    return
-                row = PendingQuestion(
-                    tool_use_id=tool_use_id,
-                    bot_id=(bot_id or "").strip() or "unknown",
-                    user_id=(user_id or "").strip() or "unknown",
-                    turn_id=(turn_id or "").strip() or "unknown",
-                    trigger_message_id=(trigger_message_id or None) or None,
-                    session_key=(session_key or None) or None,
-                    tool_name=tool_name or "AskUserQuestion",
-                    origin_harness=(origin_harness or "claude").strip() or "claude",
-                    status="awaiting_live" if live_deadline else "awaiting",
-                    live_deadline=live_deadline,
-                    arguments_json=json.dumps(
-                        arguments if isinstance(arguments, dict) else {"value": arguments},
-                        ensure_ascii=False, default=str,
-                    ),
-                )
-                session.add(row)
-                session.commit()
-        except Exception:
-            logger.exception(
-                "Failed to upsert pending question tool_use_id=%s", tool_use_id,
+            raise StoreUnavailable("No database to save the question in")
+        with Session(self.engine) as session:
+            existing = session.get(PendingQuestion, tool_use_id)
+            if existing is not None:
+                # Already recorded — don't clobber the answer if the row
+                # advanced past awaiting.
+                return
+            row = PendingQuestion(
+                tool_use_id=tool_use_id,
+                bot_id=(bot_id or "").strip() or "unknown",
+                user_id=(user_id or "").strip() or "unknown",
+                turn_id=(turn_id or "").strip() or "unknown",
+                trigger_message_id=(trigger_message_id or None) or None,
+                session_key=(session_key or None) or None,
+                tool_name=tool_name or "AskUserQuestion",
+                origin_harness=(origin_harness or "claude").strip() or "claude",
+                status="awaiting_live" if live_deadline else "awaiting",
+                live_deadline=live_deadline,
+                arguments_json=json.dumps(
+                    arguments if isinstance(arguments, dict) else {"value": arguments},
+                    ensure_ascii=False, default=str,
+                ),
             )
+            session.add(row)
+            session.commit()
 
     def _transition(self, where: Any, from_status: str, values: dict[str, Any]) -> int:
         """Atomically change matching rows only while their status is unchanged."""
@@ -236,34 +233,6 @@ class PendingQuestionStore(DatabaseStore):
             PendingQuestion.tool_use_id == tool_use_id,
             "awaiting_live", {"status": "skipped", "answered_at": datetime.now(timezone.utc)},
         ) == 1
-
-    def mark(
-        self,
-        *,
-        tool_use_id: str,
-        status: str,
-        answer: str | None = None,
-    ) -> PendingQuestion | None:
-        """Transition a row to a terminal state.
-
-        ``status`` must be one of: ``answered``, ``skipped``, ``abandoned``.
-        Returns the updated row (or None if not found).  No-ops if the row
-        is already in a terminal state — the first answer wins.
-        """
-        if status not in {"answered", "skipped", "abandoned"}:
-            raise ValueError(f"invalid pending-question status: {status}")
-        try:
-            values = {"status": status, "answered_at": datetime.now(timezone.utc)}
-            if answer is not None:
-                values["answer"] = answer
-            self._transition(PendingQuestion.tool_use_id == tool_use_id, "awaiting", values)
-            return self.get(tool_use_id)
-        except Exception:
-            logger.exception(
-                "Failed to mark pending question tool_use_id=%s status=%s",
-                tool_use_id, status,
-            )
-            return None
 
     def record_answer(
         self,
@@ -392,6 +361,7 @@ class PendingQuestionStore(DatabaseStore):
                 answered_turn_id, tool_use_id,
             )
 
+    @store_errors("read the question")
     def get_by_turn(self, turn_id: str) -> PendingQuestion | None:
         """Return the (most recent) question asked on a turn, any status.
 
@@ -400,30 +370,23 @@ class PendingQuestionStore(DatabaseStore):
         """
         if self.engine is None or not turn_id:
             return None
-        try:
-            with Session(self.engine) as session:
-                stmt = (
-                    select(PendingQuestion)
-                    .where(PendingQuestion.turn_id == turn_id)
-                    .order_by(PendingQuestion.created_at.desc())
-                    .limit(1)
-                )
-                return session.exec(stmt).first()
-        except Exception:
-            logger.exception("Failed to fetch question for turn_id=%s", turn_id)
-            return None
+        with Session(self.engine) as session:
+            stmt = (
+                select(PendingQuestion)
+                .where(PendingQuestion.turn_id == turn_id)
+                .order_by(PendingQuestion.created_at.desc())
+                .limit(1)
+            )
+            return session.exec(stmt).first()
 
     # ----- reads -----
 
+    @store_errors("read the question")
     def get(self, tool_use_id: str) -> PendingQuestion | None:
         if self.engine is None:
             return None
-        try:
-            with Session(self.engine) as session:
-                return session.get(PendingQuestion, tool_use_id)
-        except Exception:
-            logger.exception("Failed to fetch pending question tool_use_id=%s", tool_use_id)
-            return None
+        with Session(self.engine) as session:
+            return session.get(PendingQuestion, tool_use_id)
 
     @store_errors("read the pending questions")
     def list_awaiting(

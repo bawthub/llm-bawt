@@ -224,6 +224,15 @@ def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reaso
     project.assert_called_once()
 
 
+def test_a_question_that_was_not_saved_ends_the_turn_with_that_error(protocol, stream_case):
+    ctx, finalizer, _, _, _ = stream_case
+    ctx.question_save_failed = True
+    finalizer.finalize(prepared_messages=[])
+    frozen = snapshot(protocol, ctx)
+    assert frozen["completion"]["status"] == "error"
+    assert "could not be saved" in frozen["response_text"]
+
+
 @pytest.mark.parametrize("result, is_error, status", [
     ({"house": "h1", "changed": True, "end_turn": True}, False, "completed"),
     ({"house": "h1", "changed": False}, False, "timeout"),

@@ -11,8 +11,9 @@ from agent_bridge.house_move import moved_into_house
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, without_bridge_detail
-from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
+from .turn_stream_context import EMPTY_RESPONSE_ERROR, QUESTION_NOT_SAVED_ERROR, TurnStreamContext
 from ..working_memory.session_state import bump_after_finalize
+from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
 
 log = get_service_logger(__name__)
@@ -58,6 +59,20 @@ class TurnStreamFinalizer:
             return current_turn is not None and current_turn.status in ("aborted", "cancelling")
         except Exception:
             return False
+
+    def _answered_live(self, question_id: str) -> bool:
+        """Whether this turn already got its answer, so it doesn't end on the question.
+
+        A timeout clears live_deadline, so a later answer never counts. When the
+        row can't be read the turn still ends as a question: its form is open.
+        """
+        try:
+            row = self.ctx.svc._pending_question_store.get(question_id)
+        except StoreUnavailable as exc:
+            log.warning("Question id=%s can't be read; turn %s ends as waiting for it: %s",
+                        question_id, self.ctx.turn_log_id, exc)
+            return False
+        return row is not None and bool(row.live_deadline) and row.status in ("answered", "skipped")
 
     def _usage_so_far(self) -> dict | None:
         ctx = self.ctx
@@ -131,9 +146,10 @@ class TurnStreamFinalizer:
         response = ctx.full_response_holder[0] or ""
         question = ctx.question_id_holder[0]
         if question:
-            row = ctx.svc._pending_question_store.get(question)
-            if row is not None and row.live_deadline and row.status in ("answered", "skipped"):
+            if self._answered_live(question):
                 question = None
+        elif not cancelled and not error_text and getattr(ctx, "question_save_failed", False):
+            error_text = QUESTION_NOT_SAVED_ERROR
         if not cancelled and not error_text and ctx.bridge_reset_action == "reset_only":
             from ..utils.db import get_shared_engine
             from .session_lifecycle.receipt import NewSessionReceipt

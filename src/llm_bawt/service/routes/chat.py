@@ -43,10 +43,15 @@ async def _dismiss_live_question_for_message(service: Any, turn_id: str, bot_id:
     pq_store = getattr(service, "_pending_question_store", None)
     if pq_store is None:
         return False
-    row = await asyncio.to_thread(pq_store.get_by_turn, turn_id)
-    if row is None or row.status != "awaiting_live" or not row.session_key:
-        return False
-    if not await asyncio.to_thread(pq_store.dismiss_live, row.tool_use_id):
+    try:
+        row = await asyncio.to_thread(pq_store.get_by_turn, turn_id)
+        if row is None or row.status != "awaiting_live" or not row.session_key:
+            return False
+        if not await asyncio.to_thread(pq_store.dismiss_live, row.tool_use_id):
+            return False
+    except Exception:
+        # The bridge already took the steer, so it must not be reported as failed.
+        log.exception("Could not check turn %s for an open question; its answer or timeout frees it", turn_id)
         return False
     from ...agent_backends.agent_bridge import get_agent_subscriber
     sub = get_agent_subscriber()

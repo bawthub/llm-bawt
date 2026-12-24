@@ -270,8 +270,10 @@ class ToolEventInterceptor:
                     self.persist_publish_approval(item)
                 if evt == "await_tool_result":
                     # TASK-370: same durability for the deferred
-                    # AskUserQuestion; falls through to `yield item`.
-                    self.persist_publish_await(item)
+                    # AskUserQuestion; falls through to `yield item`,
+                    # unless it was not saved and so can't be answered.
+                    if not self.persist_publish_await(item):
+                        continue
                 if evt == "tool_preapproved":
                     self._on_preapproved(item)
                     continue

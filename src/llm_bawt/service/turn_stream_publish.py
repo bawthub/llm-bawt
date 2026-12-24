@@ -10,17 +10,35 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
+from typing import Any
 
 from ..approval_policies import ApprovalPersistError
 from ..media.assets import MediaAssetStore
 from ..media.serializers import enrich_attachments_for_messages
+from ..utils.error_text import StoreUnavailable
 from .logging import get_service_logger
 from .turn_stream_context import (
-    _APPROVAL_PERSIST_BACKOFF_S,
-    _APPROVAL_PERSIST_MAX_ATTEMPTS,
+    _CARD_PERSIST_BACKOFF_S,
+    _CARD_PERSIST_MAX_ATTEMPTS,
 )
 
 log = get_service_logger(__name__)
+
+
+def _save_with_retry(what: str, save: Callable[[], Any], error: type[Exception]) -> Exception | None:
+    """Try a card's row a few times (worker thread). Returns the last error, None once saved."""
+    failed: Exception | None = None
+    for attempt in range(1, _CARD_PERSIST_MAX_ATTEMPTS + 1):
+        try:
+            save()
+            return None
+        except error as exc:
+            failed = exc
+            log.warning("Saving %s failed, attempt %d/%d: %s", what, attempt, _CARD_PERSIST_MAX_ATTEMPTS, exc)
+            if attempt < _CARD_PERSIST_MAX_ATTEMPTS:
+                time.sleep(_CARD_PERSIST_BACKOFF_S * attempt)
+    return failed
 
 
 class TurnStreamPublishMixin:
@@ -140,39 +158,24 @@ class TurnStreamPublishMixin:
 
         persist_failure: dict | None = None
         if store is not None:
-            committed = False
-            last_err: Exception | None = None
-            for _attempt in range(_APPROVAL_PERSIST_MAX_ATTEMPTS):
-                try:
-                    store.record_request(
-                        request_id=req_id,
-                        bot_id=bot_id,
-                        user_id=user_id,
-                        turn_id=turn_log_id,
-                        backend=chunk.get("provider") or "claude-code",
-                        tool_name=chunk.get("tool_name") or "",
-                        tool_arguments=tool_args if isinstance(tool_args, dict) else {"value": tool_args},
-                        subject=chunk.get("subject") or "",
-                        grant_key=chunk.get("grant_key") or "",
-                        policy_id=chunk.get("policy_id"),
-                        severity=chunk.get("severity") or "medium",
-                        prompt=chunk.get("prompt") or "",
-                        trigger_message_id=trigger_message_id,
-                        session_key=chunk.get("session_key") or None,
-                        session_id=getattr(ctx.request, "session_id", None),
-                    )
-                    committed = True
-                    break
-                except ApprovalPersistError as _persist_err:
-                    last_err = _persist_err
-                    log.warning(
-                        "approval persist attempt %d/%d failed id=%s: %s",
-                        _attempt + 1, _APPROVAL_PERSIST_MAX_ATTEMPTS,
-                        req_id, _persist_err,
-                    )
-                    if _attempt + 1 < _APPROVAL_PERSIST_MAX_ATTEMPTS:
-                        time.sleep(_APPROVAL_PERSIST_BACKOFF_S * (_attempt + 1))
-            if committed:
+            last_err = _save_with_retry(f"approval id={req_id}", lambda: store.record_request(
+                request_id=req_id,
+                bot_id=bot_id,
+                user_id=user_id,
+                turn_id=turn_log_id,
+                backend=chunk.get("provider") or "claude-code",
+                tool_name=chunk.get("tool_name") or "",
+                tool_arguments=tool_args if isinstance(tool_args, dict) else {"value": tool_args},
+                subject=chunk.get("subject") or "",
+                grant_key=chunk.get("grant_key") or "",
+                policy_id=chunk.get("policy_id"),
+                severity=chunk.get("severity") or "medium",
+                prompt=chunk.get("prompt") or "",
+                trigger_message_id=trigger_message_id,
+                session_key=chunk.get("session_key") or None,
+                session_id=getattr(ctx.request, "session_id", None),
+            ), ApprovalPersistError)
+            if last_err is None:
                 approval_id_holder[0] = req_id
             else:
                 persist_failure = {
@@ -181,9 +184,9 @@ class TurnStreamPublishMixin:
                     "request_id": req_id,
                     "tool_name": chunk.get("tool_name") or "",
                     "reachable_to_user": False,
-                    "error_class": type(last_err).__name__ if last_err else "ApprovalPersistError",
-                    "detail": str(last_err) if last_err else "unknown",
-                    "attempts": _APPROVAL_PERSIST_MAX_ATTEMPTS,
+                    "error_class": type(last_err).__name__,
+                    "detail": str(last_err),
+                    "attempts": _CARD_PERSIST_MAX_ATTEMPTS,
                 }
         else:
             persist_failure = {
@@ -234,7 +237,7 @@ class TurnStreamPublishMixin:
                 "ts": time.time(),
             })
 
-    def _persist_publish_await(self, chunk: dict) -> None:
+    def _persist_publish_await(self, chunk: dict) -> bool:
         ctx = self.ctx
         _publish_event_direct = self._publish_event_direct
         _await_handled = ctx._await_handled
@@ -251,48 +254,47 @@ class TurnStreamPublishMixin:
         that outlives any reader, and sets ``question_id_holder`` so
         the turn finalizes with end_reason="question" even if the async
         generator never drains the chunk.
+
+        False when the question couldn't be saved. Answering its form would
+        then fail, so no form is shown and the turn ends with that error.
         """
         tool_use_id = chunk.get("tool_use_id") or ""
-        if not tool_use_id or tool_use_id in _await_handled:
-            return
+        if not tool_use_id:
+            return False
+        if tool_use_id in _await_handled:
+            return True
         _await_handled.add(tool_use_id)
         tool_args = chunk.get("arguments") or {}
         origin_harness = (chunk.get("provider") or "claude") or "claude"
         from datetime import datetime
         deadline = chunk.get("live_deadline")
         live_deadline = datetime.fromisoformat(deadline) if deadline and origin_harness == "claude-code" else None
-        # Set BEFORE the persist so the turn ends as a question regardless of
-        # a transient store failure (matches the prior inline semantics).
+        store = self._pending_question_store
+        failed = _save_with_retry(f"question id={tool_use_id}", lambda: store.upsert_awaiting(
+            tool_use_id=tool_use_id,
+            bot_id=bot_id,
+            user_id=user_id,
+            turn_id=turn_log_id,
+            arguments=tool_args if isinstance(tool_args, dict) else {"value": tool_args},
+            tool_name=chunk.get("tool_name") or "AskUserQuestion",
+            trigger_message_id=trigger_message_id,
+            session_key=chunk.get("session_key") or None,
+            origin_harness=origin_harness,
+            live_deadline=live_deadline,
+        ), StoreUnavailable)
+        if failed is not None:
+            log.error("Question id=%s was not saved, so it is not shown: %s", tool_use_id, failed)
+            _await_handled.discard(tool_use_id)
+            ctx.question_save_failed = True
+            return False
         question_id_holder[0] = tool_use_id
-        stale_ids: list[str] = []
-        try:
-            # A re-ask after a cut-off turn (restart, quiesce, abort) replaces
-            # the bot's older open form, so the user never sees two (TASK-3190).
-            stale_ids = self._pending_question_store.supersede_awaiting_for_scope(
-                bot_id, user_id, keep=tool_use_id,
-            )
-            # A turn that re-asks supersedes its earlier pending question so
-            # only the latest stays answerable.
-            self._pending_question_store.supersede_awaiting_for_turn(
-                turn_log_id, keep=tool_use_id,
-            )
-            self._pending_question_store.upsert_awaiting(
-                tool_use_id=tool_use_id,
-                bot_id=bot_id,
-                user_id=user_id,
-                turn_id=turn_log_id,
-                arguments=tool_args if isinstance(tool_args, dict) else {"value": tool_args},
-                tool_name=chunk.get("tool_name") or "AskUserQuestion",
-                trigger_message_id=trigger_message_id,
-                session_key=chunk.get("session_key") or None,
-                origin_harness=origin_harness,
-                live_deadline=live_deadline,
-            )
-        except Exception as _persist_err:
-            log.warning(
-                "Failed to persist pending question tool_use_id=%s: %s",
-                tool_use_id, _persist_err,
-            )
+        # A re-ask after a cut-off turn (restart, quiesce, abort) replaces the
+        # bot's older open form, so the user never sees two (TASK-3190). Only
+        # once the new one is stored: the old form must not go for nothing.
+        stale_ids = store.supersede_awaiting_for_scope(bot_id, user_id, keep=tool_use_id)
+        # A turn that re-asks supersedes its earlier pending question so
+        # only the latest stays answerable.
+        store.supersede_awaiting_for_turn(turn_log_id, keep=tool_use_id)
         for stale_id in stale_ids:
             # Every open window drops the replaced form live.
             _publish_event_direct({
