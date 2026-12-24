@@ -341,6 +341,49 @@ def test_interruption_before_the_reply_is_saved_cuts_it_and_can_be_undone(
     assert history_rows(rows)[-1]["content"] == full
 
 
+def test_a_wipe_before_the_save_is_not_undone(projection_case, monkeypatch):
+    """The turn is wiped after its reply was read and before it is saved."""
+    from llm_bawt.service import turn_terminal_projection
+    from llm_bawt.service.turn_wipe import wipe_turn
+
+    protocol, rows, turn, _, _, run = projection_case
+    save = turn_terminal_projection.project_terminal_history
+
+    def wiped_first(snapshot, target):
+        wipe_turn(protocol.engine, turn)
+        save(snapshot, target)
+
+    monkeypatch.setattr(turn_terminal_projection, "project_terminal_history", wiped_first)
+    with pytest.raises(FollowerFenceLost, match="wiped"):
+        run(lambda client: project_committed_terminal(protocol, turn, client))
+    assert history_rows(rows) == []
+
+
+def test_a_wipe_during_the_save_takes_the_saved_reply(projection_case, monkeypatch):
+    """The wipe waits for a save already under way, then removes its rows."""
+    import threading
+
+    from llm_bawt.service.turn_terminal_history import project_terminal_history
+    from llm_bawt.service.turn_wipe import wipe_turn
+
+    protocol, rows, turn, frozen, _, _ = projection_case
+    wipe = threading.Thread(target=wipe_turn, args=(protocol.engine, turn))
+    insert = rows.insert_terminal
+
+    def insert_during_wipe(**values):
+        insert(**values)
+        if values["role"] == "assistant":
+            wipe.start()
+            wipe.join(timeout=0.5)
+            assert wipe.is_alive()  # waiting for the turn, not finished underneath the save
+
+    monkeypatch.setattr(rows, "insert_terminal", insert_during_wipe)
+    project_terminal_history(frozen, rows)
+    wipe.join(timeout=10)
+    assert not wipe.is_alive()
+    assert frozen["assistant_message_id"] not in {row["id"] for row in history_rows(rows)}
+
+
 def test_interruption_during_the_save_is_not_lost(projection_case, heard_events, monkeypatch):
     """The cut lands after the row commits but before the save looks for it."""
     from llm_bawt.memory.heard_cut import INTERRUPTION_MARK, PENDING_CUTS

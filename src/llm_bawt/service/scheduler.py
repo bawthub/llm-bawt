@@ -663,6 +663,20 @@ class JobScheduler:
             logger.debug("Companion moment probe failed for bot %s: %s", bot_id, e)
             return False
 
+    def _heuristic_summaries_waiting(self, bot_id: str, job_config: dict) -> bool:
+        """Whether a model could still replace a stored heuristic summary."""
+        if self.engine is None:
+            return False
+        from ..memory.summarization import has_replaceable_summaries
+        from ..runtime_settings import resolve_job_model
+
+        config = self.task_processor.config
+        if not (job_config.get("model") or config.resolve_summarization_job().get("model")
+                or resolve_job_model(config, "maintenance_model")):
+            return False  # no model to replace them with
+        with self.engine.connect() as conn:
+            return has_replaceable_summaries(conn, bot_id)
+
     @staticmethod
     def _has_datetime_activity_since(
         latest_value: datetime | None, last_run_at: datetime | None
@@ -706,6 +720,8 @@ class JobScheduler:
                     return True, "New conversation activity detected"
                 if self._companion_moments_unread(job.bot_id):
                     return True, "Companion moments have unread turns"
+                if self._heuristic_summaries_waiting(job.bot_id, config):
+                    return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
 
             if job.job_type == JobType.PROFILE_MAINTENANCE:

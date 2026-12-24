@@ -779,6 +779,28 @@ def summarize_session_heuristic(session: Session) -> str:
 
 # Failed tries before a stored heuristic summary is kept for good.
 RESUMMARIZE_MAX_ATTEMPTS = 3
+# Stored heuristic summaries still worth replacing; binds :max_attempts.
+_REPLACEABLE_SQL = (
+    "role = 'summary' AND summary_metadata->>'summarization_method' IN ('heuristic', 'heuristic-fallback') "
+    "AND COALESCE(CAST(summary_metadata->>'resummarize_attempts' AS int), 0) < :max_attempts"
+)
+
+
+def has_replaceable_summaries(conn, bot_id: str) -> bool:
+    """Whether the history job still has a heuristic summary to replace.
+
+    Its source messages are already summarized, so nothing else about an idle
+    conversation would make the job run again.
+    """
+    from sqlalchemy import text
+
+    from ..utils.bot_partition import sanitize_table_name
+    from .message_store import MESSAGES_PARENT
+
+    return conn.execute(
+        text(f"SELECT 1 FROM {MESSAGES_PARENT} WHERE bot_id = :bot AND {_REPLACEABLE_SQL} LIMIT 1"),
+        {"bot": sanitize_table_name(bot_id), "max_attempts": RESUMMARIZE_MAX_ATTEMPTS},
+    ).first() is not None
 
 
 class HistorySummarizer:
@@ -1769,11 +1791,7 @@ class HistorySummarizer:
                     f"""
                     SELECT id, summary_metadata
                     FROM {table}
-                    WHERE role = 'summary'
-                      AND summary_metadata->>'summarization_method'
-                          IN ('heuristic', 'heuristic-fallback')
-                      AND COALESCE(CAST(summary_metadata->>'resummarize_attempts' AS int), 0)
-                          < :max_attempts
+                    WHERE {_REPLACEABLE_SQL}
                       AND (:thread_id IS NULL OR session_id = :thread_id)
                     ORDER BY timestamp DESC
                     LIMIT :limit

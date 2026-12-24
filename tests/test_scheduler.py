@@ -163,6 +163,16 @@ class TestJobActivityGates:
         assert scheduler._has_new_activity_for_job(job) == (
             False, "No new conversation activity since last run")
 
+    def test_history_job_runs_for_an_idle_bot_with_a_replaceable_summary(self):
+        """F055: once a model works again, no new message is needed to use it."""
+        scheduler = JobScheduler(engine=None, task_processor=None)
+        last_run = datetime.utcnow()
+        job = ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="nova", last_run_at=last_run)
+        scheduler._max_timestamp_message_activity = lambda _bot_id: last_run.timestamp() - 60  # type: ignore[method-assign]
+        scheduler._heuristic_summaries_waiting = lambda _bot_id, _config: True  # type: ignore[method-assign]
+        assert scheduler._has_new_activity_for_job(job) == (
+            True, "Stored heuristic summaries can be replaced")
+
     def test_pending_probe_uses_trigger_budget_not_model_window(self, monkeypatch):
         """Regression: the pending-summary probe must size its eligibility budget
         from the summarization TRIGGER (default 12000), mirroring

@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import logging
 
+from sqlalchemy import select
+
 from ..message_authorship import AuthorReference
+from .turn_log_schema import TurnLog
+from .turn_terminal_protocol import FollowerFenceLost
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +39,13 @@ def project_terminal_history(snapshot: dict, rows) -> None:
     timestamp = snapshot["history_timestamp"]
     completion = snapshot["completion"]
     with rows.engine.begin() as connection:
+        # A wipe locks and deletes this row, so it runs entirely before this
+        # save (nothing is written) or after it (the saved rows go too).
+        if connection.execute(
+            select(TurnLog.id).where(TurnLog.id == snapshot["turn_id"])
+            .with_for_update(read=True, key_share=True)
+        ).first() is None:
+            raise FollowerFenceLost("the turn was wiped before its reply was saved")
         if snapshot.get("tool_context"):
             rows.insert_terminal(
                 message_id=snapshot["tools_message_id"], role="system",
@@ -59,7 +70,7 @@ def cut_reply_to_heard(snapshot: dict, rows) -> None:
     ``keep_full_reply`` does, so a cut can never land on top of its own undo.
     The turn log keeps the whole reply, which is what an undo restores.
     """
-    from sqlalchemy import select, update
+    from sqlalchemy import update
 
     from ..memory.heard_cut import apply_pending_cut, heard_segments
     from ..sessions.session_events import publish_reply_heard

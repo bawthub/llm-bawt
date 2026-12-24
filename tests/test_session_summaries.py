@@ -625,12 +625,20 @@ class TestResummarizeHeuristicSummaries(TestSummarizeThreadLive):
             )).scalar() == 0
 
     def test_refused_rows_are_given_up_but_outages_do_not_count(self, env):
+        from types import SimpleNamespace
+
         from llm_bawt.memory.summarization import RESUMMARIZE_MAX_ATTEMPTS
+        from llm_bawt.service.scheduler import JobScheduler
 
         env.summarizer.summarize_thread(env.thread_id)
 
         def targeted():
-            return env.summarizer.resummarize_heuristic_summaries(dry_run=True)["targeted"]
+            count = env.summarizer.resummarize_heuristic_summaries(dry_run=True)["targeted"]
+            # The scheduler's probe must agree, or an idle bot is never retried.
+            model = {"model": "fixture"}
+            assert JobScheduler(env.backend.engine, SimpleNamespace(config=None)
+                                )._heuristic_summaries_waiting(env.summarizer.bot_id, model) is (count > 0)
+            return count
 
         env.summarizer._summarize_fn = self._down
         for _ in range(RESUMMARIZE_MAX_ATTEMPTS + 1):

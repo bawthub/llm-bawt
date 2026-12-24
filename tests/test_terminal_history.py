@@ -8,13 +8,30 @@ from unittest.mock import Mock
 import uuid
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from llm_bawt.memory.message_store import TerminalMessageConflict
 from llm_bawt.service.turn_terminal_history import project_terminal_history
-from tests.test_message_row_timestamp import rows
+from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost
+from tests.test_message_row_timestamp import rows as message_rows
 
-__all__ = ["rows"]
+__all__ = ["message_rows"]
+
+
+@pytest.fixture
+def rows(message_rows):  # noqa: F811
+    with message_rows.engine.begin() as connection:
+        connection.execute(text("CREATE TABLE turn_logs (id TEXT PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO turn_logs VALUES ('test-turn')"))
+    return message_rows
+
+
+def test_a_wiped_turn_saves_no_reply(rows):
+    with rows.engine.begin() as connection:
+        connection.execute(text("DELETE FROM turn_logs"))
+    with pytest.raises(FollowerFenceLost, match="wiped"):
+        project_terminal_history(snapshot(), rows)
+    assert all_rows(rows) == []
 
 
 def snapshot(session="pinned-session", bot="test-bot"):
@@ -157,7 +174,13 @@ class TestPostgresTerminalHistory:
 
     @pytest.fixture
     def storage_rows(self, rig, real_storage):
-        return real_storage.get_backend(rig.bot)._message_rows
+        from tests.test_turn_terminal_protocol import insert_turn
+
+        store = real_storage.get_backend(rig.bot)._message_rows
+        with store.engine.begin() as connection:
+            connection.execute(text("DELETE FROM turn_logs WHERE id = 'test-turn'"))
+        insert_turn(store.engine, id="test-turn", bot_id=rig.bot)
+        return store
 
     def test_partitioned_terminal_pair_is_idempotent(self, storage_rows, rig):
         check_retry(storage_rows, rig.session_id, rig.bot)

@@ -222,7 +222,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             """)
             rows = conn.execute(sql, {"cutoff": cutoff, "limit": max_messages,
                                       **(ownership.params if ownership else {})}).fetchall()
-            
+
             # Reverse to chronological order
             return [
                 Message(
