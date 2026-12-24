@@ -17,6 +17,7 @@ from sqlalchemy import delete, insert
 from agent_bridge.houses import commands_stream, normalize_house
 from .house_retirement import RESERVATIONS, reservations
 from .house_tenancy import HouseState, _tenants, lock_house_assignments
+from .redis_clients import connect
 
 _RUN_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
 
@@ -108,16 +109,12 @@ def main() -> int:
         from .house_tenancy import _stream_busy, read_house_state
         from .utils.config import Config
         from .utils.db import get_shared_engine
-        import redis
 
         config = Config()
         engine = get_shared_engine(config)
         if engine is None:
             raise RuntimeError("database unavailable")
-        client = redis.Redis.from_url(
-            config.REDIS_URL, decode_responses=True,
-            socket_timeout=3, socket_connect_timeout=3,
-        )
+        client = connect(config.REDIS_URL, timeout=3.0)
         def read_state() -> HouseState:
             state = read_house_state(client, configured_pool())
             # A stopped surplus house may have lost its lease while unread or

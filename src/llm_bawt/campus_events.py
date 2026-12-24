@@ -40,6 +40,8 @@ from typing import Any
 
 from sqlalchemy import event
 
+from .redis_clients import app_redis
+
 log = logging.getLogger(__name__)
 
 SEQ_KEY = "campus:seq"
@@ -63,19 +65,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _redis(config: Any = None):
-    import redis
-
-    if config is None:
-        from .utils.config import Config
-        config = Config()
-    url = getattr(config, "REDIS_URL", None)
-    if not url:
-        return None
-    return redis.Redis.from_url(url, decode_responses=True,
-                                socket_timeout=2.0, socket_connect_timeout=2.0)
-
-
 def publish(client: Any, frames: list[dict]) -> None:
     """Stamp each frame with the next ``seq`` and append it to the global stream."""
     from agent_bridge.publisher import GLOBAL_CONFIG_STREAM, UNIFIED_STREAM_MAXLEN
@@ -91,7 +80,7 @@ def publish_frames(frames: list[dict], config: Any = None) -> None:
     if not frames:
         return
     try:
-        client = _redis(config)
+        client = app_redis(config)
         if client is None:
             return
         try:
@@ -241,7 +230,7 @@ def emit_tenancy_changes(pending: list[tuple], config: Any = None) -> None:
     from .bot_location import tenancy
 
     try:
-        client = _redis(config)
+        client = app_redis(config)
         if client is None:
             return
         try:

@@ -45,6 +45,7 @@ from .maintenance_health import (
     SPENDING_LIMIT, MaintenanceHealth, MonitoredClient, _status_of, classify_failure,
     maintenance_health,
 )
+from ..redis_clients import connect
 
 log = get_service_logger(__name__)
 
@@ -269,10 +270,7 @@ class RedisExhaustionStore(ExhaustionStore):
     """Records have no TTL: they outlive the cooldown and only a fenced clear removes them."""
 
     def __init__(self, url: str) -> None:
-        import redis
-
-        self._redis = redis.Redis.from_url(url, decode_responses=True,
-                                           socket_timeout=2.0, socket_connect_timeout=2.0)
+        self._redis = connect(url)
         self._rearm = self._redis.register_script(_REARM)
         self._clear = self._redis.register_script(_CLEAR)
         self._mark = self._redis.register_script(_MARK)

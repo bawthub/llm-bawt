@@ -11,6 +11,7 @@ from __future__ import annotations
 from agent_bridge.ping import PING_BUDGET_S, BridgeReadiness, probe_bridge
 
 from ..utils.config import Config
+from ..redis_clients import connect_async
 
 #: The one backend setup provisions agents on (TASK-1293 route table).
 SETUP_AGENT_BACKEND = "claude-code"
@@ -18,16 +19,9 @@ SETUP_AGENT_BACKEND = "claude-code"
 
 def _redis_factory(redis_url: str, budget_s: float):
     def factory():
-        import redis.asyncio as aioredis
-
         # Reads block on XREAD; the probe's own deadline bounds everything, so
         # only the connect gets a socket-level bound.
-        return aioredis.from_url(
-            redis_url,
-            decode_responses=True,
-            socket_timeout=None,
-            socket_connect_timeout=budget_s,
-        )
+        return connect_async(redis_url, read_timeout=None, connect_timeout=budget_s)
 
     return factory
 

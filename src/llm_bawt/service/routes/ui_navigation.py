@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from ... import ui_navigation as nav
 from ..dependencies import get_service
 from .sessions import _resolve_user
+from ...redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,6 @@ async def ack_navigation(
     outcome: Literal["claimed", "navigated", "released", "offered"] = Body(..., embed=True),
 ):
     """Accept one tab's outcome. Unknown, expired or another user's request: 404."""
-    import redis.asyncio as aioredis
 
     user_id = await asyncio.to_thread(_resolve_user, user)
     if not nav.valid_request_id(request_id):
@@ -32,8 +32,7 @@ async def ack_navigation(
     url = get_service().config.REDIS_URL
     if not url:
         raise HTTPException(status_code=503, detail="live events unavailable")
-    client = aioredis.from_url(url, decode_responses=True, socket_timeout=2.0,
-                               socket_connect_timeout=2.0)
+    client = connect_async(url)
     try:
         accepted = await nav.record_ack(client, request_id=request_id,
                                         bot_id=bot_id.strip().lower(), user_id=user_id,

@@ -14,9 +14,12 @@ schema test fails on any unclassified look-alike so the rule can't go stale.
 from __future__ import annotations
 
 import re
+from contextlib import closing
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+
+from .redis_clients import app_redis
 
 # Columns that hold a bot slug directly.
 BOT_COLUMNS = frozenset({
@@ -180,16 +183,14 @@ def clear_redis_streams(slug: str, config=None, run_ids=()) -> int:
     these run streams. Best effort."""
     try:
         from agent_bridge.publisher import RUN_STREAM_PREFIX, UNIFIED_EVENTS_PREFIX
-        from .campus_events import _redis
-    except ImportError:  # pragma: no cover - no Redis in this runtime
-        return 0
-    try:
-        client = _redis(config)
+
+        client = app_redis(config)
         if client is None:
             return 0
-        literal = re.sub(r"([*?\[\]\\])", r"\\\1", slug)
-        keys = list(client.scan_iter(match=f"{UNIFIED_EVENTS_PREFIX}{literal}:*", count=500))
-        keys += [f"{RUN_STREAM_PREFIX}{rid}" for rid in run_ids]
-        return sum(int(client.delete(*keys[i:i + 500])) for i in range(0, len(keys), 500))
+        with closing(client):
+            literal = re.sub(r"([*?\[\]\\])", r"\\\1", slug)
+            keys = list(client.scan_iter(match=f"{UNIFIED_EVENTS_PREFIX}{literal}:*", count=500))
+            keys += [f"{RUN_STREAM_PREFIX}{rid}" for rid in run_ids]
+            return sum(int(client.delete(*keys[i:i + 500])) for i in range(0, len(keys), 500))
     except Exception:  # noqa: BLE001 - the database delete is already committed
         return 0

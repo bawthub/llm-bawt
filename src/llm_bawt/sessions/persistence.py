@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
+from contextlib import closing
 import copy
 from dataclasses import dataclass, field
 import threading
@@ -21,6 +22,8 @@ import time
 from typing import Any, Callable
 
 import logging
+
+from ..redis_clients import app_redis
 
 logger = logging.getLogger(__name__)
 
@@ -301,14 +304,10 @@ def end_private_session(session_id: str | None, bot_id: str | None = None,
 
 
 def _publish_command(fields: dict, stream: str) -> None:
-    import redis
-
-    from ..utils.config import Config
-
-    url = getattr(Config(), "REDIS_URL", None)
-    if url:
-        redis.Redis.from_url(url, socket_timeout=2.0, socket_connect_timeout=2.0).xadd(
-            stream, fields, maxlen=1000, approximate=True)
+    client = app_redis()
+    if client is not None:
+        with closing(client):
+            client.xadd(stream, fields, maxlen=1000, approximate=True)
 
 
 class EphemeralSink(SessionPersistence):

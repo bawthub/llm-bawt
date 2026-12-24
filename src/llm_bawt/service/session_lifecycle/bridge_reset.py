@@ -5,11 +5,11 @@ introduced. BackgroundService supplies cross-mixin dependencies through self.
 """
 from __future__ import annotations
 
-import json
 import time
 
 from ...default_user import default_user_id
 from ..logging import get_service_logger
+from ...redis_clients import publish_ui_event
 
 log = get_service_logger(__name__)
 
@@ -117,39 +117,15 @@ class BridgeSessionResetMixin:
     def _publish_thread_switched_blocking(
         self, bot_id: str, uid: str, new_session_id: str, source: str,
     ) -> None:
-        """Blocking half of the thread_switched publish (daemon thread only).
+        """Blocking half of the thread_switched publish (daemon thread only)."""
+        from ..runtime_switch_rotation import thread_switched_event
 
-        Socket timeouts stay tight (1s connect + 1s command) so the daemon
-        thread itself is short-lived; redis-py's connection pool is
-        thread-safe, so the lazy singleton is shared across publishes.
-        """
-        try:
-            client = getattr(self, "_thread_event_redis", None)
-            if client is None:
-                import redis as _redis
-
-                client = _redis.Redis.from_url(
-                    self.config.REDIS_URL,
-                    decode_responses=True,
-                    socket_timeout=1.0,
-                    socket_connect_timeout=1.0,
-                )
-                self._thread_event_redis = client
-            from agent_bridge.user_events import publish_user_event
-
-            from ..runtime_switch_rotation import thread_switched_event
-
-            payload = json.dumps(
-                thread_switched_event(bot_id, uid, new_session_id, source),
-                ensure_ascii=False,
-            )
-            publish_user_event(client, bot_id, uid, payload)
+        event = thread_switched_event(bot_id, uid, new_session_id, source)
+        if publish_ui_event(bot_id, uid, event, self.config):
             log.info(
                 "thread_switched published: bot=%s user=%s -> %s (%s)",
                 bot_id, uid, new_session_id, source,
             )
-        except Exception as e:
-            log.warning("thread_switched publish failed for %s: %s", bot_id, e)
 
     def _bind_agent_thread(self, llm_bawt, request) -> dict | None:
         """Resolve the per-thread SDK binding for an explicit-thread turn.

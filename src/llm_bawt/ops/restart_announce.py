@@ -15,13 +15,12 @@ import logging
 import time
 from typing import Any, Callable
 
+from ..redis_clients import connect
+
 log = logging.getLogger(__name__)
 
 #: Bounds one publication attempt; the restart waits at most this long.
 PUBLISH_TIMEOUT_SECONDS = 2.0
-#: The app stream every UI window reads (agent_bridge.publisher).
-CONFIG_STREAM = "events:system:__config__"
-CONFIG_STREAM_MAXLEN = 5_000
 
 
 def is_restart(snapshot: dict) -> bool:
@@ -35,7 +34,7 @@ def redis_announcer(config: Any, store: Any) -> Callable[[], bool]:
         if not url or getattr(store, "engine", None) is None:
             return False
         try:
-            import redis
+            from agent_bridge.publisher import GLOBAL_CONFIG_STREAM, UNIFIED_STREAM_MAXLEN
 
             from ..service.state_events import live_jobs_event
             from .live_jobs import live_jobs_snapshot
@@ -44,11 +43,10 @@ def redis_announcer(config: Any, store: Any) -> Callable[[], bool]:
             # older read could otherwise resurrect a row that already finished.
             as_of = int(time.time() * 1000)
             event = live_jobs_event(live_jobs_snapshot(store), as_of)
-            client = redis.Redis.from_url(url, socket_timeout=PUBLISH_TIMEOUT_SECONDS,
-                                          socket_connect_timeout=PUBLISH_TIMEOUT_SECONDS)
+            client = connect(url, timeout=PUBLISH_TIMEOUT_SECONDS)
             try:
-                client.xadd(CONFIG_STREAM, {"payload": json.dumps(event, ensure_ascii=False, default=str)},
-                            maxlen=CONFIG_STREAM_MAXLEN, approximate=True)
+                client.xadd(GLOBAL_CONFIG_STREAM, {"payload": json.dumps(event, ensure_ascii=False, default=str)},
+                            maxlen=UNIFIED_STREAM_MAXLEN, approximate=True)
             finally:
                 client.close()
             return True

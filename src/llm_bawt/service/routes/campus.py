@@ -41,6 +41,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from ...house_pool_config import POOL_FILE_ENV, configured_pool, mansion_origin  # noqa: F401
+from ...redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -144,8 +145,6 @@ def _turns(engine: Any, slugs: list[str]) -> dict[str, dict] | None:
 
 @router.get("/v1/campus", tags=["System"])
 async def campus_snapshot():
-    import redis.asyncio as aioredis
-
     from ...bot_location import resolve_locations
     from ...campus_events import SEQ_KEY, version_of, visibility
     from ...harness_versions import read_all, read_latest
@@ -161,8 +160,7 @@ async def campus_snapshot():
     previews: dict[str, dict] | None = None
     harness_slots: list[dict] | None = None
     try:
-        client = aioredis.from_url(service.config.REDIS_URL, decode_responses=True,
-                                   socket_timeout=2.0, socket_connect_timeout=2.0)
+        client = connect_async(service.config.REDIS_URL)
         seq = int(await client.get(SEQ_KEY) or 0)
     except Exception:
         log.warning("campus: redis unavailable", exc_info=True)

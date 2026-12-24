@@ -23,6 +23,8 @@ from typing import Any, Callable
 from sqlalchemy import and_, column, or_, table, union
 from sqlmodel import Session, select
 
+from ..redis_clients import publish_ui_event
+
 logger = logging.getLogger(__name__)
 
 RESOLVED_BY = "system:private-session-ended"
@@ -80,7 +82,7 @@ def sweep(engine: Any = None, *, holds: Callable[[str, str | None], bool] | None
     if approvals or questions:
         logger.info("Blanked %d approvals and %d questions of ended private sessions", approvals, questions)
     for event in (*approval_events, *question_events):
-        (publish or _publish)(event["bot_id"], event["user_id"], event)
+        (publish or publish_ui_event)(event["bot_id"], event["user_id"], event)
     return approvals + questions
 
 
@@ -168,18 +170,3 @@ def _sweep_questions(session: Session, holds: Callable[[str, str | None], bool])
         _blank(row, QUESTION_TEXT)
         session.add(row)
     return len(rows), events
-
-
-def _publish(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
-    """Close the card in open windows. Best-effort: the row is already closed."""
-    from agent_bridge.user_events import publish_user_event
-
-    from .private_streams import _connect
-
-    try:
-        client = _connect()
-        if client is not None:
-            with client:
-                publish_user_event(client, bot_id, user_id, json.dumps(event, default=str))
-    except Exception:  # noqa: BLE001
-        logger.warning("could not publish %s for an ended private session", event["_type"], exc_info=True)

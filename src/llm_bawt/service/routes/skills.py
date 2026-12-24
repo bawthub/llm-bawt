@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ...skills.service import SkillService, SkillServiceError
 from ..dependencies import get_bot_profile_store, get_service
 from .service_auth import require_service_token
+from ...redis_clients import connect_async
 
 router = APIRouter()
 
@@ -72,14 +73,12 @@ async def skill_bundles():
 async def _bridge_bundles() -> list[dict]:
     import logging
 
-    import redis.asyncio as aioredis
 
     from ...harness_versions import read_all
 
     client = None
     try:
-        client = aioredis.from_url(get_service().config.REDIS_URL, decode_responses=True,
-                                   socket_timeout=2.0, socket_connect_timeout=2.0)
+        client = connect_async(get_service().config.REDIS_URL)
         rows = list((await read_all(client)).values())
     except Exception:
         logging.getLogger(__name__).warning("skills: bridge bundles unavailable", exc_info=True)

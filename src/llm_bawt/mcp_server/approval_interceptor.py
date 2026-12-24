@@ -39,6 +39,7 @@ from .task_association import (
     current_mcp_request_context,
     current_task_turn_capability,
 )
+from ..redis_clients import publish_ui_event
 
 logger = logging.getLogger(__name__)
 
@@ -200,30 +201,8 @@ class ApprovalAwareFastMCP(MCPServer):
             return
         # The DB row is authoritative. Redis is a live fanout optimization and
         # may be unavailable during exactly the restart scenarios ops exists for.
-        try:
-            import redis.asyncio as aioredis
-
-            from agent_bridge.user_events import publish_user_event
-            from ..utils.config import Config
-
-            config = getattr(self, "_approval_config", None) or Config()
-            self._approval_config = config
-            if not config.REDIS_URL:
-                return
-            client = aioredis.from_url(config.REDIS_URL, decode_responses=True)
-            try:
-                await publish_user_event(
-                    client, payload["bot_id"], payload["user_id"],
-                    json.dumps(payload, ensure_ascii=False, default=str),
-                )
-            finally:
-                await client.aclose()
-        except Exception:
-            logger.warning(
-                "MCP approval committed but live publish failed id=%s",
-                payload.get("request_id"),
-                exc_info=True,
-            )
+        await asyncio.to_thread(publish_ui_event, payload["bot_id"], payload["user_id"], payload,
+                                getattr(self, "_approval_config", None))
 
     async def call_approved_tool(
         self,

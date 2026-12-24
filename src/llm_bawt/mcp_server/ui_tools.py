@@ -15,6 +15,7 @@ from llm_bawt.task_refs import task_ref
 from .bot_access_identity import signed_caller
 from .registry import mcp
 from .tool_access import Access
+from ..redis_clients import connect_async, redis_url
 
 log = logging.getLogger(__name__)
 
@@ -29,14 +30,10 @@ _RESULTS = {
 
 
 async def _publish(event: dict) -> str:
-    import redis.asyncio as aioredis
-
-    from llm_bawt.utils.config import Config
-
-    url = Config().REDIS_URL
+    url = redis_url()
     if not url:
         raise RuntimeError("live events unavailable")
-    client = aioredis.from_url(url, decode_responses=True, socket_connect_timeout=2.0)
+    client = connect_async(url, read_timeout=None)  # waits for the window's answer
     try:
         return await nav.publish_and_wait(client, event)
     finally:

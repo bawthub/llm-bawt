@@ -79,7 +79,7 @@ def test_system_event_outbox_publishes_on_wake_not_on_the_backstop(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(system_event_outbox.redis.Redis, "from_url", staticmethod(lambda *a, **k: Client()))
+    monkeypatch.setattr(system_event_outbox, "connect", lambda _url: Client())
 
     async def main():
         hub, emitter = WakeHub(), Emitter()

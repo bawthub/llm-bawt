@@ -13,7 +13,6 @@ from agent_bridge.consumer_group import GroupReader
 from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.ui_stream import UiStreamReader
-from llm_bawt import campus_events
 from llm_bawt.sessions import persistence as sp
 from llm_bawt.sessions import private_streams as ps
 
@@ -29,7 +28,7 @@ def redis(monkeypatch):
         return fakeredis.FakeRedis(server=server, decode_responses=True)
 
     now = [0.0]
-    monkeypatch.setattr(campus_events, "_redis", connect)
+    monkeypatch.setattr(ps, "app_redis", connect)
     monkeypatch.setattr(sp, "_lookup_private", lambda sid: sid.startswith("priv"))
     monkeypatch.setattr(sp, "PRIVATE_HISTORY", sp.PrivateHistoryStore(clock=lambda: now[0]))
     monkeypatch.setattr(sp, "_publish_command", lambda *a: None)
@@ -142,17 +141,17 @@ def test_an_ended_turn_is_forgotten_after_a_day(redis):
 
 
 def test_a_redis_outage_is_made_up_for(redis, monkeypatch):
-    connect = campus_events._redis
+    connect = ps.app_redis
 
     def down(config=None):
         raise RedisDown("down")
 
-    monkeypatch.setattr(campus_events, "_redis", down)
+    monkeypatch.setattr(ps, "app_redis", down)
     sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
     say(redis, "t1")
     _explicit(redis)  # nothing can be deleted yet, and ending still works
     assert MARKER in dump(redis)
-    monkeypatch.setattr(campus_events, "_redis", connect)
+    monkeypatch.setattr(ps, "app_redis", connect)
     ps.sweep_quietly()
     assert MARKER not in dump(redis)
 
@@ -297,7 +296,7 @@ def test_only_the_web_server_can_say_who_is_signed_in(monkeypatch):
 
 def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):
     """Its text would outlive the only record that it must be deleted."""
-    connect = campus_events._redis
+    connect = ps.app_redis
 
     def down(config=None):
         raise RedisDown("down")
@@ -313,11 +312,11 @@ def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):
         with pytest.raises(ps.NotListed):
             ps.note_run("run-t1", "priv-1", "t1")
         ps.note_run("run-t1", "priv-1", "t1", resumed=True)
-        monkeypatch.setattr(campus_events, "_redis", connect)
+        monkeypatch.setattr(ps, "app_redis", connect)
         await turn_worker(publish)._publish_unified({"turn_id": "t1"})  # lists itself first
         assert redis.xlen(EVENTS) == 2 and redis.hexists(ps.REGISTRY, "turn:t1")
 
-    monkeypatch.setattr(campus_events, "_redis", down)
+    monkeypatch.setattr(ps, "app_redis", down)
     asyncio.run(scenario())
 
 
@@ -414,8 +413,10 @@ def test_a_window_that_was_away_is_told_it_missed_something(redis):
 
 
 def test_a_deleted_bots_streams_are_not_brought_back(redis, monkeypatch):
+    from llm_bawt import bot_reference_sweep
     from llm_bawt.bot_reference_sweep import clear_redis_streams
 
+    monkeypatch.setattr(bot_reference_sweep, "app_redis", ps.app_redis)
     # What Redis 7 answers when XREADGROUP names a deleted stream; fakeredis words it differently.
     monkeypatch.setattr(fakeredis._msgs, "XGROUP_KEY_NOT_FOUND_MSG",
                         "NOGROUP No such key 'events:gone:user' or consumer group 'persist:tools' "

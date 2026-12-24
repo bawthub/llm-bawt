@@ -3,7 +3,8 @@
 import time
 from types import SimpleNamespace
 
-from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX, UNIFIED_STREAM_MAXLEN
+import fakeredis
+
 from llm_bawt.ops import restart_announce
 from llm_bawt.ops.service import OpsService
 
@@ -58,6 +59,10 @@ def test_no_redis_means_no_publish():
     assert restart_announce.redis_announcer(SimpleNamespace(REDIS_URL=None), SimpleNamespace(engine=None))() is False
 
 
-def test_stream_matches_app_stream():
-    assert restart_announce.CONFIG_STREAM == f"{UNIFIED_EVENTS_PREFIX}system:__config__"
-    assert restart_announce.CONFIG_STREAM_MAXLEN == UNIFIED_STREAM_MAXLEN
+def test_the_announcement_goes_to_every_window(monkeypatch):
+    client = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(restart_announce, "connect", lambda _url, timeout: client)
+    monkeypatch.setattr("llm_bawt.ops.live_jobs.live_jobs_snapshot", lambda _store: [])
+    store = SimpleNamespace(engine=object())
+    assert restart_announce.redis_announcer(SimpleNamespace(REDIS_URL="redis://unused"), store)() is True
+    assert client.xlen("events:system:__config__") == 1

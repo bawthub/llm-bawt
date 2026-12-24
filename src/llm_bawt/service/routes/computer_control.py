@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ... import computer_control as control
 from ..dependencies import get_service
 from .sessions import _resolve_user
+from ...redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +33,6 @@ class ComputerReply(BaseModel):
 @router.post("/{request_id}/reply")
 async def reply_computer(request_id: str, body: ComputerReply, user: str | None = Query(None)):
     """Accept one companion's reply. Unknown, closed, taken or another user's request: 404."""
-    import redis.asyncio as aioredis
 
     user_id = _resolve_user(user)
     if not control.valid_request_id(request_id):
@@ -44,8 +44,7 @@ async def reply_computer(request_id: str, body: ComputerReply, user: str | None 
     url = get_service().config.REDIS_URL
     if not url:
         raise HTTPException(status_code=503, detail="live events unavailable")
-    client = aioredis.from_url(url, decode_responses=True, socket_timeout=5.0,
-                               socket_connect_timeout=2.0)
+    client = connect_async(url, read_timeout=5.0)
     try:
         accepted = await control.record_reply(
             client, request_id=request_id, bot_id=body.bot_id.strip().lower(), user_id=user_id,

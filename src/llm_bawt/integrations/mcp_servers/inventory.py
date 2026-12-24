@@ -10,6 +10,8 @@ import json
 import re
 from typing import Any
 
+from ...redis_clients import connect_async
+
 KEY_RE = re.compile(r"^agent:mcp_inventory:([A-Za-z0-9_.-]+):([a-z0-9_-]+)$")
 _FIELDS = ("name", "transport", "target")
 
@@ -52,10 +54,8 @@ async def read(client: Any) -> list[dict]:
 
 async def read_inventory(redis_url: str) -> list[dict] | None:
     """The merged rows, or None when Redis can't be read (shown as unknown, not empty)."""
-    import redis.asyncio as aioredis
 
-    client = aioredis.from_url(redis_url, decode_responses=True,
-                               socket_timeout=2.0, socket_connect_timeout=2.0)
+    client = connect_async(redis_url)
     try:
         return await read(client)
     except Exception:

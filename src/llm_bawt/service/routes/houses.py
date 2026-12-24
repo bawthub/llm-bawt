@@ -25,6 +25,7 @@ from ...task_turn_context import (TASK_TURN_CONTEXT_HEADER, TaskTurnContext, Tas
                                   open_task_turn_context)
 from ..dependencies import get_bot_profile_store, get_service
 from .service_auth import NO_STORE, read_body
+from ...redis_clients import connect
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["System"])
@@ -49,10 +50,8 @@ def _caller(request: Request) -> str:
 
 def _state() -> house_tenancy.HouseState:
     """Read live routing state; an unreadable Redis refuses (503), never guesses."""
-    import redis
 
-    client = redis.Redis.from_url(get_service().config.REDIS_URL, decode_responses=True,
-                                  socket_timeout=2.0, socket_connect_timeout=2.0)
+    client = connect(get_service().config.REDIS_URL)
     from ...house_pool_config import configured_pool
 
     try:
@@ -120,7 +119,6 @@ def _previews(houses: list[str]) -> dict[str, dict[str, Any]]:
     not share a number); ``preview`` is the published value (branch, commit,
     up), null when none runs, ``"unknown"`` when Redis can't be read.
     """
-    import redis
 
     from ...house_pool_config import configured_pool
     from ...house_watcher import parse_preview
@@ -128,8 +126,7 @@ def _previews(houses: list[str]) -> dict[str, dict[str, Any]]:
     hosts = {h["id"]: h["preview_host"] for h in configured_pool() or []}
     out = {house: {"preview_host": hosts.get(house), "preview": "unknown"} for house in houses}
     try:
-        client = redis.Redis.from_url(get_service().config.REDIS_URL, decode_responses=True,
-                                      socket_timeout=2.0, socket_connect_timeout=2.0)
+        client = connect(get_service().config.REDIS_URL)
         try:
             for house in houses:
                 out[house]["preview"] = parse_preview(client.get(f"agent:house:{house}:preview"))

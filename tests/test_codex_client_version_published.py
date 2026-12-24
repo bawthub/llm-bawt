@@ -23,6 +23,9 @@ class FakeRedis:
     def get(self, key):
         return self.data.get(key)
 
+    def close(self):
+        pass
+
 
 def _rec(cli):
     return json.dumps({"versions": {"schema": 1, "harness": {"openai-codex-cli-bin": cli,
@@ -32,7 +35,7 @@ def _rec(cli):
 @pytest.fixture
 def redis(monkeypatch):
     holder = {"client": FakeRedis({})}
-    monkeypatch.setattr("llm_bawt.campus_events._redis", lambda _config=None: holder["client"])
+    monkeypatch.setattr("llm_bawt.service.model_discovery.app_redis", lambda _config=None: holder["client"])
     return holder
 
 

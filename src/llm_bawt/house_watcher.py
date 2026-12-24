@@ -36,6 +36,8 @@ import re
 import time
 from typing import Any
 
+from .redis_clients import connect_async
+
 log = logging.getLogger(__name__)
 
 LEASE_RE = re.compile(r"^agent:house:([a-z0-9][a-z0-9-]{0,30}):lease:([a-z0-9_-]+)$")
@@ -357,8 +359,6 @@ class HouseWatcher:
                 log.warning("house recreation reconciliation failed", exc_info=True)
 
     async def run(self) -> str:
-        import redis.asyncio as aioredis
-
         from .service.runtime_health import this_loop
 
         url = getattr(self.config, "REDIS_URL", None)
@@ -367,7 +367,7 @@ class HouseWatcher:
         health = this_loop()
         first = True
         while True:
-            client = aioredis.from_url(url, decode_responses=True)
+            client = connect_async(url, read_timeout=None)
             pubsub = client.pubsub()
             recreation_watch = asyncio.create_task(self._watch_recreating(client))
             try:

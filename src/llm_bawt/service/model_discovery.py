@@ -13,6 +13,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +28,8 @@ from agent_bridge.chatgpt_models import (
 from ..utils.config import Config
 from .curated_models import CURATED_CLAUDE_MODELS, CURATED_KEY, curated_claude_rows
 from llm_bawt.settings_locations import MODELS_SETTINGS
+
+from ..redis_clients import app_redis
 
 logger = logging.getLogger(__name__)
 
@@ -372,21 +375,20 @@ def published_codex_cli_version(config: Config | None = None) -> str | None:
     the caller falls back to ``CODEX_CLIENT_VERSION``.
     """
     try:
-        from ..campus_events import _redis
-
-        client = _redis(config)
+        client = app_redis(config)
         if client is None:
             return None
         best: tuple[tuple[int, ...], str] | None = None
-        for key in client.scan_iter(match=MANSION_VERSIONS_PATTERN, count=100):
-            try:
-                record = json.loads(client.get(key) or "")
-                version = record["versions"]["harness"][CODEX_CLI_PACKAGE]
-            except (ValueError, TypeError, KeyError):
-                continue
-            parsed = _version_key(version)
-            if parsed and (best is None or parsed > best[0]):
-                best = (parsed, version)
+        with closing(client):
+            for key in client.scan_iter(match=MANSION_VERSIONS_PATTERN, count=100):
+                try:
+                    record = json.loads(client.get(key) or "")
+                    version = record["versions"]["harness"][CODEX_CLI_PACKAGE]
+                except (ValueError, TypeError, KeyError):
+                    continue
+                parsed = _version_key(version)
+                if parsed and (best is None or parsed > best[0]):
+                    best = (parsed, version)
         return best[1] if best else None
     except Exception:
         logger.debug("published codex CLI version unavailable", exc_info=True)

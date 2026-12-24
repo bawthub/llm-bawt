@@ -27,6 +27,7 @@ from typing import Any
 from agent_bridge.houses import lease_key, normalize_house
 
 from .bot_types import normalize_bot_type
+from .redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 
@@ -103,12 +104,10 @@ async def read_locations(rows: list[Any]) -> dict[str, dict]:
         return await resolve_locations(rows, None)
     client = None
     try:
-        import redis.asyncio as aioredis
-
         from .utils.config import Config
 
         url = Config().REDIS_URL
-        client = aioredis.from_url(url, decode_responses=True) if url else None
+        client = connect_async(url) if url else None
     except Exception:
         log.warning("bot location: redis unavailable", exc_info=True)
     try:

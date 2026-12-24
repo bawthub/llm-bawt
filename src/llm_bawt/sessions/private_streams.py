@@ -25,6 +25,8 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 
+from ..redis_clients import app_redis
+
 if TYPE_CHECKING:
     from .persistence import SessionPersistence
 
@@ -40,12 +42,6 @@ _sweep_lock = threading.Lock()
 _unsaved_lock = threading.Lock()
 #: Entries Redis has not accepted yet; the next note or sweep saves them.
 _unsaved: dict[str, str] = {}
-
-
-def _connect() -> Any:
-    from ..campus_events import _redis
-
-    return _redis()
 
 
 def note_turn(turn_id: str | None, session_id: str, bot_id: str | None, user_id: str | None) -> None:
@@ -78,7 +74,7 @@ def _listed(name: str) -> bool:
     if name not in _unsaved:
         return True
     try:
-        client = _connect()
+        client = app_redis()
         if client is not None:
             with client:
                 _save_unsaved(client)
@@ -134,7 +130,7 @@ def sweep(client: Any = None, *, holds: Callable[[str, str | None], bool] | None
 
         holds = PRIVATE_HISTORY.holds
     owned = client is None
-    client = client if client is not None else _connect()
+    client = client if client is not None else app_redis()
     if client is None:
         return 0
     try:

@@ -5,13 +5,10 @@ advances the same durable state machine; no thread or local checkout is needed.
 """
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from typing import Any
 
-import redis
-from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX, UNIFIED_STREAM_MAXLEN
 
 from . import actions
 from .executor import DispatchResult, Executor, ExecutorError, ReconcileResult
@@ -22,6 +19,7 @@ from .release_spec import RELEASE_EXECUTOR_KIND
 from .release_store import ReleaseStore
 from .service import OpsService
 from .store import OpsStore
+from ..redis_clients import publish_ui_event
 
 logger = logging.getLogger(__name__)
 
@@ -86,22 +84,6 @@ class ReleaseExecutor(Executor):
             raise ExecutorError(f"release reconciliation unavailable: {exc}") from exc
 
 
-def _redis_approval_publisher(redis_url: str):
-    """Best-effort live card; the persisted approval row remains authoritative."""
-    def publish(payload: dict) -> None:
-        if not redis_url:
-            return
-        client = redis.Redis.from_url(redis_url, decode_responses=True,
-                                      socket_timeout=1.0, socket_connect_timeout=1.0)
-        try:
-            client.xadd(f"{UNIFIED_EVENTS_PREFIX}{payload['bot_id']}:{payload['user_id']}",
-                        {"payload": json.dumps(payload, ensure_ascii=False)},
-                        maxlen=UNIFIED_STREAM_MAXLEN, approximate=True)
-        finally:
-            client.close()
-    return publish
-
-
 def build_ops_service(config, store: OpsStore | None = None, *,
                       approvals: Callable[[], Any], gateway=None, publisher=None) -> OpsService:
     """Register release execution in both the app and the independent pump.
@@ -116,7 +98,8 @@ def build_ops_service(config, store: OpsStore | None = None, *,
         ops=service,
         gateway=gateway or HttpGitHubWorkflowGateway(),
         approvals=approvals,
-        publisher=publisher if publisher is not None else _redis_approval_publisher(config.REDIS_URL),
+        publisher=publisher if publisher is not None else (
+            lambda event: publish_ui_event(event["bot_id"], event["user_id"], event, config)),
     )
     service.register_executor(ReleaseExecutor(coordinator))
     # TASK-1489: the operator freeze writes gates on the ops store's database.

@@ -30,6 +30,7 @@ from typing import Any, Iterable
 from ..mcp_server.registry import tools_registration_complete
 from ..ops.approved_admission import ADMISSION_WINDOW_SECONDS
 from .http_errors import client_error_text
+from ..redis_clients import connect
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +72,7 @@ def check_redis(url: str) -> dict:
     if not url:
         return _check("redis", DOWN, "REDIS_URL is not configured")
     try:
-        import redis
-
-        client = redis.Redis.from_url(url, socket_timeout=2.0, socket_connect_timeout=2.0)
+        client = connect(url)
         try:
             client.ping()
         finally:

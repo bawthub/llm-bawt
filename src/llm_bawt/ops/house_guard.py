@@ -29,6 +29,7 @@ from ..house_retirement import RESERVATIONS, reservations
 from ..house_tenancy import lock_house_assignments
 
 from .worker import target_selector
+from ..redis_clients import connect
 
 #: Container actions on a house. ``pull`` touches no container. TASK-2406: a
 #: same-image config reconcile recreates the house, so it is guarded too, and
@@ -127,10 +128,8 @@ def occupancy_reader(config: Any, engine: Any) -> Callable[[str], list[str]]:
         url = getattr(config, "REDIS_URL", None) if config is not None else None
         if engine is None or not url:
             raise HouseOccupancyUnverifiable("no database or Redis to read occupancy from")
-        import redis
 
-        client = redis.Redis.from_url(url, decode_responses=True, socket_timeout=2.0,
-                                      socket_connect_timeout=2.0)
+        client = connect(url)
         try:
             return read_occupancy(engine, client, house)
         finally:

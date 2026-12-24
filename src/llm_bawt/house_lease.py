@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .bot_profile_changes import ProfileWriteConflict
+from .redis_clients import connect
 
 logger = logging.getLogger(__name__)
 
@@ -184,12 +185,7 @@ def _while_vacant(config: Any, house: str, action):
 
 def _publish(config: Any, action):
     try:
-        import redis
-
-        client = redis.Redis.from_url(
-            config.REDIS_URL, decode_responses=True,
-            socket_timeout=2.0, socket_connect_timeout=2.0,
-        )
+        client = connect(config.REDIS_URL)
         try:
             return action(client)
         finally:

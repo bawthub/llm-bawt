@@ -12,6 +12,8 @@ import httpx
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
 from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
+from ..redis_clients import connect
+
 logger = logging.getLogger(__name__)
 
 BRAVE_API_BASE = "https://api.search.brave.com/res/v1"
@@ -120,13 +122,11 @@ class PacingBusy(Exception):
 
 def _default_redis() -> Any:
     try:
-        import redis
-
         from ..utils.config import Config
         url = getattr(Config(), "REDIS_URL", None)
         if not url:
             return None
-        return redis.Redis.from_url(url, socket_timeout=1.0, socket_connect_timeout=1.0)
+        return connect(url, timeout=1.0)
     except Exception:  # noqa: BLE001 — pacing degrades to process-local
         logger.warning("Brave pacing: Redis unavailable, pacing within this process only")
         return None

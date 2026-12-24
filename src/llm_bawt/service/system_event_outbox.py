@@ -6,10 +6,10 @@ import asyncio
 import logging
 import time
 
-import redis
 
 from ..system_events import SystemEventEmitter
 from .commit_wake import BACKSTOP_SECONDS, wait_for_wake
+from ..redis_clients import connect
 
 logger = logging.getLogger(__name__)
 OUTBOX_INTERVAL_SECONDS = 2
@@ -25,8 +25,7 @@ async def run_system_event_outbox(
     Redis and SQLAlchemy are synchronous here, so the entire batch runs in a
     worker thread. Redis timeouts bound how long a locked batch holds a DB slot.
     """
-    client = redis.Redis.from_url(redis_url, decode_responses=True,
-                                  socket_connect_timeout=2, socket_timeout=2)
+    client = connect(redis_url)
     from .runtime_health import this_loop
 
     health = this_loop()

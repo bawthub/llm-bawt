@@ -8,10 +8,11 @@ Publication is best-effort: a missed event heals on the next app resync.
 """
 from __future__ import annotations
 
-import json
 import logging
 import time
 from typing import Any
+
+from ..redis_clients import publish_ui_event
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +25,6 @@ def session_updated_event(bot_id: str, user_id: str, session: dict[str, Any]) ->
         "session": session,
         "ts": time.time(),
     }
-
-
-def _stream_key(bot_id: str, user_id: str) -> str:
-    from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
-
-    return f"{UNIFIED_EVENTS_PREFIX}{bot_id}:{user_id}"
 
 
 async def publish_session_updated(bot_id: str, user_id: str | None,
@@ -60,7 +55,7 @@ def publish_title_sync(bot_id: str, user_id: str | None, session_id: str,
                "session_metadata": {"title": title, "title_source": title_source}}
     if not user_id:
         return
-    _publish_from_thread(bot_id, user_id, session_updated_event(bot_id, user_id, session))
+    publish_ui_event(bot_id, user_id, session_updated_event(bot_id, user_id, session))
 
 
 def publish_messages_removed(bot_id: str, user_id: str | None, message_ids: list[str],
@@ -72,7 +67,7 @@ def publish_messages_removed(bot_id: str, user_id: str | None, message_ids: list
     """
     if not user_id or not (message_ids or turn_id):
         return
-    _publish_from_thread(bot_id, user_id, {
+    publish_ui_event(bot_id, user_id, {
         "_type": "messages_removed",
         "bot_id": bot_id,
         "user_id": user_id,
@@ -91,7 +86,7 @@ def publish_reply_heard(bot_id: str, user_id: str | None, message_id: str | None
     """
     if not user_id or not message_id:
         return
-    _publish_from_thread(bot_id, user_id, {
+    publish_ui_event(bot_id, user_id, {
         "_type": "reply_heard",
         "bot_id": bot_id,
         "user_id": user_id,
@@ -104,30 +99,6 @@ def publish_reply_heard(bot_id: str, user_id: str | None, message_id: str | None
 
 def publish_dream(bot_id: str, user_id: str, dream: dict[str, Any]) -> None:
     """A dream was saved (TASK-4061). Carries the dream; it is not a message or activity."""
-    _publish_from_thread(bot_id, user_id, {
+    publish_ui_event(bot_id, user_id, {
         "_type": "dream", "bot_id": bot_id, "user_id": user_id, "dream": dream, "ts": time.time(),
     })
-
-
-def _publish_from_thread(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
-    """Best-effort publish from a worker thread, with its own short-lived client."""
-    try:
-        import redis
-
-        from agent_bridge.publisher import UNIFIED_STREAM_MAXLEN
-
-        from ..utils.config import Config
-
-        url = Config().REDIS_URL
-        if not url:
-            return
-        client = redis.Redis.from_url(url, socket_connect_timeout=2.0, socket_timeout=2.0)
-        try:
-            payload = json.dumps(event, ensure_ascii=False, default=str)
-            client.xadd(_stream_key(bot_id, user_id), {"payload": payload},
-                        maxlen=UNIFIED_STREAM_MAXLEN, approximate=True)
-        finally:
-            client.close()
-    except Exception:
-        logger.warning("%s publish failed for %s/%s", event["_type"], bot_id, user_id,
-                       exc_info=True)

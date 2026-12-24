@@ -123,7 +123,7 @@ def test_a_chat_page_carries_the_dreams_that_followed_its_messages(dreamt):
 
 def test_a_saved_dream_is_sent_to_open_windows(dreamt, monkeypatch):
     sent = []
-    monkeypatch.setattr("llm_bawt.sessions.session_events._publish_from_thread",
+    monkeypatch.setattr("llm_bawt.sessions.session_events.publish_ui_event",
                         lambda bot, user, event: sent.append((bot, user, event)))
     job._show(dreamt.engine, dreamt.held)
     [(bot, user, event)] = sent

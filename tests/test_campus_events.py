@@ -257,7 +257,7 @@ class _Redis:
 
 def test_hidden_bots_are_not_published(monkeypatch):
     client = _Redis({LEASE_H1})
-    monkeypatch.setattr(ce, "_redis", lambda config=None: client)
+    monkeypatch.setattr(ce, "app_redis", lambda config=None: client)
     monkeypatch.setattr(ce, "visibility", lambda config=None: lambda slug: slug != "secret")
     ce.emit_tenancy_changes([("secret", fields(), fields("h1"), "", 5),
                              ("open", fields(), fields("h1"), "", 6)])
@@ -267,7 +267,7 @@ def test_hidden_bots_are_not_published(monkeypatch):
 def test_late_publication_is_older_by_version(monkeypatch):
     """Commit order h1 (v1) then h2 (v2), published h2 first: versions still order them."""
     client = _Redis({LEASE_H1, "agent:house:h2:lease:claude-code"})
-    monkeypatch.setattr(ce, "_redis", lambda config=None: client)
+    monkeypatch.setattr(ce, "app_redis", lambda config=None: client)
     monkeypatch.setattr(ce, "visibility", lambda config=None: lambda slug: True)
     ce.emit_tenancy_changes([("b", fields("h1"), fields("h2"), "", 2)])
     ce.emit_tenancy_changes([("b", fields(), fields("h1"), "", 1)])

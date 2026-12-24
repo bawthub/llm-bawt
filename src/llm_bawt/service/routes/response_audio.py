@@ -13,7 +13,6 @@ existing per-bot user event stream; clients refresh from that, from
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from typing import Optional
@@ -34,6 +33,7 @@ from ...media.response_audio import (
 from ...media.store import MediaAssetNotFound, get_media_store
 from ..request_body import capped_route
 from .service_auth import read_body, require_service_token
+from ...redis_clients import publish_ui_event
 
 logger = logging.getLogger(__name__)
 
@@ -67,24 +67,8 @@ def _entity(user_id: Optional[str]) -> str:
 
 def _publish(row: dict) -> None:
     """Best-effort status event on the owner's existing user stream."""
-    try:
-        import redis as _redis
-
-        from agent_bridge.user_events import publish_user_event
-
-        from ...utils.config import config
-
-        client = _redis.Redis.from_url(
-            config.REDIS_URL, decode_responses=True, socket_timeout=1.0, socket_connect_timeout=1.0,
-        )
-        try:
-            payload = {"_type": "response_audio", "bot_id": row["bot_id"],
-                       "turn_id": row["turn_id"], **public_view(row)}
-            publish_user_event(client, row["bot_id"], row["owner_user_id"], json.dumps(payload))
-        finally:
-            client.close()
-    except Exception as e:  # nonfatal: resync and lookup still converge
-        logger.warning("response_audio event publish failed: %s", e)
+    publish_ui_event(row["bot_id"], row["owner_user_id"], {
+        "_type": "response_audio", "bot_id": row["bot_id"], "turn_id": row["turn_id"], **public_view(row)})
 
 
 # ---------------------------------------------------------------------------

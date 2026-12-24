@@ -35,6 +35,7 @@ from ..canonical import (
     STATUS_OK,
     STATUS_USAGE_STALE,
 )
+from ....redis_clients import connect_async, redis_url
 
 logger = logging.getLogger(__name__)
 
@@ -194,20 +195,8 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
         scope = await asyncio.to_thread(self.report_identity)
         if not scope:
             return None
-        url = (
-            os.getenv("LLM_BAWT_REDIS_URL")
-            or os.getenv("REDIS_URL")
-            or "redis://redis:6379/0"
-        )
         try:
-            import redis.asyncio as redis
-
-            client = redis.from_url(
-                url,
-                decode_responses=True,
-                socket_timeout=2,
-                socket_connect_timeout=2,
-            )
+            client = connect_async(redis_url())
             try:
                 raw = await client.get(snapshot_key(scope))
             finally:
@@ -227,21 +216,8 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
         scope = snap.get("account_scope")
         if not scope:
             return
-        url = (
-            os.getenv("LLM_BAWT_REDIS_URL")
-            or os.getenv("REDIS_URL")
-            or "redis://redis:6379/0"
-        )
         try:
-            import redis.asyncio as redis
-
-            client = redis.from_url(
-                url,
-                encoding="utf-8",
-                decode_responses=True,
-                socket_timeout=2,
-                socket_connect_timeout=2,
-            )
+            client = connect_async(redis_url())
             try:
                 await client.set(snapshot_key(scope), json.dumps(snap), ex=_TTL_SECONDS)
             finally:
