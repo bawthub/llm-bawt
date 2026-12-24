@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
+from tests.bot_tag_fixtures import ensure_tag_tables
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -18,6 +19,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def engine():
     from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
     from llm_bawt.ops.store import OpsStore
+    from llm_bawt.runtime_settings import BotProfileStore
     from llm_bawt.service.delivery_failure_notice import ensure_failure_notice_schema
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.turn_logs import TurnLogStore
@@ -26,8 +28,11 @@ def engine():
     engine = InterBotDeliveryStore(config).engine
     TurnLogStore(config)
     OpsStore(config)
+    BotProfileStore(config)
     create_scheduler_tables(engine)
     ensure_failure_notice_schema(engine)
+    with engine.begin() as conn:
+        ensure_tag_tables(conn)
     return engine
 
 
