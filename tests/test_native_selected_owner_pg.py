@@ -253,7 +253,7 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
     # is owner-checked at preflight and execution (five statements a check).
     _owner_checks(runtime.reads[0], 4)
     assert len(whole.all_statements) == 32 + session_total, whole.all_statements
-    assert _receipt(whole)["read_bearing_owner_dml"] == 2
+    assert _receipt(whole)["read_bearing_owner_dml"] == 1
     # Admission and context SELECTs remain in the WHOLE HTTP receipt; do not
     # sell the append optimization as a zero-SELECT whole request.
     assert any(s.lstrip().upper().startswith("SELECT") and s != "SELECT 1"

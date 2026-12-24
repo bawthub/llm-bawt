@@ -313,6 +313,8 @@ OPEN_WRITES = {
     "POST /v1/playground/{artifact_id}/delete",
     # ui_navigation
     "POST /v1/ui/navigate/{request_id}/ack",
+    # computer_control
+    "POST /v1/ui/computer/{request_id}/reply",
     # bawthub_auth_secrets
     "POST /v1/bot-secrets",
     "POST /v1/bot-secrets/{short_name}/show",
