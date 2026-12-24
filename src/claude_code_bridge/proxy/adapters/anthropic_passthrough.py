@@ -43,12 +43,8 @@ from ..errors import (
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ..text_only_images import without_images
-from llm_bawt.settings_locations import MODELS_SETTINGS
-from ...provider_key_broker import (
-    BrokerKeyError,
-    BrokerKeyNotInstalled,
-    fetch_provider_api_key,
-)
+from ..stream_idle import cut_when_idle
+from ...provider_key_broker import provider_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +99,10 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     DEFAULT_BASE_URL: ClassVar[str] = ""
     #: Env var that overrides :attr:`DEFAULT_BASE_URL`.
     BASE_URL_ENV: ClassVar[str] = ""
-    #: Env vars searched in order for the API key.
+    #: Legacy env vars, searched in order when the app has no stored key.
     API_KEY_ENVS: ClassVar[tuple[str, ...]] = ()
-    #: App provider id whose stored key the broker serves (TASK-1476). When
-    #: set, the broker is asked first on every call and :attr:`API_KEY_ENVS`
-    #: apply only when it answers that no key is stored (503).
+    #: App provider id whose stored key the broker serves (TASK-1476), asked
+    #: first on every call.
     BROKER_PROVIDER_ID: ClassVar[str] = ""
     #: Human label used in log lines and the missing-key error.
     LABEL: ClassVar[str] = ""
@@ -124,40 +119,9 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     # -- credentials -----------------------------------------------------
 
     def _api_key(self) -> str:
-        """The provider key: the app broker first, then the legacy env.
-
-        Blocking I/O; async callers run it off the event loop. Only the
-        broker's "nothing stored" answer lets the env key apply. Any other
-        broker failure (a disconnected or unreadable connection, the store
-        down, the app unreachable) is raised, so a stale env key can't mask it.
-        """
-        if self.BROKER_PROVIDER_ID:
-            try:
-                return fetch_provider_api_key(self.BROKER_PROVIDER_ID)
-            except BrokerKeyNotInstalled:
-                pass
-            except BrokerKeyError as exc:
-                raise RuntimeError(f"{self.LABEL} API key unavailable: {exc}") from exc
-        for env in self.API_KEY_ENVS:
-            key = os.getenv(env)
-            if key:
-                if self.BROKER_PROVIDER_ID:
-                    logger.warning(
-                        "Using %s from the bridge environment because no %s key "
-                        "is stored in the app (legacy)", env, self.LABEL,
-                    )
-                return key
-        if self.BROKER_PROVIDER_ID:
-            raise RuntimeError(
-                f"{self.LABEL} API key required: connect it in {MODELS_SETTINGS}."
-            )
-        primary, *aliases = self.API_KEY_ENVS
-        names = primary
-        if aliases:
-            names += f" (or {', '.join(aliases)})"
-        raise RuntimeError(
-            f"{self.LABEL} API key required: set {names} on the "
-            "claude-code-bridge container."
+        """The app broker's key, else a legacy env key. Blocking I/O."""
+        return provider_api_key(
+            self.BROKER_PROVIDER_ID, self.LABEL, legacy_envs=self.API_KEY_ENVS,
         )
 
     @classmethod
@@ -255,7 +219,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
             telemetry_enabled = True
             pending = b""
             try:
-                async for chunk in resp.aiter_bytes():
+                async for chunk in cut_when_idle(resp.aiter_bytes(), self.stream_idle_timeout):
                     if not chunk:
                         continue
                     if telemetry_enabled:

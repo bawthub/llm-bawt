@@ -17,9 +17,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from claude_code_bridge import provider_key_broker
 from claude_code_bridge.provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled
-from claude_code_bridge.proxy.adapters import anthropic_passthrough
-from claude_code_bridge.proxy.adapters import kimi_coding as kimi_proxy
 from claude_code_bridge.proxy.adapters.kimi_coding import KimiCodingAdapter
 from claude_code_bridge.proxy.adapters.moonshot import MoonshotAdapter
 from claude_code_bridge.proxy.adapters.zai import ZaiAdapter
@@ -421,7 +420,7 @@ def test_usage_cards_fail_closed_on_an_unusable_record(monkeypatch, adapter_cls,
 # --- bridge: broker-first proxy adapters -------------------------------------
 
 
-def _broker(monkeypatch, module, outcome):
+def _broker(monkeypatch, outcome):
     asked: list[str] = []
 
     def fake_fetch(provider_id):
@@ -430,52 +429,52 @@ def _broker(monkeypatch, module, outcome):
             raise outcome
         return outcome
 
-    monkeypatch.setattr(module, "fetch_provider_api_key", fake_fetch)
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", fake_fetch)
     return asked
 
 
 BRIDGE_CASES = [
-    (ZaiAdapter, anthropic_passthrough, "zai", "ZAI_API_KEY"),
-    (MoonshotAdapter, anthropic_passthrough, "moonshot", "MOONSHOT_API_KEY"),
-    (KimiCodingAdapter, kimi_proxy, "kimi-coding", "KIMI_CODING_API_KEY"),
+    (ZaiAdapter, "zai", "ZAI_API_KEY"),
+    (MoonshotAdapter, "moonshot", "MOONSHOT_API_KEY"),
+    (KimiCodingAdapter, "kimi-coding", "KIMI_CODING_API_KEY"),
 ]
 
 
-@pytest.mark.parametrize(("cls", "module", "provider_id", "env"), BRIDGE_CASES)
-def test_bridge_prefers_the_broker_key_over_env(monkeypatch, cls, module, provider_id, env):
+@pytest.mark.parametrize(("cls", "provider_id", "env"), BRIDGE_CASES)
+def test_bridge_prefers_the_broker_key_over_env(monkeypatch, cls, provider_id, env):
     monkeypatch.setenv(env, "env-key")
-    asked = _broker(monkeypatch, module, "stored-key")
+    asked = _broker(monkeypatch, "stored-key")
 
     assert cls()._api_key() == "stored-key"
     assert asked == [provider_id]
 
 
-@pytest.mark.parametrize(("cls", "module", "provider_id", "env"), BRIDGE_CASES)
-def test_bridge_uses_env_only_when_the_broker_has_no_key(monkeypatch, cls, module, provider_id, env):
+@pytest.mark.parametrize(("cls", "provider_id", "env"), BRIDGE_CASES)
+def test_bridge_uses_env_only_when_the_broker_has_no_key(monkeypatch, cls, provider_id, env):
     monkeypatch.setenv(env, "env-key")
-    _broker(monkeypatch, module, BrokerKeyNotInstalled("503"))
+    _broker(monkeypatch, BrokerKeyNotInstalled("503"))
 
     assert cls()._api_key() == "env-key"
 
 
-@pytest.mark.parametrize(("cls", "module", "provider_id", "env"), BRIDGE_CASES)
-def test_bridge_never_masks_a_broker_failure_with_env(monkeypatch, cls, module, provider_id, env):
+@pytest.mark.parametrize(("cls", "provider_id", "env"), BRIDGE_CASES)
+def test_bridge_never_masks_a_broker_failure_with_env(monkeypatch, cls, provider_id, env):
     monkeypatch.setenv(env, "env-key")
-    _broker(monkeypatch, module, BrokerKeyError(f"{provider_id} API-key broker returned 409"))
+    _broker(monkeypatch, BrokerKeyError(f"{provider_id} API-key broker returned 409"))
 
     with pytest.raises(RuntimeError, match="409"):
         cls()._api_key()
 
 
-@pytest.mark.parametrize(("cls", "module", "provider_id", "env"), BRIDGE_CASES)
-def test_bridge_reads_the_key_off_the_event_loop(monkeypatch, cls, module, provider_id, env):
+@pytest.mark.parametrize(("cls", "provider_id", "env"), BRIDGE_CASES)
+def test_bridge_reads_the_key_off_the_event_loop(monkeypatch, cls, provider_id, env):
     threads: list[int] = []
 
     def fake_fetch(_provider_id):
         threads.append(threading.get_ident())
         return "stored-key"
 
-    monkeypatch.setattr(module, "fetch_provider_api_key", fake_fetch)
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", fake_fetch)
 
     async def run():
         key, _base_url = await cls().authorize()

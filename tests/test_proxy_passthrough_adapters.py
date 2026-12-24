@@ -20,6 +20,7 @@ import gzip
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -27,7 +28,7 @@ import pytest
 from claude_code_bridge.proxy.adapters import lookup
 from claude_code_bridge.proxy.adapters.moonshot import MoonshotAdapter
 from claude_code_bridge.proxy.adapters.zai import ZaiAdapter
-from claude_code_bridge.proxy.adapters import anthropic_passthrough
+from claude_code_bridge import provider_key_broker
 from claude_code_bridge.provider_key_broker import BrokerKeyNotInstalled
 
 
@@ -41,7 +42,7 @@ def _no_broker_key(monkeypatch):
     def fake_fetch(provider_id):
         raise BrokerKeyNotInstalled(f"no {provider_id} key")
 
-    monkeypatch.setattr(anthropic_passthrough, "fetch_provider_api_key", fake_fetch)
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", fake_fetch)
 
 # One message_start (carrying a usage block the tap parses) + a stop event.
 def _sse(model: str) -> bytes:
@@ -239,30 +240,47 @@ def test_openrouter_sends_bearer():
 
 
 def test_openrouter_key_is_broker_only(monkeypatch):
-    """The DB-driven key is the whole point (TASK-822): no env-var fallback,
-    and a missing broker URL fails loudly rather than silently reading env."""
+    """The DB-driven key is the whole point (TASK-822): no env-var fallback."""
     from claude_code_bridge.proxy.adapters.openrouter import OpenRouterAdapter
 
-    assert OpenRouterAdapter.API_KEY_ENVS == ()
-    monkeypatch.delenv("LLM_BAWT_API_URL", raising=False)
-    with pytest.raises(RuntimeError, match="LLM_BAWT_API_URL"):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    with pytest.raises(RuntimeError, match="OpenRouter API key required"):
         OpenRouterAdapter()._api_key()
 
 
-def test_openrouter_caches_broker_key(monkeypatch):
+def test_openrouter_uses_a_replaced_key_at_once(monkeypatch):
+    """F124: a cached key kept failing for up to 5 minutes after a change."""
     from claude_code_bridge.proxy.adapters.openrouter import OpenRouterAdapter
 
+    keys = iter(("old", "new"))
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", lambda _id: next(keys))
     adapter = OpenRouterAdapter()
-    calls = {"n": 0}
+    assert [adapter._api_key(), adapter._api_key()] == ["old", "new"]
 
-    def fake_fetch():
-        calls["n"] += 1
-        return "sk-or-test"
 
-    monkeypatch.setattr(adapter, "_fetch_broker_key", fake_fetch)
-    assert adapter._api_key() == "sk-or-test"
-    assert adapter._api_key() == "sk-or-test"
-    assert calls["n"] == 1  # second call served from the TTL cache
+def test_silent_passthrough_stream_is_cut(monkeypatch):
+    """F124: a started stream that goes silent no longer hangs for 10 minutes."""
+    from claude_code_bridge.proxy.stream_idle import UpstreamStreamIdle
+
+    class Stalled(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'event: ping\ndata: {"type":"ping"}\n\n'
+            await asyncio.sleep(3600)
+
+    async def run():
+        monkeypatch.setenv("ZAI_API_KEY", "k")
+        monkeypatch.setattr(ZaiAdapter, "stream_idle_timeout", 0.05)
+        adapter = ZaiAdapter()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, stream=Stalled())
+        )) as client:
+            adapter.http_client = AsyncMock(return_value=client)
+            frames = adapter.call({"model": "zai/glm", "messages": []}, "glm")
+            assert b"ping" in await anext(frames)
+            with pytest.raises(UpstreamStreamIdle):
+                await asyncio.wait_for(anext(frames), 5)
+
+    asyncio.run(run())
 
 
 def test_openrouter_round_trip_preserves_nested_slashes(fake_upstream, monkeypatch):
@@ -277,7 +295,7 @@ def test_openrouter_round_trip_preserves_nested_slashes(fake_upstream, monkeypat
     monkeypatch.setenv("OPENROUTER_BASE_URL", base_url)
 
     adapter = OpenRouterAdapter()
-    monkeypatch.setattr(adapter, "_fetch_broker_key", lambda: "sk-or-test")
+    monkeypatch.setattr(adapter, "_api_key", lambda: "sk-or-test")
 
     body = {
         "model": "openrouter/qwen/qwen3-coder",

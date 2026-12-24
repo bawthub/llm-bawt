@@ -599,7 +599,8 @@ def test_openai_platform_authorize_fetches_current_broker_key(monkeypatch) -> No
 
     keys = iter(("first-key", "rotated-key"))
     monkeypatch.setattr(
-        OpenAIAdapter, "_fetch_broker_key", staticmethod(lambda: next(keys))
+        "claude_code_bridge.provider_key_broker.fetch_provider_api_key",
+        lambda _provider_id: next(keys),
     )
     monkeypatch.delenv("OPENAI_API_BASE_URL", raising=False)
     adapter = OpenAIAdapter()
@@ -620,8 +621,8 @@ def test_openai_platform_broker_errors_are_explicit(monkeypatch) -> None:
     from claude_code_bridge.proxy.adapters.openai import OpenAIAdapter
 
     monkeypatch.delenv("LLM_BAWT_API_URL", raising=False)
-    with pytest.raises(RuntimeError, match="cannot reach the OpenAI API-key broker"):
-        OpenAIAdapter._fetch_broker_key()
+    with pytest.raises(RuntimeError, match="OpenAI API key unavailable: LLM_BAWT_API_URL not set"):
+        OpenAIAdapter()._api_key()
 
 
 def test_openai_platform_never_uses_env_key_when_db_connection_is_unconfigured(
@@ -634,7 +635,7 @@ def test_openai_platform_never_uses_env_key_when_db_connection_is_unconfigured(
     monkeypatch.setenv("LLM_BAWT_API_URL", "http://app:8642")
     monkeypatch.setenv("OPENAI_API_KEY", "legacy-env-key")
     monkeypatch.setattr(
-        "claude_code_bridge.proxy.adapters.openai.httpx.get",
+        "claude_code_bridge.provider_key_broker.httpx.get",
         lambda *_args, **_kwargs: SimpleNamespace(
             is_error=True,
             status_code=503,
@@ -642,8 +643,8 @@ def test_openai_platform_never_uses_env_key_when_db_connection_is_unconfigured(
         ),
     )
 
-    with pytest.raises(RuntimeError, match="OpenAI API-key broker returned 503"):
-        OpenAIAdapter._fetch_broker_key()
+    with pytest.raises(RuntimeError, match="OpenAI API key required"):
+        OpenAIAdapter()._api_key()
 
 
 # ── xAI (Grok) adapter ────────────────────────────────────────────────────────

@@ -312,7 +312,7 @@ def test_openrouter_adapter_sends_provider_preference(fake_upstream, monkeypatch
     holder["echo_model"] = upstream
     monkeypatch.setenv("OPENROUTER_BASE_URL", base_url)
     adapter = OpenRouterAdapter()
-    monkeypatch.setattr(adapter, "_fetch_broker_key", lambda: "sk-or-test")
+    monkeypatch.setattr(adapter, "_api_key", lambda: "sk-or-test")
 
     with caplog.at_level(logging.INFO):
         original = _call(adapter, upstream, _ctx("openrouter", ROUTING))

@@ -50,6 +50,8 @@ class LocalAdapter(AnthropicPassthroughAdapter):
     BASE_URL_ENV: ClassVar[str] = "LOCAL_ANTHROPIC_BASE_URL"
     API_KEY_ENVS: ClassVar[tuple[str, ...]] = ("LOCAL_ANTHROPIC_API_KEY",)
     SUPPORTS_TOOL_DEFERRAL: ClassVar[bool] = False
+    # A home GPU can spend minutes on a long prompt or a held-back tool call.
+    stream_idle_timeout: ClassVar[float] = 600.0
 
     def __init__(self) -> None:
         super().__init__()

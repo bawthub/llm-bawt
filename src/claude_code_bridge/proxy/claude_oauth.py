@@ -23,6 +23,7 @@ from starlette.background import BackgroundTask
 from agent_bridge import bridge_token
 
 from .._bridge_helpers import _fetch_broker_token
+from .stream_idle import UpstreamStreamIdle, cut_when_idle
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/claude-oauth")
@@ -43,10 +44,6 @@ def _headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 # Seconds without a single upstream byte before a started stream is dropped.
 STREAM_IDLE_TIMEOUT = 75.0
-
-
-class UpstreamStreamIdle(Exception):
-    """A started upstream stream went silent; the downstream connection is cut."""
 
 
 class ClaudeOAuthGateway:
@@ -120,30 +117,24 @@ class ClaudeOAuthGateway:
         idle_limit = self.stream_idle_timeout if is_sse else None
 
         async def stream() -> AsyncIterator[bytes]:
-            chunks = response.aiter_raw()
             try:
                 # No parsing/splicing/retry after a response has started. This
                 # preserves signed thinking, tools and all native SSE semantics.
-                while True:
-                    try:
-                        chunk = await asyncio.wait_for(anext(chunks), idle_limit)
-                    except StopAsyncIteration:
-                        break
-                    except TimeoutError:
-                        # TASK-3226: a heuristic. Anthropic may send pings (no
-                        # promised cadence) and no tool runs while the model
-                        # streams, so 75 s of silence is treated as a dead
-                        # upstream. A live but silent stream would be resent,
-                        # which the CLI handles cleanly. Dropping the
-                        # downstream connection makes the CLI resend the same
-                        # request at once instead of waiting out its own
-                        # 5-minute idle limit. The proxy still never replays.
-                        logger.warning(
-                            "Claude upstream stream silent for %.0fs; dropping it so the SDK retries (request-id=%s)",
-                            idle_limit, response.headers.get("request-id", "?"),
-                        )
-                        raise UpstreamStreamIdle(idle_limit) from None
+                async for chunk in cut_when_idle(response.aiter_raw(), idle_limit):
                     yield chunk
+            except UpstreamStreamIdle:
+                # TASK-3226: a heuristic. Anthropic may send pings (no promised
+                # cadence) and no tool runs while the model streams, so 75 s of
+                # silence is treated as a dead upstream. A live but silent
+                # stream would be resent, which the CLI handles cleanly.
+                # Dropping the downstream connection makes the CLI resend the
+                # same request at once instead of waiting out its own 5-minute
+                # idle limit. The proxy still never replays.
+                logger.warning(
+                    "Claude upstream stream silent for %.0fs; dropping it so the SDK retries (request-id=%s)",
+                    idle_limit, response.headers.get("request-id", "?"),
+                )
+                raise
             finally:
                 await response.aclose()
 

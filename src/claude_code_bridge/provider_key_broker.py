@@ -3,7 +3,7 @@
 The app keeps connected provider keys encrypted in its CredentialStore and
 serves them at ``GET /v1/providers/<provider_id>/token`` (TASK-825). Bridge
 consumers ask on every use, so rotation and disconnects are visible
-immediately; nothing is cached here.
+immediately; nothing is cached here or in the proxy adapters.
 
 ``BrokerKeyNotInstalled`` (HTTP 503) is the only outcome a caller may treat
 as "no DB connection exists"; every other failure is a distinct error so it
@@ -18,6 +18,7 @@ import os
 import httpx
 
 from agent_bridge import bridge_token
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 from .broker_http import broker_get
 
@@ -75,3 +76,28 @@ def fetch_provider_api_key(provider_id: str) -> str:
         raise BrokerKeyError(f"{provider_id} API-key broker returned no key")
     logger.info("Fetched %s API key from app broker", provider_id)
     return str(key)
+
+
+def provider_api_key(provider_id: str, label: str, *, legacy_envs: tuple[str, ...] = ()) -> str:
+    """The key a proxy adapter sends upstream; ``RuntimeError`` names ``label``.
+
+    Only the broker's "nothing stored" answer lets a legacy env key apply. Any
+    other broker failure (a disconnected or unreadable connection, the store
+    down, the app unreachable) is raised, so a stale env key can't mask it.
+    Blocking I/O; async callers run it off the event loop.
+    """
+    try:
+        return fetch_provider_api_key(provider_id)
+    except BrokerKeyNotInstalled:
+        pass
+    except BrokerKeyError as exc:
+        raise RuntimeError(f"{label} API key unavailable: {exc}") from exc
+    for env in legacy_envs:
+        key = os.getenv(env)
+        if key:
+            logger.warning(
+                "Using %s from the bridge environment because no %s key "
+                "is stored in the app (legacy)", env, label,
+            )
+            return key
+    raise RuntimeError(f"{label} API key required: connect it in {MODELS_SETTINGS}.")

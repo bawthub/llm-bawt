@@ -12,19 +12,11 @@ are visible immediately rather than hidden by a bridge-side credential cache.
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 from typing import ClassVar
 
-import httpx
-
-from agent_bridge import bridge_token
-from claude_code_bridge.broker_http import broker_get
-
+from ...provider_key_broker import provider_api_key
 from .base import ProviderAdapter
-from llm_bawt.settings_locations import MODELS_SETTINGS
-
-logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 BASE_URL_ENV = "OPENAI_API_BASE_URL"
@@ -36,38 +28,14 @@ class OpenAIAdapter(ProviderAdapter):
     name: ClassVar[str] = "openai"
     normalize_openai_schemas: ClassVar[bool] = True
 
-    @staticmethod
-    def _fetch_broker_key() -> str:
-        api_url = (os.environ.get("LLM_BAWT_API_URL") or "").rstrip("/")
-        if not api_url:
-            raise RuntimeError(
-                "LLM_BAWT_API_URL not set — cannot reach the OpenAI API-key broker"
-            )
-        headers = bridge_token.headers()
-        try:
-            response = broker_get(
-                f"{api_url}/v1/providers/openai-api/token",
-                headers=headers,
-                timeout=15.0,
-            )
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"OpenAI API-key broker unreachable: {exc}") from exc
-        if response.is_error:
-            raise RuntimeError(
-                f"OpenAI API-key broker returned {response.status_code}: "
-                f"{(response.text or '')[:200]} — connect an OpenAI API key "
-                f"in {MODELS_SETTINGS}."
-            )
-        key = (response.json() or {}).get("access_token")
-        if not key:
-            raise RuntimeError("OpenAI API-key broker returned no key")
-        logger.info("Fetched OpenAI platform API key from app broker")
-        return str(key)
+    def _api_key(self) -> str:
+        """The stored platform key, never a deployment env key. Blocking I/O."""
+        return provider_api_key("openai-api", "OpenAI")
 
     @staticmethod
     def _base_url() -> str:
         return (os.getenv(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
 
     async def authorize(self) -> tuple[str, str]:
-        key = await asyncio.to_thread(self._fetch_broker_key)
+        key = await asyncio.to_thread(self._api_key)
         return key, self._base_url()

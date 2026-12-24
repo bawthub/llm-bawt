@@ -21,12 +21,8 @@ from ..stream_cc import chat_completions_to_anthropic_sse
 from ..translate_cc import anthropic_to_chat_completions
 from ..request_context import ProxyRequestContext, report_egress
 from .base import ProviderAdapter
-from llm_bawt.settings_locations import MODELS_SETTINGS
-from ...provider_key_broker import (
-    BrokerKeyError,
-    BrokerKeyNotInstalled,
-    fetch_provider_api_key,
-)
+from ..stream_idle import cut_when_idle
+from ...provider_key_broker import provider_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -44,27 +40,9 @@ class KimiCodingAdapter(ProviderAdapter):
 
     @staticmethod
     def _api_key() -> str:
-        """The stored key from the app broker; legacy env only when none is stored.
-
-        Blocking I/O, so :meth:`authorize` runs it off the event loop. Any
-        broker failure other than "nothing stored" (503) is raised (TASK-1476).
-        """
-        try:
-            return fetch_provider_api_key(_BROKER_PROVIDER_ID)
-        except BrokerKeyNotInstalled:
-            pass
-        except BrokerKeyError as exc:
-            raise RuntimeError(f"Kimi For Coding API key unavailable: {exc}") from exc
-        for env in _KEY_ENVS:
-            key = os.getenv(env)
-            if key:
-                logger.warning(
-                    "Using %s from the bridge environment because no Kimi For "
-                    "Coding key is stored in the app (legacy)", env,
-                )
-                return key
-        raise RuntimeError(
-            f"Kimi For Coding API key required: connect it in {MODELS_SETTINGS}."
+        """The stored key; legacy env only when none is stored. Blocking I/O."""
+        return provider_api_key(
+            _BROKER_PROVIDER_ID, "Kimi For Coding", legacy_envs=_KEY_ENVS,
         )
 
     @staticmethod
@@ -113,7 +91,7 @@ class KimiCodingAdapter(ProviderAdapter):
                     f"Kimi For Coding upstream {resp.status_code}: {detail[:500]}"
                 )
             async for frame in chat_completions_to_anthropic_sse(
-                resp.aiter_lines(),
+                cut_when_idle(resp.aiter_lines(), self.stream_idle_timeout),
                 anthropic_model=anthropic_body.get("model", upstream_model),
                 tool_schemas=anthropic_body.get("tools"),
                 allowed_skill_names=context.skill_names if context else (),

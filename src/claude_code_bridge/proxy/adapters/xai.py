@@ -32,11 +32,7 @@ import logging
 import os
 from typing import ClassVar
 
-from ...provider_key_broker import (
-    BrokerKeyError,
-    BrokerKeyNotInstalled,
-    fetch_provider_api_key,
-)
+from ...provider_key_broker import provider_api_key
 from .base import ProviderAdapter
 from ..request_context import ProxyRequestContext
 
@@ -60,15 +56,7 @@ class XaiAdapter(ProviderAdapter):
 
     def _api_key(self) -> str:
         """The DB-connected key from the app broker, never a deployment env key."""
-        try:
-            return fetch_provider_api_key("xai")
-        except BrokerKeyNotInstalled:
-            raise RuntimeError(
-                "xAI API key required: connect an xAI API key in Settings → "
-                "Providers."
-            ) from None
-        except BrokerKeyError as exc:
-            raise RuntimeError(f"xAI API key unavailable: {exc}") from exc
+        return provider_api_key("xai", "xAI")
 
     @staticmethod
     def _base_url() -> str:

@@ -138,6 +138,11 @@ class ProviderAdapter(ABC):
     capture_codex_usage: ClassVar[bool] = True
     reports_cache_write_usage: ClassVar[bool] = False
     normalize_openai_schemas: ClassVar[bool] = False
+    #: Silence allowed in a started stream before an adapter with its own
+    #: ``call`` gives up. Longer than the Claude login route's 75 s because
+    #: other providers may hold a whole tool call back before sending it. The
+    #: Responses path has its own supervisor.
+    stream_idle_timeout: ClassVar[float] = 180.0
 
     def __init__(self) -> None:
         self._lifecycle_lock = asyncio.Lock()

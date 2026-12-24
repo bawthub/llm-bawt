@@ -16,7 +16,7 @@ from claude_code_bridge.proxy.translate_cc import anthropic_to_chat_completions
 from llm_bawt.service.usage.adapters import kimi_coding as kimi_usage
 from llm_bawt.service.usage.adapters.kimi_coding import KimiCodingUsageAdapter
 from tests.stored_provider_keys import stub_stored_keys
-from claude_code_bridge.proxy.adapters import kimi_coding as kimi_proxy
+from claude_code_bridge import provider_key_broker
 from claude_code_bridge.provider_key_broker import BrokerKeyNotInstalled
 
 
@@ -27,7 +27,7 @@ def _no_broker_key(monkeypatch):
         assert provider_id == "kimi-coding"
         raise BrokerKeyNotInstalled("503")
 
-    monkeypatch.setattr(kimi_proxy, "fetch_provider_api_key", fake_fetch)
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", fake_fetch)
 
 
 def _payloads(frames: list[bytes]) -> list[dict]:
