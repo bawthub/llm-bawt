@@ -16,7 +16,7 @@ from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, Mode
 from llm_bawt.service.message_routing import MessageRouter, RouteConflict, RouteRequest
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.service import message_routing
-from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, ensure_tag_tables, make_private, tag
+from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, insert_bot, make_private, tag
 from tests.pg_isolation import isolated_pg_store
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -25,13 +25,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 @pytest.fixture
 def rig(monkeypatch):
     store = isolated_pg_store(InterBotDeliveryStore)
-    with store.engine.begin() as conn:
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS bot_profiles (
-                slug VARCHAR(128) PRIMARY KEY, last_session_id VARCHAR(36)
-            )
-        """))
-        ensure_tag_tables(conn)
     owner = "route-owner-" + uuid.uuid4().hex
     slugs = ["test_route_a_" + uuid.uuid4().hex[:12], "test_route_b_" + uuid.uuid4().hex[:12]]
     bots = [Bot(slug=slug, name=slug, description="test", system_prompt="test",
@@ -39,8 +32,7 @@ def rig(monkeypatch):
                 endpoint_id=1, default_model="route-test") for slug in slugs]
     with store.engine.begin() as conn:
         for slug in slugs:
-            conn.execute(text("INSERT INTO bot_profiles(slug) VALUES (:slug) ON CONFLICT DO NOTHING"),
-                         {"slug": slug})
+            insert_bot(conn, slug)
     catalog = ModelCatalog([ModelEndpoint(
         1, ModelIdentity(1, "route-test", "anthropic", "Test"),
         AccessPath(1, "anthropic-api", "anthropic", "anthropic-messages", None, "api-key"),
@@ -128,7 +120,7 @@ def _excluded_bot(rig, kind: str, mode: str | None = None) -> str:
               endpoint_id=1, default_model="route-test")
     rig.bots.insert(0, bot)
     with rig.store.engine.begin() as conn:
-        conn.execute(text("INSERT INTO bot_profiles(slug) VALUES (:slug)"), {"slug": slug})
+        insert_bot(conn, slug)
         if kind == "private":
             make_private(conn, slug, mode)
         else:
@@ -308,7 +300,7 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
                         endpoint_id=1, default_model="route-test"))
     rig.slugs.append(third)
     with rig.store.engine.begin() as conn:
-        conn.execute(text("INSERT INTO bot_profiles(slug) VALUES (:slug)"), {"slug": third})
+        insert_bot(conn, third)
     create_scheduler_tables(rig.store.engine)
     for slug in rig.slugs:
         rig.router.set_enabled(rig.owner, slug, True)
@@ -514,7 +506,7 @@ def test_hyphenated_bot_activity_is_read_from_its_stored_history(rig):
     session_id = str(uuid.uuid4())
     with rig.store.engine.begin() as conn:
         ensure_bot_partitions(conn, slug)
-        conn.execute(text("INSERT INTO bot_profiles(slug) VALUES (:slug)"), {"slug": slug})
+        insert_bot(conn, slug)
         conn.execute(text("""
             INSERT INTO sessions(id,bot_id,user_id,status,started_at)
             VALUES (:id,:bot,:owner,'archived',now())

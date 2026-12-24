@@ -6,10 +6,13 @@ whose profile row is gone.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import text
 
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_tags import catalog
+from llm_bawt.runtime_settings import BotProfile
 from llm_bawt.utils import alembic_state
 
 PRIVATE_MODES = ("tag", "column", "profileless")
@@ -40,6 +43,14 @@ def ensure_tag_tables(conn) -> None:
         "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS"
         " include_in_global_search BOOLEAN NOT NULL DEFAULT TRUE"))
     create_tag_tables(conn)
+
+
+def insert_bot(conn, slug: str, **columns) -> None:
+    """A minimal bot in the real ``bot_profiles`` table."""
+    now = datetime.now(timezone.utc)
+    conn.execute(BotProfile.__table__.insert().values(**{
+        "slug": slug, "name": slug, "description": "", "system_prompt": "fixture",
+        "created_at": now, "updated_at": now, **columns}))
 
 
 def tag(conn, slug: str, *tags: str) -> None:

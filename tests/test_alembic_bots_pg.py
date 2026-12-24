@@ -59,8 +59,8 @@ def expected(fresh, revision):
 
 
 @pytest.fixture
-def existing(make_db, without_setup):  # noqa: F811
-    engine = make_db()
+def existing(make_db, expected):  # noqa: F811
+    engine = make_db()  # replaces the fresh database, so read that one first
     load_previous_release(engine)
     with engine.begin() as conn:
         for statement in MODEL_CATALOG_PART:
@@ -119,11 +119,12 @@ def test_everything_added_since_the_first_release_reaches_old_tables_and_rows_st
     assert _column(existing, "SELECT tag_slug FROM bot_profile_tags WHERE bot_slug = 'helper'") == ["fixture_role"]
 
 
-def test_new_installs_get_the_starter_roles_and_updates_do_not_bring_them_back(fresh, existing):
+def test_new_installs_get_the_starter_roles(fresh):
     assert _column(fresh, ROLES) == sorted(role[0] for role in STARTER_ROLES)
-    with existing.begin() as conn:
-        conn.exec_driver_sql("DELETE FROM bot_profile_tags")
-        conn.exec_driver_sql("DELETE FROM bot_tag_catalog WHERE kind = 'role'")
+
+
+def test_an_update_does_not_bring_removed_starter_roles_back(existing):
+    assert _column(existing, ROLES) == []
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert _column(existing, ROLES) == []
 

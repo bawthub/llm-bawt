@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -21,8 +20,8 @@ from llm_bawt.bot_tags import BehaviorTag, BotTags, sql_allowed
 from llm_bawt.bot_tags.catalog import STARTER_ROLES
 from llm_bawt.bot_tags.vocabulary import BEHAVIOR_TAGS, LEGACY_FLAG_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.orphan_partitions import protected_storage_ids, read_protected_slugs
-from llm_bawt.runtime_settings import BotProfile, BotProfileStore
-from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, make_private, tag
+from llm_bawt.runtime_settings import BotProfileStore
+from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, insert_bot, make_private, tag
 from tests.message_schema_fixture import create_ownership_activations
 from tests.private_postgres import private_url
 
@@ -98,12 +97,8 @@ def legacy_profiles(rig, **bots: bool):
         conn.execute(text(revision.TABLES["bot_profiles"]))
         for index in revision.INDEXES["bot_profiles"].values():
             conn.execute(text(index))
-        now = datetime.now(timezone.utc)
         for slug, flag in bots.items():
-            conn.execute(BotProfile.__table__.insert().values(
-                slug=slug.replace("_", "-"), name=slug, description="", system_prompt="fixture",
-                tts_mode=False, include_summaries=True, include_in_global_search=flag,
-                created_at=now, updated_at=now))
+            insert_bot(conn, slug.replace("_", "-"), include_in_global_search=flag)
 
 
 # --- §10.1 schema and migration ---------------------------------------------
