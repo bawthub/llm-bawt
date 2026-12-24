@@ -204,9 +204,8 @@ def test_hung_mount_reports_down_without_piling_up_workers(tmp_path, monkeypatch
     assert check_media_root(tmp_path)["status"] == OK
 
 
-def test_object_storage_without_fs_fallback_skips_probe(monkeypatch):
+def test_object_storage_skips_probe(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
-    monkeypatch.delenv("LLM_BAWT_S3_FALLBACK_FS", raising=False)
     assert check_media_root()["status"] == OK
 
 

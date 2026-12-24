@@ -334,13 +334,12 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
     on a single in-flight worker so a hung mount reports down without
     stalling the health response or piling up blocked threads.
     """
-    from ..media.object_store import _env_backend_kind, _env_bool
-    from ..media.store import resolve_media_root
+    from ..media.object_store import _env_backend_kind, blob_root
 
     if root is None:
-        if _env_backend_kind() != "fs" and not _env_bool("LLM_BAWT_S3_FALLBACK_FS"):
+        if _env_backend_kind() != "fs":
             return _check("media.storage", OK, "object storage; no local media directory")
-        root = resolve_media_root()
+        root = blob_root("media_store")
     return _media_probe.check(Path(root), timeout)
 
 

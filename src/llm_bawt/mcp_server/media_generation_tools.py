@@ -38,6 +38,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media import get_media_store
 from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_id
 from llm_bawt.media import availability
+from llm_bawt.media.asset_kinds import image_format
 from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.service.private_attachments import bot_is_private
@@ -80,24 +81,6 @@ def may_read_asset(store: Any, asset_id: str) -> bool:
     asset = store.stat(asset_id)
     owner = getattr(asset, "private_bot_id", None)
     return not owner or owner == _caller_bot()
-
-
-def _sniff_image_format(raw: bytes) -> str:
-    """Best-effort image subtype from magic bytes ('png' | 'jpeg' | 'webp' | 'gif').
-
-    Only used for the declared MIME hint and the FastMCP ``Image`` format; the
-    media store re-derives the real format from the bytes via Pillow regardless,
-    so a wrong guess is cosmetic, never corrupting.
-    """
-    if raw[:8].startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png"
-    if raw[:3] == b"\xff\xd8\xff":
-        return "jpeg"
-    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-        return "webp"
-    if raw[:6] in (b"GIF87a", b"GIF89a"):
-        return "gif"
-    return "png"
 
 
 @mcp.tool(
@@ -225,7 +208,7 @@ async def generate_image(
         logger.exception("generate_image: provider generation error")
         return [{"error": f"Image generation error: {_provider_reason(e)}"}]
 
-    fmt = _sniff_image_format(raw)
+    fmt = image_format(raw) or "png"
     private_bot_id = bot_id if bot_id and await asyncio.to_thread(bot_is_private, bot_id) else None
 
     # 4) Store the raw bytes (content-addressed; deduped). The bridge re-uploads

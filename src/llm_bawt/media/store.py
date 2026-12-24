@@ -64,7 +64,6 @@ import base64
 import hashlib
 import re
 import logging
-import os
 import threading
 import time
 from datetime import datetime
@@ -121,20 +120,13 @@ from .object_store import (  # noqa: F401  (re-exported for back-compat)
     _is_estale,
     _path_exists_nfs_safe,
     _write_idempotent,
+    blob_root,
     get_blob_backend,
     s3_config_from_env,
 )
 
 logger = logging.getLogger(__name__)
 
-
-DEFAULT_MEDIA_ROOT = Path("/var/lib/llm-bawt/media/blobs")
-
-
-def resolve_media_root() -> Path:
-    """The FS blob root: ``LLM_BAWT_MEDIA_ROOT`` or :data:`DEFAULT_MEDIA_ROOT`."""
-    env_root = os.environ.get("LLM_BAWT_MEDIA_ROOT")
-    return Path(env_root) if env_root else DEFAULT_MEDIA_ROOT
 
 # Must match the media_assets source CHECK constraint (media/assets.py).
 ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_response")
@@ -215,11 +207,8 @@ class MediaStore:
     :class:`S3BlobBackend`), so tests can build their own with a
     ``tmp_path`` root or a custom backend.
 
-    Backend selection (TASK-266): defaults to ``fs`` rooted at
-    ``LLM_BAWT_MEDIA_ROOT`` (or the legacy ``DEFAULT_MEDIA_ROOT``). Flip
-    to S3/Garage by setting ``LLM_BAWT_STORAGE_BACKEND=s3`` along with
-    the matching ``LLM_BAWT_S3_*`` credentials; the FS root then becomes
-    a fallback source if ``LLM_BAWT_S3_FALLBACK_FS=true`` (cutover only).
+    Backend selection: files under ``LLM_BAWT_MEDIA_ROOT`` by default, or S3
+    with ``LLM_BAWT_STORAGE_BACKEND=s3`` (:mod:`llm_bawt.media.object_store`).
     """
 
     def __init__(
@@ -230,7 +219,7 @@ class MediaStore:
         *,
         registry_required: bool = False,
     ):
-        self.root = Path(root) if root is not None else resolve_media_root()
+        self.root = Path(root) if root is not None else blob_root("media_store")
         if backend is None:
             # Default backend: env-driven (``fs`` unless STORAGE_BACKEND=s3).
             # Construction performs no network I/O — boto3 client is lazy.

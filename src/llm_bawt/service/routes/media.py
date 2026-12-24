@@ -24,6 +24,7 @@ from fastapi.responses import Response
 
 from ...media.clients import MediaClient, media_provider_registry
 from ...media import availability as media_availability
+from ...media.asset_kinds import image_format
 from ...media.db import MediaGenerationStore
 from ...media.generation_service import MediaGenerationService
 from ...media.gpu_handoff_store import (
@@ -85,16 +86,6 @@ def _get_video_client(provider: str) -> MediaClient:
     return client
 
 
-def _sniff_image_storage(raw: bytes) -> tuple[str, str]:
-    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png", "image/png"
-    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        return ".webp", "image/webp"
-    if raw[:6] in (b"GIF87a", b"GIF89a"):
-        return ".gif", "image/gif"
-    return ".jpg", "image/jpeg"
-
-
 async def _stored_image_as_data_url(row: dict, storage: MediaStorage) -> str:
     file_path = row.get("file_path")
     if not file_path or row.get("status") != "completed":
@@ -102,7 +93,7 @@ async def _stored_image_as_data_url(row: dict, storage: MediaStorage) -> str:
     if row.get("media_type") != "image":
         raise ValueError(f"Generation {row.get('id')} is not an image")
     raw = await asyncio.to_thread(storage.read, file_path)
-    mime = row.get("mime_type") or _sniff_image_storage(raw)[1]
+    mime = row.get("mime_type") or f"image/{image_format(raw) or 'jpeg'}"
     return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
 
@@ -253,7 +244,8 @@ async def _store_image_job(gen_id: str, img_data: bytes) -> None:
     store = _get_store()
     storage = _get_storage()
     try:
-        extension, mime_type = _sniff_image_storage(img_data)
+        image_type = image_format(img_data) or "jpeg"
+        extension = ".jpg" if image_type == "jpeg" else f".{image_type}"
         rel_path, _sha256 = await storage.write_async(img_data, "images", extension)
         await asyncio.to_thread(store.update, gen_id, {
             "status": "completed",
@@ -261,7 +253,7 @@ async def _store_image_job(gen_id: str, img_data: bytes) -> None:
             "file_path": rel_path,
             "thumbnail_path": rel_path,
             "file_size_bytes": len(img_data),
-            "mime_type": mime_type,
+            "mime_type": f"image/{image_type}",
             "completed_at": datetime.now(timezone.utc),
         })
         logger.info("Image generation %s completed: %s (%d bytes)", gen_id, rel_path, len(img_data))

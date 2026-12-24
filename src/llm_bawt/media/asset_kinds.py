@@ -102,6 +102,19 @@ IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/web
 OCTET_STREAM = "application/octet-stream"
 
 
+def image_format(raw: bytes) -> str | None:
+    """'png', 'jpeg', 'webp' or 'gif' from the first bytes; None for anything else."""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "webp"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
+
+
 class UnsupportedVariant(ValueError):
     """The requested variant does not exist for this asset kind.
 

@@ -24,9 +24,10 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
+from llm_bawt.media.asset_kinds import image_format
 from llm_bawt.task_refs import short_task_ref
 
-from .media_generation_tools import _sniff_image_format, may_read_asset
+from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
 from .task_api import api_get, path_id
@@ -141,7 +142,7 @@ async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
         except httpx.HTTPError as exc:
             loaded.append({"ref": item, "error": f"fetch failed: {exc}"})
             continue
-        blocks.append(Image(data=data, format=_sniff_image_format(data)))
+        blocks.append(Image(data=data, format=image_format(data) or "png"))
         loaded.append({"ref": item, "bytes": len(data)})
     info: dict[str, Any] = {"ref": value, "images": len(blocks), "items": loaded}
     if len(refs) > limit:

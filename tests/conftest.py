@@ -177,7 +177,6 @@ def force_fs_media_backend(monkeypatch):
     ``tests/test_object_store.py`` with explicit ``S3Config`` objects.
     """
     monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "fs")
-    monkeypatch.setenv("LLM_BAWT_S3_FALLBACK_FS", "false")
 
 
 @pytest.fixture(autouse=True)

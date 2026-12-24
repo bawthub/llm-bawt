@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -36,8 +35,6 @@ from .object_store import (
 )
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_STORAGE_PATH = "/app/storage/media"
 
 
 # ---------------------------------------------------------------------------
@@ -72,9 +69,7 @@ class MediaStorage:
     Construction performs no network I/O — S3 clients are built lazily on
     first use, so the app boots cleanly even when Garage is down.
 
-    For backwards compatibility the constructor still accepts a ``base_path``
-    (or honors ``MEDIA_STORAGE_PATH``); it's used to root the FS backend and
-    as the source for the optional read-fallback during cutover.
+    ``base_path`` replaces the family's own folder on the FS backend (tests).
     """
 
     def __init__(
@@ -82,18 +77,11 @@ class MediaStorage:
         base_path: str | None = None,
         backend: BlobBackend | None = None,
     ):
-        self.base_path = Path(
-            base_path or os.environ.get("MEDIA_STORAGE_PATH", DEFAULT_STORAGE_PATH)
-        )
-        if backend is None:
-            # S3 credentials: the stored object-store connection, per
-            # operation (TASK-1476).
-            backend = get_blob_backend("media_storage", fs_root=self.base_path)
-        self.backend = backend
-        logger.info(
-            "MediaStorage initialized: base_path=%s backend=%s",
-            self.base_path, type(self.backend).__name__,
-        )
+        # S3 credentials: the stored object-store connection, per operation
+        # (TASK-1476).
+        self.backend = backend or get_blob_backend(
+            "media_storage", fs_root=Path(base_path) if base_path else None)
+        logger.info("MediaStorage initialized: backend=%s", type(self.backend).__name__)
 
     # ------------------------------------------------------------------
     # Write

@@ -1,48 +1,26 @@
 """Object-storage abstraction for llm-bawt media blobs (TASK-266).
 
-Why this exists
----------------
-Today MediaStore and MediaStorage talk directly to the local filesystem.
-We want to move those bytes to Garage S3 (self-hosted, on Unraid) without
-touching DB schemas, HTTP routes, GC logic, or clients — and we want the
-migration to be a config flip, not a code branch in every reader.
-
-This module is the seam: an env-driven backend factory and two
-implementations of the same protocol.
+One protocol with two implementations, chosen by ``LLM_BAWT_STORAGE_BACKEND``.
+Callers name a family of files (:data:`BLOB_FAMILIES`) and never build paths,
+buckets or prefixes themselves.
 
 Backends
 --------
 ``FsBlobBackend``
-    Current on-disk behavior. Absorbs the NFS ESTALE retry helpers from
-    :mod:`llm_bawt.media.store` so the same hardening applies to every
-    caller that goes through the backend.
+    Files on local disk or a network mount, with retries for stale NFS handles.
 
 ``S3BlobBackend``
     boto3-backed, path-style (Garage requires it). Lazy client init: no
     network I/O during construction, so the app boots cleanly even when
     Garage is down.
 
-``FallbackReadBlobBackend``
-    Cutover safety net. Wraps an S3 primary; if a GET / GET-Range / EXISTS
-    misses, we ask the FS fallback. Writes and deletes go to the primary
-    only. Enable by passing ``fallback_fs=True`` to the factory during the
-    migration window; turn it off once you've confirmed every blob lives
-    in S3.
-
 Object-key model
 ----------------
-Callers pass forward-slash keys identical to today's relative paths
-(``originals/aa/bb/<sha>.webp``, ``videos/aa/bb/<sha>.mp4``, …). For the
-FS backend the key joins onto ``fs_root``. For the S3 backend the factory
-prepends a per-subsystem prefix so MediaStore and MediaStorage can share a
-single bucket without colliding:
-
-    media_store    → ``blobs/<key>``  (MediaStore — chat upload variants)
-    media_storage  → ``media/<key>``  (MediaStorage — generated videos / images)
-
-This is the same shape ``rclone copy`` will reproduce when we move the
-~33 MB of existing blobs across. See TASK-266 spec for the migration
-runbook.
+Callers pass forward-slash keys (``originals/aa/bb/<sha>.webp``,
+``videos/aa/bb/<sha>.mp4``, …). The FS backend joins the key onto the family's
+folder; the S3 backend prepends the family's prefix, so all of them share one
+bucket. Moving from disk to S3 is therefore a plain copy of each folder to its
+prefix: docs/OBJECT_STORE_MIGRATION.md.
 
 Error mapping
 -------------
@@ -65,7 +43,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Literal, Optional, Protocol
+from typing import Any, Iterator, Literal, NamedTuple, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -792,65 +770,38 @@ class S3BlobBackend:
 
 
 # ---------------------------------------------------------------------------
-# Fallback wrapper
-# ---------------------------------------------------------------------------
-
-
-class FallbackReadBlobBackend:
-    """Cutover safety net: S3 primary, FS read-fallback on 404.
-
-    Writes and deletes go to the primary only — we're cutting *over* to S3,
-    not running dual-write. Reads fall back to FS so a partially-migrated
-    state (some blobs on S3, some still on disk) still serves cleanly.
-
-    Drop this wrapper once you've confirmed every blob lives in S3.
-    """
-
-    def __init__(self, primary: BlobBackend, fs_fallback: BlobBackend):
-        self.primary = primary
-        self.fs_fallback = fs_fallback
-
-    def put(self, key: str, data: bytes, content_type: str) -> None:
-        self.primary.put(key, data, content_type)
-
-    def replace(self, key: str, data: bytes, content_type: str) -> None:
-        self.primary.replace(key, data, content_type)
-
-    def get(self, key: str) -> bytes:
-        try:
-            return self.primary.get(key)
-        except BlobNotFound:
-            logger.debug("blob fallback: GET %s missed primary, trying fs", key)
-            return self.fs_fallback.get(key)
-
-    def get_range(self, key: str, range_header: str | None) -> BlobRange:
-        try:
-            return self.primary.get_range(key, range_header)
-        except BlobNotFound:
-            logger.debug("blob fallback: GET-Range %s missed primary, trying fs", key)
-            return self.fs_fallback.get_range(key, range_header)
-
-    def delete(self, key: str) -> None:
-        # Delete from primary only. The FS side is going away — its leftover
-        # blobs will be swept by the cutover cleanup step in the runbook.
-        self.primary.delete(key)
-
-    def exists(self, key: str) -> bool:
-        return self.primary.exists(key) or self.fs_fallback.exists(key)
-
-
-# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
 
-#: S3 key prefix per subsystem. Both subsystems share one bucket per app.
-_S3_KEY_PREFIXES: dict[str, str] = {
-    "media_store": "blobs/",     # chat upload variants (originals, thumb_256, preview_1024)
-    "media_storage": "media/",   # generated media (videos, thumbnails, images)
-    "tool_results": "toolblobs/",  # TASK-594: overflow tool-call results (content-addressed, transient)
-    "turn_diffs": "diffs/",  # TASK-661: per-turn changed-file before/after bytes (content-addressed)
+class BlobFamily(NamedTuple):
+    """Where one family of stored files lives, on either backend."""
+
+    s3_prefix: str
+    root_env: str
+    default_root: str
+
+
+#: Every family of stored files. On S3 they share one bucket, split by prefix;
+#: on disk each has its own folder, inside a mounted volume (anything else in the
+#: container is lost when an update recreates it). docs/OBJECT_STORE_MIGRATION.md lists both.
+BLOB_FAMILIES: dict[str, BlobFamily] = {
+    # Uploaded and attached media: originals, thumb_256, preview_1024, files.
+    "media_store": BlobFamily("blobs/", "LLM_BAWT_MEDIA_ROOT", "/var/lib/llm-bawt/media/blobs"),
+    # Studio output: videos, thumbnails, images.
+    "media_storage": BlobFamily("media/", "MEDIA_STORAGE_PATH", "/app/storage/media"),
+    # Tool-call results too long for their row (TASK-594).
+    "tool_results": BlobFamily("toolblobs/", "LLM_BAWT_TOOLBLOBS_FS_ROOT", "/var/lib/llm-bawt/media/tool-results"),
+    # Before/after bytes of the files a turn changed (TASK-661).
+    "turn_diffs": BlobFamily("diffs/", "LLM_BAWT_DIFFBLOBS_FS_ROOT", "/var/lib/llm-bawt/media/turn-diffs"),
 }
+
+
+def blob_root(kind: str) -> Path:
+    """The folder a family uses on the FS backend."""
+    family = BLOB_FAMILIES[kind]
+    return Path(os.environ.get(family.root_env) or family.default_root)
+
 
 #: Recognized values for ``LLM_BAWT_STORAGE_BACKEND``.
 BackendKind = Literal["fs", "s3"]
@@ -858,13 +809,6 @@ BackendKind = Literal["fs", "s3"]
 
 def _env_backend_kind() -> str:
     return (os.environ.get("LLM_BAWT_STORAGE_BACKEND") or "fs").strip().lower()
-
-
-def _env_bool(name: str, default: bool = False) -> bool:
-    val = os.environ.get(name)
-    if val is None:
-        return default
-    return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def s3_config_from_env() -> S3Config | None:
@@ -903,51 +847,45 @@ def get_blob_backend(
     *,
     fs_root: Path | None = None,
     s3_cfg: S3Config | None = None,
-    fallback_fs: bool | None = None,
 ) -> BlobBackend:
     """Construct a backend for the named subsystem.
 
     Parameters
     ----------
     kind
-        ``"media_store"`` or ``"media_storage"``. Selects the S3 key
-        prefix (``blobs/`` or ``media/`` respectively) so both subsystems
-        share one bucket without colliding.
+        A key of :data:`BLOB_FAMILIES`; selects the S3 prefix and the folder.
     fs_root
-        Directory the FS backend hangs keys off of. Required when
-        ``LLM_BAWT_STORAGE_BACKEND=fs`` (the default). Required as the
-        fallback source if ``fallback_fs=True``.
+        Folder for the FS backend, instead of the family's own (tests).
     s3_cfg
         A fixed :class:`S3Config` for the S3 backend (tests, tools). Leave
         it unset in the app: the backend then uses the stored
         ``object-store`` connection, re-read per operation, and the
         ``LLM_BAWT_S3_*`` env vars only while no record exists.
-    fallback_fs
-        Wraps the S3 primary so 404 GETs retry from ``fs_root``. Defaults
-        to the value of ``LLM_BAWT_S3_FALLBACK_FS`` (boolean env var),
-        otherwise ``False``. Only meaningful when the primary is S3.
 
     Returns
     -------
     BlobBackend
         Constructed without network I/O — the boto3 client is built lazily.
     """
-    if kind not in _S3_KEY_PREFIXES:
+    if kind not in BLOB_FAMILIES:
         raise ValueError(
             f"unknown blob backend kind: {kind!r}; "
-            f"expected one of {list(_S3_KEY_PREFIXES)}"
+            f"expected one of {list(BLOB_FAMILIES)}"
         )
 
     backend_kind = _env_backend_kind()
-    if fallback_fs is None:
-        fallback_fs = _env_bool("LLM_BAWT_S3_FALLBACK_FS", default=False)
 
     if backend_kind == "fs":
-        if fs_root is None:
-            raise ValueError("FS backend selected but fs_root not provided")
-        return FsBlobBackend(fs_root)
+        return FsBlobBackend(fs_root if fs_root is not None else blob_root(kind))
 
     if backend_kind == "s3":
+        if (os.environ.get("LLM_BAWT_S3_FALLBACK_FS") or "").strip().lower() in ("1", "true", "yes", "on"):
+            logger.warning(
+                "LLM_BAWT_S3_FALLBACK_FS no longer does anything: files only in %s don't load "
+                "until they are copied to %s in the bucket (docs/OBJECT_STORE_MIGRATION.md). "
+                "Then remove the setting.",
+                blob_root(kind), BLOB_FAMILIES[kind].s3_prefix,
+            )
         source: S3Config | S3ConfigSource
         if s3_cfg is not None:
             source = s3_cfg
@@ -957,12 +895,7 @@ def get_blob_backend(
             from .object_store_credentials import default_s3_config_source
 
             source = default_s3_config_source()
-        primary = S3BlobBackend(source, key_prefix=_S3_KEY_PREFIXES[kind])
-        if fallback_fs:
-            if fs_root is None:
-                raise ValueError("fallback_fs=True requires fs_root for the fallback")
-            return FallbackReadBlobBackend(primary, FsBlobBackend(fs_root))
-        return primary
+        return S3BlobBackend(source, key_prefix=BLOB_FAMILIES[kind].s3_prefix)
 
     raise ValueError(
         f"unknown LLM_BAWT_STORAGE_BACKEND value: {backend_kind!r} "

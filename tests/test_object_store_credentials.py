@@ -364,7 +364,6 @@ def test_backend_with_a_fixed_config_builds_once(built):
 @pytest.fixture
 def s3_selected(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
-    monkeypatch.delenv("LLM_BAWT_S3_FALLBACK_FS", raising=False)
 
 
 def test_factory_without_a_config_uses_the_stored_record_over_env(forms, env, s3_selected, built, tmp_path):
