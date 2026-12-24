@@ -218,7 +218,7 @@ def purge_runtime(engine, monkeypatch):
             "bot_profile_tags": "bot_slug TEXT, tag_slug TEXT",
             "runtime_settings": "scope_type TEXT, scope_id TEXT",
             "entity_profiles": "entity_type TEXT, entity_id TEXT",
-            "entity_profile_attributes": "entity_type TEXT, entity_id TEXT",
+            "entity_profile_attributes": "entity_type TEXT, entity_id TEXT, owner_bot_id TEXT",
             "prompt_template_versions": "scope_type TEXT, scope_id TEXT",
             "prompt_templates": "scope_type TEXT, scope_id TEXT",
             "tool_call_records": "bot_id TEXT", "turn_logs": "bot_id TEXT",

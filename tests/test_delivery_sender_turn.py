@@ -127,12 +127,10 @@ def test_reset_admission_carries_the_sender_turn(delivery_route, fernet, monkeyp
 
 @pytest.mark.parametrize("key", ["_failure_origin", "_failure_notice"])
 def test_failure_notice_metadata_cannot_be_supplied_by_a_caller(delivery_route, key):
-    from llm_bawt.inter_bot_send_types import DeliveryRefused
-
-    with pytest.raises(DeliveryRefused) as exc:
-        _send(_bot_body(metadata={key: {"version": 1}}))
-    assert exc.value.status_code == 422
-    delivery_route.dispatcher.store.enqueue.assert_not_called()
+    _send(_bot_body(metadata={key: {"version": 1}}))
+    metadata = _enqueued(delivery_route)["metadata"]
+    assert metadata.get(key) != {"version": 1}
+    assert metadata["caller"] == {key: {"version": 1}}
 
 
 def test_bot_author_mismatch_does_not_get_failure_callback_origin(delivery_route, fernet):
