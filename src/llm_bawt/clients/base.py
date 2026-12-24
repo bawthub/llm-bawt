@@ -12,7 +12,7 @@ from rich.panel import Panel
 from rich.align import Align
 import logging
 from contextlib import contextmanager
-from typing import Iterator, List, Any
+from typing import Any, Callable, Iterator, List
 from ..models.message import Message
 from ..utils.config import Config
 from ..utils.provider_errors import ProviderError
@@ -85,6 +85,64 @@ class LLMClient:
         self.model_alias: str | None = None  # Set by LLMBawt after initialization
         force_term = not self.config.PLAIN_OUTPUT
         self.console = Console(force_terminal=force_term)
+
+    # Models whose provider rejected temperature/top_p this process (TASK-3448),
+    # so later turns skip the failed first call.
+    _sampling_rejected_models: set[str] = set()
+
+    @staticmethod
+    def _is_sampling_param_rejection(msg: str) -> bool:
+        """A provider 400 saying temperature/top_p aren't allowed for this model."""
+        if "temperature" not in msg and "top_p" not in msg:
+            return False
+        return any(phrase in msg for phrase in (
+            "unsupported", "not supported", "does not support", "not allowed",
+            "controlled by", "omit it", "only the default", "only supports",
+        ))
+
+    def _model_supports_temperature_top_p(self) -> bool:
+        """Check if the model supports temperature and top_p parameters."""
+        if self.model in self._sampling_rejected_models:
+            return False
+        unsupported_patterns = (
+            "-chat-latest",
+            "-search-preview",
+            "-audio-preview",
+        )
+        unsupported_prefixes = ("o1", "o3", "o4")
+        
+        for pattern in unsupported_patterns:
+            if pattern in self.model:
+                return False
+        if self.model.startswith(unsupported_prefixes):
+            return False
+        return True
+
+    def _with_accepted_sampling(self, create: Callable[[dict], Any], payload: dict) -> Any:
+        """``create(payload)``, once more without temperature/top_p if the model rejects them."""
+        try:
+            return create(payload)
+        except Exception as error:
+            if not {"temperature", "top_p"} & payload.keys() or not self._is_sampling_param_rejection(
+                    api_error_text(error).lower()):  # TASK-2339: openai 3 drops some bodies from str()
+                raise
+        logger.info("%s rejects temperature/top_p; retrying without them", self.model)
+        self._sampling_rejected_models.add(self.model)
+        return create({k: v for k, v in payload.items() if k not in ("temperature", "top_p")})
+
+    @staticmethod
+    def _as_int(value: Any, default: int) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _as_float(value: Any, default: float) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
 
     def begin_turn_usage(self) -> None:
         """Start one app-owned direct turn, never reset inside its tool loop."""

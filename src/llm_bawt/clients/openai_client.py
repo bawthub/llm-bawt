@@ -114,38 +114,6 @@ class OpenAIClient(LLMClient):
     def supports_native_tools(self) -> bool:
         return True
 
-    # Models whose provider rejected temperature/top_p this process (TASK-3448),
-    # so later turns skip the failed first call.
-    _sampling_rejected_models: set[str] = set()
-
-    @staticmethod
-    def _is_sampling_param_rejection(msg: str) -> bool:
-        """A provider 400 saying temperature/top_p aren't allowed for this model."""
-        if "temperature" not in msg and "top_p" not in msg:
-            return False
-        return any(phrase in msg for phrase in (
-            "unsupported", "not supported", "does not support", "not allowed",
-            "controlled by", "omit it", "only the default", "only supports",
-        ))
-
-    def _model_supports_temperature_top_p(self) -> bool:
-        """Check if the model supports temperature and top_p parameters."""
-        if self.model in self._sampling_rejected_models:
-            return False
-        unsupported_patterns = (
-            "-chat-latest",
-            "-search-preview",
-            "-audio-preview",
-        )
-        unsupported_prefixes = ("o1", "o3", "o4")
-        
-        for pattern in unsupported_patterns:
-            if pattern in self.model:
-                return False
-        if self.model.startswith(unsupported_prefixes):
-            return False
-        return True
-
     def _model_requires_max_completion_tokens(self) -> bool:
         """Check if the model requires max_completion_tokens instead of max_tokens."""
         legacy_models = (
@@ -193,9 +161,8 @@ class OpenAIClient(LLMClient):
         for key in keys_to_try:
             try_payload = dict(payload)
             self._set_token_param(try_payload, key, int(current_val))
-            attempted_without_temp_top_p = False
             try:
-                return self._create_with_optional_usage(try_payload)
+                return self._with_accepted_sampling(self._create_with_optional_usage, try_payload)
             except httpx.HTTPStatusError as e:
                 self._log_http_error(e, try_payload)
                 body = ""
@@ -209,13 +176,6 @@ class OpenAIClient(LLMClient):
                 ):
                     last_err = e
                     continue
-                if self._is_sampling_param_rejection(body) and ("temperature" in try_payload or "top_p" in try_payload):
-                    self._sampling_rejected_models.add(self.model)
-                    try:
-                        return self._create_with_optional_usage(self._without_sampling(try_payload))
-                    except Exception as e2:
-                        last_err = e2
-                        break
                 last_err = e
                 break
             except OpenAIError as e:
@@ -226,25 +186,6 @@ class OpenAIClient(LLMClient):
                 ):
                     last_err = e
                     continue
-                if self._is_sampling_param_rejection(msg):
-                    if not attempted_without_temp_top_p:
-                        self._sampling_rejected_models.add(self.model)
-                        try_payload_no_temp = self._without_sampling(try_payload)
-                        attempted_without_temp_top_p = True
-                        try:
-                            return self._create_with_optional_usage(try_payload_no_temp)
-                        except OpenAIError as e2:
-                            m2 = _api_error_text(e2).lower()
-                            if ("unsupported parameter" in m2 and any(k in m2 for k in ("max_tokens", "max_completion_tokens", "max_output_tokens"))):
-                                last_err = e2
-                                continue
-                            last_err = e2
-                            break
-                        except Exception as e2:
-                            last_err = e2
-                            break
-                    last_err = e
-                    break
                 raise
             except Exception as e:
                 self._log_openai_error(e, try_payload)
@@ -252,10 +193,6 @@ class OpenAIClient(LLMClient):
                 break
         if last_err:
             raise last_err
-
-    @staticmethod
-    def _without_sampling(payload: dict) -> dict:
-        return {k: v for k, v in payload.items() if k not in ("temperature", "top_p")}
 
     def _create_with_optional_usage(self, payload: dict):
         try:
@@ -281,20 +218,6 @@ class OpenAIClient(LLMClient):
                 yield chunk
         finally:
             report_usage(self, measured if measured is not None else {"usage": {}})
-
-    @staticmethod
-    def _as_int(value: Any, default: int) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
-    @staticmethod
-    def _as_float(value: Any, default: float) -> float:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
 
     def _log_http_error(self, err: httpx.HTTPStatusError, payload: dict) -> None:
         response = getattr(err, "response", None)
@@ -553,11 +476,10 @@ class OpenAIClient(LLMClient):
             messages, stream=False, max_tokens=max_tokens, temperature=temperature,
             reasoning=job_options.get("reasoning"),
         )
-        # Recall never retries token/temperature compatibility errors: each
-        # request is one transport-bounded call, without mutating a pooled client.
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         with provider_call("OpenAI API"):
-            completion = bounded.chat.completions.create(**payload)
+            completion = self._with_accepted_sampling(
+                lambda fields: bounded.chat.completions.create(**fields), payload)
         report_usage(self, completion)
         return (completion.choices[0].message.content or "").strip()
 

@@ -176,24 +176,6 @@ class ResponsesClient(LLMClient):
                 converted.append(tool)
         return converted
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _as_int(value: Any, default: int) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
-    @staticmethod
-    def _as_float(value: Any, default: float) -> float:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
-
     def _build_base_payload(self, messages: List[Message], **kwargs: Any) -> dict[str, Any]:
         """Build the common payload fields for Responses API calls."""
         input_items, instructions = self._prepare_input(messages, log_input=kwargs.get("log_input", True))
@@ -210,10 +192,8 @@ class ResponsesClient(LLMClient):
         if instructions:
             payload["instructions"] = instructions
 
-        payload["temperature"] = self._as_float(
-            kwargs.get("temperature", self.config.TEMPERATURE),
-            self.config.TEMPERATURE,
-        )
+        if self._model_supports_temperature_top_p():
+            payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
 
         effort = kwargs.get("reasoning_effort")
         if effort:
@@ -223,6 +203,9 @@ class ResponsesClient(LLMClient):
             payload.update(self._cache_routing_fields(routing_key))
 
         return payload
+
+    def _create(self, sdk: Any, payload: dict[str, Any]) -> Any:
+        return self._with_accepted_sampling(lambda fields: sdk.responses.create(**fields), payload)
 
     def job_request_options(self, job: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
         """Stable per-job cache routing key plus optional reasoning effort."""
@@ -273,7 +256,7 @@ class ResponsesClient(LLMClient):
         usage_response = None
 
         try:
-            stream = self.client.responses.create(**payload)
+            stream = self._create(self.client, payload)
 
             for event in stream:
                 etype = getattr(event, "type", "")
@@ -383,7 +366,7 @@ class ResponsesClient(LLMClient):
             if tool_choice is not None:
                 payload["tool_choice"] = tool_choice
 
-        response = self.client.responses.create(**payload)
+        response = self._create(self.client, payload)
         report_usage(self, response)
 
         content = ""
@@ -418,7 +401,7 @@ class ResponsesClient(LLMClient):
         )
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         with provider_call("Responses API"):
-            response = bounded.responses.create(**payload)
+            response = self._create(bounded, payload)
         report_usage(self, response)
         return self._response_text(response).strip()
 
@@ -458,7 +441,7 @@ class ResponsesClient(LLMClient):
         # Non-streaming
         payload = self._build_base_payload(messages, **kwargs)
         with provider_call("Responses API", OpenAIError):
-            response = self.client.responses.create(**payload)
+            response = self._create(self.client, payload)
 
         report_usage(self, response)
         response_text = self._response_text(response)

@@ -9,7 +9,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from llm_bawt.clients.anthropic_messages_client import AnthropicMessagesClient
-from llm_bawt.clients.base import PROVIDER_MAX_RETRIES
+from llm_bawt.clients.base import PROVIDER_MAX_RETRIES, LLMClient
+from llm_bawt.clients.openai_client import OpenAIClient
+from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.model_catalog import (
     AccessPath, IncompatibleModelError, ModelCatalog, ModelEndpoint, ModelIdentity,
 )
@@ -210,7 +212,7 @@ def _messages_client(text="hello"):
     sdk.messages.create.return_value = SimpleNamespace(
         content=[SimpleNamespace(type="text", text=f"  {text} ")])
     sdk.with_options.return_value = sdk
-    cfg = SimpleNamespace(TEMPERATURE=0.5, PLAIN_OUTPUT=True, get_model_max_tokens=lambda alias: 777)
+    cfg = SimpleNamespace(TEMPERATURE=0.5, TOP_P=0.9, SYSTEM_MESSAGE="", PLAIN_OUTPUT=True, get_model_max_tokens=lambda alias: 777)
     with patch("llm_bawt.clients.anthropic_messages_client.Anthropic", return_value=sdk):
         client = AnthropicMessagesClient("up", cfg, base_url="https://a.example", api_key="k")
     return client, sdk
@@ -256,6 +258,28 @@ def test_messages_client_drops_temperature_a_model_rejects_and_remembers():
     client.query([Message(role="user", content="u")])
     assert "temperature" not in sdk.messages.create.call_args.kwargs
     assert sdk.messages.create.call_count == 3
+
+
+@pytest.mark.parametrize("client_class", [ResponsesClient, OpenAIClient])
+def test_openai_clients_drop_temperature_a_model_rejects_and_remember(client_class, monkeypatch):
+    import httpx
+    from openai import BadRequestError
+
+    monkeypatch.setattr(LLMClient, "_sampling_rejected_models", set())
+    config = _messages_client()[0].config
+    client = client_class("example-reasoner", config, base_url="https://a.example/v1", api_key="k")
+    client.client = sdk = MagicMock()
+    sdk.with_options.return_value = sdk
+    create = sdk.responses.create if client_class is ResponsesClient else sdk.chat.completions.create
+    response = httpx.Response(400, request=httpx.Request("POST", "https://a.example/v1"))
+    message = "Unsupported parameter: 'temperature' is not supported with this model."
+    ok = create.return_value
+    ok.output = []
+    ok.choices[0].message.content = ""
+    create.side_effect = [BadRequestError(message, response=response, body=None), ok, ok]
+    for _ in range(2):
+        client.query_bounded([Message(role="user", content="u")], timeout_seconds=3, max_tokens=9)
+    assert ["temperature" in call.kwargs for call in create.call_args_list] == [True, False, False]
 
 
 def test_messages_client_effort_none_disables_thinking():
@@ -317,6 +341,7 @@ def test_messages_client_images():
 class _SpendError(Exception):
     status_code = 403
     headers: dict = {}
+    body = {"code": "personal-team-blocked:spending-limit"}
 
     def __init__(self):
         super().__init__("personal-team-blocked:spending-limit")
