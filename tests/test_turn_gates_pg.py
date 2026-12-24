@@ -464,12 +464,11 @@ def test_activation_locks_producers_in_ordinal_order(gated):
 def test_activation_locks_approvals_in_id_order_like_the_operator_purge(gated):
     """purge_ops locks in-flight approvals ORDER BY id with no target lock;
     activation must take approval producers in the same order."""
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
 
     store = gated.store
     first_bot, second_bot = gated.bot(), gated.bot()
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
-    approvals._ensure_tables_exist()
+    approvals = approval_store(store.engine)
     prefix = f"req-gate-{uuid.uuid4().hex}"
     low_id, high_id = f"{prefix}-a", f"{prefix}-b"
     outcomes = {}
@@ -527,11 +526,10 @@ def test_b4_hold_after_acceptance_keeps_the_member_and_exempts_reattach(gated):
 
 @pytest.mark.integration
 def test_b4_held_approval_refunds_and_reclaims_after_thaw(gated):
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
 
     store, bot = gated.store, gated.bot()
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
-    approvals._ensure_tables_exist()
+    approvals = approval_store(store.engine)
     request_id = f"req-gate-{uuid.uuid4().hex}"
     try:
         row, turn_id = _approval_reservation(store, approvals, bot, request_id)

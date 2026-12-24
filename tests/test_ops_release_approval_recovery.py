@@ -20,7 +20,6 @@ from llm_bawt.approval_models import (
     CONT_NOT_NEEDED, REQ_APPROVED, REQ_DENIED, REQ_EXPIRED,
     REQ_PENDING, RESOLVED_VIA_BOT_GRANT, ToolApprovalRequest,
 )
-from llm_bawt.approval_policies import ToolApprovalPolicyStore
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_tags.facade import TagSnapshot
 from llm_bawt.ops.models import JOB_RUNNING, OpsJob
@@ -28,6 +27,7 @@ from llm_bawt.ops.release_models import ReleaseRun
 from llm_bawt.service.approver_eligibility import approver_eligible
 from llm_bawt.service.routes import ops_approvals as routes
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError
+from tests.approval_tables import approval_store
 from tests.test_ops_image_deploy import (
     RELEASE_ID, SEED, TRIGGER, _rehash, _service,
 )
@@ -43,7 +43,7 @@ def _forbidden(*_args, **_kwargs):
 @pytest.fixture
 def recovery(monkeypatch):
     ops, jobs, executor = _service()
-    store = ToolApprovalPolicyStore(None, engine=jobs.engine)
+    store = approval_store(jobs.engine)
     events = []
     store.events = SimpleNamespace(append_at_commit=lambda conn, **event: events.append(event))
     jobs.create_operation({**SEED["bawthub.release-prod"], "enabled": True})

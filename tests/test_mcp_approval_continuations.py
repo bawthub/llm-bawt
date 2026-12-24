@@ -20,6 +20,7 @@ from llm_bawt.service.approval_continuations import (
     dispatch_due_continuations_once,
     dispatch_mcp_result_continuation,
 )
+from tests.approval_tables import create_approval_tables
 from tests.turn_fakes import finished_turn
 
 
@@ -36,7 +37,7 @@ def _store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    store._ensure_tables_exist()
+    create_approval_tables(store.engine)
     FakeTurnStore.default_engine = store.engine
     return store
 

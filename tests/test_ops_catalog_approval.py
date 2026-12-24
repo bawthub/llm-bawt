@@ -134,9 +134,9 @@ def test_ops_preview_uses_catalog_not_draft_policy_and_redacts_secrets(monkeypat
 
 @pytest.mark.parametrize("tool", ["ops_run", "mcp__bawthub__ops_run"])
 def test_ops_policies_cannot_be_authored(tool):
-    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
 
-    store = ToolApprovalPolicyStore(None, engine=_store().engine)
+    store = approval_store(_store().engine)
     with pytest.raises(ValueError, match="not policy-evaluated"):
         store.create({"tool_name": tool, "action": "allow"})
 
@@ -144,9 +144,9 @@ def test_ops_policies_cannot_be_authored(tool):
 def test_existing_ops_policy_can_be_retired_without_being_reseeded():
     from sqlmodel import Session
     from llm_bawt.approval_models import ToolApprovalPolicy
-    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
 
-    store = ToolApprovalPolicyStore(None, engine=_store().engine)
+    store = approval_store(_store().engine)
     # A pre-upgrade row, not a newly authored policy.
     with Session(store.engine) as session:
         session.add(ToolApprovalPolicy(id="seed-ops-run-require-approval",

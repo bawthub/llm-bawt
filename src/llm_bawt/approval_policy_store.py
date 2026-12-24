@@ -1,27 +1,19 @@
-"""Approval policy persistence, schema, and compilation."""
+"""Approval policy persistence and compilation (tables: revision 0024)."""
 
 from __future__ import annotations
 import json
 import logging
 from typing import Any
-from sqlalchemy import text, func
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from .approval_validation import validate_policy
 from agent_bridge.approval import PolicyBundle, compute_etag
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 from .approval_models import (
     ApprovalStoreUnavailable,
-    CONT_NOT_NEEDED,
-    EXEC_FAILED,
-    EXEC_NOT_APPLICABLE,
-    KIND_HARNESS,
-    KIND_MCP,
-    REQ_PENDING,
-    REQ_SUPERSEDED,
     ToolApprovalDecision,
     ToolApprovalPolicy,
     ToolApprovalPolicyRevision,
-    ToolApprovalRequest,
     _new_id,
     _utcnow,
 )
@@ -80,7 +72,6 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
         self._open(config, engine)
 
     def _prepare(self) -> None:
-        super()._prepare()
         self._ensure_event_ledger()
         self._upgrade_superseded_once()
 
@@ -102,173 +93,6 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
                 logger.info("Upgraded %d untouched starter approval rule(s)", upgraded)
         except Exception:
             logger.exception("Starter approval rule upgrade failed; rules unchanged")
-
-    def _ensure_tables_exist(self) -> None:
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[
-                    ToolApprovalPolicy.__table__,
-                    ToolApprovalRequest.__table__,
-                    ToolApprovalPolicyRevision.__table__,
-                    ToolApprovalDecision.__table__,
-                ],
-            )
-            self._migrate_add_columns(conn)
-
-        self._schema_guard.run(self.engine, "tool-approval-policy-store", bootstrap)
-
-    def _migrate_add_columns(self, conn) -> None:
-        """Add columns introduced after initial schema creation.
-
-        TASK-639 extends ``tool_approval_requests`` with the MCP-kind execution
-        + continuation state so the same table serves both the classic bridge-
-        hook (harness) flow and the new server-side MCP flow. Idempotent via
-        ``ADD COLUMN IF NOT EXISTS``; safe to run every bootstrap.
-
-        Postgres-only: SQLite (test env) got the full column list from the
-        preceding ``create_all`` and doesn't accept ``ADD COLUMN IF NOT EXISTS``
-        syntax. Skip cleanly there.
-        """
-        if conn.dialect.name != "postgresql":
-            return
-        migrations = [
-            # request kind + SDK/MCP correlation
-            f"ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            f"request_kind VARCHAR(16) NOT NULL DEFAULT '{KIND_HARNESS}'",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "tool_use_id VARCHAR(128)",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "mcp_server VARCHAR(128)",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "invocation_hash VARCHAR(64)",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "caller_context_json TEXT",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "continuation_capable BOOLEAN NOT NULL DEFAULT FALSE",
-            # execution state machine
-            f"ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            f"execution_state VARCHAR(16) NOT NULL DEFAULT '{EXEC_NOT_APPLICABLE}'",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "execution_attempts INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "execution_started_at TIMESTAMP WITH TIME ZONE",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "execution_finished_at TIMESTAMP WITH TIME ZONE",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "execution_error TEXT",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "result_json TEXT",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "result_is_error BOOLEAN",
-            # continuation outbox
-            f"ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            f"continuation_state VARCHAR(16) NOT NULL DEFAULT '{CONT_NOT_NEEDED}'",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "continuation_attempts INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "continuation_last_error TEXT",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "continuation_next_attempt_at TIMESTAMP WITH TIME ZONE",
-            "ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS "
-            "continuation_delivered_at TIMESTAMP WITH TIME ZONE",
-            # indexes matching the SQLModel Field(index=True) declarations
-            "CREATE INDEX IF NOT EXISTS ix_tool_approval_requests_request_kind "
-            "ON tool_approval_requests (request_kind)",
-            "CREATE INDEX IF NOT EXISTS ix_tool_approval_requests_tool_use_id "
-            "ON tool_approval_requests (tool_use_id)",
-            "CREATE INDEX IF NOT EXISTS ix_tool_approval_requests_execution_state "
-            "ON tool_approval_requests (execution_state)",
-            "CREATE INDEX IF NOT EXISTS ix_tool_approval_requests_continuation_state "
-            "ON tool_approval_requests (continuation_state)",
-            "CREATE INDEX IF NOT EXISTS "
-            "ix_tool_approval_requests_continuation_next_attempt_at "
-            "ON tool_approval_requests (continuation_next_attempt_at)",
-        ]
-        for name, sql_type in {
-            "resolution_message": "TEXT NOT NULL DEFAULT ''",
-            "resolved_via": "TEXT NOT NULL DEFAULT 'user'",  # TASK-1609
-            "continuation_owner": "VARCHAR(16) NOT NULL DEFAULT 'client'",
-            "operations_snapshot_json": "TEXT",
-            "execution_claim_token": "VARCHAR(64)",
-            "continuation_claim_token": "VARCHAR(64)",
-            "continuation_id": "VARCHAR(128)",
-            "grant_state": "VARCHAR(24) NOT NULL DEFAULT 'pending'",
-            "grant_error": "TEXT",
-        }.items():
-            migrations.append(
-                f"ALTER TABLE tool_approval_requests ADD COLUMN IF NOT EXISTS {name} {sql_type}"
-            )
-        for name in (
-            "session_key",
-            "session_id",
-            "request_id",
-            "tool_use_id",
-            "outcome",
-        ):
-            migrations.append(
-                f"ALTER TABLE tool_approval_decisions ADD COLUMN IF NOT EXISTS {name} TEXT"
-            )
-        for stmt in migrations:
-            conn.execute(text(stmt))
-
-        # TASK-873: pre-existing unroutable MCP rows remain as audit records,
-        # but cannot stay actionable. Terminalize them before validating the
-        # database invariant that every new pending MCP approval is routable.
-        invalid_identity = """
-            bot_id IS NULL OR btrim(bot_id) = '' OR lower(btrim(bot_id)) IN ('unknown','none','null','undefined')
-            OR user_id IS NULL OR btrim(user_id) = '' OR lower(btrim(user_id)) IN ('unknown','none','null','undefined')
-            OR turn_id IS NULL OR btrim(turn_id) = '' OR lower(btrim(turn_id)) IN ('unknown','none','null','undefined')
-            OR trigger_message_id IS NULL OR btrim(trigger_message_id) = '' OR lower(btrim(trigger_message_id)) IN ('unknown','none','null','undefined')
-            OR session_key IS NULL OR btrim(session_key) = '' OR lower(btrim(session_key)) IN ('unknown','none','null','undefined')
-            OR backend IS NULL OR btrim(backend) = '' OR lower(btrim(backend)) IN ('unknown','none','null','undefined')
-            OR tool_use_id IS NULL OR btrim(tool_use_id) = '' OR lower(btrim(tool_use_id)) IN ('unknown','none','null','undefined')
-            OR mcp_server IS NULL OR btrim(mcp_server) = '' OR lower(btrim(mcp_server)) IN ('unknown','none','null','undefined')
-            OR invocation_hash IS NULL OR invocation_hash !~ '^[0-9a-f]{64}$'
-            OR caller_context_json IS NULL OR btrim(caller_context_json) = ''
-            OR continuation_capable IS NOT TRUE
-        """
-        conn.execute(
-            text(f"""
-            UPDATE tool_approval_requests
-               SET status = '{REQ_SUPERSEDED}',
-                   resolved_at = COALESCE(resolved_at, NOW()),
-                   resolution_message = CASE WHEN btrim(COALESCE(resolution_message, '')) = ''
-                       THEN 'TASK-873: superseded unroutable legacy MCP approval'
-                       ELSE resolution_message END,
-                   execution_state = '{EXEC_FAILED}',
-                   execution_finished_at = COALESCE(execution_finished_at, NOW()),
-                   execution_error = COALESCE(execution_error,
-                       'Unroutable legacy MCP approval context; execution was blocked')
-             WHERE request_kind = '{KIND_MCP}'
-               AND status = '{REQ_PENDING}'
-               AND ({invalid_identity})
-        """)
-        )
-        conn.execute(
-            text(f"""
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM pg_constraint
-                     WHERE conname = 'ck_tool_approval_requests_pending_mcp_routable'
-                       AND conrelid = 'tool_approval_requests'::regclass
-                ) THEN
-                    ALTER TABLE tool_approval_requests
-                    ADD CONSTRAINT ck_tool_approval_requests_pending_mcp_routable
-                    CHECK (
-                        request_kind <> '{KIND_MCP}' OR status <> '{REQ_PENDING}' OR NOT ({invalid_identity})
-                    ) NOT VALID;
-                END IF;
-            END $$
-        """)
-        )
-        conn.execute(
-            text("""
-            ALTER TABLE tool_approval_requests
-            VALIDATE CONSTRAINT ck_tool_approval_requests_pending_mcp_routable
-        """)
-        )
 
     # ---- policy CRUD -------------------------------------------------------
 

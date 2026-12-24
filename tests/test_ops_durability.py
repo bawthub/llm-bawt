@@ -352,11 +352,11 @@ def ops_gate(system, monkeypatch):
     from cryptography.fernet import Fernet
     from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY, mint_mcp_call_context
     from llm_bawt import task_turn_context as codec
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
     from llm_bawt.mcp_server import ops_tools, registry, task_association
 
     store, service, executor, op = system
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
+    approvals = approval_store(store.engine)
     service.approval_store = approvals
     registry.ensure_tools_registered()
     monkeypatch.setattr(ops_tools, "_get_ops_service", lambda: service)

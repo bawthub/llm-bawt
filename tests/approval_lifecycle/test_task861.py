@@ -21,6 +21,7 @@ from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.service import approval_continuations as continuations
 from llm_bawt.service.routes import approval_policies as routes
+from tests.approval_tables import approval_store
 from tests.test_mcp_approval_continuations import FakeTurnStore
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.turn_fakes import finished_turn
@@ -29,7 +30,7 @@ from tests.turn_fakes import finished_turn
 @pytest.fixture
 def store(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    value = ToolApprovalPolicyStore(None, engine=engine)
+    value = approval_store(engine)
     # Turn stores here may be pure fakes; lineage still needs a real database.
     monkeypatch.setattr(
         SessionService, "_content_provenance_store", ContentProvenanceStore(engine), raising=False,

@@ -21,6 +21,7 @@ try:
         ToolApprovalPolicyStore,
         ToolApprovalRequest,
     )
+    from tests.approval_tables import create_approval_tables
 
     _OK = True
     _SKIP_REASON = ""
@@ -45,7 +46,7 @@ def _store(*, with_tables: bool = True, engine_none: bool = False) -> "ToolAppro
         poolclass=StaticPool,
     )
     if with_tables:
-        store._ensure_tables_exist()
+        create_approval_tables(store.engine)
     return store
 
 

@@ -1236,11 +1236,10 @@ def test_reserve_never_rearms_a_started_or_finished_same_id_turn(pg_turns, finis
 
 @pytest.fixture
 def pg_approvals(pg_turns):
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from tests.approval_tables import approval_store
 
     store, bot = pg_turns
-    approvals = ToolApprovalPolicyStore(None, engine=store.engine)
-    approvals._ensure_tables_exist()
+    approvals = approval_store(store.engine)
     request_id = f"req-admission-{uuid.uuid4().hex}"
     yield store, bot, approvals, request_id
     with store.engine.begin() as conn:
