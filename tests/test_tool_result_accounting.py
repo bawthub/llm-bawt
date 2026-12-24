@@ -166,3 +166,24 @@ def test_store_persists_producer_provenance(engine):
 def test_store_leaves_old_producer_rows_unverified(engine):
     row = _persist(engine, {"result": str(_screenshot_result())})
     assert row.result_accounting is None and row.result_media_blocks is None
+
+
+@pytest.mark.parametrize("run", ["=", "A", "_", " ", "\u2500"])
+def test_one_long_run_of_a_symbol_does_not_stall_the_count(run):
+    """Audit F104: the encoder is quadratic in an unbroken run."""
+    import time
+
+    from agent_bridge.tool_results import count_result_tokens
+
+    count_result_tokens("warm")  # resolves the encoder
+    started = time.perf_counter()
+    assert count_result_tokens("head " + run * 100_000 + " tail") > 0
+    assert time.perf_counter() - started < 1.0
+
+
+def test_event_preview_matches_the_payload_preview():
+    from agent_bridge.tool_results import preview_from_event
+
+    stored = ToolResultPayload.from_value("x" * 5000).to_dict()
+    for payload, result in ((stored, "ignored"), (None, "y" * 5000), (None, {"a": [1, 2]}), (None, None)):
+        assert preview_from_event(payload, result) == payload_from_event(payload, result).preview

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -42,6 +43,15 @@ def _get_token_encoder() -> Any:
     return _TOKEN_ENCODER
 
 
+# The encoder's cost is quadratic in one unbroken run of the same character
+# class (a 30,000-character rule of "=" took seconds), so such text is counted
+# in slices. Counting runs on the bridges' event loop, so very long results are
+# estimated from their first part.
+_LONG_RUN = re.compile(r"[^\W\d_]{2000}|[^\w\s]{2000}|_{2000}|\s{2000}")
+_COUNT_SLICE_CHARS = 1_000
+_COUNT_MAX_CHARS = 200_000
+
+
 def count_result_tokens(content: str) -> int:
     """Estimate the token count of a tool-result string.
 
@@ -53,8 +63,14 @@ def count_result_tokens(content: str) -> int:
         return 0
     encoder = _get_token_encoder()
     if encoder is not None:
+        head = content[:_COUNT_MAX_CHARS]
+        step = _COUNT_SLICE_CHARS if _LONG_RUN.search(head) else len(head)
         try:
-            return len(encoder.encode(content, disallowed_special=()))
+            count = sum(
+                len(encoder.encode(head[start:start + step], disallowed_special=()))
+                for start in range(0, len(head), step)
+            )
+            return count if len(head) == len(content) else count * len(content) // len(head)
         except Exception:
             pass
     return max(1, len(content) // 4)
@@ -91,6 +107,22 @@ def _without_inline_images(value: Any, omitted: list[int] | None = None) -> Any:
             return {"type": block_type or "image", "media_type": media_type, "omitted": True}
         return {str(key): _without_inline_images(item, omitted) for key, item in value.items()}
     return value
+
+
+def _serialize(value: Any, omitted: list[int]) -> tuple[str, str]:
+    """``(content, content_type)`` of a tool result; counts dropped images."""
+    if isinstance(value, str):
+        return value, "text/plain"
+    if value is None:
+        return "", "text/plain"
+    content = json.dumps(
+        _without_inline_images(value, omitted),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return content, STRUCTURED_TOOL_RESULT_TYPE
 
 
 def _provenance_int(value: Any) -> int | None:
@@ -131,22 +163,7 @@ class ToolResultPayload:
         cls, value: Any, *, complete: bool = True, _accounted: bool = False,
     ) -> "ToolResultPayload":
         omitted = [0]
-        if isinstance(value, str):
-            content = value
-            content_type = "text/plain"
-        elif value is None:
-            content = ""
-            content_type = "text/plain"
-        else:
-            normalized = _without_inline_images(value, omitted)
-            content = json.dumps(
-                normalized,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            )
-            content_type = STRUCTURED_TOOL_RESULT_TYPE
+        content, content_type = _serialize(value, omitted)
         raw = content.encode("utf-8")
         return cls(
             version=TOOL_RESULT_PAYLOAD_VERSION,
@@ -168,7 +185,6 @@ class ToolResultPayload:
         content = data.get("content")
         if not isinstance(content, str):
             raise ValueError("tool-result payload content must be text")
-        cls.from_value(content, complete=bool(data.get("complete", False)))
         content_type = str(data.get("content_type") or "text/plain")
         accounting = _provenance_int(data.get("accounting"))
         if accounting != TOOL_RESULT_ACCOUNTING_VERSION:
@@ -212,6 +228,15 @@ class ToolResultPayload:
             "available": bool(available),
             "legacy": False,
         }
+
+
+def preview_from_event(payload: Any, result: Any) -> str:
+    """The preview ``payload_from_event`` would carry, without counting tokens."""
+    if isinstance(payload, dict) and isinstance(payload.get("content"), str):
+        content = payload["content"]
+    else:
+        content = _serialize(result, [0])[0]
+    return content[:TOOL_RESULT_PREVIEW_CHARS]
 
 
 def payload_from_event(payload: Any, result: Any) -> ToolResultPayload:

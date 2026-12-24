@@ -789,11 +789,10 @@ class ToolEventInterceptor:
         # finalized tool_calls_json keeps the red error ring on reload.
         for td in reversed(self.ctx.tool_call_details_holder):
             if td.get("call_id") == end_cid:
-                from agent_bridge.tool_results import payload_from_event
+                from agent_bridge.tool_results import preview_from_event
 
-                payload = payload_from_event(
+                td["result"] = preview_from_event(
                     item.get("tool_result_payload"), item.get("result", "")
                 )
-                td["result"] = payload.preview
                 td["is_error"] = item.get("is_error")
                 break

@@ -10,10 +10,10 @@ to the wrong turn.
 from __future__ import annotations
 
 import base64
-import difflib
 import hashlib
 import logging
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,34 @@ def canonical_tool_name(tool_name: str | None) -> str:
 
 def is_file_modifying_tool(tool_name: str | None) -> bool:
     return canonical_tool_name(tool_name) in FILE_MODIFYING_TOOLS
+
+
+def count_changed_lines(before: bytes | None, after: bytes | None) -> tuple[int | None, int | None]:
+    """``(additions, deletions)`` as git counts them; ``None`` when unknown.
+
+    Blocks on a git process, so never call it on an event loop. Python's difflib is
+    no substitute: it takes seconds on a table with one changed column.
+    """
+    before, after = before or b"", after or b""
+    if before == after:
+        return 0, 0
+    if not before or not after:
+        lines = len((before or after).splitlines())
+        return (0, lines) if before else (lines, 0)
+    try:
+        with tempfile.TemporaryDirectory(prefix="bawt-lines-") as folder:
+            old, new = Path(folder, "before"), Path(folder, "after")
+            old.write_bytes(before)
+            new.write_bytes(after)
+            result = subprocess.run(
+                ("git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--numstat",
+                 "--", str(old), str(new)),
+                capture_output=True, text=True, timeout=5, check=False, cwd=folder,
+            )
+        additions, deletions = result.stdout.split("\t")[:2]
+        return int(additions), int(deletions)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, None
 
 
 @dataclass(frozen=True)
@@ -212,10 +240,11 @@ class ToolChangedFileCapture:
         return [path for key, path, _ in self._baselines if key == request_id]
 
     def discard_request(self, request_id: str) -> None:
-        stale = [key for key in self._pending if key[0] == request_id]
+        # list(): finish() pops from this dict on a worker thread.
+        stale = [key for key in list(self._pending) if key[0] == request_id]
         for key in stale:
             self._pending.pop(key, None)
-        stale_queues = [key for key in self._pending_without_id if key[0] == request_id]
+        stale_queues = [key for key in list(self._pending_without_id) if key[0] == request_id]
         for key in stale_queues:
             self._pending_without_id.pop(key, None)
         baseline_keys = [key for key in self._baselines if key[0] == request_id]
@@ -308,13 +337,4 @@ class ToolChangedFileCapture:
     def _line_counts(before: _FileSnapshot, after: _FileSnapshot) -> tuple[int | None, int | None]:
         if before.binary or after.binary or before.data is None and before.exists or after.data is None and after.exists:
             return None, None
-        before_lines = (before.data or b"").decode("utf-8", errors="replace").splitlines()
-        after_lines = (after.data or b"").decode("utf-8", errors="replace").splitlines()
-        additions = 0
-        deletions = 0
-        for line in difflib.ndiff(before_lines, after_lines):
-            if line.startswith("+ "):
-                additions += 1
-            elif line.startswith("- "):
-                deletions += 1
-        return additions, deletions
+        return count_changed_lines(before.data, after.data)

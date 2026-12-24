@@ -272,8 +272,8 @@ class CodexCommandMixin(CodexAppServerMixin):
         async def on_cancel() -> None:
             # Includes cancellation while queued or during pre-SDK setup.
             if not cleanup_complete:
-                self._discard_changed_file_request(request_id)
                 self._trigger_message_ids.pop(request_id, None)
+                await self._end_changed_file_request(request_id)
                 await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
 
         async with self._session_queue.active(
@@ -699,10 +699,10 @@ class CodexCommandMixin(CodexAppServerMixin):
                     model=model,
                 )
             finally:
-                self._discard_changed_file_request(request_id)
                 self._cleanup_tmp_files(tmp_image_paths)
                 # Drop the per-run trigger_message_id mapping so we don't leak.
                 self._trigger_message_ids.pop(request_id, None)
+                await self._end_changed_file_request(request_id)
                 await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
                 cleanup_complete = True
 

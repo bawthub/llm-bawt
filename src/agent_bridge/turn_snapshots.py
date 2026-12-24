@@ -33,7 +33,6 @@ Git tree at the start of the turn and again at the end, and diff the two.
 from __future__ import annotations
 
 import base64
-import difflib
 import hashlib
 import json
 import logging
@@ -50,6 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .changed_files import count_changed_lines
 from .readonly_commands import is_read_only_tool_call
 from .sensitive_paths import is_sensitive_path, path_stat_signature
 
@@ -288,6 +288,12 @@ class TurnSnapshotObserver:
                 except Exception:
                     logger.debug("turn snapshot candidate failed path=%s", path, exc_info=True)
             self._refresh_markers(turn)
+
+    def observing(self, request_id: str) -> bool:
+        """Whether :meth:`finish` has any tree to look at for this turn."""
+        with self._lock:
+            turn = self._turns.get(request_id)
+        return turn is not None and bool(turn.trees or turn.pending_paths)
 
     def finish(
         self,
@@ -772,7 +778,7 @@ class TurnSnapshotObserver:
         binary = before_bin or after_bin
         additions, deletions = (None, None)
         if not binary and not before_trunc and not after_trunc:
-            additions, deletions = _line_counts(before_data, after_data)
+            additions, deletions = count_changed_lines(before_data, after_data)
         absolute = str(state.root / rel)
         payload: dict[str, Any] = {
             "repo_key": "workspace",
@@ -937,15 +943,3 @@ class TurnSnapshotObserver:
 
 def _b64(data: bytes | None) -> str | None:
     return None if data is None else base64.b64encode(data).decode("ascii")
-
-
-def _line_counts(before: bytes | None, after: bytes | None) -> tuple[int, int]:
-    before_lines = (before or b"").decode("utf-8", "replace").splitlines()
-    after_lines = (after or b"").decode("utf-8", "replace").splitlines()
-    additions = deletions = 0
-    for line in difflib.ndiff(before_lines, after_lines):
-        if line.startswith("+ "):
-            additions += 1
-        elif line.startswith("- "):
-            deletions += 1
-    return additions, deletions

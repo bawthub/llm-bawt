@@ -22,7 +22,7 @@ def make_bridge(kind):
         bridge._app_api_url = ""
         bridge._default_model = "test-model"
         bridge._cleanup_tmp_files = MagicMock()
-        bridge._discard_changed_file_request = MagicMock()
+        bridge._end_changed_file_request = AsyncMock()
         bridge._publish_event = MagicMock()
     elif kind == "local":
         bridge = LocalModelBridge.__new__(LocalModelBridge)

@@ -144,10 +144,10 @@ class ClaudeSendAdmissionMixin:
                 self._session_queue.cancel_cause(session_key, request_id)
             ),
         )
-        self._discard_changed_file_request(request_id)
         self._trigger_message_ids.pop(request_id, None)
         if request_id not in self._proxy_request_sessions:
             self._clear_proxy_sampling_cancel(request_id)
+        await self._end_changed_file_request(request_id)
         self._proxy_request_sessions.pop(request_id, None)
         await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
 

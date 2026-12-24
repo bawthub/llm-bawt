@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Any
+from typing import Any, Awaitable, Callable
 
-from .changed_files import ToolChangedFileCapture
+from .changed_files import ToolChangedFileCapture, is_file_modifying_tool
 from .events import AgentEvent, AgentEventKind
 from .turn_snapshots import TurnSnapshotObserver, file_identity
 
@@ -103,15 +103,12 @@ class ChangedFileLifecycleMixin:
         except Exception:
             logger.debug("turn snapshot observe failed request_id=%s", request_id, exc_info=True)
 
-    def _command_file_events(self, request_id: str, terminal: AgentEvent) -> list[AgentEvent]:
+    async def _command_file_events(self, request_id: str, terminal: AgentEvent) -> list[AgentEvent]:
         """End-of-turn snapshots as FILE_CHANGED events (before the terminal)."""
         try:
-            covered = [
-                identity
-                for path in self._changed_file_capture().captured_paths(request_id)
-                if (identity := file_identity(path)) is not None
-            ]
-            files, receipts = self._turn_snapshot_observer().finish(request_id, covered=covered)
+            paths = self._changed_file_capture().captured_paths(request_id)
+            files, receipts = await asyncio.to_thread(
+                self._finish_turn_snapshot, request_id, paths)
             self._carry_turn_snapshot_trees(terminal.session_key, receipts)
         except Exception:
             logger.warning("turn snapshot finish failed request_id=%s", request_id, exc_info=True)
@@ -134,6 +131,10 @@ class ChangedFileLifecycleMixin:
             )
             for index, file_data in enumerate(files)
         ]
+
+    def _finish_turn_snapshot(self, request_id: str, paths: list[Any]) -> tuple[list, list]:
+        covered = [identity for path in paths if (identity := file_identity(path)) is not None]
+        return self._turn_snapshot_observer().finish(request_id, covered=covered)
 
     def _changed_file_capture(self) -> ToolChangedFileCapture:
         capture = getattr(self, "_tool_changed_file_capture", None)
@@ -194,22 +195,70 @@ class ChangedFileLifecycleMixin:
         request_id: str,
         event: AgentEvent,
     ) -> None:
-        """Capture before TOOL_START; publish FILE_CHANGED after TOOL_END."""
+        """Capture before TOOL_START; publish FILE_CHANGED after TOOL_END.
+
+        Reading the changed files runs git, so it happens on a worker thread.
+        From then until it is done, this run's later events queue behind it and
+        keep their order; other runs are not held up.
+        """
         if event.kind == AgentEventKind.TOOL_START:
+            # On the loop on purpose: this must read the file before the tool
+            # runs. It is one bounded read, with no git for ordinary paths.
             self._capture_changed_file_event(event, request_id=request_id)
+        ends_file_tool = event.kind == AgentEventKind.TOOL_END and is_file_modifying_tool(event.tool_name)
+        ends_observed_turn = (
+            event.kind in _TERMINAL_KINDS and self._turn_snapshot_observer().observing(request_id)
+        )
+        if not (ends_file_tool or ends_observed_turn or request_id in self._file_work()):
             self._publisher.publish_run_event(request_id, event)
             return
-        if event.kind in _TERMINAL_KINDS:
-            for file_event in self._command_file_events(request_id, event):
-                self._publisher.publish_run_event(request_id, file_event)
-        self._publisher.publish_run_event(request_id, event)
-        file_event = self._capture_changed_file_event(event, request_id=request_id)
-        if file_event is not None:
-            self._publisher.publish_run_event(request_id, file_event)
 
-    def _discard_changed_file_request(self, request_id: str) -> None:
-        try:
+        async def publish() -> None:
+            if event.kind in _TERMINAL_KINDS:
+                for file_event in await self._command_file_events(request_id, event):
+                    self._publisher.publish_run_event(request_id, file_event)
+            self._publisher.publish_run_event(request_id, event)
+            if ends_file_tool:
+                file_event = await asyncio.to_thread(
+                    self._capture_changed_file_event, event, request_id=request_id)
+                if file_event is not None:
+                    self._publisher.publish_run_event(request_id, file_event)
+
+        self._after_file_work(request_id, publish)
+
+    def _file_work(self) -> dict[str, asyncio.Task]:
+        """Request id -> its last queued step, while one is still running."""
+        return self.__dict__.setdefault("_file_work_tail", {})
+
+    def _after_file_work(self, request_id: str, step: Callable[[], Awaitable[None]]) -> asyncio.Task:
+        """Run ``step`` after everything already queued for this request."""
+        tails = self._file_work()
+        previous = tails.get(request_id)
+
+        async def run() -> None:
+            if previous is not None:
+                await asyncio.wait({previous})
+            try:
+                await step()
+            except Exception:
+                logger.exception("changed-file step failed request_id=%s", request_id)
+
+        def done(task: asyncio.Task) -> None:
+            if tails.get(request_id) is task:
+                del tails[request_id]
+
+        task = tails[request_id] = asyncio.create_task(run())
+        task.add_done_callback(done)
+        return task
+
+    async def _end_changed_file_request(self, request_id: str) -> None:
+        """Wait for the run's queued events, then drop its capture state.
+
+        Every send ends here, so its terminal event is out before the command
+        is acknowledged. The work finishes even if this wait is cancelled.
+        """
+        async def discard() -> None:
             self._changed_file_capture().discard_request(request_id)
-            self._turn_snapshot_observer().discard(request_id)
-        except Exception:
-            logger.debug("changed-file request cleanup failed", exc_info=True)
+            await asyncio.to_thread(self._turn_snapshot_observer().discard, request_id)
+
+        await asyncio.shield(self._after_file_work(request_id, discard))

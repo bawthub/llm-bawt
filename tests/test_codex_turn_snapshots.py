@@ -84,6 +84,7 @@ async def test_codex_shell_add_then_delete_are_observed(repo: Path, tmp_path: Pa
     (repo / "new.txt").write_text("hi\n")
     await _event(bridge, "r1", SimpleNamespace(type="turn.completed", usage=None))
 
+    await bridge._end_changed_file_request("r1")
     events = _published(bridge, "r1")
     rows = _command_rows(events)
     assert [(Path(r["path"]).name, r["change_kind"], r["provenance"]) for r in rows] == [
@@ -99,6 +100,7 @@ async def test_codex_shell_add_then_delete_are_observed(repo: Path, tmp_path: Pa
     await _event(bridge, "r2", _command("rm new.txt", repo))
     await _event(bridge, "r2", SimpleNamespace(type="turn.completed", usage=None))
 
+    await bridge._end_changed_file_request("r2")
     rows = _command_rows(_published(bridge, "r2"))
     assert [(Path(r["path"]).name, r["change_kind"]) for r in rows] == [("new.txt", "deleted")]
 
@@ -109,6 +111,7 @@ async def test_read_only_tree_is_not_carried(repo: Path, tmp_path: Path) -> None
     bridge = _bridge(tmp_path)
     await _event(bridge, "r1", _command(f"cat {repo}/kept.txt", tmp_path))
     await _event(bridge, "r1", SimpleNamespace(type="turn.completed", usage=None))
+    await bridge._end_changed_file_request("r1")
     assert _command_rows(_published(bridge, "r1")) == []
     assert getattr(bridge, "_turn_snapshot_carried", {}).get(SESSION) is None
 
@@ -124,6 +127,7 @@ async def test_list_commands_are_joined_for_path_discovery(repo: Path, tmp_path:
     await _event(bridge, "r1", _command(["bash", "-lc", f"touch {repo}/x.txt"], tmp_path))  # type: ignore[arg-type]
     (repo / "x.txt").write_text("")
     await _event(bridge, "r1", SimpleNamespace(type="turn.completed", usage=None))
+    await bridge._end_changed_file_request("r1")
     assert [Path(r["path"]).name for r in _command_rows(_published(bridge, "r1"))] == ["x.txt"]
 
 
@@ -136,6 +140,7 @@ async def test_observe_failure_never_blocks_the_command(repo: Path, tmp_path: Pa
     await _event(bridge, "r1", SimpleNamespace(type="thread.started", thread_id="thread-1"))
     await _event(bridge, "r1", _command(f"touch {repo}/y.txt", tmp_path))
 
+    await bridge._end_changed_file_request("r1")
     kinds = [e.kind for e in _published(bridge, "r1")]
     assert AgentEventKind.TOOL_START in kinds
     bridge._observe_tool_for_turn_snapshot.assert_awaited_once()
@@ -148,4 +153,5 @@ async def test_disabled_flag_skips_codex_observation(repo: Path, tmp_path: Path,
     await _event(bridge, "r1", _command(f"touch {repo}/z.txt", tmp_path))
     (repo / "z.txt").write_text("")
     await _event(bridge, "r1", SimpleNamespace(type="turn.completed", usage=None))
+    await bridge._end_changed_file_request("r1")
     assert _command_rows(_published(bridge, "r1")) == []

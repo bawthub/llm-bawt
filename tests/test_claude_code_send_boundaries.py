@@ -231,7 +231,7 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
         self._make_can_use_tool = Mock()
         self._make_pre_tool_use_hook = Mock()
         self._make_post_tool_use_hook = Mock()
-        self._discard_changed_file_request = Mock()
+        self._end_changed_file_request = AsyncMock()
         self._read_native_context_usage = AsyncMock(return_value=None)
         self.queued = asyncio.Event()
 
