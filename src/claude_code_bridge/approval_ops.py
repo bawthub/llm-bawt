@@ -435,9 +435,10 @@ class ClaudeApprovalMixin:
             return {}
 
         if decision.action is PolicyAction.DENY:
+            # Never the subject: the turn may be private (TASK-4030).
             logger.info(
-                "Tool DENIED by policy %s: %s %r",
-                getattr(decision.policy, "id", "?"), tool_name, decision.subject[:80],
+                "Tool DENIED by policy %s: %s request=%s",
+                getattr(decision.policy, "id", "?"), tool_name, request_id,
             )
             return self._hook_deny(
                 bridge_prompt("bridge.policy_blocked", action=decision.subject[:200])
@@ -448,8 +449,8 @@ class ClaudeApprovalMixin:
             decision.grant_key, session_key=session_key, request_id=request_id,
         ):
             logger.info(
-                "Tool ALLOWED by prior approval grant: %s %r",
-                tool_name, decision.subject[:80],
+                "Tool ALLOWED by prior approval grant: %s request=%s",
+                tool_name, request_id,
             )
             # TASK-305: mark this re-attempt as pre-approved (gold/lock card).
             self._emit_tool_preapproved(
@@ -463,8 +464,8 @@ class ClaudeApprovalMixin:
         )
         if relocated is not None:
             logger.info(
-                "Tool ALLOWED by prior approval grant in its approved cwd: %s %r",
-                tool_name, decision.subject[:80],
+                "Tool ALLOWED by prior approval grant in its approved cwd: %s request=%s",
+                tool_name, request_id,
             )
             self._emit_tool_preapproved(
                 decision, tool_name, (tool_use_id or "").strip(),

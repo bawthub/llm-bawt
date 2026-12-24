@@ -181,8 +181,9 @@ def test_hook_gate_allow_deny_require_emits_event():
     assert captured[-1]["extra_raw"]["grant_key"]
 
 
-def test_hook_gate_granted_reissue_allows():
+def test_hook_gate_granted_reissue_allows(caplog):
     _skip_if_no_sdk()
+    caplog.set_level("INFO")
     b = _bridge()
     b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
     gk = b._decide_approval("Bash", {"command": "rm -rf /home/x"}).grant_key
@@ -195,6 +196,9 @@ def test_hook_gate_granted_reissue_allows():
 
     # consumed grant → allow (empty dict, no decision)
     assert asyncio.run(gate()) == {}
+    # Logged without the command: the turn may be private (TASK-4030).
+    assert "ALLOWED by prior approval grant: Bash" in caplog.text
+    assert "/home/x" not in caplog.text
 
 
 def test_hook_gate_fail_closed_denies_when_unreachable():
