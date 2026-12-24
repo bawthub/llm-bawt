@@ -25,7 +25,7 @@ from llm_bawt.bot_tags.vocabulary import API_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.service.routes import bot_tags as bot_tag_routes
 from llm_bawt.service.routes import models as model_routes
 from llm_bawt.service.routes import settings
-from tests.bot_tag_fixtures import tag
+from tests.bot_tag_fixtures import bots_revision, tag
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_bot_tags_pg import LEGACY, legacy_profiles, rig, upsert  # noqa: F401
 
@@ -82,7 +82,7 @@ def api(rig, monkeypatch):  # noqa: F811
 
 def test_a_fresh_migration_logs_a_warning_and_a_second_bootstrap_logs_nothing(rig, caplog):  # noqa: F811
     legacy_profiles(rig, fixture_private=False, fixture_public=True)
-    with caplog.at_level(logging.INFO, logger="llm_bawt.runtime_settings"):
+    with caplog.at_level(logging.INFO, logger="llm_bawt.migrations.bots"):
         rig.store()
         first = [r for r in caplog.records if "legacy private assignments" in r.getMessage()]
         caplog.clear()
@@ -300,12 +300,11 @@ def test_a_role_tag_color_is_a_palette_key_that_survives_a_rename(api):
     assert listed["private"]["color"] is None and listed["fixture_tinted"]["color"] is None
 
 
-def test_bootstrap_adds_the_color_column_to_an_older_catalog(api):
+def test_the_migration_adds_the_color_column_to_an_older_catalog(api):
     with api.rig.engine.begin() as conn:
         conn.execute(text("ALTER TABLE bot_tag_catalog DROP COLUMN color"))
     with api.rig.engine.begin() as conn:
-        catalog.ensure_schema(conn)
-        assert catalog.owned(conn, catalog.CATALOG_TABLE)
+        bots_revision().create_tables(conn)
     created = api.client.post("/v1/bot-tags", json={
         "slug": "fixture_after", "name": "After", "color": "lime"})
     assert created.status_code == 201 and created.json()["color"] == "lime"

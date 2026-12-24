@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.bot_access import TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
+from tests.bot_tag_fixtures import create_tag_tables
 from llm_bawt.bot_tags import catalog
 from llm_bawt.retrieval import find as find_mod
 from llm_bawt.retrieval.find import BUDGET, FindRequest, MessageFinder
@@ -93,8 +94,7 @@ def world(private_app_pg):
         conn.execute(text("CREATE TABLE bot_profiles (slug text, include_in_global_search boolean)"))
         for slug, public in BOTS.items():
             conn.execute(text("INSERT INTO bot_profiles VALUES (:s, :p)"), {"s": slug, "p": public})
-        catalog.ensure_schema(conn)
-        catalog.seed(conn)
+        create_tag_tables(conn)
         catalog.assign(conn, "tagged", ["private"], "test")
         conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text, "
                           "is_private boolean NOT NULL DEFAULT FALSE)"))

@@ -19,7 +19,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 @pytest.fixture
 def rig(engine):  # noqa: F811
     with engine.begin() as conn:
-        catalog.ensure_schema(conn)
         catalog.seed(conn)
     r = Rig(engine)
     # The run resolves protection from the DB: tag the protected bot private.

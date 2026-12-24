@@ -1,11 +1,11 @@
-"""Source-owned schema facts that must agree across fresh and additive bootstrap."""
+"""Source-owned schema facts that must agree with the migrated tables."""
 
 from __future__ import annotations
 
 from sqlalchemy import BigInteger, Boolean, String, Text
 
 from llm_bawt.profiles import EntityProfile
-from llm_bawt.runtime_settings import BotProfile, BotProfileStore
+from llm_bawt.runtime_settings import BotProfile
 from llm_bawt.service.chat_pending_questions import PendingQuestion
 from llm_bawt.service.tool_call_store import ToolCallRecord
 
@@ -33,23 +33,3 @@ def test_fresh_schema_column_contract():
     for name in ("tool_use_id", "parent_tool_use_id", "approval_request_id", "approval_status"):
         column = ToolCallRecord.__table__.c[name]
         assert column.type.length is None  # SQLModel AutoString compiles to unbounded VARCHAR
-
-
-def test_additive_bot_flags_are_nonnullable_with_matching_defaults():
-    class Recorder:
-        statements: list[str] = []
-
-        def execute(self, statement):
-            self.statements.append(str(statement))
-
-    recorder = Recorder()
-    BotProfileStore._migrate_add_columns(None, recorder)
-    for name, default in (
-        ("tts_mode", "FALSE"),
-        ("include_summaries", "TRUE"),
-        ("include_in_global_search", "TRUE"),
-    ):
-        assert (
-            f"ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS {name} "
-            f"BOOLEAN NOT NULL DEFAULT {default}"
-        ) in recorder.statements

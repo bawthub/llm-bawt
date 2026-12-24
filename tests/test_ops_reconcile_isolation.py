@@ -136,7 +136,7 @@ def _held(rig, monkeypatch, state, **values):
     """A finished GPU recreate whose GPU and house reservations never came back."""
     from sqlmodel import Session
 
-    from llm_bawt.house_retirement import ensure_schema
+    from llm_bawt.house_retirement import RESERVATIONS
     from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, _state
     from llm_bawt.ops import store as store_module
     from llm_bawt.ops.house_guard import hold_id, reserve_houses
@@ -145,7 +145,7 @@ def _held(rig, monkeypatch, state, **values):
     job_id = _dispatch(service)
     gpu = gpu_handoff_store(store.engine)
     with store.engine.begin() as conn:
-        ensure_schema(conn)
+        RESERVATIONS.create(conn, checkfirst=True)
         conn.execute(_state.update().where(_state.c.id == 1).values(owner="voice", phase="idle"))
     with Session(store.engine) as session, session.begin():
         GpuHandoffFence.gpu_reconcile(store.get_job(job_id).idempotency_key, "test.restart-thing")(session)

@@ -1,14 +1,11 @@
-"""Bot tag schema, seed, one-shot legacy migration and assignment writes.
+"""Bot tag rows: the shipped ones, the one-shot legacy copy and assignment writes.
 
 Every function takes an open connection and runs inside the caller's
-transaction; nothing here commits. Existence checks are pinned to
-``current_schema()`` through ``pg_class``, never search_path resolution
-(``to_regclass`` would see ``public.x`` from a ``tenant,public`` path).
+transaction; nothing here commits. Revision 0027 owns the tables.
 """
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -22,76 +19,16 @@ from .vocabulary import (
     TAG_SLUG, BehaviorTag,
 )
 
-CATALOG_TABLE = "bot_tag_catalog"
 ASSIGNMENT_TABLE = "bot_profile_tags"
-ASSIGNMENT_INDEX = "bot_profile_tags_tag_idx"
 PROMPT_KEY_INDEX = "bot_tag_catalog_prompt_key_key"
-COLOR_COLUMN = "color"
 
-logger = logging.getLogger(__name__)
-
+# Pinned to current_schema(): to_regclass would also see a table from a later
+# search_path entry.
 _OWNED = text("""
     SELECT EXISTS (
       SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = current_schema() AND c.relname = :rel
         AND c.relkind = ANY(CAST(:kinds AS "char"[])))
-""")
-
-_CATALOG_DDL = """
-CREATE TABLE IF NOT EXISTS bot_tag_catalog (
-  slug         VARCHAR(64)  PRIMARY KEY CHECK (slug ~ '^[a-z][a-z0-9_]{0,63}$'),
-  name         VARCHAR(128) NOT NULL,
-  description  TEXT         NOT NULL DEFAULT '',
-  kind         VARCHAR(16)  NOT NULL CHECK (kind IN ('behavior','role')),
-  prompt_key   VARCHAR(160) NULL
-               CHECK (prompt_key IS NULL OR (kind = 'role' AND prompt_key LIKE 'role.%')),
-  capabilities JSONB        NOT NULL DEFAULT '[]'::jsonb
-               CHECK (jsonb_typeof(capabilities) = 'array'),
-  color        VARCHAR(32)  NULL,
-  system       BOOLEAN      NOT NULL DEFAULT FALSE,
-  created_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  CHECK (NOT system OR kind = 'behavior')
-)
-"""
-
-# Deliberately no FK to bot_profiles: assignments outlive a deleted profile, and
-# a surviving ``private`` row is the storage-protection list (BOT_TAGS.md §6).
-_ASSIGNMENT_DDL = """
-CREATE TABLE IF NOT EXISTS bot_profile_tags (
-  bot_slug    VARCHAR(128) NOT NULL,
-  tag_slug    VARCHAR(64)  NOT NULL
-              REFERENCES bot_tag_catalog(slug) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  assigned_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  assigned_by VARCHAR(128) NULL,
-  PRIMARY KEY (bot_slug, tag_slug),
-  CHECK (bot_slug = lower(btrim(bot_slug)) AND bot_slug <> '')
-)
-"""
-
-_HAS_COLUMN = text("""
-    SELECT EXISTS (
-      SELECT 1 FROM pg_attribute a
-      JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = current_schema() AND c.relname = :rel AND a.attname = :col
-        AND a.attnum > 0 AND NOT a.attisdropped)
-""")
-# TASK-1971: an optional palette key for a role tag's chip. Nullable and
-# unconstrained in SQL (the palette is validated by the store), so adding it
-# to an existing catalog is a metadata-only change.
-_COLOR_DDL = "ALTER TABLE bot_tag_catalog ADD COLUMN IF NOT EXISTS color VARCHAR(32) NULL"
-
-_INDEX_DDL = "CREATE INDEX IF NOT EXISTS bot_profile_tags_tag_idx ON bot_profile_tags (tag_slug)"
-
-# A prompt_key belongs to one tag: saving instructions writes that prompt, so a
-# shared key would let one tag overwrite another's instructions (TASK-1249).
-_PROMPT_KEY_INDEX_DDL = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS bot_tag_catalog_prompt_key_key "
-    "ON bot_tag_catalog (prompt_key) WHERE prompt_key IS NOT NULL"
-)
-_SHARED_PROMPT_KEYS = text("""
-    SELECT prompt_key FROM bot_tag_catalog WHERE prompt_key IS NOT NULL
-    GROUP BY prompt_key HAVING count(*) > 1 ORDER BY prompt_key
 """)
 
 
@@ -105,31 +42,6 @@ def require_owned(conn, rel: str) -> None:
         raise RuntimeError(
             f"{rel} is not owned by the current schema; refusing to bootstrap bot tags "
             "against a table from another search_path entry")
-
-
-def ensure_schema(conn) -> None:
-    """Create the catalog, assignments and index only when absent.
-
-    Even a no-op ``CREATE INDEX IF NOT EXISTS`` takes a SHARE lock on its table,
-    so steady-state starts check the catalog first and issue no DDL at all.
-    """
-    if not owned(conn, CATALOG_TABLE):
-        conn.execute(text(_CATALOG_DDL))
-    elif not conn.execute(_HAS_COLUMN, {"rel": CATALOG_TABLE, "col": COLOR_COLUMN}).scalar_one():
-        conn.execute(text(_COLOR_DDL))
-    if not owned(conn, ASSIGNMENT_TABLE):
-        conn.execute(text(_ASSIGNMENT_DDL))
-    if not owned(conn, ASSIGNMENT_INDEX, "i"):
-        conn.execute(text(_INDEX_DDL))
-    if not owned(conn, PROMPT_KEY_INDEX, "i"):
-        shared = list(conn.execute(_SHARED_PROMPT_KEYS).scalars())
-        if shared:
-            # Operator data predates the rule; don't fail startup or pick a
-            # winner. The store still refuses writes through a shared key.
-            logger.warning("bot tags: prompt keys shared by several tags, unique index "
-                           "not created until they are fixed: %s", ", ".join(shared))
-        else:
-            conn.execute(text(_PROMPT_KEY_INDEX_DDL))
 
 
 def seed(conn) -> None:
@@ -170,11 +82,11 @@ STARTER_ROLE_SKILLS = tuple((r["slug"], tuple(r.get("skills") or ())) for r in _
 
 
 def seed_starter_roles(conn) -> list[str]:
-    """Insert the starter role tags; only on the bootstrap that created the catalog.
+    """Insert the starter role tags; only when an install gets its tag tables.
 
     Insert-only: a role whose slug, name or prompt key is already present is
-    skipped, and nothing existing is updated or deleted. Running only at
-    creation means an operator who removes a starter role keeps it removed.
+    skipped, and nothing existing is updated or deleted. Running only then
+    means an operator who removes a starter role keeps it removed.
     """
     inserted: list[str] = []
     for slug, name, description, capabilities in STARTER_ROLES:
@@ -226,8 +138,7 @@ def backfill_starter_grants(conn) -> list[str]:
 def migrate_legacy_flag(conn) -> int:
     """One-shot copy of ``include_in_global_search = false`` into tags.
 
-    The caller runs this only in the transaction that created
-    ``bot_profile_tags``, after proving the current schema owns ``bot_profiles``.
+    Runs only in the transaction that created ``bot_profile_tags``.
     """
     result = conn.execute(text("""
         INSERT INTO bot_profile_tags (bot_slug, tag_slug, assigned_by)

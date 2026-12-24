@@ -1,7 +1,7 @@
 """Bot tags against an isolated, networkless PostgreSQL DB (TASK-1329).
 
 BOT_TAGS.md §10.1 (schema/migration), §10.7 (intermediate deploy through the
-real upsert), §10.9 (tenant schemas), §10.10 (purge race) and §10.11 (the
+real upsert), §10.10 (purge race) and §10.11 (the
 real ``sql_allowed`` query). Fixture bots only, one private DB per test.
 """
 from __future__ import annotations
@@ -12,8 +12,7 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
-from sqlmodel import SQLModel
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from llm_bawt.bot_access import BotAccessError
 from tests.bot_policy_helpers import warm_policy_resolver
@@ -23,7 +22,7 @@ from llm_bawt.bot_tags.catalog import STARTER_ROLES
 from llm_bawt.bot_tags.vocabulary import BEHAVIOR_TAGS, LEGACY_FLAG_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.orphan_partitions import protected_storage_ids, read_protected_slugs
 from llm_bawt.runtime_settings import BotProfile, BotProfileStore
-from tests.bot_tag_fixtures import PRIVATE_MODES, make_private, tag
+from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, make_private, tag
 from tests.message_schema_fixture import create_ownership_activations
 from tests.private_postgres import private_url
 
@@ -40,24 +39,25 @@ class Rig:
         with self.engine.begin() as conn:
             create_ownership_activations(conn)  # a new profile is marked there
 
-    def connect(self, search_path: str | None = None):
-        args = {"options": f"-csearch_path={search_path}"} if search_path else {}
-        engine = create_engine(self.url, connect_args=args)
+    def connect(self):
+        engine = create_engine(self.url)
         self.engines.append(engine)
         return engine
 
-    def store(self, search_path: str | None = None) -> BotProfileStore:
-        """A real store bootstrapped on a NEW engine: each call is an app start."""
+    def store(self, engine=None) -> BotProfileStore:
+        """A real store on a NEW engine: each call is an app start."""
         store = BotProfileStore.__new__(BotProfileStore)
         store.config = None
-        store.engine = self.connect(search_path)
-        store._ensure_tables_exist()
+        store.engine = engine or self.connect()
+        with store.engine.begin() as conn:
+            bots_revision().create_tables(conn)
+        store._prepare()
         return store
 
-    def tags(self, slug: str, schema: str = "public") -> list[str]:
+    def tags(self, slug: str) -> list[str]:
         with self.engine.connect() as conn:
             return list(conn.execute(text(
-                f"SELECT tag_slug FROM {schema}.bot_profile_tags WHERE bot_slug=:s ORDER BY tag_slug"
+                "SELECT tag_slug FROM bot_profile_tags WHERE bot_slug=:s ORDER BY tag_slug"
             ), {"s": slug}).scalars())
 
     def scalar(self, sql: str, **params):
@@ -67,7 +67,7 @@ class Rig:
 
 @pytest.fixture
 def legacy_setup(monkeypatch, tmp_path):
-    """Exercise pre-catalog bootstrap even when a distribution ships stock Setup."""
+    """Exercise a pre-catalog install even when a distribution ships stock Setup."""
     from llm_bawt.seeding import bot_presets
 
     monkeypatch.setattr(bot_presets, "GENERATED_CATALOG", tmp_path / "setup_catalog.json")
@@ -91,19 +91,15 @@ def rig(private_pg, monkeypatch):
         admin.dispose()
 
 
-def legacy_profiles(rig, schema: str = "public", **bots: bool):
+def legacy_profiles(rig, **bots: bool):
     """A pre-TASK-1329 bot_profiles (no tag tables) holding ``bots``."""
-    engine = rig.connect(schema)
-    with engine.begin() as conn:
-        if schema != "public":
-            conn.exec_driver_sql(f"CREATE TABLE {schema}.bot_profiles "
-                                 "(LIKE public.bot_profiles INCLUDING ALL)")
-        else:
-            SQLModel.metadata.create_all(bind=conn, tables=[BotProfile.__table__])
-            BotProfileStore._migrate_add_columns(None, conn)
+    revision = bots_revision()
+    with rig.engine.begin() as conn:
+        conn.execute(text(revision.TABLES["bot_profiles"]))
+        for index in revision.INDEXES["bot_profiles"].values():
+            conn.execute(text(index))
         now = datetime.now(timezone.utc)
         for slug, flag in bots.items():
-            # Unqualified: the engine's search_path picks this schema's table.
             conn.execute(BotProfile.__table__.insert().values(
                 slug=slug.replace("_", "-"), name=slug, description="", system_prompt="fixture",
                 tts_mode=False, include_summaries=True, include_in_global_search=flag,
@@ -132,9 +128,7 @@ def test_a_second_bootstrap_issues_no_tag_ddl_or_writes_and_an_untag_survives_it
     seen = []
     engine = rig.connect()
     event.listen(engine, "before_cursor_execute", lambda c, cur, sql, *a: seen.append(sql))
-    store = BotProfileStore.__new__(BotProfileStore)
-    store.config, store.engine = None, engine
-    store._ensure_tables_exist()
+    rig.store(engine)
 
     assert rig.tags("fixture-private") == []
     tag_writes = [s for s in seen if "bot_profile_tags" in s and
@@ -182,100 +176,6 @@ def test_seeds_are_idempotent_and_restore_behaviour_rows_from_code(rig, legacy_s
                       "WHERE slug='fixture_role'") == "Operator role|operator text"
     assert rig.scalar("SELECT assigned_by FROM bot_profile_tags "
                       "WHERE bot_slug='fixture_bot' AND tag_slug='fixture_role'") == "operator"
-
-
-# --- §10.9 tenant schemas ---------------------------------------------------
-
-
-def test_a_tenant_schema_migrates_its_own_rows_and_never_touches_public(rig):
-    legacy_profiles(rig, fixture_public_private=False)
-    rig.store()
-    with rig.engine.begin() as conn:
-        conn.exec_driver_sql("CREATE SCHEMA tenant")
-    legacy_profiles(rig, "tenant", fixture_tenant=False)
-    before = rig.scalar("SELECT count(*) FROM public.bot_profile_tags")
-
-    rig.store("tenant,public")
-
-    assert rig.tags("fixture-tenant", "tenant") == LEGACY
-    assert rig.tags("fixture-public-private", "tenant") == []
-    assert rig.scalar("SELECT count(*) FROM public.bot_profile_tags") == before
-    assert rig.tags("fixture-tenant") == []
-
-
-@pytest.mark.parametrize("schema", ["tenant", 'tenant"quoted'])
-def test_house_retirement_bootstrap_owns_current_schema_and_preserves_public(rig, schema):
-    from llm_bawt.house_retirement import RESERVATIONS, ensure_schema, reservations
-
-    rig.store()
-    with rig.engine.begin() as conn:
-        conn.execute(RESERVATIONS.insert().values(house="h1", reconcile_id="public-run"))
-
-    with rig.engine.begin() as conn:
-        quoted = conn.dialect.identifier_preparer.quote_schema(schema)
-        conn.exec_driver_sql(f"CREATE SCHEMA {quoted}")
-        conn.exec_driver_sql(f"SET LOCAL search_path TO {quoted}, public")
-        search_path = conn.exec_driver_sql("SHOW search_path").scalar_one()
-        assert reservations(conn) == {"h1": "public-run"}
-
-        ensure_schema(conn)
-        assert reservations(conn) == {}
-        conn.execute(RESERVATIONS.insert().values(house="h1", reconcile_id="tenant-run"))
-        ensure_schema(conn)
-        assert reservations(conn) == {"h1": "tenant-run"}
-        assert conn.exec_driver_sql("SHOW search_path").scalar_one() == search_path
-        assert RESERVATIONS.schema is None
-
-    with rig.engine.connect() as conn:
-        assert reservations(conn) == {"h1": "public-run"}
-        assert conn.exec_driver_sql(
-            f"SELECT house, reconcile_id FROM {quoted}.house_retirements"
-        ).all() == [("h1", "tenant-run")]
-
-
-def test_house_retirement_bootstrap_without_current_schema_fails_closed(rig):
-    from llm_bawt.house_retirement import ensure_schema, reservations
-
-    rig.store()
-    with rig.engine.begin() as conn:
-        conn.exec_driver_sql(
-            "INSERT INTO public.house_retirements VALUES ('h1', 'public-run')"
-        )
-
-    with pytest.raises(ProgrammingError, match="no schema has been selected"):
-        with rig.engine.begin() as conn:
-            conn.exec_driver_sql("SET LOCAL search_path TO missing_house_schema")
-            assert conn.exec_driver_sql("SELECT current_schema()").scalar_one() is None
-            ensure_schema(conn)
-
-    with rig.engine.connect() as conn:
-        assert reservations(conn) == {"h1": "public-run"}
-
-
-def test_a_tenant_seeing_only_public_bot_profiles_refuses_and_rolls_back(rig):
-    legacy_profiles(rig, fixture_private=False)
-    rig.store()
-    with rig.engine.begin() as conn:
-        conn.exec_driver_sql("CREATE SCHEMA tenant")
-
-    with pytest.raises(RuntimeError, match="not owned by the current schema"):
-        rig.store("tenant,public")
-    assert rig.scalar("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-                      "WHERE n.nspname='tenant'") == 0
-
-
-def test_a_completely_empty_schema_gets_every_table_and_copies_nothing(rig, legacy_setup):
-    with rig.engine.begin() as conn:
-        conn.exec_driver_sql("CREATE SCHEMA fresh")
-
-    rig.store("fresh")
-
-    tables = rig.scalar("SELECT array_agg(c.relname::text ORDER BY c.relname) FROM pg_class c "
-                        "JOIN pg_namespace n ON n.oid=c.relnamespace "
-                        "WHERE n.nspname='fresh' AND c.relkind='r'")
-    assert {"bot_profiles", "bot_tag_catalog", "bot_profile_tags"} <= set(tables)
-    assert rig.scalar("SELECT count(*) FROM fresh.bot_profile_tags") == 0
-    assert rig.scalar("SELECT count(*) FROM fresh.bot_tag_catalog") == len(BEHAVIOR_TAGS) + len(STARTER_ROLES)
 
 
 # --- §10.7 the intermediate deploy (S1–S4, legacy writers only) -------------

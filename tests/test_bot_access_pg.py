@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
-from llm_bawt.bot_tags import catalog
+from tests.bot_tag_fixtures import create_tag_tables
 from llm_bawt.utils import db
 from tests.message_schema_fixture import create_ownership_activations
 from tests.pg_isolation import require_test_db_config
@@ -28,8 +28,7 @@ def rig(private_app_pg):
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE bot_profiles (slug text, include_in_global_search boolean)"))
         conn.execute(text("INSERT INTO bot_profiles VALUES ('public-fixture', true), ('peer', true), ('private_fixture', false)"))
-        catalog.ensure_schema(conn)  # private_fixture is private through the legacy column only
-        catalog.seed(conn)
+        create_tag_tables(conn)  # private_fixture is private through the legacy column only
         conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text)"))
         conn.execute(text("""INSERT INTO sessions VALUES
             ('pub', 'public-fixture', 'user_a', 'active'),

@@ -15,6 +15,7 @@ from sqlmodel import SQLModel
 from llm_bawt.bot_tags.store import BotTagStore
 from llm_bawt.bot_tags.errors import TagConflict
 from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
+from tests.bot_tag_fixtures import bots_revision
 from tests.test_bot_tag_api_pg import api  # noqa: F401
 from tests.test_bot_tags_pg import rig  # noqa: F401
 
@@ -234,7 +235,7 @@ def test_the_database_holds_each_key_to_one_tag(tags):
                 " VALUES ('fixture_dup', 'Dup', 'role', 'role.fixture_role', FALSE)"))
 
 
-def test_a_key_shared_before_the_index_blocks_saves_and_startup_survives(tags, caplog):
+def test_a_key_shared_before_the_index_blocks_saves_and_the_migration_survives(tags, caplog):
     from llm_bawt.bot_tags import catalog
 
     tags.instructions("fixture_role", "Mine.")
@@ -245,7 +246,7 @@ def test_a_key_shared_before_the_index_blocks_saves_and_startup_survives(tags, c
             " VALUES ('fixture_dup', 'Dup', 'role', 'role.fixture_role', FALSE)"))
 
     with tags.rig.engine.begin() as conn:
-        catalog.ensure_schema(conn)
+        bots_revision().create_tables(conn)
         assert not catalog.owned(conn, catalog.PROMPT_KEY_INDEX, "i")
     assert "role.fixture_role" in caplog.text
 
@@ -256,7 +257,7 @@ def test_a_key_shared_before_the_index_blocks_saves_and_startup_survives(tags, c
 
 
 def _legacy_shared_key(tags):
-    """Two tags sharing a key, as before the rule, so startup skips the unique index."""
+    """Two tags sharing a key, as before the rule, so the migration skips the unique index."""
     from llm_bawt.bot_tags import catalog
 
     with tags.rig.engine.begin() as conn:
@@ -266,7 +267,7 @@ def _legacy_shared_key(tags):
             " ('fixture_old_a', 'Old A', 'role', 'role.fixture_old', FALSE),"
             " ('fixture_old_b', 'Old B', 'role', 'role.fixture_old', FALSE)"))
     with tags.rig.engine.begin() as conn:
-        catalog.ensure_schema(conn)
+        bots_revision().create_tables(conn)
         assert not catalog.owned(conn, catalog.PROMPT_KEY_INDEX, "i")
 
 
@@ -381,7 +382,7 @@ def test_the_index_is_built_once_the_operator_repairs_the_shared_key(tags):
         conn.execute(text(
             "UPDATE bot_tag_catalog SET prompt_key = NULL WHERE slug = 'fixture_old_b'"))
     with tags.rig.engine.begin() as conn:
-        catalog.ensure_schema(conn)
+        bots_revision().create_tables(conn)
         assert catalog.owned(conn, catalog.PROMPT_KEY_INDEX, "i")
 
     with pytest.raises(IntegrityError, match=catalog.PROMPT_KEY_INDEX):

@@ -44,19 +44,6 @@ AUDITED_FIELDS: tuple[str, ...] = (
 )
 TAGS = "tags"
 
-_DDL = f"""
-CREATE TABLE IF NOT EXISTS {CHANGE_TABLE} (
-  id          BIGSERIAL    PRIMARY KEY,
-  bot_slug    VARCHAR(128) NOT NULL,
-  changed_by  VARCHAR(128) NOT NULL,
-  change_note TEXT         NULL,
-  changes     JSONB        NOT NULL CHECK (jsonb_typeof(changes) = 'object'),
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-)
-"""
-_INDEX_DDL = (f"CREATE INDEX IF NOT EXISTS {CHANGE_TABLE}_bot_idx "
-              f"ON {CHANGE_TABLE} (bot_slug, created_at DESC)")
-
 _TAGS_SQL = text("SELECT tag_slug FROM bot_profile_tags WHERE bot_slug = :bot ORDER BY tag_slug")
 _INSERT_SQL = text(f"""
     INSERT INTO {CHANGE_TABLE} (bot_slug, changed_by, change_note, changes)
@@ -82,11 +69,6 @@ class ProfileFieldsChanged(ProfileWriteConflict):
 
 class ProfileRowChanged(ProfileWriteConflict):
     code = "row_changed"
-
-
-def ensure_schema(conn) -> None:
-    conn.execute(text(_DDL))
-    conn.execute(text(_INDEX_DDL))
 
 
 def check_preconditions(row, payload: Mapping[str, object]) -> None:

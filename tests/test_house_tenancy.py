@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt import house_lease, house_tenancy
-from llm_bawt.house_retirement import ensure_schema as ensure_retirements
+from llm_bawt.house_retirement import RESERVATIONS
 from llm_bawt.house_tenancy import (
     HouseMoveRefused, HouseState, list_houses, move_in, move_out, read_house_state,
 )
@@ -28,7 +28,7 @@ class Store:
         with self.engine.begin() as conn:
             conn.execute(text("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, bot_type TEXT, "
                               "agent_backend TEXT, house TEXT, house_pinned BOOLEAN)"))
-            ensure_retirements(conn)
+            RESERVATIONS.create(conn)
             for slug, fields in bots.items():
                 conn.execute(text("INSERT INTO bot_profiles VALUES (:slug, :bot_type, :backend, "
                                   ":house, :pinned)"), {

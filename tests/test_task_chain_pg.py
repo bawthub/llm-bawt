@@ -37,10 +37,10 @@ def chain(private_app_pg):
     tag = uuid.uuid4().hex[:10]
     owner, lead, other_lead = f"owner-{tag}", f"aa-lead-{tag}", f"ab-lead-{tag}"
     role = f"lead_{tag}"
-    from llm_bawt.bot_tags.catalog import ensure_schema as ensure_tag_schema
+    from tests.bot_tag_fixtures import create_tag_tables
 
     with engine.begin() as conn:
-        ensure_tag_schema(conn)
+        create_tag_tables(conn)
         conn.execute(text("INSERT INTO bot_tag_catalog (slug, name, kind, capabilities)"
                           " VALUES (:s, :s, 'role', '[\"coordinate\"]'::jsonb)"), {"s": role})
         for bot in (owner, lead, other_lead):

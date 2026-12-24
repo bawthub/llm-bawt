@@ -4,8 +4,7 @@
 New bots resolve their avatar at write time. Existing rows predate the
 column, so this resolves each bot's current ``avatar`` into a self-hosted
 ``data:`` URL and stores it. Safe to re-run (idempotent-ish: it re-resolves
-and overwrites). Reads new code, triggers the column migration on store
-init, and writes directly via SQL — does NOT restart the running app.
+and overwrites). Writes directly via SQL — does NOT restart the running app.
 
     # scripts/ is not in the app image, so pipe the file in:
     docker exec -i llm-bawt-app /app/.venv/bin/python - < scripts/backfill_avatar_render.py
@@ -25,7 +24,7 @@ from llm_bawt.utils.config import config
 
 def main() -> int:
     force = "--force" in sys.argv[1:]
-    store = BotProfileStore(config)  # __init__ runs _migrate_add_columns()
+    store = BotProfileStore(config)
     if store.engine is None:
         print("bot_profiles DB unavailable", file=sys.stderr)
         return 2

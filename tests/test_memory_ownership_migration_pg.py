@@ -348,13 +348,11 @@ def test_new_profile_storage_collision_does_not_activate_legacy_identity(history
 
 
 def test_direct_profile_creation_cannot_reuse_retired_alias(history_rig):
-    from llm_bawt.bot_slug_aliases import ensure_schema
     storage, backend, bot = history_rig
     store = BotProfileStore(storage.config)
     target = "synthetic-target-" + uuid4().hex[:12]
     store.upsert({"slug": target})
     with backend.engine.begin() as conn:
-        ensure_schema(conn)
         conn.execute(text("INSERT INTO bot_slug_aliases (old_slug, bot_slug) VALUES (:old, :target)"),
                      {"old": backend.bot_id_sanitized, "target": target})
     with pytest.raises(ValueError, match="retired alias"):

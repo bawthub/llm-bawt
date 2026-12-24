@@ -163,24 +163,12 @@ def test_json_cli_reuses_stream_rules_for_a_stopped_house(monkeypatch, capsys, p
         assert reservations(conn) == ({} if pending else {"h3": "fixture-run"})
 
 
-def test_json_cli_bootstraps_house_retirements_before_first_read(monkeypatch, capsys):
-    """TASK-2637: on a fresh tenant the host runs this CLI as soon as the app
-    reports healthy, before anything has created house_retirements."""
+def test_json_cli_reserves_a_house_through_the_apps_own_config(monkeypatch, capsys):
     import redis
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.exc import OperationalError
-    from sqlalchemy.pool import StaticPool
     from llm_bawt.house_reconcile_runtime import main
     from tests.test_house_tenancy import FakeRedis
 
-    engine = create_engine("sqlite://", poolclass=StaticPool,
-                           connect_args={"check_same_thread": False})
-    with engine.begin() as conn:  # bot_profiles exists (frontend migrations); retirements does not
-        conn.execute(text("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, bot_type TEXT, "
-                          "agent_backend TEXT, house TEXT, house_pinned BOOLEAN)"))
-    with pytest.raises(OperationalError, match="house_retirements"):
-        operate(SimpleNamespace(engine=engine), state(), "reserve", ["h1"], "run-0")
-
+    engine = Store().engine
     client = FakeRedis()
     client.close = lambda: None
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({
@@ -196,16 +184,3 @@ def test_json_cli_bootstraps_house_retirements_before_first_read(monkeypatch, ca
     assert main() == 0, capsys.readouterr().out
     with engine.connect() as conn:
         assert reservations(conn) == {"h3": "fixture-run"}
-
-
-def test_ready_schema_runs_no_ddl():
-    """A ready tenant must not take DDL locks on bot_profiles (TASK-2637 review)."""
-    from sqlalchemy import event
-    from llm_bawt.house_retirement import ensure_ready
-
-    store = Store()
-    seen = []
-    event.listen(store.engine, "before_cursor_execute",
-                 lambda conn, cur, stmt, *a: seen.append(stmt.split()[0].upper()))
-    ensure_ready(store.engine)
-    assert not {"CREATE", "ALTER", "DROP"} & set(seen)

@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from llm_bawt.bot_session_state import BotSessionState
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
-from tests.test_bot_session_state_pg import conn, _bots, _sessions  # noqa: F401
+from tests.test_bot_session_state_pg import conn, _bots, _link, _sessions  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
@@ -12,7 +12,7 @@ pytestmark = pytest.mark.integration
 def setup(conn):
     _bots(conn)
     _sessions(conn)
-    BotSessionState.ensure_schema(conn)
+    _link(conn)
     BotSessionState.accept(conn, bot_id="fixture", session_id="second")
 
 

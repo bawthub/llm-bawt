@@ -284,7 +284,7 @@ class TenantSeeder:
         return int(endpoint_id)
 
     def _bot_profile_store(self):
-        """BotProfileStore, which also bootstraps the ``bot_profiles`` table."""
+        """The bot profile store, or an error when its database is unavailable."""
         from ..runtime_settings import BotProfileStore
 
         store = BotProfileStore(self.config)

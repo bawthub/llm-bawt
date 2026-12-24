@@ -27,44 +27,7 @@ from collections.abc import Iterable
 
 from sqlalchemy import text
 
-from .utils.schema import trigger_exists
-
 ALIAS_TABLE = "bot_slug_aliases"
-
-# Keep identical to sanitize_table_name() and BotCreateTransaction's mapping.
-_SQL_STORAGE_ID = (
-    "COALESCE(NULLIF(regexp_replace(lower({col}), '[^a-z0-9_]', '', 'g'), ''), 'default')"
-)
-
-_DDL = f"""
-CREATE TABLE IF NOT EXISTS {ALIAS_TABLE} (
-  old_slug    VARCHAR(128) PRIMARY KEY
-              CHECK (old_slug = {_SQL_STORAGE_ID.format(col='old_slug')}),
-  bot_slug    VARCHAR(128) NOT NULL
-              REFERENCES bot_profiles (slug) ON UPDATE CASCADE ON DELETE RESTRICT,
-  reason      TEXT         NULL,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-)
-"""
-_INDEX_DDL = f"CREATE INDEX IF NOT EXISTS {ALIAS_TABLE}_bot_idx ON {ALIAS_TABLE} (bot_slug)"
-
-_GUARD_FN = f"""
-CREATE OR REPLACE FUNCTION {ALIAS_TABLE}_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM pg_advisory_xact_lock(hashtext('bot-storage'), hashtext(NEW.old_slug));
-  IF EXISTS (SELECT 1 FROM bot_profiles
-             WHERE {_SQL_STORAGE_ID.format(col='slug')} = NEW.old_slug) THEN
-    RAISE EXCEPTION 'bot slug % is a live bot; an alias may only reserve a retired slug', NEW.old_slug
-      USING ERRCODE = 'unique_violation';
-  END IF;
-  RETURN NEW;
-END $$
-"""
-_GUARD_TRIGGER = (
-    f"CREATE TRIGGER {ALIAS_TABLE}_guard BEFORE INSERT OR UPDATE OF old_slug ON {ALIAS_TABLE} "
-    f"FOR EACH ROW EXECUTE FUNCTION {ALIAS_TABLE}_guard()"
-)
 
 
 class BotHasAliases(Exception):
@@ -77,17 +40,6 @@ class BotHasAliases(Exception):
         self.aliases = sorted(aliases)
         super().__init__(
             f"{slug} still has retired slug aliases ({', '.join(self.aliases)}); remove them first")
-
-
-def ensure_schema(conn) -> None:
-    conn.execute(text(_DDL))
-    conn.execute(text(_INDEX_DDL))
-    if conn.dialect.name == "postgresql":
-        conn.execute(text(_GUARD_FN))
-        # DROP/CREATE TRIGGER lock the table, so a running pg_dump would fail
-        # the whole bot-profile bootstrap; the function above carries changes.
-        if not trigger_exists(conn, ALIAS_TABLE, f"{ALIAS_TABLE}_guard"):
-            conn.execute(text(_GUARD_TRIGGER))
 
 
 def _exists(conn) -> bool:

@@ -8,7 +8,6 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, text
 
-from llm_bawt import bot_slug_aliases
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory import guidance as g
 from llm_bawt.memory import history_read_cursor as hrc
@@ -26,13 +25,11 @@ def engine(private_app_pg):
     engine = create_engine(db.build_postgres_url(require_test_db_config()))
     InterBotDeliveryStore(require_test_db_config())
     with engine.begin() as conn:
-        BotProfile.__table__.create(conn, checkfirst=True)
         PromptTemplate.__table__.create(conn, checkfirst=True)
         PromptTemplateVersion.__table__.create(conn, checkfirst=True)
         hrc.ensure_schema(conn)
         g.ensure_schema(conn)
         g.ensure_schema(conn)  # idempotent
-        bot_slug_aliases.ensure_schema(conn)  # the real alias schema, present
     try:
         yield engine
     finally:

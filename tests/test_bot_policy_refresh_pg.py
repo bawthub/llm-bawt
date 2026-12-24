@@ -17,6 +17,7 @@ from llm_bawt.bot_policy_events import POLICY_CHANNEL, policy_changed
 from llm_bawt.bot_tags.store import BotTagStore
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.utils import db
+from tests.bot_tag_fixtures import bots_revision
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -33,7 +34,11 @@ def world(private_app_pg):
     store = object.__new__(BotProfileStore)
     store.engine = engine
     store.config = SimpleNamespace()
-    store._ensure_tables_exist()
+    with engine.begin() as conn:
+        # Build the tables in this schema even if public has them.
+        conn.execute(text(f"SET LOCAL search_path TO {schema}"))
+        bots_revision().create_tables(conn)
+    store._prepare()
     store.upsert({"slug": "fixture_owner", "name": "Fixture owner"})
     store.upsert({"slug": "fixture_peer", "name": "Fixture peer"})
     try:

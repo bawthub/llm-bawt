@@ -23,44 +23,6 @@ class BotSessionState:
     """Transaction-bound authority for ``bot_profiles.last_session_id``."""
 
     @staticmethod
-    def ensure_schema(conn) -> None:
-        """Bootstrap in either bot-profile/session creation order (PostgreSQL).
-
-        The nullable column needs no historical data rewrite. Install the FK
-        once both tables exist; NOT VALID avoids scanning existing rows during
-        startup while still enforcing every subsequent write. Validation of
-        pre-existing values belongs to an explicit schema upgrade, not reads.
-        """
-        if conn.dialect.name != "postgresql":
-            return
-        tables = conn.execute(text("""
-            SELECT to_regclass('bot_profiles') AS bots,
-                   to_regclass('sessions') AS sessions
-        """)).mappings().one()
-        if tables["bots"] is None:
-            return
-        # Catalog-checked: a no-op ADD COLUMN still locks bot_profiles (TASK-3320).
-        from .utils.schema import ensure_columns
-        ensure_columns(conn, "bot_profiles", {"last_session_id": ("VARCHAR(36)", None)})
-        if tables["sessions"] is None:
-            return
-        # Both bootstrappers use this lock, so concurrent first construction
-        # cannot race the pg_constraint check and add the same FK twice.
-        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('bot-session-state-schema'))"))
-        present = conn.execute(text("""
-            SELECT 1 FROM pg_constraint
-            WHERE conrelid = 'bot_profiles'::regclass
-              AND conname = 'fk_bot_profiles_last_session'
-        """)).scalar_one_or_none()
-        if present is None:
-            conn.execute(text("""
-                ALTER TABLE bot_profiles
-                ADD CONSTRAINT fk_bot_profiles_last_session
-                FOREIGN KEY (last_session_id) REFERENCES sessions(id)
-                ON DELETE SET NULL NOT VALID
-            """))
-
-    @staticmethod
     def resolve(conn, *, bot_id: str) -> dict | None:
         """Read the bot-wide last session, including explicitly resumed archives.
 

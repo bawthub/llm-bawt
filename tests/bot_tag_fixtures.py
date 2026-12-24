@@ -10,17 +10,36 @@ from sqlalchemy import text
 
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_tags import catalog
+from llm_bawt.utils import alembic_state
 
 PRIVATE_MODES = ("tag", "column", "profileless")
 
 
+def bots_revision():
+    return alembic_state._script().get_revision("0027_bots").module
+
+
+def create_tag_tables(conn) -> None:
+    """The two tag tables next to whatever ``bot_profiles`` a rig made by hand.
+
+    Checks the current schema only: a rig in its own schema must not pick up
+    the migrated tables in ``public``.
+    """
+    revision = bots_revision()
+    for table in ("bot_tag_catalog", "bot_profile_tags"):
+        if not catalog.owned(conn, table):
+            conn.execute(text(revision.TABLES[table]))
+            for index in revision.INDEXES.get(table, {}).values():
+                conn.execute(text(index))
+    catalog.seed(conn)
+
+
 def ensure_tag_tables(conn) -> None:
-    """Give a minimal ``bot_profiles`` rig the legacy column, the catalog and assignments."""
+    """``create_tag_tables`` for a rig whose ``bot_profiles`` lacks the legacy column."""
     conn.execute(text(
         "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS"
         " include_in_global_search BOOLEAN NOT NULL DEFAULT TRUE"))
-    catalog.ensure_schema(conn)
-    catalog.seed(conn)
+    create_tag_tables(conn)
 
 
 def tag(conn, slug: str, *tags: str) -> None:

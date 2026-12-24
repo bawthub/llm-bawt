@@ -105,7 +105,7 @@ class BotProfile(SQLModel, table=True):
     # quota/usage is exhausted. NULL = no fallback.
     secondary_endpoint_id: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True))
     # Runtime-owned: accepted turn binding, never changed by profile edits.
-    # FK is installed after both independently bootstrapped tables exist.
+    # The migration gives it its foreign key; NOT VALID has no model spelling.
     last_session_id: str | None = Field(default=None, sa_column=Column(String(36), nullable=True))
     color: str | None = Field(default=None, sa_column=Column(String(64), nullable=True))
     # Optional Rich color name for the CLI; null = derive from ``color``.
@@ -193,69 +193,20 @@ class BotProfileStore(DatabaseStore):
     """DB access for bot personality profiles."""
 
     store_label = "Bot profiles"
-    _schema_guard = SchemaBootstrapGuard()
+    _tags_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
         self._open(config)
 
-    def _ensure_tables_exist(self) -> None:
-        def bootstrap(conn) -> None:
-            from .bot_tags import catalog as tag_catalog
-            # Before any DDL: the one-shot tag migration runs only in the
-            # transaction that creates bot_profile_tags in this schema.
-            tags_existed = tag_catalog.owned(conn, tag_catalog.ASSIGNMENT_TABLE)
-            SQLModel.metadata.create_all(bind=conn, tables=[BotProfile.__table__])
-            self._migrate_add_columns(conn)
-            # After create_all, so an empty schema passes; a bot_profiles seen
-            # only through a later search_path entry refuses here (TASK-1329).
-            tag_catalog.require_owned(conn, "bot_profiles")
-            tag_catalog.ensure_schema(conn)
-            tag_catalog.seed(conn)
-            tag_catalog.backfill_starter_grants(conn)
-            from .house_retirement import ensure_schema as ensure_house_retirements
-            ensure_house_retirements(conn)
-            if not tags_existed:
-                from .seeding.bot_presets import GENERATED_CATALOG
+    def _prepare(self) -> None:
+        """Bring the shipped tags up to this release, once per process."""
+        def tags(conn) -> None:
+            from .bot_tags import catalog
+            catalog.seed(conn)
+            catalog.backfill_starter_grants(conn)
 
-                if not GENERATED_CATALOG.is_file():
-                    tag_catalog.seed_starter_roles(conn)
-                migrated = tag_catalog.migrate_legacy_flag(conn)
-                # WARNING, not INFO: this first bootstrap usually runs at module
-                # import, before service logging is configured, and only the
-                # lastResort handler (WARNING and up) prints then (TASK-1361).
-                logger.warning("Bot tags: migrated %d legacy private assignments", migrated)
-            from .bot_session_state import BotSessionState
-            BotSessionState.ensure_schema(conn)
-            from . import bot_profile_changes
-            bot_profile_changes.ensure_schema(conn)
-            from . import bot_slug_aliases
-            bot_slug_aliases.ensure_schema(conn)
-
-        self._schema_guard.run(self.engine, "bot-profile-store", bootstrap)
-
-    def _migrate_add_columns(self, conn) -> None:
-        """Add columns introduced after initial schema creation."""
-        migrations = [
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS color VARCHAR(64)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS cli_color VARCHAR(64)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS bot_type VARCHAR(32)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS agent_backend VARCHAR(128)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS agent_backend_config JSONB",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS tts_mode BOOLEAN NOT NULL DEFAULT FALSE",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS include_summaries BOOLEAN NOT NULL DEFAULT TRUE",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS include_in_global_search BOOLEAN NOT NULL DEFAULT TRUE",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS default_voice VARCHAR(128)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS avatar VARCHAR(512)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS avatar_render TEXT",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS prompt_override_id INTEGER",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house VARCHAR(32)",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house_pinned BOOLEAN NOT NULL DEFAULT FALSE",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS secondary_endpoint_id BIGINT",
-            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS created_via VARCHAR(16)",
-        ]
-        for stmt in migrations:
-            conn.execute(text(stmt))
+        self._tags_guard.run(self.engine, "bot-tag-rows", tags)
 
     def get(self, slug: str) -> BotProfile | None:
         if self.engine is None:

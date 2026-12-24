@@ -1,4 +1,4 @@
-"""Pointer bootstrap/constraints on a test-owned, network-isolated PostgreSQL."""
+"""Pointer constraints on a test-owned, network-isolated PostgreSQL."""
 from __future__ import annotations
 
 import uuid
@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_session_state import BotSessionState
+from llm_bawt.utils import alembic_state
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -27,8 +28,8 @@ def conn(private_pg, private_module_db):
 
 
 def _bots(conn):
-    conn.exec_driver_sql("CREATE TABLE bot_profiles (slug VARCHAR(128) PRIMARY KEY)")
-    conn.exec_driver_sql("INSERT INTO bot_profiles VALUES ('fixture')")
+    conn.exec_driver_sql("CREATE TABLE bot_profiles (slug VARCHAR(128) PRIMARY KEY, last_session_id VARCHAR(36))")
+    conn.exec_driver_sql("INSERT INTO bot_profiles (slug) VALUES ('fixture')")
 
 
 def _sessions(conn):
@@ -43,18 +44,15 @@ def _sessions(conn):
     """)
 
 
-@pytest.mark.parametrize("order", ["bots_first", "sessions_first"])
-def test_bootstrap_both_orders_is_repeatable_without_backfill(conn, order):
-    if order == "bots_first":
-        _bots(conn)
-        BotSessionState.ensure_schema(conn)
-        _sessions(conn)
-    else:
-        _sessions(conn)
-        BotSessionState.ensure_schema(conn)
-        _bots(conn)
+def _link(conn):
+    alembic_state._script().get_revision("0027_bots").module.link_last_session(conn)
+
+
+def test_the_session_key_is_added_once_and_checks_every_write(conn):
+    _bots(conn)
+    _sessions(conn)
     for _ in range(2):
-        BotSessionState.ensure_schema(conn)
+        _link(conn)
     assert BotSessionState.resolve(conn, bot_id="fixture") is None
     constraints = conn.execute(text("""
         SELECT pg_get_constraintdef(oid) FROM pg_constraint
@@ -73,7 +71,7 @@ def test_bootstrap_both_orders_is_repeatable_without_backfill(conn, order):
 def test_pointer_rolls_back_with_failed_transition(conn):
     _bots(conn)
     _sessions(conn)
-    BotSessionState.ensure_schema(conn)
+    _link(conn)
     BotSessionState.accept(conn, bot_id="fixture", session_id="first")
     with pytest.raises(RuntimeError), conn.begin_nested():
         BotSessionState.accept(conn, bot_id="fixture", session_id="second")
