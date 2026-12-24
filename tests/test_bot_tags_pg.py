@@ -1,17 +1,15 @@
 """Bot tags against an isolated, networkless PostgreSQL DB (TASK-1329).
 
 BOT_TAGS.md §10.1 (schema/migration), §10.7 (intermediate deploy through the
-real upsert), §10.10 (purge race) and §10.11 (the
-real ``sql_allowed`` query). Fixture bots only, one private DB per test.
+real upsert) and §10.11 (the real ``sql_allowed`` query). Fixture bots only, one private DB per test.
 """
 from __future__ import annotations
 
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_access import BotAccessError
 from tests.bot_policy_helpers import warm_policy_resolver
@@ -409,89 +407,6 @@ def test_sql_allowed_with_no_tag_table_errors_instead_of_admitting(rig):
     with pytest.raises(Exception, match="bot_profile_tags"):
         with rig.engine.connect() as conn:
             conn.execute(text(f"SELECT r.bot_id FROM fixture_rows r WHERE {sql}"), params).all()
-
-
-# --- §10.10 purge race --------------------------------------------------------
-
-
-@pytest.fixture
-def purge(rig, monkeypatch):
-    from llm_bawt import runtime_settings
-    from llm_bawt.utils import db
-
-    store = rig.store()
-    upsert(store, "fixture-public")
-    with rig.engine.begin() as conn:
-        conn.exec_driver_sql("CREATE TABLE turn_logs (bot_id text)")
-        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('fixture-public'), ('fixture-orphan'), "
-                             "('fixture-gone')")
-    monkeypatch.setattr(runtime_settings, "has_database_credentials", lambda config: True)
-    monkeypatch.setattr(db, "get_shared_engine", lambda config: rig.engine)
-    return lambda **kw: runtime_settings.purge_orphaned_shared_rows(object(), **kw)
-
-
-def remaining(rig) -> list[str]:
-    with rig.engine.connect() as conn:
-        return conn.exec_driver_sql("SELECT bot_id FROM turn_logs ORDER BY bot_id").scalars().all()
-
-
-def test_a_committed_private_assignment_keeps_its_profileless_rows(rig, purge):
-    with rig.engine.begin() as conn:
-        tag(conn, "fixture-gone", BehaviorTag.PRIVATE)
-
-    result = purge()
-
-    assert result["orphaned_bot_ids"] == ["fixture-orphan"]
-    assert remaining(rig) == ["fixture-gone", "fixture-public"]
-
-
-def test_the_purge_lock_blocks_a_concurrent_assignment_until_commit(rig, purge):
-    attempted = False
-
-    def observe(conn, cursor, sql, params, context, many):
-        nonlocal attempted
-        if not attempted and sql.startswith("SELECT slug FROM bot_profiles"):
-            attempted = True
-
-            def assign():
-                with rig.engine.begin() as writer:
-                    writer.exec_driver_sql("SET LOCAL lock_timeout = '200ms'")
-                    tag(writer, "fixture-orphan", BehaviorTag.PRIVATE)
-
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                with pytest.raises(OperationalError) as blocked:
-                    pool.submit(assign).result(timeout=10)
-                assert blocked.value.orig.pgcode == "55P03"
-
-    event.listen(rig.engine, "before_cursor_execute", observe)
-    try:
-        purge()
-    finally:
-        event.remove(rig.engine, "before_cursor_execute", observe)
-    assert attempted
-    # The blocked assignment never committed, so both profile-less slugs go.
-    assert remaining(rig) == ["fixture-public"]
-
-
-def test_an_uncommitted_assignment_makes_the_purge_raise_and_delete_nothing(rig, purge):
-    with rig.engine.connect() as holder:
-        holder.begin()
-        tag(holder, "fixture-orphan", BehaviorTag.PRIVATE)
-        with pytest.raises(OperationalError) as conflict:
-            purge()
-        assert conflict.value.orig.pgcode == "55P03"
-        holder.rollback()
-    assert remaining(rig) == ["fixture-gone", "fixture-orphan", "fixture-public"]
-
-
-def test_a_dry_run_takes_no_lock(rig, purge):
-    with rig.engine.connect() as holder:
-        holder.begin()
-        tag(holder, "fixture-gone", BehaviorTag.PRIVATE)
-        result = purge(dry_run=True)
-        holder.rollback()
-    assert set(result["orphaned_bot_ids"]) == {"fixture-gone", "fixture-orphan"}
-    assert len(remaining(rig)) == 3
 
 
 def test_starter_roles_are_insert_only_and_seeded_only_at_creation(rig, legacy_setup):

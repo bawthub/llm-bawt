@@ -26,6 +26,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from .bot_identities import RESERVED_JOB_BOT_IDS
+from .bot_purge_inventory import DELETED, REQUIRED
 from .bot_purge_preview import collect_preview, normalize_slug
 from .utils.bot_partition import lock_bot_storage, sanitize_table_name
 
@@ -87,65 +88,17 @@ def tool_blob_keys(conn, slug: str) -> list[str]:
         "WHERE bot_id=:s AND result_blob_key IS NOT NULL"), {"s": slug}).scalars())
 
 
-def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
-    """Delete exactly the standalone-purge selection on the caller's transaction.
+def delete_scoped_rows(conn, slug: str, tables: set[str]) -> dict[str, int]:
+    """Delete everything ``bot_purge_inventory.DELETED`` selects, on the caller's transaction.
 
-    ``prompt_purge.guard`` must already have run on this connection. The
-    predicates mirror ``bot_purge_inventory.DELETED``; partition rows use the
-    sanitized storage key. Profile, tags, receipts and audit rows are retained.
+    ``PromptPurgeGuard.guard`` must already have run on this connection.
+    Partition rows are deleted, never the partition dropped (TASK-571). Messages
+    hold a non-cascading session FK: a foreign reference rolls back the whole
+    purge rather than erase another bot's rows.
     """
-    storage = sanitize_table_name(slug)
-    deleted: dict[str, int] = {}
-
-    def run(key: str, sql: str, value: str = slug) -> None:
-        deleted[key] = conn.execute(text(sql), {"s": value}).rowcount
-
-    # Partition parents (TASK-571): DELETE rows, never DROP the partition.
-    for parent in PARTITION_PARENTS:
-        run(parent, f"DELETE FROM {parent} WHERE bot_id=:s", storage)
-    # Messages hold a non-cascading session FK: a foreign reference must roll
-    # back the whole purge rather than erase another bot's rows.
-    if "sessions" in prompt_purge.tables:
-        run("sessions", "DELETE FROM sessions WHERE bot_id=:s")
-    if "session_resumption_receipts" in prompt_purge.tables:
-        run("session_resumption_receipts", "DELETE FROM session_resumption_receipts WHERE bot_id=:s")
-    # companion_digests exists only if v0.1.222 or older ran again after 0023.
-    for table in ("companion_person_digests", "companion_digests", "companion_moments", "companion_moment_cursors",
-                  "bot_dreams"):
-        if table in prompt_purge.tables:
-            run(table, f"DELETE FROM {table} WHERE bot_id=:s")
-    run("runtime_settings", "DELETE FROM runtime_settings WHERE scope_type='bot' AND scope_id=:s")
-    # Attributes first: there is no FK cascade between the entity tables.
-    for table in ("entity_profile_attributes", "entity_profiles"):
-        run(table, f"DELETE FROM {table} WHERE CAST(entity_type AS TEXT) IN ('BOT','bot') AND entity_id=:s")
-    if "entity_profile_attributes" in prompt_purge.tables:
-        run("private_user_facts", "DELETE FROM entity_profile_attributes WHERE owner_bot_id=:s")
-    deleted.update(prompt_purge.delete_jobs(slug))
-    for table in ("prompt_template_versions", "prompt_templates"):
-        run(table, f"DELETE FROM {table} WHERE scope_type='bot' AND scope_id=:s")
-    # Legacy overflow payloads have no FK; select them through owned records.
-    if "tool_call_result_payloads" in prompt_purge.tables:
-        run("tool_call_result_payloads", "DELETE FROM tool_call_result_payloads WHERE tool_call_record_id IN "
-            "(SELECT id FROM tool_call_records WHERE bot_id=:s)")
-    run("tool_call_records", "DELETE FROM tool_call_records WHERE bot_id=:s")
-    if "llm_response_records" in prompt_purge.tables:
-        run("llm_response_records", "DELETE FROM llm_response_records WHERE bot_id=:s")
-    if "worker_lifecycle_records" in prompt_purge.tables:
-        run("worker_lifecycle_records", "DELETE FROM worker_lifecycle_records WHERE bot_id=:s")
-    if "turn_egress_requests" in prompt_purge.tables:
-        run("turn_egress_requests", "DELETE FROM turn_egress_requests WHERE turn_id IN "
-            "(SELECT id FROM turn_logs WHERE bot_id=:s)")
-    run("turn_logs", "DELETE FROM turn_logs WHERE bot_id=:s")
-    # Content provenance (TASK-3307): edges first, they reference turn ids.
-    if {"agent_content_lineage", "agent_content_turns"} <= prompt_purge.tables:
-        run("agent_content_lineage", "DELETE FROM agent_content_lineage WHERE "
-            "source_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s) "
-            "OR target_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s)")
-    for table in ("agent_content_turns", "agent_content_write_decisions", "chat_pending_questions",
-                  "response_audio"):
-        if table in prompt_purge.tables:
-            run(table, f"DELETE FROM {table} WHERE bot_id=:s")
-    return deleted
+    params = {"slug": slug, "storage": sanitize_table_name(slug)}
+    return {spec.key: conn.execute(text(f"DELETE FROM {spec.table} WHERE {spec.predicate}"), params).rowcount
+            for spec in DELETED if spec.present(tables)}
 
 
 def drop_empty_partitions(engine, slug: str) -> list[str]:
@@ -219,7 +172,7 @@ def _check_protected(conn, slug: str, preview: dict) -> bool:
         raise PurgeUnavailable("A store needed to prove ownership is unavailable", code="unavailable")
     for entry in preview["inventory"]:
         if entry["store"] == "local_postgresql" and entry["coverage"] == "missing_table_or_columns" \
-                and entry["key"] in _REQUIRED_DELETED_TABLES:
+                and entry["key"] in REQUIRED:
             raise PurgeUnavailable(f"Store {entry['key']} is unavailable", code="unavailable")
     # Delete partition rows only when the preview itself claimed them. Shared or
     # profile-less storage is reported unknown and left alone.
@@ -239,13 +192,6 @@ def _partitions_empty(preview: dict) -> bool:
     """
     rows = {e["key"]: e for e in preview["inventory"]}
     return all(rows.get(p, {}).get("observed_storage_count") == 0 for p in PARTITION_PARENTS)
-
-
-# Executed unconditionally by delete_scoped_rows; other deleted tables are optional.
-_REQUIRED_DELETED_TABLES = frozenset({
-    "messages", "forgotten_messages", "runtime_settings", "entity_profile_attributes",
-    "entity_profiles", "prompt_template_versions", "prompt_templates", "tool_call_records", "turn_logs",
-})
 
 
 def _acquire_admission_fence(raw, slug: str) -> None:
@@ -356,7 +302,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                               "can't be purged. Delete the profile only, or resolve the shared storage "
                               "first.", code="protected")
         blobs = tool_blob_keys(conn, slug)
-        deleted = delete_scoped_rows(conn, slug, prompt_purge)
+        deleted = delete_scoped_rows(conn, slug, prompt_purge.tables)
         if delete_profile:
             deleted["bot_profile_tags"] = conn.execute(
                 text("DELETE FROM bot_profile_tags WHERE bot_slug=:s"), {"s": slug}).rowcount

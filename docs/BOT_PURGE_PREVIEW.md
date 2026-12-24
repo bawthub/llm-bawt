@@ -39,7 +39,7 @@ Then one PostgreSQL REPEATABLE READ transaction, `lock_timeout` 3s:
    - 404 `not_found` — combined delete of a missing profile;
    - 503 `unavailable` — no PostgreSQL, a required store missing, or ownership
      evidence incomplete.
-4. Delete the selected rows (and, for the combined action, tags then profile)
+4. Delete the selected rows, in the order `bot_purge_inventory.DELETED` lists them (and, for the combined action, tags then profile)
    and commit. Partition caches are evicted afterwards.
 
 The receipt is `{slug, action, manifest_digest, profile_deleted, deleted_rows,

@@ -10,4 +10,4 @@ def purge_rows(engine, slug: str) -> dict[str, int]:
     with engine.begin() as conn:
         guard = PromptPurgeGuard(conn)
         guard.guard({slug})
-        return delete_scoped_rows(conn, slug, guard)
+        return delete_scoped_rows(conn, slug, guard.tables)

@@ -157,8 +157,7 @@ Recreating the same slug inherits retained privacy assignments.
 
 The orphan planner does not count protected partition rows. Execution locks
 profiles and assignments in `SHARE MODE NOWAIT`, rechecks the protected set
-and rejects drift before dropping a partition. The shared-row purge takes the
-same locks before reading known/protected slugs on its non-dry-run path.
+and rejects drift before dropping a partition.
 Missing policy data or lock conflicts abort rather than weakening protection.
 Plan/digest confirmation remains a separate layer.
 

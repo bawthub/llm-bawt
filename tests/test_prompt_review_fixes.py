@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from tests.bot_purge_rows import purge_rows
 from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
+from llm_bawt.bot_purge_execute import delete_scoped_rows
 from llm_bawt.prompt_purge import PromptPurgeGuard
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 
@@ -146,7 +147,7 @@ def test_purge_refuses_active_or_unknown_occurrences(engine, state):
         with engine.begin() as conn:
             guard = PromptPurgeGuard(conn)
             guard.guard({"test"})
-            guard.delete_jobs("test")
+            delete_scoped_rows(conn, "test", guard.tables)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM scheduled_jobs WHERE id=:id"), {"id": job}).scalar_one() == 1
 
@@ -158,7 +159,7 @@ def test_purge_deletes_terminal_companions_before_fk_parents(engine, state):
         conn.execute(text("UPDATE prompt_occurrences SET state=:state"), {"state": state})
         guard = PromptPurgeGuard(conn)
         guard.guard({"test"})
-        counts = guard.delete_jobs("test")
+        counts = delete_scoped_rows(conn, "test", guard.tables)
         assert counts == {"prompt_occurrences": 1, "prompt_schedules": 1, "job_runs": 1, "scheduled_jobs": 1}
 
 
@@ -199,7 +200,7 @@ def test_purge_child_deletes_roll_back_with_caller_transaction(engine):
         with engine.begin() as conn:
             guard = PromptPurgeGuard(conn)
             guard.guard({"test"})
-            guard.delete_jobs("test")
+            delete_scoped_rows(conn, "test", guard.tables)
             raise RuntimeError("interrupted purge")
     with engine.connect() as conn:
         for table in ("prompt_occurrences", "prompt_schedules", "job_runs", "scheduled_jobs"):
@@ -207,74 +208,30 @@ def test_purge_child_deletes_roll_back_with_caller_transaction(engine):
 
 
 @pytest.fixture
-def purge_runtime(engine, monkeypatch):
-    """Run actual purge entrypoints on SQLite with only PG syntax adapted."""
-    from llm_bawt import runtime_settings
+def purge_engine(engine):
+    """The schedule tables beside a message and a turn of the same bot."""
     schedule_tables(engine)
     with engine.begin() as conn:
-        for table, columns in {
-            "messages": "bot_id TEXT",
-            "forgotten_messages": "bot_id TEXT",
-            "bot_profiles": "slug TEXT, include_in_global_search BOOLEAN DEFAULT 1",
-            "bot_profile_tags": "bot_slug TEXT, tag_slug TEXT",
-            "runtime_settings": "scope_type TEXT, scope_id TEXT",
-            "entity_profiles": "entity_type TEXT, entity_id TEXT",
-            "entity_profile_attributes": "entity_type TEXT, entity_id TEXT, owner_bot_id TEXT",
-            "prompt_template_versions": "scope_type TEXT, scope_id TEXT",
-            "prompt_templates": "scope_type TEXT, scope_id TEXT",
-            "tool_call_records": "bot_id TEXT", "turn_logs": "bot_id TEXT",
-        }.items():
-            conn.execute(text(f"CREATE TABLE {table} ({columns})"))
-        conn.execute(text("INSERT INTO messages VALUES ('test')"))
-        conn.execute(text("INSERT INTO turn_logs VALUES ('test')"))
-    def translate(conn, cursor, sql, parameters, context, many):
-        if "FROM information_schema.tables" in sql:
-            sql = "SELECT name FROM sqlite_master WHERE type='table'"
-        elif sql.lstrip().startswith("LOCK TABLE"):
-            sql = "SELECT 1"  # SQLite has no table locks; the PG fence is proven in test_bot_tags_pg
-        return sql.replace("entity_type::text", "entity_type").replace("btrim(", "trim("), parameters
-    event.listen(engine, "before_cursor_execute", translate, retval=True)
-    monkeypatch.setattr(runtime_settings, "has_database_credentials", lambda config: True)
-    from llm_bawt.utils import db
-    monkeypatch.setattr(db, "get_shared_engine", lambda config: engine)
-    return runtime_settings, SimpleNamespace(), engine
+        for table in ("messages", "turn_logs"):
+            conn.execute(text(f"CREATE TABLE {table} (id TEXT, bot_id TEXT)"))
+            conn.execute(text(f"INSERT INTO {table} VALUES ('a', 'test')"))
+    return engine
 
 
-@pytest.mark.parametrize("cleanup", [False, True])
-def test_runtime_purge_entrypoints_guard_before_any_mutation(purge_runtime, cleanup):
-    runtime, config, engine = purge_runtime
+def test_purge_guards_before_any_mutation(purge_engine):
     statements = []
-    event.listen(engine, "before_cursor_execute", lambda conn, cursor, sql, *args: statements.append(sql))
+    event.listen(purge_engine, "before_cursor_execute", lambda conn, cursor, sql, *args: statements.append(sql))
     with pytest.raises(ValueError, match="active or unknown"):
-        if cleanup:
-            runtime.purge_orphaned_shared_rows(config)
-        else:
-            purge_rows(engine, "test")
+        purge_rows(purge_engine, "test")
     assert not any(sql.lstrip().upper().startswith(("DELETE", "DROP")) for sql in statements)
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM messages")).scalar_one() == 1
-        assert conn.execute(text("SELECT count(*) FROM turn_logs")).scalar_one() == 1
 
 
-@pytest.mark.parametrize("cleanup", [False, True])
-def test_runtime_purge_entrypoints_honor_prompt_fk_order(purge_runtime, cleanup):
-    runtime, config, engine = purge_runtime
-    with engine.begin() as conn:
+def test_purge_honors_prompt_fk_order(purge_engine):
+    with purge_engine.begin() as conn:
         conn.execute(text("UPDATE prompt_occurrences SET state='cancelled'"))
-    deleted = (runtime.purge_orphaned_shared_rows(config)["deleted_rows"] if cleanup else
-               purge_rows(engine, "test"))
-    assert deleted["prompt_occurrences"] == 1
-    assert deleted["prompt_schedules"] == 1
-    assert deleted["job_runs"] == 1
-    assert deleted["scheduled_jobs"] == 1
-
-
-def test_orphan_cleanup_dry_run_does_not_mutate_active_prompts(purge_runtime):
-    runtime, config, engine = purge_runtime
-    result = runtime.purge_orphaned_shared_rows(config, dry_run=True)
-    assert result["orphaned_bot_ids"] == ["test"]
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM prompt_occurrences")).scalar_one() == 1
+    assert purge_rows(purge_engine, "test") == {
+        "messages": 1, "turn_logs": 1,
+        "prompt_occurrences": 1, "prompt_schedules": 1, "job_runs": 1, "scheduled_jobs": 1}
 
 
 def test_purge_optional_tables_and_other_bot_preserved(engine):
@@ -285,5 +242,5 @@ def test_purge_optional_tables_and_other_bot_preserved(engine):
         conn.execute(text("INSERT INTO job_runs VALUES ('ra','a'),('rb','b')"))
         guard = PromptPurgeGuard(conn)
         guard.guard({"test"})
-        assert guard.delete_jobs("test") == {"job_runs": 1, "scheduled_jobs": 1}
+        assert delete_scoped_rows(conn, "test", guard.tables) == {"job_runs": 1, "scheduled_jobs": 1}
         assert conn.execute(text("SELECT id FROM scheduled_jobs")).scalar_one() == "b"

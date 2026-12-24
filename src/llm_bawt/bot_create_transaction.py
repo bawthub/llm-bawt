@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import inspect, text
 from sqlmodel import Session
 
+from .bot_purge_inventory import BLOCKS_REUSE
 from .runtime_settings import BotProfile, BotProfileStore, ProfileWriteGuard, RuntimeSetting
 from .setting_definitions import HISTORY_SCOPES, SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name, storage_id_sql
@@ -63,30 +64,11 @@ class BotCreateTransaction:
             if collision:
                 raise HTTPException(status_code=409, detail="Bot slug has an existing or retained storage identity")
 
-        rows = (
-            ("messages", "bot_id", storage_id),
-            ("memory_ownership_activations", "bot_id", storage_id),
-            ("forgotten_messages", "bot_id", storage_id),
-            ("sessions", "bot_id", slug),
-            ("companion_person_digests", "bot_id", slug),
-            ("companion_digests", "bot_id", slug),
-            ("companion_moments", "bot_id", slug),
-            ("companion_moment_cursors", "bot_id", slug),
-            ("bot_dreams", "bot_id", slug),
-            ("turn_logs", "bot_id", slug),
-            ("tool_call_records", "bot_id", slug),
-            ("working_memory_namespaces", "bot_id", slug),
-            ("inter_bot_deliveries", "target_bot_id", slug),
-            ("inter_bot_deliveries", "sender_bot_id", slug),
-            ("scheduled_jobs", "bot_id", slug),
-        )
-        for table, column, value in rows:
-            if table not in tables:
-                continue
-            occupied = conn.execute(text(
-                f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {column}=:value)"
-            ), {"value": value}).scalar_one()
-            if occupied:
+        params = {"slug": slug, "storage": storage_id}
+        for spec in BLOCKS_REUSE:
+            if spec.present(tables) and conn.execute(text(
+                f"SELECT EXISTS (SELECT 1 FROM {spec.table} WHERE {spec.predicate})"
+            ), params).scalar_one():
                 raise HTTPException(status_code=409, detail="Bot slug has retained data; choose a fresh slug")
 
     def create(

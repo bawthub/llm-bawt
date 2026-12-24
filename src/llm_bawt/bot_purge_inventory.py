@@ -1,4 +1,8 @@
-"""Versioned inventory of the existing standalone purge, not an execution plan.
+"""The one list of what belongs to a bot: the purge, its preview and bot creation all read it.
+
+``DELETED`` is also the purge's DELETE order, so a row comes before the rows it
+refers to or is found through. A table added here is previewed, purged and
+checked when a new bot takes the name.
 
 Update the scope version when predicates or retention semantics change. Counts
 are row counts (including overlapping retained subsets), never a summable total.
@@ -19,6 +23,10 @@ class InventorySpec:
     disposition: str
     reason: str
     dependencies: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def present(self, tables) -> bool:
+        """Whether every table this entry reads exists."""
+        return {self.table, *(table for table, _ in self.dependencies)} <= set(tables)
 
 
 def owned(table, column="bot_id", *, disposition="deleted", reason=None):
@@ -74,6 +82,12 @@ DELETED = (
     # reference and the media GC collects them after its grace period.
     owned("response_audio"),
 )
+
+# A database without one of these can't be purged; the other tables are optional.
+REQUIRED = frozenset({
+    "messages", "forgotten_messages", "runtime_settings", "entity_profile_attributes",
+    "entity_profiles", "prompt_template_versions", "prompt_templates", "tool_call_records", "turn_logs",
+})
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."
 RETAINED = (
@@ -133,6 +147,10 @@ RETAINED = (
                   "Retained tool records can have turn_id SET NULL by installed FKs.",
                   (("turn_logs", ("id", "bot_id")),)),
 )
+
+# Leftovers of an earlier bot that a new one with its name must not inherit.
+BLOCKS_REUSE = (*DELETED, *(spec for spec in RETAINED if spec.key in {
+    "memory_ownership_activations", "working_memory_namespaces", "inter_bot_deliveries"}))
 
 # The combined delete removes the definition and every tag assignment (privacy
 # tags included: the data they protected is deleted in the same transaction).

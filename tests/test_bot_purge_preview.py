@@ -255,3 +255,18 @@ def test_route_unavailable_is_no_store_503_without_private_driver_detail(client,
     assert response.headers['cache-control'] == 'no-store'
     assert 'private' not in response.text
     assert 'no writes were attempted' in response.text
+
+
+def test_the_purge_deletes_exactly_what_the_preview_counted(db):
+    from llm_bawt.bot_purge_execute import delete_scoped_rows
+
+    def selected():
+        return {row['key']: row['count'] for row in entries(snapshot(db)).values() if row['disposition'] == 'deleted'}
+
+    before, other = selected(), snapshot(db, 'other')
+    with db.begin() as conn:
+        assert delete_scoped_rows(conn, 'source', {spec.table for spec in DELETED}) == before
+    assert set(before) == {spec.key for spec in DELETED} and any(before.values())
+    assert not any(selected().values())
+    assert [row for row in snapshot(db, 'other')['inventory'] if row['disposition'] == 'deleted'] == \
+        [row for row in other['inventory'] if row['disposition'] == 'deleted']

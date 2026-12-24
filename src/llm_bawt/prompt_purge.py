@@ -1,4 +1,4 @@
-"""Prompt scheduling safety and FK ordering for destructive bot maintenance."""
+"""Prompt scheduling safety for destructive bot maintenance."""
 from __future__ import annotations
 
 from sqlalchemy import inspect, text
@@ -57,21 +57,3 @@ class PromptPurgeGuard:
                 """), params).first()
                 if blocked:
                     raise ValueError(f"Cannot purge {bot_id}: prompt deliveries are active or unknown")
-
-    def delete_jobs(self, bot_id):
-        """Delete companions first, then run parents, then job parents."""
-        counts = {}
-        if "scheduled_jobs" not in self.tables:
-            return counts
-        for table in ("prompt_occurrences", "prompt_schedules", "job_runs"):
-            if table in self.tables:
-                result = self.conn.execute(text(
-                    f"DELETE FROM {table} WHERE job_id IN "
-                    "(SELECT id FROM scheduled_jobs WHERE bot_id=:bot)"
-                ), {"bot": bot_id})
-                counts[table] = result.rowcount
-        result = self.conn.execute(text(
-            "DELETE FROM scheduled_jobs WHERE bot_id=:bot"
-        ), {"bot": bot_id})
-        counts["scheduled_jobs"] = result.rowcount
-        return counts

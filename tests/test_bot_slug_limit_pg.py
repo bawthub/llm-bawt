@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from llm_bawt.bot_create_transaction import BotCreateTransaction
@@ -63,6 +64,19 @@ def test_an_id_matching_a_live_bot_without_punctuation_is_refused(store, create)
         create(twin)
     assert refused.value.status_code == 409 and live not in str(refused.value)
     assert not saved(store, twin)
+
+
+def test_a_new_bot_cannot_take_over_any_row_a_purge_would_delete(store):
+    slug = unique(20)
+    with store.engine.begin() as conn:
+        conn.execute(text("INSERT INTO agent_content_turns (id, bot_id, user_id, turn_id, trigger_message_id,"
+                          " untrusted_seen) VALUES (:id, :slug, 'u', 't', 'm', false)"), {"id": slug, "slug": slug})
+    with pytest.raises(HTTPException, match="retained data") as refused:
+        by_create(store, slug)
+    assert refused.value.status_code == 409 and not saved(store, slug)
+    with store.engine.begin() as conn:
+        conn.execute(text("DELETE FROM agent_content_turns WHERE id=:id"), {"id": slug})
+    assert by_create(store, slug).slug == slug
 
 
 def test_a_bad_bot_saved_earlier_can_be_edited_and_does_not_stop_the_others(store):
