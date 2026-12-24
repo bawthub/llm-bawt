@@ -40,7 +40,7 @@
   "llm_bawt/ops/quiesce_exit.py": 2,
   "llm_bawt/ops/release_models.py": 2,
   "llm_bawt/ops/release_store.py": 2,
-  "llm_bawt/ops/store.py": 25,
+  "llm_bawt/ops/store.py": 22,
   "llm_bawt/orphan_partitions.py": 1,
   "llm_bawt/playground/store.py": 8,
   "llm_bawt/profiles.py": 16,
