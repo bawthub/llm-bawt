@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0021_sessions`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0022_messages`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -28,7 +28,11 @@ reads (see "Changing an ops or gate table").
 `0021_sessions` owns `sessions` and `new_session_event_outbox`. Where the index that
 allows one active session per bot and person is missing or broken, it archives all but
 the newest active session of each pair and builds the index.
-Nothing creates or alters the 0020 and 0021 tables at runtime.
+`0022_messages` owns `messages`, `forgotten_messages`, `memory_ownership_activations`, the
+`vector` and `pg_trgm` extensions, and the stored search column with its functions, trigger
+and index. Where message search is missing or broken, it re-indexes every message.
+Nothing creates or alters the 0020 to 0022 tables at runtime, except that the app creates
+each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 

@@ -16,10 +16,10 @@ from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.retrieval.ranked import CrossBotMessageSearcher, OperatorMessageScope
 from llm_bawt.mcp_server.storage import MemoryStorage
-from llm_bawt.memory.message_tsv import ensure_message_tsv
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.utils import db
 from tests.bot_tag_fixtures import ensure_tag_tables
+from tests.message_schema_fixture import install_message_search
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -82,7 +82,7 @@ def engine(private_app_pg):
         conn.execute(text("""CREATE TABLE messages (
             id text, bot_id text, session_id text, role text, content text,
             timestamp double precision, author_entity_type text, author_entity_id text)"""))
-        ensure_message_tsv(conn, table_was_new=True)
+        install_message_search(conn)
         rows = ROWS + [
             ("x_reply", "private_fixture", "priv", "assistant", "bot", "private_fixture", None),
             ("x_user", "private_fixture", "priv", "user", "user", "user_a", None),

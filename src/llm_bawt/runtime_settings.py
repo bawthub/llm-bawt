@@ -230,8 +230,6 @@ class BotProfileStore(DatabaseStore):
             bot_profile_changes.ensure_schema(conn)
             from . import bot_slug_aliases
             bot_slug_aliases.ensure_schema(conn)
-            from .memory.ownership_migration import ensure_activation_schema
-            ensure_activation_schema(conn)
 
         self._schema_guard.run(self.engine, "bot-profile-store", bootstrap)
 

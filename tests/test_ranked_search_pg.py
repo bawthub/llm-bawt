@@ -12,10 +12,10 @@ from sqlalchemy import create_engine, event, text
 
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.bot_access import PartitionScope
-from llm_bawt.memory.message_tsv import INDEX, ensure_message_tsv
 from llm_bawt.retrieval.ranked import CallerMessageScope, CrossBotMessageSearcher, OperatorMessageScope
 from llm_bawt.utils import db
 from tests.bot_tag_fixtures import ensure_tag_tables
+from tests.message_schema_fixture import install_message_search, messages_revision
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -73,7 +73,7 @@ def engine(private_app_pg):
         conn.execute(text("""CREATE TABLE messages (
             id text, bot_id text, session_id text, role text, content text,
             timestamp double precision, author_entity_type text, author_entity_id text)"""))
-        ensure_message_tsv(conn, table_was_new=True)
+        install_message_search(conn)
         conn.execute(text("CREATE TABLE bot_profiles (slug text, include_in_global_search boolean, "
                           "name text, color text, avatar text, avatar_render text)"))
         conn.execute(text("INSERT INTO bot_profiles (slug, include_in_global_search) VALUES "
@@ -165,7 +165,7 @@ def partitioned(private_app_pg):
             id text, bot_id text, session_id text, role text, content text,
             timestamp double precision, author_entity_type text, author_entity_id text,
             PRIMARY KEY (bot_id, id)) PARTITION BY LIST (bot_id)"""))
-        ensure_message_tsv(conn, table_was_new=True)
+        install_message_search(conn)
         # Created after the parent index and trigger: the leaf must inherit both.
         conn.execute(text("CREATE TABLE messages_p_pub PARTITION OF messages FOR VALUES IN ('pub')"))
         conn.execute(text(
@@ -201,7 +201,7 @@ def test_scoped_fts_query_uses_the_stored_tsv_index(partitioned):
     with partitioned.connect() as conn:
         leaf_indexes = conn.execute(text(
             "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
-            "WHERE i.inhparent = CAST(:parent AS regclass)"), {"parent": INDEX}).scalars().all()
+            "WHERE i.inhparent = CAST(:parent AS regclass)"), {"parent": messages_revision().SEARCH_INDEX}).scalars().all()
         assert len(leaf_indexes) == 1
         conn.exec_driver_sql("SET enable_seqscan = off")
         plan = "\n".join(row[0] for row in conn.exec_driver_sql(

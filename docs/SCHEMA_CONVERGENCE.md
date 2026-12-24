@@ -209,7 +209,7 @@ reader or writer after TASK-1439). The existing `idx_sessions_one_active_per_bot
 so **do not** build it again. Existing live `messages.fk_messages_session` is
 validated NO ACTION, NOT DEFERRABLE; existing live
 `tool_call_records.fk_toolcalls_turn` is validated ON DELETE SET NULL, NOT
-DEFERRABLE. Source creates both only on fresh parents, in dependency order.
+DEFERRABLE. The migrations create both only with new tables.
 Do not drop/rebuild them live merely to match fresh bootstrap. If a future
 catalog lacks either, stop and plan separate explicit validation/DDL after
 preflight of dependent rows; no implicit startup FK repair.

@@ -32,7 +32,6 @@ def rig(history_rig):
     for user in users:
         profiles.get_or_create_profile(EntityType.USER, user)
     with backend.engine.begin() as conn:
-        migration.ensure_schema(conn)
         # Rehearse a legacy profile that predates the new-profile hook.
         conn.execute(text(f"DELETE FROM {migration.ACTIVATIONS} WHERE bot_id=:bot"),
                      {"bot": backend.bot_id_sanitized})
@@ -117,7 +116,6 @@ def test_expansion_and_dry_run_neither_stamp_nor_activate(rig):
     seed(rig)
     backend, bot, _users = rig
     with backend.engine.begin() as conn:
-        migration.ensure_schema(conn)
         assert migration.status(conn)["unmarked_bots"] >= 1
     result = run(rig)
     assert result["status"] == "would_activate"

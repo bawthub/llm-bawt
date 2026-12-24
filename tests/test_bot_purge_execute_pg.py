@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from llm_bawt import bot_purge_execute as ex
 from llm_bawt import bot_purge_preview as preview
+from tests.message_schema_fixture import create_ownership_activations
 from tests.test_bot_data_purge_pg import purge_db, seed  # noqa: F401 (shared isolated fixture)
 
 pytestmark = pytest.mark.integration
@@ -106,9 +107,8 @@ def test_standalone_purge_keeps_profile_and_tags(db):
 
 @pytest.mark.parametrize("delete_profile", [False, True])
 def test_memory_ownership_activation_is_retained_and_inventoried(db, delete_profile):
-    from llm_bawt.memory.ownership_migration import ensure_activation_schema
     with db.begin() as conn:
-        ensure_activation_schema(conn)
+        create_ownership_activations(conn)
         conn.execute(text("""
             INSERT INTO memory_ownership_activations (bot_id, mode, actor_id)
             VALUES ('source', 'new', 'synthetic-create')

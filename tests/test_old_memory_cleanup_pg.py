@@ -21,8 +21,10 @@ def seed_old_memory(engine) -> None:
         conn.execute(text("CREATE TABLE memories (id text, bot_id text) PARTITION BY LIST (bot_id)"))
         conn.execute(text("CREATE TABLE memories_p_a PARTITION OF memories FOR VALUES IN ('a')"))
         conn.execute(text("CREATE TABLE memories_p_old (id text, bot_id text)"))  # detached leftover
-        conn.execute(text("CREATE TABLE messages (id text, processed boolean DEFAULT false)"))
-        conn.execute(text("CREATE TABLE forgotten_messages (id text, processed boolean DEFAULT false)"))
+        conn.execute(text("CREATE TABLE messages (bot_id text, id text, content text, timestamp float8, "
+                          "session_id text, processed boolean DEFAULT false)"))
+        conn.execute(text("CREATE TABLE forgotten_messages (bot_id text, id text, content text, timestamp float8, "
+                          "session_id text, processed boolean DEFAULT false)"))
         conn.execute(text("CREATE TABLE prompt_schedules (id text, extract_memory boolean NOT NULL)"))
         conn.execute(text("CREATE TABLE scheduled_jobs (id text, job_type text, config_json text)"))
         conn.execute(text("CREATE TABLE job_runs (id text, job_id text)"))
