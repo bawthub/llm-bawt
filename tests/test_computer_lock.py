@@ -31,6 +31,8 @@ from llm_bawt.service import bot_admin_access
 from llm_bawt.service.routes import computer_access as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
+from llm_bawt.tools.executor import ToolExecutor
+from llm_bawt.tools.parser import ToolCall
 from tests.bridge_command_support import command_for
 
 FIELDS = {"request_id": "r", "session_key": "sample:operator", "bot_id": "sample",
@@ -44,8 +46,7 @@ FREE_MCP_TOOLS = frozenset("""
     avatar_preset bots_deliveries_list bots_delivery_cancel bots_delivery_get bots_grant_set
     bots_list_available bots_profile_patch bots_send_message companion_memory_search companion_remember
     computer_access_request context_get_recent context_recall email_draft email_read email_search
-    email_send generate_image home_audio_cancel home_audio_status initiative_state media_add
-    media_history media_library_stats media_lookup media_pipeline_status media_queue messages_context
+    email_send generate_image home_audio_cancel home_audio_status initiative_state messages_context
     messages_find messages_get messages_get_by_id messages_ignore_by_id messages_ignore_recent
     messages_ignore_since_minutes messages_preview_ignored messages_preview_recent
     messages_preview_since_minutes messages_restore_ignored messages_search_all monitors_list
@@ -287,3 +288,20 @@ def test_a_signed_in_person_turns_it_on_and_off(client):
     assert [call.args[0]["access"]["allowed"] for call in client.events.await_args_list] == [True, False]
     assert client.put("/v1/admin/computer-access", json={"allowed": "yes", "actor": "sam"},
                       headers=person).status_code == 422
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_the_regular_chat_tools_that_reach_the_home_network_are_held(engine, monkeypatch, allowed):
+    set_row(engine, allowed)
+    reached = []
+    executor = ToolExecutor(
+        user_id="sam", bot_id="sample",
+        ha_native_client=SimpleNamespace(call_tool=lambda name, args: reached.append(name) or "Done",
+                                         is_ha_tool=lambda name: name == "HassTurnOff"),
+        web_fetch_client=SimpleNamespace(fetch=lambda url: reached.append(url) or "page"))
+    monkeypatch.setattr(executor, "_provenance_store", lambda: SimpleNamespace())
+    monkeypatch.setattr(executor, "_admit_content", lambda call, source: None)
+    ha = executor.execute(ToolCall("HassTurnOff", {"area": "Kitchen"}, ""))
+    page = executor.execute(ToolCall("web_fetch", {"url": "http://192.0.2.1/"}, ""))
+    assert reached == (["HassTurnOff", "http://192.0.2.1/"] if allowed else [])
+    assert (lock.HELD_MESSAGE in ha, lock.HELD_MESSAGE in page) == (not allowed, not allowed)

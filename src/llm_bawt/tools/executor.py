@@ -21,6 +21,7 @@ from itertools import zip_longest
 from datetime import UTC, datetime
 from typing import Callable, TYPE_CHECKING
 
+from agent_bridge.computer_lock import HELD_MESSAGE
 from agent_bridge.content_provenance import (
     external_source, provenance_envelope, remote_mcp_source,
 )
@@ -697,13 +698,17 @@ class ToolExecutor:
             self.news_client = NewsAPIClient(api_key=api_key)
             logger.debug("NewsAPI client initialized")
 
-    def _execute_web_fetch(self, tool_call: ToolCall) -> str:
-        """Execute web fetch tool - retrieve web page content."""
+    def _computer_held(self) -> bool:
+        """Whether tools that reach the computer or the home network are refused (TASK-4073)."""
         from ..computer_access import tools_held
 
-        if self._provenance_store() is not None and tools_held():
+        return self._provenance_store() is not None and tools_held()
+
+    def _execute_web_fetch(self, tool_call: ToolCall) -> str:
+        """Execute web fetch tool - retrieve web page content."""
+        if self._computer_held():
             # The fetcher runs on this computer, so it reaches the home network.
-            return format_tool_result(tool_call.name, None, error="Computer access is off.")
+            return format_tool_result(tool_call.name, None, error=HELD_MESSAGE)
         if not self.web_fetch_client:
             self._ensure_web_fetch_client()
         if not self.web_fetch_client:
@@ -746,6 +751,9 @@ class ToolExecutor:
 
     def _execute_ha_native_tool(self, tool_call: ToolCall) -> str:
         """Execute an HA native MCP tool call (passthrough to HA)."""
+        if self._computer_held():
+            # Home Assistant is on the home network.
+            return format_tool_result(tool_call.name, None, error=HELD_MESSAGE)
         if not self.ha_native_client:
             return format_tool_result(tool_call.name, None, error="HA native MCP client not available")
 

@@ -262,7 +262,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
                 messages = add_topic_reports(
                     messages, self._turn_log_store.engine, bot_id=bot_id, user_id=user_id,
-                    session_id=(ctx.thread_binding or {}).get("thread_session_id"))
+                    session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
 
             # TASK-215: the "AVATAR ANIMATION: You MUST call trigger_animation"
             # prompt-injection hack has been removed. Animation selection

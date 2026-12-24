@@ -153,6 +153,24 @@ def test_two_runs_make_one_report_and_a_dead_run_is_taken_over(env):
         assert store.finish(conn, watch, report["id"], status="written", items=[], missing=[], seen=[], now=now) is None
 
 
+def test_another_topic_asked_for_during_a_run_comes_right_after_it(env):
+    now = datetime.now(UTC)
+    with env.engine.begin() as conn:
+        watch, report = store.claim(conn, BOT, USER, now=now)
+        store.make_due(conn, BOT, USER, now=now + timedelta(seconds=1))
+        store.change(conn, BOT, USER, now=now + timedelta(seconds=1), topic="tech")
+        later = now + timedelta(seconds=9)
+        after = store.finish(conn, watch, report["id"], status="written", items=[], missing=[], seen=[], now=later)
+        assert after["due_at"] == later
+        watch, report = store.claim(conn, BOT, USER, now=later)
+        assert report["topic"] == "tech"
+        # Asking twice for the same one doesn't write it twice.
+        store.make_due(conn, BOT, USER, now=later + timedelta(seconds=1))
+        after = store.finish(conn, watch, report["id"], status="written", items=[], missing=[], seen=[],
+                             now=later + timedelta(seconds=9))
+        assert after["due_at"] > later + timedelta(seconds=9)
+
+
 def test_a_crash_is_released_for_a_later_try(env, monkeypatch):
     monkeypatch.setattr(sources, "collect", lambda topic: 1 / 0)
     with pytest.raises(ZeroDivisionError):
@@ -195,9 +213,11 @@ def test_the_bots_next_turn_sees_the_report_until_it_answers(env, monkeypatch):
     with env.engine.connect() as conn:
         session = conn.execute(text("SELECT session_id FROM messages WHERE bot_id = :b"), {"b": BOT}).scalar_one()
 
-    def seen():
-        return topic_report_notice.add_topic_reports([], env.engine, bot_id=BOT, user_id=USER, session_id=session)
+    def seen(prompt="hello"):
+        return topic_report_notice.add_topic_reports([], env.engine, bot_id=BOT, user_id=USER,
+                                                     session_id=session, user_prompt=prompt)
 
+    assert seen("/compact") == []
     assert "Your first space report is ready" in seen()[0]
     with env.engine.begin() as conn:
         job.post_message(conn, bot_id=BOT, session_id=session, content="An ordinary reply")
