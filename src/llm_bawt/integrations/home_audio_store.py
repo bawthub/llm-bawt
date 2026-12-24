@@ -10,7 +10,6 @@ from sqlalchemy import Column, Float, Integer, MetaData, String, Table, Text, se
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.service.commit_wake import notify_in_transaction
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 _metadata = MetaData()
 _jobs = Table(
@@ -38,11 +37,8 @@ TERMINAL = {"completed", "failed", "cancelled", "expired", "interrupted"}
 class HomeAudioStore:
     """SQL transactions only; never hold a transaction across network work."""
 
-    _guard = SchemaBootstrapGuard()
-
     def __init__(self, engine):
         self.engine = engine
-        self._guard.run(engine, "home-audio-v1", lambda conn: _metadata.create_all(conn))
         try:
             with engine.begin() as conn:
                 conn.execute(_lane.insert().values(id=1, owner=None, lease_until=0))

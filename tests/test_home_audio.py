@@ -14,6 +14,7 @@ from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings,
 from llm_bawt.integrations.home_audio_store import HomeAudioStore
 from llm_bawt.integrations.home_audio_worker import HomeAudioWorker
 from tests.sqlite_support import fast_sqlite_engine
+from tests.store_tables import create_store_tables
 
 _SETTINGS = HomeAudioSettings(
     tts_url="http://10.0.0.101/api",
@@ -42,7 +43,7 @@ def anyio_backend():
 
 @pytest.fixture
 def store(tmp_path):
-    return HomeAudioStore(fast_sqlite_engine(tmp_path / 'audio.db'))
+    return HomeAudioStore(create_store_tables(fast_sqlite_engine(tmp_path / 'audio.db')))
 
 
 def payload(text="hello", bot_id="loopy"):

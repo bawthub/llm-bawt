@@ -24,6 +24,7 @@ from llm_bawt.prompt_sync import (
 from llm_bawt.prompt_synced_defaults import body_sha256, load_manifest
 from llm_bawt.prompt_template_text import extract_placeholders
 from tests.prompt_fixtures import FixturePrompt
+from tests.store_tables import create_store_tables
 
 
 def _row(key, body, *, category="agents", scope_type="global", updated_by="operator", metadata=None):
@@ -372,12 +373,10 @@ def test_stock_role_defaults_are_not_materialized(monkeypatch, tenant_seed_first
     from llm_bawt.config_resolver import ConfigResolver
     from llm_bawt.seeding.engine import TenantSeeder
     from llm_bawt.utils import config as config_module, db
-    from llm_bawt.utils.schema import SchemaBootstrapGuard
 
-    engine = create_engine("sqlite://")
+    engine = create_store_tables(create_engine("sqlite://"))
     monkeypatch.setattr(config_module, "has_database_credentials", lambda _: True)
     monkeypatch.setattr(db, "get_shared_engine", lambda _: engine)
-    monkeypatch.setattr(PromptTemplateStore, "_schema_guard", SchemaBootstrapGuard())
     config = object()
     seeder = TenantSeeder(config, engine)
     if tenant_seed_first:

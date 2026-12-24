@@ -277,11 +277,7 @@ def cancel_quiesce_job(engine, job_id: str, *, actor: str, reason: str | None = 
     """
     if engine is None or engine.dialect.name != "postgresql":
         raise QuiesceUnavailable("quiesce requires PostgreSQL")
-    try:
-        events = SystemEventEmitter(engine)
-    except Exception:
-        logger.exception("Quiesce event ledger unavailable; cancellation continues")
-        events = None
+    events = SystemEventEmitter(engine)
     claimed = {"actor_claimed": actor, "reason": reason}
     error = (f"cancelled by operator (claimed actor: {actor}) before dispatch; no action submitted"
              + (f": {reason}" if reason else ""))
@@ -354,11 +350,7 @@ class QuiesceDriver:
         if engine is None or engine.dialect.name != "postgresql":
             raise QuiesceUnavailable("quiesce requires PostgreSQL")
         self.engine = engine
-        try:
-            self.events = SystemEventEmitter(engine)
-        except Exception:
-            logger.exception("Quiesce event ledger unavailable; driver continues")
-            self.events = None
+        self.events = SystemEventEmitter(engine)
         self.driver_id = driver_id or uuid.uuid4().hex
         self.gates = gates or TurnGates()
         self.lease_seconds = lease_seconds

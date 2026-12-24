@@ -22,6 +22,7 @@ from llm_bawt.service.approval_continuations import (
 )
 from tests.approval_tables import create_approval_tables
 from tests.turn_fakes import finished_turn
+from tests.store_tables import create_store_tables
 
 
 async def dispatch_pass(service, store):
@@ -92,7 +93,7 @@ class FakeService:
         self.config = None
         self._turn_log_store = FakeTurnStore()
         self._content_provenance_store = (
-            ContentProvenanceStore(FakeTurnStore.default_engine)
+            ContentProvenanceStore(create_store_tables(FakeTurnStore.default_engine))
             if FakeTurnStore.default_engine is not None else None
         )
 

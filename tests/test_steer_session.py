@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.service.routes import chat
 from llm_bawt.delivery.steer_session import owned_turn_sessions
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture
@@ -158,7 +159,7 @@ def test_delivery_inheritance_precedes_bridge_rpc_and_failure_blocks_it(rig, mon
     from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
     from llm_bawt.service import content_lineage
 
-    store = ContentProvenanceStore(rig.engine)
+    store = ContentProvenanceStore(create_store_tables(rig.engine))
     monkeypatch.setattr(content_lineage, "get_content_provenance_store", lambda _: store)
     rig.service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(engine=rig.engine))
     origin = ContentTurn("fixture-sender", "operator", "sender-turn", "sender-trigger")

@@ -20,6 +20,7 @@ from llm_bawt.integrations.notify import (
 from llm_bawt.integrations.notify_store import NotifyStore
 from llm_bawt.mcp_server import bot_access_identity, notify_tools
 from tests.sqlite_support import fast_sqlite_engine
+from tests.store_tables import create_store_tables
 
 TOKEN = "fixture-secret-token-value"
 ORIGIN = "https://app.example.test"
@@ -34,7 +35,7 @@ def anyio_backend():
 
 @pytest.fixture
 def store(tmp_path):
-    return NotifyStore(fast_sqlite_engine(tmp_path / "notify.db"))
+    return NotifyStore(create_store_tables(fast_sqlite_engine(tmp_path / "notify.db")))
 
 
 class Rig:

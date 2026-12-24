@@ -20,8 +20,6 @@ from dataclasses import dataclass
 
 from sqlalchemy import Column, Float, Index, MetaData, String, Table, func, or_, select, text, update
 
-from llm_bawt.utils.schema import SchemaBootstrapGuard
-
 _metadata = MetaData()
 _log = Table(
     "notify_log", _metadata,
@@ -55,12 +53,10 @@ def message_hash(message: str) -> str:
 class NotifyStore:
     """SQL transactions only; never hold a transaction across network work."""
 
-    _guard = SchemaBootstrapGuard()
     _local = threading.Lock()  # SQLite has no advisory lock; one process is enough there
 
     def __init__(self, engine):
         self.engine = engine
-        self._guard.run(engine, "notify-log-v1", lambda conn: _metadata.create_all(conn))
 
     def record(self, bot_id: str, urgency: str, message: str, dedupe_key: str | None,
                result: str) -> str:

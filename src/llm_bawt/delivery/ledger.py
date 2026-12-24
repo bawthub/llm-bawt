@@ -19,13 +19,11 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
-import weakref
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection
 
 from ..bot_tags.facade import BotTags
 from ..bot_tags.vocabulary import BehaviorTag
@@ -139,12 +137,6 @@ def configured_default_user() -> str | None:
 class DeliveryTransitionEvents:
     """Stage winning delivery transitions; append them to the ledger at commit."""
 
-    # Engines whose event table is known to exist. Weak keys, and a value that
-    # never references its key: a disposed engine (tests, reconnects) is freed,
-    # and a recycled id() never inherits another engine's state.
-    _ready: "weakref.WeakKeyDictionary[Engine, bool]" = weakref.WeakKeyDictionary()
-    _lock = threading.Lock()
-
     @classmethod
     def stage(cls, conn: Connection, *rows: DeliveryRecord | Mapping[str, Any] | None,
               reason_code: str | None = None) -> None:
@@ -173,71 +165,11 @@ class DeliveryTransitionEvents:
             cls._count_failure()
             logger.exception("could not stage a delivery event")
 
-    @classmethod
-    def install(cls, engine: Engine) -> None:
-        """Build the event table for ``engine`` now, outside any transaction.
-
-        A store calls this at construction, so a commit never has to. Never
-        raises: without the table, staged rows are skipped at commit.
-        """
-        from ..system_events import CommitStagedAppends
-
-        try:
-            CommitStagedAppends.install(engine)
-        except Exception:  # noqa: BLE001 - receipts never block a delivery
-            cls._count_failure()
-            logger.exception("delivery event hooks unavailable; deliveries continue without receipts")
-            return
-        cls.emitter(engine)
-
     @staticmethod
     def _count_failure() -> None:
         from ..system_events import SystemEventEmitter
 
         SystemEventEmitter.failed_appends += 1
-
-    @classmethod
-    def emitter(cls, engine: Engine | None) -> "SystemEventEmitter | None":
-        """An emitter whose table exists; an unavailable ledger never blocks deliveries."""
-        from ..system_events import SystemEventEmitter
-
-        if engine is None:
-            return None
-        if cls._ready.get(engine):
-            return SystemEventEmitter(engine, bootstrap=False)
-        try:
-            found = SystemEventEmitter(engine)
-        except Exception:  # noqa: BLE001 - deliveries continue without receipts
-            SystemEventEmitter.failed_appends += 1
-            logger.exception("delivery event ledger unavailable; deliveries continue")
-            return None
-        with cls._lock:
-            cls._ready[engine] = True
-        return found
-
-    @classmethod
-    def _commit_emitter(cls, conn: Connection) -> "SystemEventEmitter | None":
-        """The engine's emitter, without schema work on a second connection.
-
-        Inside a commit, a bootstrap would open another connection and could
-        wait on the very locks this transaction holds. An engine no store
-        warmed gets an emitter only when ``conn`` already sees the table.
-        """
-        from ..system_events import SystemEventEmitter
-
-        if not cls._ready.get(conn.engine):
-            try:
-                with conn.begin_nested():
-                    exists = SystemEventEmitter.table_exists(conn)
-            except Exception:  # noqa: BLE001 - deliveries continue without receipts
-                exists = False
-            if not exists:
-                cls._count_failure()
-                logger.warning("delivery events: event ledger table not ready on this engine; skipped")
-                return None
-            with cls._lock:
-                cls._ready[conn.engine] = True
-        return SystemEventEmitter(conn.engine, bootstrap=False)
 
     @classmethod
     def flush(
@@ -250,13 +182,13 @@ class DeliveryTransitionEvents:
         concurrent multi-row flushes take the event lock last and in the same
         order. A row staged twice at one revision appends once.
         """
+        from ..system_events import SystemEventEmitter
+
         rows = sorted({(r.id, r.revision): (r, code) for r, code in staged}.values(),
                       key=lambda item: (item[0].id, item[0].revision))
         if not rows:
             return
-        emitter = cls._commit_emitter(conn)
-        if emitter is None:
-            return
+        emitter = SystemEventEmitter(conn.engine)
         user = default_user if default_user is not None else configured_default_user()
         for record, code in rows:
             cls._append(emitter, conn, record, default_user=user, reason_code=code)

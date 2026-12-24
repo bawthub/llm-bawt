@@ -75,31 +75,17 @@ def test_newest_turn_and_unfinished_ops_job_reads_are_indexed(engine):
                 " AND receipt_callback_delivery_id IS NULL ORDER BY finished_at LIMIT 5")
 
 
-def test_replaced_indexes_are_dropped_from_an_existing_database(engine):
-    from sqlalchemy import create_engine
-
-    from llm_bawt.system_events import SystemEventEmitter
+def test_a_replaced_index_is_dropped_from_an_existing_database(engine):
     from llm_bawt.utils.schema import drop_indexes
 
-    retired = {"idx_system_events_outbox": "system_events (published_at, id)",
-               "ix_turn_logs_stream": "turn_logs (stream)"}
     with engine.begin() as conn:
-        for name, on in retired.items():
-            conn.execute(sa_text(f"CREATE INDEX IF NOT EXISTS {name} ON {on}"))
-        conn.execute(sa_text("DROP INDEX IF EXISTS idx_system_events_unpublished"))
-    upgraded = create_engine(engine.url)  # a restarted process: its schema guards start empty
-    try:
-        SystemEventEmitter(upgraded)
-        with upgraded.begin() as conn:
-            assert drop_indexes(conn, ["ix_turn_logs_stream", "no_such_index"]) == [
-                "DROP INDEX IF EXISTS ix_turn_logs_stream"]
-        with upgraded.connect() as conn:
-            present = {name: conn.execute(sa_text("SELECT to_regclass(:n) IS NOT NULL"), {"n": name}).scalar_one()
-                       for name in (*retired, "idx_system_events_unpublished")}
-        assert present == {"idx_system_events_outbox": False, "ix_turn_logs_stream": False,
-                           "idx_system_events_unpublished": True}
-        assert "idx_system_events_unpublished" in _plan(
-            upgraded, "SELECT id FROM system_events WHERE visibility = 'user_feed'"
-                      " AND published_at IS NULL ORDER BY id LIMIT 50")
-    finally:
-        upgraded.dispose()
+        conn.execute(sa_text("CREATE INDEX ix_turn_logs_stream ON turn_logs (stream)"))
+        assert drop_indexes(conn, ["ix_turn_logs_stream", "no_such_index"]) == [
+            "DROP INDEX IF EXISTS ix_turn_logs_stream"]
+        assert conn.execute(sa_text("SELECT to_regclass('ix_turn_logs_stream')")).scalar_one() is None
+
+
+def test_the_unpublished_event_read_is_indexed(engine):
+    assert "idx_system_events_unpublished" in _plan(
+        engine, "SELECT id FROM system_events WHERE visibility = 'user_feed'"
+                " AND published_at IS NULL ORDER BY id LIMIT 50")

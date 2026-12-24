@@ -11,6 +11,7 @@ from sqlmodel import Session
 
 from llm_bawt.profiles import EntityProfile, EntityType
 from llm_bawt.system_events import SystemEventEmitter
+from tests.store_tables import create_store_tables
 
 
 class RecordingRedis:
@@ -32,7 +33,7 @@ def emitter():
         session.add_all(EntityProfile(entity_type=EntityType.USER, entity_id=user)
                         for user in ("user-a", "user-b", "a", "u"))
         session.commit()
-    return SystemEventEmitter(engine)
+    return SystemEventEmitter(create_store_tables(engine))
 
 
 def test_one_transactional_event_owner_scope_and_idempotent_outbox():
@@ -173,7 +174,7 @@ def test_uncommitted_event_not_visible_to_a_second_reader(tmp_path):
     with Session(engine) as session:
         session.add(EntityProfile(entity_type=EntityType.USER, entity_id="reader"))
         session.commit()
-    store = SystemEventEmitter(engine)
+    store = SystemEventEmitter(create_store_tables(engine))
     with engine.begin() as conn:
         first = store.append(conn, event_key="first", kind="ops", source="ops",
                              user_id="reader", tone="info", summary="pending")

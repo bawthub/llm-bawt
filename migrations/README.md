@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0035_ops_catalog_proposals`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0037_small_stores`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -55,7 +55,8 @@ schedules of early releases kept. A new `JobType` needs a revision that adds its
 `message_route_eligibility`, `bridge_run_accepts`, `chat_pending_questions`, `talk_reply_subscriptions`,
 `recall_evidence_ledgers`, `history_read_cursors`, `guidance_proposals` and `guidance_run_receipts`.
 `0035_ops_catalog_proposals` owns the table of the same name.
-Nothing creates or alters the 0002, 0004, 0020 to 0029 and 0033 to 0035 tables at runtime, except that the app creates
+`0037_small_stores` owns the event, content provenance, prompt, app secret, phone notice and home audio tables.
+Nothing creates or alters the 0002, 0004, 0020 to 0029 and 0033 to 0037 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).

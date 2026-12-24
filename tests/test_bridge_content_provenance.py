@@ -13,6 +13,7 @@ from claude_code_bridge.event_ops import ClaudeEventMixin
 from llm_bawt import task_turn_context as codec
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
 from llm_bawt.service.routes import content_provenance as routes
+from tests.store_tables import create_store_tables
 
 
 @pytest.mark.asyncio
@@ -55,7 +56,7 @@ def test_exposure_api_uses_only_signed_identity_and_does_not_accept_taint_flags(
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False},
     )
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr(routes, "get_content_provenance_store", lambda config: store)
     values = dict(
         session_id=str(uuid.uuid4()), turn_id="turn-" + uuid.uuid4().hex,

@@ -17,6 +17,7 @@ from llm_bawt.bawthub_auth.secret_store import (
 )
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import bawthub_auth_secrets as route
+from tests.store_tables import create_store_tables
 
 TOKEN = "fixture-service-token-0123456789"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -29,7 +30,7 @@ def store(monkeypatch):
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                            poolclass=StaticPool)
-    return BawtHubAuthSecretStore(engine)
+    return BawtHubAuthSecretStore(create_store_tables(engine))
 
 
 @pytest.fixture

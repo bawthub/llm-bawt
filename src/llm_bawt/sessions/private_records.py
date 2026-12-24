@@ -117,8 +117,7 @@ def _sweep_approvals(session: Session, holds: Callable[[str, str | None], bool])
     ids = [row_id for row_id, turn_id, session_id in found if not holds(session_id, turn_id)]
     if not ids:
         return 0, []
-    emitter = (SystemEventEmitter(session.get_bind(), bootstrap=False)
-               if SystemEventEmitter.table_exists(session.connection()) else None)
+    emitter = SystemEventEmitter(session.get_bind())
     now, events = _utcnow(), []
     rows = session.exec(select(Row).where(Row.id.in_(ids), done).order_by(Row.id).with_for_update()).all()
     for row in rows:

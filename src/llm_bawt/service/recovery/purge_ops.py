@@ -107,12 +107,7 @@ def purge_ops(engine, *, stamp: RunStamp, dry_run: bool = False) -> dict[str, An
                               "approvals": [], "unrecallable": [], "jobs": []}
     now = _utcnow()
     reason = stamp.text(PURGED_BY_OPERATOR)
-    events = None
-    if not dry_run:
-        try:
-            events = SystemEventEmitter(engine)
-        except Exception:
-            log.exception("Purge event ledger unavailable; domain purge continues")
+    events = None if dry_run else SystemEventEmitter(engine)
     cards: list[ToolApprovalRequest] = []
     changed_approvals: list[ToolApprovalRequest] = []
     changed_jobs: list[OpsJob] = []

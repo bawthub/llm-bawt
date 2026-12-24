@@ -26,12 +26,11 @@ import secrets as token_source
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, MetaData, String, Table, Text, delete, inspect, select, text, update
+from sqlalchemy import Column, DateTime, MetaData, String, Table, Text, delete, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Connection, Engine
 
 from llm_bawt.service.providers import crypto
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 SESSION_SECRET = "session-secret"
 # TASK-2812: the web push VAPID key pair, generated once by BawtHub.
@@ -108,27 +107,12 @@ def is_create_only(name: str) -> bool:
     return name in (SESSION_SECRET, WEB_PUSH_VAPID)
 
 
-def _add_expiry_column(conn: Connection) -> None:
-    columns = {column["name"] for column in inspect(conn).get_columns("bawthub_auth_secrets")}
-    if "expires_at" not in columns:
-        kind = "TIMESTAMPTZ" if conn.dialect.name == "postgresql" else "TIMESTAMP"
-        conn.execute(text(f"ALTER TABLE bawthub_auth_secrets ADD COLUMN expires_at {kind} NULL"))
-
-
-def _bootstrap(conn: Connection) -> None:
-    _metadata.create_all(conn)
-    _add_expiry_column(conn)
-
-
 class BawtHubAuthSecretStore:
     """Get, create-if-absent, upsert and (bot secrets only) list and delete."""
-
-    _guard = SchemaBootstrapGuard()
 
     def __init__(self, engine: Engine, now=lambda: datetime.now(UTC)):
         self.engine = engine
         self._now = now
-        self._guard.run(engine, "bawthub-auth-secrets-v3", _bootstrap)
 
     def get(self, name: str) -> str | None:
         _require_name(name)

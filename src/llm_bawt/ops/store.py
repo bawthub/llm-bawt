@@ -197,14 +197,7 @@ class OpsStore(DatabaseStore):
     def _prepare(self):
         super()._prepare()
         self._record_current_revisions()
-        self._ensure_event_ledger()
-
-    def _ensure_event_ledger(self):
-        try:
-            self.events = SystemEventEmitter(self.engine)
-        except Exception:
-            # Event projection must not prevent reconciler claims or job creation.
-            logger.exception("Ops event ledger unavailable; domain jobs continue")
+        self.events = SystemEventEmitter(self.engine)
 
     def _record_current_revisions(self):
         def repair(conn):

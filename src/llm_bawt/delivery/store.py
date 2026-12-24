@@ -132,7 +132,9 @@ class InterBotDeliveryStore:
         self.config = config
         self.engine = get_shared_engine(config)
         if self.engine is not None:
-            DeliveryTransitionEvents.install(self.engine)  # TASK-1745 receipts
+            from ..system_events import CommitStagedAppends
+
+            CommitStagedAppends.install(self.engine)  # TASK-1745 receipts
         # TASK-1311: the leadership session gets its own one-connection engine
         # (libpq keepalives, bounded probes) instead of pinning a pool slot.
         self._lock_engine: Engine | None = None

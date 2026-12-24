@@ -11,6 +11,7 @@ from tests.test_alembic_ops_store_pg import HEAD, make_db, new_process, stamp  #
 pytest.importorskip("alembic")
 
 from llm_bawt.memory import old_memory_cleanup
+from llm_bawt.prompt_registry import PromptTemplate
 from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
@@ -32,7 +33,7 @@ def seed_old_memory(engine) -> None:
             conn.execute(text(scheduler[table]))
         conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN extract_memory boolean NOT NULL"))
         conn.execute(text("CREATE TABLE runtime_settings (key text, value text, scope_type text, scope_id text)"))
-        conn.execute(text("CREATE TABLE prompt_templates (key text)"))
+        PromptTemplate.__table__.create(conn)
         conn.execute(text(
             "INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, config_json) VALUES "
             "('j1', 'MEMORY_EXTRACTION', '*', true, 60, NULL), "
@@ -41,7 +42,9 @@ def seed_old_memory(engine) -> None:
                           "('r1', 'j1', '*', 'SUCCESS'), ('r2', 'j2', '*', 'SUCCESS')"))
         conn.execute(text("INSERT INTO runtime_settings VALUES ('memory_n_results', '5'), ('other', '1')"))
         conn.execute(text(
-            "INSERT INTO prompt_templates VALUES ('memory.extraction.system'), ('companion.digest')"))
+            "INSERT INTO prompt_templates (key, scope_type, scope_id, format, body, created_at, updated_at)"
+            " SELECT key, 'global', '*', 'text', '', now(), now()"
+            " FROM unnest(ARRAY['memory.extraction.system', 'companion.digest']) AS key"))
 
 
 def assert_clean(engine) -> None:

@@ -22,6 +22,7 @@ from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.task_association import (
     set_current_task_turn_capability, reset_current_task_turn_capability,
 )
+from tests.store_tables import create_store_tables
 
 # Tools that read or change one bot's history: each is refused before it runs.
 BOT_TOOLS = [
@@ -55,7 +56,7 @@ def content_ledger(monkeypatch):
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False},
     )
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr(dependencies, "get_content_provenance_store", lambda config: store)
     yield store
     engine.dispose()

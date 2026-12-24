@@ -13,6 +13,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service import content_lineage
 from llm_bawt.service.schemas import ChatMessage
 from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.store_tables import create_store_tables
 
 __all__ = ["_isolate"]
 
@@ -32,7 +33,7 @@ def test_exposed_delivery_transport_preserves_command_or_labels(
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 
     engine = create_engine(f"sqlite:///{tmp_path / 'lineage.sqlite'}")
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     service = _service(Mock(return_value=["reply"]), model_type="openai")
     service._content_provenance_store = store
     service._inter_bot_dispatcher = SimpleNamespace(

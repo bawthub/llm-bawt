@@ -20,17 +20,14 @@ from sqlalchemy import (
     Integer, MetaData, String, Table, UniqueConstraint, delete, func,
     event, insert, select, text, update,
 )
-from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.schema import CreateIndex
 
 from agent_bridge.publisher import SYSTEM_EVENTS_PREFIX
 
 from .bot_tags.facade import BotTags
 from .bot_tags.vocabulary import BehaviorTag
 from .profiles import EntityProfile, EntityType
-from .utils.schema import SchemaBootstrapGuard, drop_indexes, ensure_relations
 
 logger = logging.getLogger(__name__)
 
@@ -168,18 +165,9 @@ class CommitStagedAppends:
             notify_in_transaction(conn)
 
 
-def _bootstrap_schema(conn: Connection) -> None:
-    _metadata.create_all(conn)
-    if conn.dialect.name == "postgresql":  # create_all adds no index to an existing table
-        ensure_relations(conn, {index.name: str(CreateIndex(index, if_not_exists=True).compile(conn))
-                                for index in _system_events.indexes})
-        drop_indexes(conn, ["idx_system_events_outbox"])  # covered every published row
-
-
 class SystemEventEmitter:
-    """Owns schema, transactional append, scoped reads and outbox projection."""
+    """Owns transactional append, scoped reads and outbox projection."""
 
-    _schema_guard = SchemaBootstrapGuard()
     failed_appends = 0  # Process-local health signal; failures also log with key.
     # ``failed_appends`` at the last successful append; health counts only failures after it,
     # so one transient failure recovers once appends succeed again.
@@ -190,17 +178,8 @@ class SystemEventEmitter:
         """Append failures since the last successful append in this process."""
         return max(0, cls.failed_appends - cls.failed_appends_at_last_success)
 
-    def __init__(self, engine: Engine, *, bootstrap: bool = True):
-        """``bootstrap=False`` is for a caller that already saw the table and
-        must not run DDL on a second connection mid-transaction."""
+    def __init__(self, engine: Engine):
         self.engine = engine
-        if bootstrap:
-            self._schema_guard.run(engine, "system-events-v1", _bootstrap_schema)
-
-    @staticmethod
-    def table_exists(conn: Connection) -> bool:
-        """Whether the ledger table exists, read on ``conn`` (no DDL, no second connection)."""
-        return sa_inspect(conn).has_table(_system_events.name)
 
     def append_at_commit(self, conn: Connection, **fields: Any) -> None:
         """Stage :meth:`append` for ``conn``'s commit; the producer entry point.

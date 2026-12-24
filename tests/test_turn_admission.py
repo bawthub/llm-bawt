@@ -43,6 +43,7 @@ from llm_bawt.delivery.turn_admission import (
     turn_request_extensions,
 )
 from tests.turn_fakes import finished_turn
+from tests.store_tables import create_store_tables
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +112,7 @@ class FakeService:
         self._turn_log_store = turn_store
         if getattr(turn_store, "engine", None) is None:
             turn_store.engine = store.engine
-        self._content_provenance_store = ContentProvenanceStore(store.engine)
+        self._content_provenance_store = ContentProvenanceStore(create_store_tables(store.engine))
         self.config = None
         self.requests = []
         self.save_busy = save_busy

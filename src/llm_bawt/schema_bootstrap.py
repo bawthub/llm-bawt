@@ -22,12 +22,9 @@ PARTITIONED_PARENTS = ("messages", "forgotten_messages")
 
 def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
-    from llm_bawt.content_provenance import ContentProvenanceStore
-    from llm_bawt.integrations.home_audio_store import HomeAudioStore
     from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.store import OpsStore
-    from llm_bawt.prompt_registry import PromptTemplateStore
     from llm_bawt.runtime_settings import BotProfileStore
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils.alembic_state import upgrade_on_startup
@@ -39,11 +36,8 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("memory.postgresql:PostgreSQLMemoryBackend", lambda: PostgreSQLMemoryBackend(config, bot_id=SCRATCH_BOT_ID)),
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
         ("memory.model_catalog_migration:ensure_model_catalog", lambda: ensure_model_catalog(engine)),
-        ("prompt_registry:PromptTemplateStore", lambda: PromptTemplateStore(config)),
         ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
-        ("content_provenance:ContentProvenanceStore", lambda: ContentProvenanceStore(engine)),
         ("service.turn_logs:TurnLogStore", lambda: TurnLogStore(config)),
-        ("integrations.home_audio_store:HomeAudioStore", lambda: HomeAudioStore(engine)),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
     ]
 

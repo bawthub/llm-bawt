@@ -6,12 +6,13 @@ from sqlalchemy import create_engine, select, text
 
 from agent_bridge.content_provenance import external_source, provenance_envelope, write_kind
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn, _writes
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture
 def store():
     engine = create_engine("sqlite://")
-    result = ContentProvenanceStore(engine)
+    result = ContentProvenanceStore(create_store_tables(engine))
     yield result
     engine.dispose()
 
@@ -178,17 +179,13 @@ def test_first_party_coordination_reads_are_not_external(name):
     assert external_source(name) is None
 
 
-def test_existing_sqlite_lineage_upgrades_without_clearing_legacy_exposure():
-    engine = create_engine("sqlite://")
+def test_an_edge_older_than_its_purpose_still_passes_exposure_on():
+    engine = create_store_tables(create_engine("sqlite://"))
     sender, receiver = turn(), turn("second")
     try:
         with engine.begin() as conn:
             conn.execute(text(
-                "CREATE TABLE agent_content_lineage "
-                "(source_id VARCHAR(64),target_id VARCHAR(64),PRIMARY KEY(source_id,target_id))"
-            ))
-            conn.execute(text(
-                "INSERT INTO agent_content_lineage VALUES (:s,:t)"
+                "INSERT INTO agent_content_lineage (source_id, target_id) VALUES (:s,:t)"
             ), {"s": sender.key, "t": receiver.key})
         store = ContentProvenanceStore(engine)
         store.expose(sender)

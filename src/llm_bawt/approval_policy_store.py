@@ -72,14 +72,8 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
         self._open(config, engine)
 
     def _prepare(self) -> None:
-        self._ensure_event_ledger()
+        self.events = SystemEventEmitter(self.engine)
         self._upgrade_superseded_once()
-
-    def _ensure_event_ledger(self) -> None:
-        try:
-            self.events = SystemEventEmitter(self.engine)
-        except Exception:
-            logger.exception("Approval event ledger unavailable; approvals continue")
 
     def _upgrade_superseded_once(self) -> None:
         # TASK-3021: seed_defaults only runs at first-run setup, so an existing

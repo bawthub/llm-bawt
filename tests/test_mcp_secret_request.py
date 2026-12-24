@@ -19,6 +19,7 @@ from llm_bawt.mcp_server.task_association import (
     set_current_task_turn_capability,
 )
 from llm_bawt.service.providers import crypto
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture
@@ -27,8 +28,7 @@ def engine(monkeypatch):
     monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: fernet)
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    BawtHubAuthSecretStore._guard.reset_for_tests()
-    yield engine
+    yield create_store_tables(engine)
     engine.dispose()
 
 

@@ -21,6 +21,7 @@ from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability, set_current_task_turn_capability,
 )
+from tests.store_tables import create_store_tables
 
 
 class Resolver:
@@ -37,7 +38,7 @@ def setup(monkeypatch):
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False},
     )
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     values = dict(
         session_id=str(uuid.uuid4()), turn_id="turn-" + uuid.uuid4().hex,
         trigger_message_id=str(uuid.uuid4()), bot_id="reader", user_id="owner",

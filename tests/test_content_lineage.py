@@ -8,6 +8,7 @@ from sqlalchemy import JSON, Column, MetaData, String, Table, create_engine
 
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
 from llm_bawt.service import content_lineage as lineage
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def setup(monkeypatch):
         Column("metadata_json", JSON),
     )
     metadata.create_all(engine)
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr(lineage, "get_content_provenance_store", lambda config: store)
     service = SimpleNamespace(
         config=object(), _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)),

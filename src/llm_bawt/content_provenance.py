@@ -5,9 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Column, DateTime, MetaData, String, Table, func, inspect, text
-
-from .utils.schema import SchemaBootstrapGuard, ensure_columns
+from sqlalchemy import Boolean, Column, DateTime, MetaData, String, Table, func, text
 
 _metadata = MetaData()
 _turns = Table(
@@ -40,29 +38,6 @@ _writes = Table(
     Column("decision", String(16), nullable=False),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
-_guard = SchemaBootstrapGuard()
-
-
-def _ensure_schema(conn) -> None:
-    if conn.dialect.name != "postgresql":
-        _metadata.create_all(conn)
-        if "purpose" not in {column["name"] for column in inspect(conn).get_columns(_edges.name)}:
-            conn.execute(text(
-                "ALTER TABLE agent_content_lineage "
-                "ADD COLUMN purpose VARCHAR(16) NOT NULL DEFAULT 'legacy'"
-            ))
-        return
-    from .bot_tags.catalog import owned, require_owned
-
-    for table in _metadata.sorted_tables:
-        if not owned(conn, table.name):
-            table.create(conn)
-        require_owned(conn, table.name)
-    # Old writers omit purpose and remain conservative. Do not rewrite old
-    # lineage or decisions: only newly verified fleet edges get the exemption.
-    ensure_columns(conn, _edges.name, {
-        "purpose": ("VARCHAR(16) NOT NULL DEFAULT 'legacy'", None),
-    })
 
 
 @dataclass(frozen=True)
@@ -95,7 +70,6 @@ class ContentProvenanceStore:
         if engine is None:
             raise RuntimeError("content provenance database unavailable")
         self.engine = engine
-        _guard.run(engine, "agent-content-provenance-v2", _ensure_schema)
 
     def _turn(self, conn, turn: ContentTurn) -> str:
         key = turn.key

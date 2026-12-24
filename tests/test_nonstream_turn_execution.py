@@ -25,6 +25,7 @@ from llm_bawt.service.content_lineage import inherit_admitted_request
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_execution import turn_executions
 from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
+from tests.store_tables import create_store_tables
 
 
 def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundService:
@@ -306,7 +307,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     from llm_bawt.models.message import Message
 
     engine = create_engine(f"sqlite:///{tmp_path / 'content.sqlite'}")
-    store = ContentProvenanceStore(engine)
+    store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr("llm_bawt.service.dependencies.get_content_provenance_store",
                         lambda _config: store)
     monkeypatch.setattr("llm_bawt.service.content_lineage.inherit_admitted_request",

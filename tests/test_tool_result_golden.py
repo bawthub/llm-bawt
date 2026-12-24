@@ -61,6 +61,7 @@ from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from tests.store_tables import create_store_tables
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
 
@@ -451,7 +452,7 @@ def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.mcp_server import bot_access_identity, notify_tools
     from tests.sqlite_support import fast_sqlite_engine
 
-    store = NotifyStore(fast_sqlite_engine(Path(tempfile.mkdtemp()) / "notify.db"))
+    store = NotifyStore(create_store_tables(fast_sqlite_engine(Path(tempfile.mkdtemp()) / "notify.db")))
     config = SimpleNamespace(PUBLIC_ORIGIN="https://app.example.test")
 
     class Settings:

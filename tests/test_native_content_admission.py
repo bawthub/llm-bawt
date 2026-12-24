@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
 from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.parser import ToolCall, tool_result_is_error
+from tests.store_tables import create_store_tables
 
 
 def call(name, **args):
@@ -17,7 +18,7 @@ def call(name, **args):
 @pytest.fixture
 def store():
     engine = create_engine("sqlite://")
-    yield ContentProvenanceStore(engine)
+    yield ContentProvenanceStore(create_store_tables(engine))
     engine.dispose()
 
 

@@ -22,6 +22,13 @@ def bots_revision():
     return alembic_state._script().get_revision("0027_bots").module
 
 
+def owned(conn, rel: str) -> bool:
+    """Whether ``current_schema()`` itself holds relation ``rel``; to_regclass would search the whole path."""
+    return conn.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = current_schema()::regnamespace"
+        " AND relname = :rel)"), {"rel": rel}).scalar_one()
+
+
 def create_tag_tables(conn) -> None:
     """The two tag tables next to whatever ``bot_profiles`` a rig made by hand.
 
@@ -30,7 +37,7 @@ def create_tag_tables(conn) -> None:
     """
     revision = bots_revision()
     for table in ("bot_tag_catalog", "bot_profile_tags"):
-        if not catalog.owned(conn, table):
+        if not owned(conn, table):
             conn.execute(text(revision.TABLES[table]))
             for index in revision.INDEXES.get(table, {}).values():
                 conn.execute(text(index))

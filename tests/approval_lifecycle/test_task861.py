@@ -25,6 +25,7 @@ from tests.approval_tables import approval_store
 from tests.test_mcp_approval_continuations import FakeTurnStore
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.turn_fakes import finished_turn
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture
@@ -33,7 +34,7 @@ def store(monkeypatch):
     value = approval_store(engine)
     # Turn stores here may be pure fakes; lineage still needs a real database.
     monkeypatch.setattr(
-        SessionService, "_content_provenance_store", ContentProvenanceStore(engine), raising=False,
+        SessionService, "_content_provenance_store", ContentProvenanceStore(create_store_tables(engine)), raising=False,
     )
     FakeTurnStore.default_engine = engine
     yield value

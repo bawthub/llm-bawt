@@ -31,7 +31,6 @@ from .prompt_synced_defaults import body_sha256
 from .prompt_template_text import extract_placeholders, render_template  # noqa: F401
 from .utils.config import Config
 from .utils.database_store import DatabaseStore
-from .utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +284,6 @@ class PromptTemplateStore(DatabaseStore):
 
     store_label = "Prompt template"
     _seeded_engines: WeakSet[Engine] = WeakSet()
-    _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
@@ -297,18 +295,6 @@ class PromptTemplateStore(DatabaseStore):
             self._seed_defaults_once()
         except Exception as e:
             logger.warning("Prompt template default seeding skipped: %s", e)
-
-    def _ensure_tables_exist(self) -> None:
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[
-                    PromptTemplate.__table__,
-                    PromptTemplateVersion.__table__,
-                ],
-            )
-
-        self._schema_guard.run(self.engine, "prompt-template-store", bootstrap)
 
     def _seed_defaults_once(self) -> None:
         if self.engine in self._seeded_engines:

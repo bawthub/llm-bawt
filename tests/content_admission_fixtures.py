@@ -9,6 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.content_provenance import ContentProvenanceStore
+from tests.store_tables import create_store_tables
 
 
 @pytest.fixture(name="content_store")
@@ -16,7 +17,7 @@ def _content_store():
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False},
     )
-    yield ContentProvenanceStore(engine)
+    yield ContentProvenanceStore(create_store_tables(engine))
     engine.dispose()
 
 

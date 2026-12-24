@@ -31,6 +31,7 @@ from llm_bawt.mcp_server import secret_tools
 from llm_bawt.service import bridge_gate
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import bawthub_auth_secrets as route
+from tests.store_tables import create_store_tables
 
 TOKEN = "fixture-service-token-0123456789"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -60,8 +61,7 @@ def engine():
 def store(monkeypatch, engine, clock):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    BawtHubAuthSecretStore._guard.reset_for_tests()
-    return BawtHubAuthSecretStore(engine, now=clock)
+    return BawtHubAuthSecretStore(create_store_tables(engine), now=clock)
 
 
 @pytest.fixture
@@ -126,18 +126,6 @@ def test_only_bot_secrets_expire_or_delete(store, clock):
     with pytest.raises(ValueError):
         store.delete("oidc/x")
     assert store.get("oidc/x") == "v"
-
-
-def test_existing_table_gains_expiry_column(engine, monkeypatch, clock):
-    with engine.begin() as conn:
-        conn.execute(text(
-            "CREATE TABLE bawthub_auth_secrets (name VARCHAR(80) PRIMARY KEY, value_enc TEXT NOT NULL,"
-            " created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)"))
-    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
-    BawtHubAuthSecretStore._guard.reset_for_tests()
-    store = BawtHubAuthSecretStore(engine, now=clock)
-    store.put("bot/t", "v", clock.now + timedelta(hours=1))
-    assert store.info("bot/t").expires_at == clock.now + timedelta(hours=1)
 
 
 # --- service routes ----------------------------------------------------------

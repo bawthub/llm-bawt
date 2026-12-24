@@ -19,29 +19,7 @@ from .vocabulary import (
     TAG_SLUG, BehaviorTag,
 )
 
-ASSIGNMENT_TABLE = "bot_profile_tags"
 PROMPT_KEY_INDEX = "bot_tag_catalog_prompt_key_key"
-
-# Pinned to current_schema(): to_regclass would also see a table from a later
-# search_path entry.
-_OWNED = text("""
-    SELECT EXISTS (
-      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = current_schema() AND c.relname = :rel
-        AND c.relkind = ANY(CAST(:kinds AS "char"[])))
-""")
-
-
-def owned(conn, rel: str, kinds: str = "rp") -> bool:
-    """Whether ``current_schema()`` itself holds relation ``rel``."""
-    return bool(conn.execute(_OWNED, {"rel": rel, "kinds": list(kinds)}).scalar_one())
-
-
-def require_owned(conn, rel: str) -> None:
-    if not owned(conn, rel):
-        raise RuntimeError(
-            f"{rel} is not owned by the current schema; refusing to bootstrap bot tags "
-            "against a table from another search_path entry")
 
 
 def seed(conn) -> None:
