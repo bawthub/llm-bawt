@@ -144,6 +144,50 @@ def test_a_reply_delivered_late_does_not_bring_the_conversation_back(private_tur
     assert "hush" not in saved_text(protocol, turn, rows)
 
 
+@pytest.mark.parametrize("app_stopped", [False, True])
+def test_a_session_ended_while_its_reply_is_sent_still_ends_the_turn(
+    private_turn, rig, private_redis, monkeypatch, app_stopped,
+):
+    """The sweep takes the reply off the stream before a chat reads it. With
+    ``app_stopped`` the first attempt dies right after sending, and the retry
+    finds Redis already has a receipt for this turn."""
+    import redis as sync_redis
+
+    from llm_bawt import campus_events
+    from llm_bawt.service import turn_terminal_projection as projection
+
+    monkeypatch.setattr(campus_events, "_redis", lambda config=None: sync_redis.Redis(
+        unix_socket_path=private_redis, decode_responses=True))
+    monkeypatch.setattr(persistence, "_publish_command", lambda *a: None)
+    protocol, turn, _rows, publish = private_turn
+    # Again, now that there is a Redis to list the turn in.
+    persistence.bind_turn_for_session(turn, rig.session_id, rig.bot, rig.user)
+    finish(protocol, turn)
+    send = projection.publish_terminal
+    sent = []
+
+    async def send_then_end(redis, **kwargs):
+        monkeypatch.setattr(projection, "publish_terminal", send)
+        result = await send(redis, **kwargs)
+        sent.append(kwargs["completion"]["response_text"])
+        await asyncio.to_thread(persistence.end_private_session, rig.session_id, rig.bot)
+        if app_stopped:
+            raise RuntimeError("the app stopped")
+        return result
+
+    monkeypatch.setattr(projection, "publish_terminal", send_then_end)
+    if app_stopped:
+        with pytest.raises(RuntimeError, match="the app stopped"):
+            publish()
+        expire(protocol.engine, turn)
+    [event] = publish()
+
+    assert sent == ["hush answer"]
+    assert (event["_type"], event["status"]) == ("turn_complete", "error")
+    assert event["error_text"] == persistence.PRIVATE_REPLY_LOST and "hush" not in str(event)
+    assert read(protocol.engine, turn).terminal_protocol_state == "published"
+
+
 def test_stop_keeps_what_was_said_for_open_chats_only(private_turn):
     protocol, turn, rows, publish = private_turn
     protocol.write_partial(protocol.claim(turn), text_value="hush so far")

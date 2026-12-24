@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus, publish_terminal
+from agent_bridge.terminal_publish import (
+    TerminalPublishResult, TerminalPublishStatus, publish_terminal, terminal_publication_key,
+)
 
 from .turn_terminal_history import cut_reply_to_heard, project_terminal_history
 from .turn_terminal_protocol import TurnTerminalProtocol
@@ -79,17 +81,28 @@ async def project_committed_terminal(
         session_id = snapshot.get("history_session_id")
         sink = (await asyncio.to_thread(persistence_for_session, session_id) if session_id
                 else persistence_for_turn(turn_id))
-        async with writing_turn(sink, turn_id) as allowed:
-            if not allowed:
-                # The conversation may have ended since the reply was read. Read
-                # it again, so open chats are told it is gone.
-                snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
-                completion = snapshot["completion"]
-            result = await publish_terminal(
+
+        async def publish():
+            return await publish_terminal(
                 redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
                 publication_deadline_epoch=projection.publication_deadline_epoch,
                 completion=completion, tts_tail=snapshot.get("tts_tail"),
             )
+
+        async with writing_turn(sink, turn_id) as allowed:
+            if allowed:
+                result = await publish()
+        if not sink.accepts(turn_id):
+            # The conversation ended, before the reply was sent or while it was
+            # (now or in an attempt that stopped here), so a sweep takes the
+            # reply off the stream. Read it again: what is left only ends the
+            # turn and says the reply is gone. Open chats still need that, so an
+            # earlier receipt must not hold it back; they ignore a repeat.
+            snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
+            completion = snapshot["completion"]
+            await redis.delete(terminal_publication_key(
+                completion["bot_id"], completion["user_id"], turn_id))
+            result = await publish()
     await asyncio.to_thread(protocol.record_publication, lease, result=result)
     # TASK-3207: open chats get the changed-file list as rows, not a refetch.
     from .changed_files_events import after_turn
