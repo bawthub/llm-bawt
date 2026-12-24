@@ -54,6 +54,21 @@ def test_service_default_is_resolved_on_use_and_still_loud():
     assert service._default_bot == "beta"
 
 
+def test_models_load_after_the_default_bot_is_deleted():
+    """TASK-4080: this raised, so the delete returned 500 and the next start failed."""
+    from llm_bawt import bots
+
+    service = BackgroundService.__new__(BackgroundService)
+    service.config = SimpleNamespace(DEFAULT_BOT="gone", defined_models={"models": {"spare": {}}})
+    service._default_model = None
+    with (
+        patch.object(bots.BotManager, "list_bots", return_value=[]),
+        patch.object(bots.BotManager, "get_bot", return_value=None),
+    ):
+        service._load_available_models()
+    assert service._default_model == "spare"
+
+
 def test_first_bot_becomes_default_only_when_none_configured():
     store = MagicMock()
     store.engine = MagicMock()
