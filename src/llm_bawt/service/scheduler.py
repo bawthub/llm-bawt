@@ -50,6 +50,8 @@ class JobType(str, Enum):
     GUIDANCE_RUN = "guidance_run"
 
 
+MAX_CONCURRENT_JOBS = 2
+
 # Wildcard jobs that skip bots tagged inactive (TASK-1440, TASK-2333).
 _INACTIVE_EXCLUDED_JOBS = frozenset({
     JobType.HISTORY_SUMMARIZATION,
@@ -168,6 +170,9 @@ class JobScheduler:
         # Do not consume billable occurrences into an unconsumed outbox on upgrade.
         self._prompt_sweep = prompt_sweep
         self._prompt_task: Optional[asyncio.Task] = None
+        # Each due job runs as its own task, so a slow one holds up only itself.
+        self._running_jobs: dict[str, asyncio.Task] = {}
+        self._job_slots = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
         self.wake_hub = None  # TASK-2108: set by the app before start()
         # TASK-2109: called after a maintenance run starts or finishes, so open
         # automation pages refresh (the app marks the `maintenance_jobs` topic).
@@ -190,7 +195,8 @@ class JobScheduler:
     async def stop(self) -> None:
         """Stop the scheduler loop gracefully."""
         self._running = False
-        tasks = [task for task in (self._task, self._prompt_task) if task is not None]
+        tasks = [task for task in (self._task, self._prompt_task, *self._running_jobs.values())
+                 if task is not None]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -260,12 +266,15 @@ class JobScheduler:
         return len(stale)
 
     async def _check_and_run_due_jobs(self) -> None:
-        """Check for due jobs and enqueue them."""
+        """Start every due job that is not already running."""
         loop = asyncio.get_event_loop()
         try:
             await loop.run_in_executor(None, self._reap_orphaned_runs)
         except Exception:
             logger.exception("Orphaned scheduler run reap failed; continuing with due jobs")
+
+        # Read before the query: a job that finishes meanwhile still looks due in it.
+        running = set(self._running_jobs)
 
         def get_due_jobs():
             with Session(self.engine) as session:
@@ -280,8 +289,20 @@ class JobScheduler:
         due_jobs = await loop.run_in_executor(None, get_due_jobs)
         
         for job in due_jobs:
-            await self._execute_job(job)
-    
+            if job.id not in running:
+                self._running_jobs[job.id] = asyncio.create_task(
+                    self._run_job(job), name=f"maintenance-job:{job.job_type}")
+
+    async def _run_job(self, job: ScheduledJob) -> None:
+        try:
+            async with self._job_slots:
+                await self._execute_job(job)
+        except Exception as exc:
+            self.maintenance_health.failed(exc)
+            logger.exception("Maintenance job %s failed to run", job.id)
+        finally:
+            self._running_jobs.pop(job.id, None)
+
     async def _execute_job(self, job: ScheduledJob) -> None:
         """Execute a single job.
 
