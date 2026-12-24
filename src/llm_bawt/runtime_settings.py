@@ -801,8 +801,10 @@ def cleanup_orphaned_bot_data(config: Config, dry_run: bool = True,
         return {"dry_run": True, "manifest": manifest}
     if not manifest_digest or manifest_digest != plan.content_digest:
         raise ValueError("Manifest digest mismatch; preview again")
-    # One exclusive journal per digest. Never automatically replay a partial run.
-    journal = resolve_log_dir() / "orphan-partitions" / f"{plan.content_digest}.jsonl"
+    # One journal per run: a run that stopped before changing anything leaves the
+    # digest as it was, and must not block the next try.
+    started = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    journal = resolve_log_dir() / "orphan-partitions" / f"{started}-{plan.content_digest}.jsonl"
     outcomes = PartitionManifestExecutor(engine).execute(
         plan, manifest_digest, journal_path=journal,
     )

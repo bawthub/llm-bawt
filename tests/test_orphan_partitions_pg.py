@@ -77,11 +77,11 @@ def test_planner_excludes_protected_before_counting_and_plans_all_unregistered(o
     assert children[PRIVATE].row_count is None
     assert (children[PRIVATE].disposition, children[PRIVATE].reason) == ("held", "protected identity")
     assert plan.protected_ids == (PRIVATE,)
-    assert children["real"].disposition == "held"
+    assert (children["real"].disposition, children["real"].row_count) == ("held", None)
     for bot in ("spark", "system", "testcontext"):
         assert (children[bot].row_count, children[bot].action) == (1, "truncate-then-drop-RESTRICT")
     assert (children["empty"].row_count, children["empty"].action) == (0, "drop-empty-RESTRICT")
-    assert not any(PRIVATE in sql for sql in counted)
+    assert not any(PRIVATE in sql or "_real" in sql for sql in counted)
     assert plan.manifest()["counts"] == {"proposed": 4, "held": 2, "nonempty": 3}
 
 

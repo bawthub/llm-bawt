@@ -243,13 +243,14 @@ class OrphanPartitionPlanner:
                         raise ValueError("Protected partition name/bound mismatch")
                     protected = protected_name
                     child = _qualified(row["child_schema"], row["child_name"])
-                    count = None if protected else int(conn.execute(text(
-                        f"SELECT count(*) FROM ONLY {child}"
-                    )).scalar_one())
                     incoming = int(row["incoming_fks"])
                     reason = ("protected identity" if protected else
                               "registered bot" if storage in registry else
                               "incoming foreign keys" if incoming else None)
+                    # Counting reads the whole table, so only what may be dropped is counted.
+                    count = None if reason else int(conn.execute(text(
+                        f"SELECT count(*) FROM ONLY {child}"
+                    )).scalar_one())
                     children.append(PartitionChild(
                         parent_oid=int(row["parent_oid"]),
                         parent=_qualified(row["parent_schema"], parent),
