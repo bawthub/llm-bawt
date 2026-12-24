@@ -30,8 +30,9 @@ async def openai_completion(
 ) -> ChatCompletionResponse | dict:
     """The finished reply, or the receipt of a turn that was queued instead.
 
-    Raises the refusal of a turn that never started, and ``FailedModelReply``
-    for one that ended without a reply.
+    Raises the refusal of a turn that never started, ``FailedModelReply`` for one
+    whose model gave no reply, and the error itself for one that failed before
+    its model was asked: that text is not written for the caller (TASK-1565).
     """
     if turn.refusal is not None:
         raise turn.refusal
@@ -71,6 +72,8 @@ def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:
         raise FailedModelReply("The server is restarting; the reply will be in the chat history")
     if ctx.model_failure is not None:
         raise FailedModelReply(ctx.model_failure.message) from failure
+    if failure is not None and not ctx.timing_holder[0]:
+        raise failure
     if failure is not None:
         raise FailedModelReply(client_error_text(failure, "Turn failed", "Reply interrupted")) from failure
     if ctx.terminal_error_text:

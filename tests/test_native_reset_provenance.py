@@ -121,6 +121,6 @@ def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure
     if failure == "finalize":  # the model did reply; only saving it failed
         asyncio.run(service.chat_completion(request))
     else:
-        with pytest.raises(FailedModelReply):
+        with pytest.raises(FailedModelReply if failure == "query" else RuntimeError):
             asyncio.run(service.chat_completion(request))
     assert exits == [None]

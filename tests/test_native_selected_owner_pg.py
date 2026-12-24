@@ -367,7 +367,11 @@ def test_actual_http_expired_initial_proof_is_not_renewed_for_final(native_runti
     # their embedded initial task capability is genuinely beyond its TTL.
     now = [int(time.time())]
     monkeypatch.setattr("cryptography.fernet.time", SimpleNamespace(time=lambda: now[0]))
-    real_query = native_runtime.llm.client.query
+    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
+
+    real_stream = native_runtime.llm.client.stream_raw
+    real_publish = TurnStreamWorker._publish_event_direct
+    terminals = []
     real_take = NativeSelectedHistory.take.__func__
     proofs = []
 
@@ -377,17 +381,24 @@ def test_actual_http_expired_initial_proof_is_not_renewed_for_final(native_runti
         return selected
 
     def expire(messages, **kwargs):
-        result = real_query(messages, **kwargs)
+        yield from real_stream(messages, **kwargs)
         now[0] += task_turn_context.TASK_TURN_CONTEXT_TTL_SECONDS + 1
-        return result
+
+    def publish(worker, payload):
+        if payload.get("_type") == "turn_complete":
+            terminals.append(payload)
+        return real_publish(worker, payload)
 
     monkeypatch.setattr(NativeSelectedHistory, "take", classmethod(take))
-    monkeypatch.setattr(native_runtime.llm.client, "query", expire)
+    monkeypatch.setattr(native_runtime.llm.client, "stream_raw", expire)
+    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", publish)
     with capture_sql(rig.engine) as sql:
         response = native_runtime.http.post("/v1/chat/completions", json=_body(rig))
     _record(record_property, "expired_proof_whole_http", sql)
-    assert response.status_code == 400, response.text
-    assert response.json()["detail"] == "Current-turn context is invalid or expired"
+    # The model did reply; the turn's own ending says that saving it was refused.
+    _assert_response(response, False)
+    assert [(end["status"], end["error_text"]) for end in terminals] == [
+        ("error", "Current-turn context is invalid or expired")]
     assert len(proofs) == 1 and proofs[0].capability is not None
     assert [role for role, _, _ in native_runtime.appends] == ["user"]
     assert sum("ON CONFLICT (bot_id, id)" in s for s in sql) == 1

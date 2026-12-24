@@ -199,19 +199,12 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
                 purge_checked()  # after admission AND actual history load, before append
             return original_add(role, *args, **kwargs)
         monkeypatch.setattr(runtime.memory.history, "add_message", add)
-    elif stream:
+    else:
         original_stream = runtime.llm.client.stream_raw
         def model(messages, **kwargs):
             yield from original_stream(messages, **kwargs)
             purge_checked()
         monkeypatch.setattr(runtime.llm.client, "stream_raw", model)
-    else:
-        original_query = runtime.llm.client.query
-        def model(messages, **kwargs):
-            result = original_query(messages, **kwargs)
-            purge_checked()
-            return result
-        monkeypatch.setattr(runtime.llm.client, "query", model)
 
     with capture_sql(rig.engine) as whole:
         response = runtime.http.post("/v1/chat/completions", json=body)
@@ -225,14 +218,18 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
         assert response.status_code >= 400, response.text
         assert "access_denied" in response.text
         assert "data: " not in response.text
-    elif stream:
+    elif phase == "before-final":
         assert response.status_code == 200
-        frames = [json.loads(line[6:]) for line in response.text.splitlines()
-                  if line.startswith("data: ") and line != "data: [DONE]"]
+        if stream:
+            frames = [json.loads(line[6:]) for line in response.text.splitlines()
+                      if line.startswith("data: ") and line != "data: [DONE]"]
+        else:
+            frames = [response.json()]
+            assert frames[0]["choices"][0]["message"]["content"] == "native answer"
         errors = [frame["error"] for frame in frames if "error" in frame]
         # Existing streaming-finalizer contract reports persistence failure
-        # on authoritative turn_complete, NOT on the direct HTTP SSE tail.
-        # Keep this limitation explicit; do not claim SSE error propagation.
+        # on authoritative turn_complete, NOT in the HTTP response, which has
+        # the model's reply. Keep this limitation explicit.
         assert not errors
         assert any(frame["choices"][0]["finish_reason"] == "stop" for frame in frames)
         assert len(terminal_events) == 1

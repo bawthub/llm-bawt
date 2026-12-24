@@ -20,7 +20,7 @@ def _turn(*items, text="", cancelled=False, agent=True, voice=False, **context):
         queue.put_nowait(item)
     fields = dict(
         chunk_queue=queue, is_agent_backend=agent, full_response_holder=[text],
-        cancelled_holder=[cancelled], execution=None, model_failure=None,
+        cancelled_holder=[cancelled], timing_holder=[1.0, 0.0], execution=None, model_failure=None,
         terminal_error_text=None, empty_response=False,
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
     )
@@ -65,6 +65,13 @@ def test_a_turn_without_a_reply_raises(items, context, message):
     with pytest.raises(FailedModelReply) as raised:
         _complete(_turn(*items, **context))
     assert message in str(raised.value)
+
+
+def test_a_failure_before_the_model_was_asked_is_not_a_model_failure():
+    failure = RuntimeError("messages_add failed: access_denied")
+    with pytest.raises(RuntimeError) as raised:
+        _complete(_turn(failure, timing_holder=[0.0, 0.0]))
+    assert raised.value is failure  # the route answers with its generic error text
 
 
 def test_waiting_reads_past_a_failure_to_the_recorded_end():

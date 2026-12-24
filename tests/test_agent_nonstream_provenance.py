@@ -80,7 +80,7 @@ def test_agent_nonstream_failure_clears_all_executor_scopes(monkeypatch, phase):
     if phase == "final":  # the model did reply; only saving it failed
         asyncio.run(service.chat_completion(_claimed(_request())))
     else:
-        with pytest.raises(FailedModelReply):
+        with pytest.raises(FailedModelReply if phase == "execute" else RuntimeError):
             asyncio.run(service.chat_completion(_claimed(_request())))
     assert exits == [("proof", None)]
 

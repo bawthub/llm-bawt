@@ -1,4 +1,4 @@
-"""Actual agent nonstream coordinator scopes verified history at BOTH phases."""
+"""An agent turn's first and last history writes both carry the verified owner."""
 from __future__ import annotations
 
 import asyncio
@@ -170,12 +170,12 @@ def test_agent_nonstream_initial_and_final_history_http_owner_provenance(world, 
             assert len(measured) == 2
             if row_kind == "owned":
                 assert all(len(statements) == 1 and statements[0].startswith("INSERT") for statements in measured)
-                assert len([cap for cap in contexts if cap]) == 2
+                assert len([cap for cap in contexts if cap]) == 1
             else:
                 assert all(sum("SELECT bot_id, user_id FROM sessions" in s for s in statements) == 2
                            for statements in measured)
                 assert all(context is None for context in contexts)
-            assert cleanups == [None, None, None]  # initial, final, outer executor
+            assert cleanups == [None]  # one scope covers the whole turn
             assert all("x-llm-bawt-task-turn-context" not in {k.lower() for k in h} for h in headers)
             # No proof is left for later writes on the cached client.
             sql.clear()
