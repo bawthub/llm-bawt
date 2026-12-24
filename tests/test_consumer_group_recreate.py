@@ -8,14 +8,12 @@ import pytest
 from redis.exceptions import ResponseError
 
 from agent_bridge.consumer_group import (
-    RETIRED_UI_GROUP_PREFIX,
     GroupReader,
     ensure_group,
     is_missing_group,
 )
 from agent_bridge.publisher import HISTORY_STREAM
 from agent_bridge.subscriber import RedisSubscriber
-from agent_bridge.ui_stream import LEGACY_UI_GROUP_PREFIX
 
 
 def _key(stream_id: str) -> tuple[int, int]:
@@ -30,6 +28,7 @@ class FakeStreams:
         self.streams: dict[str, list[tuple[str, dict]]] = {}
         self.groups: dict[tuple[str, str], str] = {}
         self.read_errors = 0
+        self.ttls: dict[str, int] = {}
         self._seq = 0
 
     def add(self, stream: str, fields: dict) -> str:
@@ -45,6 +44,9 @@ class FakeStreams:
         self.streams.pop(stream, None)
         for key in [k for k in self.groups if k[0] == stream]:
             del self.groups[key]
+
+    async def expire(self, stream, seconds):
+        self.ttls[stream] = seconds
 
     async def xgroup_create(self, stream, group, id="$", mkstream=False):
         if stream not in self.streams:
@@ -113,7 +115,6 @@ def test_ensure_group_tolerates_existing_and_raises_other_errors():
         # Retired per-window UI groups stay retired (TASK-1582).
         with pytest.raises(ValueError):
             await ensure_group(redis, "s", "ui:window", start_id="$")
-        assert RETIRED_UI_GROUP_PREFIX == LEGACY_UI_GROUP_PREFIX
 
     asyncio.run(run())
 

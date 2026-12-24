@@ -36,6 +36,7 @@ from .publisher import (
     RUN_STREAM_PREFIX,
     UNIFIED_EVENTS_PREFIX,
     UNIFIED_STREAM_MAXLEN,
+    UNIFIED_STREAM_TTL_S,
 )
 
 logger = logging.getLogger(__name__)
@@ -829,14 +830,23 @@ class RedisSubscriber(CommandPublisherMixin):
         Finding the streams scans every Redis key, so it happens at most once
         per ``STREAM_DISCOVERY_SECONDS``. A stream first seen then is read from
         its start, so a new bot's first events are not skipped.
+
+        The same pass renews the expiry of each stream that had events, and
+        starts it on one seen for the first time.
         """
         reader = GroupReader(self._redis, consumer_group, consumer_name, [], initial_id="0")
         discover_at = 0.0
+        active: set[str] = set()
         while True:
             try:
                 now = asyncio.get_running_loop().time()
                 if now >= discover_at:
-                    await reader.follow(await self.list_unified_streams())
+                    streams = await self.list_unified_streams()
+                    active.update(set(streams) - set(reader.streams))
+                    await reader.follow(streams)
+                    for stream_key in active:
+                        await self._redis.expire(stream_key, UNIFIED_STREAM_TTL_S)
+                    active.clear()
                     discover_at = now + STREAM_DISCOVERY_SECONDS
                 if not reader.streams:
                     await asyncio.sleep(STREAM_DISCOVERY_SECONDS)
@@ -845,6 +855,7 @@ class RedisSubscriber(CommandPublisherMixin):
                 results = await reader.read(count=50, block=int(STREAM_DISCOVERY_SECONDS * 1000))
 
                 for stream_key, messages in results:
+                    active.add(stream_key)
                     for msg_id, fields in messages:
                         payload_str = fields.get("payload", "{}")
                         try:

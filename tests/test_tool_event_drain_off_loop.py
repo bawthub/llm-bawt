@@ -21,6 +21,9 @@ class _FakeRedis:
     async def xgroup_create(self, *args, **kwargs):
         return True
 
+    async def expire(self, stream, seconds):
+        return True
+
     async def xinfo_groups(self, stream):
         return []
 

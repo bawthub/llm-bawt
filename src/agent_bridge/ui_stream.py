@@ -12,6 +12,7 @@ write is a compare-and-set on that token, so an older connection that is still
 alive upstream (a frozen mobile socket, a proxy hop that never closed) cannot
 move the cursor. It sees the refusal, stops yielding and exits. ``XREAD`` is
 non-destructive, so a lingering connection takes nothing from the live one.
+A busy connection writes at most every ``CURSOR_SAVE_INTERVAL_S``, not per event.
 
 This replaced per-window consumer groups (``ui:{consumer_id}`` with one fixed
 consumer name). With groups, a lingering connection kept competing for the
@@ -26,9 +27,6 @@ import logging
 import secrets
 from typing import Any, AsyncIterator, Iterable
 
-from redis.exceptions import ResponseError
-
-from .consumer_group import is_missing_group
 from .publisher import GLOBAL_CONFIG_STREAM, SYSTEM_EVENTS_PREFIX, UNIFIED_EVENTS_PREFIX, USER_ROWS_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -41,9 +39,8 @@ UI_CURSOR_TTL_S = 1800
 # How often an idle connection confirms it still owns the cursor (and refreshes
 # the TTL). A superseded idle connection exits within this interval.
 OWNER_CHECK_INTERVAL_S = 5.0
-# Consumer-group prefix of the retired per-window groups. Each is destroyed by
-# its own window once migrated into the cursor; nothing sweeps them.
-LEGACY_UI_GROUP_PREFIX = "ui:"
+# How often a busy connection saves its position; every save is a Redis call.
+CURSOR_SAVE_INTERVAL_S = 0.25
 
 READ_COUNT = 100
 READ_BLOCK_MS = 2000
@@ -137,12 +134,13 @@ class UiStreamReader:
     ) -> None:
         self._redis = redis
         self.cursor_key = f"{UI_CURSOR_PREFIX}{consumer_id}"
-        self._legacy_group = f"{LEGACY_UI_GROUP_PREFIX}{consumer_id}"
         self._streams = list(dict.fromkeys(stream_keys))
         self._ttl_s = int(cursor_ttl_s)
         self._owner_check_s = owner_check_s
         self.token = token or secrets.token_hex(16)
         self._cursors: dict[str, str] = {}
+        self._unsaved: dict[str, str] = {}  # handed-off positions not in Redis yet
+        self._saved_at = 0.0
         self._catchup_until: dict[str, tuple[int, int]] = {}
         self.superseded = False
         self.since_applied = False
@@ -165,9 +163,7 @@ class UiStreamReader:
     ) -> None:
         """Take the cursor from any older connection and load the resume point.
 
-        A stream with no stored cursor resumes from the window's retired
-        consumer group when one exists (its oldest unacked entry, else its
-        last-delivered id), and otherwise starts at the current tail. The start
+        A stream with no stored cursor starts at the current tail. The start
         point is persisted at once, so every event published after ``claim``
         returns is delivered, even across a reconnect before the first event.
 
@@ -193,7 +189,6 @@ class UiStreamReader:
         stored = dict(zip(raw[::2], raw[1::2])) if raw else {}
         stored.pop(_OWNER_FIELD, None)
         seeds: dict[str, str] = {}
-        migrated: list[str] = []
         for sk in self._streams:
             tail = await self._tail(sk)
             self._catchup_until[sk] = stream_id_key(tail)
@@ -204,10 +199,7 @@ class UiStreamReader:
                     cursor = client
                 self._cursors[sk] = cursor
                 continue
-            legacy = await self._legacy_resume_point(sk)
-            if legacy is not None:
-                migrated.append(sk)
-            seeds[sk] = legacy if legacy is not None else tail
+            seeds[sk] = tail
         if seeds:
             raw = await self._redis.eval(
                 SEED_SCRIPT, 1, self.cursor_key, self.token, self._ttl_s, *_pairs(seeds),
@@ -243,54 +235,25 @@ class UiStreamReader:
                 elif stream_id_key(cursor) < self._catchup_until[sk]:
                     self._since_open.add(sk)
         self.replay_verdict = replay_verdict
-        for sk in migrated:
-            try:
-                await self._redis.xgroup_destroy(sk, self._legacy_group)
-            except Exception:
-                logger.debug("Failed to retire group %s on %s", self._legacy_group, sk)
-
-    async def _legacy_resume_point(self, stream_key: str) -> str | None:
-        """Where the retired ``ui:{consumer_id}`` group would have resumed.
-
-        ``None`` only when the stream or the group is proven absent. Any other
-        failure raises, so ``claim`` fails closed: nothing is seeded and the
-        group is kept, and the next connect retries the migration.
-        """
-        try:
-            groups = await self._redis.xinfo_groups(stream_key)
-        except ResponseError as exc:
-            if is_missing_group(exc):
-                return None
-            raise
-        for group in groups:
-            if group.get("name") != self._legacy_group:
-                continue
-            if int(group.get("pending") or 0):
-                try:
-                    summary = await self._redis.xpending(stream_key, self._legacy_group)
-                except ResponseError as exc:
-                    if is_missing_group(exc):
-                        return None
-                    raise
-                oldest = (summary or {}).get("min")
-                if not oldest:
-                    raise RuntimeError(
-                        f"legacy group {self._legacy_group} on {stream_key} reports pending "
-                        "entries without an oldest id"
-                    )
-                return stream_id_before(oldest)
-            return group.get("last-delivered-id") or _EMPTY_STREAM_ID
-        return None
 
     async def events(self, *, timeout_s: float = 86400) -> AsyncIterator[dict | None]:
         """Yield events in id order; ``None`` on an idle read (heartbeat tick).
 
         Ends when superseded by a newer connection for the same consumer_id,
-        or after ``timeout_s`` without an event.
+        or after ``timeout_s`` without an event. The last position is saved on
+        the way out; a crash can replay up to one save interval of events.
         """
+        try:
+            async for event in self._read(timeout_s):
+                yield event
+        finally:
+            if self._unsaved and not self.superseded:
+                await self._save()
+
+    async def _read(self, timeout_s: float) -> AsyncIterator[dict | None]:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_s
-        next_owner_check = loop.time() + self._owner_check_s
+        self._saved_at = loop.time() - CURSOR_SAVE_INTERVAL_S  # the first batch confirms ownership
         since_pending = self.since_applied or self.replay_verdict
         if since_pending and not self._since_open:
             since_pending = False
@@ -319,18 +282,15 @@ class UiStreamReader:
                 if since_pending and not self._since_open:
                     since_pending = False
                     yield {"_type": SINCE_REPLAY_TYPE, "covered": self._since_covered}
-                if loop.time() >= next_owner_check:
-                    next_owner_check = loop.time() + self._owner_check_s
-                    if not await self._advance({}):
-                        return
+                if not await self._save_after(0 if self._unsaved else self._owner_check_s):
+                    return
                 yield None
                 continue
 
             # Confirm ownership before handing a batch downstream, so a
-            # superseded connection never emits another event.
-            if not await self._advance({}):
+            # superseded connection stops within one save interval.
+            if not await self._save_after(CURSOR_SAVE_INTERVAL_S):
                 return
-            next_owner_check = loop.time() + self._owner_check_s
 
             batch = [
                 (msg_id, stream_name, fields)
@@ -349,9 +309,9 @@ class UiStreamReader:
                 data["_replayed"] = catchup is not None and stream_id_key(msg_id) <= catchup
                 data["_cursor"] = [stream_name, msg_id]
                 yield data
-                # Persist only after the event was handed off, like the old XACK.
-                self._cursors[stream_name] = msg_id
-                if not await self._advance({stream_name: msg_id}):
+                # Counts as read only after the event was handed off.
+                self._cursors[stream_name] = self._unsaved[stream_name] = msg_id
+                if not await self._save_after(CURSOR_SAVE_INTERVAL_S):
                     return
             if since_pending:
                 for sk in list(self._since_open):
@@ -382,7 +342,16 @@ class UiStreamReader:
         last = await self._redis.xrevrange(stream_key, count=1)
         return last[0][0] if last else _EMPTY_STREAM_ID
 
-    async def _advance(self, cursors: dict[str, str]) -> bool:
+    async def _save_after(self, interval_s: float) -> bool:
+        """Save when the last save is ``interval_s`` old; False once superseded."""
+        if asyncio.get_running_loop().time() - self._saved_at < interval_s:
+            return True
+        return await self._save()
+
+    async def _save(self) -> bool:
+        """Write the unsaved positions, which also checks ownership and renews the TTL."""
+        self._saved_at = asyncio.get_running_loop().time()
+        cursors, self._unsaved = self._unsaved, {}
         ok = await self._redis.eval(
             ADVANCE_SCRIPT, 1, self.cursor_key, self.token, self._ttl_s, *_pairs(cursors),
         )

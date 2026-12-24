@@ -30,8 +30,7 @@ def is_missing_group(exc: BaseException) -> bool:
     return "no such key" in msg.lower() or msg.startswith("NOGROUP")
 
 
-# Equals ui_stream.LEGACY_UI_GROUP_PREFIX (ui_stream imports this module, so it
-# can't be imported here); a test pins the two together.
+# The per-window groups ui_stream's cursors replaced.
 RETIRED_UI_GROUP_PREFIX = "ui:"
 
 

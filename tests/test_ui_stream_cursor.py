@@ -9,8 +9,7 @@ These tests pin the replacement contract:
   and can't move the cursor, and the new connection gets every event;
 - events published while no connection is open are delivered on resume;
 - a connection creates no consumer group and leaves only a TTL'd cursor hash;
-- a retired ``ui:*`` group migrates into the cursor and is destroyed only after
-  that; a failed legacy lookup fails closed and keeps the group.
+- a busy connection saves its position on an interval, not per event.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from redis.exceptions import ResponseError
 
 from agent_bridge import ui_stream
 from agent_bridge.consumer_group import ensure_group
-from agent_bridge.publisher import GLOBAL_CONFIG_STREAM
+from agent_bridge.publisher import GLOBAL_CONFIG_STREAM, UNIFIED_STREAM_TTL_S
 from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.ui_stream import UiStreamReader, unified_stream_keys
 from tests import virtual_clock
@@ -38,10 +37,8 @@ class FakeRedis:
         self.hashes: dict[str, dict[str, str]] = {}
         self.ttls: dict[str, int] = {}
         self.expires_at: dict[str, float] = {}
-        self.consumers: dict[tuple[str, str], list[dict]] = {}
-        self.pending_ids: dict[tuple[str, str], list[str]] = {}
         self.groups: dict[str, list[dict]] = {}
-        self.destroyed: list[tuple[str, str]] = []
+        self.saves = 0
         self.created: list[tuple[str, str]] = []
         self.refused_tokens: list[str] = []
         self._seq = 0
@@ -123,6 +120,7 @@ class FakeRedis:
                 self.hashes.pop(key)
             return 0
         if script == ui_stream.ADVANCE_SCRIPT:
+            self.saves += 1
             for i in range(0, len(pairs), 2):
                 h[pairs[i]] = pairs[i + 1]
             touch()
@@ -133,20 +131,6 @@ class FakeRedis:
             touch()
             return [x for kv in h.items() for x in kv]
         raise AssertionError("unexpected script")
-
-    def legacy_group(self, key: str, name: str, *, last_delivered: str, pending: list[str], idle_ms: int):
-        self.groups.setdefault(key, []).append(
-            {"name": name, "pending": len(pending), "consumers": 1, "last-delivered-id": last_delivered}
-        )
-        self.consumers[(key, name)] = [{"name": "reader", "idle": idle_ms}]
-        self.pending_ids[(key, name)] = list(pending)
-
-    async def xpending(self, key: str, name: str):
-        ids = self.pending_ids.get((key, name), [])
-        return {"pending": len(ids), "min": ids[0] if ids else None, "max": ids[-1] if ids else None}
-
-    async def xinfo_consumers(self, key: str, name: str):
-        return list(self.consumers.get((key, name), []))
 
     async def xinfo_groups(self, key: str):
         if key not in self.streams and key not in self.groups:
@@ -159,11 +143,6 @@ class FakeRedis:
             {"name": name, "pending": 0, "consumers": 0, "last-delivered-id": "0-0"}
         )
         return True
-
-    async def xgroup_destroy(self, key: str, name: str):
-        self.groups[key] = [g for g in self.groups.get(key, []) if g["name"] != name]
-        self.destroyed.append((key, name))
-        return 1
 
     async def scan_iter(self, match: str, count: int = 100):
         prefix = match.rstrip("*")
@@ -235,6 +214,7 @@ def test_ghost_parked_mid_batch_cannot_drop_events_for_the_new_connection():
         await live.claim()
         await redis.publish(10)
 
+        await asyncio.sleep(ui_stream.CURSOR_SAVE_INTERVAL_S)
         # The frozen socket drains: the ghost's write is refused and it stops.
         rest = [ev async for ev in ghost_gen if ev is not None]
         got = await _take(live.events(timeout_s=60), 20)
@@ -665,7 +645,7 @@ def test_clean_close_leaves_no_consumer_group_only_a_ttl_cursor():
     redis, got = virtual_clock.run(scenario())
     assert _seqs(got) == [1, 2, 3]
     # The legacy ui:* set is closed: a fresh window creates no group at all.
-    assert redis.created == [] and redis.destroyed == []
+    assert redis.created == []
     assert redis.groups == {}
     assert set(redis.hashes) == {"ui:cursor:window-1"}
     assert redis.ttls["ui:cursor:window-1"] == ui_stream.UI_CURSOR_TTL_S
@@ -726,35 +706,29 @@ def test_route_claims_before_hello_and_streams_from_the_cursor_reader(monkeypatc
     assert data["seq"] == 1 and data["replayed"] is False
 
 
-def test_legacy_group_migrates_into_the_cursor_on_reconnect_then_retires():
+def test_a_burst_is_saved_on_an_interval_and_the_last_position_on_close():
     async def scenario():
         redis = FakeRedis()
-        ids = await redis.publish(10)
-        # Before the restart the window had read 1-8 and acked 1-6.
-        redis.legacy_group(STREAM, "ui:window-1", last_delivered=ids[7], pending=ids[6:8], idle_ms=600_000)
-        sub = object.__new__(RedisSubscriber)
-        sub._redis = redis
-        reader = sub.ui_stream(["probe-bot"], "probe-user", "window-1")
-        await reader.claim()
-        got = await _take(reader.events(timeout_s=60), 4)
-        return got, redis
-
-    got, redis = virtual_clock.run(scenario())
-    assert _seqs(got) == [7, 8, 9, 10]  # unacked + never-read, nothing skipped
-    assert redis.groups[STREAM] == []  # migrated group retired by its window
-    assert ("events:probe-bot:probe-user", "ui:window-1") in redis.destroyed
-
-
-def test_migration_without_pending_resumes_after_last_delivered():
-    async def scenario():
-        redis = FakeRedis()
-        ids = await redis.publish(5)
-        redis.legacy_group(STREAM, "ui:window-1", last_delivered=ids[2], pending=[], idle_ms=1000)
         reader = UiStreamReader(redis, "window-1", [STREAM])
         await reader.claim()
-        return await _take(reader.events(timeout_s=60), 2)
+        ids = []
+        gen = reader.events(timeout_s=60)
+        for _ in range(40):  # one second of one-event batches
+            ids += await redis.publish(1)
+            await _take_one(gen)
+            await asyncio.sleep(0.025)
+        saves, stored = redis.saves, redis.hashes[reader.cursor_key].get(STREAM)
+        await gen.aclose()
+        return ids, saves, stored, redis.hashes[reader.cursor_key][STREAM]
 
-    assert _seqs(virtual_clock.run(scenario())) == [4, 5]
+    async def _take_one(gen):
+        while await gen.__anext__() is None:
+            pass
+
+    ids, saves, stored, closed = virtual_clock.run(scenario())
+    assert saves <= 5
+    assert stored in ids[-13:]  # at most one interval behind
+    assert closed == ids[-2]  # the last event's hand-off was never confirmed
 
 
 def test_ids_order_numerically_so_a_checkpoint_never_skips_a_lower_sequence():
@@ -812,81 +786,16 @@ def test_window_away_past_the_ttl_restarts_at_the_tail():
     assert _seqs(virtual_clock.run(scenario())) == [4]
 
 
-def test_review_legacy_lookup_error_cannot_seed_past_pending():
-    """Loopy's DESIGN r2 probe (receipt 20261027T173747Z-loopy-b9599a), kept as
-    the regression: a transient lookup failure must not tail-seed past the
-    group's pending and unread entries, and a retry must still migrate them."""
-    async def scenario():
-        redis = FakeRedis()
-        ids = await redis.publish(5)
-        redis.legacy_group(STREAM, "ui:window-1", last_delivered=ids[2], pending=ids[1:3], idle_ms=1000)
-        original = redis.xinfo_groups
-
-        async def failed_lookup(_key):
-            raise ConnectionError("synthetic Redis read disconnect")
-
-        redis.xinfo_groups = failed_lookup
-        reader = UiStreamReader(redis, "window-1", [STREAM])
-        failed = False
-        try:
-            await reader.claim()
-        except ConnectionError:
-            failed = True
-        finally:
-            redis.xinfo_groups = original
-        assert failed, "a failed legacy lookup must fail the claim closed"
-        assert STREAM not in redis.hashes[reader.cursor_key]
-        assert [g["name"] for g in redis.groups[STREAM]] == ["ui:window-1"]
-        assert redis.destroyed == []
-
-        retry = UiStreamReader(redis, "window-1", [STREAM])
-        await retry.claim()
-        return await _take(retry.events(timeout_s=60), 4), redis
-
-    got, redis = virtual_clock.run(scenario())
-    assert _seqs(got) == [2, 3, 4, 5]
-    assert redis.groups[STREAM] == []
-
-
-def test_pending_lookup_failure_also_fails_closed_but_nogroup_is_absence():
-    async def scenario():
-        redis = FakeRedis()
-        ids = await redis.publish(5)
-        redis.legacy_group(STREAM, "ui:window-1", last_delivered=ids[2], pending=ids[1:3], idle_ms=1000)
-
-        async def broken(_key, _name):
-            raise ResponseError("LOADING Redis is loading the dataset in memory")
-
-        redis.xpending = broken
-        reader = UiStreamReader(redis, "window-1", [STREAM])
-        try:
-            await reader.claim()
-            raise AssertionError("claim should fail closed")
-        except ResponseError:
-            pass
-        assert STREAM not in redis.hashes[reader.cursor_key]
-        assert redis.destroyed == []
-
-        async def nogroup(_key, _name):
-            raise ResponseError("NOGROUP No such key or consumer group")
-
-        redis.xpending = nogroup
-        absent = UiStreamReader(redis, "window-1", [STREAM])
-        await absent.claim()  # group proven gone: start at the tail
-        await redis.publish(1)
-        return await _take(absent.events(timeout_s=60), 1)
-
-    assert _seqs(virtual_clock.run(scenario())) == [6]
-
-
 def test_route_fails_closed_without_hello_when_the_claim_fails(monkeypatch):
     from llm_bawt.service.routes import event_stream
 
     redis = FakeRedis()
     closed = []
 
-    async def failed_lookup(_key):
+    async def failed_tail(_key, count=None):
         raise ConnectionError("synthetic")
+
+    redis.xrevrange = failed_tail
 
     class Sub:
         def __init__(self, _url):
@@ -903,16 +812,13 @@ def test_route_fails_closed_without_hello_when_the_claim_fails(monkeypatch):
     monkeypatch.setattr(event_stream, "RedisSubscriber", Sub)
 
     async def scenario():
-        ids = await redis.publish(2)
-        redis.legacy_group(STREAM, "ui:window-1", last_delivered=ids[1], pending=[], idle_ms=1000)
-        redis.xinfo_groups = failed_lookup
+        await redis.publish(2)
         gen = event_stream._unified_event_stream("redis://unused", ["probe-bot"], "probe-user", "window-1")
         return [frame async for frame in gen]
 
     frames = virtual_clock.run(scenario())
     assert len(frames) == 1 and frames[0].startswith("event: error")
     assert closed == [True]
-    assert [g["name"] for g in redis.groups[STREAM]] == ["ui:window-1"]
 
 
 def test_no_source_creates_a_group_on_a_ui_event_stream():
@@ -983,6 +889,7 @@ def test_tool_event_drain_still_creates_its_persist_group_and_delivers():
         acked = []
         reads = []
         listed = []
+        expiries = []
 
         async def list_streams():
             # Bounded: a broken loop (e.g. a missing helper raising each pass)
@@ -998,10 +905,14 @@ def test_tool_event_drain_still_creates_its_persist_group_and_delivers():
                 return [[STREAM, [("1-0", {"payload": json.dumps(event)})]]]
             raise asyncio.CancelledError
 
+        async def expire(key, seconds):
+            expiries.append((key, seconds))
+
         async def xack(key, group, msg_id):
             acked.append((key, group, msg_id))
 
         sub.list_unified_streams = list_streams
+        redis.expire = expire
         redis.xreadgroup = xreadgroup
         redis.xack = xack
         got = []
@@ -1009,10 +920,11 @@ def test_tool_event_drain_still_creates_its_persist_group_and_delivers():
             await sub.drain_tool_events(got.append)
         except asyncio.CancelledError:
             pass
-        return redis.created, reads, acked, got, event
+        return redis.created, reads, acked, got, event, expiries
 
-    created, reads, acked, got, event = virtual_clock.run(scenario())
+    created, reads, acked, got, event, expiries = virtual_clock.run(scenario())
     assert created == [(STREAM, "persist:tools")]  # once, not before every read
+    assert expiries == [(STREAM, UNIFIED_STREAM_TTL_S)]  # an idle bot's events don't stay forever
     assert reads[0] == ("persist:tools", "writer", {STREAM: ">"})
     assert got == [event]
     assert acked == [(STREAM, "persist:tools", "1-0")]

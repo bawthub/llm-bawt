@@ -175,13 +175,15 @@ def test_reader_round_trip_and_supersession_through_real_lua():
             await ghost.claim()
             tail = (await redis.xrevrange(STREAM_A, count=1))[0][0]
             assert await redis.hgetall(KEY) == {"owner": "tok-a", STREAM_A: tail}
-            assert await ghost._advance({STREAM_A: "99-0"})
+            ghost._unsaved = {STREAM_A: "99-0"}
+            assert await ghost._save()
 
             live = UiStreamReader(redis, "probe-window", [STREAM_A], token="tok-b")
             await live.claim()
             assert live._cursors == {STREAM_A: "99-0"}
 
-            assert not await ghost._advance({STREAM_A: "100-0"})
+            ghost._unsaved = {STREAM_A: "100-0"}
+            assert not await ghost._save()
             assert ghost.superseded
             assert await redis.hgetall(KEY) == {"owner": "tok-b", STREAM_A: "99-0"}
         finally:

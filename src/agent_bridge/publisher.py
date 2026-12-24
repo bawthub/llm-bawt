@@ -60,8 +60,13 @@ GLOBAL_CONFIG_STREAM = f"{UNIFIED_EVENTS_PREFIX}system:__config__"
 USER_ROWS_PREFIX = "user_rows:"
 USER_ROWS_MAXLEN = 1_000
 
-# Unified event streams are smaller — tool events + lifecycle only
+# Unified event streams carry every text and reasoning chunk plus tool and
+# lifecycle events, so an active one stays at its cap.
 UNIFIED_STREAM_MAXLEN = 5_000
+# Kept this long after its last event. The expiry also lets Redis, which evicts
+# only expiring keys, drop an idle bot's old events before a live run stream.
+# ``RedisSubscriber.drain_tool_events`` reads every one, so it alone sets this.
+UNIFIED_STREAM_TTL_S = 7 * 86_400
 # Run response streams are shorter-lived. This is a runaway BACKSTOP, not a
 # turn-sizing cap: a single fat agent turn (fan-out sub-agents + long tool
 # loops) can emit thousands of events, and a reconnecting client must be able
