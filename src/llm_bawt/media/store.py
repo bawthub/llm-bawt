@@ -75,6 +75,7 @@ from .asset_kinds import (  # noqa: F401  (constants re-exported for back-compat
     ALLOWED_KINDS,
     FILE_KIND,
     FILES_DIR,
+    FULL_SIZE_IMAGE_KIND,
     IMAGE_KIND,
     IMAGE_MIME_TYPES,
     MAX_LONG_EDGE,
@@ -164,6 +165,25 @@ class MediaRegistryUnavailable(BlobBackendUnavailable):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+#: ``storage_key`` prefixes. A named slot's bytes can be replaced; a library
+#: item's never change. Cleanup and dedup skip every row with a storage key.
+NAMED_PREFIX = "named/"
+LIBRARY_PREFIX = "library/"
+
+
+def is_mutable(storage_key: str | None) -> bool:
+    """Whether the bytes behind this asset can be replaced in place."""
+    return bool(storage_key) and not storage_key.startswith(LIBRARY_PREFIX)
+
+
+def _row_blob_key(row: dict, variant: str) -> str:
+    """Where one variant of an asset lives."""
+    key = row.get("storage_key")
+    if not key:
+        return kind_for_row(row).blob_key(variant, row["sha256"])
+    return key if variant == "original" else f"{key}.{variant}"
 
 
 def _row_to_asset(row: dict) -> MediaAsset:
@@ -272,7 +292,7 @@ class MediaStore:
             if self.db is None:
                 raise ValueError("Named replacement requires the asset registry")
             prepared = strategy.prepare(raw_bytes, original_mime)
-            key = "named/" + replace_key
+            key = NAMED_PREFIX + replace_key
             row = self.db.replace_named(
                 storage_key=key, sha256=prepared.sha256, mime_type=prepared.mime_type,
                 original_mime_type=normalize_mime(original_mime) or None,
@@ -368,6 +388,43 @@ class MediaStore:
             expires_at=expires_at,
         )
 
+    def add_to_library(
+        self, raw_bytes: bytes, mime_type: str, owner_user_id: str, *, filename: Optional[str] = None,
+    ) -> MediaAsset:
+        """Keep a file someone added to the media library until they delete it.
+
+        Pictures keep their own resolution. Each one is its own item, never
+        shared with a chat attachment holding the same bytes, so it has the
+        uploader as owner and the cleanup of unused uploads leaves it alone.
+        """
+        self._check_registry()
+        if self.db is None:
+            raise MediaRegistryUnavailable()
+        kind = kind_for_mime(mime_type)
+        prepared = (FULL_SIZE_IMAGE_KIND if kind is IMAGE_KIND else kind).prepare(raw_bytes, mime_type)
+        asset_id = new_asset_id()
+        location = {"storage_key": LIBRARY_PREFIX + asset_id}
+        written: list[str] = []
+        try:
+            for blob in prepared.blobs:
+                key = _row_blob_key(location, blob.variant)
+                written.append(key)
+                self.backend.put(key, blob.data, blob.mime)
+            return _row_to_asset(self.db.insert(
+                asset_id=asset_id, sha256=prepared.sha256, mime_type=prepared.mime_type,
+                original_mime_type=normalize_mime(mime_type) or None, size_bytes=prepared.size_bytes,
+                width=prepared.width, height=prepared.height, source="chat_upload",
+                owner_user_id=owner_user_id, kind=kind.name, filename=filename, **location,
+            ))
+        except Exception:
+            # No row points at these, so nothing else would ever remove them.
+            for key in written:
+                try:
+                    self.backend.delete(key)
+                except Exception as error:
+                    logger.warning("could not remove unsaved library blob %s: %s", key, error)
+            raise
+
     def upload_file(
         self,
         raw_bytes: bytes,
@@ -413,7 +470,7 @@ class MediaStore:
         row = self._require_row(asset_id)
         strategy = kind_for_row(row)
         strategy.require_variant(variant)
-        key = row.get("storage_key") or strategy.blob_key(variant, row["sha256"])
+        key = _row_blob_key(row, variant)
         try:
             data = self.backend.get(key)
         except BlobNotFound as e:
@@ -423,7 +480,7 @@ class MediaStore:
             raise FileNotFoundError(
                 f"MediaStore blob missing for asset={asset_id} variant={variant} key={key}"
             ) from e
-        if row.get("storage_key") and hashlib.sha256(data).hexdigest() != row["sha256"]:
+        if is_mutable(row.get("storage_key")) and hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise BlobBackendUnavailable("Named asset replacement is not yet consistent; retry")
         # Image rows store VARIANT_MIME; file rows store the declared MIME.
         # Legacy rows always have mime_type set, so the fallback is only
@@ -489,10 +546,8 @@ class MediaStore:
         if row is None:
             return  # nothing to do
 
-        strategy = kind_for_row(row)
-        keys = [row["storage_key"]] if row.get("storage_key") else strategy.all_keys(row["sha256"])
-        for key in keys:
-            self.backend.delete(key)
+        for variant in kind_for_row(row).variants:
+            self.backend.delete(_row_blob_key(row, variant))
 
         self.db.delete(asset_id)
 

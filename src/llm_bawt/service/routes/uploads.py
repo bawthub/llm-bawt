@@ -73,6 +73,7 @@ from ...media import (
     asset_to_upload_response_dict,
     get_media_store,
 )
+from ...media.store import is_mutable
 from ...media.asset_kinds import (
     IMAGE_KIND,
     IMAGE_MIME_TYPES,
@@ -331,6 +332,10 @@ async def upload_asset(
         default=None,
         description="Chat destination; a private (or unreadable) bot refuses storage (TASK-3360)",
     ),
+    library: bool = Query(
+        default=False,
+        description="Add to the media library: full resolution, kept until its owner deletes it",
+    ),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     file: Optional[UploadFile] = File(default=None),
 ):
@@ -415,15 +420,19 @@ async def upload_asset(
     try:
         # Image processing, blob writes and the metadata insert are all
         # blocking; run them off the event loop (TASK-2552).
-        asset = await asyncio.to_thread(
-            store.upload,
-            raw_bytes=raw,
-            original_mime=mime,
-            source=source,
-            owner_user_id=entity_id,
-            filename=filename,
-            kind=kind,
-        )
+        if library:
+            asset = await asyncio.to_thread(
+                store.add_to_library, raw, mime, entity_id, filename=filename)
+        else:
+            asset = await asyncio.to_thread(
+                store.upload,
+                raw_bytes=raw,
+                original_mime=mime,
+                source=source,
+                owner_user_id=entity_id,
+                filename=filename,
+                kind=kind,
+            )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
         raise HTTPException(status_code=400, detail=str(e))
@@ -486,7 +495,7 @@ def _serve_variant(
     asset = store.stat(asset_id)
     etag = f'"{asset.sha256}"' if asset is not None else None
 
-    mutable = bool(asset is not None and asset.storage_key)
+    mutable = asset is not None and is_mutable(asset.storage_key)
     cache_control = "no-store" if mutable else CACHE_CONTROL
     if not mutable and etag and _etag_matches(if_none_match, etag):
         mime = _response_mime(asset.mime_type if variant == "original" else RESPONSE_MIME)

@@ -96,3 +96,19 @@ def test_an_updated_install_takes_uploads(existing):
     first = store.insert(**FILE)
     again = store.insert(**FILE)  # the same bytes: marks the first row as used
     assert again["id"] == first["id"] and again["last_used_at"] is not None
+
+
+def test_a_library_item_is_its_own_row_and_the_cleanup_skips_it(existing):
+    from llm_bawt.service.jobs.media_gc import _find_orphan_assets
+
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    store = _assets(existing)
+    chat = store.insert(**FILE, owner_user_id="someone-else")
+    kept = [store.insert(**FILE, owner_user_id="operator", storage_key=f"library/{n}") for n in "ab"]
+    assert len({chat["id"], *(row["id"] for row in kept)}) == 3
+    assert {row["owner_user_id"] for row in kept} == {"operator"}
+    # The same bytes in a chat still find the chat's row, never a library item.
+    assert store.reuse(FILE["sha256"])["id"] == chat["id"]
+    with existing.begin() as conn:
+        conn.exec_driver_sql("UPDATE media_assets SET created_at = now() - interval '1 year', last_used_at = NULL")
+        assert [row["id"] for row in _find_orphan_assets(conn, frozenset(), 7)] == [chat["id"]]

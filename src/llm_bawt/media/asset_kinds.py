@@ -57,6 +57,9 @@ logger = logging.getLogger(__name__)
 #: any aspect ratio you'll see in practice.
 MAX_LONG_EDGE = 1568
 
+#: Longest edge WebP can hold: the only cap on a picture kept at full size.
+WEBP_MAX_EDGE = 16383
+
 #: Largest picture decoded, in pixels: about 200 MB of memory at 4 bytes each.
 MAX_DECODED_PIXELS = 50_000_000
 
@@ -68,11 +71,15 @@ READABLE_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP", "ICO")
 ORIGINAL_WEBP_QUALITY = 85
 THUMB_WEBP_QUALITY = 80
 PREVIEW_WEBP_QUALITY = 82
+FULL_SIZE_WEBP_QUALITY = 92
 
 #: WebP encode effort. ``method=6`` is the maximum — slow on encode (we
 #: only do this once per asset thanks to dedup) but produces materially
 #: smaller files vs the default ``method=4``.
 WEBP_METHOD = 6
+
+#: A full-size picture has up to 20 times the pixels, so it takes less effort.
+FULL_SIZE_WEBP_METHOD = 4
 
 THUMB_MAX = (256, 256)
 PREVIEW_MAX = (1024, 1024)
@@ -159,8 +166,8 @@ class PictureTooLarge(ValueError):
     """Decoding this picture would take too much memory."""
 
 
-def _decode_picture(raw_bytes: bytes) -> Image.Image:
-    """Decode, turn upright, shrink to ``MAX_LONG_EDGE`` and drop all metadata.
+def _decode_picture(raw_bytes: bytes, max_edge: int = MAX_LONG_EDGE) -> Image.Image:
+    """Decode, turn upright, shrink to ``max_edge`` and drop all metadata.
 
     The pixel limit is checked before any pixel is decoded, and every copy is
     made after the shrink where that gives the same picture.
@@ -171,7 +178,7 @@ def _decode_picture(raw_bytes: bytes) -> Image.Image:
         raise PictureTooLarge("picture has too many pixels") from error
     # A JPEG can be decoded at a fraction of its size, so a phone's largest
     # photos stay under the limit. No effect on other formats.
-    src.draft(None, (MAX_LONG_EDGE, MAX_LONG_EDGE))
+    src.draft(None, (max_edge, max_edge))
     if src.width * src.height > MAX_DECODED_PIXELS:
         raise PictureTooLarge(
             f"picture is too large: {src.width}x{src.height}, over {MAX_DECODED_PIXELS // 1_000_000} megapixels")
@@ -187,15 +194,17 @@ def _decode_picture(raw_bytes: bytes) -> Image.Image:
     mode = "RGBA" if alpha else "RGB"
     if src.mode != mode:
         src = src.convert(mode)
-    if max(src.size) > MAX_LONG_EDGE:
-        src.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE), Image.LANCZOS)
+    if max(src.size) > max_edge:
+        src.thumbnail((max_edge, max_edge), Image.LANCZOS)
 
     # Rebuilding from just the pixel buffer IS the EXIF / ICC / XMP strip.
     return Image.frombytes(mode, src.size, src.tobytes())
 
 
-def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, int]:
+def _normalize_to_original(raw_bytes: bytes, *, full_size: bool = False) -> tuple[bytes, Image.Image, int, int]:
     """Run the full image normalization pipeline on raw bytes.
+
+    ``full_size`` keeps the picture's own resolution instead of the chat cap.
 
     Returns ``(stored_original_webp_bytes, normalized_image, width, height)``
     where ``normalized_image`` is a Pillow Image kept in memory so the
@@ -203,7 +212,7 @@ def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, i
     WebP we just produced.
     """
     try:
-        normalized = _decode_picture(raw_bytes)
+        normalized = _decode_picture(raw_bytes, WEBP_MAX_EDGE if full_size else MAX_LONG_EDGE)
     except PictureTooLarge:
         raise
     except Exception as error:  # Pillow raises many types on a damaged file
@@ -215,8 +224,8 @@ def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, i
     normalized.save(
         buf,
         format="WEBP",
-        quality=ORIGINAL_WEBP_QUALITY,
-        method=WEBP_METHOD,
+        quality=FULL_SIZE_WEBP_QUALITY if full_size else ORIGINAL_WEBP_QUALITY,
+        method=FULL_SIZE_WEBP_METHOD if full_size else WEBP_METHOD,
         exif=b"",
         icc_profile=None,
     )
@@ -271,10 +280,6 @@ class AssetKind(ABC):
         :raises UnsupportedVariant: if this kind has no such variant.
         """
 
-    def all_keys(self, sha256_hex: str) -> list[str]:
-        """Every backend key this kind writes for one asset."""
-        return [self.blob_key(v, sha256_hex) for v in self.variants]
-
     def require_variant(self, variant: str) -> None:
         if variant not in self.variants:
             raise UnsupportedVariant(
@@ -292,12 +297,15 @@ class ImageAssetKind(AssetKind):
     name = "image"
     variants = ("original", "thumb", "preview")
 
+    def __init__(self, *, full_size: bool = False) -> None:
+        self.full_size = full_size
+
     def blob_key(self, variant: str, sha256_hex: str) -> str:
         self.require_variant(variant)
         return shard_key(VARIANT_DIRS[variant], sha256_hex, ".webp")
 
     def prepare(self, raw: bytes, declared_mime: str) -> PreparedAsset:
-        original_bytes, normalized, width, height = _normalize_to_original(raw)
+        original_bytes, normalized, width, height = _normalize_to_original(raw, full_size=self.full_size)
         sha256_hex = hashlib.sha256(original_bytes).hexdigest()
         # Variants derive from the same normalized buffer (NOT re-decoding
         # the WebP we just produced — that would stack lossy compression).
@@ -349,6 +357,9 @@ class FileAssetKind(AssetKind):
 
 IMAGE_KIND = ImageAssetKind()
 FILE_KIND = FileAssetKind()
+
+#: How a library picture is prepared; stored and read back as ``image``.
+FULL_SIZE_IMAGE_KIND = ImageAssetKind(full_size=True)
 
 KINDS: dict[str, AssetKind] = {k.name: k for k in (IMAGE_KIND, FILE_KIND)}
 

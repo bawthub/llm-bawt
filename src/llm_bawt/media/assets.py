@@ -119,6 +119,7 @@ class MediaAssetStore:
         asset_id: str | None = None,
         kind: str = "image",
         filename: str | None = None,
+        storage_key: str | None = None,
     ) -> dict[str, Any]:
         """Insert a new media asset row.
 
@@ -129,7 +130,8 @@ class MediaAssetStore:
         Returns the inserted row as a dict. If a row with the same
         ``sha256`` already exists, returns that existing row instead
         (dedup-by-content) — callers should rely on this for idempotent
-        uploads rather than catching IntegrityError themselves.
+        uploads rather than catching IntegrityError themselves. A row with
+        a ``storage_key`` owns its bytes, so it is never deduplicated.
         """
         if source not in ALLOWED_SOURCES:
             raise ValueError(
@@ -138,7 +140,7 @@ class MediaAssetStore:
         if kind not in ALLOWED_KINDS:
             raise ValueError(f"kind must be one of {ALLOWED_KINDS!r}, got {kind!r}")
 
-        existing = self.reuse(sha256)
+        existing = None if storage_key else self.reuse(sha256)
         if existing is not None:
             logger.debug(
                 "media_assets dedup hit: sha256=%s -> id=%s",
@@ -151,11 +153,11 @@ class MediaAssetStore:
         insert_sql = text(f"""
             INSERT INTO {TABLE_NAME}
                 (id, sha256, mime_type, original_mime_type, size_bytes,
-                 width, height, kind, filename, source, owner_user_id, expires_at,
+                 width, height, kind, filename, storage_key, source, owner_user_id, expires_at,
                  caption_status)
             VALUES
                 (:id, :sha256, :mime_type, :original_mime_type, :size_bytes,
-                 :width, :height, :kind, :filename, :source, :owner_user_id, :expires_at,
+                 :width, :height, :kind, :filename, :storage_key, :source, :owner_user_id, :expires_at,
                  :caption_status)
             ON CONFLICT (sha256) WHERE storage_key IS NULL DO NOTHING
             RETURNING *
@@ -170,6 +172,7 @@ class MediaAssetStore:
             "height": height,
             "kind": kind,
             "filename": filename,
+            "storage_key": storage_key,
             "source": source,
             "owner_user_id": owner_user_id,
             "expires_at": expires_at,
