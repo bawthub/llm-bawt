@@ -10,7 +10,6 @@
   "llm_bawt/ops/catalog_proposals.py": 1,
   "llm_bawt/ops/host_access.py": 1,
   "llm_bawt/ops/models.py": 3,
-  "llm_bawt/ops/release_models.py": 2,
   "llm_bawt/orphan_partitions.py": 1,
   "llm_bawt/profiles.py": 2,
   "llm_bawt/prompt_registry.py": 2,

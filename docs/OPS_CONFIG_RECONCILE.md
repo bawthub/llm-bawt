@@ -87,8 +87,8 @@ drift.
   running ref, since the new digest does not exist yet. A release whose deploy
   would refuse is never approved.
 - **Release deploy step**: if drift appears after the release was authorized,
-  the deploy prepare fails, the coordinator records `deploy_unverifiable`, and
-  after `DEPLOY_PREP_WINDOW` (30 min) declines the release.
+  the deploy prepare fails and the release shows that error; after 30 minutes it
+  is declined.
 - **Worker** (authoritative, under the per-target lock): re-renders at the new
   ref and refuses (`config_drift`, known outcome, nothing changed) before
   creating anything. On success the clone carries

@@ -9,9 +9,8 @@ from llm_bawt.ops.bell import OpsBellOutbox
 from llm_bawt.ops.catalog_proposals import OpsCatalogProposal
 from llm_bawt.ops.host_access import OpsHostAccess
 from llm_bawt.ops.models import OpsJob, OpsOperation, OpsOperationRevision
-from llm_bawt.ops.release_models import ReleaseEvent, ReleaseRun
 
-MODELS = (OpsOperation, OpsJob, OpsOperationRevision, OpsBellOutbox, ReleaseRun, ReleaseEvent,
+MODELS = (OpsOperation, OpsJob, OpsOperationRevision, OpsBellOutbox,
           OpsHostAccess, OpsCatalogProposal)
 
 

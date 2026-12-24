@@ -8,16 +8,18 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import text
 
 from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 from llm_bawt.ops.reconciler import JobCreatedWaiter
-from llm_bawt.ops.release_store import ReleaseStore
+from llm_bawt.ops.release_view import RELEASE_OUTPUT_SCHEMA
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.service.commit_wake import WAKE_CHANNEL
 from llm_bawt.service.state_events import StateWatcher
 from llm_bawt.delivery.user_stop_hold import open_or_extend, resume
+from tests.ops_install_rows import SEEDS
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -46,7 +48,7 @@ def stores(private_app_pg):
         engine=engine,
         media=MediaGenerationStore(private_app_pg),
         gpu=GpuHandoffStore(engine),
-        releases=ReleaseStore(private_app_pg, engine=engine),
+        jobs=OpsStore(private_app_pg),
         policies=ToolApprovalPolicyStore(private_app_pg, engine=engine),
     )
 
@@ -70,7 +72,7 @@ def test_each_writer_moves_only_its_topic_and_notifies(stores):
         return asyncio.run(watcher.check())
 
     watcher._last = watcher._read()
-    for topic in ("media", "gpu", "ops_releases", "approval_policies", "ops_jobs", "queue_hold"):
+    for topic in ("media", "gpu", "approval_policies", "ops_jobs", "queue_hold"):
         assert topic in watcher._last, topic
     assert check() == set()
 
@@ -86,10 +88,20 @@ def test_each_writer_moves_only_its_topic_and_notifies(stores):
         user="operator", target="video", actions=("stop_moshi_tts",), expected_generation=state.generation))
     assert check() == {"gpu"}
 
-    assert _notifies(stores.engine, lambda: stores.releases.create(
-        parent_job_id=uuid.uuid4().hex, release_task="TASK-0", bump="patch", github_repository="o/r",
-        workflow_path=".github/workflows/r.yml", canonical_branch="main"))
-    assert check() == {"ops_releases"}
+    # A running release job's steps move the job list; another job's progress does not.
+    operation = stores.jobs.create_operation({
+        **next(row for row in SEEDS if row["slug"] == "bawthub.release-prod"),
+        "slug": f"test.release-{uuid.uuid4().hex[:8]}", "enabled": True})
+    job_id = stores.jobs.create_job(operation=operation, args_json="{}", display_args_json="{}",
+                                    idempotency_key=uuid.uuid4().hex).id
+    with stores.engine.begin() as conn:
+        conn.execute(text("UPDATE ops_jobs SET state='running', host_unit_name=:unit WHERE id=:id"),
+                     {"unit": f"release:{job_id}", "id": job_id})
+    check()
+    sub.events.clear()
+    assert _notifies(stores.engine, lambda: stores.jobs.mark_progress(
+        job_id, {"schema": RELEASE_OUTPUT_SCHEMA, "state": "building"}))
+    assert check() == {"ops_jobs"}
 
     assert _notifies(stores.engine, stores.policies.seed_defaults)
     assert check() == {"approval_policies"}
@@ -102,8 +114,8 @@ def test_each_writer_moves_only_its_topic_and_notifies(stores):
 
     assert check() == set()
     assert [event["topics"] for event in sub.events if "topics" in event] == [
-        ["media"], ["media"], ["gpu"], ["ops_releases"], ["approval_policies"], ["queue_hold"], ["queue_hold"]]
-    # TASK-3183: an ops_releases move also sends the live job list (a reload hint here: no ops store).
+        ["ops_jobs"], ["approval_policies"], ["queue_hold"], ["queue_hold"]]
+    # TASK-3183: an ops_jobs move also sends the live job list (a reload hint here: no ops store).
     assert [event["_type"] for event in sub.events if "topics" not in event] == ["ops_jobs_live"]
 
 

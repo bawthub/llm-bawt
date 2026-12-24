@@ -20,9 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 import pytest
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, create_engine
-
-from llm_bawt.ops.release_models import RELEASE_BUILD_COMPLETE, ReleaseRun
+from sqlmodel import create_engine
 
 from llm_bawt.ops import OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, RENDER_PATH
@@ -49,9 +47,7 @@ SPEC = json.loads(SEED["bawthub.deploy-prod-image"]["command_script"])
 # TASK-1535: the seeded prod target uses the overlap cutover; the classic
 # stop-first path stays covered with this variant.
 STOP_FIRST_SPEC = {**SPEC, "cutover": "stop_first"}
-VERIFY_ARGS = {"workflow_run_id": "123456", "digest": DIGEST, "source_sha": SOURCE, "version": "1.4.2"}
-RELEASE_ID = "e" * 32
-ARGS = {"release_run_id": RELEASE_ID}
+ARGS = {"workflow_run_id": "123456"}
 # TASK-1518: the target's Compose project, as its own labels record it.
 PROJECT_DIR = "/srv/compose/bawthub"
 COMPOSE_FILES = [f"{PROJECT_DIR}/{name}" for name in SPEC["compose_config"]["compose_files"]]
@@ -782,42 +778,19 @@ class FakeVerifier(ReleaseVerifier):
     def verify(self, spec, args):
         if self.error:
             raise ReleaseVerificationError(self.error)
-        return {**args, "tag": f"v{args['version']}", "image_repository": REPO,
-                "workflow_run_attempt": "1", "trigger_sha": TRIGGER,
-                "image_ref": f"{REPO}@{args['digest']}", "workflow_run_url": "u"}
+        return {**args, "source_sha": SOURCE, "version": "1.4.2", "tag": "v1.4.2", "digest": DIGEST,
+                "image_repository": REPO, "workflow_run_attempt": "1", "trigger_sha": TRIGGER,
+                "image_ref": f"{REPO}@{DIGEST}", "workflow_run_url": "u"}
 
 
 def _service(verifier=None, *, enable=True):
-    from datetime import datetime, timezone
-    from llm_bawt.ops.release_store import ReleaseStore
-
     store = object.__new__(OpsStore)
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     create_ops_tables(store.engine)
-    releases = ReleaseStore(None, engine=store.engine)
-    receipt = {"schema": "bawthub.release-receipt/v1", "repository": "bawthub/bawthub",
-               "release_request_id": "release-test", "workflow_run_id": "123456",
-               "workflow_run_attempt": "1", "base_sha": TRIGGER, "source_sha": SOURCE,
-               "version": "1.4.2", "tag": "v1.4.2", "digest": DIGEST,
-               "image_repository": REPO, "status": "complete"}
-    with Session(store.engine) as session:
-        session.add(ReleaseRun(id=RELEASE_ID, parent_job_id="0" * 32,
-                               release_request_id="release-test", release_task="TASK-1030",
-                               github_repository=SPEC["github_repository"],
-                               workflow_path=SPEC["workflow_path"],
-                               canonical_branch=SPEC["canonical_branch"],
-                               state=RELEASE_BUILD_COMPLETE, deployable=True,
-                               receipt_json=json.dumps(receipt),
-                               receipt_verified_at=datetime.now(timezone.utc),
-                               github_run_id="123456", github_run_attempt=1,
-                               source_sha=SOURCE, version="1.4.2", tag="v1.4.2",
-                               digest=DIGEST, image_repository=REPO))
-        session.commit()
     for slug in ("bawthub.deploy-prod-image", "bawthub.rollback-prod-image"):
         store.create_operation({**SEED[slug], "enabled": enable})
     executor = FakeExecutor()
-    return OpsService(store, executor=executor, release_store=releases,
-                      release_verifier=verifier or FakeVerifier()), store, executor
+    return OpsService(store, executor=executor, release_verifier=verifier or FakeVerifier()), store, executor
 
 
 def _rehash(snapshot):
@@ -864,7 +837,7 @@ def test_unverified_release_is_refused_before_approval():
 
 @pytest.mark.parametrize("args", [
     {**ARGS, "digest": "sha256:" + "D" * 64},
-    {"release_run_id": "12; rm -rf /"},
+    {"workflow_run_id": "12; rm -rf /"},
     {},
 ])
 def test_malformed_deploy_args_never_reach_the_verifier(args):
@@ -872,34 +845,6 @@ def test_malformed_deploy_args_never_reach_the_verifier(args):
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation("bawthub.deploy-prod-image", args)
     assert caught.value.code == "args_invalid"
-
-
-def test_unverified_or_foreign_release_id_is_refused_before_approval():
-    service, _store, _ex = _service()
-    with pytest.raises(OpsDispatchError) as caught:
-        service.prepare_invocation("bawthub.deploy-prod-image", {"release_run_id": "0" * 32})
-    assert caught.value.code == "release_unverified"
-    with Session(service.releases.engine) as session:
-        row = session.get(ReleaseRun, RELEASE_ID)
-        row.image_repository = "ghcr.io/other/frontend"
-        session.add(row)
-        session.commit()
-    with pytest.raises(OpsDispatchError, match="stored release binding mismatch"):
-        service.prepare_invocation("bawthub.deploy-prod-image", ARGS)
-
-
-def test_deploy_snapshot_is_rejected_if_release_record_changes_after_approval():
-    service, _store, _ex = _service()
-    snapshot = service.prepare_invocation("bawthub.deploy-prod-image", ARGS)
-    with Session(service.releases.engine) as session:
-        row = session.get(ReleaseRun, RELEASE_ID)
-        row.digest = "sha256:" + "b" * 64
-        session.add(row)
-        session.commit()
-    with pytest.raises(OpsDispatchError) as caught:
-        service.dispatch_job(operation_slug="bawthub.deploy-prod-image", args=ARGS,
-                             approved_snapshot=snapshot)
-    assert caught.value.code == "snapshot_invalid"
 
 
 def test_forged_release_binding_in_snapshot_is_rejected():
@@ -1003,7 +948,7 @@ class FakeGitHub:
 
 def test_github_verifier_accepts_bound_release_and_strips_auth_on_redirect():
     gh = FakeGitHub()
-    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, ARGS)
     assert release["image_ref"] == f"{REPO}@{DIGEST}" and release["trigger_sha"] == TRIGGER
     auth = dict(gh.seen)
     assert auth["https://blob.example/signed"] is None
@@ -1015,21 +960,22 @@ def test_github_verifier_accepts_bound_release_and_strips_auth_on_redirect():
     ({"run": {"event": "push"}}, "event"),
     ({"run": {"conclusion": "failure"}}, "conclusion"),
     ({"run": {"path": ".github/workflows/other.yml"}}, "workflow path"),
-    ({"receipt": {"digest": "sha256:" + "e" * 64}}, "digest"),
+    ({"receipt": {"digest": "latest"}}, "digest"),
+    ({"receipt": {"image_repository": "ghcr.io/other/frontend"}}, "image_repository"),
     ({"receipt": {"status": "partial"}}, "status"),
     ({"receipt": {"base_sha": "4" * 40}}, "base_sha"),
     ({"tag_commit": "5" * 40}, "does not resolve"),
 ])
 def test_github_verifier_rejects_mismatches(gh_kwargs, message):
     with pytest.raises(ReleaseVerificationError, match=message):
-        GitHubReleaseVerifier("tok", client=_client(FakeGitHub(**gh_kwargs))).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(FakeGitHub(**gh_kwargs))).verify(SPEC, ARGS)
 
 
 def test_github_verifier_reads_latest_attempt_receipt():
     # TASK-1030: re-run attempt 2 publishes release-receipt-2.
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-2",
                     receipt={"workflow_run_attempt": "2"})
-    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, ARGS)
     assert release["workflow_run_attempt"] == "2"
     assert release["receipt_status"] == "complete"
     # The attempt-specific artifact was used; the legacy name never consulted.
@@ -1042,7 +988,7 @@ def test_github_verifier_rejects_attempt_receipt_for_other_attempt():
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-2",
                     receipt={"workflow_run_attempt": "1"})
     with pytest.raises(ReleaseVerificationError, match="workflow_run_attempt"):
-        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, ARGS)
 
 
 def test_github_verifier_never_falls_back_to_an_earlier_attempt_artifact():
@@ -1050,18 +996,18 @@ def test_github_verifier_never_falls_back_to_an_earlier_attempt_artifact():
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-1",
                     receipt={"workflow_run_attempt": "1"})
     with pytest.raises(ReleaseVerificationError, match="release-receipt-2"):
-        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, ARGS)
 
 
 def test_github_verifier_legacy_receipt_still_verifies_when_attempt_known():
     gh = FakeGitHub(run={"run_attempt": 1})
-    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, ARGS)
     assert release["receipt_status"] == "complete"
 
 
 def test_github_verifier_fails_closed_without_token():
     with pytest.raises(ReleaseVerificationError, match="token not connected"):
-        GitHubReleaseVerifier("", client=_client(FakeGitHub())).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("", client=_client(FakeGitHub())).verify(SPEC, ARGS)
 
 
 def test_compose_declared_value_equal_to_old_image_default_survives_new_default(tmp_path):

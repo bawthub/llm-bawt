@@ -9,7 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import create_engine, event, insert, select, update
 
-from llm_bawt.ops import github_workflow, release
+from llm_bawt.ops import github_client, release, release_executor
 from llm_bawt.runtime_settings import RuntimeSetting
 from llm_bawt.service.providers import api_key_health as health, base, github_deploy
 
@@ -172,20 +172,21 @@ def test_connect_captures_header_before_new_record_is_saved(monkeypatch):
 def test_dispatch_captures_auth_observation_before_raising(monkeypatch, status):
     seen = []
     monkeypatch.setattr(health, "observe_github_response", lambda *args: seen.append(args))
-    monkeypatch.setattr(github_workflow, "_stored_dispatch_token", lambda: "test-key")
-    client = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(status, json={})))
-    gateway = github_workflow.HttpGitHubWorkflowGateway(client=client)
+    monkeypatch.setattr(release_executor, "_stored_dispatch_token", lambda: "test-key")
+    transport = httpx.MockTransport(lambda _r: httpx.Response(status, json={}))
+    github = release_executor.ReleaseExecutor(None, None, None).github
+    github._client = client = httpx.Client(transport=transport)
     if status == 200:
-        gateway.request("GET", "/user")
+        github.request("GET", "/user")
     else:
-        with pytest.raises(github_workflow.GitHubWorkflowError):
-            gateway.request("GET", "/user")
+        with pytest.raises(github_client.GitHubWorkflowError):
+            github.request("GET", "/user")
     assert seen[0][:3] == ("github-release-dispatch", "test-key", status)
     seen.clear()
-    gateway.request("GET", "https://blob.example/receipt", auth=False) if status == 200 else None
+    github.request("GET", "https://blob.example/receipt", auth=False) if status == 200 else None
     assert not seen
-    fixed = github_workflow.HttpGitHubWorkflowGateway("injected-key", client=client)
-    with pytest.raises(github_workflow.GitHubWorkflowError) if status != 200 else nullcontext():
+    fixed = github_client.GitHubClient(lambda: "injected-key", client=client)
+    with pytest.raises(github_client.GitHubWorkflowError) if status != 200 else nullcontext():
         fixed.request("GET", "/user")
     assert not seen
     client.close()

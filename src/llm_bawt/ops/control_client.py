@@ -135,7 +135,7 @@ class OpsControlClient:
 
 def build_admission_ops_service(config, store) -> OpsService:
     """The app's OpsService (TASK-1169 S3c): admits and reads, prepares through
-    the ops service, and builds no Docker client or release coordinator."""
+    the ops service, and builds no Docker client or release executor."""
     return OpsService(store, admission_only=True, preparer=OpsControlClient(config.OPS_CONTROL_URL))
 
 

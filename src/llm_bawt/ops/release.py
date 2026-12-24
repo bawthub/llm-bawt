@@ -14,7 +14,7 @@ secrets), so the operator approves an exact, verified release:
 * deploy, ``binding: ci_publish`` (TASK-1801) — a completed, successful run of
   the pinned publish workflow on the canonical branch, for exactly the source
   SHA, whose ``<image>-publish-receipt-<attempt>`` artifact binds that SHA to the
-  immutable digest. There is no release row and no git tag: the version is
+  immutable digest. There is no git tag: the version is
   ``sha-<source sha>``, which the image labels carry. Publishing is on demand
   (TASK-2075): a ``workflow_dispatch`` run for a SHA the canonical branch
   contains, proven by GitHub's compare. A legacy ``workflow_run`` run instead
@@ -47,11 +47,12 @@ RECEIPT_FILE = "release.json"
 PUBLISH_RECEIPT_SCHEMA = "bawthub.image-publish-receipt/v1"
 PUBLISH_RECEIPT_FILE = "publish-receipt.json"
 DEPLOYABLE_RECEIPT_STATUSES = ("complete",)
-# Public deploy input is a durable release ID. The four identity fields below
-# are derived from the verified release row, never accepted from the caller.
-_DEPLOY_ARGS = {"release_run_id": r"[0-9a-f]{32}"}
-_VERIFIER_ARGS = {"workflow_run_id": r"[0-9]{1,20}", "digest": r"sha256:[0-9a-f]{64}",
-                  "source_sha": r"[0-9a-f]{40}", "version": r"[0-9]+\.[0-9]+\.[0-9]+"}
+# A deploy names only the GitHub run. The four identity fields below come from
+# that run's own receipt, never from the caller.
+_DEPLOY_ARGS = {"workflow_run_id": r"[0-9]{1,20}"}
+_RECEIPT_IDENTITY = {"digest": r"sha256:[0-9a-f]{64}", "source_sha": r"[0-9a-f]{40}",
+                     "version": r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",
+                     "release_request_id": r"[A-Za-z0-9_.-]{0,128}"}
 _ROLLBACK_ARGS = {"deploy_job_id": r"[0-9a-f]{32}"}
 # TASK-1801: a CI-published image is named by its run, source SHA and digest.
 _PUBLISH_ARGS = {"workflow_run_id": r"[0-9]{1,20}", "source_sha": r"[0-9a-f]{40}",
@@ -268,29 +269,31 @@ class GitHubReleaseVerifier(ReleaseVerifier):
         return status in ("identical", "behind") and base == sha, status
 
     def verify(self, spec, args):
-        _require_args(args, _VERIFIER_ARGS)
-        repo, run_id = spec["github_repository"], args["workflow_run_id"]
+        repo, run_id = spec["github_repository"], _require_args(args, _DEPLOY_ARGS)["workflow_run_id"]
         run = self._run(spec, run_id, "workflow_dispatch")
         receipt = self.latest_receipt(repo, run_id, run.get("run_attempt"))
         if receipt.get("status") not in DEPLOYABLE_RECEIPT_STATUSES:
             raise ReleaseVerificationError(
                 f"release receipt status is {receipt.get('status')!r}, expected one of {DEPLOYABLE_RECEIPT_STATUSES}")
-        tag = f"v{args['version']}"
-        expected = {"schema": RECEIPT_SCHEMA, "repository": repo,
-                    "workflow_run_id": run_id, "source_sha": args["source_sha"], "version": args["version"],
-                    "tag": tag, "digest": args["digest"], "image_repository": spec["image_repository"],
-                    "base_sha": run.get("head_sha")}
+        found = {key: receipt.get(key) or "" for key in _RECEIPT_IDENTITY}
+        for key, pattern in _RECEIPT_IDENTITY.items():
+            if not isinstance(found[key], str) or not re.fullmatch(pattern, found[key]):
+                raise ReleaseVerificationError(f"release receipt {key} {receipt.get(key)!r} is invalid")
+        tag, image_ref = f"v{found['version']}", f"{spec['image_repository']}@{found['digest']}"
+        expected = {"schema": RECEIPT_SCHEMA, "repository": repo, "workflow_run_id": run_id, "tag": tag,
+                    "image_repository": spec["image_repository"], "base_sha": run.get("head_sha")}
+        if receipt.get("image_ref"):
+            expected["image_ref"] = image_ref
         for key, want in expected.items():
             if receipt.get(key) != want:
                 raise ReleaseVerificationError(f"release receipt {key} is {receipt.get(key)!r}, expected {want!r}")
-        if self._read(self._github.tag_commit, repo, tag) != args["source_sha"]:
+        if self._read(self._github.tag_commit, repo, tag) != found["source_sha"]:
             raise ReleaseVerificationError(f"tag {tag} does not resolve to source_sha")
         return {"github_repository": repo, "workflow_run_id": run_id,
                 "workflow_run_attempt": str(receipt.get("workflow_run_attempt", "")),
                 "workflow_run_url": run.get("html_url", ""), "workflow_path": spec["workflow_path"],
-                "trigger_sha": run.get("head_sha"), "source_sha": args["source_sha"], "version": args["version"],
-                "tag": tag, "digest": args["digest"], "image_repository": spec["image_repository"],
-                "image_ref": f"{spec['image_repository']}@{args['digest']}",
+                "trigger_sha": run.get("head_sha"), **found, "tag": tag,
+                "image_repository": spec["image_repository"], "image_ref": image_ref,
                 "receipt_status": receipt["status"],
                 "verified_at": datetime.now(timezone.utc).isoformat()}
 
@@ -314,9 +317,8 @@ def rollback_binding(store, spec: dict, args: dict) -> dict:
             "to_release": previous.get("release")}
 
 
-def bind_image_invocation(*, spec: dict, args: dict, store, releases, executor,
-                          verifier: ReleaseVerifier) -> dict:
-    """Bind a verified release ID to the existing immutable-image worker."""
+def bind_image_invocation(*, spec: dict, args: dict, store, executor, verifier: ReleaseVerifier) -> dict:
+    """Bind a verified GitHub run to the existing immutable-image worker."""
     current = executor.inspect_target_image(spec)
     if spec["action"] == DEPLOY_ACTION and spec.get("binding") == BINDING_CI_PUBLISH:
         release = verifier.verify_publish(spec, _require_args(args, _PUBLISH_ARGS))
@@ -328,22 +330,9 @@ def bind_image_invocation(*, spec: dict, args: dict, store, releases, executor,
         release["expected_current_image_id"] = current
         return {"release": release}
     if spec["action"] == DEPLOY_ACTION:
-        _require_args(args, _DEPLOY_ARGS)
-        try:
-            binding = releases.verified_binding(args["release_run_id"])
-        except ValueError as exc:
-            raise ReleaseVerificationError(str(exc)) from exc
-        if (binding["github_repository"] != spec["github_repository"]
-                or binding["workflow_path"] != spec["workflow_path"]
-                or binding["image_repository"] != spec["image_repository"]):
-            raise ReleaseVerificationError("release run is bound to another deploy target")
-        derived = {key: binding[key] for key in _VERIFIER_ARGS}
-        release = verifier.verify(spec, derived)
-        for key in ("workflow_run_id", "workflow_run_attempt", "source_sha", "version",
-                    "tag", "digest", "image_repository", "trigger_sha"):
-            if str(release.get(key)) != str(binding.get(key)):
-                raise ReleaseVerificationError(f"GitHub verification differs from release run: {key}")
-        release["release_run_id"] = args["release_run_id"]
+        release = verifier.verify(spec, args)
+        if release.get("workflow_run_id") != args["workflow_run_id"]:
+            raise ReleaseVerificationError("release verification answered for another run")
         release["expected_current_image_id"] = current
         return {"release": release}
     if spec["action"] == ROLLBACK_ACTION:
@@ -360,14 +349,15 @@ def binding_matches_args(snapshot: dict) -> bool:
     if action == DEPLOY_ACTION and snapshot["spec"].get("binding") == BINDING_CI_PUBLISH:
         release = snapshot.get("release") or {}
         return ("rollback" not in snapshot and set(args) == set(_PUBLISH_ARGS)
-                and release.get("binding") == BINDING_CI_PUBLISH and "release_run_id" not in release
+                and release.get("binding") == BINDING_CI_PUBLISH
                 and all(release.get(key) == args.get(key) for key in _PUBLISH_ARGS)
                 and release.get("version") == f"sha-{args.get('source_sha')}"
                 and release.get("image_ref") == f"{snapshot['spec']['image_repository']}@{args.get('digest')}")
     if action == DEPLOY_ACTION:
         release = snapshot.get("release") or {}
-        return ("rollback" not in snapshot and set(args) == set(_DEPLOY_ARGS)
-                and release.get("release_run_id") == args.get("release_run_id"))
+        return ("rollback" not in snapshot and set(args) == set(_DEPLOY_ARGS) and "binding" not in release
+                and release.get("workflow_run_id") == args.get("workflow_run_id")
+                and release.get("image_ref") == f"{snapshot['spec']['image_repository']}@{release.get('digest')}")
     if action == ROLLBACK_ACTION:
         return "release" not in snapshot and (snapshot.get("rollback") or {}).get("deploy_job_id") == args.get("deploy_job_id")
     return "release" not in snapshot and "rollback" not in snapshot

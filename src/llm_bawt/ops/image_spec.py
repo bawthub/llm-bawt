@@ -38,7 +38,7 @@ def validate_image_spec(spec: dict) -> dict:
     # TASK-1811: the row's probe is the only post-swap verification.
     if "health_probe" not in spec:
         raise ValueError("image spec requires health_probe")
-    # TASK-1801: what a deploy binds to: a release-run row (default) or a CI
+    # TASK-1801: what a deploy binds to: a release run (default) or a CI
     # publish run whose receipt names the digest.
     if spec.get("binding", BINDING_RELEASE_RUN) not in IMAGE_BINDINGS:
         raise ValueError("image spec binding must be one of " + ", ".join(sorted(IMAGE_BINDINGS)))

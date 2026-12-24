@@ -80,7 +80,6 @@ def ops_run_receipt(result: dict[str, Any], idempotency_key: str, *,
     return {
         "id": result["id"],
         "job_id": result["id"],
-        "release_id": result.get("release_id"),
         "operation": result["operation"],
         "state": result["state"],
         "submitted_at": result["submitted_at"],

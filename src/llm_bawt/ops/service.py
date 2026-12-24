@@ -22,8 +22,6 @@ from .gpu_reconcile import is_gpu_reconcile, nested_gpu_reconcile
 from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, occupancy_reader, override_requested,
                           recreate_houses, release_houses, reservations, reserve_houses)
 from .self_target import SelfTargetError
-from .release_spec import RELEASE_EXECUTOR_KIND
-from .release_store import ReleaseStore
 from .release import GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier
 from .models import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsOperation)
@@ -81,7 +79,7 @@ class _NoTargetReads:
 class OpsService:
     def __init__(self, store: OpsStore, *, executor: Executor | None = None,
                  release_verifier: ReleaseVerifier | None = None,
-                 release_store: ReleaseStore | None = None, quiesce_driver=None,
+                 quiesce_driver=None,
                  admission_only: bool = False, preparer=None, house_occupancy=None,
                  restart_announcer=None):
         """``admission_only`` (the app, TASK-1169 S3): this service admits and
@@ -94,7 +92,6 @@ class OpsService:
         # Only the reconciler process drives quiesce jobs (TASK-1233); every
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
-        self.releases = release_store or ReleaseStore(None, engine=store.engine)
         self.release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
         # TASK-2100: ``house -> occupancy reasons``; tests inject one.
@@ -351,12 +348,7 @@ class OpsService:
             except IdempotencyConflict as exc:
                 raise OpsDispatchError("idempotency_conflict", str(exc)) from exc
             # Including queued: a replay is a read, not another submission.
-            result = existing.to_api()
-            saved = json.loads(existing.invocation_snapshot_json or "{}")
-            if actions.for_snapshot(saved).executor_kind == RELEASE_EXECUTOR_KIND:
-                release = self.releases.get_by_parent_job(existing.id)
-                result["release_id"] = release.id if release else None
-            return result
+            return existing.to_api()
         if snapshot is None and actions.for_operation(self.store.get_operation_by_slug(operation_slug)).approval_only:
             # Refused before prepare_invocation, which would start the sealed
             # source check for a caller that can never run it.
@@ -414,11 +406,7 @@ class OpsService:
         # reconciler, woken by the create notify, dispatches it (TASK-1169 S3b).
         if not self.admission_only:
             self._dispatch_queued(job)
-        result = self.store.get_job(job.id).to_api()
-        if op.executor_kind == RELEASE_EXECUTOR_KIND:
-            release = self.releases.get_by_parent_job(job.id)
-            result["release_id"] = release.id if release else None
-        return result
+        return self.store.get_job(job.id).to_api()
 
     def _gpu_voice_target(self, snapshot, *, live):
         executor = self._resolve_executor(snapshot["execution"]["executor_kind"])

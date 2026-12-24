@@ -1080,9 +1080,10 @@ BawtHub `make pocket-up BAWTHUB_POCKET_TTS_IMAGE=<repo>@<verified digest>`.
 
 ## Durable one-command BawtHub release orchestration (TASK-1030)
 
-`bawthub.release-prod` is a typed release executor operation. It is not a shell,
-SSH, Make, Docker-build, or generic GitHub executor. One approved call starts one
-durable parent ops job and one `ops_release_runs` row. The caller supplies only:
+`bawthub.release-prod` builds a release from an approved commit and deploys it,
+under one approval. The build steps live in the BawtHub repository, in
+`scripts/release_build.py` (TASK-4055); llm-bawt runs that script as an ordinary
+job and owns the approval and the deploy. The caller supplies only:
 
 ```json
 {
@@ -1095,83 +1096,70 @@ durable parent ops job and one `ops_release_runs` row. The caller supplies only:
 }
 ```
 
-`bump` defaults to `patch`. The agent does
-not dispatch Actions, find a run, download a receipt, transcribe a digest, create
-a deploy job, poll either job, or recover a partial release. The parent job stays
-active while the server-owned coordinator advances this lifecycle:
+`bump` defaults to `patch`. The repository, workflow, branch and script path come
+from the catalog definition, never from the caller. The job stays running while
+the release moves through:
 
 ```text
 PREFLIGHT -> DISPATCHING_BUILD -> BUILDING
-          -> BUILD_FAILED_SAFE | BUILD_PARTIAL | BUILD_COMPLETE
+          -> BUILD_FAILED_SAFE | BUILD_CANCELLED | BUILD_COMPLETE
 BUILD_COMPLETE -> DEPLOYING | DEPLOY_DECLINED
 DEPLOYING -> DEPLOYED | DEPLOY_FAILED_RESTORED | DEPLOY_DECLINED
-any uncertain external side effect -> LOST_REQUIRES_INSPECTION
+anything that can't be read back -> LOST_REQUIRES_INSPECTION
 ```
 
-The release run is the orchestration source of truth and has append-only events,
-a lease/claim for multi-process reconciliation, the parent ops job id, a unique
-`release_request_id`, exact remote source SHA, GitHub workflow run/attempt,
-verified receipt, deployability, and child deploy job id. Transitions are compare-and-swap updates. State is persisted before each
-external side effect. App or reconciler restarts resume from the row; agent polling
-is never the scheduler.
+The ops job is the only record. Its summary (steps, GitHub run, version, digest,
+deploy job, error) is in `progress_json` while it runs and in `output_tail` once it
+ends; the Releases page reads it from there.
 
-### Build authorization, source authority, and dispatch correlation
+### The build container
 
-The ordinary fail-closed `ops_run` approval is the **build and deploy authorization**.
-Before that approval is shown, read-only preflight resolves the canonical remote
-BawtHub branch head through a dedicated `github-release-dispatch` credential.
-Echo working trees are not consulted: dirty, ahead, behind, divergent, or absent
-local clones cannot alter a remote release. The immutable approval snapshot
-includes that SHA and the release plan. A release never reads or tags llm-bawt.
+`ReleaseExecutor.dispatch` reads the script at the approved commit through GitHub,
+copies it into one container named after the job, and sends the
+`github-release-dispatch` token as the first line on stdin. The token is never in
+the arguments, environment, mounts or logs. The container uses the ops worker
+image, an unprivileged user and no Docker socket.
 
-GitHub `workflow_dispatch` does not return a run id. The coordinator therefore
-creates one unique `release_request_id`, passes it as a workflow input, requires it
-in the workflow `run-name` and receipt, and persists dispatch intent before the
-HTTP request. A missing/ambiguous dispatch response is reconciled by that exact
-correlation before any retry. Zero matches remains pending or fails safe after a
-bounded window; multiple matches are `LOST_REQUIRES_INSPECTION`. Never redispatch
-merely because the run id was not returned.
-
-Workflow receipts are attempt-aware and bind request id, repository, workflow,
-run id, run attempt, source SHA, semantic version/tag and image digest. The
-coordinator verifies this identity before a release becomes deployable. A rerun
-uses GitHub's rerun-failed-jobs API only for a classified-safe failed job and stays
-on the same release row, run id, version and tag. It never dispatches a second
-workflow and never increments semver again. Only a `complete` receipt is
-deployable. Recovery never runs `make rebuild-prod`, `make snapshot-rebuild`, or
-`make -o version-release snapshot-rebuild`.
+The script refuses to build if the branch moved after the approval, dispatches the
+workflow with a unique `release_request_id`, finds the run by that id, reruns
+failed jobs on the same run where that is safe, and prints one JSON line per step.
+Its last line is the outcome. A service restart doesn't touch the container: the
+next pass reads the same lines. A job is never given a second container.
 
 ### The release approval covers the deploy
 
-There is no second approval. A release may build and deploy only when its parent
-job carries recorded authority: an approved `ops_run` request from the same bot,
+There is no second approval. A release builds and deploys only when its job
+carries recorded authority: an approved `ops_run` request from the same bot,
 user and turn, or an authenticated operator Run, whose stored snapshot and
-arguments equal the job's. Preflight checks this before anything is built, and it
-is checked again before the deploy is prepared and before it is dispatched. A
-`bawthub.release-prod` job sent to `POST /v1/ops/jobs` records no authority, so it
-ends `BUILD_FAILED_SAFE` with `release_authority_invalid`.
+arguments equal the job's. This is checked before anything is built and again
+before the deploy is prepared. A `bawthub.release-prod` job sent to
+`POST /v1/ops/jobs` records no authority, so it ends `BUILD_FAILED_SAFE` with
+`release_authority_invalid`.
 
-The approval snapshot freezes the source SHA, the running production image and the
+The approval freezes the source commit, the running production image and the
 deploy operation's revision. If either of the last two changed during the build,
-the verified release stays undeployed and the parent ends `DEPLOY_DECLINED`.
+the finished build stays undeployed and the job ends `DEPLOY_DECLINED`.
 
-The coordinator then creates exactly one child
-`bawthub.deploy-prod-image` job with a deterministic idempotency key. The existing
-credential-free, network-disabled Docker worker remains the only production
-mutator. Its release verifier loads the stored release by `release_run_id` and
-re-verifies the frozen receipt binding; agents no longer supply workflow run id,
-digest, SHA, or version. A known failed deployment with verified restoration maps
-to `DEPLOY_FAILED_RESTORED`; an ambiguous deploy remains
-`LOST_REQUIRES_INSPECTION` and is never blindly retried. Parent success requires
-the child job to succeed and final production health/identity to equal the
-approved SHA, version, digest and workflow run.
+The script never says what to deploy. `bawthub.deploy-prod-image` takes only a
+GitHub `workflow_run_id`; its verifier reads that run's own receipt and tag for the
+version, commit and digest. The release goes ahead only if the receipt carries its
+request id and approved commit, and then creates exactly one child deploy job. A
+failed deploy that restored the old container ends `DEPLOY_FAILED_RESTORED`; an
+unclear one ends `LOST_REQUIRES_INSPECTION` and is not retried. Success requires
+production to report the approved version, commit, digest and run.
+
+### Recovering a lost or declined release
+
+Nothing resumes by itself. When the build finished, or may still finish, the job's
+error text names the one step: run `bawthub.deploy-prod-image` with that
+`workflow_run_id` (with the version and digest once they are verified). It takes
+its own approval. If no run is known, look on GitHub for the run whose name
+contains the release request id before starting another release.
 
 The Actions credential is separate from `github-release` (read-only verification)
-and `ghcr-pull` (registry pull). It is least-privilege Actions read/write plus
-Contents read on the release repositories. The release executor runs in the
-reconciler (the app is admission-only since TASK-1169 S3); no GitHub credential enters the Docker
-worker. The operation ships disabled: implementing or enabling it
-authorizes no live release.
+and `ghcr-pull` (registry pull). It needs Actions read/write and Contents read on
+the release repository. The Docker deploy worker gets no GitHub credential. The
+operation ships disabled.
 
 ## Approval integration
 

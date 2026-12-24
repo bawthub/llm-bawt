@@ -32,6 +32,7 @@ from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACC
                      OpsOperationRevision)
 from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
+from .release_view import RELEASE_OUTPUT_SCHEMA, RELEASE_UNIT_PREFIX
 from .sequence import initial_ledger, interrupted, read_ledger
 from .validation import canonical_json, validate_catalog
 
@@ -520,14 +521,16 @@ class OpsStore(DatabaseStore):
                 .order_by(OpsJob.submitted_at.desc()).limit(limit)).all())
 
     @staticmethod
-    def _job_filters(operation_slug=None, state=None):
-        return ([OpsJob.operation_slug == operation_slug] if operation_slug else []) + ([OpsJob.state == state] if state else [])
+    def _job_filters(operation_slug=None, state=None, releases=False):
+        return ([OpsJob.operation_slug == operation_slug] if operation_slug else []) + (
+            [OpsJob.state == state] if state else []) + (
+            [OpsJob.host_unit_name.startswith(RELEASE_UNIT_PREFIX)] if releases else [])
 
-    def list_jobs(self, *, operation_slug=None, state=None, limit=50, offset=0):
+    def list_jobs(self, *, operation_slug=None, state=None, releases=False, limit=50, offset=0):
         if self.engine is None:
             return []
         with Session(self.engine) as session:
-            return list(session.exec(select(OpsJob).where(*self._job_filters(operation_slug, state))
+            return list(session.exec(select(OpsJob).where(*self._job_filters(operation_slug, state, releases))
                 .order_by(OpsJob.submitted_at.desc(), OpsJob.id.desc()).offset(offset).limit(limit)).all())
 
     def find_succeeded_job(self, *, operation_slug, args_json, operation_version, image_id):
@@ -562,11 +565,11 @@ class OpsStore(DatabaseStore):
             session.commit()
         return self.get_job(job_id)
 
-    def count_jobs(self, *, operation_slug=None, state=None):
+    def count_jobs(self, *, operation_slug=None, state=None, releases=False):
         if self.engine is None:
             return 0
         with Session(self.engine) as session:
-            return session.exec(select(func.count()).select_from(OpsJob).where(*self._job_filters(operation_slug, state))).one()
+            return session.exec(select(func.count()).select_from(OpsJob).where(*self._job_filters(operation_slug, state, releases))).one()
 
     def claim_job(self, job_id, *, max_concurrent=None):
         """QUEUED -> DISPATCHING atomically, reserving its execution slots.
@@ -592,7 +595,8 @@ class OpsStore(DatabaseStore):
                 return False
             if slot_cap_reached(slot_holders(conn, job.operation_slug), max_concurrent):
                 return False
-            values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None,
+            prefix = RELEASE_UNIT_PREFIX if snapshot.get("execution", {}).get("executor_kind") == EXECUTOR_RELEASE else "llm-bawt-ops-"
+            values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"{prefix}{job_id}", error_text=None,
                           progress_json=None)
             conditions = [OpsJob.id == job_id, OpsJob.state == JOB_QUEUED]
             result = session.execute(update(OpsJob).where(*conditions)
@@ -602,7 +606,7 @@ class OpsStore(DatabaseStore):
             session.commit()
             return result.rowcount == 1
 
-    def _transition(self, job_id, from_states, values):
+    def _transition(self, job_id, from_states, values, *, wake=False):
         if self.engine is None:
             return None
         with Session(self.engine) as session:
@@ -611,6 +615,8 @@ class OpsStore(DatabaseStore):
                                      .values(**values).execution_options(synchronize_session=False))
             if result.rowcount == 1 and "state" in values and old_state != values["state"]:
                 append_job_transition(getattr(self, "events", None), session.connection(), session.get(OpsJob, job_id))
+            elif result.rowcount == 1 and wake:
+                notify_in_transaction(session.connection())
             session.commit()
         return self.get_job(job_id)
 
@@ -630,7 +636,9 @@ class OpsStore(DatabaseStore):
     def mark_progress(self, job_id, progress):
         """Record a running job's latest progress (TASK-3262); None clears it."""
         value = canonical_json(progress) if progress else None
-        return self._transition(job_id, JOB_OPEN_STATES, {"progress_json": value})
+        # A release's steps are on screen; a test run's admission waits are not.
+        return self._transition(job_id, JOB_OPEN_STATES, {"progress_json": value},
+                                wake=(progress or {}).get("schema") == RELEASE_OUTPUT_SCHEMA)
 
     def mark_terminal(self, job_id, *, state, exit_code=None, output_tail=None, error_text=None, started_at=None,
                       finished_at=None, sequence=None):

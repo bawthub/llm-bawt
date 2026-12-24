@@ -21,8 +21,8 @@ def database_engine():
 
 
 def build_full_service():
-    """The ops service's full OpsService: executors, the release coordinator,
-    the quiesce driver and its own approval store. Returns (service, approvals)."""
+    """The ops service's full OpsService: executors, the quiesce
+    driver and its own approval store. Returns (service, approvals)."""
     from ..approval_policy_store import ToolApprovalPolicyStore
     from ..utils.alembic_state import upgrade_on_startup
     from ..utils.config import Config

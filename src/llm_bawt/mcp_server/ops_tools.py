@@ -186,7 +186,7 @@ async def ops_run(
             returns the pre-existing job without re-dispatching.
 
     Returns:
-        Job metadata (`job_id`, optional `release_id`, state). Errors carry
+        Job metadata (`job_id`, state). Errors carry
         a machine-readable code; inspect it rather than retrying blindly.
     """
     if not operation or not isinstance(operation, str):

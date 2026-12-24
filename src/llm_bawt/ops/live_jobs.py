@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .quiesce_status import attach_members
-from .release_status import attach_release_status
 
 logger = logging.getLogger(__name__)
 
@@ -81,5 +80,5 @@ def live_jobs_snapshot(store: Any) -> list[dict]:
     """All nonterminal jobs plus fresh outcomes, unpaginated."""
     since = datetime.now(timezone.utc) - timedelta(seconds=RECENT_TERMINAL_SECONDS)
     rows = store.find_active_jobs(limit=None, recent_terminal_since=since)
-    jobs = attach_release_status(store.engine, [r.to_api(include_output=False) for r in rows])
+    jobs = [r.to_api(include_output=False) for r in rows]
     return attach_members(store.engine, attach_caller_task(store.engine, jobs))

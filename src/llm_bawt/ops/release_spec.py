@@ -1,31 +1,27 @@
-"""Operator-pinned spec for the durable BawtHub release operation (TASK-1030).
+"""Operator-pinned spec of the frontend release operation (TASK-1030).
 
-A ``release_orchestrate`` catalog row carries no command at all: every remote
-identity (repositories, workflow, branches, image repository and the follow-up
-deploy operation) is fixed in the reviewed spec, never in job arguments. Only
+A ``release_orchestrate`` catalog row carries no command: the repository, the
+script and workflow in it, the branch, the image repository and the follow-up
+deploy operation are fixed in the reviewed spec, never in job arguments. Only
 ``executor_kind="release"`` may carry this spec, and that executor accepts no
-other spec. Kept free of executor/coordinator imports to avoid a cycle.
+other. Kept free of executor imports to avoid a cycle.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 RELEASE_ACTION = "release_orchestrate"
 RELEASE_EXECUTOR_KIND = "release"
 
-_REPOSITORY = r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*"
-_BRANCH = r"[A-Za-z0-9][A-Za-z0-9_./-]{0,99}"
 RELEASE_SPEC_PATTERNS = {
-    "github_repository": _REPOSITORY,
+    "github_repository": r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*",
+    "script_path": r"scripts/[A-Za-z0-9_-]+\.py",
     "workflow_path": r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml",
-    "canonical_branch": _BRANCH,
+    "canonical_branch": r"[A-Za-z0-9][A-Za-z0-9_./-]{0,99}",
     "image_repository": r"ghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*",
     "deploy_operation": r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
 }
-
-
-def is_release_spec(spec: object) -> bool:
-    return isinstance(spec, dict) and spec.get("action") == RELEASE_ACTION
 
 
 def validate_release_spec(spec: dict) -> dict:
@@ -40,17 +36,10 @@ def validate_release_spec(spec: dict) -> dict:
     return spec
 
 
-def workflow_file(spec_or_path: dict | str) -> str:
-    """GitHub's workflow API takes the file name, not the repository path."""
-    path = spec_or_path["workflow_path"] if isinstance(spec_or_path, dict) else spec_or_path
-    return path.rsplit("/", 1)[-1]
+def release_request_id(job_id: str) -> str:
+    """What names a job's GitHub run and its receipt."""
+    return "release-" + hashlib.sha256(f"github:{job_id}".encode()).hexdigest()[:32]
 
 
-__all__ = [
-    "RELEASE_ACTION",
-    "RELEASE_EXECUTOR_KIND",
-    "RELEASE_SPEC_PATTERNS",
-    "is_release_spec",
-    "validate_release_spec",
-    "workflow_file",
-]
+__all__ = ["RELEASE_ACTION", "RELEASE_EXECUTOR_KIND", "RELEASE_SPEC_PATTERNS", "release_request_id",
+           "validate_release_spec"]

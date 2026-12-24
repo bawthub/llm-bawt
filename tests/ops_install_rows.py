@@ -74,9 +74,9 @@ _IMAGE_SEEDS: list[dict[str, Any]] = [
         "command_script": _spec(action="deploy_image", **_PROD_TARGET),
         "args_schema_json": _schema(
             {
-                "release_run_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                "workflow_run_id": {"type": "string", "pattern": "^[0-9]{1,20}$"},
             },
-            required=["release_run_id"],
+            required=["workflow_run_id"],
         ),
         "args_defaults_json": _defaults(),
         "timeout_seconds": 900,
@@ -364,7 +364,7 @@ _POCKET_SEEDS: list[dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------------------
-# One-command release: a durable coordinator, never a shell or local clone.
+# One-command release: the approved commit's own build script, never a local clone.
 # A release approval delegates deploy only after build and target verification.
 # ---------------------------------------------------------------------------
 
@@ -386,6 +386,7 @@ _RELEASE_SEEDS: list[dict[str, Any]] = [
             github_repository="bawthub/bawthub",
             workflow_path=".github/workflows/release-frontend.yml",
             canonical_branch="main",
+            script_path="scripts/release_build.py",
             image_repository="ghcr.io/bawthub/frontend",
             deploy_operation="bawthub.deploy-prod-image",
         ),
