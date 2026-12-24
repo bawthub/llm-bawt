@@ -17,6 +17,8 @@ from sqlmodel import Session, select
 from llm_bawt.bot_tags.facade import TagPolicyUnavailable
 from llm_bawt.bot_tags.vocabulary import TAG_SLUG
 
+from ...entity_presentation import EntityPresentationResolver
+from ...message_authorship import AuthorReference
 from ..dependencies import get_service, get_tool_approval_policy_store, get_turn_log_store
 from ..context_trend import load_context_trend
 from ..turn_duration_stats import load_turn_duration_stats
@@ -184,17 +186,31 @@ def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]
     return {pair for pair, key in stored.items() if key in hidden}
 
 
-def _trigger_authors(store: TurnLogStore, turns: list) -> dict[tuple[str, str], dict]:
-    """Who wrote each turn's trigger message. Never raises."""
-    if store.engine is None:
-        return {}
+def _trigger_authors(store: TurnLogStore, turns: list, live=None) -> dict[str, dict]:
+    """Who wrote each turn's trigger message, keyed by turn id. Never raises.
+
+    The same envelope history and ``turn_start`` carry, so a chat that rebuilds
+    the message from its turn names the sender as a reload would (TASK-4036). A
+    running turn whose message isn't saved yet uses what ``turn_start`` said.
+    """
+    shown: dict[str, dict] = {}
     try:
         with store.engine.connect() as conn:
-            return trigger_authors(conn, (
+            saved = trigger_authors(conn, (
                 (getattr(t, "bot_id", None), getattr(t, "trigger_message_id", None)) for t in turns))
+        refs = {key: AuthorReference(a["entity_type"], a["entity_id"]) for key, a in saved.items()}
+        cards = EntityPresentationResolver(store.engine).resolve_many_safe(refs.values()) if refs else {}
+        for t in turns:
+            ref = refs.get((getattr(t, "bot_id", None), getattr(t, "trigger_message_id", None)))
+            if ref is not None:
+                shown[t.id] = cards[(ref.entity_type, ref.entity_id)]
     except Exception:
         log.warning("Trigger author lookup unavailable", exc_info=True)
-        return {}
+    if live is not None:
+        for t in turns:
+            if t.id not in shown and getattr(t, "ended_at", None) is None and (author := live.author(t.id)):
+                shown[t.id] = author
+    return shown
 
 
 def _turn_workers(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
@@ -498,7 +514,7 @@ def list_turn_logs(
         log.warning("Active turn durable sessions unavailable", exc_info=True)
         active_sessions = {}  # unknown session is fail-closed at submit, not idle
     hidden_triggers = _hidden_trigger_ids(store, rows)
-    authors = _trigger_authors(store, rows)
+    authors = _trigger_authors(store, rows, live_phases)
     items = []
     for row in rows:
         tool_call_count = live_tool_counts.get(row.id, 0)
@@ -528,7 +544,7 @@ def list_turn_logs(
                 agent_session_key=getattr(row, "agent_session_key", None),
                 agent_request_id=getattr(row, "agent_request_id", None),
                 trigger_message_id=getattr(row, "trigger_message_id", None),
-                trigger_author=authors.get((row.bot_id, getattr(row, "trigger_message_id", None))),
+                trigger_author=authors.get(row.id),
                 trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden_triggers,
                 session_id=active_sessions.get(row.id),
                 assistant_message_id=getattr(row, "assistant_message_id", None),

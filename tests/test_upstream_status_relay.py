@@ -86,6 +86,37 @@ def test_live_phase_ignores_phaseless_and_unrelated_events():
     assert phases.get("t1") is None
 
 
+def test_a_turn_list_names_the_sender_before_the_message_is_saved():
+    from llm_bawt.service.routes.turn_logs import _trigger_authors
+
+    author = {"entity_type": "user", "entity_id": "pat", "display_name": "Pat", "status": "canonical"}
+    phases = LiveTurnPhases()
+    phases.observe({"_type": "turn_start", "turn_id": "t1", "author": author})
+    phases.observe({"_type": "turn_start", "turn_id": "t2"})
+    phases.observe(_status("t1", "reasoning"))
+    turns = [SimpleNamespace(id=t, bot_id="b", trigger_message_id=f"m-{t}", ended_at=None) for t in ("t1", "t2")]
+
+    # The messages lookup being unavailable must not lose the live author.
+    assert _trigger_authors(SimpleNamespace(engine=None), turns, phases) == {"t1": author}
+    phases.observe({"_type": "turn_complete", "turn_id": "t1"})
+    assert phases.author("t1") is None
+
+
+def test_a_saved_sender_carries_the_same_card_as_history(monkeypatch):
+    from contextlib import nullcontext
+
+    from llm_bawt.service.routes import turn_logs
+
+    card = {"entity_type": "user", "entity_id": "pat", "display_name": "Pat", "status": "canonical"}
+    monkeypatch.setattr(turn_logs, "trigger_authors", lambda _conn, pairs: {
+        pair: {"entity_type": "user", "entity_id": "pat"} for pair in pairs if pair[1] == "m1"})
+    monkeypatch.setattr(turn_logs.EntityPresentationResolver, "resolve_many_safe",
+                        lambda _self, refs: {(r.entity_type, r.entity_id): card for r in refs})
+    turns = [SimpleNamespace(id=f"t{n}", bot_id="b", trigger_message_id=f"m{n}", ended_at=None) for n in (1, 2)]
+    store = SimpleNamespace(engine=SimpleNamespace(connect=nullcontext))
+    assert turn_logs._trigger_authors(store, turns) == {"t1": card}
+
+
 def test_live_phase_expires_after_ttl():
     now = [100.0]
     phases = LiveTurnPhases(ttl=10, clock=lambda: now[0])

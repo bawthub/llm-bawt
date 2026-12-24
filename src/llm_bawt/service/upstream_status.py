@@ -139,13 +139,18 @@ class TurnCompactions:
 
 
 class LiveTurnPhases:
-    """Latest transient phase per in-flight turn, fed by the unified drain."""
+    """Latest transient phase per in-flight turn, fed by the unified drain.
+
+    Also keeps the author ``turn_start`` announced: a turn list can be read
+    before the message row that names its sender is saved.
+    """
 
     def __init__(self, *, ttl: float = LIVE_PHASE_TTL_SECONDS, clock=time.time) -> None:
         self._ttl = ttl
         self._clock = clock
         self._lock = threading.Lock()  # drain on the loop, reads in threadpool
         self._phases: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._authors: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def observe(self, event: dict[str, Any]) -> None:
         turn_id = event.get("turn_id")
@@ -159,22 +164,35 @@ class LiveTurnPhases:
             with self._lock:
                 self._phases[turn_id] = (self._clock() + self._ttl, phase)
                 self._prune_locked()
+        elif kind == "turn_start" and event.get("author"):
+            with self._lock:
+                self._authors[turn_id] = (self._clock() + self._ttl, event["author"])
+                self._prune_locked()
         elif kind == "turn_complete":
             with self._lock:
                 self._phases.pop(turn_id, None)
+                self._authors.pop(turn_id, None)
 
     def get(self, turn_id: str) -> dict[str, Any] | None:
+        return self._read(self._phases, turn_id)
+
+    def author(self, turn_id: str) -> dict[str, Any] | None:
+        """The trigger's author envelope, as ``turn_start`` carried it."""
+        return self._read(self._authors, turn_id)
+
+    def _read(self, entries: dict[str, tuple[float, dict[str, Any]]], turn_id: str) -> dict[str, Any] | None:
         with self._lock:
-            entry = self._phases.get(turn_id)
+            entry = entries.get(turn_id)
             if entry is None:
                 return None
-            expires_at, phase = entry
+            expires_at, value = entry
             if expires_at <= self._clock():
-                del self._phases[turn_id]
+                del entries[turn_id]
                 return None
-            return dict(phase)
+            return dict(value)
 
     def _prune_locked(self) -> None:
         now = self._clock()
-        for turn_id in [t for t, (exp, _p) in self._phases.items() if exp <= now]:
-            del self._phases[turn_id]
+        for entries in (self._phases, self._authors):
+            for turn_id in [t for t, (exp, _v) in entries.items() if exp <= now]:
+                del entries[turn_id]
