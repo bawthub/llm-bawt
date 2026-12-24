@@ -47,9 +47,6 @@ retained[]}`; `retained` lists the manifest's retained and unknown entries so
 nothing outside the purge is presented as erased. Any refusal rolls back the
 whole transaction: there is never a partial profile delete.
 
-`runtime_settings.purge_bot_data` remains an unconfirmed internal primitive for
-tests and maintenance; no HTTP route reaches it without the guard.
-
 Orphan storage (no profile) is not purged here; System → Clean up orphans
 handles profile-less, non-private storage.
 

@@ -562,54 +562,6 @@ class BotProfileStore(DatabaseStore):
         return seeded
 
 
-def purge_bot_data(config: Config, slug: str) -> dict[str, Any]:
-    """Purge exact-bot conversation/configuration data, with or without a profile.
-
-    Delete partition rows, sessions, bot-typed entity data and bot-owned jobs.
-    Preserve bot_profiles itself, cross-bot delivery receipts, completed session
-    outbox history, profile-change audit and runs owned by shared/other jobs.
-    A retained job-run status is historical metadata, not proof of cancellation.
-    Shared content-addressed blobs are not exclusively owned by this bot.
-
-    Unconfirmed internal primitive: HTTP routes use bot_purge_execute, which
-    requires a fresh preview digest and the protected/active guards.
-    """
-    from sqlalchemy import create_engine as _create_engine
-
-    normalized = (slug or "").strip().lower()
-    if not normalized:
-        return {"error": "Invalid slug"}
-    if not has_database_credentials(config):
-        return {"error": "No database credentials configured"}
-
-    host = getattr(config, "POSTGRES_HOST", "localhost")
-    port = int(getattr(config, "POSTGRES_PORT", 5432))
-    user = getattr(config, "POSTGRES_USER", "llm_bawt")
-    password = getattr(config, "POSTGRES_PASSWORD", "")
-    database = getattr(config, "POSTGRES_DATABASE", "llm_bawt")
-    from urllib.parse import quote_plus as _qp
-    url = f"postgresql+psycopg2://{_qp(user)}:{_qp(password)}@{host}:{port}/{database}"
-    engine = _create_engine(url, echo=False)
-
-    result: dict[str, Any] = {"slug": normalized, "dropped_tables": [], "deleted_rows": {}}
-
-    try:
-        with engine.connect() as conn:
-            from .prompt_purge import PromptPurgeGuard
-            prompt_purge = PromptPurgeGuard(conn)
-            prompt_purge.guard({normalized})
-            from .bot_purge_execute import delete_scoped_rows
-            result["deleted_rows"].update(delete_scoped_rows(conn, normalized, prompt_purge))
-            conn.commit()
-    finally:
-        engine.dispose()
-
-    from .bot_purge_execute import evict_partition_caches
-    evict_partition_caches(normalized)
-
-    return result
-
-
 def purge_orphaned_shared_rows(config: Config, dry_run: bool = False) -> dict[str, Any]:
     """Separate shared-row purge; never called by the partition cleanup route.
 

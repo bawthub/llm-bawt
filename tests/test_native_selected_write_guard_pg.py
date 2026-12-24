@@ -1,9 +1,8 @@
 """TASK-1907 corrective owner READ inside native-selected DML on private PG.
 
 The purge cases reuse the real selected-native route/coordinator/history
-chain. Only URL construction for the purge's separate engine is redirected to the
-fixture-owned Unix socket; the purge SQL and commit are real. The HTTP purge
-routes refuse mid-turn (TASK-2045), so the race drives the physical primitive.
+chain. The HTTP purge routes refuse mid-turn (TASK-2045), so the race drives the
+purge's row deletion alone, on its own engine; its SQL and commit are real.
 No lock/fence or purge-after-write-snapshot serialization is claimed.
 """
 from __future__ import annotations
@@ -20,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from llm_bawt.memory.message_store import SessionOwnerDenied, SessionOwnerConstraint
 from llm_bawt.message_authorship import AuthorReference
+from tests.bot_purge_rows import purge_rows
 from tests.test_message_native_upsert import FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, one_upsert, row
 from tests.test_message_native_upsert_pg import history_runtime, real_storage
 from tests.test_native_selected_owner_pg import _body, _record, native_runtime, rig
@@ -88,22 +88,17 @@ def supported_purge(native_runtime, rig, monkeypatch, record_property):
     # configuration at the actual settings-route service dependency.
     for name in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE"):
         setattr(native_runtime.service.config, name, getattr(rig.config, name))
-    real_create = sqlalchemy.create_engine
     results = []
 
     def purge():
-        # Production purge constructs a TCP URL; private PG is socket-only.
-        # Redirect only engine construction, never the purge implementation.
-        engine = real_create(rig.engine.url)
+        engine = sqlalchemy.create_engine(rig.engine.url)
         # The HTTP routes now refuse a purge while a turn runs (TASK-2045, 423),
-        # so this mid-turn race drives the unconfirmed physical primitive.
-        from llm_bawt.runtime_settings import purge_bot_data
-        with monkeypatch.context() as patch, capture_sql(engine) as sql, transactions(engine) as tx:
-            patch.setattr(sqlalchemy, "create_engine", lambda *_a, **_k: engine)
-            result = json.loads(json.dumps(purge_bot_data(native_runtime.service.config, rig.bot)))
-        assert result["slug"] == rig.bot
-        assert result["deleted_rows"]["sessions"] == 1
-        assert result["deleted_rows"]["messages"] >= 1
+        # so this mid-turn race drives the row deletion alone.
+        with capture_sql(engine) as sql, transactions(engine) as tx:
+            result = purge_rows(engine, rig.bot)
+        engine.dispose()
+        assert result["sessions"] == 1
+        assert result["messages"] >= 1
         assert tx == ["commit"]
         _record(record_property, "supported_physical_purge_separate_engine", sql)
         record_property("purge_response", json.dumps(result))

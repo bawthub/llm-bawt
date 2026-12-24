@@ -12,6 +12,7 @@ from sqlalchemy import (Column, DateTime, JSON, MetaData, String,
                         Table, create_engine, event, insert, select, text)
 from sqlalchemy.pool import StaticPool
 
+from tests.bot_purge_rows import purge_rows
 from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from llm_bawt.prompt_purge import PromptPurgeGuard
 from llm_bawt.service.routes import inter_bot_deliveries as routes
@@ -208,7 +209,6 @@ def test_purge_child_deletes_roll_back_with_caller_transaction(engine):
 @pytest.fixture
 def purge_runtime(engine, monkeypatch):
     """Run actual purge entrypoints on SQLite with only PG syntax adapted."""
-    import sqlalchemy
     from llm_bawt import runtime_settings
     schedule_tables(engine)
     with engine.begin() as conn:
@@ -234,8 +234,6 @@ def purge_runtime(engine, monkeypatch):
             sql = "SELECT 1"  # SQLite has no table locks; the PG fence is proven in test_bot_tags_pg
         return sql.replace("entity_type::text", "entity_type").replace("btrim(", "trim("), parameters
     event.listen(engine, "before_cursor_execute", translate, retval=True)
-    monkeypatch.setattr(sqlalchemy, "create_engine", lambda *a, **kw: SimpleNamespace(
-        connect=engine.connect, dispose=lambda: None))
     monkeypatch.setattr(runtime_settings, "has_database_credentials", lambda config: True)
     from llm_bawt.utils import db
     monkeypatch.setattr(db, "get_shared_engine", lambda config: engine)
@@ -251,7 +249,7 @@ def test_runtime_purge_entrypoints_guard_before_any_mutation(purge_runtime, clea
         if cleanup:
             runtime.purge_orphaned_shared_rows(config)
         else:
-            runtime.purge_bot_data(config, "test")
+            purge_rows(engine, "test")
     assert not any(sql.lstrip().upper().startswith(("DELETE", "DROP")) for sql in statements)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM messages")).scalar_one() == 1
@@ -263,12 +261,12 @@ def test_runtime_purge_entrypoints_honor_prompt_fk_order(purge_runtime, cleanup)
     runtime, config, engine = purge_runtime
     with engine.begin() as conn:
         conn.execute(text("UPDATE prompt_occurrences SET state='cancelled'"))
-    result = (runtime.purge_orphaned_shared_rows(config) if cleanup else
-              runtime.purge_bot_data(config, "test"))
-    assert result["deleted_rows"]["prompt_occurrences"] == 1
-    assert result["deleted_rows"]["prompt_schedules"] == 1
-    assert result["deleted_rows"]["job_runs"] == 1
-    assert result["deleted_rows"]["scheduled_jobs"] == 1
+    deleted = (runtime.purge_orphaned_shared_rows(config)["deleted_rows"] if cleanup else
+               purge_rows(engine, "test"))
+    assert deleted["prompt_occurrences"] == 1
+    assert deleted["prompt_schedules"] == 1
+    assert deleted["job_runs"] == 1
+    assert deleted["scheduled_jobs"] == 1
 
 
 def test_orphan_cleanup_dry_run_does_not_mutate_active_prompts(purge_runtime):

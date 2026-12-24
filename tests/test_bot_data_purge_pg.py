@@ -2,21 +2,19 @@
 from __future__ import annotations
 
 import uuid
-from types import SimpleNamespace
 
 import pytest
-import sqlalchemy
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
-from llm_bawt import runtime_settings
+from tests.bot_purge_rows import purge_rows
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def purge_db(private_pg, private_module_db, monkeypatch):
+def purge_db(private_pg, private_module_db):
     url = private_url(private_pg, private_module_db)
     admin = create_engine(url)
     schema = "purge_" + uuid.uuid4().hex
@@ -50,17 +48,8 @@ def purge_db(private_pg, private_module_db, monkeypatch):
         ):
             conn.exec_driver_sql(ddl)
 
-    def purge(slug="source"):
-        # Only the existing purge's engine construction is redirected. Every SQL
-        # operation and commit runs on this test-owned private PostgreSQL schema.
-        with monkeypatch.context() as patch:
-            patch.setattr(sqlalchemy, "create_engine", lambda *a, **kw: SimpleNamespace(
-                connect=engine.connect, dispose=lambda: None))
-            patch.setattr(runtime_settings, "has_database_credentials", lambda config: True)
-            return runtime_settings.purge_bot_data(SimpleNamespace(), slug)
-
     try:
-        yield engine, purge
+        yield engine, lambda: purge_rows(engine, "source")
     finally:
         engine.dispose()
         with admin.begin() as conn:
@@ -112,11 +101,11 @@ def test_purge_removes_bot_profile_data_and_sessions_without_requiring_definitio
 ):
     engine, purge = purge_db
     seed(engine, entity_type, keep_profile)
-    result = purge(" SOURCE ")
-    assert result["deleted_rows"]["sessions"] == 3
-    assert result["deleted_rows"]["session_resumption_receipts"] == 1
-    assert result["deleted_rows"]["entity_profiles"] == 1
-    assert result["deleted_rows"]["entity_profile_attributes"] == 1
+    result = purge()
+    assert result["sessions"] == 3
+    assert result["session_resumption_receipts"] == 1
+    assert result["entity_profiles"] == 1
+    assert result["entity_profile_attributes"] == 1
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT id FROM sessions").scalars().all() == ["s-dash"]
         assert conn.exec_driver_sql("SELECT id FROM messages").scalars().all() == ["m-dash"]
@@ -136,14 +125,14 @@ def test_purge_removes_bot_profile_data_and_sessions_without_requiring_definitio
             ]
     # Standalone repair works after profile deletion and is idempotent.
     again = purge()
-    assert all(n == 0 for n in again["deleted_rows"].values())
+    assert all(n == 0 for n in again.values())
 
 
 def test_purge_removes_only_owned_tool_payloads_before_deleting_records(purge_db):
     engine, purge = purge_db
     seed(engine)
     result = purge()
-    assert result["deleted_rows"]["tool_call_result_payloads"] == 1
+    assert result["tool_call_result_payloads"] == 1
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT * FROM tool_call_result_payloads").all() == [(2, "dash payload")]
         assert conn.exec_driver_sql("SELECT id FROM tool_call_records").scalars().all() == [2]
@@ -155,7 +144,7 @@ def test_purge_does_not_require_optional_payload_table(purge_db):
     seed(engine)
     with engine.begin() as conn:
         conn.exec_driver_sql("DROP TABLE tool_call_result_payloads")
-    assert purge()["deleted_rows"]["tool_call_records"] == 1
+    assert purge()["tool_call_records"] == 1
 
 
 def test_purge_preserves_shared_job_history_and_cross_bot_receipts(purge_db):
@@ -165,7 +154,7 @@ def test_purge_preserves_shared_job_history_and_cross_bot_receipts(purge_db):
     with engine.connect() as conn:
         before = {t: conn.exec_driver_sql(f"SELECT * FROM {t} ORDER BY 1").all() for t in tables}
     result = purge()
-    assert result["deleted_rows"]["job_runs"] == 1
+    assert result["job_runs"] == 1
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT id FROM scheduled_jobs").scalars().all() == ["shared"]
         assert conn.exec_driver_sql("SELECT id,status FROM job_runs ORDER BY id").all() == [
