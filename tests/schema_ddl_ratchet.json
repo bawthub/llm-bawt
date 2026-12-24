@@ -53,7 +53,7 @@
   "llm_bawt/skills/sources.py": 1,
   "llm_bawt/skills/store.py": 3,
   "llm_bawt/system_events.py": 1,
-  "llm_bawt/task_chain/schema.py": 7,
+  "llm_bawt/task_chain/schema.py": 5,
   "llm_bawt/utils/alembic_state.py": 1,
   "llm_bawt/utils/schema.py": 8,
   "llm_bawt/vault_import.py": 1,

@@ -68,11 +68,6 @@ _PENDING_CATALOG = text("""
     WHERE status = 'pending' AND proposer_turn_id IS NOT NULL
 """)
 
-_HOLDS = text("""
-    SELECT task_ref, source, ref, expires_at FROM task_chain_holds
-    WHERE released_at IS NULL AND expires_at > now()
-""")
-
 
 def _when(value) -> str:
     return value.strftime("%Y-%m-%d %H:%M UTC") if value is not None else "now"
@@ -123,9 +118,6 @@ def gather(conn) -> Evidence:
         row = batches[turn.turn_id]
         evidence.add_card(turn.task_ref, f"{row['proposed_by']}'s ops catalog edit {row['batch_id'][:8]}"
                                          " is waiting on a person's decision")
-
-    for row in conn.execute(_HOLDS).mappings():
-        evidence.add_card(row["task_ref"], f"{row['source']} {row['ref']} (held until {_when(row['expires_at'])})")
     return evidence
 
 

@@ -9,11 +9,6 @@ card lacks a next event, ``notified`` once its owner was woken, ``escalated``
 once a coordinator was told, ``resolved`` when the card has a next event again
 or closed. At most one open row per card.
 
-``task_chain_holds`` are next events the app can't see by itself (a host job
-queue, a CI run): a runner registers one for a card with an expiry and
-releases it when it finishes. An expired hold counts as gone and rechecks the
-card.
-
 ``task_chain_events`` records each release or restart event once, so its
 WAITING cards are woken once.
 """
@@ -66,25 +61,6 @@ _DDL = {
     "ux_task_chain_breaks_open": """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_task_chain_breaks_open
         ON task_chain_breaks (task_ref) WHERE state <> 'resolved'
-    """,
-    "task_chain_holds": """
-        CREATE TABLE IF NOT EXISTS task_chain_holds (
-            id VARCHAR(64) PRIMARY KEY,
-            task_ref VARCHAR(128) NOT NULL,
-            bot_id VARCHAR(128),
-            source VARCHAR(64) NOT NULL,
-            ref VARCHAR(200) NOT NULL,
-            note TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            expires_at TIMESTAMPTZ NOT NULL,
-            released_at TIMESTAMPTZ,
-            expiry_checked_at TIMESTAMPTZ,
-            UNIQUE (source, ref)
-        )
-    """,
-    "ix_task_chain_holds_live": """
-        CREATE INDEX IF NOT EXISTS ix_task_chain_holds_live
-        ON task_chain_holds (task_ref) WHERE released_at IS NULL
     """,
     "task_chain_events": """
         CREATE TABLE IF NOT EXISTS task_chain_events (

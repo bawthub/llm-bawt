@@ -2,8 +2,7 @@
 
 A card's next event is anything that will act on it without someone having to
 remember: a turn or delivery already working on it, a scheduled wake-up, an
-ops job started from it, a registered external hold, or a WAITING reason tied
-to an event the system tracks. A bot that is still busy (an open turn, a
+ops job started from it, or a WAITING reason tied to an event the system tracks. A bot that is still busy (an open turn, a
 delivery queued to it, an ops job of its own running) is not judged yet: its
 next turn end checks again.
 """
@@ -99,7 +98,7 @@ def missing(card: dict) -> str:
             return (f"WAITING {kind} without a reason naming who acts, and nothing scheduled, "
                     "queued or running on the card")
         return "WAITING with no tracked event, and nothing scheduled, queued or running on the card"
-    return ("IN_PROGRESS with no turn, delivery, wake-up, ops job or hold working on it, "
+    return ("IN_PROGRESS with no turn, delivery, wake-up or ops job working on it, "
             "and its owner is idle")
 
 

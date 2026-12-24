@@ -2,8 +2,8 @@
 
 Woken by commit-wake: each ended turn stages its check row in its terminal
 transaction and notifies, so a pass runs right after the turn commits. The
-loop also wakes at the earliest hold expiry. The backstop timer only repairs a
-missed notification. A failed pass logs and retries; it never kills the loop.
+backstop timer only repairs a missed notification. A failed pass logs and
+retries; it never kills the loop.
 """
 from __future__ import annotations
 
@@ -47,7 +47,6 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
     interval = backstop(service, idle_seconds)
     breaks_checked: float | None = None
     while True:
-        wait = interval
         recheck = breaks_checked is None or time.monotonic() - breaks_checked >= interval
         try:
             checker = checker or build_checker(service)
@@ -56,15 +55,12 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
             await asyncio.to_thread(checker.run_pass, recheck_breaks=recheck)
             if recheck:
                 breaks_checked = time.monotonic()
-            deadline = await asyncio.to_thread(checker.next_deadline_seconds)
-            if deadline is not None:
-                wait = min(interval, deadline + 1.0)
             health.succeeded()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             health.failed(exc)
-        if await wait_for_wake(wake, wait):
+        if await wait_for_wake(wake, interval):
             await asyncio.sleep(COMBINE_SECONDS)
             wake.clear()  # the pass about to run covers these too
 

@@ -2,9 +2,9 @@
 
 One pass, under a session advisory lock so only one app process runs it:
 
-1. Expired holds queue a check of their card; so do settled approvals (the
-   requester's wait is over) and deliveries dropped without a turn. Succeeded
-   release and restart operations are recorded as events.
+1. Settled approvals (the requester's wait is over) and deliveries dropped
+   without a turn queue a check of their card. Succeeded release and restart
+   operations are recorded as events.
 2. Due checks (one per ended turn) name the cards to judge: every open card
    of the bot whose turn ended, the card that turn worked on, and every card
    with an open break. With no new check or event, open breaks are looked at
@@ -75,7 +75,7 @@ _COORDINATORS = text("""
 #: the result delivery it queues is already visible (and the bot counts busy).
 APPROVAL_SETTLE_SECONDS = 60
 #: Check rows that stand for something other than an ended turn.
-SYNTHETIC_CHECK_PREFIXES = ("hold-expired:", "approval:", "dropped:")
+SYNTHETIC_CHECK_PREFIXES = ("approval:", "dropped:")
 
 # A resolved approval ends the wait its pending row stood for. Its result
 # either starts a turn (whose end checks again) or is dropped, so the
@@ -190,16 +190,7 @@ class ChainChecker:
                 lock.execute(text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": LOCK_KEY})
                 lock.commit()
 
-    def next_deadline_seconds(self) -> float | None:
-        """Seconds until the earliest live hold expires, if any."""
-        with self.engine.connect() as conn:
-            value = conn.execute(text(
-                "SELECT EXTRACT(EPOCH FROM min(expires_at) - now()) FROM task_chain_holds"
-                " WHERE released_at IS NULL AND expiry_checked_at IS NULL")).scalar()
-        return None if value is None else max(0.0, float(value))
-
     def _pass(self, recheck_breaks: bool) -> dict[str, Any]:
-        self._expire_holds()
         self._record_settled()
         self._record_ops_events()
         with self.engine.connect() as conn:
@@ -426,17 +417,6 @@ class ChainChecker:
             for row in conn.execute(_DROPPED_DELIVERIES, params).mappings().all():
                 conn.execute(stage, {"t": f"dropped:{row['id']}"[:160], "b": row["target_bot_id"],
                                      "r": row["task_id"]})
-
-    def _expire_holds(self) -> None:
-        with self.engine.begin() as conn:
-            for hold in conn.execute(text(
-                "UPDATE task_chain_holds SET expiry_checked_at = now()"
-                " WHERE released_at IS NULL AND expiry_checked_at IS NULL AND expires_at <= now()"
-                " RETURNING id, task_ref, bot_id")).mappings().all():
-                conn.execute(text(
-                    "INSERT INTO task_chain_checks (turn_id, bot_id, task_ref) VALUES (:t, :b, :r)"
-                    " ON CONFLICT (turn_id) DO NOTHING"),
-                    {"t": f"hold-expired:{hold['id']}", "b": hold["bot_id"] or "*", "r": hold["task_ref"]})
 
     # -- sends ---------------------------------------------------------------------------
 

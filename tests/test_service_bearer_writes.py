@@ -163,8 +163,6 @@ OPEN_WRITES = {
     "POST /v1/events/avatar-clip-tuning-changed",
     "POST /v1/events/feedback-changed",
     # task_chain
-    "POST /v1/task-chain/holds",
-    "POST /v1/task-chain/holds/release",
     "POST /v1/task-chain/events",
     # turn_logs
     "POST /v1/turn-logs/egress",

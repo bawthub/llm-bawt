@@ -198,23 +198,13 @@ def test_a_busy_owner_or_a_next_event_is_never_woken(chain):
     assert chain.checker.run_pass()["judged"] == {chain.short: "deferred"}
     chain.sql("UPDATE turn_logs SET ended_at = now(), status = 'completed' WHERE id = :id", id=turn)
 
-    chain.sql("INSERT INTO task_chain_holds (id, task_ref, bot_id, source, ref, expires_at)"
-              " VALUES (:id, :r, :b, 'host-runner', :id, now() + interval '1 hour')",
-              id=uuid.uuid4().hex, r=chain.short, b=chain.owner)
+    # Its idle owner handed the card to another bot: that delivery is the next event.
+    chain.checker.deliveries.enqueue(
+        sender_bot_id=chain.owner, target_bot_id=chain.lead, message="please review", task_id=chain.short,
+        payload={"bot_id": chain.lead, "messages": [{"role": "user", "content": "please review"}]})
     chain.turn_end()
     assert chain.checker.run_pass()["judged"] == {chain.short: "chained"}
     assert chain.notices() == []
-
-
-def test_an_expired_hold_rechecks_its_card(chain):
-    chain.card()
-    hold = uuid.uuid4().hex
-    chain.sql("INSERT INTO task_chain_holds (id, task_ref, bot_id, source, ref, expires_at)"
-              " VALUES (:id, :r, :b, 'ci', :id, now() - interval '1 second')",
-              id=hold, r=chain.short, b=chain.owner)
-    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
-    assert chain.sql("SELECT expiry_checked_at IS NOT NULL FROM task_chain_holds WHERE id = :id", id=hold).scalar()
-    assert chain.checker.run_pass()["judged"] == {chain.short: "deferred"}  # rechecked once, notice pending
 
 
 def test_another_bots_turn_on_the_card_by_its_id_judges_the_card(chain):

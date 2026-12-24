@@ -101,7 +101,7 @@ RETAINED = (
         "working_memory_namespaces", "working_memory_items", "working_memory_changes",
         "working_memory_task_suppressions", "message_route_eligibility", "talk_reply_subscriptions",
         "recall_evidence_ledgers", "notify_log", "ops_resume_notices", "system_events",
-        "task_chain_checks", "task_chain_breaks", "task_chain_holds",
+        "task_chain_checks", "task_chain_breaks",
         "bot_admin_calls", "commit_authoring_turns", "gate_escalations", "gate_members",
         "guidance_run_receipts", "history_read_cursors", "message_author_backfill_audit",
         "tool_approval_decisions", "utility_usage",
