@@ -46,7 +46,7 @@ def test_stream_blocks_preserve_order_boundaries_and_side_effects() -> None:
 
     assert seq == 4
     assert text_parts == ["First.", "\n\n"]
-    assert blocks.reasoning_tail == "Thought\n\n"
+    assert blocks.reasoning_tail == "\n\n"
     assert blocks.current_tool_name is None
     assert blocks.current_tool_input == ""
     assert [call.kwargs["kind"] for call in bridge._publish_event.call_args_list] == [
