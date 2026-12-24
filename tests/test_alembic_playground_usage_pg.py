@@ -116,6 +116,7 @@ def test_an_install_from_before_the_ledger_gets_its_spend_and_old_balance(make_d
         _turn(conn, "before", _usage(9), at=ANCHOR_AT - timedelta(hours=1))
         _turn(conn, "priced", _usage(1.25))
         _turn(conn, "text-cost", _usage("0.5", cost_kind="billed"))
+        _turn(conn, "rounds-to-even", _usage("0.000000005"))
         for number, cost in enumerate((None, -1, "NaN", True, "abc")):
             _turn(conn, f"unpriced-{number}", _usage(cost))
         _turn(conn, "not-billed", _usage(4, cost_kind="estimate"))
@@ -130,7 +131,7 @@ def test_an_install_from_before_the_ledger_gets_its_spend_and_old_balance(make_d
         run = conn.exec_driver_sql
         assert dict(map(tuple, run("SELECT turn_id, cost_usd FROM api_balance_ledger"))) == {
             "before": 9, "priced": Decimal("1.25"), "text-cost": Decimal("0.5"), "not-billed": None,
-            "other-provider": 2, **{f"unpriced-{number}": None for number in range(5)}}
+            "other-provider": 2, "rounds-to-even": 0, **{f"unpriced-{number}": None for number in range(5)}}
         assert run("SELECT DISTINCT provider, access_path_key, source FROM api_balance_ledger ORDER BY 1").all() == [
             ("anthropic_api", "anthropic-api", "chat"), ("openai_api", "openai-responses", "chat")]
         assert run("SELECT provider, anchor_usd, anchor_at, spent_usd, unpriced_turns FROM api_balances").all() == [
@@ -152,21 +153,26 @@ def test_an_unreadable_old_balance_is_dropped(make_db, value):  # noqa: F811
             "SELECT count(*) FROM runtime_settings WHERE key = 'anthropic_api_balance_anchor'").scalar() == 0
 
 
-def test_a_current_install_keeps_its_ledger_and_balance(make_db, expected):  # noqa: F811
+def test_a_current_install_keeps_its_ledger_and_recounts_its_own_balance(make_db, expected):  # noqa: F811
     engine = make_db()
     alembic_state.upgrade_on_startup(engine)
     with engine.begin() as conn:
         _turn(conn, "never-ledgered", _usage(3))
         conn.exec_driver_sql(
             "INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at)"
-            " VALUES ('anthropic_api', 40, now(), 1, 0, now())")
+            " VALUES ('anthropic_api', 40, '2026-08-01T00:00Z', 999, 0, now())")
+        conn.exec_driver_sql(
+            "INSERT INTO api_balance_ledger (turn_id, provider, access_path_key, turn_created_at, cost_usd, updated_at)"
+            " VALUES ('old', 'anthropic_api', 'anthropic-api', '2026-07-15T00:00Z', 7, now()),"
+            " ('new', 'anthropic_api', 'anthropic-api', '2026-08-02T00:00Z', 2, now()),"
+            " ('unpriced', 'anthropic_api', 'anthropic-api', '2026-08-02T00:00Z', NULL, now())")
         _setting(conn, ANCHOR)
     stamp(engine, "0037_small_stores")
     assert alembic_state.upgrade_on_startup(engine) == HEAD
     assert_same(owned(engine, OWNED), expected)
     with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT count(*) FROM api_balance_ledger").scalar() == 0
-        assert conn.exec_driver_sql("SELECT anchor_usd, spent_usd FROM api_balances").all() == [(40, 1)]
+        assert conn.exec_driver_sql("SELECT count(*) FROM api_balance_ledger").scalar() == 3
+        assert conn.exec_driver_sql("SELECT anchor_usd, spent_usd, unpriced_turns FROM api_balances").all() == [(40, 2, 1)]
 
 
 def test_the_playground_models_match_what_is_created(make_db):  # noqa: F811
