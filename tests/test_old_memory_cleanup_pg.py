@@ -32,10 +32,10 @@ def seed_old_memory(engine) -> None:
         for table in ("scheduled_jobs", "job_runs", "prompt_schedules"):
             conn.execute(text(scheduler[table]))
         conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN extract_memory boolean NOT NULL"))
-        conn.execute(text("CREATE TABLE runtime_settings (key text, value text, scope_type text, scope_id text)"))
         PromptTemplate.__table__.create(conn)
         # Every database at 0009 has these; later revisions only add columns to them.
         revision = alembic_state._script().get_revision
+        conn.execute(text(revision("0026_profiles").module.TABLES["runtime_settings"]))
         conn.execute(text(revision("0005_playground").module.TABLES["playground_artifacts"]))
         conn.execute(text(revision("0006_utility_usage").module.RELATIONS["utility_usage"]))
         conn.execute(text(
@@ -44,7 +44,8 @@ def seed_old_memory(engine) -> None:
             "('j2', 'HISTORY_SUMMARIZATION', '*', true, 60, '{\"min_importance\": 0.5, \"keep\": 1}')"))
         conn.execute(text("INSERT INTO job_runs (id, job_id, bot_id, status) VALUES "
                           "('r1', 'j1', '*', 'SUCCESS'), ('r2', 'j2', '*', 'SUCCESS')"))
-        conn.execute(text("INSERT INTO runtime_settings VALUES ('memory_n_results', '5'), ('other', '1')"))
+        conn.execute(text("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at) VALUES "
+                          "('global', '*', 'memory_n_results', '5', now()), ('global', '*', 'other', '1', now())"))
         conn.execute(text(
             "INSERT INTO prompt_templates (key, scope_type, scope_id, format, body, created_at, updated_at)"
             " SELECT key, 'global', '*', 'text', '', now(), now()"
