@@ -88,7 +88,7 @@ def test_a_succeeded_job_resumes_each_held_bot_once_with_its_note(rig, resume): 
     assert (facts["job_id"], facts["state"], facts["ack_status"]) == (job_id, JOB_SUCCEEDED, "stopping")
     assert facts["ack_note"] == "mid TASK-9: step 3 of 5"
     payload = delivery["payload_json"]
-    assert (payload["bot_id"], payload["user"], payload["prefer_steer"]) == (rig.bot, "operator", False)
+    assert (payload["bot_id"], payload["user"], payload["prefer_steer"]) == (rig.bot, "operator", True)
 
     # No duplicate on retry: the done marker stops the scan, and a crash before
     # it re-reads the same idempotent delivery.
@@ -96,6 +96,48 @@ def test_a_succeeded_job_resumes_each_held_bot_once_with_its_note(rig, resume): 
     rig.sql("DELETE FROM ops_resume_notices WHERE job_id=:j", j=job_id)
     assert resume.deliver(job_id) == [delivery["id"]]
     assert len(_resumes(rig)) == 1
+
+
+def _release(rig):  # noqa: F811
+    rig.service.reconcile_active_jobs()  # the sweep that lifts an ended job's hold
+    assert not rig.held()
+
+
+def _claim(rig):  # noqa: F811
+    return rig.deliveries.claim_next(rig.bot, claim_owner="worker", steer_capable=True)
+
+
+def test_the_note_joins_the_turn_that_held_work_already_started(rig, resume):  # noqa: F811
+    """TASK-4113: work the hold kept back can win the race with the note."""
+    turn_id, job_id = _held_and_stopping(rig)
+    rig.end(turn_id)
+    held, _ = rig.deliveries.enqueue(
+        sender_bot_id="system", target_bot_id=rig.bot, message="a handoff", task_id="TASK-10",
+        on_gate="hold", payload={"messages": [{"role": "user", "content": "a handoff"}],
+                                 "bot_id": rig.bot, "user": "operator", "stream": True})
+    _dispatch(rig, job_id)
+    _finish(rig, job_id)
+    _release(rig)
+    started = _claim(rig)
+    assert (started.id, started.status) == (held.id, "DISPATCHING")
+    rig.sql("UPDATE inter_bot_deliveries SET transport_accepted_at=now() WHERE id=:id", id=held.id)
+
+    assert resume.deliver_due() == [job_id]
+    [note] = _resumes(rig)
+    claimed = _claim(rig)
+    assert (claimed.id, claimed.status, claimed.target_turn_id) == (note["id"], "STEERING", started.turn_id)
+
+
+def test_the_note_starts_a_turn_when_the_bot_is_idle(rig, resume):  # noqa: F811
+    turn_id, job_id = _held_and_stopping(rig)
+    rig.end(turn_id)
+    _dispatch(rig, job_id)
+    _finish(rig, job_id)
+    _release(rig)
+    assert resume.deliver_due() == [job_id]
+    [note] = _resumes(rig)
+    claimed = _claim(rig)
+    assert (claimed.id, claimed.status) == (note["id"], "DISPATCHING")
 
 
 def test_bots_idle_at_quiesce_get_nothing(rig, resume):  # noqa: F811

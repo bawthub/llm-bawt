@@ -6,8 +6,9 @@ idle until someone wrote to it. This sender closes that loop, from the app
 process beside :class:`.receipt_callback.QuiesceReceiptSender`:
 
 * Every bot with a member row in any of the job's gate generations gets one
-  ``OPS_RESUME`` new turn, carrying its own ``ops_quiesce_ack`` note, once the
-  job is terminal and its target is up: the job succeeded, or it never ran
+  ``OPS_RESUME`` note, into its running turn or as a new one when idle,
+  carrying its own ``ops_quiesce_ack`` note, once the job is terminal and its
+  target is up: the job succeeded, or it never ran
   (``dispatched_at`` unset: a quiesce timeout or a cancel left the service
   untouched). Bots that were idle have no member row and get nothing, and a
   bot whose latest ack is ``finished`` (TASK-2121: nothing left to resume, its
@@ -183,8 +184,12 @@ class QuiesceResumeSender:
     def _resume(self, job, member: dict[str, Any]) -> str:
         bot_id = member["bot_id"]
         facts = {**self._facts(job), **self._note(member)}
+        # TASK-4113: work the hold kept back can start the bot's turn before this
+        # note exists. The note joins that turn, whatever its card; waiting for
+        # its end would only start a turn with nothing left to do.
         record = self._send(job, bot_id, member.get("user_id"), RESUME_KEY, facts,
-                            key=f"ops-resume:{job.id}:{bot_id}", kind="OPS_RESUME")
+                            key=f"ops-resume:{job.id}:{bot_id}", kind="OPS_RESUME",
+                            prefer_steer=True)
         self._mark(job.id, bot_id, "resume", record.id)
         return record.id
 
@@ -206,11 +211,12 @@ class QuiesceResumeSender:
         return sent
 
     def _send(self, job, bot_id: str, user_id: str | None, prompt_key: str,
-              facts: dict[str, Any], *, key: str, kind: str):
+              facts: dict[str, Any], *, key: str, kind: str, prefer_steer: bool = False):
         record, _ = send_system_notice(
             self.deliveries, bot_id, with_facts(prompt_text(prompt_key, bot_id), facts),
             key=key, kind=kind, user=user_id,
-            metadata={"ops_job_id": job.id, "ops_resume": True}, announce=self.on_enqueued,
+            metadata={"ops_job_id": job.id, "ops_resume": True}, prefer_steer=prefer_steer,
+            announce=self.on_enqueued,
         )
         return record
 
