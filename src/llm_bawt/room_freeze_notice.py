@@ -29,21 +29,9 @@ def in_room(engine, bot_id: str) -> bool:
 
 
 def render_notice(bot_id: str | None) -> str:
-    from .prompt_registry import PromptResolver, get_prompt_resolver
+    from .prompt_text import prompt_text
 
-    try:
-        text = get_prompt_resolver().render(
-            key=ROOM_FREEZE_NOTICE_KEY, variables={},
-            scope_type="bot" if bot_id else "global", scope_id=bot_id,
-        )
-        if text.strip():
-            return text
-    except Exception as error:  # a DB failure falls back to the registered default
-        logger.warning("room freeze notice resolve failed, using its default: %s", error)
-    definition = PromptResolver.definition_for(ROOM_FREEZE_NOTICE_KEY)
-    if definition is None:
-        raise RuntimeError(f"{ROOM_FREEZE_NOTICE_KEY} is not registered")
-    return definition.default_body()
+    return prompt_text(ROOM_FREEZE_NOTICE_KEY, bot_id, {})
 
 
 # An affirmative ask: a clause that opens (after an optional lead-in) with the

@@ -10,8 +10,11 @@ import pytest
 from llm_bawt.inter_bot_failure import ORIGIN, FailureOrigin, failure_code
 from llm_bawt.service.delivery_cancel_notice import PassResult
 from llm_bawt.service.delivery_failure_notice import FailureNoticePump
-from llm_bawt.service.delivery_failure_notice_prompt import DEFAULT_FAILURE_NOTICE, PROMPT_KEY
+from llm_bawt.service.delivery_failure_notice import PROMPT_KEY
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.task_turn_context import TaskTurnContext
+
+DEFAULT_FAILURE_NOTICE = shipped_body("deliveries.failure_notice")
 
 
 @pytest.fixture

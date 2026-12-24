@@ -53,13 +53,14 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import text
 
 from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
+from ..prompt_text import prompt_text
 from ..system_events import SystemEventEmitter
 from ..service.turn_admission import activate_hold
 from ..service.turn_gates import (GateScope, GateSpec, ensure_gate_schema, extend_gate, gate_drain_status,
                                   release_gates)
 from .events import append_job_transition_by_id
 from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES)
-from .quiesce_prompts import END_TURN_NEW_TURN_KEY, END_TURN_NO_RECEIPT_KEY, resolve
+from .quiesce_prompts import END_TURN_NEW_TURN_KEY, END_TURN_NO_RECEIPT_KEY
 from .store import (lock_snapshot_operations, sequence_conflict, slot_cap_reached, slot_holders,
                     snapshot_changed_reason)
 from .worker_slots import WAITING_WORKER_SLOT, worker_slot_free
@@ -237,7 +238,7 @@ def caller_instruction(engine, job_id: str, bot_id: str | None) -> dict[str, Any
         return None
     key = END_TURN_NEW_TURN_KEY if delivery == "new_turn" else END_TURN_NO_RECEIPT_KEY
     return {"action": "end_turn", "held_bot": bot_id, "result_delivery": delivery,
-            "message": resolve(key, bot_id)}
+            "message": prompt_text(key, bot_id)}
 
 
 def _utc_iso(value) -> str:

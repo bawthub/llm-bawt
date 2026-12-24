@@ -19,6 +19,7 @@ from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
 from llm_bawt.models.message import Message
 from llm_bawt.working_memory import metrics, notice, policy, prompts, render, session_state, turn
 from llm_bawt.working_memory.notice import Holding, entry_version, episode_version, fires, holding, next_floor
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=timezone.utc)
 
@@ -209,10 +210,15 @@ def test_policy_failure_fails_closed(monkeypatch):
     assert render.render_section(_Boom(), bot_id="b", user_id="u", session_id="s") is None
 
 
+def _saved_prompt(monkeypatch, body):
+    resolver = SimpleNamespace(resolve=lambda key, **scope: SimpleNamespace(body=body))
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+
+
 def test_storage_failure_renders_unavailable_never_empty(monkeypatch):
     monkeypatch.setattr(render, "_bot_policy_allows", lambda engine, bot: True)
     monkeypatch.setattr(render, "session_mode", lambda engine, sid: "pinned")
-    monkeypatch.setattr(prompts, "resolve_text", lambda key, seed, bot: seed)
+    _saved_prompt(monkeypatch, "")
 
     class _Down:
         def __init__(self, engine):
@@ -223,16 +229,16 @@ def test_storage_failure_renders_unavailable_never_empty(monkeypatch):
 
     monkeypatch.setattr(render, "WorkingMemoryStore", _Down)
     out = render.render_section(object(), bot_id="b", user_id="u", session_id="s")
-    assert (out.state, out.version, out.text) == ("unavailable", None, prompts.DEFAULT_SECTION_UNAVAILABLE)
+    assert (out.state, out.version, out.text) == ("unavailable", None, shipped_body("agents.working_memory.section_unavailable"))
     assert out.meta == {"v": 1, "version": None, "state": "unavailable"}
     assert metrics.snapshot("b")["render_failures"] == 1
 
 
 def test_section_text_placeholder_by_replacement(monkeypatch):
-    monkeypatch.setattr(prompts, "resolve_text", lambda key, seed, bot: 'Header {"json": 1}\n{items}')
+    _saved_prompt(monkeypatch, 'Header {"json": 1}\n{items}')
     assert prompts.section_text("b", "L1") == 'Header {"json": 1}\nL1'
-    monkeypatch.setattr(prompts, "resolve_text", lambda key, seed, bot: "No placeholder here")
-    assert prompts.section_text("b", "L1") == prompts.DEFAULT_SECTION.replace("{items}", "L1")
+    _saved_prompt(monkeypatch, "No placeholder here")
+    assert prompts.section_text("b", "L1") == shipped_body("agents.working_memory.section").replace("{items}", "L1")
 
 
 # -- prompt section placement ---------------------------------------------------

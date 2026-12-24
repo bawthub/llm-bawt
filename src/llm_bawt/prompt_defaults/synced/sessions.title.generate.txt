@@ -1,0 +1,10 @@
+Write a short title for a chat conversation that starts with the message below.
+
+Rules:
+- At most 8 words, in the language of the message.
+- Summarize the topic, e.g. "Git rebase question", "Fix flaky login test", "Weekend trip packing list".
+- No quotes, no ending punctuation, no emoji, no preamble.
+- Output only the title.
+
+Message:
+{message}

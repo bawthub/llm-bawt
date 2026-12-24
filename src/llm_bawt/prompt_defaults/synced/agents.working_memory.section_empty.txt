@@ -1,0 +1,2 @@
+## Working Memory
+Your working memory for this user was empty when this session started. Track multi-step work with `<mcp>working_memory_create`, and re-read it with `<mcp>working_memory_list`.

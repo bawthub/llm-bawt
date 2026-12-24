@@ -30,19 +30,19 @@ from typing import Any
 from sqlalchemy import text
 
 from ..bot_identities import SYSTEM_BOT_ID
+from ..prompt_text import prompt_text
 from .models import JOB_TERMINAL_STATES
-from .quiesce_prompts import DEFAULT_RECEIPT, RECEIPT_KEY, resolve
+from .quiesce_prompts import RECEIPT_KEY
 
 logger = logging.getLogger(__name__)
 
 PROMPT_KEY = RECEIPT_KEY
-DEFAULT_QUIESCE_RECEIPT = DEFAULT_RECEIPT
 OUTPUT_TAIL_BYTES = 4096
 
 
 def receipt_prompt(bot_id: str) -> str:
-    """The live framing text for ``bot_id``, or the seed if the registry fails."""
-    return resolve(RECEIPT_KEY, bot_id)
+    """The live framing text for ``bot_id``."""
+    return prompt_text(RECEIPT_KEY, bot_id)
 
 
 class QuiesceReceiptSender:
@@ -131,4 +131,4 @@ class QuiesceReceiptSender:
         return record.id
 
 
-__all__ = ["DEFAULT_QUIESCE_RECEIPT", "PROMPT_KEY", "QuiesceReceiptSender", "receipt_prompt"]
+__all__ = ["PROMPT_KEY", "QuiesceReceiptSender", "receipt_prompt"]

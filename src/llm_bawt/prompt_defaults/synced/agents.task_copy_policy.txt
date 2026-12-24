@@ -1,0 +1,4 @@
+- Happy path: commit locally → one independent review of that SHA by another agent bot. APPROVE_WITH_CHANGES: record the fix SHA without re-review; REQUEST_CHANGES: one Blocker-only recheck, never r3.
+- The arbiter resolves repo conflicts and gives a neutral process check (reviews, Blockers, attribution, conflicts, secrets) before SHIP; it does not review code. Push promptly after SHIP; the user controls deploys, restarts and explicit holds.
+- Visually confirmable UI/UX only: `<mcp>tasks_update(task_id="{task_id}", status="REVIEW", response=<technical receipts plus dev URL and exact look steps or screenshot>, bot_id=<your bot_id>)` for the user to check.
+- Other work: a coordinator verifies the receipts and closes it COMPLETED, including their own reviewed work. Leave incomplete work open; agents cannot clear BUG.

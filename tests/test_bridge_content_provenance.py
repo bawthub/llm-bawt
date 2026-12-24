@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from agent_bridge.content_provenance import UNTRUSTED_CONTENT_RULE
 from claude_code_bridge.event_ops import ClaudeEventMixin
 from llm_bawt import task_turn_context as codec
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
@@ -92,19 +91,12 @@ def test_exposure_api_uses_only_signed_identity_and_does_not_accept_taint_flags(
         engine.dispose()
 
 
-def test_registry_default_and_bridge_fallbacks_share_stable_rule():
-    from llm_bawt.chat_prompt_defaults import MCP_TOOL_CONTEXT_TEMPLATE
-    from claude_code_bridge._bridge_helpers import _MCP_TOOL_CONTEXT_FALLBACK as claude
-    from codex_bridge._bridge_helpers import _MCP_TOOL_CONTEXT_FALLBACK as codex
-
-    assert MCP_TOOL_CONTEXT_TEMPLATE == claude == codex
-    assert UNTRUSTED_CONTENT_RULE in MCP_TOOL_CONTEXT_TEMPLATE
-
-
 def test_tool_context_names_the_harness_tool_prefix():
     # TASK-3475: the block tells the agent the real prefix behind `<mcp>`.
     from agent_bridge.mcp_inventory import BAWTHUB_SERVER, render_tool_context, tool_prefix
-    from llm_bawt.chat_prompt_defaults import MCP_TOOL_CONTEXT_TEMPLATE
+    from llm_bawt.prompt_synced_defaults import shipped_body
+
+    MCP_TOOL_CONTEXT_TEMPLATE = shipped_body("agents.mcp_tool_context_template")
 
     assert tool_prefix() == f"mcp__{BAWTHUB_SERVER}__" == "mcp__bawthub__"
     rendered = render_tool_context(MCP_TOOL_CONTEXT_TEMPLATE, "al", "")

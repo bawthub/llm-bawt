@@ -1,0 +1,10 @@
+Below are summaries of conversations between the user and you from the {week}. Fold them into one faded memory of that week, the way a friend would remember it a few weeks later.
+
+Rules:
+- At most 50 words, plain prose, no headings or lists.
+- Keep what mattered to the user: life events, how they felt, people and pets, plans and anything left unresolved.
+- Drop technical detail, commands, settings and routine small talk.
+- Be strictly faithful to the summaries. Invent nothing.
+
+Summaries:
+{summaries}

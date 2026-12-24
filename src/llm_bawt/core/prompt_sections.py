@@ -15,7 +15,7 @@ from ..shared.rich_safe import escape
 from ..tools import get_tools_prompt
 from ..prompt_template_text import render_template
 from .conversation_gap import humanize_gap, previous_message_gap
-from .prompt_builder import GLOBAL_SYSTEM_PROMPT, PromptBuilder, SectionPosition
+from .prompt_builder import PromptBuilder, SectionPosition
 
 logger = logging.getLogger(__name__)
 console = Console()
@@ -122,9 +122,7 @@ class PromptSectionsMixin:
     def _sec_global_instructions(self, builder: PromptBuilder, prompt: str) -> None:
         """Section 6: Global behavioral instructions (memory-enabled bots only).
 
-        TASK-490: body comes from the registry (chat.global_recall_guidance,
-        bot-overridable); the GLOBAL_SYSTEM_PROMPT constant is the default and
-        the safety fallback.
+        TASK-490: the registry prompt chat.global_recall_guidance, bot-overridable.
         """
         # An agent bot's harness owns its tools; a chat bot may lack them.
         if self.bot.requires_memory and (
@@ -133,13 +131,13 @@ class PromptSectionsMixin:
             resolved = self.config_resolver.resolve_body(
                 "chat.global_recall_guidance", scope_type="bot", scope_id=self.bot_id
             )
-            body = (resolved.body if resolved else None) or GLOBAL_SYSTEM_PROMPT
-            src = f"registry:{resolved.source}" if resolved else "code_default:GLOBAL_SYSTEM_PROMPT"
+            if resolved is None or not resolved.body.strip():
+                return
             builder.add_section(
                 "global_instructions",
-                body,
+                resolved.body,
                 position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                metadata={"source": src, "gate": "requires_memory"},
+                metadata={"source": f"registry:{resolved.source}", "gate": "requires_memory"},
             )
 
     # --- per-turn section renderers (walked by _walk_manifest, PER_TURN) -----

@@ -1,0 +1,2 @@
+## Working Memory
+You keep a short todo list for this user with the working_memory tools. Add an item (working_memory_create) for anything still open: a promise you made, a follow-up, a plan in progress. Update it as it moves (working_memory_update, passing expected_revision from your last read), and mark it done or cancelled when it's finished or dropped, so the list stays short and current. It is shown to you after a break in the conversation; working_memory_list reads it any time.

@@ -1,0 +1,2 @@
+[Approval decided: request {request_id} from {requested_by} to run {operation} is now {status}, decided by {resolved_by}.]
+Nothing is left for you to decide on it. Drop any pending work about deciding it.

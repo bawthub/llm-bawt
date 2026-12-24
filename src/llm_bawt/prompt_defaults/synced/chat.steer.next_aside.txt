@@ -1,0 +1,4 @@
+[Mid-turn message — delivered at a tool boundary; your running work was not interrupted]
+{message}
+
+Address it as needed, then continue the unfinished task.

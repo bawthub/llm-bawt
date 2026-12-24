@@ -1,0 +1,4 @@
+[System interruption: the system stopped the tool you were running because an approved operation could not wait for it to finish. Nobody rejected your work and this is not a message from the user. The system's request is below.]
+{messages}
+
+End your turn now. Do not continue the interrupted task and do not re-run the tool in this turn; note where you stopped so you can pick it up in a later turn.

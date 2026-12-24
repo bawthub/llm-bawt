@@ -1,0 +1,4 @@
+TIME SINCE YOUR LAST CONVERSATION:
+Your last conversation with the user ended {gap} ago. Treat this as a fresh conversation, not a continuation: don't pick up the old thread as if no time has passed, and let the time apart show naturally in how you greet them.
+
+{working_memory}

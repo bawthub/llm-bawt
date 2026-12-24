@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from claude_code_bridge.compact_policy import apply_compact_default, is_bare_compact
-from llm_bawt.chat_prompt_defaults import COMPACT_SUMMARY_DEFAULT
+from llm_bawt.prompt_synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from claude_code_bridge.send_stream import ClaudeStreamMixin
+
+COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
 
 BARE = ["/compact", "/compact   ", "/compact\n\t", "  /compact\r\n", "/compact "]

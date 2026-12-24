@@ -14,24 +14,11 @@ so it cannot loop back into this path.
 from __future__ import annotations
 
 import json
-import logging
-
-logger = logging.getLogger(__name__)
 
 FAILED_NOTICE_KEY = "schedule.wakeup_failed"
 FAILED_STATES = frozenset({"failed", "unknown"})
 ERROR_CHARS = 300
 PROMPT_CHARS = 400
-DEFAULT_FAILED_NOTICE = (
-    "[Wake-up failed — notification, not a retry]\n"
-    "A wake-up scheduled by a bot did not complete, and it was not retried or "
-    "replayed. The JSON below gives the schedule, task, state, error and the "
-    "start of the prompt it carried. State \"unknown\" means the turn may have "
-    "partly run, so check task evidence before repeating any side effect. If "
-    "that prompt still carries work that is yours and isn't finished or handed "
-    "off, do it now or schedule a new wake-up; otherwise no action or reply is "
-    "needed."
-)
 
 
 def recipients(snapshot: dict) -> list[str]:
@@ -45,7 +32,7 @@ def recipients(snapshot: dict) -> list[str]:
 def failed_notice(snapshot: dict, run_id: str, state: str, error: str | None,
                   recipient: str) -> str:
     """The notice body for one recipient of a failed wake-up."""
-    from .wakeup_staleness import notice_body
+    from ..prompt_text import prompt_text
 
     prompt = str(snapshot.get("prompt") or "")
     facts = {
@@ -60,5 +47,5 @@ def failed_notice(snapshot: dict, run_id: str, state: str, error: str | None,
         "prompt_truncated": len(prompt) > PROMPT_CHARS,
         "retried": False,
     }
-    body = notice_body(FAILED_NOTICE_KEY, DEFAULT_FAILED_NOTICE, recipient)
+    body = prompt_text(FAILED_NOTICE_KEY, recipient)
     return body + "\n" + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)

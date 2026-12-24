@@ -10,6 +10,7 @@ import pytest
 from agent_bridge.abort_contract import HOST_SHUTDOWN
 from llm_bawt import inter_bot_delivery_retry as retry
 from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 ENDED = datetime(2026, 10, 22, 0, 26, 22, tzinfo=timezone.utc)
 CAUSE = {"abort_cause": {"cause": HOST_SHUTDOWN, "at": "2026-10-22T00:26:22Z"}}
@@ -63,7 +64,7 @@ def test_registry_failure_falls_back_to_seed(monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(registry, "get_prompt_resolver", broken)
-    assert retry.resolve_restart_retry_text("snark") == retry.DEFAULT_RESTART_RETRY_CONTINUE
+    assert retry.resolve_restart_retry_text("snark") == shipped_body("inter_bot.restart_retry.continue")
 
 
 # --- Vex 1231B r1 B2: the continuation always carries the original request ---

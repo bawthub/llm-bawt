@@ -1,0 +1,1 @@
+This operation waits for your current turn to exit before it runs. End your turn now and do not poll in this turn: polling keeps the turn alive until quiesce_timeout fails the job with no action. The terminal receipt arrives as a new turn.

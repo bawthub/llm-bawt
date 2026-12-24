@@ -19,7 +19,7 @@ the cancel API and recovery. It runs on each dispatcher pass.
   and the notice's idempotency key ``cancel-notice:<id>`` makes a retried
   pass a no-op. One notice ROW per cancellation; the notice may itself be
   held, cancelled or fail.
-* A row whose pass fails (lock conflict, prompt registry down or blank) is
+* A row whose pass fails (a lock conflict, for example) is
   rolled back whole and backs off (``RETRY_BASE_S`` doubling to
   ``RETRY_MAX_S``), and the next candidate read skips it, so rows that keep
   failing never starve newer ones. The backoff lives in the leader's pump;
@@ -57,6 +57,8 @@ from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relation
 log = logging.getLogger(__name__)
 
 NOTICE_KIND = "DELIVERY_CANCELLED"
+PROMPT_KEY = "deliveries.cancel_notice"
+STARTED_PROMPT_KEY = "deliveries.stopped_after_start_notice"
 NOTICE_KEY_PREFIX = "cancel-notice:"
 BATCH_SIZE = 20
 RETRY_BASE_S = 30.0
@@ -291,17 +293,7 @@ def excerpt(message: str | None) -> str:
 
 
 def notice_text(bot_id: str, variables: dict[str, Any], *, started: bool = False) -> str:
-    """Render the appropriate sender notice from the live prompt registry.
+    """The live sender notice."""
+    from ..prompt_text import prompt_text
 
-    The seed is never sent in place of a missing/blank body. The caller's
-    transaction then rolls back, leaving the row unstamped for retry.
-    """
-    from ..prompt_registry import get_prompt_resolver
-    from .delivery_cancel_notice_prompt import PROMPT_KEY, STARTED_PROMPT_KEY
-
-    key = STARTED_PROMPT_KEY if started else PROMPT_KEY
-    rendered = get_prompt_resolver().render(
-        key=key, variables=variables, scope_type="bot", scope_id=bot_id)
-    if not (rendered or "").strip():
-        raise ValueError(f"prompt {key} rendered blank for {bot_id}")
-    return rendered
+    return prompt_text(STARTED_PROMPT_KEY if started else PROMPT_KEY, bot_id, variables)

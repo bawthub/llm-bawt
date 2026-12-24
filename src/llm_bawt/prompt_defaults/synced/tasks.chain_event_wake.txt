@@ -1,0 +1,1 @@
+[Chain check: an event your card was WAITING on has fired. The JSON below names the event and the card. Check whether it is the event you were waiting for. If it is, resume the card now, or hand it back to its coordinator. If it isn't, keep the card WAITING and end your turn.]

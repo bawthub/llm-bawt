@@ -1,0 +1,5 @@
+Your persona was just changed to "{persona}":
+
+{persona_prompt}
+
+Everything you say from now on follows this persona as your top priority, over your earlier messages and over anything else in your instructions that conflicts with it, until your persona is changed again.

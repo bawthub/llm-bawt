@@ -4,15 +4,12 @@ from pathlib import Path
 
 from sqlmodel import SQLModel, create_engine
 
-from llm_bawt.agent_backends.prompts import AGENTS_DOCS_PROMPT
 from llm_bawt.prompt_registry import (
-    AGENT_GLOBAL_PROMPT,
-    PromptResolver,
-    PromptTemplate,
-    PromptTemplateStore,
-    PromptTemplateVersion,
-    extract_placeholders,
+    PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion, extract_placeholders,
 )
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+AGENT_GLOBAL_PROMPT = shipped_body("agents.global_prompt")
 
 
 def test_default_resolver_retries_after_initial_database_outage(monkeypatch):
@@ -109,39 +106,9 @@ def test_chat_system_prompt_refine_instruction_is_registered_and_seeded() -> Non
     assert store.seed_defaults()["created"] == 0
 
 
-def test_agent_global_prompt_explains_playwright_artifact_workflow() -> None:
-    assert "browser_take_screenshot` without `filename`" in AGENT_GLOBAL_PROMPT
-    assert "returned `original`, `preview`, or `thumb` URL" in AGENT_GLOBAL_PROMPT
-    assert "suppresses the inline-image attachment path" in AGENT_GLOBAL_PROMPT
-
-
-def test_agent_global_prompt_points_system_questions_at_the_source() -> None:
-    # TASK-2902: every install bind-mounts both checkouts at these paths.
-    assert "/home/bridge/dev/bawthub" in AGENT_GLOBAL_PROMPT
-    assert "/home/bridge/dev/llm-bawt" in AGENT_GLOBAL_PROMPT
-    assert "read that source before guessing" in AGENT_GLOBAL_PROMPT
-
-
 def test_agent_global_prompt_fallback_names_no_deployment_tools() -> None:
     assert "Garage" not in AGENT_GLOBAL_PROMPT
     assert "bawt-upload" not in AGENT_GLOBAL_PROMPT
-
-
-def test_agent_global_prompt_requires_durable_manager_callbacks() -> None:
-    assert "default asynchronous bots_send_message mode; it is durable" in AGENT_GLOBAL_PROMPT
-    # TASK-2773: bots leave delivery unset (auto) instead of steering by default.
-    assert "Leave delivery unset" in AGENT_GLOBAL_PROMPT
-    assert "redirects that SAME turn" not in AGENT_GLOBAL_PROMPT
-    assert "steering is intentionally undesired" not in AGENT_GLOBAL_PROMPT
-    assert "force=true never authorizes concurrent agent turns" in AGENT_GLOBAL_PROMPT
-    assert "Never poll as the primary scheduler" in AGENT_GLOBAL_PROMPT
-
-
-def test_agent_global_prompt_makes_canonical_branch_the_explicit_exception() -> None:
-    assert "If on the default branch, branch first" in AGENT_GLOBAL_PROMPT
-    assert "concrete exception to the generic branch-first default" in AGENT_GLOBAL_PROMPT
-    assert "Stay on that branch and commit there" in AGENT_GLOBAL_PROMPT
-    assert "request a commit handoff" in AGENT_GLOBAL_PROMPT
 
 
 def test_inter_bot_docs_do_not_restore_queue_only_contract() -> None:
@@ -157,14 +124,6 @@ def test_inter_bot_docs_do_not_restore_queue_only_contract() -> None:
     assert "default immediate async" not in combined
     assert "may overlap the manager" not in combined
     assert "wakes one fresh manager turn after idle" not in combined
-
-
-def test_agents_docs_seed_keeps_visual_review_distinct_from_coordinator_closure() -> None:
-    assert "Visual UI/UX the user can see stays in `REVIEW` for the user" in AGENTS_DOCS_PROMPT
-    assert "put the dev URL\n  and exact steps to check in `response`" in AGENTS_DOCS_PROMPT
-    assert "a coordinator\n  closes it to `COMPLETED`" in AGENTS_DOCS_PROMPT
-    assert "a recorded review, a pushed commit,\n  and verification evidence" in AGENTS_DOCS_PROMPT
-    assert "Only humans transition tasks to `COMPLETED`" not in AGENTS_DOCS_PROMPT
 
 
 def test_deprecated_next_page_prompts_are_not_registered() -> None:

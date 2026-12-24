@@ -19,11 +19,13 @@ from claude_code_bridge.bootstrap import _ensure_compact_hook
 from claude_code_bridge.compact_hook import guidance_for_hook
 from claude_code_bridge.compact_prompt_lookup import COMPACT_PROMPT_KEY, fetch_compact_prompt
 from tests.bridge_send_helpers import prepare_send
-from llm_bawt.chat_prompt_defaults import COMPACT_SUMMARY_DEFAULT
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.prompt_registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
 )
 from llm_bawt.service.routes import prompts as prompt_routes
+
+COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
 
 @pytest.fixture

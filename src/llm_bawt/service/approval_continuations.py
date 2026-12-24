@@ -40,13 +40,9 @@ def _continuation_guidance(
     key: str, bot_id: str | None = None, *, variables: dict[str, Any] | None = None,
 ) -> str:
     """Resolve editable instructions at delivery, never from a module constant."""
-    from ..prompt_registry import get_prompt_resolver
+    from ..prompt_text import prompt_text
 
-    scope = {"scope_type": "bot", "scope_id": bot_id} if bot_id else {}
-    rendered = get_prompt_resolver().render(key=key, variables=variables or {}, **scope)
-    if not rendered.strip():
-        raise ValueError(f"Continuation guidance {key} rendered blank")
-    return rendered
+    return prompt_text(key, bot_id, variables or {})
 
 
 def build_mcp_result_prompt(payload: dict[str, Any], *, bot_id: str | None = None) -> str:

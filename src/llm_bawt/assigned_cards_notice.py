@@ -288,21 +288,9 @@ def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:
 
 
 def render_block(bot_id: str, cards: str, fleet: str) -> str:
-    from .prompt_registry import PromptResolver, get_prompt_resolver, render_template
+    from .prompt_text import prompt_text
 
-    variables = {"cards": cards, "fleet": fleet}
-    try:
-        body = get_prompt_resolver().render(
-            key=ASSIGNED_CARDS_KEY, variables=variables, scope_type="bot", scope_id=bot_id,
-        )
-        if body.strip():
-            return body.rstrip()
-    except Exception as error:  # a DB failure falls back to the registered default
-        logger.warning("assigned cards prompt resolve failed, using its default: %s", error)
-    definition = PromptResolver.definition_for(ASSIGNED_CARDS_KEY)
-    if definition is None:
-        raise RuntimeError(f"{ASSIGNED_CARDS_KEY} is not registered")
-    return render_template(definition.default_body(), variables).rstrip()
+    return prompt_text(ASSIGNED_CARDS_KEY, bot_id, {"cards": cards, "fleet": fleet}).rstrip()
 
 
 def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,

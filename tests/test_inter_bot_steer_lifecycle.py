@@ -17,6 +17,7 @@ from llm_bawt import steer_prompts
 from llm_bawt.inter_bot_delivery_steer_fence import IGNORED, PENDING, REOPENED
 from llm_bawt.service import inter_bot_steer_lifecycle as lifecycle
 from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 HEX = "0123456789abcdef0123456789abcdef"
 DELIVERY = f"delivery-{HEX}"
@@ -382,19 +383,13 @@ def registry(monkeypatch):
 @pytest.fixture
 def registered(monkeypatch):
     """Swap a steer key's registered default body, as the registry sees it."""
-    import dataclasses
-
     from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from tests.prompt_fixtures import FixturePrompt
 
     def register(key, body):
-        """``body`` is the default text, or an exception the loader raises."""
-        def loader():
-            if isinstance(body, Exception):
-                raise body
-            return body
-
-        monkeypatch.setitem(DEFAULT_PROMPT_DEFINITIONS, key, dataclasses.replace(
-            DEFAULT_PROMPT_DEFINITIONS[key], loader=loader))
+        """``body`` is the default text, or an exception reading it raises."""
+        monkeypatch.setitem(DEFAULT_PROMPT_DEFINITIONS, key, FixturePrompt(
+            **vars(DEFAULT_PROMPT_DEFINITIONS[key]), body=body))
 
     return register
 
@@ -402,9 +397,9 @@ def registered(monkeypatch):
 def test_the_steer_prompts_are_registered_with_their_seeds():
     from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
-    for key, slot, seed in ((steer_prompts.NEXT_ASIDE_KEY, "message", steer_prompts.DEFAULT_NEXT_ASIDE),
+    for key, slot, seed in ((steer_prompts.NEXT_ASIDE_KEY, "message", shipped_body("chat.steer.next_aside")),
                             (steer_prompts.INTERRUPT_REPLACEMENT_KEY, "messages",
-                             steer_prompts.DEFAULT_INTERRUPT_REPLACEMENT)):
+                             shipped_body("chat.steer.interrupt_replacement"))):
         definition = DEFAULT_PROMPT_DEFINITIONS[key]
         assert definition.default_body() == seed
         assert definition.required_vars == (slot,)
@@ -447,7 +442,7 @@ def test_a_steer_no_registered_body_can_frame_is_refused(registry, registered, d
             pytest.raises(steer_prompts.SteerPromptUnavailable) as caught:
         steer_prompts.render_interrupt_frame("byte")
     assert str(caught.value).startswith(f"steer_prompt_unavailable: {steer_prompts.INTERRUPT_REPLACEMENT_KEY}")
-    assert any("registered default" in r.getMessage() for r in caplog.records)
+    assert any("is unavailable" in r.getMessage() for r in caplog.records)
 
 
 def test_the_interrupt_frame_leaves_the_bridges_item_slot(registry):

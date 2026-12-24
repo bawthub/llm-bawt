@@ -732,7 +732,10 @@ def test_unverified_fallback_keeps_stale_until_a_real_boundary(rig):
 def test_memory_churn_keeps_bytes_and_does_not_restart_instruction_settle_clock(rig, monkeypatch, pin_kind, wrapped):
     legacy = pin_kind != "managed"
     from llm_bawt.service import prompt_stale
-    from llm_bawt.working_memory.prompts import DEFAULT_SECTION, DEFAULT_SECTION_EMPTY
+    from llm_bawt.prompt_synced_defaults import shipped_body
+
+    DEFAULT_SECTION = shipped_body("agents.working_memory.section")
+    DEFAULT_SECTION_EMPTY = shipped_body("agents.working_memory.section_empty")
 
     # The legacy pin uses the historical default. New pins also handle custom
     # editable framing, including multiple headings and no default title.

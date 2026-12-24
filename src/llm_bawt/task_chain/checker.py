@@ -36,6 +36,7 @@ from sqlalchemy import text
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
 from ..message_authorship import AuthorReference
+from ..prompt_text import prompt_text
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
@@ -448,7 +449,7 @@ class ChainChecker:
 
     def _send(self, bot_id: str, prompt_key: str, facts: dict[str, Any], task_ref: str | None,
               *, key: str, kind: str):
-        message = (prompts.resolve(prompt_key, bot_id) + "\n"
+        message = (prompt_text(prompt_key, bot_id) + "\n"
                    + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str))
         record, duplicate = self.deliveries.enqueue(
             sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,

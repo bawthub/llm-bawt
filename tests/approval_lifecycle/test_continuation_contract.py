@@ -1,5 +1,6 @@
 """Exact authorization requires complete continuation inputs, not UI previews."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,9 +31,10 @@ def test_all_continuation_guidance_resolves_from_registry_at_call_time(monkeypat
         assert DEFAULT_PROMPT_DEFINITIONS[key].default_body()
 
     class Resolver:
-        def render(self, *, key, variables, scope_type, scope_id):
+        def resolve(self, key, *, scope_type, scope_id):
             assert scope_type == "bot" and scope_id == "test-bot"
-            return f"registry:{key}:{variables.get('shown', '')}:{variables.get('message', '')}"
+            message = "{message}" if key == "approvals.responded_guidance" else ""
+            return SimpleNamespace(body=f"registry:{key}:{{shown}}:{message}\n{{tool_name}}")
 
     monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: Resolver())
     assert build_continuation_prompt(True, "call", "Bash", bot_id="test-bot").startswith("registry:approvals.approved_guidance:call:\n")
@@ -41,26 +43,23 @@ def test_all_continuation_guidance_resolves_from_registry_at_call_time(monkeypat
     assert build_respond_prompt("", "call", "Bash", bot_id="test-bot").startswith("registry:approvals.no_response_guidance:call:\n")
 
 
+def _saved_guidance(monkeypatch, body):
+    resolver = SimpleNamespace(resolve=lambda key, **scope: SimpleNamespace(body=body))
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+
+
 @pytest.mark.parametrize("approved", [True, False])
 def test_edited_approval_guidance_cannot_drop_original_arguments(monkeypatch, approved):
-    class Resolver:
-        def render(self, **_kwargs):
-            return "Instruction without the original call"
-
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: Resolver())
-    with pytest.raises(ValueError, match="omitted the original call"):
-        build_continuation_prompt(approved, "short", "Bash", tool_arguments_json='{"command": "full"}')
+    _saved_guidance(monkeypatch, "Instruction without the original call")
+    prompt = build_continuation_prompt(approved, "short", "Bash", tool_arguments_json='{"command": "full"}')
+    assert ('{"command": "full"}' if approved else "short") in prompt and "Instruction without" not in prompt
 
 
-@pytest.mark.parametrize("body", ["shown", "reply"])
+@pytest.mark.parametrize("body", ["edited {shown}", "edited {message}"])
 def test_edited_response_guidance_cannot_drop_original_request_or_reply(monkeypatch, body):
-    class Resolver:
-        def render(self, **_kwargs):
-            return body
-
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: Resolver())
-    with pytest.raises(ValueError, match="omitted the original request or reply"):
-        build_respond_prompt("reply", "shown", "Bash")
+    _saved_guidance(monkeypatch, body)
+    prompt = build_respond_prompt("the reply", "the request", "Bash")
+    assert "the reply" in prompt and "the request" in prompt and "edited" not in prompt
 
 
 @pytest.mark.parametrize(
@@ -82,7 +81,6 @@ def test_harness_continuation_has_structural_metadata_without_changing_legacy_op
 
 @pytest.mark.parametrize("required,action", [(True, "require_approval"), (None, "require_approval"), (False, "allow")])
 def test_preview_explains_catalog_owned_ops_approval(monkeypatch, required, action):
-    from types import SimpleNamespace
 
     from llm_bawt.ops.approval_prompt import DEFAULT_PROMPT
     from llm_bawt.service.routes import approval_policies, ops

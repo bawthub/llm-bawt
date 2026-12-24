@@ -7,9 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt import model_switch_notice as notice
-from llm_bawt.chat_prompt_defaults import MODEL_SWITCH_NOTICE, RUNTIME_CONTEXT_TEMPLATE
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+
+MODEL_SWITCH_NOTICE = shipped_body("agents.model_switch_notice")
+RUNTIME_CONTEXT_TEMPLATE = shipped_body("agents.runtime_context_template")
 
 
 @dataclass(frozen=True)

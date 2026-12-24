@@ -1,117 +1,30 @@
-"""Built-in prompt-registry definitions: every default key, title and seed loader.
+"""Built-in prompt-registry definitions: every default key, title and variables.
 
-Split out of ``prompt_registry`` (monolith gate) so the registry module keeps the
-store/resolver logic and this module owns the catalog of built-in keys. Bodies
-are seed data only; callers resolve live text through ``get_prompt_resolver()``.
+This module owns the catalog of built-in keys; ``prompt_registry`` owns the
+store and resolver. A definition holds no text: the shipped body of every key is
+``prompt_defaults/synced/<key>.txt`` and nothing else (TASK-3975). Callers read
+live text through ``prompt_text`` or ``get_prompt_resolver()``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
-from .chat_prompt_defaults import (
-    AGENT_GLOBAL_PROMPT,
-    AGENT_USER_PREFIX,
-    COMPACT_SUMMARY_DEFAULT,
-    COMPANION_BASE,
-    COMPANION_MEMORY_TOOLS,
-    COMPANION_DIGEST_MONTHLY,
-    COMPANION_DIGEST_WEEKLY,
-    COMPANION_MODULES,
-    COMPANION_MOMENTS_EXTRACT,
-    AGENT_VOICE_PREFIX,
-    ASSISTANT_MODE_PREFIX,
-    MCP_TOOL_CONTEXT_TEMPLATE,
-    RESPONSE_STYLE_DEEP_DIVE,
-    RESPONSE_STYLE_ELI5,
-    RESPONSE_STYLE_TLDR,
-    RUNTIME_CONTEXT_TEMPLATE,
-    INSTALLATION_CONTEXT_TEMPLATE,
-    INSPECTION_HINT,
-    OWN_HOST_HINT,
-    SCOPED_COMMIT_PROMPT,
-    TASK_COPY_POLICY,
-    SESSION_SEED_ACK,
-    SESSION_SEED_BRIEFING,
-    SYSTEM_PROMPT_REFINE_INSTRUCTION,
-    TURN_CUTOFF_NOTICE,
-    ROOM_FREEZE_NOTICE,
-    MODEL_SWITCH_NOTICE,
-    SIDE_CHAT_NOTICE,
-    ASSIGNED_CARDS,
-    SCHEDULED_RUN_NOTICE,
-    TTS_OUTPUT_INSTRUCTIONS,
-    CHAT_WORKING_MEMORY_GUIDANCE,
-    CONVERSATION_GAP_NOTE,
-    CONVERSATION_OPENER,
-    PERSONA_CHANGE_MARKER,
-    PERSONA_OFF_MARKER,
-)
-from .prompt_default_loaders import (
-    load_agents_docs,
-    load_approvals_approver_request,
-    load_approvals_approver_resolved,
-    load_approvals_mcp_result_guidance,
-    load_approvals_continuation_reset_guidance,
-    load_approvals_approved_guidance,
-    load_approvals_denied_guidance,
-    load_approvals_responded_guidance,
-    load_approvals_no_response_guidance,
-    load_agents_project_plan,
-    load_agents_review,
-    load_agents_task_execution,
-    load_agents_task_spec,
-    load_chat_steer_interrupt_replacement,
-    load_chat_steer_next_aside,
-    load_deliveries_cancel_notice,
-    load_deliveries_failure_notice,
-    load_deliveries_stopped_after_start_notice,
-    load_global_recall_guidance,
-    load_inter_bot_reply_channel_async,
-    load_inter_bot_restart_retry_continue,
-    load_inter_bot_reply_channel_waited,
-    load_inter_bot_reply_channel_waited_no_return,
-    load_history_summarization_batch,
-    load_history_summarization_batch_system,
-    load_history_summarization_revision_system,
-    load_history_summarization_single,
-    load_history_summarization_system,
-    load_injected_skills_entry,
-    load_injected_skills_preamble,
-    load_media_prompt_expansion_video,
-    load_sessions_title_generate,
-    load_ops_blocked_notification,
-    load_ops_quiesce_end_turn_new_turn,
-    load_ops_quiesce_end_turn_no_receipt,
-    load_houses_move_in_continue,
-    load_ops_quiesce_receipt,
-    load_ops_quiesce_interrupt_frame,
-    load_ops_quiesce_request,
-    load_ops_quiesce_resume,
-    load_ops_quiesce_resume_blocked,
-    load_schedule_wakeup_failed,
-    load_schedule_wakeup_skipped,
-    load_profile_consolidation,
-    load_profile_curation,
-    load_recall_synthesis_system,
-    load_refine_default_instruction,
-    load_refine_system_guard,
-    load_refine_user_frame,
-    load_stt_cleanup_system,
-    load_setup_first_agent_prompt,
-    load_setup_first_chat_prompt,
-    load_setup_orientation_prompt,
-    load_working_memory_notice,
-    load_working_memory_scheduled_note,
-    load_working_memory_section,
-    load_working_memory_section_empty,
-    load_working_memory_section_unavailable,
-)
-
-from .prompt_synced_defaults import load_manifest, synced_body
+from .prompt_synced_defaults import load_manifest, shipped_body, synced_body
 
 COMPACT_SUMMARY_KEY = "agents.compaction_summary"
+
+# TASK-2725: small companion modules, each added only when its condition holds
+# this turn.
+COMPANION_MODULE_TITLES = {
+    "companion.user_upset": "Companion: User Upset",
+    "companion.tender_memory": "Companion: Tender Memory",
+    "companion.resumed": "Companion: Resumed",
+    "companion.follow_up": "Companion: Follow Up",
+    "companion.anniversary": "Companion: Anniversary",
+    "companion.open_thread": "Companion: Open Thread",
+}
 
 
 @dataclass(frozen=True)
@@ -123,7 +36,6 @@ class PromptDefinition:
     category: str
     required_vars: tuple[str, ...] = ()
     format: str = "plain_text"
-    loader: Callable[[], str] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     # Set on a retired prompt: the key that replaced it. Nothing renders a
     # deprecated key; its row and version history stay readable, and the
@@ -137,12 +49,8 @@ class PromptDefinition:
         return self.replaced_by is not None
 
     def default_body(self) -> str:
-        synced = synced_body(self.key)
-        if synced is not None:
-            return synced
-        if self.loader is None:
-            return ""
-        return self.loader()
+        """The shipped text: ``prompt_defaults/synced/<key>.txt``, its only copy."""
+        return shipped_body(self.key)
 
 
 DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
@@ -151,40 +59,34 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="History Summarization",
         category="summarization",
         required_vars=("messages",),
-        loader=load_history_summarization_single,
     ),
     "history.summarization.batch": PromptDefinition(
         key="history.summarization.batch",
         title="History Summarization Batch",
         category="summarization",
         required_vars=("sessions_blob",),
-        loader=load_history_summarization_batch,
     ),
     # System instructions for the background jobs (TASK-1721).
     "history.summarization.system": PromptDefinition(
         key="history.summarization.system",
         title="History Summarization System",
         category="summarization",
-        loader=load_history_summarization_system,
     ),
     "history.summarization.batch.system": PromptDefinition(
         key="history.summarization.batch.system",
         title="History Summarization Batch System",
         category="summarization",
-        loader=load_history_summarization_batch_system,
     ),
     "history.summarization.revision.system": PromptDefinition(
         key="history.summarization.revision.system",
         title="History Summarization Revision System",
         category="summarization",
-        loader=load_history_summarization_revision_system,
     ),
     "profile.consolidation": PromptDefinition(
         key="profile.consolidation",
         title="Profile Consolidation",
         category="profile",
         required_vars=("attributes",),
-        loader=load_profile_consolidation,
         format="json_instruction",
     ),
     "profile.curation": PromptDefinition(
@@ -192,7 +94,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Profile Curation",
         category="profile",
         required_vars=("live", "candidates"),
-        loader=load_profile_curation,
         format="json_instruction",
     ),
     "chat.tts_output_instructions": PromptDefinition(
@@ -200,14 +101,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="TTS Output Instructions",
         category="chat",
         required_vars=(),
-        loader=lambda: TTS_OUTPUT_INSTRUCTIONS,
     ),
     "chat.conversation_gap_note": PromptDefinition(
         key="chat.conversation_gap_note",
         title="Conversation Gap Note",
         category="chat",
         required_vars=("gap",),
-        loader=lambda: CONVERSATION_GAP_NOTE,
         metadata={
             "notes": (
                 "Chat bots only. Added to the system prompt when the previous "
@@ -223,7 +122,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Working Memory Guidance (chat)",
         category="chat",
         required_vars=(),
-        loader=lambda: CHAT_WORKING_MEMORY_GUIDANCE,
         metadata={
             "notes": (
                 "Chat bots with working_memory_enabled only: how to maintain the "
@@ -236,7 +134,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Persona Change Marker",
         category="chat",
         required_vars=("persona", "persona_prompt"),
-        loader=lambda: PERSONA_CHANGE_MARKER,
         metadata={
             "notes": (
                 "Added once to the open conversation when a bot's persona is "
@@ -250,7 +147,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Persona Off Marker",
         category="chat",
         required_vars=(),
-        loader=lambda: PERSONA_OFF_MARKER,
         metadata={
             "notes": (
                 "Added once to the open conversation when a bot's persona is "
@@ -263,7 +159,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Conversation Opener",
         category="chat",
         required_vars=(),
-        loader=lambda: CONVERSATION_OPENER,
         metadata={
             "notes": (
                 "Chat bots only. Follows the conversation gap note to shape how "
@@ -277,14 +172,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Refine System Prompt Instruction",
         category="chat",
         required_vars=(),
-        loader=lambda: SYSTEM_PROMPT_REFINE_INSTRUCTION,
     ),
     "chat.scoped_commit": PromptDefinition(
         key="chat.scoped_commit",
         title="Scoped Commit Request",
         category="chat",
         required_vars=("scope",),
-        loader=lambda: SCOPED_COMMIT_PROMPT,
         metadata={
             "notes": (
                 "Sent when the Commit action is used on a completed changed-files "
@@ -298,7 +191,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Task Copy — Review and Closure Policy",
         category="agents",
         required_vars=("task_id",),
-        loader=lambda: TASK_COPY_POLICY,
         metadata={
             "notes": (
                 "Appended to the 'Updating this task' section when a task is copied "
@@ -311,13 +203,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Global Recall / Cross-Bot Memory Guidance",
         category="chat",
         required_vars=(),
-        loader=load_global_recall_guidance,
         metadata={
             "notes": (
                 "Injected into the system prompt of every memory-enabled bot "
                 "(gate: requires_memory; a chat bot also needs the "
-                "context_recall tool this turn). Default is the GLOBAL_SYSTEM_PROMPT "
-                "constant; override per bot to change recall/cross-bot guidance. "
+                "context_recall tool this turn). Override "
+                "it per bot to change recall/cross-bot guidance. "
                 "TASK-490: migrated out of a hardcoded Python constant."
             ),
         },
@@ -327,7 +218,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Companion Behaviour",
         category="chat",
         required_vars=(),
-        loader=lambda: COMPANION_BASE,
         metadata={
             "notes": (
                 "Added to chat bots whose companion_memory setting is on "
@@ -341,7 +231,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Companion Memory Tools",
         category="chat",
         required_vars=(),
-        loader=lambda: COMPANION_MEMORY_TOOLS,
         metadata={
             "notes": (
                 "Follows Companion Behaviour, only on turns where the bot has "
@@ -354,7 +243,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Companion Weekly Digest",
         category="summarization",
         required_vars=("week", "summaries"),
-        loader=lambda: COMPANION_DIGEST_WEEKLY,
         metadata={"notes": "Folds a companion bot's older summaries into one faded "
                            "memory per week (TASK-2725)."},
     ),
@@ -363,7 +251,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Companion Monthly Digest",
         category="summarization",
         required_vars=("month", "weeks"),
-        loader=lambda: COMPANION_DIGEST_MONTHLY,
         metadata={"notes": "Folds a companion bot's weekly digests of an old month "
                            "into one line (TASK-2725)."},
     ),
@@ -372,7 +259,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Companion Moment Extraction",
         category="memory",
         required_vars=("today", "known", "conversation"),
-        loader=lambda: COMPANION_MOMENTS_EXTRACT,
         metadata={"notes": "Picks out significant moments (loss, milestones, open threads) "
                            "from a companion bot's new turns, skipping ones already held, "
                            "plus lasting user facts that go to profile curation as "
@@ -383,7 +269,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Response Style — TL;DR",
         category="chat",
         required_vars=(),
-        loader=lambda: RESPONSE_STYLE_TLDR,
         metadata={"notes": "Stamped on the user message when 'tldr' keyword fires. TASK-490."},
     ),
     "chat.response_style.eli5": PromptDefinition(
@@ -391,7 +276,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Response Style — ELI5",
         category="chat",
         required_vars=(),
-        loader=lambda: RESPONSE_STYLE_ELI5,
         metadata={"notes": "Stamped on the user message when 'eli5' keyword fires. TASK-490."},
     ),
     "chat.response_style.deep_dive": PromptDefinition(
@@ -399,7 +283,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Response Style — Deep Dive",
         category="chat",
         required_vars=(),
-        loader=lambda: RESPONSE_STYLE_DEEP_DIVE,
         metadata={"notes": "Stamped on the user message when 'deep dive' keyword fires. TASK-490."},
     ),
     "chat.agent_voice_prefix": PromptDefinition(
@@ -407,7 +290,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Voice-Mode User Message Prefix",
         category="chat",
         required_vars=(),
-        loader=lambda: AGENT_VOICE_PREFIX,
         metadata={
             "notes": (
                 "Prepended to user messages sent to agent backends "
@@ -426,7 +308,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Phone Assistant Per-Turn Prefix",
         category="chat",
         required_vars=(),
-        loader=lambda: ASSISTANT_MODE_PREFIX,
         metadata={
             "notes": (
                 "Stamped on the outbound user message (never stored) for turns "
@@ -442,7 +323,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Per-Turn User Message Prefix",
         category="chat",
         required_vars=(),
-        loader=lambda: AGENT_USER_PREFIX,
         metadata={
             "notes": (
                 "Prepended to EVERY user message sent to agent backends "
@@ -465,7 +345,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Compaction Summary Guidance",
         category="agent_execution",
         required_vars=(),
-        loader=lambda: COMPACT_SUMMARY_DEFAULT,
         metadata={"notes": (
             "Default guidance for bare /compact and automatic Claude CLI compaction. "
             "Explicit user instructions always bypass it. Changes take effect on the "
@@ -478,7 +357,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent MCP Tool Context Block",
         category="agent_execution",
         required_vars=("bot_slug", "user_id"),
-        loader=lambda: MCP_TOOL_CONTEXT_TEMPLATE,
         metadata={
             "notes": (
                 "Appended to the system prompt by the claude-code BRIDGE process "
@@ -494,7 +372,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Runtime-Context Model Block",
         category="agent_execution",
         required_vars=("model",),
-        loader=lambda: RUNTIME_CONTEXT_TEMPLATE,
         metadata={
             "notes": (
                 "Injected app-side by the claude-code agent backend (prepended "
@@ -508,7 +385,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Installation Block",
         category="agent_execution",
         required_vars=("origin",),
-        loader=lambda: INSTALLATION_CONTEXT_TEMPLATE,
         metadata={
             "notes": (
                 "Appended app-side to every composed agent prompt when the "
@@ -522,7 +398,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Own-Host Hint",
         category="agent_execution",
         required_vars=("alias",),
-        loader=lambda: OWN_HOST_HINT,
         metadata={
             "notes": (
                 "Appended to composed agent prompts when the installer's own host "
@@ -536,7 +411,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Bot-Inspection Hint",
         category="agent_execution",
         required_vars=(),
-        loader=lambda: INSPECTION_HINT,
         metadata={
             "notes": (
                 "Added under the installation block only when owner-authorized "
@@ -550,7 +424,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Install Notes",
         category="install",
         required_vars=(),
-        loader=lambda: "",
         metadata={
             "notes": (
                 "Install-specific agent rules (people, hosts, protected systems), "
@@ -565,7 +438,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Global System Prompt",
         category="agent_execution",
         required_vars=(),
-        loader=lambda: AGENT_GLOBAL_PROMPT,
         metadata={
             "notes": (
                 "Shared system-prompt block for AGENT backends (Claude Code, "
@@ -583,7 +455,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Session Seed Briefing",
         category="agent_execution",
         required_vars=(),
-        loader=lambda: SESSION_SEED_BRIEFING,
         metadata={
             "notes": (
                 "Header of the briefing turn that opens a fresh agent session "
@@ -600,7 +471,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Turn Cut-off Notice",
         category="agent_execution",
         required_vars=("cause", "ended_at"),
-        loader=lambda: TURN_CUTOFF_NOTICE,
         metadata={
             "notes": (
                 "Prefixed to the first agent turn after the system cut off the "
@@ -619,7 +489,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Model Switch Notice",
         category="agent_execution",
         required_vars=("model",),
-        loader=lambda: MODEL_SWITCH_NOTICE,
         metadata={
             "notes": (
                 "Appended once to the first agent turn after the bot's model "
@@ -634,7 +503,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.side_chat_notice",
         title="Agent Side Chat Notice",
         category="agent_execution",
-        loader=lambda: SIDE_CHAT_NOTICE,
         metadata={
             "notes": (
                 "Prefixed once to the first message of a side chat, which starts "
@@ -648,7 +516,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Assigned Cards",
         category="agent_execution",
         required_vars=("cards", "fleet"),
-        loader=lambda: ASSIGNED_CARDS,
         metadata={
             "notes": (
                 "Appended to every eligible agent turn's user message (never the pinned "
@@ -663,7 +530,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.room_freeze_notice",
         title="Agent In-the-Room Freeze Notice",
         category="agent_execution",
-        loader=lambda: ROOM_FREEZE_NOTICE,
         metadata={
             "notes": (
                 "Prefixed to every agent turn while an operator freeze with "
@@ -679,7 +545,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Scheduled Run Main-Session Notice",
         category="agent_execution",
         required_vars=("runs", "remaining"),
-        loader=lambda: SCHEDULED_RUN_NOTICE,
         metadata={"notes": "Bounded completed dedicated-run receipts appended to the next main SDK user message, never the pinned system prompt. TASK-1994."},
     ),
     "agents.session_seed_ack": PromptDefinition(
@@ -687,7 +552,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Session Seed Acknowledgement",
         category="agent_execution",
         required_vars=(),
-        loader=lambda: SESSION_SEED_ACK,
         metadata={
             "notes": (
                 "Synthetic assistant reply that follows the session seed "
@@ -701,7 +565,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Bot Tags and Roster",
         category="agent_execution",
         required_vars=(),
-        loader=None,
         metadata={
             "notes": (
                 "Bot-tag section for AGENT backends (TASK-1249). Optional variables: "
@@ -720,14 +583,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Agent Task Spec (Planning Mode)",
         category="agent_execution",
         required_vars=("task_context",),
-        loader=load_agents_task_spec,
     ),
     "agents.task_execution": PromptDefinition(
         key="agents.task_execution",
         title="Agent Task Execution",
         category="agent_execution",
         required_vars=("task_context",),
-        loader=load_agents_task_execution,
     ),
     "agents.project_plan": PromptDefinition(
         key="agents.project_plan",
@@ -741,7 +602,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "project_url",
             "project_id",
         ),
-        loader=load_agents_project_plan,
     ),
     "agents.review": PromptDefinition(
         key="agents.review",
@@ -752,20 +612,17 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "review_comment",
             "previous_response",
         ),
-        loader=load_agents_review,
     ),
     "agents.docs": PromptDefinition(
         key="agents.docs",
         title="Agent Task System Reference Doc",
         category="agent_execution",
         required_vars=("origin", "task_section"),
-        loader=load_agents_docs,
     ),
     "recall.synthesis.system": PromptDefinition(
         key="recall.synthesis.system",
         title="Context Recall Evidence Selector",
         category="agent_execution",
-        loader=load_recall_synthesis_system,
         metadata={"notes": (
             "System prompt for the context_recall MCP tool's isolated synthesis call "
             "(global maintenance_model). The question + evidence JSON is the separate "
@@ -778,7 +635,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="voice.stt_cleanup.system",
         title="Speech Transcript Cleanup",
         category="agent_execution",
-        loader=load_stt_cleanup_system,
         metadata={"notes": (
             "System prompt for /v1/llm/transcript-cleanup (TASK-3031): one fast "
             "utility call per spoken message before it is sent. The user prompt is "
@@ -790,7 +646,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="inter_bot.reply_channel.waited",
         title="Inter-Bot Reply Channel: Waited",
         category="agent_execution",
-        loader=load_inter_bot_reply_channel_waited,
         metadata={"notes": (
             "Appended to a bot-authored delivery sent with wait_for_reply=true. Tells "
             "the recipient its final response is returned to the sender's tool call, "
@@ -803,7 +658,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Inter-Bot Reply Channel: Async",
         category="agent_execution",
         required_vars=("sender_bot_id",),
-        loader=load_inter_bot_reply_channel_async,
         metadata={"notes": (
             "Appended to a bot-authored async (default, fire-and-forget) delivery. "
             "Tells the recipient its final response is NOT returned to the sender, so "
@@ -816,7 +670,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="inter_bot.reply_channel.waited_no_return",
         title="Inter-Bot Reply Channel: Waited, Sender Unreachable",
         category="agent_execution",
-        loader=load_inter_bot_reply_channel_waited_no_return,
         metadata={"notes": (
             "Replaces the waited note when the sender is an inactive bot (such as "
             "the external outside-agent bot, TASK-1362), which cannot receive bot "
@@ -829,7 +682,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="inter_bot.restart_retry.continue",
         title="Inter-Bot Restart Retry: Continue",
         category="agent_execution",
-        loader=load_inter_bot_restart_retry_continue,
         metadata={"notes": (
             "Body of the system-created restart-retry delivery (TASK-1231B) that "
             "resumes a turn killed by its bridge host shutting down. It is prefixed "
@@ -843,7 +695,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Approved Tool Continuation",
         category="agent_execution",
         required_vars=("tool_name", "shown"),
-        loader=load_approvals_approved_guidance,
         metadata={"notes": "Re-issues a user-approved tool call with its complete arguments; bot overrides supported."},
     ),
     "approvals.denied_guidance": PromptDefinition(
@@ -851,7 +702,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Denied Tool Continuation",
         category="agent_execution",
         required_vars=("tool_name", "shown"),
-        loader=load_approvals_denied_guidance,
         metadata={"notes": "Continues without a user-denied tool call; bot overrides supported."},
     ),
     "approvals.responded_guidance": PromptDefinition(
@@ -859,7 +709,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Responded Tool Continuation",
         category="agent_execution",
         required_vars=("tool_name", "shown", "message"),
-        loader=load_approvals_responded_guidance,
         metadata={"notes": "Delivers a user's guidance instead of running the tool; bot overrides supported."},
     ),
     "approvals.no_response_guidance": PromptDefinition(
@@ -867,14 +716,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Reviewed Tool Continuation (No Response)",
         category="agent_execution",
         required_vars=("tool_name",),
-        loader=load_approvals_no_response_guidance,
         metadata={"notes": "Continues without the tool when a review supplies no further guidance; bot overrides supported."},
     ),
     "approvals.mcp_result_guidance": PromptDefinition(
         key="approvals.mcp_result_guidance",
         title="MCP Result Continuation Guidance",
         category="agent_execution",
-        loader=load_approvals_mcp_result_guidance,
         metadata={"notes": (
             "Instructions after a server-executed MCP tool result. The app frames the "
             "result as protocol data, so editing this text cannot change tool-result "
@@ -885,7 +732,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="approvals.continuation_reset_guidance",
         title="Approval Continuation After /new",
         category="agent_execution",
-        loader=load_approvals_continuation_reset_guidance,
         metadata={"notes": (
             "Instructions when an approval continuation follows the user's /new "
             "reset. Versioned MCP-result frames retain classification after edits. "
@@ -898,7 +744,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="agent_execution",
         required_vars=("request_id", "requested_by", "operation", "title", "risk_level",
                        "severity", "args"),
-        loader=load_approvals_approver_request,
         metadata={"notes": (
             "Body of the system delivery (TASK-1661) that tells a bot holding the "
             "approve_ops grant that another bot's ops_run approval is pending. "
@@ -912,7 +757,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Approver Notice: Approval Decided",
         category="agent_execution",
         required_vars=("request_id", "requested_by", "operation", "status", "resolved_by"),
-        loader=load_approvals_approver_resolved,
         metadata={"notes": (
             "Steer-only follow-up (TASK-1661) telling an approver bot that a request "
             "it was notified about has been decided by someone else. {resolved_by} "
@@ -927,7 +771,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("worker_bot_id", "task_id", "delivery_id", "original_delivery_id",
                        "failed_turn_id", "initiating_turn_id", "delivery_status", "turn_status",
                        "error_code", "existing_retry_delivery_id"),
-        loader=load_deliveries_failure_notice,
         metadata={"notes": (
             "System-authored failure callback to the verified initiating durable session. "
             "Error category is allowlisted; provider text/tool arguments are never included. "
@@ -940,7 +783,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Cancelled Delivery Notice",
         category="agent_execution",
         required_vars=("delivery_id", "target_bot_id", "task_id", "reason", "excerpt"),
-        loader=load_deliveries_cancel_notice,
         metadata={"notes": (
             "Body of the system delivery (TASK-1327) that tells an agent bot a "
             "message it sent to another bot was cancelled before it ran: by the "
@@ -957,7 +799,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Stopped Started Delivery Notice",
         category="agent_execution",
         required_vars=("delivery_id", "target_bot_id", "task_id", "reason", "excerpt"),
-        loader=load_deliveries_stopped_after_start_notice,
         metadata={"notes": (
             "Notifies a sender that the user's Stop ended a delivery after its "
             "target actually began running. Never say no work was done or that "
@@ -969,7 +810,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.blocked_notification",
         title="Ops Preflight Blocked Notice",
         category="agent_execution",
-        loader=load_ops_blocked_notification,
         metadata={"notes": (
             "Instructions after the fixed OPS_BLOCKED header and dynamic job JSON. "
             "The approved job is still queued, not completed; no action was submitted "
@@ -982,7 +822,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_receipt",
         title="Ops Quiesce Receipt",
         category="agent_execution",
-        loader=load_ops_quiesce_receipt,
         metadata={"notes": (
             "Prefix of the system delivery (TASK-1233 e) that brings a direct "
             "quiesce ops job's terminal receipt to the caller it held: that caller "
@@ -996,7 +835,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_resume",
         title="Ops Quiesce Resume",
         category="agent_execution",
-        loader=load_ops_quiesce_resume,
         metadata={"notes": (
             "TASK-1798: prefix of the system delivery sent once per bot whose turn a "
             "quiesce ops job held, after the job ended and its target is up (it "
@@ -1010,7 +848,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="houses.move_in_continue",
         title="House Move: Carry On",
         category="agent_execution",
-        loader=load_houses_move_in_continue,
         metadata={"notes": (
             "TASK-3935: the system delivery that starts a bot's next turn inside the house "
             "it just moved into. {house} is replaced with the house id. It must tell the bot "
@@ -1022,7 +859,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="schedule.wakeup_failed",
         title="Wake-up Failed Notice",
         category="agent_execution",
-        loader=load_schedule_wakeup_failed,
         metadata={"notes": (
             "TASK-2436: prefix of the system delivery sent to the target, creator "
             "and task owner bots when a bot-created wake-up ends failed or unknown. "
@@ -1036,7 +872,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="schedule.wakeup_skipped",
         title="Wake-up Skipped Notice",
         category="agent_execution",
-        loader=load_schedule_wakeup_skipped,
         metadata={"notes": (
             "TASK-2294: prefix of the system delivery sent to a bot when a one-time "
             "task-tagged wake-up it scheduled is skipped because the task completed, "
@@ -1050,7 +885,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_resume_blocked",
         title="Ops Quiesce Resume Blocked (coordinator notice)",
         category="agent_execution",
-        loader=load_ops_quiesce_resume_blocked,
         metadata={"notes": (
             "TASK-1798: prefix of the system delivery sent to each coordinator bot "
             "(runtime setting ops_resume_coordinator_capability) instead of resuming "
@@ -1064,7 +898,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="tasks.chain_break_owner",
         title="Chain Check: Owner Notice",
         category="agent_execution",
-        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_OWNER"]).DEFAULT_OWNER,
         metadata={"notes": (
             "TASK-2700: prefix of the system delivery sent to a card's owner when a turn "
             "ends and the card (IN_PROGRESS or WAITING) has no next event. JSON with the "
@@ -1077,7 +910,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="tasks.chain_break_escalation",
         title="Chain Check: Coordinator Escalation",
         category="agent_execution",
-        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_ESCALATION"]).DEFAULT_ESCALATION,
         metadata={"notes": (
             "TASK-2700: prefix of the system delivery sent to one bot holding the "
             "coordinate capability when a card is still chainless after its owner was "
@@ -1090,7 +922,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="tasks.chain_event_wake",
         title="Chain Check: Waiting Event Fired",
         category="agent_execution",
-        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_EVENT"]).DEFAULT_EVENT,
         metadata={"notes": (
             "TASK-2700: prefix of the system delivery sent to the owner of each card "
             "WAITING RELEASE or RESTART when a matching event fires (a succeeded "
@@ -1104,7 +935,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_request",
         title="Ops Quiesce Request (control steer)",
         category="agent_execution",
-        loader=load_ops_quiesce_request,
         metadata={"notes": (
             "The control steer (TASK-1233 B3) the app's quiesce control pump sends into "
             "each running turn a quiesce ops job holds, at the next tool boundary "
@@ -1120,7 +950,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_interrupt_frame",
         title="Ops Quiesce Interrupt Frame (escalated control steer)",
         category="agent_execution",
-        loader=load_ops_quiesce_interrupt_frame,
         required_vars=("messages",),
         metadata={"notes": (
             "TASK-1748: the replacement query when a quiesce request sat queued behind a "
@@ -1135,7 +964,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_end_turn.new_turn",
         title="Ops Quiesce End Turn (receipt as a new turn)",
         category="agent_execution",
-        loader=load_ops_quiesce_end_turn_new_turn,
         metadata={"notes": (
             "caller_instruction.message on ops_run / ops_job_status (TASK-1233) when a "
             "quiesce job holds its own caller and the terminal receipt will arrive as a "
@@ -1148,7 +976,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="ops.quiesce_end_turn.no_receipt",
         title="Ops Quiesce End Turn (no receipt pushed)",
         category="agent_execution",
-        loader=load_ops_quiesce_end_turn_no_receipt,
         metadata={"notes": (
             "caller_instruction.message (TASK-1233) when a direct quiesce job holds a "
             "caller that had no session to bind a receipt callback to. It must tell the "
@@ -1162,7 +989,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Mid-turn Message (next tool boundary)",
         category="agent_execution",
         required_vars=("message",),
-        loader=load_chat_steer_next_aside,
         metadata={"notes": (
             "Frames a priority=next steer (TASK-1300): a user or bot message delivered "
             "into a running claude-code turn at its next tool boundary, without "
@@ -1177,7 +1003,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Mid-turn Interruption (replacement query)",
         category="agent_execution",
         required_vars=("messages",),
-        loader=load_chat_steer_interrupt_replacement,
         metadata={"notes": (
             "The query that replaces an interrupted claude-code turn (TASK-1300): a "
             "priority=now steer, or 'Interrupt now' on held messages. {messages} is "
@@ -1194,7 +1019,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Working Memory: Section",
         category="agent_execution",
         required_vars=("items",),
-        loader=load_working_memory_section,
         metadata={"notes": (
             "System-prompt section listing a bot's open working-memory items "
             "(TASK-1281, docs/WORKING_MEMORY.md 8.1). Rendered only for opted-in "
@@ -1208,7 +1032,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.working_memory.section_empty",
         title="Working Memory: Empty Section",
         category="agent_execution",
-        loader=load_working_memory_section_empty,
         metadata={"notes": (
             "Working-memory section used when the bot has no open items (TASK-1281, 8.1). "
             "Bot overrides supported."
@@ -1218,7 +1041,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.working_memory.section_unavailable",
         title="Working Memory: Unavailable Section",
         category="agent_execution",
-        loader=load_working_memory_section_unavailable,
         metadata={"notes": (
             "Working-memory section used when storage failed at render time (TASK-1281, "
             "8.1). It must say the list could not be loaded, never that it is empty. "
@@ -1229,7 +1051,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.working_memory.notice",
         title="Working Memory: Change Notice",
         category="agent_execution",
-        loader=load_working_memory_notice,
         metadata={"notes": (
             "One line appended to the outbound user message of the next started turn "
             "after working memory changed outside this session (TASK-1281, 9). Never "
@@ -1240,7 +1061,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.working_memory.scheduled_note",
         title="Working Memory: Scheduled Turn Note",
         category="agent_execution",
-        loader=load_working_memory_scheduled_note,
         metadata={"notes": (
             "Added to the outbound message of a scheduler turn for an opted-in bot "
             "(TASK-1281, OI-R5): scheduled automation should not act on working memory. "
@@ -1251,7 +1071,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.injected_skills.preamble",
         title="Injected Skills: Preamble",
         category="agent_execution",
-        loader=load_injected_skills_preamble,
         metadata={"notes": (
             "Heading of the injected-skills section (TASK-1309), shown above the "
             "skill bodies assigned to an agent bot in 'inject' mode. The section "
@@ -1263,7 +1082,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Injected Skills: Entry",
         category="agent_execution",
         required_vars=("ref", "base_dir", "body"),
-        loader=load_injected_skills_entry,
         metadata={"notes": (
             "One injected skill (TASK-1309). Variables: {ref} (skill name), "
             "{base_dir} (directory its relative paths resolve against) and {body} "
@@ -1276,7 +1094,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_agent_prompt",
         title="Setup: First Agent Prompt",
         category="setup",
-        loader=load_setup_first_agent_prompt,
         metadata={"notes": (
             "Starting system prompt the setup wizard offers for the tenant's first "
             "bot, a claude-code agent (TASK-1293/1297). Served by GET /v1/setup/first-bot "
@@ -1288,14 +1105,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_chat",
         title="Setup: First Chat",
         category="setup",
-        loader=load_setup_first_chat_prompt,
         metadata={"notes": "One private trigger for the opted-in first bot's welcome turn."},
     ),
     "setup.orientation": PromptDefinition(
         key="setup.orientation",
         title="Setup: Orientation",
         category="setup",
-        loader=load_setup_orientation_prompt,
         metadata={"notes": (
             "Guidance for the opted-in setup conversation, including later turns. "
             "Bot overrides take precedence. For pinned agents, edits are picked up "
@@ -1307,7 +1122,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Video Prompt Expansion",
         category="media",
         required_vars=("prompt", "duration", "aspect_ratio"),
-        loader=load_media_prompt_expansion_video,
         metadata={
             "notes": (
                 "Studio's magic button (TASK-958) sends this to the global "
@@ -1322,7 +1136,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Generated Chat Title",
         category="sessions",
         required_vars=("message",),
-        loader=load_sessions_title_generate,
         metadata={
             "notes": (
                 "TASK-2064: sent to the global maintenance_model after a chat's "
@@ -1336,31 +1149,27 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="refine.system_guard",
         title="Text Refinement System Guard",
         category="refine",
-        loader=load_refine_system_guard,
     ),
     "refine.default_instruction": PromptDefinition(
         key="refine.default_instruction",
         title="Text Refinement Default Instruction",
         category="refine",
-        loader=load_refine_default_instruction,
     ),
     "refine.user_frame": PromptDefinition(
         key="refine.user_frame",
         title="Text Refinement User Framing",
         category="refine",
         required_vars=("instruction", "text_json"),
-        loader=load_refine_user_frame,
         metadata={"notes": "Target text is encoded as a JSON string and inserted only after one-pass variable rendering."},
     ),
     # TASK-2725 step 6: condition-triggered companion modules.
     **{
         key: PromptDefinition(
-            key=key, title=title, category="chat", required_vars=(),
-            loader=(lambda body=body: body),
+            key=key, title=title, category="chat",
             metadata={"notes": "Companion module added to a companion bot's turn only "
                                "when its condition holds (TASK-2725). Override per bot."},
         )
-        for key, (title, body) in COMPANION_MODULES.items()
+        for key, title in COMPANION_MODULE_TITLES.items()
     },
 }
 

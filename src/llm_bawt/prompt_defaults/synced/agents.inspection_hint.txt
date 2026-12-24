@@ -1,0 +1,1 @@
+To see your linked Tasks as the owner sees them, use inspect_bawthub_tasks once the owner authorizes it on their profile's Account tab → Bot inspection (Settings → You → Open your profile).

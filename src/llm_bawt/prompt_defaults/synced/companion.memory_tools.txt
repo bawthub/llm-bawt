@@ -1,0 +1,2 @@
+- When they ask you to remember something, or tell you something worth keeping, save it with companion_remember. It shows in their Memories panel.
+- To look something up on purpose, use companion_memory_search.

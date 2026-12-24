@@ -26,7 +26,9 @@ from claude_code_bridge.bootstrap import _ensure_compact_hook
 from claude_code_bridge.compact_policy import apply_compact_default, is_bare_compact
 from claude_code_bridge.compact_prompt_lookup import COMPACT_PROMPT_KEY, fetch_compact_prompt
 from claude_code_bridge.send_stream import ClaudeStreamMixin
-from llm_bawt.chat_prompt_defaults import COMPACT_SUMMARY_DEFAULT
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_probe, pytest.mark.skipif(
     os.environ.get("RUN_COMPACT_SDK_PROBE") != "1", reason="opt-in isolated CLI probe",

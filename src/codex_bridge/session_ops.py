@@ -4,60 +4,18 @@ import logging
 
 import httpx
 
-from agent_bridge.mcp_inventory import render_tool_context
-
-from ._bridge_helpers import (
-    MCP_TOOL_CONTEXT_KEY,
-    _MCP_TOOL_CONTEXT_FALLBACK,
-)
+from agent_bridge.mcp_tool_context import McpToolContextMixin
 
 logger = logging.getLogger("codex_bridge.bridge")
 
 
-class CodexSessionMixin:
+class CodexSessionMixin(McpToolContextMixin):
     """Codex session persistence + MCP tool context (TASK-555).
 
     Split out of ``CodexBridge`` (TASK-555). Composed back on via
     inheritance, so ``self.*`` state set in ``CodexBridge.__init__`` and
     methods on sibling mixins all resolve on the assembled instance.
     """
-
-    async def _get_mcp_tool_context(self, bot_slug: str, user_id: str = "") -> str:
-        """Return the MCP tool context block for a bot (TASK-490).
-
-        Fetches the (bot-overridable) template body from the app registry via
-        GET /v1/prompts/{key}, cached per bot, with a byte-identical local
-        fallback if the app is unreachable. Returns the block WITHOUT the leading
-        separator; the caller prepends ``\\n\\n``.
-        """
-        cache = getattr(self, "_mcp_ctx_cache", None)
-        if cache is None:
-            cache = {}
-            self._mcp_ctx_cache = cache
-        cache_key = f"{bot_slug}\0{user_id}"
-        if cache_key in cache:
-            return cache[cache_key]
-
-        body = _MCP_TOOL_CONTEXT_FALLBACK
-        if self._app_api_url:
-            try:
-                async with httpx.AsyncClient(timeout=5) as client:
-                    resp = await client.get(
-                        f"{self._app_api_url}/v1/prompts/{MCP_TOOL_CONTEXT_KEY}",
-                        params={"scope_type": "bot", "scope_id": bot_slug},
-                    )
-                    resp.raise_for_status()
-                    fetched = (resp.json() or {}).get("body")
-                    if fetched:
-                        body = fetched
-            except Exception as e:
-                logger.warning(
-                    "MCP tool context fetch failed for %s (%s); using local fallback",
-                    bot_slug, e,
-                )
-        rendered = render_tool_context(body, bot_slug, user_id)
-        cache[cache_key] = rendered
-        return rendered
 
     async def _set_thread_session(
         self, thread_session_id: str, bot_id: str, sdk_session_id: str, model: str,

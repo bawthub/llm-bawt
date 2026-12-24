@@ -77,25 +77,13 @@ def previous_turn_cutoff(engine, *, bot_id: str, session_key: str, request_id: s
 
 
 def render_notice(cutoff: TurnCutoff, bot_id: str | None) -> str:
-    from .prompt_registry import PromptResolver, get_prompt_resolver
+    from .prompt_text import prompt_text
 
     ended = cutoff.ended_at
     if isinstance(ended, datetime):
         ended = ended.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
     variables = {"cause": cutoff.cause, "ended_at": ended or "an unknown time"}
-    try:
-        text = get_prompt_resolver().render(
-            key=TURN_CUTOFF_NOTICE_KEY, variables=variables,
-            scope_type="bot" if bot_id else "global", scope_id=bot_id,
-        )
-        if text.strip():
-            return text
-    except Exception as error:  # a DB failure falls back to the registered default
-        logger.warning("turn cut-off notice resolve failed, using its default: %s", error)
-    definition = PromptResolver.definition_for(TURN_CUTOFF_NOTICE_KEY)
-    if definition is None:
-        raise RuntimeError(f"{TURN_CUTOFF_NOTICE_KEY} is not registered")
-    return definition.default_body().format(**variables)
+    return prompt_text(TURN_CUTOFF_NOTICE_KEY, bot_id, variables)
 
 
 def is_session_command(prompt: str | None, reset_action: str | None) -> bool:

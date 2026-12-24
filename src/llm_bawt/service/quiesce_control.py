@@ -236,7 +236,8 @@ class QuiesceControlProducer:
 
     def run_pass(self) -> ProducerPass:
         """Link every due member. Sync: the caller runs it off the event loop."""
-        from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY, resolve
+        from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY
+        from ..prompt_text import prompt_text
 
         ensure_gate_schema(self.engine)  # once per engine; the delivery store already ran it
         messages: dict[str, str] = {}
@@ -244,7 +245,7 @@ class QuiesceControlProducer:
         unpinned = False
         for member_id, bot_id in self.due():
             if bot_id not in messages:  # resolved outside the bot's lock, once per pass
-                messages[bot_id] = resolve(QUIESCE_REQUEST_KEY, bot_id)
+                messages[bot_id] = prompt_text(QUIESCE_REQUEST_KEY, bot_id)
             outcome = self.produce(member_id, bot_id, messages[bot_id])
             linked += outcome in (LINKED, ENQUEUED)
             enqueued += outcome == ENQUEUED

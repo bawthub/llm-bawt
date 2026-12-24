@@ -20,7 +20,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.ops import JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_SUCCEEDED, OpsDispatchError, OpsService
+from llm_bawt.ops import (
+    JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_SUCCEEDED, OpsDispatchError, OpsService,
+)
 from llm_bawt.ops.executor import ExecutorError, QuiesceFenceUnsupported, ReconcileResult
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.models import JOB_QUIESCING
@@ -735,7 +737,9 @@ def test_a_direct_caller_outside_the_scope_gets_no_callback(rig, monkeypatch):
 def test_a_held_caller_without_a_session_is_told_nothing_will_be_pushed(rig, monkeypatch):
     """Vex r2 N2: it is held (in scope), so it must end its turn, but with no
     session there is no callback; the instruction says so and promises no turn."""
-    from llm_bawt.ops.quiesce_prompts import DEFAULT_END_TURN_NO_RECEIPT
+    from llm_bawt.prompt_synced_defaults import shipped_body
+
+    DEFAULT_END_TURN_NO_RECEIPT = shipped_body("ops.quiesce_end_turn.no_receipt")
 
     ops_tools = _as_caller(rig, monkeypatch, session=None)
     receipt = asyncio.run(ops_tools.ops_run(rig.slug, {"target": "a"}))

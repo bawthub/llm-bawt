@@ -1,0 +1,2 @@
+[Session continuity seed — prior context restored from chat history]
+Below is our earlier conversation for continuity: rolling summaries of older sessions, then the most recent messages. Treat it as background context; you don't need to repeat it back.

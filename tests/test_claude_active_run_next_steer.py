@@ -31,7 +31,9 @@ from claude_code_bridge.active_run import (
     STEER_INTERRUPTED_TOOL_RESULT,
     ClaudeActiveRun,
 )
-from llm_bawt.ops.quiesce_prompts import DEFAULT_QUIESCE_REQUEST
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+DEFAULT_QUIESCE_REQUEST = shipped_body("ops.quiesce_request")
 
 CMD = "736a3206-0000-4000-8000-000000000001"
 CMD2 = "736a3206-0000-4000-8000-000000000002"

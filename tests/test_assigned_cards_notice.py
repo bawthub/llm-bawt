@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt import assigned_cards_notice as acn
-from llm_bawt.chat_prompt_defaults import ASSIGNED_CARDS
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.prompt_template_text import render_template
+
+ASSIGNED_CARDS = shipped_body("agents.assigned_cards")
 
 
 def row(n, status, bot="al", title="Do the thing", **extra):

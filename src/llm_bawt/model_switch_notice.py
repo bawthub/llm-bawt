@@ -63,21 +63,9 @@ def notice_model(marker: Any, decision: Any, current_model: str | None) -> str |
 
 
 def render_notice(model: str, bot_id: str | None) -> str:
-    from .prompt_registry import PromptResolver, get_prompt_resolver
+    from .prompt_text import prompt_text
 
-    try:
-        body = get_prompt_resolver().render(
-            key=MODEL_SWITCH_NOTICE_KEY, variables={"model": model},
-            scope_type="bot" if bot_id else "global", scope_id=bot_id,
-        )
-        if body.strip():
-            return body
-    except Exception as error:  # a DB failure falls back to the registered default
-        logger.warning("model switch notice resolve failed, using its default: %s", error)
-    definition = PromptResolver.definition_for(MODEL_SWITCH_NOTICE_KEY)
-    if definition is None:
-        raise RuntimeError(f"{MODEL_SWITCH_NOTICE_KEY} is not registered")
-    return definition.default_body().format(model=model)
+    return prompt_text(MODEL_SWITCH_NOTICE_KEY, bot_id, {"model": model})
 
 
 def _claim(engine, session_id: str, decision: Any, current_model: str | None) -> str | None:

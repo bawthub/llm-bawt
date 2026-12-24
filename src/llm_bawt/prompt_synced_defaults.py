@@ -1,13 +1,13 @@
-"""Synced prompt defaults: live product prompt edits exported as shipped defaults.
+"""Shipped prompt defaults: one ``<key>.txt`` per built-in prompt.
 
-``llm-bawt prompts sync-export`` (see :mod:`llm_bawt.prompt_sync`) writes one
-``<key>.txt`` per product prompt whose live body differs from the shipped
-default, under ``prompt_defaults/synced/``. ``manifest.json`` there registers
-keys that have no Python definition yet (title, category, format, required
-vars). Built-in definitions prefer a synced body over their Python constant, so
-the synced file is the shipped default once it is published.
+``prompt_defaults/synced/<key>.txt`` is the only copy of a prompt's shipped text
+(TASK-3975); edit that file to change a default. ``llm-bawt prompts sync-export``
+(see :mod:`llm_bawt.prompt_sync`) writes approved live edits to the same files.
+``manifest.json`` there registers keys that have no Python definition (title,
+category, format, required vars).
 
-Kept free of other llm-bawt imports so ``prompt_definitions`` can use it.
+Kept free of other llm-bawt imports so ``prompt_definitions`` and the agent
+bridges can use it.
 """
 
 from __future__ import annotations
@@ -43,6 +43,14 @@ def synced_body(key: str) -> str | None:
     if not path.is_file():
         return None
     return path.read_text(encoding="utf-8")
+
+
+def shipped_body(key: str) -> str:
+    """The shipped text of a built-in prompt; a key without a file is a code bug."""
+    body = synced_body(key)
+    if body is None:
+        raise LookupError(f"prompt {key!r} has no shipped default file")
+    return body
 
 
 def load_manifest(root: Path | None = None) -> dict[str, dict[str, Any]]:

@@ -1,0 +1,1 @@
+[Working memory changed since your system prompt was pinned. Re-read it with `<mcp>working_memory_list` before relying on the list in your system prompt.]

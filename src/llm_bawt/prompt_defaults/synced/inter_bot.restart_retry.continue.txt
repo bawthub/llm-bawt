@@ -1,0 +1,1 @@
+[Restart retry: the service hosting your turn on the request below restarted before the turn finished. If you had already started it, check what you completed and continue from there without repeating side effects. If you had not started it, handle it now.]

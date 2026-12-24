@@ -11,8 +11,10 @@ import pytest
 from llm_bawt.mcp_server import ops_tools
 from llm_bawt.mcp_server.registry import mcp
 from llm_bawt.ops.quiesce import ACK_STATUSES, AckNoteRequired, record_ack
-from llm_bawt.ops.quiesce_prompts import (DEFAULT_QUIESCE_REQUEST, FINISHED_DEFINITION,
-                                          FINISHED_NOTE_RULE, STOPPING_WAKE_RULE)
+from llm_bawt.ops.quiesce_prompts import FINISHED_DEFINITION, FINISHED_NOTE_RULE
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+DEFAULT_QUIESCE_REQUEST = shipped_body("ops.quiesce_request")
 
 
 def test_finished_is_an_ack_status_beside_the_old_two():
@@ -39,7 +41,6 @@ def test_the_tool_refuses_finished_without_a_note(note, monkeypatch):
 def test_the_definition_is_verbatim_in_the_quiesce_request():
     assert FINISHED_DEFINITION in DEFAULT_QUIESCE_REQUEST
     assert FINISHED_NOTE_RULE in DEFAULT_QUIESCE_REQUEST
-    assert STOPPING_WAKE_RULE in DEFAULT_QUIESCE_REQUEST
     assert DEFAULT_QUIESCE_REQUEST.startswith("[Ops quiesce request:")
     assert DEFAULT_QUIESCE_REQUEST.endswith("]")
     # the user's wording, spot-checked so an edit to the constant is deliberate.
@@ -57,6 +58,6 @@ def test_the_definition_is_verbatim_in_the_advertised_tool_description():
 
 def test_stopping_needs_no_wake_up_of_its_own():
     # TASK-3553: the resume is the wake-up; a scheduled one is a redundant turn.
-    assert "do not schedule a wake-up" in STOPPING_WAKE_RULE
+    assert "do not schedule a wake-up" in DEFAULT_QUIESCE_REQUEST
     [tool] = [t for t in asyncio.run(mcp.list_tools()) if t.name == "ops_quiesce_ack"]
     assert "needs no wake-up of its own" in tool.description

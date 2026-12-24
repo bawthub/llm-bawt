@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
-from llm_bawt.chat_prompt_defaults import SCHEDULED_RUN_NOTICE
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.service import scheduled_run_notice as notice
@@ -15,6 +15,8 @@ from llm_bawt.service.prompt_retention import prune_prompt_runs
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence
 from tests.test_prompt_delivery import BOT, NOW, OWNER, enqueue, occurrence, reserve
 from tests import test_prompt_delivery as delivery_tests
+
+SCHEDULED_RUN_NOTICE = shipped_body("agents.scheduled_run_notice")
 
 rig = delivery_tests.rig
 

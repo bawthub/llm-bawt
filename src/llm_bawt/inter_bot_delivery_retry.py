@@ -47,12 +47,6 @@ logger = logging.getLogger(__name__)
 # Start of the error text every terminal-recovery fallback writes.
 INCOMPLETE_RECOVERY_PREFIX = "Incomplete turn recovery: "
 RESTART_RETRY_PROMPT_KEY = "inter_bot.restart_retry.continue"
-DEFAULT_RESTART_RETRY_CONTINUE = (
-    "[Restart retry: the service hosting your turn on the request below "
-    "restarted before the turn finished. If you had already started it, check "
-    "what you completed and continue from there without repeating side "
-    "effects. If you had not started it, handle it now.]"
-)
 
 
 class DeliveryRetryConflict(ValueError):
@@ -151,23 +145,10 @@ def _replay(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dic
 
 
 def resolve_restart_retry_text(target_bot_id: str | None) -> str:
-    """The live "you were interrupted, continue" text, falling back to the seed.
+    """The live "you were interrupted, continue" text."""
+    from .prompt_text import prompt_text
 
-    A registry or DB failure must never strand an interrupted delivery, so any
-    error or blank body uses :data:`DEFAULT_RESTART_RETRY_CONTINUE`.
-    """
-    try:
-        from .prompt_registry import get_prompt_resolver
-
-        resolved = get_prompt_resolver().resolve(
-            RESTART_RETRY_PROMPT_KEY,
-            scope_type="bot" if target_bot_id else "global", scope_id=target_bot_id,
-        )
-        if resolved and (resolved.body or "").strip():
-            return resolved.body
-    except Exception as error:  # registry/DB failure must not block the retry
-        logger.warning("restart-retry prompt resolve failed, using seed: %s", error)
-    return DEFAULT_RESTART_RETRY_CONTINUE
+    return prompt_text(RESTART_RETRY_PROMPT_KEY, target_bot_id)
 
 
 def _continue(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:

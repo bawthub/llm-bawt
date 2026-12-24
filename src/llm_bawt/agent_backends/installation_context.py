@@ -16,6 +16,7 @@ import os
 from urllib.parse import urlsplit
 
 from ..media.serializers import public_origin
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -39,37 +40,15 @@ def installation_origin(value: str | None = None) -> str:
     return f"{parts.scheme}://{host}" + (f":{port}" if port is not None else "")
 
 
-def _registry_body(key: str, fallback: str) -> str:
-    try:
-        from ..prompt_registry import get_prompt_resolver
-
-        resolved = get_prompt_resolver().resolve(key)
-        if resolved and resolved.body:
-            return resolved.body
-    except Exception:  # noqa: BLE001 — a registry outage must not break a turn
-        logger.debug("prompt registry unavailable for %s; using default", key, exc_info=True)
-    return fallback
-
-
 def installation_context_block() -> str:
     """Return the installation block, or "" when no usable origin is set."""
-    from ..chat_prompt_defaults import INSPECTION_HINT, INSTALLATION_CONTEXT_TEMPLATE
-
     origin = installation_origin()
     if not origin:
         return ""
-    from ..prompt_template_text import render_template
-
-    template = _registry_body("agents.installation_context_template", INSTALLATION_CONTEXT_TEMPLATE)
-    # The registry's own one-pass renderer, so saved text renders exactly as
-    # its preview shows (literal braces stay literal).
-    try:
-        block = render_template(template, {"origin": origin})
-    except Exception:  # noqa: BLE001 — e.g. an unknown placeholder; never break a turn
-        block = render_template(INSTALLATION_CONTEXT_TEMPLATE, {"origin": origin})
+    block = prompt_text("agents.installation_context_template", variables={"origin": origin})
     # Same switch that registers the tool (mcp_server/inspection_tools.py).
     if os.getenv("BAWTHUB_INSPECTION_KEY_EXPORT_FILE", "").strip():
-        hint = _registry_body("agents.inspection_hint", INSPECTION_HINT).strip()
+        hint = prompt_text("agents.inspection_hint").strip()
         if hint:
             block = f"{block.rstrip()}\n{hint}"
     return block.strip()
@@ -107,18 +86,10 @@ def own_host_alias() -> str:
 
 def own_host_block() -> str:
     """Tell agents how to reach the computer they run on, or "" when not verified."""
-    from ..chat_prompt_defaults import OWN_HOST_HINT
-
     alias = own_host_alias()
     if not alias:
         return ""
-    from ..prompt_template_text import render_template
-
-    template = _registry_body("agents.own_host_hint", OWN_HOST_HINT)
-    try:
-        return render_template(template, {"alias": alias}).strip()
-    except Exception:  # noqa: BLE001
-        return render_template(OWN_HOST_HINT, {"alias": alias}).strip()
+    return prompt_text("agents.own_host_hint", variables={"alias": alias}).strip()
 
 
 def with_installation_context(system_prompt: str) -> str:

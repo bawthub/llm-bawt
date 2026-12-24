@@ -14,9 +14,12 @@ import pytest
 from llm_bawt.ops import JOB_ACCEPTED, JOB_FAILED, JOB_SUCCEEDED
 from llm_bawt.ops.executor import ReconcileResult
 from llm_bawt.ops.quiesce import AckNoteRequired, record_ack
-from llm_bawt.ops.quiesce_prompts import DEFAULT_RESUME, DEFAULT_RESUME_BLOCKED
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.ops.resume_sender import EPOCH, QuiesceResumeSender
 from tests.test_ops_quiesce_pg import _agent_bot, _receipt_deliveries, rig  # noqa: F401
+
+DEFAULT_RESUME = shipped_body("ops.quiesce_resume")
+DEFAULT_RESUME_BLOCKED = shipped_body("ops.quiesce_resume_blocked")
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

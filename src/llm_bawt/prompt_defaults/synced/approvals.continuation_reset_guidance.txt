@@ -1,0 +1,1 @@
+The user reset the conversation with /new while this result was pending. Continue in this fresh session using its message history; do not restore the previous SDK context or re-execute the completed operation.

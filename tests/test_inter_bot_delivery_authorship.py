@@ -8,15 +8,18 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from llm_bawt.inter_bot_reply_channel import (
-    DEFAULT_REPLY_CHANNEL_ASYNC, DEFAULT_REPLY_CHANNEL_WAITED, DEFAULT_REPLY_CHANNEL_WAITED_NO_RETURN,
-    append_request_reply_channel_note,
-    delivery_reply_channel_note,
-    request_reply_channel_note, resolve_reply_channel_note,
+    append_request_reply_channel_note, delivery_reply_channel_note, request_reply_channel_note,
+    resolve_reply_channel_note,
 )
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.routes.inter_bot_deliveries import (
     DeliveryCreate, _format_delivery_message, create_delivery,
 )
+
+DEFAULT_REPLY_CHANNEL_ASYNC = shipped_body("inter_bot.reply_channel.async")
+DEFAULT_REPLY_CHANNEL_WAITED = shipped_body("inter_bot.reply_channel.waited")
+DEFAULT_REPLY_CHANNEL_WAITED_NO_RETURN = shipped_body("inter_bot.reply_channel.waited_no_return")
 
 
 def test_user_authored_delivery_is_not_wrapped_as_a_bot_message() -> None:

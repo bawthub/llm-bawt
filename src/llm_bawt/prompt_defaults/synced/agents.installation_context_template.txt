@@ -1,0 +1,2 @@
+## This installation
+This BawtHub's web UI is at {origin}, the address its people open. If it asks you to sign in, you have no login there; never ask anyone for a password.

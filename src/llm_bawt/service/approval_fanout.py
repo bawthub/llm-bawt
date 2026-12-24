@@ -428,14 +428,7 @@ def notice_card(row) -> dict[str, Any] | None:
 
 
 def notice_text(key: str, bot_id: str, variables: dict[str, Any]) -> str:
-    """The registry body of ``key`` for ``bot_id``, rendered; raises when blank.
+    """The live notice ``key`` for ``bot_id``."""
+    from ..prompt_text import prompt_text
 
-    The seed is never sent in its place (prompt rule): the caller's
-    transaction rolls back and the pair is retried next pass.
-    """
-    from ..prompt_registry import get_prompt_resolver
-
-    rendered = get_prompt_resolver().render(key=key, variables=variables, scope_type="bot", scope_id=bot_id)
-    if not (rendered or "").strip():
-        raise ValueError(f"prompt {key} rendered blank for {bot_id}")
-    return rendered
+    return prompt_text(key, bot_id, variables)

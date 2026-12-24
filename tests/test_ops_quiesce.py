@@ -451,28 +451,29 @@ def test_the_receipt_outbox_is_off_without_a_dispatcher_or_a_postgres_ops_store(
 def test_the_end_turn_instructions_are_registry_prompts_with_seed_fallbacks(monkeypatch):
     from llm_bawt import prompt_registry
     from llm_bawt.ops import quiesce_prompts as qp
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompt_text import prompt_text
 
     for key in (qp.END_TURN_NEW_TURN_KEY, qp.END_TURN_NO_RECEIPT_KEY):
-        assert DEFAULT_PROMPT_DEFINITIONS[key].default_body() == qp.SEEDS[key]
         seen = []
         resolved = SimpleNamespace(body="[custom]")
         monkeypatch.setattr(prompt_registry, "get_prompt_resolver", lambda: SimpleNamespace(
             resolve=lambda k, **kw: seen.append((k, kw)) or resolved))
-        assert qp.resolve(key, "byte") == "[custom]"
+        assert prompt_text(key, "byte") == "[custom]"
         assert seen == [(key, {"scope_type": "bot", "scope_id": "byte"})]
         resolved.body = ""
-        assert qp.resolve(key, "byte") == qp.SEEDS[key]
-    assert "new turn" in qp.DEFAULT_END_TURN_NEW_TURN
-    assert "new turn" not in qp.DEFAULT_END_TURN_NO_RECEIPT
+        assert prompt_text(key, "byte") == shipped_body(key)
+    assert "new turn" in shipped_body("ops.quiesce_end_turn.new_turn")
+    assert "new turn" not in shipped_body("ops.quiesce_end_turn.no_receipt")
 
 
 def test_the_receipt_prefix_is_a_registry_prompt_with_a_seed_fallback(monkeypatch):
     from llm_bawt import prompt_registry
-    from llm_bawt.ops.receipt_callback import DEFAULT_QUIESCE_RECEIPT, PROMPT_KEY, receipt_prompt
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.ops.receipt_callback import receipt_prompt
+    from llm_bawt.prompt_synced_defaults import shipped_body
 
-    assert DEFAULT_PROMPT_DEFINITIONS[PROMPT_KEY].default_body() == DEFAULT_QUIESCE_RECEIPT
+    DEFAULT_QUIESCE_RECEIPT = shipped_body("ops.quiesce_receipt")
+
     resolved = SimpleNamespace(body="[custom receipt prefix]")
     monkeypatch.setattr(prompt_registry, "get_prompt_resolver",
                         lambda: SimpleNamespace(resolve=lambda *a, **k: resolved))

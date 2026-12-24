@@ -1,0 +1,1 @@
+As an expert prompt engineer, refine the following prompt to be clearer, more precise, better structured, and more effective at achieving its goal, while preserving every detail of the original meaning, intent, constraints, and requirements with zero additions, omissions, or changes in substance.

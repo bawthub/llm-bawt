@@ -3,6 +3,7 @@ import pytest
 
 from llm_bawt.prompt_registry import get_prompt_resolver
 from llm_bawt.sessions import generated_title as gt
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -22,7 +23,7 @@ def test_clean_title(raw, expected):
 def test_prompt_is_in_registry_and_renders_message():
     resolver = get_prompt_resolver()
     assert resolver.definition_for(gt.TITLE_PROMPT_KEY) is not None
-    assert "hello world" in gt.TITLE_PROMPT_TEMPLATE.format(message="hello world")
+    assert "hello world" in shipped_body("sessions.title.generate").format(message="hello world")
 
 
 def test_schedule_skips_commands_and_missing_service(monkeypatch):

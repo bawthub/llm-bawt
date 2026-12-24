@@ -1,0 +1,4 @@
+[Mid-turn interruption]
+{messages}
+
+Respond to this interruption as needed, then continue the unfinished task from the interrupted turn, incorporating any new direction above. Do not conclude the turn merely because a message was a status question. If the user explicitly asks you to stop, pause, abandon, or only report status without continuing, honor that instruction instead.

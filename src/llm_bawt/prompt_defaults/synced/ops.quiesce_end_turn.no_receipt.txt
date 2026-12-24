@@ -1,0 +1,1 @@
+This operation waits for your current turn to exit before it runs. End your turn now and do not poll in this turn: polling keeps the turn alive until quiesce_timeout fails the job with no action. No receipt will be pushed to you for this job. To learn its outcome, call <mcp>ops_job_status with its job_id in a later turn.

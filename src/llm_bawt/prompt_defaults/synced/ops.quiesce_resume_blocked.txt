@@ -1,0 +1,1 @@
+[Ops job failed after it ran: an operation that held other bots' turns ended without success, so its target may be down. The held bots were not told to resume. The JSON below names the job, its error and the bots it held, with the notes they left. Check the target's health; once it is up, tell those bots to resume. Do not re-run the operation without approval.]

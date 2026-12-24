@@ -1,0 +1,2 @@
+## Injected Skills
+The skills below are already loaded in full. Follow them directly; don't call the Skill tool for them. A relative path inside a skill resolves against that skill's base directory.

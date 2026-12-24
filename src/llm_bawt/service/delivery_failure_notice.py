@@ -32,6 +32,7 @@ from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .delivery_cancel_notice import PassResult
 
 logger = logging.getLogger(__name__)
+PROMPT_KEY = "deliveries.failure_notice"
 _BATCH_SIZE = 20
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
 # A row whose restart retry is undecided waits for that decision, unless the
@@ -218,13 +219,9 @@ class FailureNoticePump:
                 self._stamp(conn, row["id"], "restart_retried")
                 return None, True
             variables["existing_retry_delivery_id"] = existing_retry["id"] if existing_retry else "none"
-            from ..prompt_registry import get_prompt_resolver
-            from .delivery_failure_notice_prompt import PROMPT_KEY
+            from ..prompt_text import prompt_text
 
-            message = get_prompt_resolver().render(
-                key=PROMPT_KEY, variables=variables, scope_type="bot", scope_id=origin.bot_id)
-            if not (message or "").strip():
-                raise ValueError("Failure notice prompt rendered blank")
+            message = prompt_text(PROMPT_KEY, origin.bot_id, variables)
             notice, _ = self.store.enqueue(
                 sender_bot_id=SYSTEM_BOT_ID, target_bot_id=origin.bot_id,
                 message=message, message_kind=NOTICE_KIND,

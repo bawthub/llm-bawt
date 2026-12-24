@@ -9,9 +9,11 @@ from llm_bawt.recall.contracts import (
     Evidence, EvidenceBatch, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
 )
 from llm_bawt.recall.excerpts import focused_window
-from llm_bawt.recall.prompt import DEFAULT_RECALL_SYSTEM_PROMPT
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
 from llm_bawt.recall.task_source import PART_CHARS, RESPONSE_BYTES, TaskDetailSource, TaskSource
+
+DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
 
 SCOPE = RecallScope("reviewer", "operator", "session-a", frozenset({"excluded"}), frozenset({"reviewer", "peer"}))
 REVIEW_ID = "c" + "r" * 24

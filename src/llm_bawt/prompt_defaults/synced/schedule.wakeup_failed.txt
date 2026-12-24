@@ -1,0 +1,2 @@
+[Wake-up failed — notification, not a retry]
+A wake-up scheduled by a bot did not complete, and it was not retried or replayed. The JSON below gives the schedule, task, state, error and the start of the prompt it carried. State "unknown" means the turn may have partly run, so check task evidence before repeating any side effect. If that prompt still carries work that is yours and isn't finished or handed off, do it now or schedule a new wake-up; otherwise no action or reply is needed.

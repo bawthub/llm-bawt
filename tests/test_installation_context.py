@@ -137,7 +137,9 @@ def test_wording_comes_from_the_prompt_registry(monkeypatch):
     [_FakeResolver(fail=True), _FakeResolver({"agents.installation_context_template": "Bad {nope}"})],
 )
 def test_registry_failure_or_bad_template_uses_the_default(monkeypatch, resolver):
-    from llm_bawt.chat_prompt_defaults import INSTALLATION_CONTEXT_TEMPLATE
+    from llm_bawt.prompt_synced_defaults import shipped_body
+
+    INSTALLATION_CONTEXT_TEMPLATE = shipped_body("agents.installation_context_template")
 
     monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", ORIGIN)
     monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
@@ -168,8 +170,8 @@ def test_installation_prompts_are_registered():
 
     template = DEFAULT_PROMPT_DEFINITIONS["agents.installation_context_template"]
     assert template.required_vars == ("origin",)
-    assert "{origin}" in template.loader()
-    assert "inspect_bawthub_tasks" in DEFAULT_PROMPT_DEFINITIONS["agents.inspection_hint"].loader()
+    assert "{origin}" in template.default_body()
+    assert "inspect_bawthub_tasks" in DEFAULT_PROMPT_DEFINITIONS["agents.inspection_hint"].default_body()
 
 
 def test_verified_own_host_tells_agents_to_ssh_there(monkeypatch):
@@ -214,7 +216,7 @@ def test_own_host_hint_is_registered():
 
     hint = DEFAULT_PROMPT_DEFINITIONS["agents.own_host_hint"]
     assert hint.required_vars == ("alias",)
-    assert "{alias}" in hint.loader()
+    assert "{alias}" in hint.default_body()
 
 
 def _codex_dispatch(monkeypatch, config):
