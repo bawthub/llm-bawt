@@ -35,6 +35,11 @@ LOST_MESSAGE = (
     "started, after a restart or a long wait. Send it again."
 )
 
+UNPROTECTED_MESSAGE = (
+    "This private message was queued before an update and was not sent, so that "
+    "its text isn't saved again. Send it again."
+)
+
 
 class PrivatePromptLost(InlineAttachmentLost):
     """The held text of a private message is gone."""

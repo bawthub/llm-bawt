@@ -19,7 +19,7 @@ from .inter_bot_steer_only import (
     NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
 )
 from .maintenance_delivery import MaintenanceBarrier
-from .sessions.private_prompts import PROMPT_KEY
+from .sessions.private_prompts import PROMPT_KEY, UNPROTECTED_MESSAGE, session_is_private
 from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 
 QUEUED = "QUEUED"
@@ -142,10 +142,18 @@ class DeliveryClaim:
                         return None
                 payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
                 policy = SessionPolicy(head.get("session_policy") or SessionPolicy.CONTINUE.value)
-                private = PROMPT_KEY in payload  # TASK-3968: never steered
+                # TASK-3968: the session decides, not the marker: an earlier
+                # version queued private rows with their words and no marker.
+                unprotected = PROMPT_KEY not in payload and session_is_private(conn, payload.get("session_id"))
+                if unprotected and head.get("transport_accepted_at") is None:
+                    fail_unstarted(store, conn, head, UNPROTECTED_MESSAGE, reason_code="private_unprotected")
+                    return None
+                private = unprotected or PROMPT_KEY in payload  # never steered
                 prefer_steer = bool(payload.get("prefer_steer", True)) and not private
                 steer_only = is_steer_only(payload)
-                from .service.turn_admission import classify_target, write_reservation
+                from .service.turn_admission import (
+                    classify_target, private_reservation, write_reservation,
+                )
                 # Same classified view save_turn admits against (TASK-1082). Only an
                 # unambiguous executing row is a steer target; a fenced reservation
                 # or several open rows fail closed (wait), never "newest row wins".
@@ -242,22 +250,7 @@ class DeliveryClaim:
                 try:
                     delivery_user_id = resolve_delivery_user(store.config, payload.get("user"))
                 except ValueError as exc:
-                    # A recovered legacy claim may still own an open reservation.
-                    # Release it under this target lock only when the delivery and
-                    # turn evidence prove it was never accepted or started.
-                    if head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is None:
-                        from .service.turn_admission import release_reservation
-                        release_reservation(
-                            store.engine, head["turn_id"], connection=conn,
-                            delivery_id=head["id"], bot_id=target,
-                            trigger_message_id=head["user_message_id"],
-                        )
-                    DeliveryTransitionEvents.stage(conn, conn.execute(sa_text("""
-                        UPDATE inter_bot_deliveries SET status='FAILED',
-                            last_error=:error, next_retry_at=NULL, updated_at=now()
-                        WHERE id=:id AND status='QUEUED' RETURNING *
-                    """), {"id": head["id"], "error": str(exc)}).mappings().first(),
-                        reason_code="user_unresolved")
+                    fail_unstarted(store, conn, head, str(exc), reason_code="user_unresolved")
                     return None
                 if any(str(row.get("user_id") or "") != delivery_user_id for row in state.rows):
                     return None
@@ -367,6 +360,10 @@ class DeliveryClaim:
                     ):
                         protocol_options = {"terminal_protocol": True,
                                             "assistant_message_id": payload.get("assistant_message_id")}
+                    if unprotected:
+                        # Already accepted by its bridge: reattach to that run
+                        # without writing the words again.
+                        user_prompt, payload = "", private_reservation(payload)
                     if not write_reservation(
                         conn,
                         turn_id=head["turn_id"],
@@ -435,6 +432,28 @@ def _same_conversation(conn, active, target: str, payload: dict) -> bool:
     destination = owned_turn_destination(
         conn, turn_id=active["id"], bot_id=target, user_id=active["user_id"])
     return destination is not None and destination[1] == selected
+
+
+def fail_unstarted(store, conn, head, error: str, *, reason_code: str) -> None:
+    """Fail a queued head that must not run.
+
+    A recovered legacy claim may still own an open reservation. Release it
+    under the caller's target lock only when the delivery and turn evidence
+    prove it was never accepted or started.
+    """
+    if head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is None:
+        from .service.turn_admission import release_reservation
+
+        release_reservation(
+            store.engine, head["turn_id"], connection=conn,
+            delivery_id=head["id"], bot_id=head["target_bot_id"],
+            trigger_message_id=head["user_message_id"],
+        )
+    DeliveryTransitionEvents.stage(conn, conn.execute(sa_text("""
+        UPDATE inter_bot_deliveries SET status='FAILED',
+            last_error=:error, next_retry_at=NULL, updated_at=now()
+        WHERE id=:id AND status='QUEUED' RETURNING *
+    """), {"id": head["id"], "error": error}).mappings().first(), reason_code=reason_code)
 
 
 def settle_refused_reservation(conn, head) -> DeliveryRecord | None:

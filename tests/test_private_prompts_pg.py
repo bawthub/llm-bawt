@@ -254,3 +254,93 @@ def test_a_retry_note_survives_and_held_prompts_expire():
     store.hold(row, payload)
     store.end("s")
     assert store.text(row) is None
+
+
+def _preseeded(store, sender, target, private):
+    """A row as the previous version queued it: the words, and no marker."""
+    sid = _session(store, target, False)
+    record, _ = _send(store, sender, target, sid)
+    if private:
+        with store.engine.begin() as conn:
+            conn.execute(sa_text("UPDATE sessions SET is_private=true WHERE id=:id"), {"id": sid})
+        from llm_bawt.sessions import persistence
+
+        persistence._private_cache.clear()
+    payload = store.payload(record.id)
+    assert PROMPT_KEY not in payload and payload["messages"][0]["content"] == SECRET
+    return record
+
+
+def _turns(store, target):
+    with store.engine.connect() as conn:
+        return conn.execute(sa_text("SELECT row_to_json(t)::text FROM turn_logs t WHERE bot_id=:bot"),
+                            {"bot": target}).scalars().all()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("private", [True, False])
+def test_a_row_queued_before_the_update_fails_unless_ordinary(delivery_store, private, busy):  # noqa: F811
+    store, sender, target = delivery_store
+    record = _preseeded(store, sender, target, private)
+    if busy:
+        _running_turn(store, target, _session(store, target, False))
+    before = len(_turns(store, target))
+    claimed = store.claim_next(target, claim_owner="test", steer_capable=frozenset({"next", "now"}))
+    row = store.get(record.id)
+    if private:
+        assert claimed is None and row.status == "FAILED" and "Send it again" in row.last_error
+        assert len(_turns(store, target)) == before and SECRET not in "".join(_turns(store, target))
+    else:
+        assert claimed.id == record.id and claimed.status == ("STEERING" if busy else "DISPATCHING")
+        assert busy or SECRET in "".join(_turns(store, target))
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_an_accepted_row_from_before_the_update_reattaches_without_words(delivery_store, private):  # noqa: F811
+    store, sender, target = delivery_store
+    record = _preseeded(store, sender, target, private)
+    with store.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET transport_accepted_at=now(), delivery_mode='turn'"
+                             " WHERE id=:id"), {"id": record.id})
+    claimed = store.claim_next(target, claim_owner="test", steer_capable=False)
+    assert claimed.id == record.id and claimed.status == "DISPATCHING"
+    turns = _turns(store, target)
+    assert len(turns) == 1 and (SECRET in turns[0]) is not private
+
+
+@pytest.mark.parametrize("private", [True, False])
+@pytest.mark.parametrize("manual", [False, True])
+def test_a_retry_never_copies_an_unprotected_private_row(delivery_store, private, manual):  # noqa: F811
+    from llm_bawt.inter_bot_delivery_retry import (
+        DeliveryRetryConflict, fail_claim_with_restart_retry, retry_failed_delivery,
+    )
+
+    store, sender, target = delivery_store
+    record = _preseeded(store, sender, target, False)
+    claimed = store.claim_next(target, claim_owner="test", steer_capable=False)
+    with store.engine.begin() as conn:
+        conn.execute(sa_text("""
+            UPDATE turn_logs SET status='aborted', ended_at=now(), request_json=CAST(:cause AS jsonb) WHERE id=:id
+        """), {"id": record.turn_id, "cause": json.dumps({"abort_cause": {"cause": "host_shutdown"}})})
+        conn.execute(sa_text("UPDATE sessions SET is_private=:private WHERE bot_id=:bot"),
+                     {"private": private, "bot": target})
+    from llm_bawt.sessions import persistence
+
+    persistence._private_cache.clear()
+    if manual:
+        assert store.fail_claim(record.id, claimed.claim_token, "stopped").status == "FAILED"
+        if private:
+            with pytest.raises(DeliveryRetryConflict, match="Send it again"):
+                retry_failed_delivery(store, record.id)
+        else:
+            assert retry_failed_delivery(store, record.id)[0].status == "QUEUED"
+    else:
+        failed, child = fail_claim_with_restart_retry(store, claimed, claimed.claim_token, "stopped")
+        assert failed.status == "FAILED"
+        assert (child is None) is private
+        if private:
+            assert failed.metadata["restart_retry_outcome"]["outcome"] == "refused"
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa_text("SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id=:bot"),
+                            {"bot": target}).scalar_one()
+    assert rows == (1 if private else 2)

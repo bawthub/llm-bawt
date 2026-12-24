@@ -34,6 +34,10 @@ def move(fan, monkeypatch):  # noqa: F811
     # The rig has no tool-call or association tables; attribution has its own tests.
     monkeypatch.setattr(turn_task, "resolve_turn_tasks",
                         lambda conn, turn_ids: [SimpleNamespace(task_ref="TASK-1")])
+    with fan.deliveries.engine.begin() as conn:
+        # Admission asks whether the selected conversation is private.
+        conn.execute(text("CREATE TABLE IF NOT EXISTS sessions "
+                          "(id text PRIMARY KEY, is_private boolean NOT NULL DEFAULT false)"))
     announced = []
     dispatcher = SimpleNamespace(store=fan.deliveries, announce_admitted=announced.append,
                                  wake=announced.append)

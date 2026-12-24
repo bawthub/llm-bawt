@@ -299,7 +299,7 @@ class InterBotDeliveryStore:
             # and its durable thread rotation.
             lock_target(conn, target)
             original, private = payload, False
-            if producer != RETRY_PRODUCER:  # a retry copies an already hidden row
+            if producer != RETRY_PRODUCER:  # _retry copies only an already hidden private row
                 payload = {name: value for name, value in payload.items() if name != PROMPT_KEY}
                 private = session_is_private(conn, payload.get("session_id"))
             if private:

@@ -79,6 +79,12 @@ PRIVATE_RESERVATION_FIELDS = (
 )
 
 
+def private_reservation(request_json: dict[str, Any]) -> dict[str, Any]:
+    """The part of a private session's request its ``turn_logs`` row may keep."""
+    return {"messages": [],
+            **{name: request_json[name] for name in PRIVATE_RESERVATION_FIELDS if name in request_json}}
+
+
 class TargetBusy(RuntimeError):
     """A request lost the target's admission race (nothing was started)."""
 
@@ -457,10 +463,7 @@ def reserve_turn(
         if session_is_private(conn, request_json.get("session_id")):
             # TASK-3968: a private session's reservation names its turn and
             # carries no words, including an approved tool's result.
-            user_prompt, request_json = "", {
-                "messages": [],
-                **{name: request_json[name] for name in PRIVATE_RESERVATION_FIELDS if name in request_json},
-            }
+            user_prompt, request_json = "", private_reservation(request_json)
         if not write_reservation(
             conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
             user_prompt=user_prompt,

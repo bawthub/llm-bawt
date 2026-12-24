@@ -311,6 +311,11 @@ def _retry(
             raise DeliveryRetryConflict("Original delivery payload is unavailable")
         if eligible is not None and not eligible(conn, original, payload):
             return None
+        from .sessions.private_prompts import PROMPT_KEY, UNPROTECTED_MESSAGE, session_is_private
+
+        if PROMPT_KEY not in payload and session_is_private(conn, payload.get("session_id")):
+            # TASK-3968: an earlier version's row still has the words; a child would copy them.
+            raise DeliveryRetryConflict(UNPROTECTED_MESSAGE)
         sibling = _existing_child(conn, original, policy)
         if sibling is not None:
             raise DeliveryRetryConflict(f"Delivery was already retried as {sibling}")
