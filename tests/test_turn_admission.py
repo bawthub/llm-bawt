@@ -24,7 +24,6 @@ from llm_bawt.approval_policies import (
     REQ_APPROVED,
     REQ_DENIED,
     REQ_RESPONDED,
-    ToolApprovalPolicyStore,
 )
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.service import approval_continuations as continuations
@@ -33,6 +32,7 @@ from llm_bawt.service.approval_continuations import (
     dispatch_mcp_result_continuation,
 )
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
+from tests.approval_tables import approval_store
 from tests.test_mcp_approval_continuations import FakeTurnStore as SharedFakeTurnStore
 from llm_bawt.service.turn_admission import (
     AdmissionClaim,
@@ -54,7 +54,7 @@ def _store():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
-    return ToolApprovalPolicyStore(None, engine=engine)
+    return approval_store(engine)
 
 
 def _mcp_claim(store, request_id="req-mcp-1"):

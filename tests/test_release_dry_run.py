@@ -7,13 +7,13 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from llm_bawt.approval_models import REQ_APPROVED, ToolApprovalRequest
-from llm_bawt.approval_policies import ToolApprovalPolicyStore
 from llm_bawt.ops.executor import ConfigCheckError, DispatchResult, Executor, ReconcileResult
 from llm_bawt.ops.image_deploy import DEPLOY_SCHEMA
 from llm_bawt.ops.release import ReleaseVerifier
 from llm_bawt.ops.release_executor import ReleaseExecutor
 from llm_bawt.ops.release_coordinator import ReleaseCoordinator
 from llm_bawt.ops.release_store import ReleaseStore
+from tests.approval_tables import approval_store
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.service import OpsService
 from llm_bawt.ops.store import OpsStore
@@ -119,7 +119,7 @@ def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_i
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
-    approvals = ToolApprovalPolicyStore(None, engine=engine)
+    approvals = approval_store(engine)
     for slug in ("bawthub.release-prod", "bawthub.deploy-prod-image"):
         seed = next(row for row in SEEDS if row["slug"] == slug)
         store.create_operation({**seed, "enabled": True})
@@ -223,7 +223,7 @@ def test_conditional_deploy_refuses_changed_or_unapproved_release(change, expect
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
-    approvals = ToolApprovalPolicyStore(None, engine=engine)
+    approvals = approval_store(engine)
     for slug in ("bawthub.release-prod", "bawthub.deploy-prod-image"):
         store.create_operation({**next(row for row in SEEDS if row["slug"] == slug), "enabled": True})
     docker, github = FakeDocker(), FakeGitHub(releases)
@@ -293,7 +293,7 @@ def test_release_approval_refuses_when_the_deploy_would_refuse_config_drift():
     docker.config_error = ConfigCheckError("config_drift", "config_drift: (env:+BAWTHUB_AUTH_SESSIONS)")
     ops = OpsService(store, executor=docker, release_verifier=FakeVerifier(), release_store=releases)
     coordinator = ReleaseCoordinator(releases=releases, ops=ops, gateway=github,
-                                     approvals=lambda: ToolApprovalPolicyStore(None, engine=engine))
+                                     approvals=lambda: approval_store(engine))
     ops.register_executor(ReleaseExecutor(coordinator))
     with pytest.raises(OpsDispatchError) as caught:
         ops.prepare_invocation("bawthub.release-prod", {"release_task": "TASK-1518"})

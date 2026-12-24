@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import REQ_APPROVED, ToolApprovalPolicyStore
+from llm_bawt.approval_policies import REQ_APPROVED
 from llm_bawt.ops.approved_admission import (
     TOOL_ERROR_RESULT,
     AdmissionOutcome,
@@ -32,6 +32,7 @@ from llm_bawt.ops.store import OpsStore
 from llm_bawt.service.health_checks import (
     DEGRADED, DOWN, OK, check_mcp_tool_registry, check_ops_admission,
 )
+from tests.approval_tables import approval_store
 from tests.sqlite_support import fast_sqlite_engine
 
 REPO = Path(__file__).resolve().parents[1]
@@ -68,7 +69,7 @@ def system(tmp_path):
         "command_script": '{"action":"restart","container_name_from_arg":"name"}',
         "args_schema_json": {"type": "object", "properties": {"name": {"type": "string"}}},
         "args_defaults_json": {"name": "app"}}, actor="creator")
-    approvals = ToolApprovalPolicyStore(None, engine=engine)
+    approvals = approval_store(engine)
     return SimpleNamespace(store=store, service=service, executor=executor, approvals=approvals)
 
 
@@ -320,12 +321,13 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     import asyncio, json, sys, tempfile
     from types import SimpleNamespace
     from pathlib import Path
-    from sqlmodel import create_engine
+    from sqlmodel import SQLModel, create_engine
 
     # Everything the reconciler and app import at startup (build_reconciler,
     # the resolve route and the continuation outbox), and nothing more.
     from agent_bridge.mcp_call_context import canonical_invocation_hash
     from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approval_models import ToolApprovalPolicy, ToolApprovalRequest
     from llm_bawt.approval_policies import REQ_APPROVED
     from llm_bawt.utils.config import Config
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
@@ -351,6 +353,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     store.create_operation({"slug": "demo", "enabled": True,
         "command_script": '{"action":"restart","container_name":"app"}',
         "args_schema_json": {"type": "object", "properties": {}}}, actor="t")
+    SQLModel.metadata.create_all(engine, tables=[ToolApprovalPolicy.__table__, ToolApprovalRequest.__table__])
     approvals = ToolApprovalPolicyStore(None, engine=engine)
 
     def approved(request_id, arguments):

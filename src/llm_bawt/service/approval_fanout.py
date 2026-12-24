@@ -26,9 +26,8 @@ that may decide it, and tells them when it is decided.
 * ``approver_fanout_mode``: ``notify`` (default), ``report`` (logs the pending
   count; writes nothing) or ``off``.
 
-The table is created once (``ensure_fanout_schema``). On that create, the cards
-already pending are baselined for the holders of that moment, so history
-never notifies.
+Migration 0024 creates the table. On an install that already had cards waiting
+it writes ``baseline`` rows for them, so history never notifies.
 """
 from __future__ import annotations
 
@@ -47,7 +46,6 @@ from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
 from ..inter_bot_delivery_record import DeliveryRecord
 from ..inter_bot_steer_only import STEER_ONLY_KEY
 from ..utils.db import is_postgresql
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .approver_eligibility import approver_eligible, holder_and_tags
 
 log = logging.getLogger(__name__)
@@ -71,56 +69,12 @@ WITHDRAWN = "approval_resolved_before_delivery"
 
 # Row states: the request notice is out; then exactly one terminal state.
 REQUESTED = "requested"
-BASELINE, REVOKED, CANCELLED, FOLLOWED_UP, SELF = (
-    "baseline", "revoked", "cancelled", "followed_up", "resolver")
+REVOKED, CANCELLED, FOLLOWED_UP, SELF = "revoked", "cancelled", "followed_up", "resolver"
 
-_schema_guard = SchemaBootstrapGuard()
-_RELATIONS = {
-    TABLE: f"""
-        CREATE TABLE IF NOT EXISTS {TABLE} (
-            request_id TEXT NOT NULL,
-            approver_bot_id TEXT NOT NULL,
-            user_id TEXT NOT NULL,
-            state TEXT NOT NULL,
-            request_delivery_id TEXT,
-            resolved_delivery_id TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (request_id, approver_bot_id)
-        )
-    """,
-    f"ix_{TABLE}_open": f"""
-        CREATE INDEX IF NOT EXISTS ix_{TABLE}_open ON {TABLE} (request_id)
-        WHERE state = '{REQUESTED}'
-    """,
-}
 _PENDING_OPS = f"""
     request_kind = '{KIND_MCP}' AND tool_name = '{OPS_RUN_TOOL}' AND status = '{REQ_PENDING}'
     AND operations_snapshot_json IS NOT NULL
 """
-
-
-def ensure_fanout_schema(engine) -> None:
-    """Create the fan-out table once per engine (PostgreSQL only)."""
-    if is_postgresql(engine):
-        _schema_guard.run(engine, "approval-approver-fanout", _bootstrap)
-
-
-def _bootstrap(conn) -> None:
-    created = ensure_relations(conn, _RELATIONS)
-    if TABLE not in created:
-        return
-    holders = _holders(conn)
-    if not holders:
-        return
-    baselined = conn.execute(sa_text(f"""
-        INSERT INTO {TABLE} (request_id, approver_bot_id, user_id, state)
-        SELECT r.id, h.bot, r.user_id, '{BASELINE}'
-        FROM tool_approval_requests r CROSS JOIN unnest(CAST(:holders AS text[])) AS h(bot)
-        WHERE {_PENDING_OPS}
-        ON CONFLICT DO NOTHING
-    """), {"holders": sorted(holders)}).rowcount
-    log.info("%s created; %d already-pending approver pairs baselined (never notified)", TABLE, baselined)
 
 
 def _holders(conn) -> frozenset[str]:

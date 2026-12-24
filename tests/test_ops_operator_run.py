@@ -13,12 +13,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from llm_bawt.approval_models import REQ_DENIED, ToolApprovalRequest
-from llm_bawt.approval_policies import ToolApprovalPolicyStore
 from llm_bawt.bawthub_auth import TokenCheck
 from llm_bawt.ops.operator_run import OPERATOR_BACKEND, dispatch_operator_run
 from llm_bawt.ops.release_coordinator import ReleaseCoordinator
 from llm_bawt.ops.release_executor import ReleaseExecutor
 from llm_bawt.ops.release_store import ReleaseStore
+from tests.approval_tables import approval_store
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.ops.store import OpsStore
@@ -35,7 +35,7 @@ def rig():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     jobs = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
-    approvals = ToolApprovalPolicyStore(None, engine=engine)
+    approvals = approval_store(engine)
     for slug in (SLUG, "bawthub.deploy-prod-image"):
         jobs.create_operation({**next(row for row in SEEDS if row["slug"] == slug), "enabled": True})
     docker, github = FakeDocker(), FakeGitHub(releases)

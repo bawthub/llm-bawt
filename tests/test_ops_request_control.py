@@ -5,12 +5,12 @@ import httpx
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
 from llm_bawt.ops import OpsDispatchError, OpsService
 from llm_bawt.ops.control_client import OpsControlClient
 from llm_bawt.ops.control_http import OpsControlServer
 from llm_bawt.ops.control_protocol import PROTOCOL_FIELD, REQUEST_PATH
 from llm_bawt.ops.invocation_attestation import mint
+from tests.approval_tables import approval_store
 from tests.test_ops_invocation_attestation import CALLER, rootless  # noqa: F401
 from tests.test_ops_service import _make
 from tests.test_ops_store import _op_data, _store
@@ -21,7 +21,7 @@ def test_rootless_request_creates_durable_card_and_retry_never_reprepares():
     store = _store()
     operation = store.create_operation(_op_data())
     service, executor = _make(store)
-    service.approval_store = ToolApprovalPolicyStore(None, engine=store.engine)
+    service.approval_store = approval_store(store.engine)
     server = OpsControlServer(lambda: service, ("127.0.0.1", 0))
     server.start()
     try:

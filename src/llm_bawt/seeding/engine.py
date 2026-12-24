@@ -313,6 +313,9 @@ def main() -> None:
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
+    from ..utils.alembic_state import upgrade_configured_database
+
+    upgrade_configured_database()  # the installer may run this before the app's first start
     print(json.dumps(seed_tenant(), indent=2))
 
 

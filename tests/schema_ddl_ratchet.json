@@ -1,7 +1,6 @@
 {
   "claude_code_bridge/proxy/retry.py": 1,
   "llm_bawt/approval_models.py": 4,
-  "llm_bawt/approval_policy_store.py": 38,
   "llm_bawt/bawthub_auth/secret_store.py": 4,
   "llm_bawt/bot_profile_changes.py": 2,
   "llm_bawt/bot_purge_execute.py": 1,
@@ -44,7 +43,6 @@
   "llm_bawt/retrieval/metrics.py": 1,
   "llm_bawt/runtime_settings.py": 21,
   "llm_bawt/schema_bootstrap.py": 1,
-  "llm_bawt/service/approval_fanout.py": 2,
   "llm_bawt/service/bot_admin_access.py": 2,
   "llm_bawt/service/changed_files_store.py": 2,
   "llm_bawt/service/chat_pending_questions.py": 7,
