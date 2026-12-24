@@ -640,12 +640,13 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "dreams": SettingDefinition(
         key="dreams",
         type="bool",
-        default=False,
+        default=True,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
         label="Dreams",
-        help="Have one dream after you've been away for several hours. The bot may bring it up.",
+        help="Have one dream after you've been away for several hours. The bot may bring it up. "
+             "Bots on a subscription sign-in don't dream.",
     ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
     # Dormant by default; enabling is a separate activation decision.

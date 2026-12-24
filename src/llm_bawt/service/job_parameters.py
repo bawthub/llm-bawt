@@ -132,11 +132,6 @@ class GuidanceRunParameters(JobParameters):
     max_evidence: int = Field(default=200, strict=True, ge=1, le=500, title="Evidence per run")
 
 
-class DreamsParameters(JobParameters):
-    quiet_hours: float = Field(default=6, gt=0, le=168, title="Hours away before a dream",
-                               description="Counted from the person's last message.")
-
-
 class HarnessVersionParameters(SystemJobParameters):
     constraints_path: str = Field(default="", title="Constraints file",
                                   description="Blank uses the installed harness pins.")
@@ -170,7 +165,6 @@ class JobParameterRegistry:
         "playground_expiry": SystemJobParameters,
         "thread_auto_archive": ThreadAutoArchiveParameters,
         "guidance_run": GuidanceRunParameters,
-        "dreams": DreamsParameters,
     }
 
     @classmethod

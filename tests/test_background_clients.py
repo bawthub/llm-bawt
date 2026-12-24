@@ -142,6 +142,15 @@ def test_oauth_chat_endpoint_falls_through_to_an_api_key_one():
     assert bc.resolve_background_model(cfg, "shared")["access_path"] == "anthropic-api"
 
 
+def test_only_a_subscription_model_has_no_background_client():
+    paths = {path[0] for path in PATHS}
+    cfg = _config(_catalog(models={"zai-oauth": "signed-in", "anthropic-api": "keyed"}))
+    assert {"zai-oauth", "anthropic-api"} <= paths
+    assert bc.has_background_client(cfg, "keyed")
+    assert not bc.has_background_client(cfg, "signed-in")
+    assert not bc.has_background_client(cfg, "never-heard-of-it")
+
+
 def test_no_auth_chat_endpoint_never_gets_the_platform_openai_key():
     cfg = _config(_catalog(paths=[
         ("local-oai", "local", "chat-completions", "none", None, "http://l.example:2/v1")]))

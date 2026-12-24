@@ -4,6 +4,11 @@ Every call goes to the model the bot is bound to, with the bot's personality,
 through a client that knows nothing of its conversation: no thread, tools,
 delivery or saved history. A bot whose model has no such client has no dreams;
 nothing else ever stands in for it.
+
+The scheduler looks every :data:`CHECK_SECONDS`. That check has no
+``scheduled_jobs`` row: a release that doesn't know a row's job type can't read
+any of its jobs, so going back to one would stop them all. What is owed is
+worked out from the messages and ``bot_dreams``, so nothing else has to be kept.
 """
 from __future__ import annotations
 
@@ -13,36 +18,64 @@ from typing import Any
 
 from ...memory import dreams
 from ...memory.dream_recipe import AVOID_LAST, MAX_TOKENS, DreamFailed, draw_scraps, make_dream
-from ...runtime_settings import RuntimeSettingsResolver
+from ...runtime_setting_resolution import resolve_bot_runtime_setting
 
 log = logging.getLogger(__name__)
 
 #: People one bot dreams about per run; the rest wait for the next one.
 PER_RUN = 3
+#: How long a person is away before the bot dreams, from their last message.
+QUIET_SECONDS = 6 * 3600
+CHECK_SECONDS = 15 * 60
 
 
-def dreaming_bots(config: Any) -> list[str]:
-    """Chat bots whose Dreams setting is on."""
-    from ...bots import BotManager
-
-    return [bot.slug for bot in BotManager(config).list_bots()
-            if getattr(bot, "bot_type", None) == "chat"
-            and RuntimeSettingsResolver(config, bot=bot).resolve("dreams", False) is True]
+def _dreams_on(config: Any, bot: Any) -> bool:
+    return bot.bot_type == "chat" and resolve_bot_runtime_setting(config, bot.slug, "dreams") is True
 
 
-def dream_due(engine, bot_id: str, *, quiet_hours: float) -> tuple[bool, str | None]:
+def _waiting(engine, bot_id: str) -> list[dict[str, Any]]:
     with engine.connect() as conn:
-        due = dreams.quiet_users(conn, bot_id, quiet_seconds=quiet_hours * 3600, now=time.time())
-    return (True, None) if due else (False, "Nobody has been away long enough since the last dream")
+        return dreams.quiet_users(conn, bot_id, quiet_seconds=QUIET_SECONDS, now=time.time())
+
+
+def bots_owed_a_dream(service: Any) -> list[str]:
+    """Active chat bots with Dreams on, a person who has gone quiet, and a model that can dream."""
+    from ...bot_tags import BehaviorTag, BotTags
+    from ...bots import BotManager
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(service.config)
+    tags = BotTags(engine).snapshot()
+    return [bot.slug for bot in BotManager(service.config).list_bots()
+            if _dreams_on(service.config, bot) and not tags.has(bot.slug, BehaviorTag.INACTIVE)
+            and _waiting(engine, bot.slug)
+            and _can_dream(service, bot)]
+
+
+def _can_dream(service: Any, bot: Any) -> bool:
+    """Whether the bot's model can be called alone. No model, or one on a
+    subscription sign-in, is an ordinary bot that doesn't dream, not a failure."""
+    from ..background_clients import has_background_client
+
+    try:
+        return has_background_client(service.config, _model_ref(service, bot))
+    except ValueError as error:  # no model to use
+        log.debug("Bot %s has no model to dream with: %s", bot.slug, error)
+        return False
+
+
+def _model_ref(service: Any, bot: Any) -> str:
+    from ...model_catalog import bot_model_ref
+
+    return bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
 
 
 def _own_model(service: Any, bot: Any):
     """``ask(prompt, temperature)`` on the bot's own model, or :class:`DreamFailed`."""
     from ...core.base import bot_base_prompt
-    from ...model_catalog import bot_model_ref
     from ...models.message import Message
 
-    ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
+    ref = _model_ref(service, bot)
     client, _ = service._get_background_client(model_override=ref, job="dreams")
     if client is None:
         raise DreamFailed(f"{ref} can't be called outside a conversation")
@@ -75,7 +108,7 @@ def _show(engine, held: dreams.Claim) -> None:
         publish_dream(held.bot_id, held.user_id, dreams.for_chat(dream))
 
 
-def run_dreams(service: Any, bot_id: str, *, quiet_hours: float) -> dict[str, Any]:
+def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
     """Give ``bot_id`` the dreams it is owed. The result never quotes one."""
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -83,12 +116,10 @@ def run_dreams(service: Any, bot_id: str, *, quiet_hours: float) -> dict[str, An
 
     engine = get_shared_engine(service.config)
     bot = BotManager(service.config).get_bot(bot_id)
-    if bot is None or RuntimeSettingsResolver(service.config, bot=bot).resolve("dreams", False) is not True:
+    if bot is None or not _dreams_on(service.config, bot):
         return {"skipped": True, "reason": "Dreams are off"}
     result: dict[str, Any] = {"dreamed": 0, "superseded": 0, "failed": []}
-    with engine.connect() as conn:
-        waiting = dreams.quiet_users(conn, bot_id, quiet_seconds=quiet_hours * 3600, now=time.time())
-    for last in waiting[:PER_RUN]:
+    for last in _waiting(engine, bot_id)[:PER_RUN]:
         with engine.begin() as conn:
             held = dreams.claim(conn, bot_id, last, now=time.time())
         if held is None:
