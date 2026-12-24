@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from functools import partial
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -36,6 +37,8 @@ from sqlalchemy import text
 from ...prompt_text import prompt_text
 from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
+from ...seeding.setup_role_dependencies import install_missing_roles
+from ..setup_coordinator import read_coordinators
 from ..setup_orientation import prepare_first_chat, record_choice
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import NEW_BOT_SLUG_PATTERN
@@ -226,6 +229,9 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
         prompt = await run_in_threadpool(prepare_first_chat, service.config) if body.guide_me else None
         delivery = None
         preferences = _setup_preferences(body)
+        # A new install's only bot is its coordinator (TASK-4069).
+        team = await run_in_threadpool(read_coordinators, service.config)
+        role, missing_roles = team.custom_bot_role() if team.required else (None, ())
 
         def finish_create(conn, profile):
             nonlocal delivery
@@ -259,8 +265,11 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
                     "endpoint_id": body.endpoint_id,
                     **{key: value for key, value in (("color", body.color), ("avatar", body.avatar))
                        if value},
+                    **({"tags": [role], "tags_assigned_by": actor} if role else {}),
                     profile_changes.CHANGED_BY: actor,
-                }, create_only=True, on_create=finish_create)
+                }, create_only=True, on_create=finish_create,
+                **({"before_create": partial(install_missing_roles, roles=missing_roles)}
+                   if missing_roles else {}))
         except HTTPException as exc:
             # Retry after a partial setup (bot saved, default write failed):
             # the wizard resumes on this 409, so finish the default here first.

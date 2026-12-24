@@ -36,7 +36,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..bot_tags.vocabulary import BehaviorTag
+from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
 from ..prompt_text import prompt_text
 from .models import JOB_SUCCEEDED, JOB_TERMINAL_STATES
@@ -85,15 +85,6 @@ _HELD = """
                       AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
                       AND e.outcome LIKE 'aborted%'))
     ORDER BY m.bot_id, m.acked_at DESC NULLS LAST, m.id DESC
-"""
-
-_COORDINATORS = """
-    SELECT DISTINCT t.bot_slug FROM bot_profile_tags t
-    JOIN bot_tag_catalog c ON c.slug = t.tag_slug AND c.kind = 'role'
-    WHERE c.capabilities @> jsonb_build_array(CAST(:capability AS text))
-      AND NOT EXISTS (SELECT 1 FROM bot_profile_tags p
-                      WHERE p.bot_slug = t.bot_slug AND p.tag_slug = :private)
-    ORDER BY t.bot_slug
 """
 
 
@@ -171,8 +162,7 @@ class QuiesceResumeSender:
         if not isinstance(capability, str) or not capability.strip():
             return []
         with self.engine.connect() as conn:
-            return list(conn.execute(text(_COORDINATORS), {
-                "capability": capability.strip(), "private": BehaviorTag.PRIVATE.value}).scalars())
+            return capability_holders(conn, capability)
 
     # -- sends ------------------------------------------------------------
 

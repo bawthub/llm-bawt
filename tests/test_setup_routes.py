@@ -14,6 +14,7 @@ from agent_bridge.ping import BridgeReadiness
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.routes import bot_profile_validation
 from llm_bawt.service.routes import setup as setup_routes
+from llm_bawt.service.setup_coordinator import SetupCoordinators
 
 #: TASK-1293 routes, stated independently of the code under test:
 #: access path -> (vendor, protocol, harness the admin writer must settle on).
@@ -238,7 +239,7 @@ def test_setup_seed_hides_unexpected_internal_error():
 
 
 @contextmanager
-def _first_bot_env(*, persist=None, runtime: BridgeReadiness = _READY):
+def _first_bot_env(*, persist=None, runtime: BridgeReadiness = _READY, team=SetupCoordinators()):
     """Patch the route's collaborators; yield the mocks."""
     persist = persist or AsyncMock(return_value={"slug": "helper", "name": "Helper"})
     service = _service()
@@ -247,6 +248,7 @@ def _first_bot_env(*, persist=None, runtime: BridgeReadiness = _READY):
         patch.object(setup_routes, "get_service", return_value=service),
         patch.object(setup_routes, "check_agent_runtime", probe),
         patch.object(setup_routes, "_persist_bot_profile", persist),
+        patch.object(setup_routes, "read_coordinators", return_value=team),
     ):
         yield SimpleNamespace(persist=persist, probe=probe, service=service)
 
@@ -271,6 +273,23 @@ def test_first_bot_happy_path_creates_agent_through_the_admin_writer():
         "runtime": _READY.to_dict(),
         "preferences": {},
     }
+
+
+@pytest.mark.parametrize("local,tag,creates", [
+    ({"coordinator"}, "coordinator", False), ({"captain"}, "captain", False), (set(), "coordinator", True)])
+def test_custom_first_bot_is_the_new_installs_coordinator(local, tag, creates):
+    """TASK-4069: a custom first bot is the only bot, so it coordinates."""
+    team = SetupCoordinators(required=True, local_roles=frozenset(local))
+    with _first_bot_env(team=team) as env:
+        assert _client().post("/v1/setup/first-bot", json=_FIRST_BOT).status_code == 200
+    assert env.persist.call_args.args[0]["tags"] == [tag]
+    assert ("before_create" in env.persist.call_args.kwargs) is creates
+
+
+def test_custom_bot_on_an_existing_install_gets_no_role():
+    with _first_bot_env() as env:
+        assert _client().post("/v1/setup/first-bot", json=_FIRST_BOT).status_code == 200
+    assert "tags" not in env.persist.call_args.args[0]
 
 
 @pytest.mark.parametrize("guide_me", [True, False])

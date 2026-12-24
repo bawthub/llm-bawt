@@ -164,6 +164,18 @@ def manager_roles(conn, capability: str | None, *, lock: bool = False) -> frozen
     """), {"capability": capability.strip()}).scalars())
 
 
+def capability_holders(conn, capability: str) -> list[str]:
+    """Non-private bots holding a role that carries ``capability``, by slug."""
+    return list(conn.execute(text("""
+        SELECT DISTINCT t.bot_slug FROM bot_profile_tags t
+        JOIN bot_tag_catalog c ON c.slug = t.tag_slug AND c.kind = 'role'
+        WHERE c.capabilities @> jsonb_build_array(CAST(:capability AS text))
+          AND NOT EXISTS (SELECT 1 FROM bot_profile_tags p
+                          WHERE p.bot_slug = t.bot_slug AND p.tag_slug = :private)
+        ORDER BY t.bot_slug
+    """), {"capability": capability.strip(), "private": BehaviorTag.PRIVATE.value}).scalars())
+
+
 def is_grant_manager(conn, bot_slug: str, capability: str | None, *, lock: bool = False) -> bool:
     """Whether a non-private bot holds a role carrying the manager capability.
 

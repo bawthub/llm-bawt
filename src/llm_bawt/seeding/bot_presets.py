@@ -373,6 +373,22 @@ def partition_selection(refs: Any, known: Mapping[str, BotPreset]) -> tuple[list
     return ordered, unknown
 
 
+def with_coordinator(selection: list[str], known: Mapping[str, BotPreset],
+                     coordinators: Iterable[str], existing: set[str]) -> list[str]:
+    """*selection*, plus the stock coordinator when it has none (TASK-4069).
+
+    The added one is the first recommended, else the first offered, whose bot ID
+    is free. An imported lineup without a coordinator is returned unchanged.
+    """
+    offered = [ref for ref in known if ref in set(coordinators)]
+    if not offered or set(selection) & set(offered):
+        return selection
+    taken = existing | {known[ref].slug for ref in selection}
+    free = [ref for ref in offered if known[ref].slug not in taken] or offered
+    added = min(free, key=lambda ref: not known[ref].recommended)
+    return normalize_selection([*selection, added], known)
+
+
 def merge_pack(stored: Any, pack: PresetPack) -> list[dict[str, Any]]:
     """Stored packs with *pack* added or replaced (by id); the built-in id is reserved."""
     if pack.pack in _PRODUCT_PACKS:

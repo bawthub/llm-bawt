@@ -13,6 +13,7 @@ from llm_bawt.seeding import preset_cli, preset_source
 from llm_bawt.seeding.setup_role_dependencies import SetupRoleConflict
 from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, stage_catalog
 from llm_bawt.service.routes import setup_presets as routes
+from llm_bawt.service.setup_coordinator import SetupCoordinators
 
 
 def _pack(**over):
@@ -182,7 +183,7 @@ _USABLE = [bp.EndpointChoice(7, "m@anthropic", "anthropic")]
 
 
 @contextmanager
-def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=()):
+def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), required=False, coordinators=()):
     settings = settings if settings is not None else _Settings()
     profiles = profiles if profiles is not None else _Profiles()
     created = []
@@ -202,6 +203,11 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=()):
         return payload
 
     service = SimpleNamespace(config=MagicMock(name="config"))
+    def team(_config):
+        bots = tuple(s for s in coordinators if s in profiles.slugs)
+        return SetupCoordinators(required=required and not bots, bots=bots,
+                                 roles=frozenset({"coordinator"}), local_roles=frozenset({"coordinator"}))
+
     runtime = SimpleNamespace(ready=ready, detail="bridge down" if not ready else "ok")
     with (
         patch.object(routes, "get_service", return_value=service),
@@ -209,6 +215,7 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=()):
         patch.object(routes, "get_bot_profile_store", return_value=profiles),
         patch.object(routes, "usable_endpoints", return_value=list(_USABLE if usable is None else usable)),
         patch.object(routes, "_known_tags", return_value={"coder", "reviewer"}),
+        patch.object(routes, "read_coordinators", side_effect=team),
         patch.object(routes, "check_agent_runtime", AsyncMock(return_value=runtime)),
         patch.object(routes, "_persist_bot_profile", side_effect=persist),
         patch.object(routes, "_record_first_default_bot") as default_bot,
@@ -583,9 +590,9 @@ def lineup_catalog(tmp_path, monkeypatch):
     target = tmp_path / "setup_catalog.json"
     profiles = [{"key": slug, "slug": slug, "name": slug.title(), "summary": "Does a thing.",
                  "system_prompt": "Be useful.", "role": "Assistant", "tags": tags, "recommended": True}
-                for slug, tags in (("ada", ["coder"]), ("zed", ["coordinator"]))]
-    roles = {slug: {"slug": slug, "name": slug.title()} for slug in ("coder", "coordinator")}
-    assert stage_catalog(lambda: SetupSeedSnapshot({"ada", "zed"}, profiles, roles, set()), target)
+                for slug, tags in (("ada", ["coder"]), ("bea", ["reviewer"]), ("zed", ["coordinator"]))]
+    roles = {slug: {"slug": slug, "name": slug.title()} for slug in ("coder", "reviewer", "coordinator")}
+    assert stage_catalog(lambda: SetupSeedSnapshot({"ada", "bea", "zed"}, profiles, roles, set()), target)
     monkeypatch.setattr(bp, "GENERATED_CATALOG", target)
     monkeypatch.setattr(routes, "install_missing_roles", MagicMock())
     return target
@@ -601,6 +608,82 @@ def test_coordinator_is_created_first_and_speaks_when_voice_installed(voice, lin
     assert [p["slug"] for p in f.created] == ["zed", "ada"]
     assert f.default_bot.call_args.args[1] == "zed"
     assert [p["tts_mode"] for p in f.created] == [voice is True, False]
+    assert body["open_bot"] == "zed" and body["coordinator_missing"] is False
+
+
+_TEAM = ["stock/ada", "stock/bea", "stock/zed"]
+
+
+def test_refused_coordinator_stops_setup_until_a_retry(lineup_catalog):
+    """TASK-4069: the reviewer runs on a second provider. When the main one refused
+    the coordinator and the coder, the reviewer was the only bot created, became
+    the default and got the first chat."""
+    usable = [*_USABLE, bp.EndpointChoice(9, "m@openai", "openai")]
+    body = {"selection": _TEAM, "endpoints": {"stock/bea": 9}}
+    profiles, voice = _Profiles(), _Settings({"tenant.voice_enabled": True})
+    with _fakes(voice, profiles, usable, refuse=("zed", "ada"), required=True, coordinators=("zed",)) as f:
+        first = _client().post("/v1/setup/bot-presets", json=body).json()
+    assert f.created == []
+    f.default_bot.assert_not_called()
+    assert [(r["slug"], r["action"]) for r in first["results"]] == [
+        ("zed", "failed"), ("ada", "blocked"), ("bea", "blocked")]
+    assert "Waiting for your coordinator" in first["results"][1]["reason"]
+    assert first["open_bot"] is None and first["coordinator_missing"] is True
+    with _fakes(voice, profiles, usable, required=True, coordinators=("zed",)) as f:
+        again = _client().post("/v1/setup/bot-presets", json=body).json()
+    assert again["ok"] and again["open_bot"] == "zed" and not again["coordinator_missing"]
+    assert [(p["slug"], p["tts_mode"]) for p in f.created] == [("zed", True), ("ada", False), ("bea", False)]
+    f.default_bot.assert_called_once()
+
+
+@pytest.mark.parametrize("selection", [["stock/ada"], []])
+def test_new_install_without_a_chosen_coordinator_gets_one(selection, lineup_catalog):
+    """The installer, an old browser snapshot or an API caller can all leave it out."""
+    with _fakes(required=True, coordinators=("zed",)) as f:
+        client = _client()
+        saved = client.put("/v1/setup/bot-presets", json={"selection": selection}).json()
+        body = client.post("/v1/setup/bot-presets", json={"selection": selection}).json()
+    assert saved["selection"] == [*selection, "stock/zed"] and saved["coordinator_required"] is True
+    flags = {p["slug"]: p["coordinates"] for p in saved["packs"][0]["presets"]}
+    assert flags == {"ada": False, "bea": False, "zed": True}
+    assert [p["slug"] for p in f.created][0] == "zed" and body["open_bot"] == "zed"
+
+
+def test_existing_install_is_not_given_a_coordinator(lineup_catalog):
+    with _fakes(profiles=_Profiles({"mine"})) as f:
+        body = _client().post("/v1/setup/bot-presets", json={"selection": ["stock/ada"]}).json()
+    assert body["selection"] == ["stock/ada"] and body["open_bot"] == "ada"
+    assert [p["slug"] for p in f.created] == ["ada"]
+
+
+@pytest.mark.parametrize("selection", [["stock/ada"], _TEAM])
+def test_retry_opens_the_coordinator_already_created(selection, lineup_catalog):
+    settings = _Settings({"tenant.voice_enabled": True})
+    with _fakes(settings, _Profiles({"zed"}), required=True, coordinators=("zed",)) as f:
+        body = _client().post("/v1/setup/bot-presets", json={"selection": selection}).json()
+    assert body["open_bot"] == "zed"
+    assert not any(p["tts_mode"] for p in f.created)
+    if selection == _TEAM:
+        assert f.default_bot.call_args.args[1] == "zed"
+
+
+def test_another_bot_on_the_coordinators_id_asks_for_a_new_name(lineup_catalog):
+    with _fakes(profiles=_Profiles({"zed"}), required=True) as f:
+        client = _client()
+        body = client.post("/v1/setup/bot-presets", json={"selection": _TEAM}).json()
+        assert f.created == [] and body["coordinator_missing"] is True
+        assert body["results"][0]["code"] == "name_taken"
+        renamed = client.post("/v1/setup/bot-presets", json={
+            "selection": _TEAM, "identities": {"stock/zed": {"name": "Max"}}}).json()
+    assert renamed["open_bot"] == "max"
+
+
+def test_shipped_catalog_always_offers_a_coordinator():
+    with _fakes(required=True):
+        body = _client().get("/v1/setup/bot-presets").json()
+    offered = [p for pack in body["packs"] for p in pack["presets"]]
+    chosen = [p for p in offered if p["ref"] in body["selection"]]
+    assert any(p["coordinates"] for p in chosen)
 
 
 def test_setup_rename_sets_the_bot_id_not_just_the_name(crew_catalog):

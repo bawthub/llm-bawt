@@ -38,7 +38,8 @@ from typing import Any
 from sqlalchemy import text
 
 from ..assigned_cards_notice import board_rows
-from ..bot_tags.vocabulary import BehaviorTag
+from ..bot_tags.capabilities import COORDINATE as COORDINATOR_CAPABILITY
+from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
 from ..prompt_text import prompt_text
 from ..service.model_failure import failure_in
@@ -51,8 +52,6 @@ from .schema import EPOCH_EVENT, ensure_schema
 
 logger = logging.getLogger(__name__)
 
-#: The role capability whose holders receive escalations (as for the fleet line).
-COORDINATOR_CAPABILITY = "coordinate"
 RELEASE_SETTING = "task_chain_release_operations"
 RESTART_SETTING = "task_chain_restart_operations"
 LOCK_KEY = "llm_bawt.task_chain"
@@ -64,15 +63,6 @@ BOARD_TIMEOUT_SECONDS = 10.0
 #: on; naming the checker as a cron job verifies it either way.
 ACTIVITY_CALLER_HEADER = "X-Agent-Cron"
 ACTIVITY_CALLER = "task-chain"
-
-_COORDINATORS = text("""
-    SELECT DISTINCT t.bot_slug FROM bot_profile_tags t
-    JOIN bot_tag_catalog c ON c.slug = t.tag_slug AND c.kind = 'role'
-    WHERE c.capabilities @> jsonb_build_array(CAST(:capability AS text))
-      AND NOT EXISTS (SELECT 1 FROM bot_profile_tags p
-                      WHERE p.bot_slug = t.bot_slug AND p.tag_slug = :private)
-    ORDER BY t.bot_slug
-""")
 
 #: Seconds after an approval resolves before its requester is re-checked, so
 #: the result delivery it queues is already visible (and the bot counts busy).
@@ -349,9 +339,8 @@ class ChainChecker:
     def _coordinator(self, owner_bot: str, evidence) -> str | None:
         """One coordinate-capable bot other than the owner, idle ones first."""
         with self.engine.connect() as conn:
-            holders = [b for b in conn.execute(_COORDINATORS, {
-                "capability": COORDINATOR_CAPABILITY, "private": BehaviorTag.PRIVATE.value}).scalars()
-                if b != owner_bot and not self.protected(b)]
+            holders = [b for b in capability_holders(conn, COORDINATOR_CAPABILITY)
+                       if b != owner_bot and not self.protected(b)]
         idle = [b for b in holders if b not in evidence.busy_bots]
         return (idle or holders or [None])[0]
 

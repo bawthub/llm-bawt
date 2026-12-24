@@ -334,6 +334,7 @@ def list_bots():
         raise HTTPException(status_code=503, detail="Bot registry unavailable; retrying")
     global_voice = global_default_voice(service.config)
     aliases = _read_slug_aliases(service.config)
+    capabilities = _read_role_capabilities(service.config)
     bots = []
     for bot in listed:
         voice = resolve_bot_voice(bot.default_voice, global_voice)
@@ -349,6 +350,8 @@ def list_bots():
             include_summaries=bot.include_summaries,
             include_in_global_search=bot.include_in_global_search,
             tags=bot.tags,
+            capabilities=None if capabilities is None or bot.tags is None else sorted(
+                {cap for tag in bot.tags for cap in capabilities.get(tag, ())}),
             default_voice=bot.default_voice,
             effective_voice=voice.voice,
             effective_voice_source=voice.source,
@@ -371,6 +374,19 @@ def list_bots():
             aliases=None if aliases is None else aliases.get(bot.slug, []),
         ))
     return BotsResponse(data=bots)
+
+
+def _read_role_capabilities(config) -> dict[str, tuple[str, ...]] | None:
+    """Capabilities by role tag; None when they cannot be read."""
+    from ...bot_tags.store import BotTagStore
+    from ..dependencies import get_bot_profile_store
+
+    try:
+        engine = get_bot_profile_store(config).engine
+        return None if engine is None else BotTagStore(engine).capabilities_by_tag()
+    except Exception:  # noqa: BLE001 - surfaced as null
+        logger.warning("Role capabilities unavailable", exc_info=True)
+        return None
 
 
 def _read_slug_aliases(config) -> dict[str, list[str]] | None:

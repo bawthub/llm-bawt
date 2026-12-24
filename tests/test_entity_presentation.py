@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from llm_bawt.entity_presentation import EntityPresentationResolver
 from llm_bawt.message_authorship import AuthorReference
 
@@ -157,14 +159,16 @@ def test_colorless_bot_envelope_matches_bots_list_display_color() -> None:
     assert author.color == stable_entity_color("bot", "snark")
 
 
-def test_bots_list_sends_display_color(monkeypatch) -> None:
+@pytest.mark.parametrize("by_tag,expected", [
+    ({"captain": ("coordinate", "review")}, ["coordinate", "review"]), ({}, []), (None, None)])
+def test_bots_list_sends_display_color_and_capabilities(monkeypatch, by_tag, expected) -> None:
     from llm_bawt.entity_presentation import stable_entity_color
     from llm_bawt.service.routes import models
 
     bot = SimpleNamespace(
         slug="Sample", name="Sample", description=None, system_prompt="", requires_memory=False,
         voice_optimized=False, tts_mode=False, include_summaries=False, include_in_global_search=False,
-        tags=[], default_voice=None, uses_tools=False, uses_search=False, uses_home_assistant=False,
+        tags=["captain"], default_voice=None, uses_tools=False, uses_search=False, uses_home_assistant=False,
         default_model=None, color=None, avatar=None, agent_backend=None, agent_backend_config=None,
         bot_type="chat", endpoint_id=None, harness=None,
     )
@@ -173,11 +177,13 @@ def test_bots_list_sends_display_color(monkeypatch) -> None:
     monkeypatch.setattr(models, "global_default_voice", lambda _config: None)
     monkeypatch.setattr(models, "resolve_bot_voice", lambda *_a: SimpleNamespace(voice=None, source=None))
     monkeypatch.setattr(models, "_read_slug_aliases", lambda _config: None)
+    monkeypatch.setattr(models, "_read_role_capabilities", lambda _config: by_tag)
     monkeypatch.setattr(models, "bot_steer_caps", lambda *_a, **_k: [], raising=False)
 
     listed = models.list_bots().data[0]
     assert listed.color is None
     assert listed.display_color == stable_entity_color("bot", "sample")
+    assert listed.capabilities == expected
 
 
 def test_colorless_user_gets_default_blue() -> None:

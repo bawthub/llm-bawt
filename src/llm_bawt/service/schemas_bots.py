@@ -30,6 +30,8 @@ class BotInfo(BaseModel):
     include_summaries: bool = True
     include_in_global_search: bool = True
     tags: list[str] | None = Field(default=None, description=_TAGS_DOC)
+    capabilities: list[str] | None = Field(
+        default=None, description="Capabilities its role tags carry, sorted; null means they could not be read.")
     default_voice: str | None = None
     # TASK-1702: bot default_voice ?? global default_voice; None = no voice.
     effective_voice: str | None = None

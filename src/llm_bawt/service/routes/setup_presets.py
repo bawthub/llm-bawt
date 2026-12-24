@@ -9,6 +9,10 @@
   bot the writer refuses for another reason is reported as ``failed`` with
   that reason, so a rerun can finish the lineup.
 
+A new install always gets a coordinator, and gets it first: without one,
+nothing else is created, so no other bot can become the default or take the
+first chat (TASK-4069). ``open_bot`` names the bot Setup opens.
+
 Catalog parsing and planning live in :mod:`llm_bawt.seeding.bot_presets`.
 """
 
@@ -22,15 +26,14 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from ...bot_tags.catalog import STARTER_ROLES
 from ...seeding import FIRST_BOT_AGENT_BACKEND
-from ...task_chain.checker import COORDINATOR_CAPABILITY as COORDINATE_CAPABILITY
 from ...seeding import bot_presets as presets
 from ...seeding.setup_role_dependencies import SetupRoleConflict, install_missing_roles
 from ... import bot_profile_changes as profile_changes
 from ..agent_runtime import check_agent_runtime
 from ..dependencies import get_bot_profile_store, get_runtime_settings_store, get_service
 from ..providers.registry import access_path_connections, route_eligibility
+from ..setup_coordinator import read_coordinators
 from ..setup_orientation import prepare_first_chat, record_choice
 from .model_catalog import harness_for_agent_backend
 from .settings import _USER_ID_QUERY, _persist_bot_profile, profile_actor
@@ -123,14 +126,35 @@ def load_state(config, selection: list[str] | None = None,
     profiles = get_bot_profile_store(config)
     existing = {p.slug for p in profiles.list_all()}
     tags = _known_tags(profiles)
+    team = read_coordinators(config)
+    coordinators = {ref for ref, preset in known.items() if _roles_held(preset, tags) & team.roles}
+    required = team.required and bool(coordinators)
+    if required:
+        selection = presets.with_coordinator(selection, known, coordinators, existing)
     rows = presets.plan(selection, known, usable_endpoints(config), existing, tags, endpoints)
+    for row in rows:
+        if required and row["ref"] in coordinators and row["action"] == "skip":
+            # That bot isn't a coordinator, or none would be required.
+            row.update(action="blocked", code="name_taken", reason=(
+                f"A bot named '{row['slug']}' already exists and isn't a coordinator. "
+                "Give this one another name."))
     for ref in retired:
         slug = ref.split("/", 1)[1]
         rows.append({"ref": ref, "slug": slug, "name": slug, "action": "blocked",
                      "reason": f"'{slug}' is no longer offered. Change your selection to continue."})
-    return {"packs": [p.public() for p in packs if p.presets], "selection": selection,
+    offered = [p.public() for p in packs if p.presets]
+    for pack in offered:
+        for preset in pack["presets"]:
+            preset["coordinates"] = preset["ref"] in coordinators
+    return {"packs": offered, "selection": selection, "coordinator_required": required,
             "stored": isinstance(stored, list), "plan": rows,
-            "_known": known, "_tags": tags}
+            "_known": known, "_tags": tags, "_coordinators": coordinators,
+            "_coordinator_bots": team.bots}
+
+
+def _roles_held(preset: presets.BotPreset, tags: set[str] | None) -> set[str]:
+    """The preset's tags its bot will really get: an imported pack's unknown tags are dropped."""
+    return {t for t in preset.tags if preset.role_dependencies is not None or tags is None or t in tags}
 
 
 def _state(service, body: PresetSelection | None = None, *, allow_retired: bool = False) -> dict:
@@ -195,7 +219,8 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
         dispatcher = getattr(service, "_inter_bot_dispatcher", None)
         prompt = await run_in_threadpool(prepare_first_chat, service.config) if guide_me else None
         delivery = None
-        first_created = None
+        coordinators, required = state["_coordinators"], state["coordinator_required"]
+        contact = None  # the bot Setup opens: it gets the default, the first chat and spoken replies
 
         def save_choice(conn, profile):
             nonlocal delivery
@@ -206,8 +231,18 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
 
         voice = await run_in_threadpool(_voice_installed, service)
         results = []
-        for row in _coordinator_first(state["plan"], known):
+        for row in sorted(state["plan"], key=lambda r: r["ref"] not in coordinators):
             result = dict(row)
+            coordinates = row["ref"] in coordinators
+            if not coordinates and contact is None:
+                # No coordinator in this lineup was usable: one already here stays the contact.
+                contact = next(iter(state["_coordinator_bots"]), None)
+            if required and not coordinates and contact is None:
+                if row["action"] == "create":
+                    result.update(action="blocked", code="needs_coordinator",
+                                  reason="Waiting for your coordinator, which has to be created first.")
+                results.append(result)
+                continue
             if row["action"] == "create":
                 preset = known[row["ref"]]
                 roles = preset.role_dependencies
@@ -215,12 +250,12 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                     "slug": preset.slug, "name": preset.name, "description": preset.summary,
                     "system_prompt": preset.system_prompt, "requires_memory": True,
                     # The bot you land in speaks its replies when voice was installed.
-                    "voice_optimized": False, "tts_mode": bool(voice and first_created is None),
+                    "voice_optimized": False, "tts_mode": bool(voice and contact is None),
                     "include_summaries": True,
                     "uses_tools": True, "uses_search": True, "uses_home_assistant": False,
                     "bot_type": "agent", "agent_backend": FIRST_BOT_AGENT_BACKEND,
                     "harness": FIRST_BOT_AGENT_BACKEND, "endpoint_id": row["endpoint_id"],
-                    "tags": [t for t in preset.tags if roles is not None or tags is None or t in tags],
+                    "tags": [t for t in preset.tags if t in _roles_held(preset, tags)],
                     "tags_assigned_by": actor,
                     profile_changes.CHANGED_BY: actor,
                     **{k: v for k, v in (("color", preset.color), ("avatar", preset.icon)) if v},
@@ -230,7 +265,7 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                     await _persist_bot_profile(
                         payload, create_only=True,
                         **({"before_create": partial(install_missing_roles, roles=roles)} if roles else {}),
-                        **({"on_create": save_choice} if guide_me is not None and first_created is None else {}),
+                        **({"on_create": save_choice} if guide_me is not None and contact is None else {}),
                     )
                 except SetupRoleConflict as exc:
                     result.update(action="blocked", reason=str(exc))
@@ -247,35 +282,27 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                         result.update(action="failed", reason=_reason(exc.detail))
                 else:
                     result["action"] = "created"
-                    if first_created is None:
-                        first_created = preset.slug
+                    if contact is None:
+                        contact = preset.slug
                         if delivery is not None:
                             try:
                                 dispatcher.announce_admitted(delivery)
                             except Exception:
                                 log.exception("First chat announcement failed; dispatcher will recover the durable row")
-                        await run_in_threadpool(_record_first_default_bot, service, first_created)
+                        await run_in_threadpool(_record_first_default_bot, service, contact)
+            if contact is None and result["action"] == "skip" and result["slug"] in state["_coordinator_bots"]:
+                contact = result["slug"]
+                await run_in_threadpool(_record_first_default_bot, service, contact)
             results.append(result)
     except presets.PresetError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc, what="Bot presets") from exc
     ok = all(r["action"] in {"created", "skip"} for r in results)
-    return {"ok": ok, "selection": state["selection"], "results": results}
-
-
-def _coordinator_first(plan: list[dict], known) -> list[dict]:
-    """Coordinators first (stable), so the first bot created, the default and
-    the chat Setup opens is the coordinator rather than whatever sorts first."""
-    def rank(row):
-        preset = known.get(row.get("ref"))
-        return 0 if preset is not None and set(preset.tags) & _COORDINATOR_ROLES else 1
-    return sorted(plan, key=rank)
-
-
-#: Starter roles with the coordinate capability; slugs stay in role data.
-_COORDINATOR_ROLES = frozenset(
-    slug for slug, _name, _desc, caps in STARTER_ROLES if COORDINATE_CAPABILITY in caps)
+    if contact is None and not required:
+        contact = next((r["slug"] for r in results if r["action"] == "skip"), None)
+    return {"ok": ok, "selection": state["selection"], "results": results, "open_bot": contact,
+            "coordinator_missing": required and contact is None}
 
 
 def _voice_installed(service) -> bool:
