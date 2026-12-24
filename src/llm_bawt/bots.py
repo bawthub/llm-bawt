@@ -933,7 +933,24 @@ class StreamingEmoteFilter:
         self._raw += chunk
         if self._stalled:
             return ""
-        return self._release(_strip_emotes_settled(self._raw))
+        delta = self._release(_strip_emotes_settled(self._raw))
+        self._drop_settled()
+        return delta
+
+    def _drop_settled(self) -> None:
+        """Forget the text before the last word once no rule can reach back into it.
+
+        The kept word starts after whitespace, which every rule treats like the
+        start of the text, and with a character no emote starts or ends on.
+        """
+        word = re.search(r'(?<=\s)[^\s*:()]\S*\Z', self._raw)
+        if word is None or self._stalled:
+            return
+        head = self._raw[:word.start() + 1]
+        clean = _strip_emotes_settled(head)
+        if clean and clean == strip_emotes(head):
+            self._raw = self._raw[word.start():]
+            self._emitted = self._emitted[len(clean) - 1:]
 
     def flush(self) -> str:
         """End of stream: return the rest of ``strip_emotes(full_text)``."""

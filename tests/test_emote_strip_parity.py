@@ -71,9 +71,9 @@ def test_char_by_char_matches_strip_emotes(text: str) -> None:
 
 def test_random_texts_and_chunkings_match_strip_emotes() -> None:
     rng = random.Random(460)
-    alphabet = ["*", "*", ":", ":", "(", ")", " ", " ", "\t", "\n", "\n", "a", "b", "\r"]
-    for _ in range(3000):
-        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+    alphabet = ["*", "*", ":", ":", "(", ")", " ", " ", "\t", "\n", "\n", "a", "b", ".", "\r"]
+    for _ in range(6000):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
         cuts = sorted(rng.sample(range(len(text) + 1), rng.randint(0, len(text) + 1)))
         assert _stream(text, cuts) == strip_emotes(text), (text, cuts)
 
@@ -89,3 +89,17 @@ def test_code_like_text_is_not_held() -> None:
     f = StreamingEmoteFilter()
     assert f.process("use std::vector and 2 * 3") == "use std::vector and 2"
     assert f.process(" = 6\n") + f.flush() == " * 3 = 6"
+
+
+def test_a_long_reply_keeps_only_unsettled_text() -> None:
+    """Each chunk must cost the same however long the reply already is."""
+    paragraph = "Some *smiles* words here, std::vector and (an aside).\n(waves)\nMore text.\n\n"
+    text = paragraph * 100
+    f = StreamingEmoteFilter()
+    out, longest = [], 0
+    for i in range(0, len(text), 5):
+        out.append(f.process(text[i:i + 5]))
+        longest = max(longest, len(f._raw))
+    out.append(f.flush())
+    assert "".join(out) == strip_emotes(text)
+    assert longest < 2 * len(paragraph)
