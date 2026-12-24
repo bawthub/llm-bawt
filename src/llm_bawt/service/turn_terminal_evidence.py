@@ -52,6 +52,9 @@ def load_recovery_evidence(protocol, lease) -> RecoveryEvidence:
             ), {"backend": row.agent_backend, "request": row.agent_request_id}).scalar()
         # Detached scalar models cannot lazy-read after the fenced snapshot.
         session.expunge_all()
+        partial = protocol.sink(row).load_partial(
+            row.id, {"response_text": row.response_text, "reasoning": row.reasoning})
+        row.response_text, row.reasoning = partial["response_text"], partial["reasoning"]
         return RecoveryEvidence(row, tuple(tools[:10_000]), tuple(questions[:1_000]),
                                 tuple(approvals[:1_000]), boot,
                                 len(tools) > 10_000 or len(questions) > 1_000 or len(approvals) > 1_000)

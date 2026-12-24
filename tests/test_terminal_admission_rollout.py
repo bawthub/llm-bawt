@@ -16,7 +16,7 @@ def test_a_bot_with_no_saved_setting_gets_the_protocol(monkeypatch):
     # An empty settings table: the resolver returns the definition default.
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver.resolve",
                         lambda self, key, fallback=None: fallback)
-    assert mod.protocol_admission_enabled(CONFIG, "fixture", session_id=None)
+    assert mod.protocol_admission_enabled(CONFIG, "fixture")
     assert SETTING_DEFINITIONS["terminal_recovery_mode"].applies_to == ()
 
 
@@ -27,8 +27,7 @@ def test_a_bot_with_no_saved_setting_gets_the_protocol(monkeypatch):
 def test_admission_requires_explicit_enable_and_mutating_recovery(monkeypatch, enabled, mode, expected):
     monkeypatch.setattr(mod, "resolve_bot_runtime_setting", Mock(return_value=enabled))
     monkeypatch.setattr(mod, "resolve_global_runtime_setting", Mock(return_value=mode))
-    assert mod.protocol_admission_enabled(CONFIG, "fixture",
-                                          session_id=None) is expected
+    assert mod.protocol_admission_enabled(CONFIG, "fixture") is expected
 
 
 @pytest.mark.parametrize("config", [
@@ -38,7 +37,7 @@ def test_admission_requires_explicit_enable_and_mutating_recovery(monkeypatch, e
 def test_admission_without_redis_or_a_database_stays_legacy(monkeypatch, config):
     resolve = Mock(side_effect=AssertionError("must not consult rollout"))
     monkeypatch.setattr(mod, "resolve_bot_runtime_setting", resolve)
-    assert not mod.protocol_admission_enabled(config, "fixture", session_id=None)
+    assert not mod.protocol_admission_enabled(config, "fixture")
     resolve.assert_not_called()
 
 
@@ -64,13 +63,3 @@ def test_fresh_direct_admission_resolves_settings_off_loop(monkeypatch):
     monkeypatch.setattr(mod, "protocol_admission_enabled", resolve)
     result = asyncio.run(mod.direct_protocol_options(object(), "fixture", SimpleNamespace(), None))
     assert result == {"terminal_protocol": True}
-
-
-def test_a_private_session_never_uses_the_protocol(monkeypatch):
-    """TASK-3968: the protocol saves the reply, which a private session must not."""
-    monkeypatch.setattr(mod, "resolve_bot_runtime_setting", Mock(return_value=True))
-    monkeypatch.setattr(mod, "resolve_global_runtime_setting", Mock(return_value="recover"))
-    monkeypatch.setattr(mod, "is_private_session", lambda sid: sid == "private")
-    enabled = [mod.protocol_admission_enabled(CONFIG, "fixture", session_id=sid)
-               for sid in ("private", "ordinary")]
-    assert enabled == [False, True]

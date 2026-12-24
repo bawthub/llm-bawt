@@ -41,7 +41,12 @@ async def project_committed_terminal(
     snapshot = projection.snapshot
     completion = snapshot["completion"]
     if not projection.history_projected:
-        if snapshot.get("history_disposition") == "unbound":
+        from ..sessions.persistence import persistence_for_session
+
+        sink = await asyncio.to_thread(persistence_for_session, snapshot["history_session_id"])
+        if sink.private:
+            sink.add_terminal_reply(snapshot)
+        elif snapshot.get("history_disposition") == "unbound":
             # Validation of the explicit empty no-history disposition still
             # runs, but even a row-store initializer is unnecessary.
             await asyncio.to_thread(project_terminal_history, snapshot, None)

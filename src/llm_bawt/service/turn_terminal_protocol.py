@@ -196,6 +196,23 @@ class TurnTerminalProtocol:
         return row
 
     @staticmethod
+    def sink(row: TurnLog):
+        """Where this turn's content may be kept.
+
+        The session the reply belongs to decides it, so the answer survives an
+        app restart. A reset asked for in a private session replies in the
+        ordinary session it opens. Before a session is bound, setup's own
+        binding is all there is.
+        """
+        from ..sessions.persistence import bind_turn, persistence_for_session, persistence_for_turn
+
+        if not row.history_session_id:
+            return persistence_for_turn(row.id)
+        sink = persistence_for_session(row.history_session_id)
+        bind_turn(row.id, sink)  # for the writers that only know the turn
+        return sink
+
+    @staticmethod
     def _fence(row: TurnLog, lease: FollowerLease, now: datetime) -> None:
         if (row.id != lease.turn_id or row.follower_owner != lease.token
                 or row.follower_lease_until is None
@@ -286,15 +303,26 @@ class TurnTerminalProtocol:
             session.add(row)
             session.commit()
 
-    def write_partial(self, lease: FollowerLease, *, text_value: str, reasoning: str | None = None) -> None:
+    def turn_sink(self, turn_id: str):
+        """Where an open turn's reply is kept; fixed once its session is bound."""
+        with Session(self.engine) as session:
+            return self.sink(self._row(session, turn_id))
+
+    def write_partial(
+        self, lease: FollowerLease, *, text_value: str, reasoning: str | None = None, sink=None,
+    ) -> None:
         """Checkpoint a reply in flight: one conditional UPDATE, no row load.
 
         Runs before every published text batch, so a reload never finds less
-        text than a window was already shown.
+        text than a window was already shown. ``sink`` is the turn's
+        ``turn_sink``, which its follower looks up once.
         """
-        values: dict[str, Any] = {"response_text": text_value}
+        sink = sink or self.turn_sink(lease.turn_id)
+        content: dict[str, Any] = {"response_text": text_value}
         if reasoning is not None:
-            values["reasoning"] = reasoning
+            content["reasoning"] = reasoning
+        # A private reply never reaches the row; the UPDATE still proves the lease.
+        values = {"terminal_protocol_state": "open"} if sink.private else content
         with Session(self.engine) as session:
             postgres = session.get_bind().dialect.name == "postgresql"
             now = func.clock_timestamp() if postgres else func.current_timestamp()
@@ -311,6 +339,8 @@ class TurnTerminalProtocol:
                 self._fence(self._row(session, lease.turn_id), lease, _db_now(session))
                 raise FollowerFenceLost("terminal content is immutable")
             session.commit()
+        if sink.private:
+            sink.store_partial(lease.turn_id, content)
 
     def record_progress(
         self, lease: FollowerLease, *, request_payload: dict | None = None,
@@ -328,6 +358,8 @@ class TurnTerminalProtocol:
                 raise FollowerFenceLost("terminal content is immutable")
             if request_payload is not None:
                 from .turn_termination import request_payload_with_audit
+                request_payload = self.sink(row).turn_log_fields(
+                    {"request_payload": request_payload})["request_payload"]
                 row.request_json = request_payload_with_audit(row.request_json, request_payload)
             if token_usage is not None:
                 row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
@@ -363,8 +395,9 @@ class TurnTerminalProtocol:
         with Session(bind=connection if connection is not None else self.engine,
                      join_transaction_mode="rollback_only") as session:
             row = self._row(session, turn_id)
+            sink = self.sink(row)
             if row.terminal_snapshot_json is not None:
-                return TerminalCommitResult(json.loads(row.terminal_snapshot_json), won=False)
+                return TerminalCommitResult(sink.load_snapshot(json.loads(row.terminal_snapshot_json)), won=False)
             now = _db_now(session)
             if lease is not None:
                 self._fence(row, lease, now)
@@ -401,14 +434,17 @@ class TurnTerminalProtocol:
                 from .turn_termination import merge_audit
                 row.request_json = merge_audit(row.request_json, "advertised_tools", advertised_tools)
             row.status, row.end_reason, row.ended_at = status, end_reason, now
-            if response_text is not None:
-                row.response_text = response_text
-            if reasoning is not None:
-                row.reasoning = reasoning
+            # The outcome is built from these, never from the row: a private
+            # turn's row must not hold them, not even inside this transaction.
+            content = sink.load_partial(
+                row.id, {"response_text": row.response_text, "reasoning": row.reasoning})
+            content["error_text"] = row.error_text
+            given = {"response_text": response_text, "reasoning": reasoning, "error_text": error_text}
+            content.update({name: value for name, value in given.items() if value is not None})
+            for name, value in sink.turn_log_fields(content).items():
+                setattr(row, name, value)
             if token_usage is not None:
                 row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
-            if error_text is not None:
-                row.error_text = error_text
             fields = dict(completion_fields or {})
             row.question_id = fields.get("question_id")
             row.animation = fields.get("animation", row.animation)
@@ -426,8 +462,8 @@ class TurnTerminalProtocol:
                 "bot_id": row.bot_id, "user_id": row.user_id,
                 "session_id": row.history_session_id,
                 "status": {"ok": "completed", "aborted": "cancelled"}.get(status, status),
-                "end_reason": end_reason, "error_text": row.error_text,
-                "response_text": row.response_text or "",
+                "end_reason": end_reason, "error_text": content["error_text"],
+                "response_text": content["response_text"] or "",
                 "token_usage": json.loads(row.token_usage_json) if row.token_usage_json else None,
                 "animation": row.animation, "question_id": row.question_id,
                 "attachments": attachments, "balance_update": balance,
@@ -451,11 +487,11 @@ class TurnTerminalProtocol:
                 "history_session_id": row.history_session_id,
                 "history_disposition": "unbound" if unbound else "bound",
                 "history_timestamp": now.timestamp(),
-                "response_text": row.response_text or "",
-                "reasoning": row.reasoning, "attachments": attachments,
+                "response_text": content["response_text"] or "",
+                "reasoning": content["reasoning"], "attachments": attachments,
                 "tool_context": tool_context, "completion": completion, "tts_tail": tail,
             }
-            row.terminal_snapshot_json = _json(snapshot)
+            row.terminal_snapshot_json = _json(sink.store_snapshot(snapshot))
             row.terminal_protocol_state = "pending"
             row.terminal_publication_deadline = now + PUBLICATION_HORIZON
             # Terminal commit revokes observation; projection requires a new claim.
@@ -482,7 +518,7 @@ class TurnTerminalProtocol:
             ):
                 raise ValueError("terminal snapshot does not match its durable owner")
             return TerminalProjection(
-                snapshot=snapshot,
+                snapshot=self.sink(row).load_snapshot(snapshot),
                 publication_deadline_epoch=_aware(row.terminal_publication_deadline).timestamp(),
                 history_projected=row.terminal_history_projected_at is not None,
             )

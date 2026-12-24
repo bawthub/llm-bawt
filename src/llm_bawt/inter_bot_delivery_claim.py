@@ -356,7 +356,7 @@ class DeliveryClaim:
 
                     protocol_options = {}
                     if head.get("transport_accepted_at") is None and protocol_admission_enabled(
-                        store.config, target, session_id=payload.get("session_id"),
+                        store.config, target,
                     ):
                         protocol_options = {"terminal_protocol": True,
                                             "assistant_message_id": payload.get("assistant_message_id")}

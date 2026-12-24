@@ -382,10 +382,7 @@ async def dispatch_mcp_result_continuation(
         from .turn_terminal_admission import protocol_admission_enabled
 
         protocol_options = {}
-        if await asyncio.to_thread(
-            protocol_admission_enabled, service.config, row.bot_id,
-            session_id=request.session_id,
-        ):
+        if await asyncio.to_thread(protocol_admission_enabled, service.config, row.bot_id):
             protocol_options = {"terminal_protocol": True,
                                 "assistant_message_id": identity["assistant_message_id"]}
         reserve = getattr(turn_store, "reserve_idle_turn", None)

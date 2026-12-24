@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
+import copy
+from dataclasses import dataclass, field
 import threading
 import time
 from typing import Any, Callable
@@ -28,7 +30,15 @@ PRIVATE_IDLE_SECONDS = 6 * 60 * 60
 
 #: Turn-log fields that carry conversation content. A private turn keeps the
 #: row (it is the admission fence) but none of these.
-CONTENT_FIELDS = ("user_prompt", "response_text", "error_text")
+CONTENT_FIELDS = ("user_prompt", "response_text", "reasoning", "error_text")
+
+#: What a private reply's saved completion keeps: enough to end the turn in
+#: open chats, never what was said.
+PRIVATE_COMPLETION_FIELDS = (
+    "_type", "turn_id", "lane", "assistant_message_id", "bot_id", "user_id", "session_id",
+    "status", "end_reason", "token_usage", "balance_update", "model", "ts",
+)
+PRIVATE_REPLY_LOST = "The app restarted before this private reply was delivered, and private replies are not saved."
 
 
 class SessionPersistence(ABC):
@@ -72,6 +82,22 @@ class SessionPersistence(ABC):
         scheduled-run notice). A sink that keeps nothing returns ``None``.
         """
 
+    @abstractmethod
+    def store_partial(self, turn_id: str, fields: dict[str, Any]) -> None:
+        """Keep an open private turn's reply so far; an ordinary one's row holds it."""
+
+    @abstractmethod
+    def load_partial(self, turn_id: str, stored: dict[str, Any]) -> dict[str, Any]:
+        """The reply so far, given what the row stored."""
+
+    @abstractmethod
+    def store_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Keep an ended turn's outcome; returns what its row may store."""
+
+    @abstractmethod
+    def load_snapshot(self, stored: dict[str, Any]) -> dict[str, Any]:
+        """The ended turn's outcome, given what the row stored."""
+
 
 class DurableSink(SessionPersistence):
     """Persist everything, exactly as before the sink existed."""
@@ -99,14 +125,35 @@ class DurableSink(SessionPersistence):
     def record(self, writer, *args, **kwargs):
         return writer(*args, **kwargs)
 
+    def store_partial(self, turn_id, fields):
+        return None
+
+    def load_partial(self, turn_id, stored):
+        return stored
+
+    def store_snapshot(self, snapshot):
+        return snapshot
+
+    def load_snapshot(self, stored):
+        return stored
+
 
 DURABLE = DurableSink()
 
 
-class PrivateHistoryStore:
-    """Private sessions' messages, in this app process's memory only.
+@dataclass
+class _PrivateSession:
+    touched: float
+    owner: tuple[str, str] | None = None
+    messages: list[Any] = field(default_factory=list)
+    #: turn id -> what that turn said (see ``EphemeralSink``)
+    turns: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    Keyed by session. A session's messages are dropped when it ends: the user
+
+class PrivateHistoryStore:
+    """Private sessions' messages and replies, in this app process's memory only.
+
+    Keyed by session. A session's content is dropped when it ends: the user
     moves the same bot to another session, deletes it, it sits idle past
     ``PRIVATE_IDLE_SECONDS``, or the app restarts. Nothing touches disk.
     """
@@ -115,26 +162,43 @@ class PrivateHistoryStore:
         self._idle = idle_seconds
         self._clock = clock
         self._lock = threading.Lock()
-        # session_id -> (owner, last_touch, messages)
-        self._sessions: dict[str, tuple[tuple[str, str] | None, float, list[Any]]] = {}
+        self._sessions: dict[str, _PrivateSession] = {}
 
     def _sweep(self, now: float) -> None:
-        for sid in [sid for sid, (_, touched, _) in self._sessions.items() if now - touched > self._idle]:
+        for sid in [sid for sid, entry in self._sessions.items() if now - entry.touched > self._idle]:
             del self._sessions[sid]
 
+    def _touch(self, session_id: str) -> _PrivateSession:
+        """The session's entry, created if needed. Caller holds the lock."""
+        now = self._clock()
+        self._sweep(now)
+        entry = self._sessions.setdefault(session_id, _PrivateSession(now))
+        entry.touched = now
+        return entry
+
     def append(self, session_id: str, message: Any) -> None:
+        """Add one message; a repeated write of the same id changes nothing."""
         with self._lock:
-            now = self._clock()
-            self._sweep(now)
-            owner, _, messages = self._sessions.get(session_id, (None, now, []))
-            messages.append(message)
-            self._sessions[session_id] = (owner, now, messages)
+            messages = self._touch(session_id).messages
+            if message.db_id is None or all(message.db_id != kept.db_id for kept in messages):
+                messages.append(message)
 
     def messages(self, session_id: str) -> list[Any]:
         with self._lock:
             self._sweep(self._clock())
             entry = self._sessions.get(session_id)
-            return list(entry[2]) if entry else []
+            return list(entry.messages) if entry else []
+
+    def keep_turn(self, session_id: str, turn_id: str, **content: Any) -> None:
+        """Hold what a turn has said so far, or its final reply."""
+        with self._lock:
+            self._touch(session_id).turns.setdefault(turn_id, {}).update(content)
+
+    def turn(self, session_id: str, turn_id: str) -> dict[str, Any]:
+        with self._lock:
+            self._sweep(self._clock())
+            entry = self._sessions.get(session_id)
+            return dict(entry.turns.get(turn_id, {})) if entry else {}
 
     def enter(self, session_id: str | None, bot_id: str | None, user_id: str | None) -> None:
         """A turn for (bot, user) runs in ``session_id``: end that owner's
@@ -145,13 +209,12 @@ class PrivateHistoryStore:
         with self._lock:
             now = self._clock()
             self._sweep(now)
-            for sid in [sid for sid, (o, _, _) in self._sessions.items() if o == owner and sid != session_id]:
+            for sid in [sid for sid, entry in self._sessions.items() if entry.owner == owner and sid != session_id]:
                 del self._sessions[sid]
 
     def claim(self, session_id: str, bot_id: str | None, user_id: str | None) -> None:
         with self._lock:
-            _, _, messages = self._sessions.get(session_id, (None, 0.0, []))
-            self._sessions[session_id] = ((bot_id, user_id or "") if bot_id else None, self._clock(), messages)
+            self._touch(session_id).owner = (bot_id, user_id or "") if bot_id else None
 
     def end(self, session_id: str | None) -> None:
         if session_id:
@@ -277,6 +340,49 @@ class EphemeralSink(SessionPersistence):
 
     def record(self, writer, *args, **kwargs):
         return None
+
+    def store_partial(self, turn_id, fields):
+        self._store.keep_turn(self.session_id, turn_id, **fields)
+
+    def load_partial(self, turn_id, stored):
+        kept = self._store.turn(self.session_id, turn_id)
+        return {name: kept.get(name, value) for name, value in stored.items()}
+
+    def store_snapshot(self, snapshot):
+        """The saved copy is what open chats get if the app stops before the
+        reply reaches them: the turn ended, and its reply is gone."""
+        self._store.keep_turn(self.session_id, snapshot["turn_id"], snapshot=copy.deepcopy(snapshot))
+        completion = {name: snapshot["completion"].get(name) for name in PRIVATE_COMPLETION_FIELDS}
+        if completion["status"] == "completed":
+            completion.update(status="error", end_reason="error")
+        completion.update(
+            response_text="",
+            error_text=None if completion["status"] == "cancelled" else PRIVATE_REPLY_LOST,
+        )
+        return {**snapshot, "response_text": "", "reasoning": None, "attachments": None,
+                "tool_context": "", "tts_tail": None, "completion": completion}
+
+    def load_snapshot(self, stored):
+        kept = self._store.turn(self.session_id, stored["turn_id"]).get("snapshot")
+        return copy.deepcopy(kept) if kept is not None else stored
+
+    def add_terminal_reply(self, snapshot) -> None:
+        """Add an ended turn's reply to the session. Safe to repeat."""
+        from ..memory.heard_cut import PENDING_CUTS
+
+        # A cut keeps the whole reply in the turn log so it can be undone; a
+        # private turn logs no text, so its reply is never cut.
+        PENDING_CUTS.take(snapshot["assistant_message_id"])
+        if snapshot.get("tool_context"):
+            self.add_memory_message(
+                None, "system", f"[Tool Results]\n{snapshot['tool_context']}",
+                message_id=snapshot["tools_message_id"],
+            )
+        if snapshot.get("response_text"):
+            self.add_memory_message(
+                None, "assistant", snapshot["response_text"], message_id=snapshot["assistant_message_id"],
+                author_entity_type="bot", author_entity_id=snapshot["completion"]["bot_id"],
+            )
 
 
 # A session's privacy is fixed when it is created, so a looked-up answer

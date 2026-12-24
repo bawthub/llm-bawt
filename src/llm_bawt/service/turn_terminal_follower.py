@@ -32,6 +32,7 @@ class TerminalFollower:
         self._lost = Event()
         self._thread: Thread | None = None
         self._started = False
+        self._sink = None
         execution.terminal_follower = self
 
     @property
@@ -95,7 +96,12 @@ class TerminalFollower:
 
     def write_partial(self, *, text_value: str, reasoning: str | None = None) -> None:
         """Checkpoint observed content under this exact admission lease."""
-        self._checkpoint(self.protocol.write_partial, text_value=text_value, reasoning=reasoning)
+        self._checkpoint(self._write_partial, text_value=text_value, reasoning=reasoning)
+
+    def _write_partial(self, lease: FollowerLease, **content) -> None:
+        if self._sink is None:
+            self._sink = self.protocol.turn_sink(lease.turn_id)
+        self.protocol.write_partial(lease, sink=self._sink, **content)
 
     def record_progress(self, *, request_payload: dict | None = None, token_usage: dict | None = None) -> None:
         """Record the sent prompt or the usage so far under this lease."""
