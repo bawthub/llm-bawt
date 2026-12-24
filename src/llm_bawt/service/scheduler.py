@@ -10,13 +10,12 @@ from typing import Optional
 from uuid import uuid4
 
 from sqlmodel import Field, SQLModel, Session, select
-from sqlalchemy import Column, DateTime, Text, text
+from sqlalchemy import Column, DateTime, Index, Text, text
 from sqlalchemy import delete as sa_delete, update as sa_update
 from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
 from ..default_user import default_user_id
 from ..runtime_settings import RuntimeSettingsResolver
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +78,10 @@ class ScheduledJob(SQLModel, table=True):
 class JobRun(SQLModel, table=True):
     """History of job executions."""
     __tablename__ = "job_runs"
+    __table_args__ = (
+        Index("ix_job_runs_unfinished", "started_at", postgresql_where=text("finished_at IS NULL"),
+              sqlite_where=text("finished_at IS NULL")),
+    )
     
     id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
     job_id: str = Field(index=True, foreign_key="scheduled_jobs.id")
@@ -89,62 +92,6 @@ class JobRun(SQLModel, table=True):
     duration_ms: Optional[int] = Field(default=None)
     result_json: Optional[str] = Field(default=None, sa_column=Column(Text), description="Success result as JSON")
     error_message: Optional[str] = Field(default=None, sa_column=Column(Text))
-
-
-_schema_guard = SchemaBootstrapGuard()
-
-
-def create_scheduler_tables(engine) -> None:
-    """Create or upgrade the scheduler tables, once per process."""
-    _schema_guard.run(engine, "scheduler", _bootstrap_schema)
-
-
-def _bootstrap_schema(conn) -> None:
-    dialect = conn.dialect.name
-    SQLModel.metadata.create_all(conn, tables=[ScheduledJob.__table__, JobRun.__table__])
-    if dialect == "postgresql":
-        _migrate_postgres_jobtype_enum(conn)
-        ensure_relations(conn, {"ix_job_runs_unfinished": (
-            "CREATE INDEX IF NOT EXISTS ix_job_runs_unfinished ON job_runs (started_at)"
-            " WHERE finished_at IS NULL")})
-    from .prompt_schedule_models import PromptOccurrence, PromptSchedule
-    SQLModel.metadata.create_all(conn, tables=[PromptSchedule.__table__, PromptOccurrence.__table__])
-    # Existing installations predate automatic targeting and wake-up creators.
-    # Additive columns; leave TASK-1197 parameter snapshots intact.
-    from .prompt_schedule_management import upgrade_prompt_schedules
-    upgrade_prompt_schedules(conn, dialect)
-    from .scheduled_run_notice import upgrade_notice_columns
-    upgrade_notice_columns(conn, dialect)
-    # Idempotent upgrade of legacy paused/cancelled rows. Only schedule-owned
-    # jobs are touched; maintenance jobs retain their due pointers.
-    conn.execute(text("UPDATE scheduled_jobs SET next_run_at = NULL "
-                      "WHERE next_run_at IS NOT NULL AND id IN "
-                      "(SELECT job_id FROM prompt_schedules WHERE lifecycle <> 'active')"))
-
-
-def _migrate_postgres_jobtype_enum(conn) -> None:
-    """Ensure Postgres jobtype enum includes all currently supported labels."""
-    labels = {
-        row[0]
-        for row in conn.execute(
-            text(
-                """
-                SELECT e.enumlabel
-                FROM pg_enum e
-                JOIN pg_type t ON t.oid = e.enumtypid
-                WHERE t.typname = 'jobtype'
-                """
-            )
-        )
-    }
-    if not labels:  # no such type
-        return
-
-    for member in JobType:
-        if member.name not in labels:
-            safe_label = member.name.replace("'", "''")
-            conn.execute(text(f"ALTER TYPE jobtype ADD VALUE IF NOT EXISTS '{safe_label}'"))
-            logger.info("Added missing enum value to jobtype: %s", member.name)
 
 
 class JobScheduler:

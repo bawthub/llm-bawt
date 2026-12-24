@@ -204,11 +204,10 @@ async def lifespan(app):
     # Start job scheduler if enabled
     scheduler = None
     if config.SCHEDULER_ENABLED:
-        from .scheduler import JobScheduler, create_scheduler_tables, init_default_jobs
+        from .scheduler import JobScheduler, init_default_jobs
 
         # Get engine from profile manager (reuse existing connection)
         pm = get_profile_manager(config)
-        create_scheduler_tables(pm.engine)
         init_default_jobs(pm.engine, config)
 
         from .prompt_delivery import PromptDeliveryWorker

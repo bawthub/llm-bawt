@@ -10,8 +10,8 @@ from sqlmodel import Session, create_engine, select
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.prompt_schedule_store import PromptScheduleStore, db_utc
 from llm_bawt.service.prompt_timing import PromptTiming
-from llm_bawt.service import scheduler
-from llm_bawt.service.scheduler import JobRun, JobScheduler, JobType, ScheduledJob, create_scheduler_tables
+from llm_bawt.service.scheduler import JobRun, JobScheduler, JobType, ScheduledJob
+from tests.scheduler_tables import create_scheduler_tables
 
 NOW = datetime(2026, 9, 15, 12, tzinfo=timezone.utc)
 
@@ -33,34 +33,14 @@ def create(store, **kwargs):
                         now=NOW, **kwargs)
 
 
-def test_schema_creation_idempotent_and_maintenance_untouched(engine):
+def test_maintenance_jobs_are_never_reserved_as_prompts(engine):
     with Session(engine) as session:
         session.add(ScheduledJob(id="maintenance", job_type=JobType.MEDIA_GC, bot_id="test"))
         session.commit()
-    create_scheduler_tables(engine)
     assert PromptScheduleStore(engine).reserve_due(NOW) == []
     with Session(engine) as session:
         assert session.get(ScheduledJob, "maintenance").next_run_at is None
 
-
-def test_legacy_inactive_due_pointers_are_backfilled_without_touching_maintenance(engine):
-    store = PromptScheduleStore(engine)
-    active = create(store)
-    paused = create(store, enabled=False)
-    with Session(engine) as session:
-        session.add(ScheduledJob(id="maintenance-due", job_type=JobType.MEDIA_GC,
-                                 bot_id="test", next_run_at=NOW))
-        job = session.get(ScheduledJob, paused)
-        job.next_run_at = NOW  # Legacy paused row from before the upgrade.
-        session.add(job)
-        session.commit()
-    for _ in range(2):  # Repeat startup is safe.
-        scheduler._schema_guard.reset_for_tests(engine)
-        create_scheduler_tables(engine)
-    with Session(engine) as session:
-        assert session.get(ScheduledJob, paused).next_run_at is None
-        assert session.get(ScheduledJob, active).next_run_at is not None
-        assert db_utc(session.get(ScheduledJob, "maintenance-due").next_run_at) == NOW
 
 def test_due_reservation_snapshot_and_pending_survive_new_store(engine):
     store = PromptScheduleStore(engine)

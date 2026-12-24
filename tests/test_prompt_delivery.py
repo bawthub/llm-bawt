@@ -25,7 +25,8 @@ from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
 from llm_bawt.service.prompt_delivery_state import receipt
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.prompt_timing import PromptTiming
-from llm_bawt.service.scheduler import JobRun, create_scheduler_tables
+from llm_bawt.service.scheduler import JobRun
+from tests.scheduler_tables import create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
 from tests.turn_fakes import finished_turn
 

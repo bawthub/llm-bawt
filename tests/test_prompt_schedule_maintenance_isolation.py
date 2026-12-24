@@ -10,7 +10,7 @@ from sqlmodel import create_engine
 from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
 from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.routes import jobs
-from llm_bawt.service.scheduler import create_scheduler_tables
+from tests.scheduler_tables import create_scheduler_tables
 
 
 @pytest.fixture

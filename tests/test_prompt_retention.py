@@ -5,7 +5,8 @@ from sqlmodel import Session, create_engine
 
 from llm_bawt.service.prompt_retention import prune_prompt_runs
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence
-from llm_bawt.service.scheduler import JobRun, JobType, ScheduledJob, create_scheduler_tables
+from llm_bawt.service.scheduler import JobRun, JobType, ScheduledJob
+from tests.scheduler_tables import create_scheduler_tables
 
 
 def test_retention_preserves_latest_and_unknown():

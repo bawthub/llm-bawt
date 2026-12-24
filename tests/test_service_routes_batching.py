@@ -23,9 +23,9 @@ from llm_bawt.service.scheduler import (
     JobStatus,
     JobType,
     ScheduledJob,
-    create_scheduler_tables,
 )
 
+from .scheduler_tables import create_scheduler_tables
 from .test_workspace_routes import client as workspace_client  # noqa: F401
 from .test_workspace_routes import upstream
 

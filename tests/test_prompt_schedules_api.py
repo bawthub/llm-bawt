@@ -14,7 +14,8 @@ from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal
 from llm_bawt.service.prompt_schedule_identity import CREATE_PURPOSE, create_invocation
 from llm_bawt.service.prompt_schedule_management import PromptManagement
 from llm_bawt.service.routes import prompt_schedules as routes
-from llm_bawt.service.scheduler import ScheduledJob, create_scheduler_tables
+from llm_bawt.service.scheduler import ScheduledJob
+from tests.scheduler_tables import create_scheduler_tables
 
 
 @pytest.fixture
@@ -174,17 +175,13 @@ def test_signed_creator_ignores_name_and_is_immutable(client):
 
 
 def test_forged_public_key_name_and_plain_identity_header_cannot_claim_creator(client):
-    from llm_bawt.service.prompt_schedule_management import wakeup_create_key, upgrade_prompt_schedules
+    from llm_bawt.service.prompt_schedule_management import wakeup_create_key
 
     body = payload() | {"name": "wakeup:al:public-nonce:x",
                         "idempotency_key": wakeup_create_key("al", "public-nonce")}
     response = client.post("/v1/prompt-schedules?user=test", json=body, headers={"X-Agent-Bot-Id": "al"})
     assert response.status_code == 201
     assert response.json()["creator_bot_id"] is None
-    engine = routes.management().engine
-    with engine.begin() as conn:
-        upgrade_prompt_schedules(conn, engine.dialect.name)
-        upgrade_prompt_schedules(conn, engine.dialect.name)
     assert client.get(f"/v1/prompt-schedules/{response.json()['id']}?user=test").json()["creator_bot_id"] is None
 
 

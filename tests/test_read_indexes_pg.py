@@ -20,7 +20,7 @@ def engine():
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.service.scheduler import create_scheduler_tables
+    from tests.scheduler_tables import create_scheduler_tables
     from llm_bawt.service.turn_logs import TurnLogStore
 
     config = require_test_db_config()

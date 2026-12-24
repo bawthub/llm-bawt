@@ -11,7 +11,7 @@ from ..dependencies import get_profile_manager, get_service
 from ..job_parameters import JobConfigurationPatch, JobParameterRegistry
 from ..schemas import JobRunInfo, JobRunsResponse, ScheduledJobInfo, ScheduledJobsResponse
 from ..state_events import MAINTENANCE_JOBS, mark
-from ..scheduler import JobRun, JobStatus, JobType, ScheduledJob, create_scheduler_tables
+from ..scheduler import JobRun, JobStatus, JobType, ScheduledJob
 
 router = APIRouter()
 
@@ -34,9 +34,7 @@ def _get_scheduler_engine():
     if not has_database_credentials(service.config):
         raise HTTPException(status_code=503, detail="Job scheduler requires database connection")
 
-    manager = get_profile_manager(service.config)
-    create_scheduler_tables(manager.engine)
-    return manager.engine
+    return get_profile_manager(service.config).engine
 
 
 

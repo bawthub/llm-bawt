@@ -20,10 +20,10 @@ from llm_bawt.service.scheduler import (
     JobStatus,
     JobType,
     ScheduledJob,
-    create_scheduler_tables,
     init_default_jobs,
 )
 from llm_bawt.utils.config import Config
+from tests.scheduler_tables import create_scheduler_tables
 
 MIGRATED = (JobType.HISTORY_SUMMARIZATION,)
 

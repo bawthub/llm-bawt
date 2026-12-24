@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
-from ..utils.schema import column_flags, ensure_columns
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import db_utc
 from .scheduler import JobRun, JobType, ScheduledJob
@@ -31,57 +30,6 @@ WAKEUP_PREFIX = "wakeup:"
 def wakeup_create_key(bot, nonce):
     """The create key ``schedule_wakeup`` derives from its signed caller and a nonce."""
     return str(uuid5(NAMESPACE_URL, f"schedule_wakeup:{bot}:{nonce}"))
-
-
-def proven_wakeup_creator(owner, identifier, name):
-    """Legacy convention, ONLY for the one-time missing-column upgrade.
-
-    This public UUID formula is not caller proof. Never use it for new rows.
-    """
-    if not (name or "").startswith(WAKEUP_PREFIX):
-        return None
-    parts = name[len(WAKEUP_PREFIX):].split(":", 2)
-    if len(parts) < 2 or not parts[0] or not parts[1]:
-        return None
-    creator, nonce = parts[0], parts[1]
-    if identifier != schedule_identifier(owner or "", wakeup_create_key(creator, nonce)):
-        return None
-    return creator
-
-
-_ADDED_COLUMNS = {
-    "target_mode": ("VARCHAR NOT NULL DEFAULT 'specific'", None),
-    "candidate_bot_ids": ("JSON", None),
-    "creator_bot_id": ("VARCHAR", None),
-    "task_id": ("VARCHAR", None),
-    "task_owner_bot_id": ("VARCHAR", None),
-}
-
-
-def upgrade_prompt_schedules(conn, dialect):
-    """Backfill legacy provenance only in the transaction adding its column."""
-    added_creator = False
-    # A current table takes no lock: this runs on every start, and the LOCK
-    # below would wait on (and time out behind) a running pg_dump.
-    if dialect == "postgresql" and not _ADDED_COLUMNS.keys() <= column_flags(conn, "prompt_schedules").keys():
-        # Serialize the presence check with the additive DDL, including two
-        # overlapping startups. Only the transaction actually adding it infers.
-        conn.execute(text("LOCK TABLE prompt_schedules IN ACCESS EXCLUSIVE MODE"))
-        added_creator = "creator_bot_id" not in column_flags(conn, "prompt_schedules")
-        ensure_columns(conn, "prompt_schedules", _ADDED_COLUMNS)
-    if not added_creator:
-        return
-    # Only pre-column wake-ups use this legacy convention. Repeated startup
-    # must not promote new unsigned rows with publicly reproducible names/IDs.
-    rows = conn.execute(text(
-        "SELECT job_id, owner_user_id, name FROM prompt_schedules "
-        "WHERE creator_bot_id IS NULL AND name LIKE 'wakeup:%'")).all()
-    for job_id, owner, name in rows:
-        creator = proven_wakeup_creator(owner, job_id, name)
-        if creator:
-            conn.execute(text("UPDATE prompt_schedules SET creator_bot_id=:creator "
-                              "WHERE job_id=:id AND creator_bot_id IS NULL"),
-                         {"creator": creator, "id": job_id})
 
 
 def run_view(occurrence, run):

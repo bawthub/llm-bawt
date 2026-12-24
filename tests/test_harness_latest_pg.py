@@ -19,7 +19,7 @@ FUTURE = datetime(2999, 1, 1, tzinfo=UTC)
 
 @pytest.fixture
 def engine():
-    from llm_bawt.service.scheduler import create_scheduler_tables
+    from tests.scheduler_tables import create_scheduler_tables
     from llm_bawt.utils.db import get_shared_engine
 
     eng = get_shared_engine(require_test_db_config())

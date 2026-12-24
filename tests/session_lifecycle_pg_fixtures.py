@@ -13,7 +13,7 @@ from llm_bawt.agent_context import AgentContextStore
 from llm_bawt.bot_session_state import BotSessionState
 from llm_bawt.memory.postgresql import PARENT_TABLES, ensure_bot_partitions, partition_name
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service.scheduler import create_scheduler_tables
+from tests.scheduler_tables import create_scheduler_tables
 from tests.pg_isolation import require_test_db_config
 
 

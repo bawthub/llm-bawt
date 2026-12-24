@@ -292,7 +292,8 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     from llm_bawt.service.prompt_schedule_models import PromptSchedule
     from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
     from llm_bawt.service.prompt_timing import PromptTiming
-    from llm_bawt.service.scheduler import ScheduledJob, create_scheduler_tables
+    from llm_bawt.service.scheduler import ScheduledJob
+    from tests.scheduler_tables import create_scheduler_tables
 
     third = "test_route_c_" + uuid.uuid4().hex[:12]
     rig.bots.append(Bot(slug=third, name=third, description="test", system_prompt="test",

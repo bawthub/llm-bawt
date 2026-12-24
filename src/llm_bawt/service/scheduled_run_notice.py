@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from sqlalchemy import text, update
 from sqlmodel import Session, select
 
-from ..utils.schema import ensure_columns
 from .prompt_schedule_models import PromptOccurrence, PromptSchedule
 from .scheduler import JobRun
 
@@ -50,13 +49,6 @@ def completion_notice(occurrence, record, turn, state, now):
         "assistant_message_id": (getattr(turn, "assistant_message_id", None)
                                  or record.assistant_message_id),
     }
-
-
-def upgrade_notice_columns(conn, dialect):
-    """Add nullable state, without replaying old completed occurrences."""
-    if dialect == "postgresql":
-        ensure_columns(conn, "prompt_occurrences", {
-            "main_notice_json": ("JSON", None), "main_notice_turn_id": ("VARCHAR", None)})
 
 
 def render_notice(bot_id, notices, remaining):
