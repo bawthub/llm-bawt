@@ -9,6 +9,7 @@ from sqlmodel import create_engine
 from llm_bawt.ops import OpsStore, tenant_catalog
 from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.seeds import seed_all
+from tests.ops_tables import create_ops_tables
 
 
 def services(project):
@@ -21,7 +22,7 @@ def _store():
     store.events = None
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                                  poolclass=StaticPool)
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     seed_all(store)
     return store
 
@@ -85,7 +86,7 @@ def test_main_seeds_a_fresh_catalog_before_classifying(monkeypatch, capsys):
     store.events = None
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                                  poolclass=StaticPool)
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     assert store.get_operation_by_slug("llm-bawt.restart-app") is None
     monkeypatch.setattr("llm_bawt.ops.store.OpsStore", lambda _config: store)
     monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: None)

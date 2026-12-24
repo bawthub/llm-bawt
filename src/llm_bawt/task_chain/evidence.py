@@ -73,13 +73,6 @@ def _when(value) -> str:
     return value.strftime("%Y-%m-%d %H:%M UTC") if value is not None else "now"
 
 
-def _pending_catalog(conn) -> list:
-    exists = conn.execute(text(
-        "SELECT 1 FROM information_schema.columns"
-        " WHERE table_name = 'ops_catalog_proposals' AND column_name = 'proposer_turn_id'")).first()
-    return conn.execute(_PENDING_CATALOG).mappings().all() if exists else []
-
-
 def gather(conn) -> Evidence:
     """Every bot still busy and every card with a next event, as of now."""
     evidence = Evidence()
@@ -113,7 +106,7 @@ def gather(conn) -> Evidence:
         row = approvals[turn.turn_id]
         evidence.add_card(turn.task_ref, f"{row['bot_id']}'s {row['tool_name']} call is waiting on approval")
 
-    batches = {row["proposer_turn_id"]: row for row in _pending_catalog(conn)}
+    batches = {row["proposer_turn_id"]: row for row in conn.execute(_PENDING_CATALOG).mappings()}
     for turn in resolve_turn_tasks(conn, turn_ids=list(batches)) if batches else []:
         row = batches[turn.turn_id]
         evidence.add_card(turn.task_ref, f"{row['proposed_by']}'s ops catalog edit {row['batch_id'][:8]}"

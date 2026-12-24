@@ -1,31 +1,28 @@
-"""TASK-631 slice 2: revision 0002_ops_store against disposable PostgreSQL.
-
-Covers parity between the runtime bootstrap and the Alembic path, seeded legacy
-data transitions, revision-state handling, concurrent starters and rollback.
-"""
+"""The ops and gate tables come out the same on new and existing installs, and the startup
+upgrade itself: revision states, concurrent starters and rollback. Disposable PostgreSQL."""
 
 from __future__ import annotations
 
 import io
-import json
 import threading
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlmodel import Session
 
+from tests.full_store_fixture import load_previous_release
+from tests.ops_tables import MODELS
 from tests.private_postgres import private_module_db, private_pg, private_url  # noqa: F401  (fixtures)
 
 pytest.importorskip("alembic")
 
-from llm_bawt.ops import host_access, quiesce_exit, release_store
 from llm_bawt.ops import store as ops_store
-from llm_bawt.ops.models import OpsJob, OpsOperation
-from llm_bawt.utils import alembic_state
+from llm_bawt.ops.models import OpsOperation
+from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0034_turn_side_tables"
+HEAD = "0035_ops_catalog_proposals"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -43,8 +40,7 @@ def make_db(private_pg, private_module_db):  # noqa: F811
     engines: list = []
 
     def _make():
-        # A fresh engine per phase: the per-engine schema guards cache completion,
-        # so reusing one engine across a schema wipe would skip the bootstraps.
+        # A fresh engine per phase: what is known about a database is cached per engine.
         alembic_state._reset_cache_for_tests()
         for old in engines:
             old.dispose()
@@ -62,16 +58,8 @@ def make_db(private_pg, private_module_db):  # noqa: F811
 
 
 def new_process(engine):
-    """A fresh engine, as a restarted process would have: per-engine schema guards start empty."""
+    """A fresh engine, as a restarted process would have."""
     return create_engine(engine.url, pool_pre_ping=True)
-
-
-def runtime_bootstrap(engine) -> ops_store.OpsStore:
-    store = ops_store.OpsStore(None, engine=engine)
-    release_store.ReleaseStore(None, engine=engine)
-    quiesce_exit.ensure_sighting_schema(engine)
-    host_access.ensure_schema(engine)
-    return store
 
 
 def stamp(engine, revision: str) -> None:
@@ -81,111 +69,83 @@ def stamp(engine, revision: str) -> None:
         command.stamp(alembic_state.alembic_config(conn), revision)
 
 
-def owned_schema(engine) -> dict:
-    """Columns, defaults, nullability, indexes, constraints and triggers of the owned tables."""
-    with engine.connect() as conn:
-        cols = conn.execute(text(
-            "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
-            "FROM information_schema.columns WHERE table_schema='public' AND table_name = ANY(:t) "
-            "ORDER BY 1, 2"), {"t": list(OWNED_TABLES)}).all()
-        idx = conn.execute(text(
-            "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname='public' "
-            "AND tablename = ANY(:t) ORDER BY 1, 2"), {"t": list(OWNED_TABLES)}).all()
-        cons = conn.execute(text(
-            "SELECT c.conrelid::regclass::text, c.conname, pg_get_constraintdef(c.oid) FROM pg_constraint c "
-            "WHERE c.conrelid::regclass::text = ANY(:t) ORDER BY 1, 2"), {"t": list(OWNED_TABLES)}).all()
-        trg = conn.execute(text(
-            "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) FROM pg_trigger "
-            "WHERE NOT tgisinternal AND tgrelid::regclass::text = ANY(:t) ORDER BY 1, 2"),
-            {"t": list(OWNED_TABLES)}).all()
-    return {"columns": [tuple(r) for r in cols], "indexes": [tuple(r) for r in idx],
-            "constraints": [tuple(r) for r in cons], "triggers": [tuple(r) for r in trg]}
+def revision_module(name: str):
+    return alembic_state._script().get_revision(name).module
 
 
-# --- parity -------------------------------------------------------------------
+# --- what the revisions create ----------------------------------------------------
 
-def test_alembic_path_matches_runtime_schema(make_db):
-    runtime = make_db()
-    runtime_bootstrap(runtime)
-    expected = owned_schema(runtime)
+@pytest.mark.parametrize("name", ["0002_ops_store", "0004_gates", "0035_ops_catalog_proposals"])
+def test_the_previous_release_and_an_early_install_end_with_the_same_tables(make_db, name):
+    from tests.test_alembic_turn_logs_pg import assert_same, owned
 
-    migrated = make_db()
-    stamp(migrated, "0001_baseline")
-    assert alembic_state.upgrade_on_startup(migrated) == HEAD
-    assert set(OWNED_TABLES) <= set(inspect(migrated).get_table_names())
+    revision = revision_module(name)
+    tables = getattr(revision, "TABLES", None) or revision.TABLE
+    fresh = make_db()
+    assert alembic_state.upgrade_on_startup(fresh) == HEAD
+    expected = owned(fresh, tables)
+    assert {row[0] for row in expected["columns"]} == set(tables)
 
-    assert owned_schema(migrated) == expected
+    def existing_install():
+        engine = make_db()
+        load_previous_release(engine)
+        with engine.begin() as conn:  # v0.1.222 still uses these two, so they stay until it is gone
+            conn.exec_driver_sql("ALTER TABLE ops_jobs DROP COLUMN worker_slot_at")
+            conn.exec_driver_sql("ALTER TABLE ops_operations DROP COLUMN execution_mode")
+        return engine
+
+    previous = existing_install()
+    assert alembic_state.upgrade_on_startup(previous) == HEAD
+    assert_same(owned(previous, tables), expected)
+
+    early = existing_install()
+    added = revision.ADDED_COLUMNS
+    if name == "0035_ops_catalog_proposals":
+        added = {"ops_catalog_proposals": added}
+    with early.begin() as conn:
+        run = conn.exec_driver_sql
+        for index in revision.INDEXES:
+            run(f"DROP INDEX IF EXISTS {index}")
+        for table, columns in added.items():
+            run(f"ALTER TABLE {table} " + ", ".join(f"DROP COLUMN {column}" for column in columns))
+    assert alembic_state.upgrade_on_startup(early) == HEAD
+    assert_same(owned(early, tables), expected)
 
 
-# --- seeded legacy data -------------------------------------------------------
+def test_the_models_match_what_is_created(make_db):
+    engine = make_db()
+    alembic_state.upgrade_on_startup(engine)
+    found = inspect(engine)
+    for model in MODELS:
+        table = model.__table__
+        columns = {column["name"]: column["nullable"] for column in found.get_columns(table.name)}
+        assert columns == {column.name: column.nullable for column in table.columns}, table.name
+        assert {index.name for index in table.indexes} <= {index["name"] for index in found.get_indexes(table.name)}
 
-def _legacy_seed(engine) -> None:
-    """Rows from before operation revisions were recorded."""
-    runtime_bootstrap(engine)
+
+def test_an_early_install_keeps_its_rows_and_settings(make_db):
+    engine = make_db()
+    load_previous_release(engine)
+    release = revision_module("0002_ops_store")
     with Session(engine) as session:
-        for slug, kind in (("legacy-docker", ops_store.EXECUTOR_DOCKER),
-                           ("legacy-release", ops_store.EXECUTOR_RELEASE)):
-            session.add(OpsOperation(id=slug, slug=slug, title=slug, executor_kind=kind, version=3,
-                                     script="true"))
-        session.commit()
-        for job_id, args in (("job-plain", json.dumps({"x": 1})),):
-            session.add(OpsJob(id=job_id, operation_slug="legacy-docker", operation_version=3,
-                               operation_script_hash="h", args_json=args, display_args_json=args,
-                               idempotency_key=f"seed-{job_id}"))
+        for slug, approval in (("asks", True), ("free", False)):
+            session.add(OpsOperation(id=slug, slug=slug, title=slug, version=3, approval_required=approval))
         session.commit()
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM ops_operation_revisions"))
+        run = conn.exec_driver_sql
+        run("ALTER TABLE ops_operations DROP COLUMN notify_bell")
+        for column in release.REMOVED_RELEASE_COLUMNS:
+            run(f"ALTER TABLE ops_release_runs ADD COLUMN {column} TEXT")
 
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
 
-def _invariants(engine) -> dict:
     with engine.connect() as conn:
-        revs = conn.execute(text(
-            "SELECT o.slug, count(r.id) FROM ops_operations o LEFT JOIN ops_operation_revisions r "
-            "ON r.operation_id = o.id AND r.version = o.version GROUP BY o.slug ORDER BY o.slug")).all()
-    return {"revisions": [tuple(r) for r in revs]}
-
-
-def test_legacy_data_transitions_match_runtime_path(make_db):
-    via_runtime = make_db()
-    _legacy_seed(via_runtime)
-    restarted = new_process(via_runtime)
-    runtime_bootstrap(restarted)  # unstamped: runtime path performs the transitions
-    expected = _invariants(restarted)
-    restarted.dispose()
-
-    via_alembic = make_db()
-    _legacy_seed(via_alembic)
-    stamp(via_alembic, "0001_baseline")
-    restarted = new_process(via_alembic)
-    alembic_state.upgrade_on_startup(restarted)
-    runtime_bootstrap(restarted)  # stamped at 0002: DDL guarded, revision repair still runs
-    got = _invariants(restarted)
-    restarted.dispose()
-
-    assert got == expected
-    assert all(count == 1 for _, count in got["revisions"])
-
-
-# --- guard ---------------------------------------------------------------------
-
-def test_guard_skips_owned_ddl_only_when_stamped(make_db, monkeypatch):
-    calls: list[str] = []
-    monkeypatch.setattr(ops_store, "bootstrap_ops_store_schema",
-                        lambda conn, _orig=ops_store.bootstrap_ops_store_schema: (calls.append("ddl"), _orig(conn)))
-    unstamped = make_db()
-    runtime_bootstrap(unstamped)
-    assert calls == ["ddl"]
-
-    calls.clear()
-    stamped = make_db()
-    stamp(stamped, "0001_baseline")
-    alembic_state.upgrade_on_startup(stamped)
-    calls.clear()
-    restarted = new_process(stamped)
-    alembic_state.upgrade_on_startup(restarted)
-    runtime_bootstrap(restarted)
-    restarted.dispose()
-    assert calls == []
+        assert conn.exec_driver_sql("SELECT slug, approval_required, notify_bell FROM ops_operations ORDER BY slug"
+                                    ).all() == [("asks", True, False), ("free", False, False)]
+    assert not release.REMOVED_RELEASE_COLUMNS & {c["name"] for c in inspect(engine).get_columns("ops_release_runs")}
+    for _start in range(2):  # opening the store records each operation's current version, once
+        store = ops_store.OpsStore(None, engine=new_process(engine))
+        assert [store.list_revisions(slug)[1] for slug in ("asks", "free")] == [1, 1]
 
 
 # --- revision state --------------------------------------------------------------
@@ -194,17 +154,12 @@ def test_a_database_without_a_revision_is_upgraded(make_db):
     fresh = make_db()
     assert alembic_state.owns(fresh, "0002_ops_store") is False
     assert alembic_state.upgrade_on_startup(fresh) == HEAD
-    expected = owned_schema(fresh)
 
-    # An install built by an older release's runtime code: same result, rows kept.
     existing = make_db()
-    store = runtime_bootstrap(existing)
     with existing.begin() as conn:
         conn.execute(text("CREATE TABLE unrelated (id int)"))
         conn.execute(text("INSERT INTO unrelated VALUES (1)"))
-    assert store.list_jobs(limit=1) == []
     assert alembic_state.upgrade_on_startup(existing) == HEAD
-    assert owned_schema(existing) == expected
     with existing.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM unrelated")).scalar_one() == 1
 
@@ -280,12 +235,13 @@ def test_two_concurrent_starters_upgrade_once(make_db, private_pg):  # noqa: F81
     stamp(first, "0001_baseline")
     second = create_engine(first.url, pool_pre_ping=True)
     upgrades: list[int] = []
-    orig = ops_store.bootstrap_ops_store_schema
+    orig = schema.ensure_relations
     barrier = threading.Barrier(2)
 
-    def counting(conn):
-        upgrades.append(1)
-        return orig(conn)
+    def counting(conn, relations):
+        if "ops_jobs" in relations:
+            upgrades.append(1)
+        return orig(conn, relations)
 
     results: list[object] = []
 
@@ -294,7 +250,7 @@ def test_two_concurrent_starters_upgrade_once(make_db, private_pg):  # noqa: F81
         results.append(alembic_state.upgrade_on_startup(engine))
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ops_store, "bootstrap_ops_store_schema", counting)
+        mp.setattr(schema, "ensure_relations", counting)
         threads = [threading.Thread(target=start, args=(e,)) for e in (first, second)]
         for t in threads:
             t.start()
@@ -309,12 +265,12 @@ def test_failed_upgrade_rolls_back_and_releases_lock(make_db):
     engine = make_db()
     stamp(engine, "0001_baseline")
 
-    def boom(conn):
+    def boom(conn, _relations):
         conn.execute(text("CREATE TABLE half_applied (id int)"))
         raise RuntimeError("simulated migration failure")
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ops_store, "bootstrap_ops_store_schema", boom)
+        mp.setattr(schema, "ensure_relations", boom)
         with pytest.raises(RuntimeError, match="simulated"):
             alembic_state.upgrade_on_startup(engine)
 
@@ -328,35 +284,15 @@ def test_failed_upgrade_rolls_back_and_releases_lock(make_db):
     assert alembic_state.upgrade_on_startup(engine) == HEAD
 
 
-def test_0008_adds_test_run_pin_to_a_stamped_0007_database(make_db):
-    """TASK-2699: a DB stamped at 0007 skips the runtime ops bootstrap, so only
-    0008 can add ops_jobs.test_run_pin_json, which every OpsJob read selects."""
+@pytest.mark.parametrize(("stamped", "column"), [
+    ("0007_playground_revisions", "test_run_pin_json"),  # TASK-2699, added by 0008
+    ("0011_session_private", "progress_json"),  # TASK-3262, added by 0012
+])
+def test_a_later_job_column_reaches_a_database_past_0002(make_db, stamped, column):
     engine = make_db()
-    runtime_bootstrap(engine)
+    alembic_state.upgrade_on_startup(engine)
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE ops_jobs DROP COLUMN test_run_pin_json"))
-    stamp(engine, "0007_playground_revisions")
-    assert alembic_state.upgrade_on_startup(engine) == HEAD
-    assert "test_run_pin_json" in {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
-    restarted = new_process(engine)
-    store = ops_store.OpsStore(None, engine=restarted)
-    assert store.list_jobs(limit=1) == []  # the ORM's column list now reads cleanly
-    # Idempotent where the runtime bootstrap already added it.
-    again = make_db()
-    runtime_bootstrap(again)
-    stamp(again, "0007_playground_revisions")
-    assert alembic_state.upgrade_on_startup(again) == HEAD
-
-
-def test_0012_adds_progress_to_a_stamped_0011_database(make_db):
-    """TASK-3262: a DB stamped at 0011 skips the runtime ops bootstrap, so only
-    0012 can add ops_jobs.progress_json, which every OpsJob read selects."""
-    engine = make_db()
-    runtime_bootstrap(engine)
-    with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE ops_jobs DROP COLUMN progress_json"))
-    stamp(engine, "0011_session_private")
-    assert alembic_state.upgrade_on_startup(engine) == HEAD
-    assert "progress_json" in {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
-    store = ops_store.OpsStore(None, engine=new_process(engine))
-    assert store.list_jobs(limit=1) == []
+        conn.execute(text(f"ALTER TABLE ops_jobs DROP COLUMN {column}"))
+    stamp(engine, stamped)
+    assert alembic_state.upgrade_on_startup(new_process(engine)) == HEAD
+    assert ops_store.OpsStore(None, engine=new_process(engine)).list_jobs(limit=1) == []

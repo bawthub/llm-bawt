@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from cryptography.fernet import Fernet
 import pytest
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt import task_turn_context
@@ -16,11 +16,12 @@ from llm_bawt.mcp_server.task_association import (
     set_current_task_turn_capability,
 )
 from llm_bawt.ops import host_access as ha
+from tests.ops_tables import create_ops_tables
 
 
 @pytest.fixture
 def engine():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     yield engine
     engine.dispose()
 
@@ -91,7 +92,6 @@ def test_inventory_bounded_and_read_only(engine, monkeypatch):
     for i in range(ha.INVENTORY_LIMIT + 2):
         _host(engine, f"Fixture {i:02}")
     before = ha.list_hosts(engine)
-    monkeypatch.setattr(ha, "ensure_schema", Mock(side_effect=AssertionError("must not bootstrap")))
     for name in ("run_worker", "install_trust", "read_public_key"):
         monkeypatch.setattr(ha.host_key, name, Mock(side_effect=AssertionError("must not execute ops")))
     statements = []
@@ -113,7 +113,7 @@ async def test_empty_vs_unavailable_and_installation_bound_scope(engine, monkeyp
     tenant_a, tenant_b = (Fernet(Fernet.generate_key()) for _ in range(2))
     monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: tenant_a)
     authorized = mint_turn()
-    other_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    other_engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     _host(other_engine, "Other installation")
     monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: tenant_b)
     foreign = mint_turn()
@@ -127,10 +127,10 @@ async def test_empty_vs_unavailable_and_installation_bound_scope(engine, monkeyp
         assert result.status == "unauthorized" and result.hosts == []
     engine_factory.assert_not_called()
 
+    ha.OpsHostAccess.__table__.drop(engine)
     result = await _call(authorized)
     assert result.status == "unavailable" and result.hosts == []
-    assert not inspect(engine).has_table("ops_host_access")
-    ha.ensure_schema(engine)
+    create_ops_tables(engine)
     result = await _call(authorized)
     assert result.status == "ok" and result.hosts == []
     _host(engine)

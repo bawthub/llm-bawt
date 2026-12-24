@@ -7,10 +7,11 @@ from fastapi import HTTPException
 from llm_bawt.ops.release_store import ReleaseStore
 from llm_bawt.service.routes import ops as routes
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 
 
 def test_release_list_and_detail_are_paginated_and_include_events(monkeypatch, tmp_path):
-    store = ReleaseStore(None, engine=fast_sqlite_engine(tmp_path / 'releases.sqlite'))
+    store = ReleaseStore(None, engine=create_ops_tables(fast_sqlite_engine(tmp_path / 'releases.sqlite')))
     row = store.create(parent_job_id="a" * 32, release_task="TASK-1030", bump="patch",
                        github_repository="bawthub/bawthub",
                        workflow_path=".github/workflows/release-frontend.yml",

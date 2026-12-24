@@ -15,6 +15,7 @@ from llm_bawt.ops import JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_SUCCEEDED, JOB
 from llm_bawt.ops import bell
 from llm_bawt.ops.bell import FINISHED, STARTED, OpsBellOutbox
 from llm_bawt.service import ops_bell_pump
+from tests.ops_tables import create_ops_tables
 
 
 def _store():
@@ -22,7 +23,7 @@ def _store():
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                                  poolclass=StaticPool)
     store.events = None
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     return store
 
 

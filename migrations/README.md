@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0034_turn_side_tables`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0035_ops_catalog_proposals`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -8,8 +8,8 @@ Status: **partial ownership (TASK-631 slice 6).** Head is `0034_turn_side_tables
 `working_memory_items`, `working_memory_task_suppressions`,
 `working_memory_task_purge_audit`, `working_memory_changes`); it has no data transitions.
 `0004_gates` owns the gate family (`system_gates`, `gate_members`, `gate_escalations`,
-`ops_resume_notices`); its one contract step drops the retired `gate_members`
-control-pump columns only where they still exist, as the runtime bootstrap does.
+`ops_resume_notices`) and drops the retired `gate_members` control-pump columns
+where they still exist.
 `0005_playground` owns `playground_artifacts`, including its indexes and the
 nullable archive/trash timestamp additions; it has no data transitions.
 `0006_utility_usage` owns `utility_usage` and its creation-time index. It preserves
@@ -54,16 +54,16 @@ schedules of early releases kept. A new `JobType` needs a revision that adds its
 `0034_turn_side_tables` owns the small tables a turn uses beside its messages: `message_routes`,
 `message_route_eligibility`, `bridge_run_accepts`, `chat_pending_questions`, `talk_reply_subscriptions`,
 `recall_evidence_ledgers`, `history_read_cursors`, `guidance_proposals` and `guidance_run_receipts`.
-Nothing creates or alters the 0020 to 0029, 0033 and 0034 tables at runtime, except that the app creates
+`0035_ops_catalog_proposals` owns the table of the same name.
+Nothing creates or alters the 0002, 0004, 0020 to 0029 and 0033 to 0035 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 
 ## Startup behavior
 
-The app and its MCP server call `upgrade_configured_database` before they use the
-database, under the runtime schema advisory lock; whichever starts second finds the
-work done. The revision is recorded in `schema_revision`:
+The app, its MCP server and the ops service upgrade the database before they use it,
+under the runtime schema advisory lock; whichever starts later finds the work done. The revision is recorded in `schema_revision`:
 
 - **No revision:** a fresh database, or an install built by an older release's runtime
   code. Every revision runs from `0001_baseline` up. Each must be a no-op where its

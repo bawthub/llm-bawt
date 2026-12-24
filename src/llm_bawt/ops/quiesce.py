@@ -55,7 +55,7 @@ from ..delivery.settle import CANCELLED, settle_where
 from ..prompt_text import prompt_text
 from ..system_events import SystemEventEmitter
 from ..delivery.turn_admission import activate_hold
-from ..delivery.turn_gates import (GateScope, GateSpec, ensure_gate_schema, extend_gate, gate_drain_status,
+from ..delivery.turn_gates import (GateScope, GateSpec, extend_gate, gate_drain_status,
                                   release_gates)
 from .events import append_job_transition_by_id
 from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES)
@@ -353,7 +353,6 @@ class QuiesceDriver:
                  margin_seconds: float = MARGIN_SECONDS):
         if engine is None or engine.dialect.name != "postgresql":
             raise QuiesceUnavailable("quiesce requires PostgreSQL")
-        ensure_gate_schema(engine)
         self.engine = engine
         try:
             self.events = SystemEventEmitter(engine)

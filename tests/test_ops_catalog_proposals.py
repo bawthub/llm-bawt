@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.ops import catalog_proposals as cp
 from llm_bawt.ops.store import OpsStore
+from tests.ops_tables import create_ops_tables
 
 
 @pytest.fixture
@@ -15,7 +16,7 @@ def store(monkeypatch):
     s = object.__new__(OpsStore)
     s.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     s.events = None
-    s._ensure_tables_exist()
+    create_ops_tables(s.engine)
     bots = {"vex"}
 
     def refuse(engine, actor):

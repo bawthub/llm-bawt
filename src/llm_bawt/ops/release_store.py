@@ -7,13 +7,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
-from sqlalchemy import func, inspect, or_, text, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 
 from ..service.commit_wake import notify_in_transaction
 from ..utils.config import Config, has_database_credentials
-from ..utils.schema import SchemaBootstrapGuard
 from .release_models import (ReleaseEvent, ReleaseRun,
                              RELEASE_BUILD_COMPLETE, RELEASE_DEPLOYING, RELEASE_DEPLOYED,
                              RELEASE_TERMINAL_STATES)
@@ -22,11 +21,6 @@ from .validation import canonical_json
 
 class ReleaseStoreUnavailable(RuntimeError):
     pass
-
-
-_REMOVED_COLUMNS = frozenset({
-    "llm_bawt_mode", "llm_bawt_repository", "llm_bawt_branch", "llm_bawt_sha", "warning_text",
-})
 
 
 def _utcnow() -> datetime:
@@ -52,7 +46,6 @@ def _as_states(states: str | Iterable[str]) -> tuple[str, ...]:
 class ReleaseStore:
     """Release rows, append-only events, CAS transitions and expiring claims."""
 
-    _schema_guard = SchemaBootstrapGuard()
     _MUTABLE = {
         "state",
         "source_sha",
@@ -84,16 +77,6 @@ class ReleaseStore:
             from ..utils.db import get_shared_engine
 
             self.engine = get_shared_engine(config)
-        if self.engine is not None:
-            self._ensure_tables_exist()
-
-    def _ensure_tables_exist(self) -> None:
-        from ..utils.alembic_state import owns
-        from .schema_revision import OPS_SCHEMA_REVISION
-
-        if owns(self.engine, OPS_SCHEMA_REVISION):
-            return  # TASK-631: revision 0002_ops_store owns this DDL
-        self._schema_guard.run(self.engine, "ops-release-store-task1030-v3", bootstrap_release_schema)
 
     def _require(self) -> None:
         if self.engine is None:
@@ -432,14 +415,3 @@ class ReleaseStore:
 
 
 __all__ = ["ReleaseStore", "ReleaseStoreUnavailable"]
-
-
-def bootstrap_release_schema(conn) -> None:
-    """Release run/event tables (TASK-1030). Runtime bootstrap or revision 0002."""
-    SQLModel.metadata.create_all(bind=conn, tables=[ReleaseRun.__table__, ReleaseEvent.__table__])
-    # llm-bawt release tagging was removed; drop its columns from databases
-    # created before that. Historical values remain in each run's plan/receipt
-    # JSON and events.
-    existing = {col["name"] for col in inspect(conn).get_columns(ReleaseRun.__tablename__)}
-    for column in sorted(_REMOVED_COLUMNS & existing):
-        conn.execute(text(f"ALTER TABLE {ReleaseRun.__tablename__} DROP COLUMN {column}"))

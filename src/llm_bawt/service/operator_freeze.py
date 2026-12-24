@@ -40,7 +40,6 @@ from ..delivery.turn_gates import (
     OWNER_OPERATOR,
     GateScope,
     GateSpec,
-    ensure_gate_schema,
     live_gate_for_owner,
     release_gates,
 )
@@ -136,7 +135,6 @@ class ThawResult:
 def _require_postgres(engine) -> None:
     if engine is None or engine.dialect.name != "postgresql":
         raise FreezeUnavailable("system gates require PostgreSQL")
-    ensure_gate_schema(engine)
 
 
 def _params(**extra: Any) -> dict[str, Any]:
@@ -231,7 +229,6 @@ def live_freezes(engine) -> list[Freeze]:
     """Every live freeze, oldest first (empty off PostgreSQL)."""
     if engine is None or engine.dialect.name != "postgresql":
         return []
-    ensure_gate_schema(engine)
     with engine.connect() as conn:
         rows = conn.execute(sa_text(
             _FREEZE_SQL + " AND released_at IS NULL AND expires_at > now() ORDER BY id"

@@ -15,24 +15,20 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, inspect, or_, text, update
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.schema import CreateIndex
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 
 from ..service.commit_wake import notify_in_transaction
 from ..system_events import SystemEventEmitter
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
-from ..utils.alembic_state import owns
-from .schema_revision import OPS_SCHEMA_REVISION
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
-from .bell import OpsBellOutbox
+from ..utils.schema import SchemaBootstrapGuard
 from .events import append_job_transition, append_job_transition_by_id
 from . import actions
 from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
                      JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
-                     JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_READ_INDEXES, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
+                     JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
 from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
@@ -75,20 +71,6 @@ _OP_WRITABLE = {"slug", "title", "description", "enabled", "executor_kind", "tar
                 "quiesce_enabled", "quiesce_timeout_seconds", "quiesce_scope_json",
                 "execution_tag", "notify_bell", "approval_required"}
 _ACTIVE_CLAIMED = (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING)
-
-_JOB_QUIESCE_COLUMNS = (
-    ("quiesce_gate_id", "BIGINT"), ("quiesce_driver_id", "VARCHAR(64)"),
-    ("quiesce_driver_lease_expires_at", "TIMESTAMP WITH TIME ZONE"),
-    ("quiesce_deadline_at", "TIMESTAMP WITH TIME ZONE"),
-    ("quiesce_fence_json", "TEXT"), ("quiesce_json", "TEXT"),
-    ("receipt_callback_json", "TEXT"), ("receipt_callback_delivery_id", "VARCHAR(128)"),
-)
-_OP_QUIESCE_COLUMNS = (
-    ("quiesce_enabled", "BOOLEAN NOT NULL DEFAULT false"),
-    ("quiesce_timeout_seconds", "INTEGER NOT NULL DEFAULT 600"),
-    ("quiesce_scope_json", "TEXT"),
-)
-
 
 def slot_holders(conn, operation_slug, *, exclude_job_id=None):
     """Snapshots of the jobs holding one of ``operation_slug``'s concurrency slots.
@@ -214,6 +196,7 @@ class OpsStore(DatabaseStore):
 
     def _prepare(self):
         super()._prepare()
+        self._record_current_revisions()
         self._ensure_event_ledger()
 
     def _ensure_event_ledger(self):
@@ -223,16 +206,11 @@ class OpsStore(DatabaseStore):
             # Event projection must not prevent reconciler claims or job creation.
             logger.exception("Ops event ledger unavailable; domain jobs continue")
 
-    def _ensure_tables_exist(self):
-        if not owns(self.engine, OPS_SCHEMA_REVISION):
-            # This process got to a fresh database before the app upgraded it.
-            self._schema_guard.run(self.engine, "ops-store-task861-v1", bootstrap_ops_store_schema)
-
+    def _record_current_revisions(self):
         def repair(conn):
-            # Ongoing repair, not a one-time migration, so it runs on stamped DBs
-            # too. Pre-existing rows have only their current revision available.
-            # Never invent historical revisions that were not recorded. Runs
-            # under the schema guard's advisory lock, as it always has.
+            # Repair on every start, not a migration: a row from before revisions
+            # were recorded gets its current one. Never invent earlier ones. The
+            # schema guard's advisory lock keeps two processes from both adding it.
             with Session(bind=conn) as session:
                 for op in session.exec(select(OpsOperation)).all():
                     existing = session.exec(select(OpsOperationRevision.id).where(
@@ -242,23 +220,6 @@ class OpsStore(DatabaseStore):
                 session.flush()
                 session.commit()  # join the bootstrap connection transaction
         self._schema_guard.run(self.engine, "ops-store-revision-repair-v1", repair)
-
-    @staticmethod
-    def _migrate_add_columns(conn):
-        clause = " IF NOT EXISTS" if conn.dialect.name == "postgresql" else ""
-        for table, columns in (
-            ("ops_jobs", (("invocation_snapshot_json", "TEXT"), ("request_payload_json", "TEXT"),
-                          ("caller_actor", "VARCHAR(128)"), *_JOB_QUIESCE_COLUMNS,
-                          ("sequence_json", "TEXT"),
-                          ("test_run_pin_json", "TEXT"), ("progress_json", "TEXT"))),
-            ("ops_operations", (*_OP_QUIESCE_COLUMNS, ("execution_tag", "VARCHAR(64)"),
-                                ("notify_bell", "BOOLEAN NOT NULL DEFAULT false"),
-                                ("approval_required", "BOOLEAN NOT NULL DEFAULT true"))),
-        ):
-            existing = {c["name"] for c in inspect(conn).get_columns(table)}
-            for name, kind in columns:
-                if name not in existing:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN{clause} {name} {kind}"))
 
     def _require(self):
         if self.engine is None:
@@ -841,24 +802,3 @@ class OpsStore(DatabaseStore):
             if limit is not None:
                 query = query.limit(limit)
             return list(session.exec(query).all())
-
-
-def bootstrap_ops_store_schema(conn):
-    """The ops store's DDL and one-time column migrations (TASK-861/1169/1484).
-
-    Revision 0002_ops_store, and any process that reaches a fresh database before
-    the app has upgraded it. Idempotent; each data transition runs only when its column is
-    added, so existing admin choices are never rewritten.
-    """
-    SQLModel.metadata.create_all(bind=conn, tables=[OpsOperation.__table__, OpsJob.__table__,
-                                                    OpsOperationRevision.__table__, OpsBellOutbox.__table__])
-    OpsStore._migrate_add_columns(conn)
-    ensure_job_indexes(conn)
-
-
-def ensure_job_indexes(conn):
-    """Add ``JOB_READ_INDEXES`` to an existing ops_jobs (revision 0017)."""
-    if conn.dialect.name == "postgresql":
-        ensure_relations(conn, {
-            index.name: str(CreateIndex(index, if_not_exists=True).compile(conn))
-            for index in OpsJob.__table__.indexes if index.name in {spec[0] for spec in JOB_READ_INDEXES}})

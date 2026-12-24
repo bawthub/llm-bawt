@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.ops import host_access as ha
 from llm_bawt.ops import host_access_local as hl
+from tests.ops_tables import create_ops_tables
 
 HOSTKEY = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"h" * 32).decode()
 HOSTKEY2 = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"k" * 32).decode()
@@ -16,7 +17,7 @@ LOCAL = {"label": "This computer", "host": "host.docker.internal", "port": 22, "
 
 @pytest.fixture
 def engine():
-    return create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    return create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
 
 
 def test_register_pins_keys_and_returns_trust_files(engine):

@@ -24,6 +24,7 @@ from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.service.routes import ops as routes, service_auth
 from tests.test_release_dry_run import BASE, OLD, NEW, FakeDocker, FakeGitHub, FakeVerifier
+from tests.ops_tables import create_ops_tables
 
 USER = "fixture-person"
 ARGS = {"release_task": "TASK-1947"}
@@ -32,7 +33,7 @@ SLUG = "bawthub.release-prod"
 
 @pytest.fixture
 def rig():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     jobs = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
     approvals = approval_store(engine)

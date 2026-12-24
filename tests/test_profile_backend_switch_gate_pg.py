@@ -22,7 +22,7 @@ from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.routes import settings
 from llm_bawt.delivery.turn_admission import activate_hold, lock_target
 from llm_bawt.delivery.turn_gates import (
-    GateActor, GateScope, GateSpec, ensure_gate_schema, gate_blocks,
+    GateActor, GateScope, GateSpec, gate_blocks,
 )
 from tests.pg_lock_wait import wait_blocked_by
 
@@ -33,7 +33,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def rig(private_app_pg, monkeypatch):
     store = BotProfileStore(private_app_pg)
     assert store.engine is not None
-    ensure_gate_schema(store.engine)
     tag = uuid.uuid4().hex[:12]
     ctx = SimpleNamespace(store=store, engine=store.engine, held="codex", free="claude-code",
                           owner=f"job-switch-{tag}", bots=[])

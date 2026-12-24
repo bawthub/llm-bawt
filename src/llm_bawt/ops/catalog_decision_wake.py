@@ -23,7 +23,7 @@ from sqlalchemy import text
 
 from ..delivery.notice import send_system_notice, with_facts
 from ..turn_task import resolve_turn_tasks
-from .catalog_proposals import PENDING, ensure_schema
+from .catalog_proposals import PENDING
 from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,6 @@ class CatalogDecisionSender:
         self.on_enqueued = on_enqueued
 
     def deliver_due(self, *, limit: int = 20, now: datetime | None = None) -> list[str]:
-        ensure_schema(self.engine)
         since = (now or datetime.now(timezone.utc)) - RECENT
         with self.engine.connect() as conn:
             due = [row[0] for row in conn.execute(

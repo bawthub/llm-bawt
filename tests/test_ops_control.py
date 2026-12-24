@@ -31,6 +31,7 @@ from llm_bawt.ops.health_state import OpsHealthState
 from llm_bawt.ops.reconciler import JobCreatedWaiter, OpsReconciler
 from llm_bawt.ops.validation import canonical_json
 from tests.test_ops_service import FakeExecutor, _op_data
+from tests.ops_tables import create_ops_tables
 
 HANG_GUARD_S = 30.0
 TOKEN = "control-token"
@@ -41,7 +42,7 @@ TTS_SPEC = {"action": "restart", "compose_project": "bawthub", "compose_service"
 def _store():
     store = object.__new__(OpsStore)
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     return store
 
 

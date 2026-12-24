@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import text
 
 from llm_bawt.service.routes.ops import OperationUpsert
 from tests.test_ops_store import _op_data, _store
@@ -41,23 +40,6 @@ def test_catalog_store_refuses_nonboolean_approval_setting(value):
 def test_catalog_api_refuses_coerced_approval_setting(value):
     with pytest.raises(ValidationError):
         OperationUpsert(approval_required=value)
-
-
-def test_catalog_migration_defaults_existing_rows_without_rewriting_settings():
-    store = _store()
-    row = store.create_operation(_op_data())
-    before = row.to_api()
-    with store.engine.begin() as connection:
-        connection.execute(text("ALTER TABLE ops_operations DROP COLUMN approval_required"))
-        store._migrate_add_columns(connection)
-    after = store.get_operation(row.id).to_api()
-    assert after == before
-    assert after["approval_required"] is True
-    # Repeated bootstrap must not undo a later explicit approval-free setting.
-    store.update_operation(row.id, {"approval_required": False})
-    with store.engine.begin() as connection:
-        store._migrate_add_columns(connection)
-    assert store.get_operation(row.id).approval_required is False
 
 
 def test_direct_admission_refuses_required_catalog_even_for_low_risk():

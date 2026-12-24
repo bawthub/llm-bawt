@@ -14,7 +14,6 @@ from llm_bawt.approval_models import REQ_DENIED
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
 from llm_bawt.delivery.steer_only import STEER_ONLY_KEY
-from llm_bawt.delivery.turn_gates import ensure_gate_schema
 from llm_bawt.service import approval_fanout as fanout
 from llm_bawt.utils import alembic_state
 from llm_bawt.utils.bot_partition import sanitize_table_name
@@ -39,8 +38,8 @@ def fan(ops, monkeypatch):  # noqa: F811
     revisions = alembic_state._script()
     with ops.api.rig.engine.begin() as conn:
         conn.exec_driver_sql(revisions.get_revision("0024_approvals").module.TABLES[fanout.TABLE])
-        revisions.get_revision("0029_deliveries").module.create_tables(conn)
-    ensure_gate_schema(ops.api.rig.engine)  # every claim asks the system gate
+        for revision in ("0004_gates", "0029_deliveries"):  # every claim asks the system gate
+            revisions.get_revision(revision).module.create_tables(conn)
     deliveries = inter_bot_delivery.InterBotDeliveryStore(Config())
     monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: NOTIFY)
     ops.deliveries = deliveries

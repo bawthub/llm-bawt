@@ -36,7 +36,6 @@ def register(engine, fields: dict, *, actor: str = "installer") -> dict:
     if not keys:
         raise HostAccessError("no host keys to pin")
     destination = {k: fields[k] for k in ("label", "host", "port", "login_user") if k in fields}
-    host_access.ensure_schema(engine)
     with Session(engine) as session:
         row = session.exec(select(OpsHostAccess).where(OpsHostAccess.label == destination.get("label"))).first()
         host_id = row.id if row else None

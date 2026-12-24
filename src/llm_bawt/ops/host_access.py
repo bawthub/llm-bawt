@@ -18,10 +18,9 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field as OutputField
-from sqlalchemy import Column, DateTime, Text, inspect
+from sqlalchemy import Column, DateTime, Text
 from sqlmodel import Field, Session, SQLModel, select
 
-from ..utils.schema import SchemaBootstrapGuard
 from . import host_key
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}")
@@ -29,9 +28,6 @@ _PREFIXES = ("host keys scanned: ", "host login verified: ", "bot key present on
 _FAILED_LOGIN = re.compile(
     r"login check failed: (?:timeout|host_key_mismatch|key_refused|dns_failed|connection_refused|unreachable|ssh_failed)"
 )
-_guard = SchemaBootstrapGuard()
-
-
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -77,21 +73,6 @@ class HostAccessError(ValueError):
     pass
 
 
-def bootstrap_host_access_schema(conn) -> None:
-    """``ops_host_access`` DDL (TASK-2430). Runtime bootstrap or revision 0002."""
-    SQLModel.metadata.create_all(bind=conn, tables=[OpsHostAccess.__table__])
-
-
-def ensure_schema(engine) -> None:
-    from ..utils.alembic_state import owns
-    from .schema_revision import OPS_SCHEMA_REVISION
-
-    if owns(engine, OPS_SCHEMA_REVISION):
-        return  # TASK-631: revision 0002_ops_store owns this DDL
-    if "ops_host_access" not in inspect(engine).get_table_names():
-        _guard.run(engine, "ops-host-access-task2430-v1", bootstrap_host_access_schema)
-
-
 def _validate_destination(fields: dict) -> dict:
     out = {}
     if "label" in fields:
@@ -115,7 +96,6 @@ def _validate_destination(fields: dict) -> dict:
 
 
 def list_hosts(engine) -> list[dict]:
-    ensure_schema(engine)
     with Session(engine) as session:
         return [r.to_api() for r in session.exec(select(OpsHostAccess).order_by(OpsHostAccess.label)).all()]
 
@@ -182,13 +162,11 @@ def read_host_inventory(engine) -> tuple[list[HostInventoryEntry], bool]:
 
 
 def get_host(engine, host_id: int) -> OpsHostAccess | None:
-    ensure_schema(engine)
     with Session(engine) as session:
         return session.get(OpsHostAccess, host_id)
 
 
 def create_host(engine, fields: dict, *, actor: str | None = None) -> dict:
-    ensure_schema(engine)
     if set(fields) != {"label", "host", "port", "login_user"}:
         raise HostAccessError("a host record takes exactly label, host, port and login_user")
     row = OpsHostAccess(**_validate_destination(fields), created_by=actor)
@@ -202,7 +180,6 @@ def create_host(engine, fields: dict, *, actor: str | None = None) -> dict:
 
 
 def update_host(engine, host_id: int, fields: dict) -> dict:
-    ensure_schema(engine)
     if not fields or not set(fields) <= {"label", "host", "port", "login_user"}:
         raise HostAccessError("only label, host, port and login_user can be changed")
     values = _validate_destination(fields)
@@ -227,7 +204,6 @@ def update_host(engine, host_id: int, fields: dict) -> dict:
 
 
 def delete_host(engine, host_id: int) -> bool:
-    ensure_schema(engine)
     with Session(engine) as session:
         row = session.get(OpsHostAccess, host_id)
         if row is None:
@@ -279,7 +255,6 @@ def settle(engine, job, snapshot: dict) -> None:
     target, op = snapshot.get("host_key") or {}, (snapshot.get("spec") or {}).get("op")
     if not isinstance(target, dict) or "host_id" not in target:
         return
-    ensure_schema(engine)
     result = _result(job.output_tail)
     with Session(engine) as session:
         row = session.get(OpsHostAccess, target["host_id"])
@@ -313,7 +288,6 @@ def confirm_host_keys(engine, host_id: int, fingerprints: object) -> dict:
     Only keys from this record's latest successful scan can be pinned, and
     every confirmed fingerprint must name one of them. Replaces earlier pins.
     """
-    ensure_schema(engine)
     # Exactly one: the operator checks one key's fingerprint on the host, and
     # only that key is trusted (never the other algorithms the scan offered).
     if (not isinstance(fingerprints, list) or len(fingerprints) != 1

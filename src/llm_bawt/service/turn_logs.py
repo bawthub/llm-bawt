@@ -40,7 +40,7 @@ from ..delivery.turn_admission import (
     release_reservation,
     reserve_turn,
 )
-from ..delivery.turn_gates import GateActor, ensure_gate_schema, gate_blocks, pin_member_request
+from ..delivery.turn_gates import GateActor, gate_blocks, pin_member_request
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,6 @@ class TurnLogStore(DatabaseStore):
 
     def _ensure_tables_exist(self) -> None:
         self._schema_guard.run(self.engine, "api-usage", _bootstrap_usage_schema)
-        ensure_gate_schema(self.engine)  # every admission here asks the system gate
 
     def _cleanup_expired_if_due(self, force: bool = False) -> None:
         if self.engine is None or self.ttl_hours is None:

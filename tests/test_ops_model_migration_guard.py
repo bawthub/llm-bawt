@@ -1,7 +1,6 @@
 """Every ops model column must reach stamped databases through Alembic.
 
-Databases stamped past 0002_ops_store skip the runtime ``_migrate_add_columns``
-path, so a column added to ``OpsJob``/``OpsOperation`` after 0002 needs its own
+Only migrations change these tables, so a column added to ``OpsJob``/``OpsOperation`` after 0002 needs its own
 revision (0008_test_run_pin, 0012_ops_job_progress). TASK-3262 shipped
 ``progress_json`` without one and every ops read failed after the restart.
 This offline check reads source only, so it runs in the unit gate.

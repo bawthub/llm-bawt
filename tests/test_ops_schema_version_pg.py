@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from sqlalchemy import text
 
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401  (fixtures)
-from tests.test_alembic_ops_store_pg import OWNED_TABLES, make_db, stamp  # noqa: F401
+from tests.test_alembic_ops_store_pg import HEAD, OWNED_TABLES, make_db, stamp  # noqa: F401
 
 from llm_bawt.ops import health_runtime
 from llm_bawt.ops.control_http import OpsControlServer
@@ -120,3 +120,23 @@ def test_ops_service_neither_starts_nor_answers_on_newer_ops_tables(make_db, mon
     with pytest.raises(OpsSchemaStale):
         health_runtime.build_full_service()
     build.assert_not_called()
+
+
+def test_the_ops_service_sets_up_a_new_database_before_it_builds_its_stores(make_db, monkeypatch):  # noqa: F811
+    """It starts beside the app and can get there first."""
+    from llm_bawt.ops import store
+    from llm_bawt.utils import db
+
+    class Built(Exception):
+        pass
+
+    def build(_config):
+        with engine.connect() as conn:
+            assert alembic_state.read_revision(conn) == HEAD
+        raise Built
+
+    engine = make_db()
+    monkeypatch.setattr(db, "get_shared_engine", lambda _config: engine)
+    monkeypatch.setattr(store, "OpsStore", build)
+    with pytest.raises(Built):
+        health_runtime.build_full_service()

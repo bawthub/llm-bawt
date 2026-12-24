@@ -21,11 +21,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import Column, DateTime, Text, text, update
+from sqlalchemy import Column, DateTime, Text, update
 from sqlmodel import Field, Session, SQLModel, select
 
 from ..service.commit_wake import notify_in_transaction
-from ..utils.schema import SchemaBootstrapGuard
 from .store import _OP_WRITABLE
 
 PENDING, APPROVED, REJECTED, STALE = "pending", "approved", "rejected", "stale"
@@ -67,20 +66,6 @@ class ProposalError(ValueError):
     """A proposal or decision that cannot be recorded as given."""
 
 
-_guard = SchemaBootstrapGuard()
-_ADDED_COLUMNS = ("proposer_turn_id", "wake_delivery_id")
-
-
-def ensure_schema(engine) -> None:
-    def create(conn):
-        SQLModel.metadata.create_all(conn, tables=[OpsCatalogProposal.__table__])
-        # SQLite (tests) gets every column from create_all above.
-        if conn.dialect.name == "postgresql":
-            for column in _ADDED_COLUMNS:
-                conn.execute(text(f"ALTER TABLE ops_catalog_proposals ADD COLUMN IF NOT EXISTS {column} VARCHAR"))
-    _guard.run(engine, "ops-catalog-proposals-v2", create)
-
-
 def _norm(field: str, value: Any) -> Any:
     # The store canonicalizes these two from dicts; compare in stored form.
     if field in ("args_schema_json", "args_defaults_json") and isinstance(value, dict):
@@ -102,7 +87,6 @@ def propose(store, *, items: Sequence[Mapping[str, Any]], reason: str, proposed_
         raise ProposalError("proposer identity required")
     if not items or len(items) > MAX_ITEMS:
         raise ProposalError(f"a batch has 1..{MAX_ITEMS} items")
-    ensure_schema(store.engine)
     batch_id = uuid.uuid4().hex
     rows, seen = [], set()
     for position, item in enumerate(items):
@@ -177,7 +161,6 @@ def _item_api(row: OpsCatalogProposal) -> dict[str, Any]:
 def list_batches(store, *, status: str | None = PENDING, limit: int = 50) -> list[dict[str, Any]]:
     if store.engine is None:
         return []
-    ensure_schema(store.engine)
     with Session(store.engine) as session:
         stmt = select(OpsCatalogProposal)
         if status:
@@ -224,7 +207,6 @@ def decide(store, *, batch_id: str, decided_by: str, approve: bool) -> dict[str,
     repeated decision reports the recorded result and changes nothing.
     """
     store._require()
-    ensure_schema(store.engine)
     _refuse_bot(store.engine, decided_by)
     with Session(store.engine) as session:
         items = session.exec(select(OpsCatalogProposal).where(

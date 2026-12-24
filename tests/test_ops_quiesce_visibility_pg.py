@@ -23,7 +23,6 @@ from llm_bawt.ops.models import JOB_CANCELLED, JOB_DISPATCHING, JOB_QUIESCING
 from llm_bawt.utils.temporal import iso_utc
 from llm_bawt.ops.quiesce import cancel_quiesce_job
 from llm_bawt.ops.quiesce_status import attach_members, live_holds
-from llm_bawt.delivery.turn_gates import bootstrap_gate_schema
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_quiesce_pg import _as_caller, _receipt_deliveries, rig  # noqa: F401  (fixture)
 
@@ -66,36 +65,6 @@ def test_roster_rows_carry_identity_control_state_and_timestamps(rig):
     listed = attach_members(rig.engine, [rig.store.get_job(job_id).to_api(include_output=False),
                                          {"id": "plain", "quiesce": None}])
     assert [m["turn_id"] for m in listed[0]["quiesce"]["members"]] == [turn_id]
-
-
-def test_the_column_migration_never_stamps_pre_existing_rows(rig):
-    """M2: ADD COLUMN then SET DEFAULT leaves old rows NULL (read as created_at)."""
-    turn_id = rig.turn()
-    job_id = rig.job()
-    rig.driver.step(job_id)
-    with rig.engine.connect() as conn:
-        tx = conn.begin()
-        try:
-            conn.execute(text("ALTER TABLE gate_members DROP COLUMN control_changed_at"))
-            conn.execute(text("UPDATE gate_members SET created_at = now() - interval '1 day'"
-                              " WHERE turn_id=:t"), {"t": turn_id})
-            bootstrap_gate_schema(conn)  # shared migration/runtime DDL against a pre-existing row
-            old = conn.execute(text("SELECT control_changed_at, created_at FROM gate_members"
-                                    " WHERE turn_id=:t"), {"t": turn_id}).one()
-            assert old[0] is None
-            gate = conn.execute(text("SELECT gate_id FROM gate_members WHERE turn_id=:t"),
-                                {"t": turn_id}).scalar()
-            conn.execute(text("INSERT INTO gate_members (gate_id, bot_id, turn_id, turn_status, disposition)"
-                              " VALUES (:g, :b, 'turn-new-row', 'streaming', 'running')"),
-                         {"g": gate, "b": rig.bot})
-            new = conn.execute(text("SELECT control_changed_at FROM gate_members"
-                                    " WHERE turn_id='turn-new-row'")).scalar()
-            assert new is not None
-            read = conn.execute(text("SELECT COALESCE(control_changed_at, created_at) FROM gate_members"
-                                     " WHERE turn_id=:t"), {"t": turn_id}).scalar()
-            assert read == old[1]
-        finally:
-            tx.rollback()
 
 
 def test_cancelling_pending_steers_stamps_control_changed_at(rig):

@@ -8,6 +8,7 @@ import urllib.parse
 import pytest
 
 from llm_bawt.ops import actions, seeds, test_run
+from tests.ops_tables import create_ops_tables
 
 SHA = "a" * 40
 
@@ -367,7 +368,7 @@ def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id(monkeypatch)
 
     store = object.__new__(OpsStore)
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     img_a, img_b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     args = {"commit": SHA, "suite": "gate"}
 

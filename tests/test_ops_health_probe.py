@@ -579,8 +579,9 @@ def test_row_validation_refuses_an_image_family_spec_without_a_probe(slug):
 
 def _store_with(tmp_path, slug):
     from llm_bawt.ops.store import OpsStore
+    from tests.ops_tables import create_ops_tables
     from tests.sqlite_support import fast_sqlite_engine
-    store = OpsStore(None, engine=fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10))
+    store = OpsStore(None, engine=create_ops_tables(fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10)))
     seed = {k: v for k, v in SEED[slug].items() if k != "slug"}
     store.create_operation({"slug": slug, **seed, "enabled": True}, actor="t")
     return store

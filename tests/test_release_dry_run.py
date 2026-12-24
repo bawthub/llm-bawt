@@ -16,6 +16,7 @@ from llm_bawt.ops.release_coordinator import ReleaseCoordinator
 from llm_bawt.ops.release_store import ReleaseStore
 from tests.approval_tables import approval_store
 from tests.ops_install_rows import SEEDS
+from tests.ops_tables import create_ops_tables
 from llm_bawt.ops.service import OpsService
 from llm_bawt.ops.store import OpsStore
 
@@ -113,7 +114,7 @@ class FakeDocker(Executor):
 
 
 def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_io():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
     approvals = approval_store(engine)
@@ -199,7 +200,7 @@ def _tamper(engine, approval_id):
 
 
 def _started_release(approval_id, *, caller_backend="claude-code"):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
     approvals = approval_store(engine)
@@ -286,7 +287,7 @@ def test_conditional_deploy_refuses_a_release_that_changed_during_the_build(chan
 def test_release_approval_refuses_when_the_deploy_would_refuse_config_drift():
     from llm_bawt.ops.service import OpsDispatchError
 
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
     for slug in ("bawthub.release-prod", "bawthub.deploy-prod-image"):

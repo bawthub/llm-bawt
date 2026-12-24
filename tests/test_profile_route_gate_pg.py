@@ -31,7 +31,7 @@ from llm_bawt.service import profile_route_gate
 from llm_bawt.service.routes import bot_profile_validation, settings
 from llm_bawt.delivery.turn_admission import activate_hold, lock_target
 from llm_bawt.utils.bot_partition import lock_bot_storage, sanitize_table_name
-from llm_bawt.delivery.turn_gates import GateScope, GateSpec, ensure_gate_schema
+from llm_bawt.delivery.turn_gates import GateScope, GateSpec
 from tests.pg_lock_wait import wait_blocked_by
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -57,7 +57,6 @@ def _connection(state: str, detail: str | None = None) -> dict:
 def rig(private_app_pg, monkeypatch):
     store = BotProfileStore(private_app_pg)
     assert store.engine is not None
-    ensure_gate_schema(store.engine)
     ensure_model_catalog(store.engine)
     tag = uuid.uuid4().hex[:12]
     ctx = SimpleNamespace(store=store, engine=store.engine, config=private_app_pg,

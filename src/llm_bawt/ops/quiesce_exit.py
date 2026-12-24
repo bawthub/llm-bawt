@@ -71,52 +71,14 @@ from agent_bridge.run_contract import RunTerminal
 from agent_bridge.run_status import (ABSENT_STATES, LIVE_STATES, RunSighting, RunState, RunStatusReply,
                                      proves_restart)
 
-from ..delivery.turn_gates import (ensure_gate_schema, execution_exit_record, gate_drain_status, stamp_member_exit,
+from ..delivery.turn_gates import (execution_exit_record, gate_drain_status, stamp_member_exit,
                                   stamp_turn_exit)
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .models import JOB_QUIESCING
 
 log = logging.getLogger(__name__)
 
 SIGHTING_RETENTION_S = 86400
 """A sighting idle this long is deleted; far past any quiesce wait (``QUIESCE_TIMEOUT_MAX_S``)."""
-
-_SIGHTING_RELATIONS = {
-    "quiesce_run_sightings": """
-        CREATE TABLE IF NOT EXISTS quiesce_run_sightings (
-            backend VARCHAR(64) NOT NULL,
-            request_id VARCHAR(128) NOT NULL,
-            boot_id VARCHAR(128) NOT NULL,
-            pid1 BOOLEAN,
-            first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (backend, request_id)
-        )
-    """,
-    "ix_quiesce_run_sightings_last_seen": """
-        CREATE INDEX IF NOT EXISTS ix_quiesce_run_sightings_last_seen
-        ON quiesce_run_sightings (last_seen_at)
-    """,
-}
-
-_schema_guard = SchemaBootstrapGuard()
-
-
-def ensure_sighting_schema(engine) -> None:
-    """Create the gate tables and ``quiesce_run_sightings`` once per engine."""
-    ensure_gate_schema(engine)
-    from ..utils.alembic_state import owns
-    from .schema_revision import OPS_SCHEMA_REVISION
-
-    if owns(engine, OPS_SCHEMA_REVISION):
-        return  # TASK-631: revision 0002_ops_store owns the sightings DDL
-    _schema_guard.run(engine, "quiesce-run-sightings", bootstrap_sighting_schema)
-
-
-def bootstrap_sighting_schema(conn) -> None:
-    """``quiesce_run_sightings`` DDL. Runtime bootstrap or revision 0002."""
-    ensure_relations(conn, _SIGHTING_RELATIONS)
-
 
 @dataclass(frozen=True)
 class SweepMember:
@@ -334,6 +296,6 @@ def purge_sightings(engine, *, retention_s: int = SIGHTING_RETENTION_S) -> int:
 
 
 __all__ = [
-    "Judgement", "SIGHTING_RETENTION_S", "SweepMember", "WriteDeadline", "ensure_sighting_schema", "judge",
+    "Judgement", "SIGHTING_RETENTION_S", "SweepMember", "WriteDeadline", "judge",
     "purge_sightings", "record_sighting", "stamp", "undrained_members",
 ]

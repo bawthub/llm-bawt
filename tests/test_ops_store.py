@@ -33,6 +33,7 @@ from llm_bawt.ops.seeds import SEEDS, seed_all
 from llm_bawt.ops.store import OpsStoreUnavailable
 from llm_bawt.profiles import EntityProfile, EntityType
 from llm_bawt.system_events import SystemEventEmitter
+from tests.ops_tables import create_ops_tables
 
 _OK = True
 
@@ -44,7 +45,7 @@ def _store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     return store
 
 

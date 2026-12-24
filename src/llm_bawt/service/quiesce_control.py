@@ -50,7 +50,7 @@ from ..delivery.control_lane import (
 from ..steer_capabilities import NEXT, encode_caps
 from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
 from ..delivery.turn_admission import lock_target
-from ..delivery.turn_gates import REVOKED_UNSTARTED, ensure_gate_schema
+from ..delivery.turn_gates import REVOKED_UNSTARTED
 
 log = logging.getLogger(__name__)
 
@@ -239,7 +239,6 @@ class QuiesceControlProducer:
         from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY
         from ..prompt_text import prompt_text
 
-        ensure_gate_schema(self.engine)  # once per engine
         messages: dict[str, str] = {}
         linked = enqueued = 0
         unpinned = False

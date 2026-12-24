@@ -24,6 +24,7 @@ def build_full_service():
     """The ops service's full OpsService: executors, the release coordinator,
     the quiesce driver and its own approval store. Returns (service, approvals)."""
     from ..approval_policy_store import ToolApprovalPolicyStore
+    from ..utils.alembic_state import upgrade_on_startup
     from ..utils.config import Config
     from ..utils.db import get_shared_engine
     from .release_executor import build_ops_service
@@ -31,7 +32,9 @@ def build_full_service():
     from .store import OpsStore
 
     config = Config()
-    require_ops_schema(get_shared_engine(config))  # building the stores already writes
+    engine = get_shared_engine(config)
+    upgrade_on_startup(engine)  # this process can reach a new database before the app
+    require_ops_schema(engine)  # building the stores already writes
     store = OpsStore(config)
     if store.engine is None:
         raise RuntimeError("ops reconciler requires a configured canonical database")

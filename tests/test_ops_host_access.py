@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.ops import host_access as ha
 from llm_bawt.ops import host_key as hk
 from tests.host_only import host_only
+from tests.ops_tables import create_ops_tables
 
 FP = hk.fingerprint(base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"a" * 32).decode())
 HOSTKEY = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"h" * 32).decode()
@@ -18,7 +19,7 @@ HOSTKEY2 = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x
 
 @pytest.fixture
 def engine():
-    return create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    return create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
 
 
 def _host(engine, **over):

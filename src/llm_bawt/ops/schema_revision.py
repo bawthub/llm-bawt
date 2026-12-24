@@ -1,12 +1,10 @@
-"""Who owns the ops tables' DDL, and which version of them this source expects."""
+"""Which version of the ops tables this source expects."""
 
 from sqlalchemy import text
 
 from ..utils.alembic_state import is_at_or_after, read_revision, repo_root
 from .runtime_source import OPS_SCHEMA_VERSION_PATH
 
-#: Alembic revision that owns the ops store family's DDL on stamped databases (TASK-631).
-OPS_SCHEMA_REVISION = "0002_ops_store"
 #: From this revision on, every migrated database records its ops schema version.
 CONTRACT_REVISION = "0018_schema_contracts"
 

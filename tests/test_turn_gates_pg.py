@@ -764,39 +764,6 @@ def _drain(store, gate_id):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("holder_sql", [
-    "SELECT count(*) FROM gate_members",  # Vex N2: an open reader
-    "UPDATE gate_members SET ack_note = ack_note WHERE false",  # an open writer
-])
-def test_bootstrap_on_a_migrated_schema_waits_on_no_open_transaction(gated, holder_sql):
-    from llm_bawt.delivery.turn_gates import (
-        _GATE_RELATIONS,
-        _MEMBER_ADDED_COLUMNS,
-        _MEMBER_RETIRED_COLUMNS,
-        bootstrap_gate_schema,
-    )
-    from llm_bawt.utils.schema import SchemaBootstrapGuard, drop_columns, ensure_columns, ensure_relations
-
-    engine = gated.store.engine
-    with engine.begin() as conn:  # the declared defaults are spelled as the catalog reports them
-        assert ensure_relations(conn, _GATE_RELATIONS) == []
-        assert ensure_columns(conn, "gate_members", _MEMBER_ADDED_COLUMNS) == []
-        assert drop_columns(conn, "gate_members", _MEMBER_RETIRED_COLUMNS) == []
-
-    def bootstrap(conn):
-        conn.execute(sa_text("SET LOCAL lock_timeout = '300ms'"))
-        bootstrap_gate_schema(conn)
-
-    with engine.connect() as holder:
-        txn = holder.begin()
-        holder.execute(sa_text(holder_sql))
-        try:
-            assert SchemaBootstrapGuard().run(engine, "test-gates", bootstrap) is True
-        finally:
-            txn.rollback()
-
-
-@pytest.mark.integration
 def test_ensure_columns_adds_null_columns_and_repairs_only_a_drifted_default(gated):
     from llm_bawt.utils.schema import ensure_columns, ensure_relations
 
@@ -869,38 +836,10 @@ def test_drop_columns_behind_an_open_reader_is_skipped_and_retried_next_time(gat
             conn.execute(sa_text(f"DROP TABLE IF EXISTS {table}"))
 
 
-def _member_columns(conn):
-    return {r[0] for r in conn.execute(sa_text(
-        "SELECT attname FROM pg_attribute WHERE attrelid = 'gate_members'::regclass"
-        " AND attnum > 0 AND NOT attisdropped")).all()}
 
 
-@pytest.mark.integration
-def test_bootstrap_contracts_a_pre_s4_roster_and_keeps_its_rows(gated):
-    """TASK-1431 S4: a table still carrying the B3 pump's six columns loses them; rows survive."""
-    from llm_bawt.delivery.turn_gates import _MEMBER_RETIRED_COLUMNS, bootstrap_gate_schema
 
-    store, bot = gated.store, gated.bot()
-    turn = _open(store, bot)
-    gate = _activate(store, _spec(gated.owner(), GateScope.for_bots(bot))).gate
-    with store.engine.connect() as conn:
-        txn = conn.begin()  # DDL is transactional: the rollback restores the shared table
-        try:
-            assert not set(_MEMBER_RETIRED_COLUMNS) & _member_columns(conn)
-            conn.execute(sa_text(
-                "ALTER TABLE gate_members ADD COLUMN control_request_id VARCHAR(255),"
-                " ADD COLUMN control_claim_token VARCHAR(128),"
-                " ADD COLUMN control_lease_expires_at TIMESTAMPTZ,"
-                " ADD COLUMN control_attempts INTEGER NOT NULL DEFAULT 0,"
-                " ADD COLUMN control_next_attempt_at TIMESTAMPTZ,"
-                " ADD COLUMN control_generation INTEGER"))
-            bootstrap_gate_schema(conn)
-            assert not set(_MEMBER_RETIRED_COLUMNS) & _member_columns(conn)
-            assert conn.execute(sa_text(
-                "SELECT control_state FROM gate_members WHERE gate_id=:g AND turn_id=:t"),
-                {"g": gate.id, "t": turn}).scalar_one() == "pending"
-        finally:
-            txn.rollback()
+
 
 
 @pytest.mark.integration

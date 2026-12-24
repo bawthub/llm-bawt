@@ -22,7 +22,7 @@ from agent_bridge.run_contract import RunAccepted, RunTerminal, TeardownReport
 from agent_bridge.session_queue import Admission, SessionQueue
 from llm_bawt.ops import JOB_ACCEPTED
 from llm_bawt.ops.models import JOB_QUIESCING
-from llm_bawt.ops.quiesce_exit import ensure_sighting_schema, purge_sightings
+from llm_bawt.ops.quiesce_exit import purge_sightings
 from llm_bawt.service import quiesce_exit_sweep
 from llm_bawt.service.quiesce_exit_sweep import WRITE_DEADLINE, QuiesceExitSweep
 from llm_bawt.service.run_accepts import purge_accepts, record_accept
@@ -116,7 +116,6 @@ class _Bridge:
 
 @pytest.fixture
 def sweep(rig):
-    ensure_sighting_schema(rig.engine)
     rig.bridge = _Bridge()
     rig.sweep = QuiesceExitSweep(rig.engine, subscriber=lambda: rig.bridge)
 
@@ -425,11 +424,6 @@ def test_old_sightings_are_purged(sweep):
     assert purge_sightings(sweep.engine) >= 1
     assert sweep.sql("SELECT count(*) FROM quiesce_run_sightings WHERE request_id=:r", r=req).scalar_one() == 0
 
-
-def test_bootstrap_is_idempotent(sweep):
-    ensure_sighting_schema(sweep.engine)
-    with sweep.engine.connect() as conn:
-        assert conn.execute(text("SELECT to_regclass('quiesce_run_sightings')")).scalar_one() is not None
 
 
 # -- (b) from the accept record ------------------------------------------------

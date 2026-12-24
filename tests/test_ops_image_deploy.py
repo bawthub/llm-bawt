@@ -34,6 +34,7 @@ from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeploye
 from llm_bawt.ops.release import (GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
                                   binding_matches_args)
 from tests.ops_install_rows import SEEDS
+from tests.ops_tables import create_ops_tables
 from llm_bawt.ops.validation import canonical_json
 from llm_bawt.ops.worker import run as worker_run
 
@@ -792,7 +793,7 @@ def _service(verifier=None, *, enable=True):
 
     store = object.__new__(OpsStore)
     store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     releases = ReleaseStore(None, engine=store.engine)
     receipt = {"schema": "bawthub.release-receipt/v1", "repository": "bawthub/bawthub",
                "release_request_id": "release-test", "workflow_run_id": "123456",

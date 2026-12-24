@@ -34,6 +34,7 @@ from llm_bawt.service.health_checks import (
 )
 from tests.approval_tables import approval_store
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -61,7 +62,7 @@ class FakeExecutor(Executor):
 
 @pytest.fixture
 def system(tmp_path):
-    engine = fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10)
+    engine = create_ops_tables(fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10))
     store = OpsStore(None, engine=engine)
     executor = FakeExecutor()
     service = OpsService(store, executor=executor)
@@ -338,6 +339,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     from llm_bawt.service.routes import approval_policies as routes
     from llm_bawt.service import approval_continuations as continuations
     from llm_bawt.service import dependencies
+    from tests.ops_tables import create_ops_tables
 
     class FakeExecutor(Executor):
         def kind(self): return "docker"
@@ -346,8 +348,8 @@ _IMPORT_INVARIANT = textwrap.dedent('''
         def dispatch(self, **kwargs): return DispatchResult("worker-" + kwargs["job_id"])
         def reconcile(self, **kwargs): return ReconcileResult(None)
 
-    engine = create_engine("sqlite:///" + str(Path(tempfile.mkdtemp()) / "ops.sqlite"),
-                           connect_args={"check_same_thread": False})
+    engine = create_ops_tables(create_engine("sqlite:///" + str(Path(tempfile.mkdtemp()) / "ops.sqlite"),
+                           connect_args={"check_same_thread": False}))
     store = OpsStore(None, engine=engine)
     service = OpsService(store, executor=FakeExecutor())
     store.create_operation({"slug": "demo", "enabled": True,

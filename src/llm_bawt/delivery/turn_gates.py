@@ -32,7 +32,6 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 
 from ..bot_types import normalize_bot_type
-from ..utils.schema import SchemaBootstrapGuard, drop_columns, ensure_columns, ensure_relations
 
 #: The ops reconciler's wake channel (``ops.store.JOB_CREATED_CHANNEL``).
 OPS_WAKE_CHANNEL = "ops_job_created"
@@ -202,165 +201,6 @@ class GateSpec:
         unknown = set(self.allow_actors) - ACTOR_KINDS
         if unknown:
             raise GateScopeError(f"unknown allow_actors: {sorted(unknown)}")
-
-
-_schema_guard = SchemaBootstrapGuard()
-
-
-GATE_SCHEMA_REVISION = "0004_gates"
-
-
-def ensure_gate_schema(engine) -> None:
-    """Create the gate tables once per engine (PostgreSQL only)."""
-    if not _is_postgres(engine):
-        return
-    from ..utils.alembic_state import owns
-
-    if owns(engine, GATE_SCHEMA_REVISION):
-        return  # TASK-631: revision 0004_gates owns this DDL
-    _schema_guard.run(engine, "system-gates", bootstrap_gate_schema)
-
-
-def bootstrap_gate_schema(conn) -> None:
-    """Idempotent DDL for the gate tables; shared by the runtime path and 0004."""
-    ensure_relations(conn, _GATE_RELATIONS)
-    ensure_columns(conn, "system_gates", _GATE_ADDED_COLUMNS)
-    ensure_columns(conn, "gate_members", _MEMBER_ADDED_COLUMNS)
-    ensure_relations(conn, _MEMBER_ADDED_RELATIONS)
-    drop_columns(conn, "gate_members", _MEMBER_RETIRED_COLUMNS)
-
-
-# Created only when the catalog lacks them (``ensure_relations``): even a no-op
-# ``CREATE INDEX IF NOT EXISTS`` takes SHARE on its table and would queue every
-# writer (binds pin members, ``pin_member_request``) behind an open transaction.
-_GATE_RELATIONS = {
-    "system_gates": """
-        CREATE TABLE IF NOT EXISTS system_gates (
-            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            owner_kind VARCHAR(16) NOT NULL CHECK (owner_kind IN ('job','operator')),
-            owner_id VARCHAR(128) NOT NULL,
-            mode VARCHAR(8) NOT NULL CHECK (mode IN ('hold','deny')),
-            scope JSONB NOT NULL,
-            reason TEXT,
-            allow_actors JSONB NOT NULL DEFAULT '[]'::jsonb,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            expires_at TIMESTAMPTZ NOT NULL,
-            released_at TIMESTAMPTZ
-        )
-    """,
-    "ix_system_gates_unreleased": """
-        CREATE INDEX IF NOT EXISTS ix_system_gates_unreleased
-        ON system_gates (expires_at) WHERE released_at IS NULL
-    """,
-    "ix_system_gates_owner": """
-        CREATE INDEX IF NOT EXISTS ix_system_gates_owner ON system_gates (owner_id)
-    """,
-    "gate_members": """
-        CREATE TABLE IF NOT EXISTS gate_members (
-            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            gate_id BIGINT NOT NULL REFERENCES system_gates(id),
-            bot_id VARCHAR(128) NOT NULL,
-            turn_id VARCHAR(128) NOT NULL,
-            turn_status VARCHAR(32) NOT NULL,
-            disposition VARCHAR(24) NOT NULL
-              CHECK (disposition IN ('revoked_unstarted','accepted','running')),
-            backend VARCHAR(64),
-            agent_session_key VARCHAR(128),
-            agent_request_id VARCHAR(128),
-            producer_kind VARCHAR(16) NOT NULL DEFAULT 'ordinary',
-            producer_id VARCHAR(128),
-            producer_claim VARCHAR(128),
-            control_state VARCHAR(16) NOT NULL DEFAULT 'pending'
-              CHECK (control_state IN ('pending','steering','steered','unsupported',
-                                       'not_needed','self','unconfirmed','cancelled')),
-            control_error TEXT,
-            ack_status VARCHAR(32),
-            ack_note TEXT,
-            acked_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            UNIQUE (gate_id, turn_id)
-        )
-    """,
-    "ix_gate_members_turn": """
-        CREATE INDEX IF NOT EXISTS ix_gate_members_turn ON gate_members (turn_id)
-    """,
-    # TASK-1749/1748: every steer let past or pushed through a live gate, one
-    # row per (gate, kind, subject) (``gate_steer_escalation``).
-    "gate_escalations": """
-        CREATE TABLE IF NOT EXISTS gate_escalations (
-            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            gate_id BIGINT NOT NULL REFERENCES system_gates(id) ON DELETE CASCADE,
-            bot_id VARCHAR(128) NOT NULL,
-            kind VARCHAR(32) NOT NULL,
-            subject VARCHAR(128) NOT NULL,
-            actor VARCHAR(160) NOT NULL,
-            turn_id VARCHAR(128),
-            outcome TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            UNIQUE (gate_id, kind, subject)
-        )
-    """,
-    # TASK-1798: what a quiesce job's end sent each bot it held. One row per
-    # (job, bot, kind); ``kind='done'`` with bot ``*`` marks the job finished.
-    "ops_resume_notices": """
-        CREATE TABLE IF NOT EXISTS ops_resume_notices (
-            job_id VARCHAR(64) NOT NULL,
-            bot_id VARCHAR(128) NOT NULL,
-            kind VARCHAR(16) NOT NULL CHECK (kind IN ('resume','escalation','done')),
-            delivery_id VARCHAR(96),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (job_id, bot_id, kind)
-        )
-    """,
-}
-
-# Every gate_members column added after the table shipped; ``ensure_columns``
-# alters only what the catalog lacks, so a migrated schema takes no lock.
-_GATE_ADDED_COLUMNS = {
-    # TASK-1692: "in the room" freeze (``GateSpec.admit_user``). NULL on rows
-    # from before the column reads as false.
-    "admit_user": ("BOOLEAN", "false"),
-}
-
-_MEMBER_ADDED_COLUMNS = {
-    # (f): when control_state last changed. Every UPDATE that changes it sets
-    # it in the same statement (no trigger). NULL on pre-existing rows, never
-    # the migration's own time; readers use COALESCE(control_changed_at, created_at).
-    "control_changed_at": ("TIMESTAMPTZ", "now()"),
-    # test_Z (b): the exit evidence home when the member's turn row is gone
-    # (``stamp_member_exit``); the same record shape as the turn-row stamp.
-    "execution_exit": ("JSONB", None),
-    # TASK-1431: the control-lane delivery that asks this member's pinned run.
-    # Authority is this link, read at claim and at grant; never a ref stored
-    # on the delivery.
-    "control_delivery_id": ("VARCHAR(96)", None),
-    # TASK-1243: the pinned run's steer capabilities, copied from the turn row
-    # with ``agent_request_id`` (capture and pin-at-bind). NULL = legacy row.
-    "agent_steer_caps": ("VARCHAR(64)", None),
-}
-
-# The TASK-1233 B3 pump's own claim, lease, retry and generation, retired by
-# the TASK-1431 control lane (S3: the delivery dispatcher owns retry and the
-# member's link is ``control_delivery_id``). Dropped once a build that no longer
-# reads them was loaded and verified (S4). An already-contracted table takes no
-# ALTER. Rolling back past S3 needs these columns back: re-add them first.
-_MEMBER_RETIRED_COLUMNS = (
-    "control_request_id",
-    "control_claim_token",
-    "control_lease_expires_at",
-    "control_attempts",
-    "control_next_attempt_at",
-    "control_generation",
-)
-
-# Indexes over added columns, created after ``_MEMBER_ADDED_COLUMNS``.
-_MEMBER_ADDED_RELATIONS = {
-    "ix_gate_members_control_delivery": """
-        CREATE INDEX IF NOT EXISTS ix_gate_members_control_delivery
-        ON gate_members (control_delivery_id) WHERE control_delivery_id IS NOT NULL
-    """,
-}
 
 
 def _is_postgres(conn) -> bool:
@@ -978,7 +818,6 @@ __all__ = [
     "RUNNING",
     "bots_in_scope",
     "carry_forward",
-    "ensure_gate_schema",
     "execution_exit_drains",
     "execution_exit_record",
     "extend_gate",

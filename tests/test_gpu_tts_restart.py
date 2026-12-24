@@ -34,6 +34,7 @@ from llm_bawt.service.routes.ops import DISPATCH_ERROR_STATUS
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.gpu_tables import gpu_handoff_store
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 
 TTS_SPEC = {"action": "restart", "compose_project": "bawthub", "compose_service": "tts"}
 
@@ -235,7 +236,7 @@ def instance(*, started=None, restarts=0, state="running", health="healthy", iid
 
 @pytest.fixture
 def world(tmp_path):
-    engine = fast_sqlite_engine(tmp_path / "ops.db", check_same_thread=False)
+    engine = create_ops_tables(fast_sqlite_engine(tmp_path / "ops.db", check_same_thread=False))
     ops_store = OpsStore(None, engine=engine)
     executor = FakeExecutor()
     ops = OpsService(ops_store, executor=executor)

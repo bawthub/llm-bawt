@@ -14,6 +14,7 @@ from llm_bawt.ops.release_models import (
 )
 from llm_bawt.ops.release_store import ReleaseStore
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 
 SOURCE = "1" * 40
 BASE = "2" * 40
@@ -65,7 +66,7 @@ class FakeGateway:
 
 @pytest.fixture
 def rig(tmp_path):
-    engine = fast_sqlite_engine(tmp_path / "release.sqlite")
+    engine = create_ops_tables(fast_sqlite_engine(tmp_path / "release.sqlite"))
     store = ReleaseStore(None, engine=engine)
     gateway = FakeGateway()
     current = [datetime.now(timezone.utc)]

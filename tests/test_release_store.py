@@ -18,6 +18,7 @@ from llm_bawt.ops.release_models import (
 )
 from llm_bawt.ops.release_store import ReleaseStore, ReleaseStoreUnavailable
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 
 PLAN = dict(
     release_task="TASK-1030",
@@ -32,7 +33,7 @@ SOURCE = "1" * 40
 
 def fixture_engine(path):
     # Migration/transaction semantics matter here; disk fsync does not.
-    return fast_sqlite_engine(path, check_same_thread=False, timeout=10)
+    return create_ops_tables(fast_sqlite_engine(path, check_same_thread=False, timeout=10))
 
 
 @pytest.fixture
@@ -52,23 +53,6 @@ def test_create_is_idempotent_per_parent_and_rejects_plan_drift(store):
     other = store.create(parent_job_id="b" * 32, **PLAN)
     assert other.release_request_id != first.release_request_id
     assert store.get_by_request_id(first.release_request_id).id == first.id
-
-
-def test_bootstrap_drops_removed_llm_bawt_tagging_columns(tmp_path):
-    from sqlalchemy import inspect, text
-
-    path = tmp_path / "old.sqlite"
-    ReleaseStore(None, engine=fixture_engine(path))
-    removed = {"llm_bawt_mode", "llm_bawt_repository", "llm_bawt_branch", "llm_bawt_sha", "warning_text"}
-    old = fixture_engine(path)
-    with old.begin() as conn:
-        conn.execute(text("ALTER TABLE ops_release_runs ADD COLUMN llm_bawt_mode VARCHAR(16) NOT NULL DEFAULT 'auto'"))
-        for column in sorted(removed - {"llm_bawt_mode"}):
-            conn.execute(text(f"ALTER TABLE ops_release_runs ADD COLUMN {column} TEXT"))
-    upgraded = ReleaseStore(None, engine=fixture_engine(path))
-    columns = {col["name"] for col in inspect(upgraded.engine).get_columns("ops_release_runs")}
-    assert not columns & removed
-    assert upgraded.create(parent_job_id="a" * 32, **PLAN).state == RELEASE_PREFLIGHT
 
 
 def test_store_without_engine_is_unavailable_for_writes():

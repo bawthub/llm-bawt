@@ -29,6 +29,7 @@ from llm_bawt.ops import (
     OpsStore,
 )
 from llm_bawt.ops.executor import DispatchResult, Executor, ExecutorError, ReconcileResult
+from tests.ops_tables import create_ops_tables
 
 
 def _store():
@@ -38,7 +39,7 @@ def _store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    store._ensure_tables_exist()
+    create_ops_tables(store.engine)
     return store
 
 

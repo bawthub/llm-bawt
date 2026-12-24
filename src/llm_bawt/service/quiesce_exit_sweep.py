@@ -61,7 +61,7 @@ from typing import Any, Callable
 
 from agent_bridge.run_contract import QUIESCE_SWEEP_INTERVAL_MAX_S, RunContractError, RunTerminal
 
-from ..ops.quiesce_exit import (SweepMember, WriteDeadline, ensure_sighting_schema, judge, purge_sightings,
+from ..ops.quiesce_exit import (SweepMember, WriteDeadline, judge, purge_sightings,
                                 record_sighting, stamp, undrained_members)
 from .run_accepts import purge_accepts
 from .dependencies import get_ops_service
@@ -281,7 +281,6 @@ def build_quiesce_exit_sweep(service) -> QuiesceExitSweep | None:
     engine = getattr(get_ops_service(service.config).store, "engine", None)
     if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
         return None
-    ensure_sighting_schema(engine)
     return QuiesceExitSweep(engine)
 
 

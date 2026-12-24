@@ -24,6 +24,7 @@ from llm_bawt.mcp_server.registry import HTTP_APP_OPTIONS
 from llm_bawt.mcp_server.task_association import TaskTurnCapabilityMiddleware
 from llm_bawt.ops.host_access import create_host
 from llm_bawt.utils import db
+from tests.ops_tables import create_ops_tables
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_probe, pytest.mark.skipif(
     os.environ.get("RUN_HOST_ACCESS_SDK_PROBE") != "1", reason="opt-in isolated SDK host inventory probe",
@@ -69,7 +70,7 @@ def _wire(block, delta, stop):
 
 @pytest.mark.asyncio
 async def test_fresh_default_turn_discovers_and_calls_inventory(tmp_path, monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    engine = create_ops_tables(create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool))
     create_host(engine, dict(label="Build box", host="build.example.test", port=2222, login_user="builder"))
     monkeypatch.setattr(host_access_tools, "get_shared_engine", lambda _config: engine)
     monkeypatch.setattr(db, "get_shared_engine", lambda _config: None)  # no policy DB needed

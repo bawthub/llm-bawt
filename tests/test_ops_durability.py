@@ -14,11 +14,11 @@ import pytest
 from sqlmodel import Session
 
 from llm_bawt.ops.executor import DispatchResult, Executor, ReconcileResult
-from llm_bawt.ops.models import OpsJob
 from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.ops.validation import ArgValidationError, validate_args, validate_catalog
 from tests.sqlite_support import fast_sqlite_engine
+from tests.ops_tables import create_ops_tables
 from llm_bawt.service.routes.service_auth import require_service_token
 
 
@@ -43,7 +43,7 @@ class FakeExecutor(Executor):
 @pytest.fixture
 def system(tmp_path):
     # The test exercises SQL-level locking/revisions, not disk fsync.
-    engine = fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10)
+    engine = create_ops_tables(fast_sqlite_engine(tmp_path / "ops.sqlite", check_same_thread=False, timeout=10))
     store = OpsStore(None, engine=engine)
     executor = FakeExecutor()
     service = OpsService(store, executor=executor)
@@ -260,24 +260,14 @@ def test_mcp_dispatch_does_not_block_loop_and_uses_fresh_keys(system, monkeypatc
     asyncio.run(exercise())
 
 
-def test_migration_adds_nullable_columns_and_baselines_only_existing_revision(tmp_path):
-    from sqlalchemy import inspect
+def test_opening_the_store_records_only_the_current_revision(tmp_path):
     from llm_bawt.ops.models import OpsOperation
-    engine = fast_sqlite_engine(tmp_path / "legacy.sqlite")
-    with engine.begin() as conn:
-        OpsOperation.__table__.create(conn)
-        # Simulate exactly the old job schema using a copied table definition.
-        from sqlalchemy import MetaData, Table
-        metadata = MetaData()
-        Table("ops_jobs", metadata, *[column._copy() for column in OpsJob.__table__.columns
-              if column.name not in {"invocation_snapshot_json", "request_payload_json", "caller_actor"}]).create(conn)
+    engine = create_ops_tables(fast_sqlite_engine(tmp_path / "legacy.sqlite"))
     with Session(engine) as session:
         session.add(OpsOperation(id="legacy-op", slug="legacy", version=7,
             command_script='{"action":"start","container_name":"test"}', updated_by="old-editor"))
         session.commit()
     store = OpsStore(None, engine=engine)
-    columns = {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
-    assert {"invocation_snapshot_json", "request_payload_json", "caller_actor"} <= columns
     rows, total = store.list_revisions("legacy")
     assert total == 1
     assert rows[0].version == 7

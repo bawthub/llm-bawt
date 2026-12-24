@@ -470,9 +470,6 @@ def test_the_dispatcher_drops_a_stale_notice_before_it_claims(chain, monkeypatch
 
 def test_a_pending_catalog_edit_chains_its_card_until_decided(chain):
     """TASK-2719: an ops catalog batch waiting on a person is the proposing card's next event."""
-    from llm_bawt.ops import catalog_proposals
-
-    catalog_proposals.ensure_schema(chain.engine)
     chain.card()
     turn = f"turn-cat-{uuid.uuid4().hex}"
     chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status,"

@@ -18,8 +18,6 @@ from typing import Any
 
 from sqlalchemy import bindparam, text
 
-from ..delivery.turn_gates import ensure_gate_schema
-
 # Design §5: a ``steering`` member reports its linked delivery's state. A
 # DELIVERED row means the run was asked, not that it stopped: the drain never
 # reads this. Release can cancel a queued row whose current steer is uncertain;
@@ -100,7 +98,6 @@ def attach_members(engine, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     gate_ids = sorted({block["gate_id"] for block in blocks if block.get("gate_id") is not None})
     if not gate_ids or not _is_postgres(engine):
         return jobs
-    ensure_gate_schema(engine)
     with engine.connect() as conn:
         rows = conn.execute(_MEMBER_SQL, {"gate_ids": gate_ids}).mappings().all()
     by_gate: dict[int, list] = {}
@@ -131,7 +128,6 @@ def live_holds(engine) -> list[dict[str, Any]]:
     """Every live gate with member counts. ``job`` is null for operator gates."""
     if not _is_postgres(engine):
         return []
-    ensure_gate_schema(engine)
     with engine.connect() as conn:
         gates = conn.execute(_HOLDS_SQL).mappings().all()
         ids = [gate["id"] for gate in gates]
