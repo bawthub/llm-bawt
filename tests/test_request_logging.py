@@ -54,7 +54,7 @@ def test_route_logs_the_summary_only_when_debug_is_on(monkeypatch, enabled):
         def debug(self, msg, *args, **_):
             lines.append(msg % args)
 
-    async def stop(*_a, **_k):
+    def stop(*_a, **_k):
         raise _Stop
 
     built = []
@@ -63,7 +63,7 @@ def test_route_logs_the_summary_only_when_debug_is_on(monkeypatch, enabled):
     monkeypatch.setattr(chat, "request_summary", lambda r: built.append(r) or "chat_request summary")
     monkeypatch.setattr(ChatCompletionRequest, "model_dump", lambda *_a, **_k: pytest.fail("request dumped"))
     from llm_bawt.service.routes import sessions
-    monkeypatch.setattr(sessions, "_owned_session_or_404", stop)
+    monkeypatch.setattr(sessions, "_resolve_user", stop)
     http = SimpleNamespace(headers=SimpleNamespace(getlist=lambda _n: [], get=lambda *_a: None),
                            state=SimpleNamespace())
     with pytest.raises(_Stop):

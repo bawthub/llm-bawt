@@ -349,7 +349,7 @@ def test_secret_across_a_cut_is_never_shown(secret, window):
     size = window * 2
     cuts = (window, window - logfmt.SCRUB_MARGIN, size - logfmt.SCRUB_TAIL)
     for cut in cuts:
-        for offset in range(0, len(secret) + 2, 3):
+        for offset in (0, 1, 5, 12, 40, len(secret) - 1, len(secret), len(secret) + 1):
             start = cut - offset
             pad = ("ab " * size)[:start - 1] + " "
             raw = (pad + secret + " " + "cd " * size)[:size]
