@@ -4,9 +4,11 @@ from dataclasses import replace
 
 import pytest
 
-from llm_bawt.seeding.bot_presets import PresetError
+from llm_bawt.seeding.bot_presets import GENERATED_CATALOG, PresetError
 from llm_bawt.seeding.setup_live_source import LiveSetupSource
-from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, live_setup_snapshot, stage_catalog
+from llm_bawt.seeding.setup_seed_sync import (
+    SetupSeedSnapshot, describes_other_bots, live_setup_snapshot, render_catalog, stage_catalog,
+)
 
 
 def bot(slug, *roles, **extra):
@@ -129,16 +131,18 @@ def test_live_projection_keeps_real_identity_and_portable_assets():
         [{"slug": "pilot", "name": "Pilot", "description": "Covers for the other coordinator.",
           "system_prompt": "  Steer the work.  ",
           "avatar": "🦊", "color": "#123abc", "roles": ["steer"]},
-         {"slug": "plain", "name": None, "description": "x" * 450, "system_prompt": "Be plain.",
-          "avatar": "uploads/face.png", "color": "rgb(1,2,3)", "roles": []}],
+         {"slug": "plain", "name": None, "description": "House jargon.", "system_prompt": "Be plain.",
+          "avatar": "uploads/face.png", "color": "rgb(1,2,3)", "roles": ["wordy"]}],
         {"steer": {"slug": "steer", "name": "Steerer", "description": "Keeps work moving.", "color": None,
-                   "prompt_key": "role.steer"}})
+                   "prompt_key": "role.steer"},
+         "wordy": {"slug": "wordy", "name": "Wordy", "description": "x" * 450, "color": None,
+                   "prompt_key": None}})
     snap = live_setup_snapshot(source, {"role.steer"})
     pilot, plain = snap.bots
     assert (pilot["name"], pilot["role"], pilot["summary"], pilot["system_prompt"], pilot["icon"],
             pilot["color"], pilot["tags"]) == ("Pilot", "Steerer", "Keeps work moving.", "Steer the work.",
                                                "🦊", "#123abc", ["steer"])
-    assert (plain["name"], plain["role"], plain["icon"], plain["color"]) == ("plain", "Assistant", "", None)
+    assert (plain["name"], plain["role"], plain["icon"], plain["color"]) == ("plain", "Wordy", "", None)
     assert len(plain["summary"]) == 400 and plain["summary"].endswith("…")
     assert snap.eligible_slugs == {"pilot", "plain"}
     assert snap.roles["steer"]["prompt_key"] == "role.steer"
@@ -163,3 +167,37 @@ def test_several_roles_present_the_one_fewest_bots_hold():
     assert bots["head"]["tags"] == ["coordinator", "lead", "reviewer"]
     # Equally common roles fall back to alphabetical order.
     assert bots["both"]["role"] == "Coordinator"
+
+
+def _one_bot(prompt, *roles):
+    definitions = {role: {"slug": role, "name": role.title(), "description": "Does the work.",
+                          "color": None, "prompt_key": None} for role in roles}
+    return LiveSetupSource([{"slug": "solo", "name": "Solo", "description": "The odd one out. No tools.",
+                             "system_prompt": prompt, "avatar": None, "color": None,
+                             "roles": list(roles)}], definitions)
+
+
+@pytest.mark.parametrize("roles", [(), ("coder",), ("coordinator",), ("lead",)])
+def test_a_personality_that_describes_other_bots_ships_its_roles_starter_one(roles):
+    source = _one_bot("You are Solo. Send that to one of your siblings.", *roles)
+    (preset,) = live_setup_snapshot(source, set()).bots
+    assert preset["system_prompt"].startswith("You are Solo, ")
+    assert "{" not in preset["system_prompt"] and not describes_other_bots(preset["system_prompt"])
+
+
+def test_without_a_starter_personality_the_bot_is_held():
+    held = {}
+    render_catalog(live_setup_snapshot(_one_bot("Ask the primary coordinator.", "audit"), set()), held=held)
+    assert "describes other bots" in held["solo"][0]
+
+
+def test_a_bot_without_a_role_does_not_ship_this_installations_description():
+    (preset,) = live_setup_snapshot(_one_bot("Be useful."), set()).bots
+    assert preset["system_prompt"] == "Be useful."
+    assert "tools" not in preset["summary"].lower() and "odd one out" not in preset["summary"]
+
+
+def test_no_shipped_starter_takes_other_bots_for_granted():
+    presets = json.loads(GENERATED_CATALOG.read_text())["presets"]
+    assert [p["slug"] for p in presets if describes_other_bots(p["system_prompt"])] == []
+    assert not describes_other_bots("Use the backup coordinator, if there is one.")
