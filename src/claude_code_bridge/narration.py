@@ -11,11 +11,30 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 
 _LENGTH_DELIMITED = 2
 _FIXED_WIDTHS = {1: 8, 5: 4}
 # Protobuf field numbers from the envelope down to the block kind.
 _KIND_PATH = (2, 1, 8)
+
+# ``claude-opus-5-6``, ``claude-sonnet-5``, ``claude-3-5-haiku-20241022``.
+_VERSION = re.compile(r"claude-(?:[a-z]+-)?(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?")
+# The oldest version seen narrating: Fable 5.2, with Opus and Sonnet 5.5 and 5.6.
+# Sonnet 5 never did in 362 blocks (session transcripts, November-December 2026).
+_FIRST_NARRATING = (5, 2)
+
+
+def may_narrate(model: object) -> bool:
+    """Whether ``model`` can send narration, so its thinking must wait for the signature.
+
+    A Claude name with no readable version counts: late thinking costs less
+    than a line the user never sees.
+    """
+    if not isinstance(model, str) or not model.startswith("claude-"):
+        return False
+    version = _VERSION.match(model)
+    return version is None or (int(version[1]), int(version[2] or 0)) >= _FIRST_NARRATING
 
 
 def _varint(data: bytes, at: int) -> tuple[int, int]:

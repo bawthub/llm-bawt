@@ -108,9 +108,22 @@ def test_empty_narration_publishes_nothing() -> None:
     assert _run(("thinking", [""], NARRATION)) == ([], "", False)
 
 
-def test_other_providers_thinking_still_streams_live() -> None:
-    events, reply, _ = _run(
-        ("thinking", ["one ", "two"], "reasoning:msg_1"), model="openai/some-model",
-    )
+@pytest.mark.parametrize("model", [
+    "openai/some-model",
+    "claude-sonnet-5", "claude-opus-5[1m]", "claude-fable-5-1", "claude-haiku-4-5-20251001",
+    "claude-opus-4-20250514", "claude-3-5-haiku-20241022",
+])
+def test_a_model_that_never_narrates_streams_its_thinking_live(model) -> None:
+    events, reply, _ = _run(("thinking", ["one ", "two"], REASONING), model=model)
     assert events == [(THINKING, "one "), (THINKING, "two")]
     assert reply == ""
+
+
+@pytest.mark.parametrize("model", [
+    "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5-20261101", "claude-opus-5-6[1m]",
+    "claude-opus-6", "claude-new-name",
+])
+def test_a_model_that_can_narrate_has_its_line_shown_as_reply_text(model) -> None:
+    events, reply, _ = _run(("thinking", ["On ", "it."], NARRATION), model=model)
+    assert events == [(TEXT, "On it.")]
+    assert reply == "On it."

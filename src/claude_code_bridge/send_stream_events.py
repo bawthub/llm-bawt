@@ -7,7 +7,7 @@ import time
 from agent_bridge.events import AgentEventKind
 from agent_bridge.partial_json import parse_partial_object
 
-from .narration import is_narration
+from .narration import is_narration, may_narrate
 from .send_boundaries import separator_before_new_block
 
 # TASK-3670: how often the tool box gets the args the model is still writing,
@@ -53,8 +53,7 @@ class StreamBlockState:
             message = event.get("message")
             response_id = message.get("id") if isinstance(message, dict) else None
             self._response_id = response_id if isinstance(response_id, str) and response_id else None
-            model = message.get("model") if isinstance(message, dict) else None
-            self._may_narrate = isinstance(model, str) and model.startswith("claude-")
+            self._may_narrate = may_narrate(message.get("model") if isinstance(message, dict) else None)
             self._held_thinking = None
 
         elif event_type == "content_block_delta":
