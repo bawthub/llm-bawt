@@ -13,6 +13,7 @@ from tests.test_alembic_turn_logs_pg import assert_same, owned
 
 pytest.importorskip("alembic")
 
+from llm_bawt.bot_tags import catalog
 from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
@@ -115,6 +116,7 @@ def test_old_cancellations_are_never_announced_and_private_rows_never_touched(ex
     with existing.begin() as conn:
         for slug in ("sender", "target", "hidden"):
             insert_bot(conn, slug)
+        catalog.seed(conn)
         make_private(conn, "hidden", mode)
     _as_first_release(existing, revision)
     with existing.begin() as conn:
