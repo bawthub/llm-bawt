@@ -768,7 +768,7 @@ class OpsStore(DatabaseStore):
                 values["sequence_json"] = canonical_json(interrupted(
                     ledger, error_text or state, unknown=state in ("lost", "timed_out")))
         job = self._transition(job_id, JOB_OPEN_STATES, values)
-        self._settle_gpu_reconcile(job)
+        self.settle_gpu_reconcile(job)
         self._settle_host_key(job)
         return job
 
@@ -787,7 +787,7 @@ class OpsStore(DatabaseStore):
             # The job outcome is already recorded; the record can be re-verified.
             logger.exception("host access record not updated for job %s", job.id)
 
-    def _settle_gpu_reconcile(self, job):
+    def settle_gpu_reconcile(self, job):
         """TASK-1844: a terminal GPU-service reconcile releases its GPU handoff
         reservation on a known outcome, else records why it stays held."""
         if job is None or job.state not in JOB_TERMINAL_STATES or not job.invocation_snapshot_json:
@@ -803,6 +803,10 @@ class OpsStore(DatabaseStore):
     def note_active_error(self, job_id, error):
         """Show why an open job can't be followed right now; None once it can."""
         return self._transition(job_id, JOB_OPEN_STATES, {"error_text": error})
+
+    def note_finished(self, job_id, text):
+        """Replace a finished job's note; its state and receipt stay as they are."""
+        return self._transition(job_id, JOB_TERMINAL_STATES, {"error_text": text})
 
     @contextmanager
     def preflight_lock(self, job_id):
@@ -866,7 +870,7 @@ class OpsStore(DatabaseStore):
             if result.rowcount == 1:
                 append_job_transition_by_id(getattr(self, "events", None), conn, job_id)
         if result.rowcount == 1:
-            self._settle_gpu_reconcile(self.get_job(job_id))  # TASK-1844: never dispatched
+            self.settle_gpu_reconcile(self.get_job(job_id))  # TASK-1844: never dispatched
         return result.rowcount == 1
 
     def cancel_undispatched(self, job_id, *, error_text):
@@ -885,7 +889,7 @@ class OpsStore(DatabaseStore):
             if result.rowcount == 1:
                 append_job_transition_by_id(getattr(self, "events", None), conn, job_id)
         if result.rowcount == 1:
-            self._settle_gpu_reconcile(self.get_job(job_id))
+            self.settle_gpu_reconcile(self.get_job(job_id))
         return result.rowcount == 1
 
     def touch_reconcile(self, job_id):

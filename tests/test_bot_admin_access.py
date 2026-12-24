@@ -48,6 +48,7 @@ CLOSED = [
     ("POST", "/v1/admin/reload-tool-approval-policies", {}),
     ("POST", "/v1/ops/catalog-proposals/b1/decide", {}),
     ("POST", "/v1/ops/jobs", {}),
+    ("POST", "/v1/ops/jobs/j1/release-holds", {"actor": "examplebot"}),
     ("POST", "/v1/ops/operator-jobs", {}),
     ("POST", "/v1/guidance/proposals/p1/decide", {}),
     ("POST", "/v1/providers/p1/connect/api-key", {}),

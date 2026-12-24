@@ -217,7 +217,7 @@ def test_cancel_before_dispatch_releases_every_generation_and_is_idempotent(rig,
     rig.sql("UPDATE system_gates SET expires_at = now() + interval '1 minute' WHERE id=:id", id=first)
     assert len(rig.gates_of(job_id)) == 2 and rig.held()
 
-    body = routes.CancelRequest(actor="fixture-user-ui", reason="wrong target")
+    body = routes.OperatorNote(actor="fixture-user-ui", reason="wrong target")
     result = routes.cancel_job(job_id, body)
     assert result["cancelled"] is True and result["job"]["state"] == JOB_CANCELLED
     row = rig.row(job_id)
@@ -248,7 +248,7 @@ def test_a_dispatched_job_is_not_cancellable(rig, monkeypatch):
     rig.end(turn_id)
     assert rig.driver.step(job_id).outcome == "dispatched"
     with pytest.raises(HTTPException) as refused:
-        routes.cancel_job(job_id, routes.CancelRequest(actor="fixture-user"))
+        routes.cancel_job(job_id, routes.OperatorNote(actor="fixture-user"))
     assert refused.value.status_code == 409
     assert refused.value.detail["code"] == "not_cancellable"
     assert refused.value.detail["state"] == JOB_DISPATCHING

@@ -52,6 +52,7 @@ PROTECTED = {
     ("POST", "/v1/ops/catalog-proposals/{batch_id}/decide"),
     ("POST", "/v1/ops/jobs"),
     ("POST", "/v1/ops/jobs/{job_id}/cancel"),
+    ("POST", "/v1/ops/jobs/{job_id}/release-holds"),
     ("POST", "/v1/ops/operator-jobs"),
     ("POST", "/v1/ops/host-access"),
     ("PATCH", "/v1/ops/host-access/{host_id}"),

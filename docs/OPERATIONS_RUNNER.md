@@ -596,6 +596,15 @@ any other state (dispatched, running, terminal, or not a quiesce job) is 409
 `not_cancellable` with the state; unknown is 404. The cancelled job's receipt
 goes out on the normal paths (approval continuation, or the receipt loop above).
 
+**`POST /v1/ops/jobs/{job_id}/release-holds`** with `{actor, reason?}` frees the
+GPU reservation and the house reservations a finished job still holds. A job
+that ended `lost`, `timed_out` or otherwise uncertain keeps them, because its
+target may be down or half replaced; check the target first. 200 `{job,
+released: ["gpu", "house h1"]}` (empty when nothing was held), 409
+`not_finished` while the job is open, 404 when unknown. The job's `error_text`
+records who released what. Reservations of a job with a known outcome free
+themselves.
+
 ## Operator freeze (TASK-1233)
 
 A freeze is an operator DENY gate owned by `freeze:<actor>`

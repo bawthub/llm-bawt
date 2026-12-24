@@ -1052,6 +1052,43 @@ class OpsService:
         except Exception:  # noqa: BLE001 - retried next cycle; holds fail closed
             logger.exception("house hold settlement pass failed; holds stay")
 
+    def _settle_gpu_hold(self) -> None:
+        """Retry the release of a GPU reservation whose job already ended: it is
+        a second transaction, so a crash after the outcome was saved skips it."""
+        from ..media.gpu_handoff_store import GpuHandoffStore
+
+        try:
+            key = GpuHandoffStore(self.store.engine).status().reconcile_key
+            if key:
+                self.store.settle_gpu_reconcile(self.store.get_job_by_key(key))
+        except Exception:  # noqa: BLE001 - retried next cycle; the hold fails closed
+            logger.exception("GPU hold settlement pass failed; the hold stays")
+
+    def release_job_holds(self, job_id: str, *, actor: str, reason: str | None = None):
+        """Drop the GPU and house reservations a finished job still holds, once
+        the operator has checked its target. Returns ``(outcome, job_api,
+        released)``: outcome is released | nothing_held | not_finished | missing."""
+        from ..media.gpu_handoff_store import GpuHandoffStore
+
+        job = self.store.get_job(job_id)
+        if job is None:
+            return "missing", None, []
+        if job.state not in JOB_TERMINAL_STATES:
+            return "not_finished", job.to_api(include_output=False), []
+        released = []
+        if GpuHandoffStore(self.store.engine).release_gpu_reconcile(job.idempotency_key):
+            released.append("gpu")
+        with self.store.engine.connect() as conn:
+            houses = sorted(h for h, owner in reservations(conn).items() if owner == hold_id(job.id))
+        if houses:
+            release_houses(self.store.engine, houses, hold_id(job.id))
+            released.extend(f"house {house}" for house in houses)
+        if released:
+            note = f"holds released by {actor} ({', '.join(released)})" + (f": {reason}" if reason else "")
+            logger.info("ops job %s: %s", job.id, note)
+            job = self.store.note_finished(job.id, "; ".join(filter(None, (job.error_text, note))))
+        return "released" if released else "nothing_held", job.to_api(include_output=False), released
+
     def _release_recreated(self, job_id: str, snapshot: dict, state: str) -> None:
         """TASK-2406: a known outcome (succeeded, or failed with nothing
         changed / the previous container restored healthy) frees the house.
@@ -1327,4 +1364,5 @@ class OpsService:
         if self.quiesce_driver is not None:
             self.quiesce_driver.release_terminal()
         self._settle_house_holds()
+        self._settle_gpu_hold()
         return len(jobs)

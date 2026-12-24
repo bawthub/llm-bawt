@@ -9,7 +9,8 @@ handoff row from its insert until its outcome is KNOWN:
 * dispatch: the row must still hold that key, else the job stays queued;
 * release: only on a known outcome (:func:`known_outcome`). A lost, timed-out
   or otherwise uncertain job leaves the reservation held, with the reason in
-  ``last_error``, until an operator reconciles the target.
+  ``last_error``, until an operator checks the target and calls
+  ``POST /v1/ops/jobs/{job_id}/release-holds``.
 
 A GPU reconcile runs only as its own approved job, never inside a plan or a
 sequence, whose step-level outcomes this module does not read.

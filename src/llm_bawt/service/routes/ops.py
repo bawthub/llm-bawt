@@ -324,7 +324,7 @@ def get_job(job_id: str, output_tail_bytes: int | None = None):
     return result
 
 
-class CancelRequest(BaseModel):
+class OperatorNote(BaseModel):
     model_config = {"extra": "forbid"}
     actor: str = Field(..., min_length=1, max_length=128,
                        description="Operator label; self-asserted, recorded as claimed")
@@ -332,7 +332,7 @@ class CancelRequest(BaseModel):
 
 
 @router.post("/v1/ops/jobs/{job_id}/cancel", tags=["Ops"], dependencies=_SERVICE)
-def cancel_job(job_id: str, body: CancelRequest):
+def cancel_job(job_id: str, body: OperatorNote):
     """Cancel a quiesce job that has not dispatched (TASK-1233 (f)).
 
     Releases the job's holds and records ``cancelled`` with no action
@@ -353,6 +353,22 @@ def cancel_job(job_id: str, body: CancelRequest):
     if outcome == "already":
         return {"job": job, "cancelled": False, "already": True}
     return {"job": job, "cancelled": True}
+
+
+@router.post("/v1/ops/jobs/{job_id}/release-holds", tags=["Ops"], dependencies=_SERVICE)
+def release_job_holds(job_id: str, body: OperatorNote):
+    """Free the GPU and houses a finished job still reserves.
+
+    A job that ended lost or timed out keeps them, because its target may be
+    down or half replaced. Call this once the target has been checked."""
+    outcome, job, released = _service().release_job_holds(job_id, actor=body.actor, reason=body.reason)
+    if outcome == "missing":
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+    if outcome == "not_finished":
+        raise HTTPException(status_code=409, detail={
+            "code": "not_finished", "state": job["state"],
+            "message": "this job is still running; its holds end with it"})
+    return {"job": job, "released": released}
 
 
 @router.get("/v1/ops/holds", tags=["Ops"])

@@ -127,3 +127,62 @@ def test_an_unreadable_job_still_inside_its_limit_is_never_lost(rig, monkeypatch
         service.get_job_status(job_id)
         clock[0] += service.UNREADABLE_GRACE_SECONDS
     assert store.get_job(job_id).state == JOB_ACCEPTED
+
+
+# ── reservations a finished job still holds (F048) ─────────────────────────
+
+def _held(rig, monkeypatch, state, **values):
+    """A finished GPU recreate whose GPU and house reservations never came back."""
+    from sqlmodel import Session
+
+    from llm_bawt.house_retirement import ensure_schema
+    from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, GpuHandoffStore, _state
+    from llm_bawt.ops import store as store_module
+    from llm_bawt.ops.house_guard import hold_id, reserve_houses
+
+    store, service, _ = rig
+    job_id = _dispatch(service)
+    gpu = GpuHandoffStore(store.engine)
+    with store.engine.begin() as conn:
+        ensure_schema(conn)
+        conn.execute(_state.update().where(_state.c.id == 1).values(owner="voice", phase="idle"))
+    with Session(store.engine) as session, session.begin():
+        GpuHandoffFence.gpu_reconcile(store.get_job(job_id).idempotency_key, "test.restart-thing")(session)
+    assert reserve_houses(store.engine, lambda house: [], ["h1"], hold_id(job_id)) is None
+    # The outcome was saved, then the process died before the release.
+    with monkeypatch.context() as died:
+        died.setattr(store_module.OpsStore, "settle_gpu_reconcile", lambda self, job: None)
+        store.mark_terminal(job_id, state=state, **values)
+    monkeypatch.setattr("llm_bawt.ops.gpu_reconcile.is_gpu_reconcile", lambda spec: True)
+    return store, service, gpu, job_id
+
+
+def _houses(store):
+    from llm_bawt.house_retirement import reservations
+    with store.engine.connect() as conn:
+        return reservations(conn)
+
+
+def test_a_gpu_release_lost_to_a_crash_is_retried(rig, monkeypatch):
+    _store_, service, gpu, _job = _held(rig, monkeypatch, "succeeded", exit_code=0)
+    assert gpu.status().phase == "gpu_reconciling"
+    service.reconcile_active_jobs()
+    assert gpu.status().phase == "idle"
+
+
+def test_an_uncertain_job_holds_until_the_operator_releases_it(rig, monkeypatch):
+    store, service, gpu, job_id = _held(rig, monkeypatch, JOB_LOST, error_text="worker vanished")
+    service.reconcile_active_jobs()
+    assert gpu.status().phase == "gpu_reconciling" and list(_houses(store)) == ["h1"]
+    outcome, job, released = service.release_job_holds(job_id, actor="operator", reason="checked it")
+    assert (outcome, released, job["state"]) == ("released", ["gpu", "house h1"], JOB_LOST)
+    assert gpu.status().phase == "idle" and _houses(store) == {}
+    assert store.get_job(job_id).error_text == (
+        "worker vanished; holds released by operator (gpu, house h1): checked it")
+    assert service.release_job_holds(job_id, actor="operator")[0] == "nothing_held"
+
+
+def test_a_running_or_unknown_job_keeps_its_holds(rig):
+    store, service, _ = rig
+    assert service.release_job_holds(_dispatch(service), actor="operator")[0] == "not_finished"
+    assert service.release_job_holds("missing", actor="operator")[0] == "missing"
