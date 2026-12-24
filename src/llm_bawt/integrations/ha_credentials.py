@@ -1,7 +1,7 @@
 """Home Assistant URL and token, only from the encrypted store (TASK-1681).
 
 The ``integration_connection:home-assistant`` record (the Integrations
-credentials form, shared with BawtHub's weather card) is authoritative.
+credentials form, shared with BawtHub) is authoritative.
 Legacy URL/token settings are not a credential source, even without a row.
 
 A record that exists but can't be used (disconnected, undecryptable, store

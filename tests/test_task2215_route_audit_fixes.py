@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
-import httpx
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.service.routes import ha_weather, sessions
+from llm_bawt.service.routes import sessions
 
 
 # --- session PATCH validates every field before mutating -----------------
@@ -42,39 +40,3 @@ def test_session_patch_with_blank_title_does_not_commit_status(monkeypatch):
         asyncio.run(sessions.update_session("s1", body, bot_id=None, user=None))
     assert exc.value.status_code == 422
     assert storage.calls == []
-
-
-# --- weather cache expires per entity ------------------------------------
-
-def test_weather_cache_expiry_is_per_entity(monkeypatch):
-    clock = {"now": 0.0}
-    requests: list[str] = []
-
-    def respond(request):
-        requests.append(request.url.path)
-        return httpx.Response(200, json={"state": f"s{len(requests)}", "attributes": {}})
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(ha_weather.httpx, "AsyncClient",
-                        lambda **kw: real_client(transport=httpx.MockTransport(respond), **kw))
-    monkeypatch.setattr(ha_weather, "get_service", lambda: SimpleNamespace(config=None))
-    monkeypatch.setattr(ha_weather, "_ha_credentials", lambda config: ("https://ha.example", "tok"))
-    monkeypatch.setattr(ha_weather.time, "monotonic", lambda: clock["now"])
-    monkeypatch.setattr(ha_weather, "_cache", {})
-
-    def get(entity):
-        return asyncio.run(ha_weather.get_ha_weather(entity_id=entity))
-
-    get("weather.a")            # t=0: fetch A
-    clock["now"] = 899
-    get("weather.b")            # t=899: fetch B (must not refresh A's age)
-    clock["now"] = 1000
-    get("weather.a")            # t=1000: A is 1000 s old -> refetch
-    assert requests == [
-        "/api/states/weather.a",
-        "/api/states/weather.b",
-        "/api/states/weather.a",
-    ]
-    clock["now"] = 1100
-    get("weather.b")            # B is 201 s old -> still cached
-    assert len(requests) == 3

@@ -93,11 +93,11 @@ def get_message_by_id(
     """Get a specific message by ID."""
     try:
         message = client.get_message_by_id(message_id)
-        if message:
-            return {"message": message}
-        return {"error": f"Message '{message_id}' not found"}
     except Exception as e:
         raise internal_error(e, f"Failed to get message for bot '{bot_id}'") from e
+    if not message:
+        raise HTTPException(status_code=404, detail=f"Message '{message_id}' not found")
+    return {"message": message}
 
 
 @router.post("/v1/memory/forget", response_model=MemoryForgetResponse, tags=["Memory"],

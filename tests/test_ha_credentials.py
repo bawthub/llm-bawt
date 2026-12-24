@@ -28,7 +28,6 @@ from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service import connection_secrets
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import STATUS_DISCONNECTED
-from llm_bawt.service.routes import ha_weather
 
 STORED_TOKEN = "stored-ha-token-do-not-echo"
 ROTATED_TOKEN = "rotated-ha-token-do-not-echo"
@@ -180,43 +179,4 @@ def test_home_audio_surfaces_an_unusable_record(forms):
     client = _audio_client(_config(), requests)
     with pytest.raises(ValueError, match="unavailable: not_connected"):
         asyncio.run(client._ha("GET", "states"))
-    assert requests == []
-
-
-def _weather(monkeypatch, config, requests):
-    def respond(request):
-        requests.append(request)
-        return httpx.Response(200, json={"state": "sunny", "attributes": {"temperature": 70}})
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(ha_weather.httpx, "AsyncClient",
-                        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
-    monkeypatch.setattr(ha_weather, "get_service", lambda: SimpleNamespace(config=config))
-    monkeypatch.setattr(ha_weather, "_cache", {})
-    return asyncio.run(ha_weather.get_ha_weather(entity_id="weather.home"))
-
-
-def test_weather_route_uses_the_record(forms, monkeypatch):
-    _save(forms)
-    requests: list[httpx.Request] = []
-    result = _weather(monkeypatch, _config(), requests)
-    assert result["state"] == "sunny"
-    assert str(requests[0].url) == "https://ha.example/api/states/weather.home"
-    assert requests[0].headers["authorization"] == f"Bearer {STORED_TOKEN}"
-
-
-def test_weather_without_record_ignores_both_legacy_token_settings(store, monkeypatch):
-    requests: list[httpx.Request] = []
-    config = _config(HA_MCP_AUTH_TOKEN=ENV_TOKEN)
-    assert _weather(monkeypatch, config, requests) == {"error": "Home Assistant not configured"}
-    assert requests == []
-
-
-def test_weather_route_surfaces_an_unusable_record_without_legacy_fallback(forms, monkeypatch):
-    _save(forms)
-    forms.disconnect("home-assistant")
-    requests: list[httpx.Request] = []
-    config = _config(HA_MCP_AUTH_TOKEN=ENV_TOKEN)
-    result = _weather(monkeypatch, config, requests)
-    assert result == {"error": "Home Assistant connection unavailable: not_connected"}
     assert requests == []

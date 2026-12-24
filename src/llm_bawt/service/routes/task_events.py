@@ -119,6 +119,14 @@ async def _publish(event: dict, what: str) -> dict:
     return {"stream_id": stream_id}
 
 
+async def _publish_user_rows(user_id: str, event: dict, what: str) -> dict:
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    stream_id = None if subscriber is None else await subscriber.publish_user_rows_event(user_id, event)
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail=f"{what} event stream unavailable")
+    return {"stream_id": stream_id}
+
+
 @router.post("/v1/events/task-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_task_changed(event: TaskChangedEvent):
     """Tell open UIs these tasks changed. 503 if the event stream is down.
@@ -308,13 +316,7 @@ async def publish_notification_changed(event: NotificationChangedEvent):
     Best-effort, like task-changed: the write already committed, and the bell
     reloads on the next resync.
     """
-    subscriber = getattr(get_service(), "_redis_subscriber", None)
-    if subscriber is None:
-        raise HTTPException(status_code=503, detail="notification event stream unavailable")
-    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
-    if stream_id is None:
-        raise HTTPException(status_code=503, detail="notification event stream unavailable")
-    return {"stream_id": stream_id}
+    return await _publish_user_rows(event.user_id, event.to_event(), "notification")
 
 
 MAX_BOT_COLORS = 500
@@ -393,13 +395,7 @@ class LookAtChangedEvent(BaseModel):
 @router.post("/v1/events/look-at-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_look_at_changed(event: LookAtChangedEvent):
     """Tell one user's open windows their homepage Look at list. Best-effort."""
-    subscriber = getattr(get_service(), "_redis_subscriber", None)
-    if subscriber is None:
-        raise HTTPException(status_code=503, detail="look-at event stream unavailable")
-    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
-    if stream_id is None:
-        raise HTTPException(status_code=503, detail="look-at event stream unavailable")
-    return {"stream_id": stream_id}
+    return await _publish_user_rows(event.user_id, event.to_event(), "look-at")
 
 
 class AvatarPresetRow(BaseModel):
@@ -439,13 +435,7 @@ class AvatarPresetChangedEvent(BaseModel):
 @router.post("/v1/events/avatar-preset-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_avatar_preset_changed(event: AvatarPresetChangedEvent):
     """Tell one user's open avatar viewers a bot changed the preset. Best-effort."""
-    subscriber = getattr(get_service(), "_redis_subscriber", None)
-    if subscriber is None:
-        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
-    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
-    if stream_id is None:
-        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
-    return {"stream_id": stream_id}
+    return await _publish_user_rows(event.user_id, event.to_event(), "avatar")
 
 
 class AvatarModelChangedEvent(BaseModel):
@@ -471,13 +461,7 @@ class AvatarModelChangedEvent(BaseModel):
 @router.post("/v1/events/avatar-model-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_avatar_model_changed(event: AvatarModelChangedEvent):
     """Tell one user's open avatar viewers another avatar was picked. Best-effort."""
-    subscriber = getattr(get_service(), "_redis_subscriber", None)
-    if subscriber is None:
-        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
-    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
-    if stream_id is None:
-        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
-    return {"stream_id": stream_id}
+    return await _publish_user_rows(event.user_id, event.to_event(), "avatar")
 
 
 class AvatarClipTuningChangedEvent(BaseModel):
@@ -531,14 +515,6 @@ class FeedbackChangedEvent(BaseModel):
         event = self.model_dump(mode="json", by_alias=True, exclude_none=True)
         event["_type"] = "feedback_changed"
         return event
-
-
-async def _publish_user_rows(user_id: str, event: dict, what: str) -> dict:
-    subscriber = getattr(get_service(), "_redis_subscriber", None)
-    stream_id = None if subscriber is None else await subscriber.publish_user_rows_event(user_id, event)
-    if stream_id is None:
-        raise HTTPException(status_code=503, detail=f"{what} event stream unavailable")
-    return {"stream_id": stream_id}
 
 
 @router.post("/v1/events/avatar-clip-tuning-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])

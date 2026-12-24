@@ -99,3 +99,13 @@ def test_profiles_blank_entity_id_refused(profiles):
         profile_routes.list_profiles(entity_type="user", entity_id=" ")
     assert err.value.status_code == 400
     assert profiles.detail_calls == []
+
+
+def test_a_message_that_does_not_exist_is_a_404():
+    client = Mock()
+    client.get_message_by_id.return_value = None
+    with pytest.raises(HTTPException) as err:
+        routes.get_message_by_id(message_id="gone", bot_id="b", client=client)
+    assert err.value.status_code == 404
+    client.get_message_by_id.return_value = {"id": "m1"}
+    assert routes.get_message_by_id(message_id="m1", bot_id="b", client=client) == {"message": {"id": "m1"}}

@@ -51,7 +51,6 @@ from .ops_approvals import router as ops_approvals_router
 from .tasks import router as tasks_router
 from .task_events import router as task_events_router
 from .task_chain import router as task_chain_router
-from .ha_weather import router as ha_weather_router
 from .turn_logs import router as turn_logs_router
 from .recall_evidence import router as recall_evidence_router
 from .workspace_provenance import router as workspace_provenance_router
@@ -77,7 +76,6 @@ from .guidance import router as guidance_router
 
 all_routers = [
     health_router,
-    ha_weather_router,
     nextcloud_router,
     models_router,
     model_catalog_router,
