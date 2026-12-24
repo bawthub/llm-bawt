@@ -85,6 +85,7 @@ def test_everything_added_since_the_first_release_reaches_old_tables_and_rows_st
         run("INSERT INTO bot_tag_catalog (slug, name, kind) VALUES ('fixture_role', 'Fixture', 'role')")
         run(INSERT_BOT.format("helper"))
         run("INSERT INTO bot_profile_tags (bot_slug, tag_slug) VALUES ('helper', 'fixture_role')")
+        run("SET CONSTRAINTS ALL IMMEDIATE")  # the endpoint key waits for commit, which blocks ALTER TABLE
         for table, columns in revision.ADDED_COLUMNS.items():
             run(f"ALTER TABLE {table} " + ", ".join(f"DROP COLUMN {name}" for name in columns))
         for index in (*revision.PROMPT_KEY_INDEX, *(n for t, ix in revision.INDEXES.items()
