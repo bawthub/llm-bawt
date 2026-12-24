@@ -208,6 +208,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_thread_auto_archive_pg.py::",
     "test_task_chain_pg.py::",
     "test_quota_fallback_reconcile_pg.py::",
+    "test_read_indexes_pg.py::",
     "test_remote_mail_pg.py::",
     "test_failed_turn_log_line_pg.py::",
     "test_tool_result_golden_pg.py::",

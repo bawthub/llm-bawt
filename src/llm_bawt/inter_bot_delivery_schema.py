@@ -43,6 +43,22 @@ _SWEEP_INDEXES = {
         CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_sender_created
         ON inter_bot_deliveries (sender_bot_id, created_at)
     """,
+    # The deliveries a turn received (mcp_server/review_provenance.py).
+    "ix_inter_bot_delivery_target_turn": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_target_turn
+        ON inter_bot_deliveries (target_turn_id) WHERE target_turn_id IS NOT NULL
+    """,
+    # A card's other name (task_session_route.card_aliases).
+    "ix_inter_bot_delivery_task_aliases": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_task_aliases
+        ON inter_bot_deliveries USING gin ((payload_json->'task_aliases'))
+        WHERE payload_json ? 'task_aliases'
+    """,
+    # Quota follow-ups (quota_fallback_reconcile._PENDING_DIGESTS).
+    "ix_inter_bot_delivery_quota_fallback": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_quota_fallback
+        ON inter_bot_deliveries (created_at) WHERE metadata_json ? 'quota_fallback_of'
+    """,
 }
 
 
@@ -250,4 +266,6 @@ def bootstrap_delivery_schema(conn) -> None:
     ensure_delivery_events_schema(conn)
     ensure_control_lane_schema(conn)  # TASK-1431 control lane
     ensure_batch_schema(conn)  # TASK-1252 idle inbox batches
-    ensure_relations(conn, _SWEEP_INDEXES)
+    if "ix_inter_bot_delivery_task_aliases" in ensure_relations(conn, _SWEEP_INDEXES):
+        # Autovacuum may take days to analyze a new expression index.
+        conn.execute(sa_text("ANALYZE inter_bot_deliveries"))

@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import Boolean, Column, DateTime, String, Text, text as sa_text
 from sqlmodel import Field, SQLModel, Session, select
 
+from ..utils.schema import drop_indexes, ensure_relations
+
 logger = logging.getLogger("llm_bawt.service.turn_logs")
 
 # TASK-3751: the few turns whose usage records a context action (compaction).
@@ -23,6 +25,25 @@ CONTEXT_ACTION_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS ix_turn_logs_context_action ON turn_logs (created_at) "
     f"WHERE {CONTEXT_ACTION_SQL}"
 )
+
+
+_READ_INDEXES = {
+    # A bot's newest turns, and its newest finished one.
+    "ix_turn_logs_bot_created": (
+        "CREATE INDEX IF NOT EXISTS ix_turn_logs_bot_created ON turn_logs (bot_id, created_at DESC, id DESC)"),
+    "ix_turn_logs_bot_ended": (
+        "CREATE INDEX IF NOT EXISTS ix_turn_logs_bot_ended ON turn_logs (bot_id, ended_at DESC)"
+        " WHERE ended_at IS NOT NULL"),
+    # Recent failures (quota_fallback_reconcile._PENDING_FOLLOWUPS).
+    "ix_turn_logs_errors": (
+        "CREATE INDEX IF NOT EXISTS ix_turn_logs_errors ON turn_logs (ended_at) WHERE status = 'error'"),
+    # Digests waiting for a session's next turn (quota_fallback_digest).
+    "ix_turn_logs_fallback_digest": (
+        "CREATE INDEX IF NOT EXISTS ix_turn_logs_fallback_digest ON turn_logs (bot_id, history_session_id)"
+        " WHERE fallback_digest_json IS NOT NULL"),
+}
+# Nothing filters on ``stream``; the others are prefixes of a two-column index.
+_RETIRED_INDEXES = ("ix_turn_logs_stream", "ix_turn_logs_bot_id", "ix_tool_call_records_turn_id")
 
 
 # Terminal turn statuses — a turn in any of these is finished and no longer
@@ -82,9 +103,9 @@ class TurnLog(SQLModel, table=True):
     )
     request_id: str | None = Field(default=None, index=True)
     path: str = Field(default="/v1/chat/completions", max_length=128)
-    stream: bool = Field(default=False, index=True)
+    stream: bool = Field(default=False)
     model: str | None = Field(default=None, index=True)
-    bot_id: str | None = Field(default=None, index=True)
+    bot_id: str | None = Field(default=None)
     user_id: str | None = Field(default=None, index=True)
     status: str = Field(default="ok", max_length=32)
     latency_ms: float | None = Field(default=None)
@@ -369,6 +390,7 @@ def bootstrap_turn_log_schema(conn) -> None:
             " ON turn_logs (bot_id, created_at) WHERE ended_at IS NULL"
         ))
         conn.execute(sa_text(CONTEXT_ACTION_INDEX_SQL))
+        ensure_relations(conn, _READ_INDEXES)
         # One-time backfill: existing already-finished rows have NULL
         # ended_at after the column add, which would make every recent
         # completed turn look in-flight to active_only.  Stamp them from
@@ -399,6 +421,7 @@ def bootstrap_turn_log_schema(conn) -> None:
         bootstrap_balance_schema(conn)
         from .usage.utility_usage import ensure_utility_usage_schema
         ensure_utility_usage_schema(conn)
+        drop_indexes(conn, _RETIRED_INDEXES)  # last: it locks readers out until commit
     except Exception:
         logger.exception("Turn-log additive schema migration failed")
         raise

@@ -277,6 +277,26 @@ def drop_columns(
     if not drops:
         return []
     statement = f"ALTER TABLE {table} " + ", ".join(f"DROP COLUMN IF EXISTS {name}" for name in drops)
+    return [statement] if _run_unless_locked(conn, statement, lock_timeout) else []
+
+
+def drop_indexes(conn: Connection, names: Iterable[str], *, lock_timeout: str = "2s") -> list[str]:
+    """Drop the retired indexes that still exist; return the DDL run.
+
+    Waits for the table's lock like :func:`drop_columns`: a busy table keeps
+    its unused index until a later process start.
+    """
+    ddl: list[str] = []
+    for name in names:
+        if conn.execute(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": name}).scalar_one():
+            statement = f"DROP INDEX IF EXISTS {name}"
+            if _run_unless_locked(conn, statement, lock_timeout):
+                ddl.append(statement)
+    return ddl
+
+
+def _run_unless_locked(conn: Connection, statement: str, lock_timeout: str) -> bool:
+    """Run ``statement`` in a savepoint; False when its lock is not free in time."""
     previous = conn.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
     savepoint = conn.begin_nested()
     try:
@@ -287,7 +307,7 @@ def drop_columns(
         if getattr(exc.orig, "pgcode", None) != LOCK_NOT_AVAILABLE:
             raise
         logger.warning("Skipped %r: lock not available within %s; the next start retries", statement, lock_timeout)
-        return []
+        return False
     savepoint.commit()
     conn.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": previous})
-    return [statement]
+    return True

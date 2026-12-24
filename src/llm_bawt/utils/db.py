@@ -145,6 +145,18 @@ def is_postgresql(bind: Any) -> bool:
     return getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
 
 
+def prefer_indexes(conn: Any) -> None:
+    """Keep the rest of ``conn``'s transaction off sequential scans.
+
+    For queries whose partial index is defined on jsonb keys (``metadata ? 'x'``).
+    PostgreSQL keeps no statistics on those keys and guesses tens of thousands
+    of matching rows where there are a few hundred, so it often reads the whole
+    table instead of the small index. No-op on other databases.
+    """
+    if is_postgresql(conn):
+        conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+
+
 def build_postgres_url(config: Any) -> str | None:
     """Assemble a SQLAlchemy postgres URL from a config object, or None."""
     host = getattr(config, "POSTGRES_HOST", None) or "localhost"

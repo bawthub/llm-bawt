@@ -115,9 +115,10 @@ def card_aliases(conn, task_ref: str) -> list[str]:
     """
     ref = task_ref.strip()
     found = conn.execute(text("""
-        SELECT payload_json::jsonb->'task_aliases' FROM inter_bot_deliveries
+        SELECT payload_json->'task_aliases' FROM inter_bot_deliveries
         WHERE created_at > now() - interval '7 days'
-          AND payload_json::jsonb->'task_aliases' ?| CAST(:refs AS text[])
+          AND payload_json ? 'task_aliases'
+          AND payload_json->'task_aliases' ?| CAST(:refs AS text[])
         ORDER BY created_at DESC LIMIT 1
     """), {"refs": [ref, ref.upper(), ref.lower()]}).scalar()
     names = {ref.upper()}

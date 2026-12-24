@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
-from ..utils.db import is_postgresql
+from ..utils.db import is_postgresql, prefer_indexes
 from .quota_fallback import METADATA_KEY, USAGE_EXHAUSTED, enqueue_for_turn
 from .quota_fallback_digest import _SUCCEEDED, write_digest
 
@@ -61,6 +61,7 @@ class QuotaFallbackReconcile:
         if engine is None or not is_postgresql(engine):
             return 0, 0
         with engine.connect() as conn:
+            prefer_indexes(conn)
             followups = conn.execute(sa_text(_PENDING_FOLLOWUPS),
                                      {"code": USAGE_EXHAUSTED, "lim": _BATCH}).scalars().all()
             digests = conn.execute(sa_text(_PENDING_DIGESTS),

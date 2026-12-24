@@ -38,6 +38,13 @@ MUTATING_TOOLS = (
     "tasks_update", "steps_add", "steps_update", "steps_set", "steps_delete",
     "tasks_reviews_add", "tasks_reviews_resolve_finding",
 )
+# Every task and step tool, whatever prefix the harness gives it.
+_TASK_TOOL_SQL = "tool_name ~ '(^|__)(tasks|steps)_'"
+#: The few calls the resolver reads; the query must repeat the predicate.
+TASK_TOOL_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_task_tools ON tool_call_records (turn_id) "
+    f"WHERE {_TASK_TOOL_SQL}"
+)
 _TASK_N = re.compile(r"^task-(\d+)$", re.IGNORECASE)
 
 
@@ -65,7 +72,7 @@ class TurnTask:
 
 # Candidates per turn, then the best per turn (lowest rank, newest).
 # ``turns`` is narrowed first so tool calls are only read for those turns.
-_RESOLVE = text("""
+_RESOLVE = text(f"""
     WITH turns AS (
         SELECT id, bot_id, created_at, ended_at, task_ref, task_attribution_source FROM turn_logs
         WHERE (CAST(:turn_ids AS text[]) IS NULL OR id = ANY(CAST(:turn_ids AS text[])))
@@ -79,7 +86,7 @@ _RESOLVE = text("""
                regexp_replace(c.tool_name, '^mcp__.*__', '') AS tool,
                c.arguments_json::jsonb AS args
         FROM tool_call_records AS c JOIN turns AS t ON t.id = c.turn_id
-        WHERE c.tool_name ~ '(^|__)(tasks|steps)_'
+        WHERE c.{_TASK_TOOL_SQL}
           AND c.is_error IS NOT TRUE
           AND pg_input_is_valid(c.arguments_json, 'jsonb')
     ),

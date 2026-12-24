@@ -27,7 +27,7 @@ from ..bot_tags import BehaviorTag, sql_allowed
 from ..bot_types import normalize_bot_type
 from ..inter_bot_failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
-from ..utils.db import is_postgresql
+from ..utils.db import is_postgresql, prefer_indexes
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .delivery_cancel_notice import PassResult
 
@@ -145,6 +145,7 @@ class FailureNoticePump:
         waiting = [key for key, (_, until) in self._backoff.items() if until > self._clock()]
         self._settle()
         with self.store.engine.connect() as conn:
+            prefer_indexes(conn)
             candidates = conn.execute(sa_text(f"""
                 SELECT d.id, d.sender_bot_id, d.target_bot_id FROM inter_bot_deliveries d
                 LEFT JOIN turn_logs t ON t.id=d.turn_id
@@ -176,6 +177,7 @@ class FailureNoticePump:
         noted at _SETTLED_IDS.
         """
         with self.store.engine.begin() as conn:
+            prefer_indexes(conn)
             return conn.execute(sa_text(f"""
                 UPDATE inter_bot_deliveries d
                 SET metadata_json=d.metadata_json || jsonb_build_object(

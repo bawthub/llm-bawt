@@ -23,13 +23,14 @@ from sqlalchemy import (
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.schema import CreateIndex
 
 from agent_bridge.publisher import SYSTEM_EVENTS_PREFIX
 
 from .bot_tags.facade import BotTags
 from .bot_tags.vocabulary import BehaviorTag
 from .profiles import EntityProfile, EntityType
-from .utils.schema import SchemaBootstrapGuard
+from .utils.schema import SchemaBootstrapGuard, drop_indexes, ensure_relations
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,9 @@ _system_events = Table(
     CheckConstraint("visibility = 'audit_only' OR user_id IS NOT NULL", name="ck_system_events_feed_owner"),
     CheckConstraint("tone IN ('info', 'success', 'warning', 'error')", name="ck_system_events_tone"),
     Index("idx_system_events_user_id_id", "user_id", "id"),
-    Index("idx_system_events_outbox", "published_at", "id"),
+    # Rows still to publish: the outbox drain and its health check.
+    Index("idx_system_events_unpublished", "id",
+          postgresql_where=text(f"visibility = '{USER_FEED}' AND published_at IS NULL")),
 )
 
 
@@ -165,6 +168,14 @@ class CommitStagedAppends:
             notify_in_transaction(conn)
 
 
+def _bootstrap_schema(conn: Connection) -> None:
+    _metadata.create_all(conn)
+    if conn.dialect.name == "postgresql":  # create_all adds no index to an existing table
+        ensure_relations(conn, {index.name: str(CreateIndex(index, if_not_exists=True).compile(conn))
+                                for index in _system_events.indexes})
+        drop_indexes(conn, ["idx_system_events_outbox"])  # covered every published row
+
+
 class SystemEventEmitter:
     """Owns schema, transactional append, scoped reads and outbox projection."""
 
@@ -184,7 +195,7 @@ class SystemEventEmitter:
         must not run DDL on a second connection mid-transaction."""
         self.engine = engine
         if bootstrap:
-            self._schema_guard.run(engine, "system-events-v1", lambda conn: _metadata.create_all(conn))
+            self._schema_guard.run(engine, "system-events-v1", _bootstrap_schema)
 
     @staticmethod
     def table_exists(conn: Connection) -> bool:

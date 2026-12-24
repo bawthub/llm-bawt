@@ -20,6 +20,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Field, SQLModel, Session, select
 
 from agent_bridge.tool_results import ToolResultPayload
+from ..turn_task import TASK_TOOL_INDEX_SQL
 from ..utils.schema import SchemaBootstrapGuard
 
 if TYPE_CHECKING:
@@ -143,7 +144,7 @@ class ToolCallRecord(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
     )
-    turn_id: str | None = Field(default=None, index=True)
+    turn_id: str | None = Field(default=None)
     bot_id: str | None = Field(default=None, index=True)
     user_id: str | None = Field(default=None, index=True)
     call_id: str | None = Field(default=None, index=True)
@@ -339,6 +340,7 @@ class ToolCallStore:
                 "DROP INDEX IF EXISTS ix_tool_call_records_bash_clone",
                 "DROP INDEX IF EXISTS ix_tool_call_records_file_path_trgm",
                 WASTE_INDEX_SQL,
+                TASK_TOOL_INDEX_SQL,
             )
             for statement in statements:
                 conn.execute(sa_text(statement))
