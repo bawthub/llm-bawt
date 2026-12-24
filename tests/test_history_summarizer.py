@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from llm_bawt.memory.summarization import SummaryModelUnavailable
 from llm_bawt.service import history_summarizer
 from llm_bawt.service.history_summarizer import build_history_summarizer
 from llm_bawt.service.routes import history_summaries
@@ -95,6 +96,29 @@ def test_manual_routes_keep_the_job_models_no_split_limit(rig, model):
     assert [s.runs[0]["max_tokens_per_chunk"] for s in rig.built] == [0, 0]
     assert all("summarize_batch_fn" in s.kwargs for s in rig.built)
     assert [c.kwargs["allow_fallback"] for c in rig.service._get_background_client.call_args_list] == [not model] * 2
+
+
+@pytest.mark.parametrize("client", [object(), None], ids=["model-fails", "model-unusable"])
+def test_an_outage_leaves_messages_alone_unless_the_caller_takes_a_template(rig, monkeypatch, client):
+    rig.service._get_background_client.side_effect = lambda **kw: (client, None)
+    monkeypatch.setattr("llm_bawt.memory.summarization.summarize_session_with_client",
+                        Mock(side_effect=SummaryModelUnavailable("down")))
+    build_history_summarizer(rig.service, "fixture")
+    with pytest.raises(SummaryModelUnavailable):
+        rig.built[-1].kwargs["summarize_fn"](object())
+    build_history_summarizer(rig.service, "fixture", template_on_outage=True)
+    assert rig.built[-1].kwargs["summarize_fn"](object()) is None
+
+
+@pytest.mark.parametrize("use_heuristic", [False, True])
+def test_manual_routes_take_a_template_only_when_asked(rig, monkeypatch, use_heuristic):
+    build = Mock(side_effect=build_history_summarizer)
+    monkeypatch.setattr(history_summaries, "build_history_summarizer", build)
+    history_summaries.summarize_history(bot_id="fixture", use_heuristic=use_heuristic, model=None)
+    history_summaries.rebuild_history_summaries(
+        bot_id="fixture", sessions=5, use_heuristic=use_heuristic, start_ts=None, end_ts=None,
+        purge_existing=False, model=None)
+    assert [c.kwargs["template_on_outage"] for c in build.call_args_list] == [use_heuristic] * 2
 
 
 def test_a_failed_check_runs_the_job(rig, monkeypatch):
