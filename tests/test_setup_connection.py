@@ -1,6 +1,7 @@
 """Setup picks one model per connection and proves it answers (TASK-4077)."""
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -113,13 +114,17 @@ def env(monkeypatch):
     return SimpleNamespace(listed=listed, stored=stored, reply=reply)
 
 
+def check(provider, check_id=None, **pick):
+    return sc.check(None, provider, check_id=check_id or uuid.uuid4().hex, **pick)
+
+
 def test_a_connection_is_ready_only_after_a_reply_and_the_choice_is_kept(env):
-    result = sc.check(None, "openrouter")
+    result = check("openrouter")
     assert (result["status"], result["endpoint_id"], result["model_count"]) == ("ready", 10, 3)
     assert [o["name"] for o in result["options"]] == ["DeepSeek V4.1 Flash", "Claude Sonnet 5.6"]
     env.reply.assert_called_once_with(None, 10, local=False)
     assert sc.chosen_endpoint_id(None) == 10
-    assert sc.check(None, "openrouter", model_id="anthropic/claude-sonnet-5.6")["endpoint_id"] == 11
+    assert check("openrouter", model_id="anthropic/claude-sonnet-5.6")["endpoint_id"] == 11
     assert sc.chosen_endpoint_id(None) == 11
 
 
@@ -134,7 +139,7 @@ def test_a_connection_is_ready_only_after_a_reply_and_the_choice_is_kept(env):
 def test_a_failed_reply_says_why_and_keeps_the_earlier_choice(env, caplog, error, status):
     env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
     env.reply.side_effect = error
-    result = sc.check(None, "openrouter")
+    result = check("openrouter")
     # The provider's own words can quote the request: neither shown nor logged.
     assert result == {"status": status, "provider_id": "openrouter", "detail": None}
     assert status in caplog.text and str(error) not in caplog.text
@@ -145,7 +150,7 @@ def test_a_model_list_that_fails_shows_and_logs_none_of_the_providers_words(env,
     def refuse(*_a):
         raise ModelDiscoveryError("discovery failed: request req-123 was rejected")
     monkeypatch.setattr(sc, "_listed", refuse)
-    assert sc.check(None, "openrouter") == {"status": "no_answer", "provider_id": "openrouter", "detail": None}
+    assert check("openrouter") == {"status": "no_answer", "provider_id": "openrouter", "detail": None}
     assert "no_answer" in caplog.text and "req-123" not in caplog.text
 
 
@@ -155,10 +160,10 @@ def test_a_slow_check_never_replaces_what_a_newer_one_decided(env, newer_error, 
 
     def slow(*_a, **_k):
         env.reply.side_effect = newer_error
-        sc.check(None, "openrouter", model_id="anthropic/claude-sonnet-5.6")
+        check("openrouter", model_id="anthropic/claude-sonnet-5.6")
 
     env.reply.side_effect = slow
-    sc.check(None, "openrouter")
+    check("openrouter")
     assert env.reply.call_count == 2
     assert sc.chosen_endpoint_id(None) == kept
 
@@ -166,10 +171,22 @@ def test_a_slow_check_never_replaces_what_a_newer_one_decided(env, newer_error, 
 def test_a_check_the_person_gave_up_saves_nothing(env, monkeypatch):
     monkeypatch.setattr(sc, "_agent_route", lambda *_a: None)
     env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
-    env.reply.side_effect = lambda *_a, **_k: sc.drop_running(None)
-    sc.check(None, "openrouter")
+    env.reply.side_effect = lambda *_a, **_k: sc.give_up(None, "running")
+    check("openrouter", check_id="running")
     assert sc.chosen_endpoint_id(None) == 4
-    assert sc.drop_running(None)["endpoint_id"] == 4
+    assert sc.give_up(None, "another")["endpoint_id"] == 4
+
+
+def test_a_given_up_check_that_arrives_late_neither_runs_nor_outranks_the_next_one(env, monkeypatch):
+    monkeypatch.setattr(sc, "_agent_route", lambda *_a: None)
+    env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
+    sc.give_up(None, "late")
+    check("openrouter", check_id="late")
+    env.reply.assert_not_called()
+    assert sc.chosen_endpoint_id(None) == 4
+    env.reply.side_effect = lambda *_a, **_k: check("openrouter", check_id="late")
+    check("openrouter", model_id="anthropic/claude-sonnet-5.6")
+    assert env.reply.call_count == 1 and sc.chosen_endpoint_id(None) == 11
 
 
 def test_a_model_from_the_full_list_joins_the_options_and_must_be_on_this_connection(env, monkeypatch):
@@ -177,18 +194,18 @@ def test_a_model_from_the_full_list_joins_the_options_and_must_be_on_this_connec
         return SimpleNamespace(id=endpoint_id, upstream_model_id="x/other", model=SimpleNamespace(key="other"),
                                access_path=SimpleNamespace(key="openrouter-chat")), "claude-proxy"
     monkeypatch.setattr(sc, "_agent_route", route)
-    result = sc.check(None, "openrouter", endpoint_id=77)
+    result = check("openrouter", endpoint_id=77)
     assert result["endpoint_id"] == 77 and [o["model_id"] for o in result["options"]][-1] == "x/other"
     with pytest.raises(sc.UnknownChoice):
-        sc.check(None, "openai-api", endpoint_id=77)
+        check("openai-api", endpoint_id=77)
 
 
 def test_an_empty_connection_and_unknown_choices(env):
     with pytest.raises(sc.UnknownChoice):
-        sc.check(None, "github")
+        check("github")
     with pytest.raises(sc.UnknownChoice):
-        sc.check(None, "openrouter", model_id="not/listed")
+        check("openrouter", model_id="not/listed")
     env.listed.clear()
-    result = sc.check(None, "ollama")
+    result = check("ollama")
     assert result["status"] == "no_models" and "No models are installed" in result["detail"]
     env.reply.assert_not_called()

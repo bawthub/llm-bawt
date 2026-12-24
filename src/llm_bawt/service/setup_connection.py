@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import uuid
+from collections import deque
 from typing import Any
 
 from sqlalchemy import text
@@ -35,10 +36,12 @@ _LOCAL_REPLY_SECONDS = 300
 _NO_CREDIT = re.compile(r"credit balance is too low|insufficient (?:credits|balance|quota)|\bHTTP 402\b", re.IGNORECASE)
 _REFUSED = re.compile(r"\bHTTP 40[13]\b|invalid[ _](?:api[ _]key|authentication)", re.IGNORECASE)
 
-# The newest check decides; one that finishes after a newer one began, or after
-# the person gave it up, saves nothing. The app is one process, and a restart ends every running check.
+# The newest check decides; one that finishes after a newer one began, or that
+# the person gave up, saves nothing. Checks are given up by id, because that request
+# can arrive before the check itself. The app is one process, and a restart ends every running check.
 _choice_lock = threading.Lock()
 _newest_check = 0
+_given_up: deque[str] = deque(maxlen=1000)
 
 
 class UnknownChoice(ValueError):
@@ -141,7 +144,7 @@ def _small_jobs(config: Any) -> bool:
         return False
 
 
-def check(config: Any, provider_id: str, *, model_id: str | None = None,
+def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None = None,
           endpoint_id: int | None = None) -> dict[str, Any]:
     """Pick (or take) a model on this connection, test it and make it setup's choice."""
     from .model_discovery import ModelDiscoveryError, empty_hint
@@ -151,6 +154,8 @@ def check(config: Any, provider_id: str, *, model_id: str | None = None,
         raise UnknownChoice("Setup can't use that connection.")
     global _newest_check
     with _choice_lock:
+        if check_id in _given_up:  # nobody is waiting for it, and it must not outrank a check that counts
+            return _failure("no_answer", connection)
         _newest_check = mine = _newest_check + 1
     local = connection.billing == "local"
     try:
@@ -189,16 +194,15 @@ def check(config: Any, provider_id: str, *, model_id: str | None = None,
         "billing": connection.billing, "small_jobs": _small_jobs(config),
     }
     with _choice_lock:
-        if mine == _newest_check:
+        if mine == _newest_check and check_id not in _given_up:
             get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
     return result
 
 
-def drop_running(config: Any) -> dict[str, Any] | None:
-    """The person gave up a running check: it saves nothing. Returns the choice that holds."""
-    global _newest_check
+def give_up(config: Any, check_id: str) -> dict[str, Any] | None:
+    """The person gave up this check: it saves nothing, even if it arrives later. Returns the choice that holds."""
     with _choice_lock:
-        _newest_check += 1
+        _given_up.append(check_id)
     return saved(config)
 
 
