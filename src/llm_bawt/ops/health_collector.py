@@ -29,7 +29,6 @@ from .health_state import (
     ServiceCapability,
     ServiceTarget,
 )
-from .plan_reconcile import WORKER_CAPABILITY_LABEL as PLAN_LABEL
 from .restart_health import WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL
 from .service_identity import PROJECT_LABEL, SERVICE_LABEL, ComposeServiceRef
 from .worker import QUIESCE_FENCE_LABEL
@@ -48,7 +47,7 @@ DOCKER_RECONCILE_SECONDS = 60.0
 ISOLATED_CAPABILITIES = (
     ("appConfig", APP_CONFIG_LABEL), ("builtProfile", BUILT_PROFILE_LABEL),
     ("config", CONFIG_LABEL), ("containerRemove", REMOVE_LABEL),
-    ("devConfig", DEV_CONFIG_LABEL), ("plan", PLAN_LABEL),
+    ("devConfig", DEV_CONFIG_LABEL),
     ("processProfile", PROCESS_PROFILE_LABEL), ("quiesceFence", QUIESCE_FENCE_LABEL),
     ("restartHealth", RESTART_HEALTH_LABEL),
     ("sourceGuard", SOURCE_GUARD_LABEL),

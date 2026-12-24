@@ -33,7 +33,6 @@ from typing import Callable, Mapping, NamedTuple
 
 from .container_remove import ACTION as REMOVE_ACTION
 from .executor_types import ExecutorError
-from .plan_reconcile import ACTION as PLAN_ACTION
 from . import sequence
 from .worker import target_selector
 from .wake_on_lan import ACTION as WAKE_ACTION
@@ -100,18 +99,8 @@ def is_self(own: ContainerIdentity, target: ContainerIdentity) -> bool:
     return own.compose is not None and target.compose == own.compose
 
 
-def _targets(spec: Mapping, args: Mapping, inspect: Callable[[str], ContainerIdentity],
-             plan_targets: list[dict] | None) -> list[ContainerIdentity]:
+def _targets(spec: Mapping, args: Mapping, inspect: Callable[[str], ContainerIdentity]) -> list[ContainerIdentity]:
     action = spec.get("action")
-    if action == PLAN_ACTION:
-        if not plan_targets:
-            raise SelfTargetError(SELF_TARGET_UNVERIFIABLE, "a service plan's targets are not bound")
-        found = []
-        for target in plan_targets:
-            if target.get("action") == PLAN_ACTION:
-                raise SelfTargetError(SELF_TARGET_UNVERIFIABLE, "a service plan cannot target another plan")
-            found.extend(_targets(target, {}, inspect, None))
-        return found
     found = []
     literal = ContainerIdentity(None, spec.get("compose_project"), spec.get("compose_service"))
     if literal.compose:
@@ -136,13 +125,6 @@ def _targets(spec: Mapping, args: Mapping, inspect: Callable[[str], ContainerIde
     return found
 
 
-def _plan_targets(snapshot: Mapping) -> list[dict] | None:
-    plan = snapshot.get("plan")
-    if not isinstance(plan, dict):
-        return None
-    return [target["spec"] for target in plan.get("targets", [])]
-
-
 def self_target(snapshot: Mapping, *, own: Callable[[], ContainerIdentity],
                 inspect: Callable[[str], ContainerIdentity]) -> str | None:
     """What this job targets of the ops service itself, else None.
@@ -150,8 +132,7 @@ def self_target(snapshot: Mapping, *, own: Callable[[], ContainerIdentity],
     ``own`` returns the ops service's identity and raises
     :class:`SelfTargetError` (``self_identity_unknown``) when it cannot;
     ``inspect`` returns a named container's live identity and raises
-    (``self_target_unverifiable``) when it cannot be read. A bound service
-    plan (TASK-1476) is checked through each of its targets.
+    (``self_target_unverifiable``) when it cannot be read.
     """
     if snapshot.get("spec", {}).get("action") == sequence.ACTION:
         for child in sequence.snapshots(snapshot):
@@ -162,7 +143,7 @@ def self_target(snapshot: Mapping, *, own: Callable[[], ContainerIdentity],
     spec, args = snapshot["spec"], snapshot.get("resolved_args") or {}
     if spec.get("action") in NO_CONTAINER_ACTIONS:
         return None
-    targets = _targets(spec, args, inspect, _plan_targets(snapshot))
+    targets = _targets(spec, args, inspect)
     matched = next((target for target in targets if is_self(identity, target)), None)
     if matched is None:
         return None

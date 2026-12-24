@@ -15,7 +15,6 @@ from .app_config_reconcile import (ACTION as APP_CONFIG_ACTION, IMAGE_ID_RE, IMA
 from .config_reconcile import ACTION as CONFIG_ACTION, valid_config_binding
 from .dev_config_reconcile import ACTION as DEV_CONFIG_ACTION, valid_dev_binding
 from .tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, valid_tagged_binding
-from .plan_reconcile import ACTION as PLAN_ACTION, valid_plan_snapshot
 from .restart_announce import is_restart, redis_announcer
 from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # TASK-1439 T2c
 from .runtime_source import valid_runtime_binding
@@ -54,9 +53,8 @@ logger = logging.getLogger(__name__)
 # refused.
 APPROVAL_REQUIRED = ("this operation runs only through an approval card: ask an agent to run it with ops_run "
                      "and approve the card. The Run button and direct dispatch cannot start it")
-# TASK-1476: a service plan recreates the app too, so the same rule holds.
 # TASK-1649: the dev kind runs no source check, so it never runs uncarded.
-APPROVAL_ONLY_ACTIONS = frozenset({APP_CONFIG_ACTION, PLAN_ACTION, DEV_CONFIG_ACTION, sequence.ACTION})
+APPROVAL_ONLY_ACTIONS = frozenset({APP_CONFIG_ACTION, DEV_CONFIG_ACTION, sequence.ACTION})
 
 
 
@@ -82,10 +80,6 @@ def _handoff_only(operation) -> bool:
 def _valid_config_snapshot(snapshot: dict) -> bool:
     """The config binding of a detached snapshot, by the kind that executes it."""
     action = snapshot["spec"].get("action")
-    if action == PLAN_ACTION:
-        return "config" not in snapshot and valid_plan_snapshot(snapshot)
-    if "plan" in snapshot:  # only a plan executes a plan block
-        return False
     if action == APP_CONFIG_ACTION:
         return valid_app_binding(snapshot)
     if action == TAGGED_CONFIG_ACTION:
@@ -135,8 +129,8 @@ def _timestamp(raw):
     return datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else None
 
 
-def _plan_target_specs(snapshot) -> list[dict] | None:
-    """A bound service plan's target specs, for the GPU voice guard (TASK-1476)."""
+def _sequence_target_specs(snapshot) -> list[dict] | None:
+    """A bound sequence's step target specs, for the GPU voice guard."""
     if snapshot.get("spec", {}).get("action") == sequence.ACTION:
         # Resolve selector args once in this projection; never discard the step's
         # real args when the shared guard walks the targets.
@@ -149,10 +143,7 @@ def _plan_target_specs(snapshot) -> list[dict] | None:
             spec["container_name"] = item["target"]["name"]
             targets.append(spec)
         return targets
-    plan = snapshot.get("plan")
-    if not isinstance(plan, dict):
-        return None
-    return [target["spec"] for target in plan.get("targets", [])]
+    return None
 
 
 class _NoTargetReads:
@@ -441,22 +432,6 @@ class OpsService:
             if spec["action"] == APP_CONFIG_ACTION:
                 snapshot["newly_trusted"] = newly_trusted(snapshot["config"]["classification"],
                                                           self._last_classification(operation_slug))
-        elif spec["action"] == PLAN_ACTION:
-            # TASK-1476: every target bound as for its own approval, plus the
-            # credential classes from the running app's records and env names.
-            from .plan_approval import PlanError, bind_plan  # env_import: app-only, kept off the import path
-            try:
-                snapshot["plan"] = bind_plan(spec, merged.get("accept_loss"), executor=executor,
-                                             get_operation=self.store.get_operation_by_slug,
-                                             executor_kind=op.executor_kind,
-                                             check_source=self._check_source_published,
-                                             last_classification=self._last_classification)
-            except PlanError as exc:
-                raise OpsDispatchError(exc.code, str(exc)) from exc
-            if not valid_plan_snapshot(snapshot):
-                raise OpsDispatchError("plan_invalid", (
-                    "the service plan does not validate: targets must share one Compose project, distinct "
-                    "containers, depend only on earlier targets, and the records target must be the app"))
         elif spec["action"] == compose_secrets.ACTION and compose_secrets.needs_master_key_check(spec):
             # TASK-2890: bind one stored ciphertext; the sealed helper refuses
             # to publish a master key that doesn't open it.
@@ -545,7 +520,7 @@ class OpsService:
                 # TASK-1707: likewise for a stop, so a named stop is admitted Docker-free.
                 snapshot["gpu_stop_target"] = gpu_voice_stop_target(spec, merged, executor)
             snapshot["gpu_target"] = gpu_voice_target(spec, merged, executor, live=False,
-                                                      plan_targets=_plan_target_specs(snapshot))
+                                                      step_targets=_sequence_target_specs(snapshot))
         except GpuGuardUnverifiable as exc:
             raise OpsDispatchError("gpu_guard_unverifiable", str(exc)) from exc
         # TASK-2100: never put an occupied house before an approver unless the
@@ -615,13 +590,6 @@ class OpsService:
                 raise ValueError("snapshot runtime source binding mismatch")
             if not _valid_config_snapshot(detached):
                 raise ValueError("snapshot config binding mismatch")
-            if detached["spec"].get("action") == PLAN_ACTION:
-                from .plan_approval import credential_names
-                if detached["plan"]["credential_names"] != credential_names():
-                    raise ValueError("snapshot credential names mismatch")
-                for target in detached["plan"]["targets"]:
-                    if target["spec"] != validate_spec(target["operation"]["command_script"]):
-                        raise ValueError("snapshot plan target spec mismatch")
             if not binding_matches_args(detached):
                 raise ValueError("snapshot release/rollback binding mismatch")
             if is_release_spec(detached["spec"]):
@@ -772,7 +740,7 @@ class OpsService:
     def _gpu_voice_target(self, snapshot, *, live):
         executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
         return gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], executor, live=live,
-                                plan_targets=_plan_target_specs(snapshot))
+                                step_targets=_sequence_target_specs(snapshot))
 
     def _creation_gpu_target(self, snapshot):
         """The GPU voice service a job would start or recreate, for the creation
@@ -782,7 +750,7 @@ class OpsService:
         refuses in a process without Docker, and reads it in the ops service."""
         try:
             from_spec = gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], _NoTargetReads(),
-                                         live=False, plan_targets=_plan_target_specs(snapshot))
+                                         live=False, step_targets=_sequence_target_specs(snapshot))
             proven = True
         except GpuGuardUnverifiable:
             from_spec, proven = None, False

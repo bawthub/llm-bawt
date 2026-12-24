@@ -11,7 +11,6 @@ from llm_bawt.ops.card_lines import SELF_TARGET_CARD_LINE, with_card_lines
 from llm_bawt.ops.config_reconcile import ACTION as CONFIG_ACTION
 from llm_bawt.ops.executor import ExecutorError, ReconcileResult
 from llm_bawt.ops.image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION
-from llm_bawt.ops.plan_reconcile import ACTION as PLAN_ACTION
 from llm_bawt.ops.self_target import (SELF_IDENTITY_UNKNOWN, SELF_STOP_UNRECOVERABLE,
                                       SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError, self_target)
 from tests.test_ops_executor import JOB as DOCKER_JOB, setup as docker_setup
@@ -32,12 +31,9 @@ def _inspect(name):
     return CONTAINERS[name]
 
 
-def _snapshot(spec, args=None, plan=None):
-    snapshot = {"spec": spec, "resolved_args": args or {},
-                "execution": {"executor_kind": "docker"}, "operation": {}}
-    if plan is not None:
-        snapshot["plan"] = {"targets": [{"spec": target} for target in plan]}
-    return snapshot
+def _snapshot(spec, args=None):
+    return {"spec": spec, "resolved_args": args or {},
+            "execution": {"executor_kind": "docker"}, "operation": {}}
 
 
 def _classify(snapshot, own=lambda: OWN):
@@ -86,15 +82,6 @@ def test_a_job_that_would_leave_the_ops_service_down_is_refused(spec):
 ])
 def test_self_restart_and_image_actions_are_allowed_and_named(spec):
     assert _classify(_snapshot(spec)) == "Compose service ops/reconciler"
-
-
-def test_a_service_plan_is_classified_through_its_bound_targets():
-    plan = {"action": PLAN_ACTION}
-    targets = [{"action": CONFIG_ACTION, "container_name": "web"},
-               {"action": CONFIG_ACTION, "container_name": "reconciler-alias"}]
-    assert _classify(_snapshot(plan, plan=targets)) == "Compose service ops/reconciler"
-    assert _classify(_snapshot(plan, plan=targets[:1])) is None
-    assert _refused(_snapshot(plan)) == SELF_TARGET_UNVERIFIABLE
 
 
 def test_a_job_on_another_container_is_not_a_self_target():

@@ -30,12 +30,9 @@ def is_gpu_reconcile(spec: dict | None) -> bool:
 
 
 def nested_gpu_reconcile(snapshot: dict) -> bool:
-    """A plan or sequence that would run a GPU reconcile as one of its steps."""
+    """A sequence that would run a GPU reconcile as one of its steps."""
     for step in (snapshot.get("sequence") or {}).get("steps") or []:
         if is_gpu_reconcile(((step or {}).get("snapshot") or {}).get("spec")):
-            return True
-    for target in (snapshot.get("plan") or {}).get("targets") or []:
-        if is_gpu_reconcile((target or {}).get("spec") if isinstance(target, dict) else None):
             return True
     return False
 

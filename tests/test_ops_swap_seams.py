@@ -1,9 +1,5 @@
-"""TASK-1476 slice 1: the swap seams a multi-target plan composes.
-
-``ImageDeployer._replace`` is now ``_commit_swap(_swap(...))``; a plan swaps
-several targets, keeps each previous container until every target is verified,
-and reverts completed swaps in reverse order on a later failure. These tests pin
-the seams themselves against the same fake Docker the deploy tests use, plus the
+"""The steps ``ImageDeployer._replace`` is made of: ``_commit_swap(_swap(...))``, and
+``_revert`` for a swap that is undone. These tests pin the steps themselves against the same fake Docker the deploy tests use, plus the
 shared Compose identity check the reconcilers now route through.
 """
 from __future__ import annotations

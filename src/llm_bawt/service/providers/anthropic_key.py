@@ -31,7 +31,7 @@ class AnthropicKeyAdapter(ApiKeyAdapter):
 
     @staticmethod
     def _probe_request(key: str) -> tuple[str, dict[str, str]]:
-        """The key check's GET (list models): also run by the cutover probe (TASK-1476)."""
+        """The key check's GET (list models)."""
         return _KEY_CHECK_URL, {"x-api-key": key, "anthropic-version": _ANTHROPIC_VERSION}
 
     @classmethod

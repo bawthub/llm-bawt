@@ -567,7 +567,7 @@ def test_split_volume_keeps_nested_interpolation_whole():
 def test_seed_classifies_every_app_mount_the_compose_files_declare():
     # The worker refuses an unclassified mount (source_mount_unclassified), so a
     # mount added to Compose without a seed entry blocks every app reconcile
-    # and the cutover plan at the approval card. Fail here instead.
+    # at the approval card. Fail here instead.
     spec = json.loads(next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-app")["command_script"])
     classified = set(spec["source_mounts"]) | set(spec["data_mounts"])
     destinations = _compose_app_destinations()

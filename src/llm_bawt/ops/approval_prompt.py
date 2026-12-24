@@ -38,10 +38,6 @@ def approval_text(snapshot: dict) -> str:
             prompt = dev_config_reconcile.approval_text(snapshot["spec"], snapshot["config"], prefix)
         else:
             prompt = config_reconcile.approval_text(snapshot["spec"], snapshot["config"], prefix)
-    if snapshot.get("plan"):
-        from . import plan_approval
-
-        prompt = plan_approval.approval_text(snapshot, prefix)
     if snapshot.get("sequence"):
         from . import sequence_approval
 

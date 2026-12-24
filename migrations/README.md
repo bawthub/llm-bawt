@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0026_profiles`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0030_recreate_operation_names`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -42,6 +42,8 @@ check on pending MCP requests is missing, it closes the ones nothing could carry
 `gpu_video_calibrations`; it has no data transitions.
 `0026_profiles` owns `entity_profiles`, `entity_profile_attributes` and `runtime_settings`, and
 adds the "System" author that scheduled actions are shown under.
+`0030_recreate_operation_names` renames the `reconcile-*-config` operations to `recreate-*`
+and deletes the retired service plan operation; it changes no tables.
 Nothing creates or alters the 0020 to 0026 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`

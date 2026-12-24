@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from typing import Any
 
 from .models import (
@@ -44,7 +43,6 @@ from .models import (
     RISK_LOW,
     RISK_MEDIUM,
 )
-from .probe_contract import DESTINATION_PROBES
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +500,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "approval_prompt_prefix": "Recreate local-model-bridge with the same image (unloads local models)",
 }, {
     # TASK-1476: Crawl4AI runs a public image by tag; recreated at the SAME
-    # local image (never pulled). A cutover plan target.
+    # local image (never pulled).
     "slug": "llm-bawt.recreate-crawl4ai",
     "title": "Recreate Crawl4AI (same image, current config)",
     "description": (
@@ -718,58 +716,6 @@ _CONFIG_SEEDS += [
 ]
 
 
-# The env_import destinations a plan may accept losing (closed list).
-_DESTINATIONS = sorted(DESTINATION_PROBES)
-
-# TASK-1476: the one-window cutover. Recreates each target in order, each
-# only after the previous one is verified, then probes every credential the
-# app had; any failure reverts every recreated target in reverse. Every
-# target is its own catalog row and must itself be enabled.
-_PLAN_SEEDS: list[dict[str, Any]] = [{
-    "slug": "llm-bawt.recreate-app-crawl4ai-bridge",
-    "title": "Recreate the app, Crawl4AI and claude-code-bridge (same images, current config)",
-    "description": (
-        "Recreate the app, Crawl4AI and the claude-code bridge in that order, each at "
-        "its SAME image and each only after the previous one is verified. Approval shows every target's "
-        "own card plus how each stored credential is carried over (migrated, kept in env, unconfigured or "
-        "an accepted loss). Source-mounted app/bridge targets always recreate even when configuration matches; "
-        "a credential the app would lose without a stored record refuses unless named "
-        "in accept_loss. Probes run after the last target; any failure reverts every recreated target in "
-        "reverse. KILLS every agent session and cuts in-flight chat turns."
-    ),
-    "enabled": False,
-    "executor_kind": EXECUTOR_DOCKER,
-    "target_host": "",
-    "working_directory": None,
-    "command_script": _spec(
-        action="reconcile_service_plan",
-        targets=["llm-bawt.recreate-app", "llm-bawt.recreate-crawl4ai",
-                 "llm-bawt.recreate-claude-code-bridge"],
-        records_target="llm-bawt.recreate-app",
-        probes=[{"id": "crawl4ai_bearer", "target": "llm-bawt.recreate-app"},
-                {"id": "web_fetch", "target": "llm-bawt.recreate-app"},
-                {"id": "anthropic_models", "target": "llm-bawt.recreate-app"},
-                {"id": "broker", "target": "llm-bawt.recreate-claude-code-bridge"}],
-    ),
-    "args_schema_json": _schema({
-        "accept_loss": {"type": "array", "maxItems": len(_DESTINATIONS),
-                        "items": {"type": "string", "enum": _DESTINATIONS}},
-    }),
-    "args_defaults_json": _defaults({"accept_loss": []}),
-    "timeout_seconds": 1800,
-    "start_delay_seconds": 5,
-    "max_output_bytes": 65536,
-    "max_concurrent": 1,
-    "risk_level": RISK_CRITICAL,
-    "category": "configuration",
-    "approval_prompt_prefix": "Recreate the app, Crawl4AI and claude-code-bridge (KILLS ACTIVE AGENTS, cuts chat turns)",
-    # Off until an operator enables it: holds every agent's turns first.
-    "quiesce_enabled": False,
-    "quiesce_timeout_seconds": 600,
-    "quiesce_scope_json": json.dumps({"all_agents": True}),
-}]
-
-
 # TASK-1263: one approval and worker for a bounded, caller-ordered sequence.
 # Each child owns its argument schema and runtime-source guard, validated by
 # ordinary child admission. This seed enables nothing.
@@ -789,7 +735,7 @@ _SEQUENCE_SEEDS: list[dict[str, Any]] = [{
         "the previous target is healthy. One approval and terminal callback; all-agent quiesce "
         "is held for the entire window. Stops on the first failure without undoing earlier "
         "successful steps. An interrupted mutation requires inspection, never automatic retry. "
-        "Every child must already be enabled; duplicate containers, nested plans, executor/GPU "
+        "Every child must already be enabled; duplicate containers, nested sequences, executor/GPU "
         "targets and houses are refused. May kill agent sessions and cut in-flight chat turns."
     ),
     "enabled": False,
@@ -1092,7 +1038,6 @@ SEEDS: list[dict[str, Any]] = [
     *_BAWTHUB_SEEDS,
     *_STANDALONE_CONTAINER_SEEDS,
     *_CONFIG_SEEDS,
-    *_PLAN_SEEDS,
     *_SEQUENCE_SEEDS,
     *_HOST_KEY_SEEDS,
     *_FREEZE_SEEDS,
@@ -1107,7 +1052,6 @@ def seed_all(store) -> tuple[list[str], list[str]]:
     """
     inserted: list[str] = []
     skipped: list[str] = []
-    rename_recreate_slugs(store)
     for seed in SEEDS:
         row = store.seed_operation_if_missing(seed)
         if row is None:
@@ -1116,73 +1060,6 @@ def seed_all(store) -> tuple[list[str], list[str]]:
             inserted.append(seed["slug"])
     _adopt_host_key_container(store)
     return inserted, skipped
-
-
-_RENAMED_SLUGS = {"llm-bawt.cutover-plan": "llm-bawt.recreate-app-crawl4ai-bridge",
-                  "bawthub.reconcile-prod-config": "bawthub.recreate-prod-frontend"}
-_RECONCILE_SLUG = re.compile(r"^(llm-bawt|bawthub)\.reconcile-(.+)-config$")
-
-
-def _renamed_slug(slug: str) -> str | None:
-    if slug in _RENAMED_SLUGS:
-        return _RENAMED_SLUGS[slug]
-    match = _RECONCILE_SLUG.match(slug)
-    return f"{match[1]}.recreate-{match[2]}" if match else None
-
-
-def _recreate_wording(text: str, suffix: str) -> str:
-    """"Reconcile X configuration[ with …]" -> "Recreate X …"; the plan's "Cut over llm-bawt services"."""
-    text = re.sub(r"^Cut over llm-bawt services( to their declared configuration)?",
-                  "Recreate the app, Crawl4AI and claude-code-bridge", text)
-    text = re.sub(r"^Reconcile (.*?) configuration with", r"Recreate \1 with", text)
-    return re.sub(r"^Reconcile (.*) configuration$", lambda m: f"Recreate {m[1]}{suffix}", text)
-
-
-def rename_recreate_slugs(store) -> list[tuple[str, str]]:
-    """TASK-3695: "reconcile-*-config" rows recreate containers, so they are
-    named ``recreate-*``. Renames existing rows in place, keeping their
-    operator edits and revisions; job history keeps the slug it ran under.
-    Targets named inside other rows (plans, sequences) follow."""
-    engine = getattr(store, "engine", None)
-    if engine is None:
-        return []
-    from sqlalchemy import inspect, text
-
-    renames: list[tuple[str, str]] = []
-    with engine.begin() as conn:
-        # An install that never proposed a catalog edit has no proposals table.
-        slug_tables = [t for t in ("ops_operation_revisions", "ops_catalog_proposals")
-                       if inspect(conn).has_table(t)]
-        rows = conn.execute(text("SELECT slug, title, approval_prompt_prefix FROM ops_operations")).all()
-        existing = {row[0] for row in rows}
-        for old, title, prefix in rows:
-            new = _renamed_slug(old)
-            if not new or new in existing:
-                continue
-            renames.append((old, new))
-            conn.execute(text("UPDATE ops_operations SET slug = :new, title = :title, approval_prompt_prefix = :prefix"
-                              " WHERE slug = :old"),
-                         {"old": old, "new": new, "title": _recreate_wording(title or "", " (same image, current config)"),
-                          "prefix": _recreate_wording(prefix, "") if prefix else prefix})
-            for table in slug_tables:
-                conn.execute(text(f"UPDATE {table} SET operation_slug = :new WHERE operation_slug = :old"),
-                             {"old": old, "new": new})
-        # Every row, not only when something was renamed above: installs that ran
-        # the first version of this rename still name old slugs in their schemas.
-        slugs = (existing - {old for old, _ in renames}) | {new for _, new in renames}
-
-        def current(match: re.Match[str]) -> str:
-            new = _renamed_slug(match[1])
-            return f'"{new}"' if new in slugs and match[1] not in slugs else match[0]
-
-        fields = ("command_script", "args_schema_json", "args_defaults_json")
-        for slug, *values in conn.execute(text(f"SELECT slug, {', '.join(fields)} FROM ops_operations")).all():
-            for field, value in zip(fields, values):
-                updated = re.sub(r'"([^"\s]+)"', current, value or "")
-                if updated != (value or ""):
-                    conn.execute(text(f"UPDATE ops_operations SET {field} = :value WHERE slug = :slug"),
-                                 {"value": updated, "slug": slug})
-    return renames
 
 
 def _adopt_host_key_container(store) -> None:

@@ -331,7 +331,6 @@ def test_only_standalone_app_reconcile_is_gpu():
     assert is_gpu_reconcile(spec)
     assert not is_gpu_reconcile({**spec, "gpu": "yes"})
     assert not is_gpu_reconcile({**spec, "action": "deploy_image"})
-    assert nested_gpu_reconcile({"plan": {"targets": [{"spec": spec}]}})
     assert nested_gpu_reconcile({"sequence": {"steps": [{"snapshot": {"spec": spec}}]}})
     assert not nested_gpu_reconcile({"spec": spec})
 
@@ -340,7 +339,7 @@ def test_gpu_reconcile_refuses_quiesce_and_nesting():
     from llm_bawt.ops.service import OpsDispatchError, OpsService
     spec = {"action": "reconcile_app_config", "gpu": True}
     for snapshot, code in (({"spec": spec, "quiesce": True}, "gpu_reconcile_quiesce_unsupported"),
-                           ({"spec": {"action": "x"}, "plan": {"targets": [{"spec": spec}]}}, "gpu_reconcile_nested")):
+                           ({"spec": {"action": "x"}, "sequence": {"steps": [{"snapshot": {"spec": spec}}]}}, "gpu_reconcile_nested")):
         with pytest.raises(OpsDispatchError) as err:
             OpsService._gpu_reconcile_fence(snapshot, None, "k1", "slug")
         assert err.value.code == code

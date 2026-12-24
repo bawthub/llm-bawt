@@ -31,7 +31,7 @@ from llm_bawt.ops.gpu_guard import (
 )
 from llm_bawt.ops.image_deploy import IMAGE_ACTIONS
 from llm_bawt.ops.models import OpsJob
-from llm_bawt.ops.plan_reconcile import ACTION as PLAN_ACTION
+from llm_bawt.ops.sequence import ACTION as SEQUENCE_ACTION
 from llm_bawt.service.routes import media_handoff
 from llm_bawt.service.routes.ops import DISPATCH_ERROR_STATUS
 from llm_bawt.service.routes.service_auth import require_service_token
@@ -57,12 +57,9 @@ class Inspector:
 # ── The guard predicate ─────────────────────────────────────────────────────
 
 EVERY_ACTION = sorted(SUPPORTED_ACTIONS | IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS)
-#: Actions whose own spec names the target. A service plan is gated by its bound
-#: targets instead (see the plan tests below).
-LITERAL_ACTIONS = [action for action in EVERY_ACTION if action != PLAN_ACTION]
 
 
-@pytest.mark.parametrize("action", LITERAL_ACTIONS)
+@pytest.mark.parametrize("action", EVERY_ACTION)
 def test_every_action_but_stop_and_pull_is_gated_for_tts(action):
     spec = {"action": action, "compose_project": "bawthub", "compose_service": "tts",
             **({} if action in ("start", "restart", "stop", "pull") else {"container_name": "bawthub-tts-1"})}
@@ -82,7 +79,7 @@ def test_host_key_names_no_container_and_is_ungated():
     assert gpu_voice_target({"action": "host_key", "host": "nas.lan"}, {}, Inspector()) is None
 
 
-@pytest.mark.parametrize("action", LITERAL_ACTIONS)
+@pytest.mark.parametrize("action", EVERY_ACTION)
 def test_other_services_are_not_gated(action):
     spec = {"action": action, "compose_project": "bawthub", "compose_service": "frontend",
             "container_name": "bawthub-frontend-1"}
@@ -95,7 +92,7 @@ def test_named_start_reads_the_live_labels():
     assert gpu_voice_target(spec, {}, Inspector(("bawthub", "web"))) is None
 
 
-PLAN = {"action": PLAN_ACTION, "targets": ["a", "b"], "records_target": "a", "probes": []}
+SEQUENCE = {"action": SEQUENCE_ACTION, "operations": ["a", "b"]}
 
 
 def _target(service, action="reconcile_app_config"):
@@ -103,25 +100,24 @@ def _target(service, action="reconcile_app_config"):
             "compose_service": service, "container_name": f"x-{service}"}
 
 
-def test_a_service_plan_is_gated_by_its_bound_targets():
-    # TASK-1476: a plan names no container; it recreates each bound target.
+def test_a_sequence_is_gated_by_its_bound_steps():
     quiet = [_target("app"), _target("crawl4ai", "reconcile_tagged_config")]
-    assert gpu_voice_target(PLAN, {}, Inspector(), plan_targets=quiet) is None
-    assert gpu_voice_target(PLAN, {}, Inspector(), plan_targets=[*quiet, _target("tts")]) == "tts"
+    assert gpu_voice_target(SEQUENCE, {}, Inspector(), step_targets=quiet) is None
+    assert gpu_voice_target(SEQUENCE, {}, Inspector(), step_targets=[*quiet, _target("tts")]) == "tts"
     inspector = Inspector(("bawthub", "stt"))
     named_only = {"action": "reconcile_tagged_config", "container_name": "renamed"}
-    assert gpu_voice_target(PLAN, {}, inspector, live=True, plan_targets=[named_only]) == "stt"
+    assert gpu_voice_target(SEQUENCE, {}, inspector, live=True, step_targets=[named_only]) == "stt"
 
 
 @pytest.mark.parametrize("targets", [None, []])
-def test_an_unbound_service_plan_refuses(targets):
+def test_an_unbound_sequence_refuses(targets):
     with pytest.raises(GpuGuardUnverifiable, match="not bound"):
-        gpu_voice_target(PLAN, {}, Inspector(), plan_targets=targets)
+        gpu_voice_target(SEQUENCE, {}, Inspector(), step_targets=targets)
 
 
-def test_a_service_plan_cannot_hide_a_target_behind_a_nested_plan():
-    with pytest.raises(GpuGuardUnverifiable, match="another plan"):
-        gpu_voice_target(PLAN, {}, Inspector(), plan_targets=[PLAN])
+def test_a_sequence_cannot_hide_a_target_behind_a_nested_one():
+    with pytest.raises(GpuGuardUnverifiable, match="another sequence"):
+        gpu_voice_target(SEQUENCE, {}, Inspector(), step_targets=[SEQUENCE])
 
 
 def test_name_from_arg_is_resolved_before_inspect():

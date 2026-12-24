@@ -1,6 +1,6 @@
 """Bounded operation-plan contract and durable parent ledger. STANDARD LIBRARY ONLY.
 
-Admission follows the existing service-plan binding pattern. Execution stays in
+Execution stays in
 the existing worker, using the same per-action handlers as a standalone job.
 There are no child jobs, callbacks, recovery dispatches or automatic retries.
 """

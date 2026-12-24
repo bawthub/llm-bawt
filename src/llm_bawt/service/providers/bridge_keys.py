@@ -156,7 +156,7 @@ class ZaiKeyAdapter(ApiKeyAdapter):
 
     @staticmethod
     def _probe_request(key: str) -> tuple[str, dict[str, str]]:
-        """The key check's GET: also run by the cutover probe (TASK-1476)."""
+        """The key check's GET."""
         # The usage endpoint is free to call. It rejects a bad key in the body
         # (HTTP 200, ``code: 401``), so the body is checked too.
         return ("https://api.z.ai/api/monitor/usage/quota/limit",
@@ -179,7 +179,7 @@ class KimiCodingKeyAdapter(ApiKeyAdapter):
 
     @staticmethod
     def _probe_request(key: str) -> tuple[str, dict[str, str]]:
-        """The key check's GET: also run by the cutover probe (TASK-1476)."""
+        """The key check's GET."""
         return ("https://api.kimi.com/coding/v1/models",
                 {"Authorization": f"Bearer {key}", "Accept": "application/json"})
 

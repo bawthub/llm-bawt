@@ -41,7 +41,7 @@ class SearchKeyAdapter(ApiKeyAdapter):
 
     @staticmethod
     def _probe_request(key: str) -> tuple[str, dict[str, str]]:
-        """The key check's GET: also run by the cutover probe (TASK-1476)."""
+        """The key check's GET."""
         raise NotImplementedError
 
     def _probe(self, key: str) -> tuple[str | None, str | None]:

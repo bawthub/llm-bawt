@@ -138,6 +138,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_alembic_bots_pg.py::",
     "test_alembic_model_catalog_pg.py::",
     "test_alembic_deliveries_pg.py::",
+    "test_alembic_operation_names_pg.py::",
     "test_alembic_turn_logs_pg.py::",
     "test_alembic_sessions_pg.py::",
     "test_alembic_messages_pg.py::",

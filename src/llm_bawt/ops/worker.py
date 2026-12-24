@@ -30,7 +30,6 @@ if __package__:
     from .container_remove import ACTION as REMOVE_ACTION, ContainerRemover
     from .dev_config_reconcile import ACTION as DEV_CONFIG_ACTION, DevConfigReconciler
     from .image_deploy import IMAGE_ACTIONS, ImageDeployer
-    from .plan_reconcile import ACTION as PLAN_ACTION, PlanReconciler
     from .restart_health import has_health, wait_healthy
     from .runtime_source import selected_runtime_spec, verify_runtime_source
     from . import sequence
@@ -49,7 +48,6 @@ else:  # pragma: no cover - standalone worker image
     from container_remove import ACTION as REMOVE_ACTION, ContainerRemover
     from dev_config_reconcile import ACTION as DEV_CONFIG_ACTION, DevConfigReconciler
     from image_deploy import IMAGE_ACTIONS, ImageDeployer
-    from plan_reconcile import ACTION as PLAN_ACTION, PlanReconciler
     from restart_health import has_health, wait_healthy
     from runtime_source import selected_runtime_spec, verify_runtime_source
     import sequence
@@ -301,7 +299,6 @@ def action_handler(action):
     return {
         CONFIG_ACTION: ConfigReconciler, APP_CONFIG_ACTION: AppConfigReconciler,
         TAGGED_CONFIG_ACTION: TaggedConfigReconciler, DEV_CONFIG_ACTION: DevConfigReconciler,
-        PLAN_ACTION: PlanReconciler,
         REMOVE_ACTION: ContainerRemover,
     }.get(action) or (ImageDeployer if action in IMAGE_ACTIONS else None)
 

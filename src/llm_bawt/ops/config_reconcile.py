@@ -238,9 +238,7 @@ class ConfigReconciler(ImageDeployer):
 
     def _prepare(self):
         """Read-only: inspect, re-render and compare with the approved
-        binding; require a running healthy target. ``(old, image)``. A
-        multi-target plan (TASK-1476) runs this for every target before it
-        touches any, and again as each target's last read before its swap."""
+        binding; require a running healthy target. ``(old, image)``."""
         if not self._valid_binding():
             self._fail("invalid config approval binding", known=True)
         binding = self.snapshot["config"]

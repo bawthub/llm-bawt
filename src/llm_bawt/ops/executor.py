@@ -42,8 +42,6 @@ from .config_reconcile import (ACTION as CONFIG_ACTION, WORKER_CAPABILITY_LABEL 
                                config_binding, validate_compose_config, validate_config_spec)
 from .health_probe import WORKER_LABEL as HEALTH_PROBE_LABEL, validate_health_probe
 from .image_deploy import CUTOVER_STOP_FIRST, CUTOVERS, DEPLOY_ACTION, IMAGE_ACTIONS
-from .plan_reconcile import (ACTION as PLAN_ACTION, WORKER_CAPABILITY_LABEL as PLAN_WORKER_LABEL,
-                             validate_plan_spec)
 from .release_spec import is_release_spec, validate_release_spec
 from .freeze_spec import is_freeze_spec, validate_freeze_spec
 from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL,
@@ -87,10 +85,6 @@ CONFIG_WORKER_LABELS = {CONFIG_ACTION: (CONFIG_WORKER_LABEL,), DEPLOY_ACTION: (C
                         TAGGED_CONFIG_ACTION: (CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL),
                         # TASK-1649: the dev kind and its memory profile.
                         DEV_CONFIG_ACTION: (CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL, DEV_CONFIG_WORKER_LABEL)}
-# A service plan runs every kind it orders, plus its own module and probe contract.
-CONFIG_WORKER_LABELS[PLAN_ACTION] = (*dict.fromkeys((*CONFIG_WORKER_LABELS[APP_CONFIG_ACTION],
-                                                     *CONFIG_WORKER_LABELS[TAGGED_CONFIG_ACTION])),
-                                     PLAN_WORKER_LABEL)
 CONFIG_CHECKED_ACTIONS = frozenset(CONFIG_WORKER_LABELS)
 
 
@@ -183,14 +177,6 @@ class Executor(ABC):
     def config_approval(self, spec: dict) -> dict:
         """Public config-reconcile binding (names, hashes, A1 values); read-only."""
         raise ExecutorError(f"{self.kind()} executor cannot reconcile Compose configuration")
-
-    def config_bind(self, spec: dict) -> tuple[dict, dict, dict]:
-        """``(binding, desired, container attrs)`` of a config target; read-only."""
-        raise ExecutorError(f"{self.kind()} executor cannot reconcile Compose configuration")
-
-    def probe(self, container_name: str, argv: list[str]) -> str:
-        """Stdout of a fixed cutover probe argv in a running target; read-only."""
-        raise ExecutorError(f"{self.kind()} executor cannot run cutover probes")
 
     def remove_approval(self, spec: dict, args: dict) -> dict:
         """Binding for removing one stopped Compose orphan (TASK-1439 T2c); read-only."""
@@ -321,8 +307,6 @@ def validate_spec(command_script: str) -> dict:
         return validate_tagged_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == DEV_CONFIG_ACTION:
         return validate_dev_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == PLAN_ACTION:
-        return validate_plan_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == sequence.ACTION:
         return sequence.validate_spec(spec)
     if isinstance(spec, dict) and spec.get("action") in IMAGE_ACTIONS:
@@ -539,12 +523,6 @@ class DockerExecutor(Executor):
             raise ExecutorError(f"cannot inspect the Compose image tag {tag}") from exc
 
     def config_approval(self, spec):
-        return self.config_bind(spec)[0]
-
-    def config_bind(self, spec):
-        """``(binding, desired, container attrs)``. A service plan (TASK-1476)
-        also reads the desired env names and the running Config.Env, which
-        stay in this process: approval derives names from them, never values."""
         renderer, container, image = self._config_inputs(spec)
         try:
             if spec["action"] == APP_CONFIG_ACTION:
@@ -591,22 +569,11 @@ class DockerExecutor(Executor):
             if needs_read_only_worker(desired, binding.get("drift") or ()):  # TASK-2406
                 self._check_config_worker(self.execution_settings(spec), spec["action"],
                                           extra=(READ_ONLY_PROFILE_LABEL,))
-            return binding, desired, container
+            return binding
         except ComposeError as exc:  # fixed code and names only
             raise ConfigCheckError(exc.code, f"config target cannot be bound: {exc}") from exc
         except (ValueError, KeyError) as exc:
             raise ExecutorError(f"config target cannot be bound: {exc}") from exc
-
-    def probe(self, container_name, argv):
-        """Stdout of a fixed probe argv run in a running target (TASK-1476).
-        The probe line carries booleans and closed codes only; stderr is dropped."""
-        try:
-            result = self.client.containers.get(container_name).exec_run(argv, stdout=True, stderr=False)
-        except Exception as exc:
-            raise ExecutorError(f"cannot run the probe in {container_name}: {type(exc).__name__}") from exc
-        if result.exit_code != 0:  # the probes always exit 0 (TASK-1476 r1 B1)
-            raise ExecutorError(f"the probe in {container_name} exited {result.exit_code}")
-        return (result.output or b"").decode(errors="replace")
 
     def config_check(self, spec, image_ref=None):
         if not spec.get("compose_config"):
@@ -890,8 +857,7 @@ class DockerExecutor(Executor):
             # Cheap prerequisites only. The worker re-renders and compares under
             # the target lock; rendering here would churn renderer containers on
             # every reconcile tick of a job queued behind a prerequisite.
-            for target in (snapshot.get("plan") or {}).get("targets") or [snapshot]:
-                self.ensure_renderer_image(target["spec"])
+            self.ensure_renderer_image(snapshot["spec"])
         if action == DEPLOY_ACTION:
             self.ensure_release_image(snapshot["release"]["image_ref"])
 

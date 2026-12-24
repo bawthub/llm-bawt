@@ -178,8 +178,7 @@ class ImageDeployer:
     @contextmanager
     def _target_lock(self):
         """Hold this target's lock, non-blocking: a busy lock fails known with
-        nothing changed. A multi-target plan (TASK-1476) takes each target's
-        lock in plan order through this same method."""
+        nothing changed."""
         if getattr(self, "prelocked", False):
             yield
             return

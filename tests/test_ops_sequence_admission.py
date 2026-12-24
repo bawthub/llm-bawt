@@ -289,10 +289,10 @@ def test_unsupported_and_nested_children_are_refused_before_child_admission(acti
 
 
 @pytest.mark.parametrize("slug", [
-    "llm-bawt.recreate-app-crawl4ai-bridge", "bawthub.deploy-prod-image",
+    "bawthub.deploy-prod-image",
     "bawthub.recreate-prod-frontend", "bawthub.recreate-dev-frontend",
 ])
-def test_other_catalog_plans_deploys_and_config_kinds_cannot_be_nested(slug):
+def test_other_catalog_deploys_and_config_kinds_cannot_be_nested(slug):
     row = next(row for row in SEEDS if row["slug"] == slug)
     r = rig([{**row, "enabled": True}])
     refused(r, [step(slug)], match="unsupported sequence operation kind")

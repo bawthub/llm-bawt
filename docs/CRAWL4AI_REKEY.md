@@ -59,7 +59,7 @@ before another action. No automatic retries or rollback are performed.
 2. Discover current enabled catalog rows and named targets. Select the existing
    approval path from an unaffected approver; a possibly exposed capability is
    not authority to approve its own remediation. A scoped card is the permission
-   boundary, not a second duplicate consent request. No blanket cutover-plan,
+   boundary, not a second duplicate consent request. No
    broad app/bridge/Redis restart, tag/profile change or provider rotation.
 3. Checkpoint affected consumers and arrange bounded quiet points for each
    bridge that actually caches Crawl4AI MCP headers. Do not require idle bots
