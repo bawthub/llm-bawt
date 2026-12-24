@@ -141,7 +141,7 @@ RUN .venv/bin/python -c "import tomlkit, yaml, llm_bawt.api_auth.outbound"
 # so houses run this same image and a bridge image deploy moves them too. It is
 # separate from the lean harness venv above and never changes its pinned SDKs:
 # pytest and the app's dev/service/mcp/search extras, frozen to uv.lock. Not a
-# full-unit or full-gate environment (see docs/HEAVY_QUEUE.md).
+# full-unit or full-gate environment (see docs/TESTING.md).
 COPY uv.lock README.md LICENSE /app/
 RUN UV_PROJECT_ENVIRONMENT=/opt/house-tests uv sync --frozen --no-dev \
         --extra dev --extra service --extra mcp --extra search \

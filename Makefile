@@ -348,12 +348,12 @@ test-focused: ## Explicit nodes in a disposable test container (the llm-bawt.tes
 	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES)
 
 # Gate exactly BASE + patches in a throwaway worktree outside ~/dev (TASK-1137).
-# PATHS=... AUTHOR=<bot> builds the patch from this tree; PATCHES=... applies files in order.
+# PATCHES="/abs/one.patch ..." applies patch files in order.
 SNAPSHOT_SUITE := $(if $(SUITE),$(SUITE),$(if $(NODES),target,offline))
-test-snapshot: ## Gate BASE + patches in a throwaway worktree: make test-snapshot PATHS="src/x.py" AUTHOR=<bot>
+test-snapshot: ## Gate BASE + patches in a throwaway worktree: make test-snapshot BASE=<sha> [PATCHES="/abs/x.patch"]
 	python3 scripts/test_snapshot.py --base '$(if $(BASE),$(BASE),HEAD)' --suite '$(SNAPSHOT_SUITE)' \
 		--author '$(AUTHOR)' $(if $(LOCK_WAIT),--lock-wait '$(LOCK_WAIT)') \
-		$(foreach p,$(PATCHES),--patch '$(p)') $(foreach p,$(PATHS),--path '$(p)') \
+		$(foreach p,$(PATCHES),--patch '$(p)') \
 		$(foreach n,$(NODES),--node '$(n)')
 
 # Optional diagnostic, not a SHIP gate (TASK-1457): 2 pinned CPUs, CI's workers and time budgets.

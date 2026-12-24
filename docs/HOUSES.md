@@ -313,7 +313,7 @@ full-unit or full-gate environment: no memory extra, offline tokenizer cache,
 local Redis or private PostgreSQL. The house also inherits Node/pnpm/git/uv/dev
 tools. Use task-local mutable test environments where a project requires its own
 lock. A full pre-check is the integrator's solo host `make gate`, whose
-exact-SHA receipt is reused for publication (see `HEAVY_QUEUE.md`).
+exact-SHA receipt is reused for publication (see `TESTING.md`).
 
 Verify both harness startup commands, identical mounts/session visibility,
 healthy bridge, per-container limit/init, and later the aggregate slice. Final

@@ -16,8 +16,8 @@ recreate that host-owned environment with a bridge-only interpreter.
 
 This is not a blanket ban on pytest, ruff or uv. Use a task-local environment in
 an isolated worktree, or the repository's Make target on the configured test
-host. Existing-environment focused checks stay allowed; broad checks still use
-the heavy queue and full suites use `make gate`. The hook follows the shell cwd,
+host. Existing-environment focused checks stay allowed; full suites run as the
+`llm-bawt.test-run` ops job (bots) or `make test-all` (people). The hook follows the shell cwd,
 `cd`, uv's directory/project options, explicit environment targets and common
 shell wrappers. It is an accident guard, not a security boundary or a complete
 shell interpreter. No dependency installation is performed by the hook.
@@ -33,7 +33,7 @@ shell interpreter. No dependency installation is performed by the hook.
 | `make test-cov` | Hermetic coverage (not a latency gate) | Python only |
 | `make test-profile` | Detailed hermetic setup/call/teardown timings | Python only |
 | `make test-target NODES=tests/test_file.py::test_name` | Explicit offline target, no skips | Relevant private fixtures |
-| `make test-snapshot PATHS="…" AUTHOR=<bot>` / `PATCHES="…"` | `test-all` (or `test-target` with `NODES`) on exactly BASE + patches in a throwaway worktree | Test host only; see below |
+| `make test-snapshot PATCHES="…"` | `test-all` (or `test-target` with `NODES`) on exactly BASE + patches in a throwaway worktree | Test host only; see below |
 | `make test-stress [STRESS_BASE=origin/master] [REPEAT=10] [FILES="…"]` | Optional diagnostic: test files added or modified since `STRESS_BASE` forked, `REPEAT` times under CI's conditions | Linux, 2+ CPUs; see below |
 | `make gate REV=<sha> AUTHOR=<bot>` / `make gate-receipt REV=<sha>` | The llm-bawt SHIP gate (`test-all` on exactly `REV`) / its newest receipt | Test host only; see below |
 | `make test-sweep` | One round of every offline test under CI's conditions | Docker + loopback |
@@ -113,8 +113,8 @@ cost and the failure it rules out.
 
 ## Exact-bytes gate: `make test-snapshot` (TASK-1137)
 
-The shared checkout carries other bots' uncommitted work, so `make test-all`
-there tests a mix. `make test-snapshot` runs the same suite on a detached git
+A checkout can carry uncommitted work, so `make test-all` there tests a mix.
+`make test-snapshot` runs the same suite on a detached git
 worktree outside `~/dev` (`~/.cache/llm-bawt-test-snapshot/wt/`) holding only
 BASE plus the given patches, then removes it on every exit path, including
 failure and interrupt. Run it on the configured host
@@ -123,39 +123,11 @@ inside a container.
 
 | Variable | Meaning |
 | --- | --- |
-| `PATHS="a.py b.py"` + `AUTHOR=<bot>` | Build the patch from this checkout's working tree for exactly these files (new, modified or deleted) vs HEAD. BASE must be HEAD. |
 | `PATCHES="/abs/one.patch /abs/two.patch"` | Apply these patch files in order with `git apply --index` (no fuzz; any reject fails the run). |
 | `BASE=<commit>` | Default `HEAD`. |
+| `AUTHOR=<bot>` | Recorded in the receipt. |
 | `NODES="tests/…"` / `SUITE=offline\|target\|gate\|sweep` | `NODES` alone selects `test-target`; the default is `test-all`. `gate` is `test-all` recorded as a SHIP receipt; `sweep` is `test-sweep`. |
 | `LOCK_WAIT=<s>` | How long to wait for another suite to finish (default 1800). The runner lock is never bypassed. |
-
-**Ownership.** `PATHS` refuses a file unless its uncommitted bytes provably
-belong to `AUTHOR`: they must chain back to HEAD through only `AUTHOR`'s
-recorded edits (`turn_changed_files`, via `pgq`), every link an exact sha256
-match. If one turn edits, commits, then edits the same file again, its single
-row spans the committed bytes. That gap can cross exactly one path-changing
-first-parent commit when its parent blob matches the recorded before-bytes,
-all later recorded edits of that path are in the chain, and the commit has
-`AUTHOR`'s canonical trailer and was made after the turn began (with a 5-second
-clock-skew allowance). Unrelated commits on other paths may follow. A second
-path-changing commit, including a second honest commit within the same turn,
-requires a fresh recorded row or a manual PATCHES trial. A foreign commit,
-missing trailer, path-touching merge, unmatched later edit or unverifiable
-history refuses. Git commit times/trailers assume cooperative bots; unrecorded
-edits within a turn remain outside the proof. Line-level attribution
-(`commit-recon`) is not accepted as proof: it can credit you with identical text
-somewhere else. Each file is
-read once; the ownership proof and the patch use those same bytes, so a write
-that lands during the run is simply not in the patch. Symlinks are refused (use
-`PATCHES`). Edit tracked files only
-with Edit/Write: a turn's record of a file runs from the bytes before its first
-Edit/Write in that turn to the bytes after its last, so a Bash edit outside that
-span can't be proven. If you edited a file through Bash, restore it to HEAD and
-redo the change with Edit/Write in a new turn. When another bot has uncommitted
-changes in the same file, `PATHS` refuses; sequence the work on the task.
-`AUTHOR` is self-declared and recorded in the receipt for the reviewer. Known
-limit: another bot's *unrecorded* edit made inside your turn, between your
-edits, is absorbed into your turn's snapshot.
 
 **Receipt.** Every run writes `runs/<run_id>/receipt.json` (status, exit, base,
 each patch's sha256 and pinned copy, `diff_sha256`, changed files, runner and
@@ -171,16 +143,6 @@ patch rejected / error, 2 refused before testing, 130 interrupted. A patch that
 changes the runner itself (`Makefile`, `scripts/test_suite.py`, `tests/conftest.py`,
 …) is flagged in the receipt: that gate ran the patched runner. Run directories
 are pruned after 14 days, so commit (or re-gate) a reviewed patch before then.
-
-**Flow.**
-1. Edit in the shared checkout.
-2. `make test-snapshot PATHS="…" AUTHOR=<bot>` → receipt plus
-   `runs/<run_id>/01-paths.patch`.
-3. The reviewer reruns with `PATCHES="<that patch>"` on the same BASE, adding a
-   mutant patch to prove a test fails without the fix.
-4. Commit exactly the pinned patch: `git apply --cached <patch>`, then
-   `git commit` with **no pathspec**, so another bot's unstaged hunks in the same
-   files stay out of the commit.
 
 Only `.git/worktrees/<run_id>` metadata (and new blob objects) are written in
 the canonical repository; the working tree, index, HEAD, branches and stash

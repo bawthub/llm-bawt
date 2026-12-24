@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import test_suite as suite
+from scripts import heavy_slot as heavy_slot_module, test_suite as suite
 
 HANG_GUARD_S = 10.0  # only reached if a forked lock holder hangs
 
@@ -83,7 +83,7 @@ def _release_and_reap(release, worker):
 
 
 class _PollClock:
-    """Stands in for runner_lock's time module: sleep advances monotonic, no real wait."""
+    """Stands in for heavy_slot's time module: sleep advances monotonic, no real wait."""
 
     def __init__(self):
         self.now = 0.0
@@ -106,7 +106,7 @@ def test_a_bounded_wait_acquires_after_release_and_times_out_while_held(monkeypa
     worker = context.Process(target=_hold_lock, args=(ready_child, release_child))
     worker.start()
     clock = _PollClock()
-    monkeypatch.setattr(suite, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
+    monkeypatch.setattr(heavy_slot_module, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
     released = False
 
     def release_holder():

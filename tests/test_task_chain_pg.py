@@ -199,7 +199,7 @@ def test_a_busy_owner_or_a_next_event_is_never_woken(chain):
     chain.sql("UPDATE turn_logs SET ended_at = now(), status = 'completed' WHERE id = :id", id=turn)
 
     chain.sql("INSERT INTO task_chain_holds (id, task_ref, bot_id, source, ref, expires_at)"
-              " VALUES (:id, :r, :b, 'heavy-queue', :id, now() + interval '1 hour')",
+              " VALUES (:id, :r, :b, 'host-runner', :id, now() + interval '1 hour')",
               id=uuid.uuid4().hex, r=chain.short, b=chain.owner)
     chain.turn_end()
     assert chain.checker.run_pass()["judged"] == {chain.short: "chained"}

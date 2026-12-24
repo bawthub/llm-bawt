@@ -428,8 +428,7 @@ def runner_lock(wait_seconds: float | None = None, poll_seconds: float = 1.0):
     # The descriptor releases on process exit, including Ctrl-C and pytest failure.
     wait = lock_wait_seconds() if wait_seconds is None else wait_seconds
     lock_path = Path(tempfile.gettempdir()) / "llm-bawt-test-suite.lock"
-    with heavy_slot(kind="gate", wait_seconds=wait, poll_seconds=poll_seconds,
-                    lock_path=lock_path, clock=time.monotonic, sleep=time.sleep):
+    with heavy_slot(lock_path, wait_seconds=wait, poll_seconds=poll_seconds):
         yield
 
 

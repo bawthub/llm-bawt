@@ -1,19 +1,12 @@
 """Gate exactly BASE + patches in a throwaway git worktree (TASK-1137).
 
-The shared checkout always carries other bots' uncommitted work, so
-``make test-all`` there tests a mix. This runs the same Make suite in a detached
+A checkout can carry uncommitted work, so ``make test-all`` there tests a mix.
+This runs the same Make suite in a detached
 worktree that holds only BASE plus the given patches, writes a receipt, and
 removes the worktree on every exit path, including failure and interrupt.
 
-    make test-snapshot PATHS="src/x.py tests/test_x.py" AUTHOR=<bot>
     make test-snapshot BASE=<sha> PATCHES="/abs/approved.patch /abs/mutant.patch"
-    make test-snapshot PATHS=... AUTHOR=<bot> SUITE=target NODES="tests/test_x.py"
-
-PATHS builds the patch from this checkout's working tree (BASE must be HEAD) and
-refuses a path unless its uncommitted bytes provably belong to AUTHOR: they must
-chain back to HEAD through only AUTHOR's recorded edits, or through a verified
-intermediate AUTHOR commit on that path. Each file is read once; ownership is
-proved on those bytes and the patch is built from exactly them.
+    make test-snapshot BASE=<sha> SUITE=target NODES="tests/test_x.py"
 
 Run it on the test host (echo), never inside a bridge container. It reads the
 canonical repository only: its working tree, index, HEAD, branches and stash
@@ -24,15 +17,13 @@ and any new blob objects, and the metadata is removed with the worktree.
 from __future__ import annotations
 
 import argparse
-import csv
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 import datetime as dt
 import hashlib
-import io
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import secrets
 import shutil
@@ -44,14 +35,13 @@ from typing import Any, Iterator
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "llm-bawt-test-snapshot"
-DEFAULT_LOCK_WAIT_S = 2700  # queue wall cap (1800s) plus bounded cleanup/headroom
+DEFAULT_LOCK_WAIT_S = 2700  # long enough for another suite to finish
 STOP_GRACE_S = (30.0, 10.0)  # SIGINT → SIGTERM → SIGKILL
 RUN_RETENTION_S = 14 * 24 * 3600
 # A patch touching these changes the runner that judges it; the receipt says so.
 RUNNER_FILES = ("Makefile", "pyproject.toml", "uv.lock", "scripts/test_suite.py",
                 "scripts/test_snapshot.py", "scripts/general_use_contract.py",
                 "general-use-baseline.json", "tests/conftest.py", "tests/suite_manifest.py")
-PROVENANCE_WINDOW_DAYS = 14
 # gate = test-all at exactly REV, recorded as the SHIP receipt (TASK-1457). The
 # repeated stress step is an optional diagnostic (make test-stress), not part of it.
 SUITE_TARGETS = {"offline": "test-all", "target": "test-target", "gate": "test-all",
@@ -102,10 +92,6 @@ class Git:
     def out(self, *args: str, **kwargs: Any) -> str:
         return self.run(*args, **kwargs).stdout.decode().strip()
 
-    def blob(self, rev: str, path: str) -> bytes | None:
-        result = self.run("cat-file", "blob", f"{rev}:{path}", check=False)
-        return result.stdout if result.returncode == 0 else None
-
 
 # ── Receipt ────────────────────────────────────────────────────────────────
 
@@ -127,9 +113,7 @@ class Receipt:
     author: str | None = None
     base: str | None = None
     canonical_head: str | None = None
-    paths: list[str] = field(default_factory=list)
     patches: list[PatchRecord] = field(default_factory=list)
-    ownership: dict[str, str] = field(default_factory=dict)
     diff_sha256: str | None = None
     diff_sha256_short: str | None = None
     files: list[str] = field(default_factory=list)
@@ -171,230 +155,6 @@ class Receipt:
             lines.append(f"  error:   {self.error}")
         lines += [f"  log:     {self.log}", f"  receipt: {self.receipt}"]
         return "\n".join(lines)
-
-
-# ── Ownership (PATHS mode) ─────────────────────────────────────────────────
-
-_UNKNOWN = object()
-
-
-def committed_blob_sha(git: Git, rev: str, path: str) -> object:
-    """Return a byte hash, None for an absent path, or UNKNOWN on Git errors."""
-    result = git.run("cat-file", "blob", f"{rev}:{path}", check=False)
-    if result.returncode == 0:
-        return sha256(result.stdout)
-    listed = git.run("ls-tree", "-z", "--full-tree", rev, "--", f":(literal){path}",
-                     check=False)
-    return None if listed.returncode == 0 and not listed.stdout else _UNKNOWN
-
-
-@dataclass(frozen=True)
-class EditRow:
-    """One turn's recorded before/after bytes for one file (turn_changed_files)."""
-
-    bot_id: str
-    path: str
-    change_kind: str
-    before_sha256: str | None
-    after_sha256: str | None
-    exact: bool  # False when binary or truncated: the sha is not of the real bytes
-    ts: float  # created_at: the turn's FIRST capture of this path
-    # updated_at: the turn's last upsert of this path. None for rows written
-    # before the column existed, whose last edit time is unknown.
-    last_ts: float | None = None
-
-    def touched_since(self, start: float) -> bool:
-        """Whether this turn may have edited the path at or after ``start``.
-
-        A turn row is upserted in place, so a row created before ``start`` can
-        still carry edits made after it. Without ``updated_at`` that is unknown,
-        and no hard turn-length limit bounds it, so assume overlap.
-        """
-        if self.last_ts is not None:
-            return max(self.ts, self.last_ts) >= start
-        return True
-
-    def before_key(self) -> object:
-        if not self.exact:
-            return _UNKNOWN
-        if self.before_sha256:
-            return self.before_sha256
-        return None if self.change_kind == "added" else _UNKNOWN
-
-    def after_key(self) -> object:
-        if not self.exact:
-            return _UNKNOWN
-        if self.after_sha256:
-            return self.after_sha256
-        return None if self.change_kind == "deleted" else _UNKNOWN
-
-
-def relative_record_path(raw: str, repo_name: str) -> str:
-    normalized = raw.replace("\\", "/")
-    marker = f"/{repo_name}/"
-    if marker in normalized:
-        return normalized.rsplit(marker, 1)[1]
-    stripped = normalized.removeprefix("./")
-    return stripped.removeprefix(f"{repo_name}/")
-
-
-class OwnershipCheck:
-    """Decide whether every uncommitted byte of a path is AUTHOR's.
-
-    Byte chain: starting from the working-tree bytes, each step must be an AUTHOR
-    edit whose recorded ``after`` equals the current bytes; its ``before`` becomes
-    the next target, until HEAD's bytes are reached. A single turn can span a
-    commit: its earlier bytes may instead be the parent blob of exactly one
-    path-changing AUTHOR commit made after the turn began. Other commits can
-    follow, but another path-changing commit has no recorded post-commit edit.
-    All later recorded edits must participate in the chain, and a foreign row
-    always refuses. This trusts cooperative bots' commit trailers and recorded
-    edits; an unrecorded edit inside one turn is already outside the proof.
-    (Line-level attribution such as commit-recon's is evidence for a human, not
-    proof: it can credit AUTHOR with identical text in a different place.)
-    """
-
-    def __init__(self, author: str, rows: list[EditRow]) -> None:
-        self.author = author
-        self.rows = rows
-
-    def chain(self, path: str, head_sha: str | None, current_sha: str | None,
-              git: Git | None = None, head_rev: str = "HEAD") -> tuple[bool, str]:
-        rows = [row for row in self.rows if row.path == path]
-        mine = sorted((row for row in rows if row.bot_id == self.author),
-                      key=lambda row: row.ts, reverse=True)
-        target: object = current_sha
-        limit = float("inf")
-        used: list[EditRow] = []
-        checkpoint = False
-        while target != head_sha:
-            if used and git is not None and target is not _UNKNOWN:
-                start = min(row.ts for row in used)
-                # An older turn may end at the same bytes as the committed
-                # parent. Prefer a verified checkpoint before following that
-                # unrelated historical row, but never skip a newer edit.
-                if all(row in used for row in rows if row.ts >= start):
-                    checkpoint = committed_checkpoint(git, head_rev, path, target,
-                                                      head_sha, self.author, start)
-                    if checkpoint:
-                        break
-            step = next((row for row in mine if row.ts <= limit and row not in used
-                         and row.after_key() == target), None)
-            if step is None:
-                where = "the current bytes" if not used else f"the bytes before {self.author}'s edit"
-                return False, f"{where} were not produced by any recorded {self.author} edit"
-            used.append(step)
-            target, limit = step.before_key(), step.ts
-            if len(used) > 200:
-                return False, "edit chain too long"
-        if not used:
-            return False, "unchanged vs HEAD"
-        start = min(row.ts for row in used)
-        others = sorted({row.bot_id for row in rows
-                         if row.bot_id != self.author and row.touched_since(start)})
-        if others:
-            return False, f"also edited by {', '.join(others)} during {self.author}'s edits"
-        suffix = " via committed checkpoint" if checkpoint else ""
-        return True, f"byte chain: {len(used)} recorded {self.author} edit(s) from HEAD{suffix}"
-
-
-def committed_checkpoint(git: Git, head_rev: str, path: str, before: object,
-                         head_sha: str | None, author: str, started: float) -> bool:
-    """Prove the gap between an exact recorded before-blob and committed HEAD.
-
-    ``turn_changed_files`` collapses a turn's edits into one before/after row.
-    When that turn commits halfway through, its before-blob predates HEAD even
-    though the after-blob is the captured working tree. Exactly one first-parent,
-    path-changing, AUTHOR-attributed commit made after the row began can bridge
-    that gap. A second path change could be an unrecorded later commit followed
-    by an unrecorded rollback to the old row's after-bytes, so it must refuse.
-    Git timestamps and trailers are cooperative attribution, not a security
-    boundary against an operator who can forge local commits.
-    """
-    if before is _UNKNOWN or (before is not None and
-                             (not isinstance(before, str) or not re.fullmatch(r"[0-9a-f]{64}", before))):
-        return False
-    if head_sha is not None and not re.fullmatch(r"[0-9a-f]{64}", head_sha):
-        return False
-    history = git.run("log", "--first-parent", "--full-history", "--format=%H", "-n", "201",
-                      head_rev, "--", f":(literal){path}", check=False)
-    if history.returncode:
-        return False
-    expected = f"Co-Authored-By: {author} (claude-code) <{author}@bots.bawt.local>"
-    alternatives = {expected, expected.replace("(claude-code)", "(codex)")}
-    current = head_sha
-    for commit in history.stdout.decode(errors="replace").splitlines()[:200]:
-        metadata = git.run("show", "-s", "--format=%P%n%ct%n%B", commit, check=False)
-        if metadata.returncode:
-            return False
-        parts = metadata.stdout.decode(errors="replace").rstrip("\n").splitlines()
-        if len(parts) < 3 or len(parts[0].split()) != 1:
-            return False  # root or path-touching merge; no ambiguous parent
-        parent = parts[0].strip()
-        child_sha = committed_blob_sha(git, commit, path)
-        parent_sha = committed_blob_sha(git, parent, path)
-        if child_sha is _UNKNOWN or parent_sha is _UNKNOWN or child_sha != current:
-            return False  # unreadable blob or history skipped a path change
-        if child_sha == parent_sha:
-            continue
-        trailer_lines = [line for line in parts[2:] if line.lower().startswith("co-authored-by:")]
-        if (not parts[1].isdigit() or int(parts[1]) < started - 5
-                or len(trailer_lines) != 1 or trailer_lines[0] not in alternatives
-                or parts[-1] != trailer_lines[0]):
-            return False
-        # Only one path-changing commit may bridge a collapsed edit row. A
-        # second commit could postdate that turn and be followed by a rollback
-        # to its old after-bytes with no newly recorded edit.
-        return parent_sha == before
-    return False
-
-
-def find_tool(name: str, override: str | None) -> str | None:
-    if override:
-        return override
-    found = shutil.which(name)
-    if found:
-        return found
-    for candidate in (Path.home() / "dev/agent-skills/scripts" / name,
-                      Path("/opt/agent-skills/bin") / name):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
-
-
-def load_rows(pgq: str | None, repo_name: str) -> list[EditRow] | None:
-    if not pgq or not re.fullmatch(r"[A-Za-z0-9._-]+", repo_name):
-        return None
-    sql = ("SELECT bot_id, path, change_kind, coalesce(before_sha256, ''), coalesce(after_sha256, ''), "
-           "(\"binary\" OR truncated), extract(epoch from created_at), "
-           # to_jsonb keeps this valid before the app has added the column.
-           "extract(epoch from (to_jsonb(t) ->> 'updated_at')::timestamptz) "
-           "FROM turn_changed_files AS t "
-           f"WHERE repo_label = '{repo_name}' AND created_at >= now() - interval "
-           f"'{PROVENANCE_WINDOW_DAYS} days'")
-    try:
-        result = subprocess.run([pgq, "llm-bawt", "--csv", "-t", "-c", sql], capture_output=True,
-                                env=clean_env(), timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode:
-        return None
-    return rows_from_csv(result.stdout.decode(errors="replace"), repo_name)
-
-
-def rows_from_csv(text: str, repo_name: str) -> list[EditRow]:
-    rows = []
-    for raw in csv.reader(io.StringIO(text)):
-        if len(raw) not in (7, 8):
-            continue
-        bot, path, kind, before, after, inexact, ts = raw[:7]
-        last = raw[7] if len(raw) == 8 else ""
-        rows.append(EditRow(bot_id=(bot or "unknown").lower(),
-                            path=relative_record_path(path, repo_name), change_kind=kind,
-                            before_sha256=before or None, after_sha256=after or None,
-                            exact=inexact.lower() not in {"t", "true", "1"}, ts=float(ts),
-                            last_ts=float(last) if last else None))
-    return rows
 
 
 # ── Worktree lifecycle ─────────────────────────────────────────────────────
@@ -502,79 +262,6 @@ def signals_blocked() -> Iterator[None]:
 
 
 # ── Patches ────────────────────────────────────────────────────────────────
-
-
-def validate_paths(git: Git, paths: list[str]) -> list[str]:
-    clean = []
-    for raw in paths:
-        path = PurePosixPath(raw)
-        if path.is_absolute() or not raw or ".." in path.parts or str(path) in {".", ""}:
-            raise Refused(f"PATHS entry {raw!r} must be a repo-relative file path")
-        rel = str(path)
-        if (git.cwd / rel).is_dir():
-            raise Refused(f"PATHS entry {rel!r} is a directory; list files")
-        status = git.out("status", "--porcelain=v1", "--untracked-files=all", "--", f":(literal){rel}")
-        if not status:
-            raise Refused(f"PATHS entry {rel!r} is unchanged vs HEAD (or ignored)")
-        clean.append(rel)
-    return sorted(set(clean))
-
-
-@dataclass(frozen=True)
-class Captured:
-    """One read of a PATHS file: the bytes ownership is proved on and patched from."""
-
-    data: bytes | None  # None: deleted in the working tree
-    mode: str  # git index mode for data
-
-    @property
-    def sha(self) -> str | None:
-        return None if self.data is None else sha256(self.data)
-
-
-def capture_paths(repo: Path, paths: list[str]) -> dict[str, Captured]:
-    """Read each file exactly once. Nothing later reads the working tree again, so a
-    write after this point can't reach the patch (it is simply not in it)."""
-    captured = {}
-    for path in paths:
-        full = repo / path
-        if full.is_symlink():
-            raise Refused(f"PATHS entry {path!r} is a symlink; use PATCHES for it")
-        try:
-            fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            captured[path] = Captured(None, "")
-            continue
-        with os.fdopen(fd, "rb") as handle:
-            # Mode and bytes from the same open file, never a second path lookup.
-            mode = "100755" if os.fstat(handle.fileno()).st_mode & 0o100 else "100644"
-            captured[path] = Captured(handle.read(), mode)
-    return captured
-
-
-def build_paths_patch(git: Git, base: str, captured: dict[str, Captured], out: Path) -> None:
-    """Diff BASE → exactly the captured bytes, through a temporary index so the
-    canonical index is never touched."""
-    index = out.with_suffix(".index")
-    env = clean_env(GIT_INDEX_FILE=str(index))
-    try:
-        git.run("read-tree", base, env=env)
-        for path, item in sorted(captured.items()):
-            if item.data is None:
-                git.run("update-index", "--force-remove", "--", path, env=env)
-                continue
-            # --path applies the same attributes/filters `git add` would.
-            oid = git.run("hash-object", "-w", "--stdin", f"--path={path}",
-                          env=env, input=item.data).stdout.decode().strip()
-            git.run("update-index", "--add", "--cacheinfo", f"{item.mode},{oid},{path}", env=env)
-        pathspecs = [f":(literal){path}" for path in sorted(captured)]
-        patch = git.run("diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
-                        base, "--", *pathspecs, env=env).stdout
-    finally:
-        index.unlink(missing_ok=True)
-    if not patch:
-        raise Refused("PATHS produced an empty patch")
-    out.write_bytes(patch)
 
 
 def pin_patches(sources: list[Path], run_dir: Path) -> list[PatchRecord]:
@@ -708,8 +395,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="HEAD")
     parser.add_argument("--patch", action="append", default=[], help="repeatable; applied in order")
-    parser.add_argument("--path", action="append", default=[], help="repeatable; PATHS mode")
-    parser.add_argument("--author", default="", help="bot id; required with --path")
+    parser.add_argument("--author", default="", help="bot id, recorded in the receipt")
     parser.add_argument("--suite", choices=sorted(SUITE_TARGETS), default="offline")
     parser.add_argument("--node", action="append", default=[], help="repeatable; suite=target")
     parser.add_argument("--receipt-for", metavar="REV",
@@ -717,9 +403,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--lock-wait", type=int, default=DEFAULT_LOCK_WAIT_S)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--repo", type=Path, default=REPO)
-    parser.add_argument("--pgq", help="pgq executable (default: discovered)")
-    parser.add_argument("--provenance-file", type=Path,
-                        help='offline/test input: {"rows": "<csv>"}')
     parser.add_argument("--allow-container", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--suite-command", help=argparse.SUPPRESS)  # tests: JSON argv
     parser.add_argument("--stop-grace", default=",".join(str(s) for s in STOP_GRACE_S),
@@ -731,17 +414,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--stop-grace must be two numbers, e.g. 30,10")
     args.stop_grace = (sigint_s, sigterm_s)
     args.patch = [p for p in args.patch if p]
-    args.path = [p for p in args.path if p]
     args.node = [n for n in args.node if n]
     args.author = args.author.strip().lower()
     return args
 
 
 def check_args(args: argparse.Namespace) -> None:
-    if args.patch and args.path:
-        raise Refused("use PATCHES or PATHS, not both")
-    if args.path and not args.author:
-        raise Refused("PATHS requires AUTHOR=<your bot id>")
     if args.suite == "target" and not args.node:
         raise Refused("SUITE=target requires NODES")
     if args.node and args.suite != "target":
@@ -750,35 +428,6 @@ def check_args(args: argparse.Namespace) -> None:
         raise Refused("LOCK_WAIT must be 0-86400 seconds")
     if in_container() and not args.allow_container:
         raise Refused("run on the test host (ssh echo), never inside a bridge container")
-
-
-def check_ownership(args: argparse.Namespace, git: Git,
-                    captured: dict[str, Captured], head_rev: str) -> dict[str, str]:
-    if args.provenance_file:
-        payload = json.loads(args.provenance_file.read_text())
-        rows = rows_from_csv(payload["rows"], args.repo.name) if "rows" in payload else None
-    else:
-        rows = load_rows(find_tool("pgq", args.pgq), args.repo.name)
-    if rows is None:
-        raise Refused("PATHS needs recorded edits (turn_changed_files via pgq) and none are available")
-    check = OwnershipCheck(args.author, rows)
-    verdicts: dict[str, str] = {}
-    refused = []
-    for path, item in sorted(captured.items()):
-        head_sha = committed_blob_sha(git, head_rev, path)
-        if head_sha is _UNKNOWN:
-            raise Refused(f"PATHS cannot read committed bytes at {head_rev}:{path}")
-        ok, why = check.chain(path, head_sha, item.sha, git=git, head_rev=head_rev)
-        verdicts[path] = why
-        if not ok:
-            refused.append(f"  {path}: {why}")
-    if refused:
-        raise Refused(
-            f"PATHS can't prove these changes are all {args.author}'s:\n" + "\n".join(refused)
-            + "\nIf another bot has uncommitted changes in the same file, sequence it on the task "
-            "through the coordinator. If the bytes are yours but weren't recorded (a Bash edit), "
-            "restore the file to HEAD and redo the change with Edit/Write in a new turn. Never clone.")
-    return verdicts
 
 
 def execute(args: argparse.Namespace, receipt: Receipt, run_dir: Path) -> int:
@@ -794,17 +443,7 @@ def execute(args: argparse.Namespace, receipt: Receipt, run_dir: Path) -> int:
     prune_old_runs(root)
 
     sources: list[Path] = []
-    if args.path:
-        receipt.mode = "paths"
-        if receipt.base != receipt.canonical_head:
-            raise Refused("PATHS diffs this checkout's working tree, so BASE must be its HEAD")
-        receipt.paths = validate_paths(git, args.path)
-        captured = capture_paths(repo, receipt.paths)
-        receipt.ownership = check_ownership(args, git, captured, receipt.base)
-        generated = run_dir / "paths.patch"
-        build_paths_patch(git, receipt.base, captured, generated)
-        sources = [generated]
-    elif args.patch:
+    if args.patch:
         receipt.mode = "patches"
         sources = [Path(p).expanduser().resolve() for p in args.patch]
         missing = [str(p) for p in sources if not p.is_file()]
