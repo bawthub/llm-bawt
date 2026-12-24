@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -36,7 +36,7 @@ class Chat:
         invalidate_bots_cache()
         self.backend = PostgreSQLMemoryBackend(config, bot_id=self.bot)
         self.engine = self.backend.engine
-        self.now = time.time()
+        self.now = datetime(2026, 11, 10, 3, tzinfo=ZoneInfo("America/New_York")).timestamp()
 
     def session(self, user="sam", private=False):
         sid = str(uuid.uuid4())
@@ -239,9 +239,16 @@ def _service(chat, reply):
 @pytest.fixture
 def quiet_chat(chat, monkeypatch):
     """A bot nobody touched the Dreams setting of, whose user has gone quiet."""
-    monkeypatch.setattr(background_clients, "has_background_client", lambda _config, ref: ref == "own-model")
+    _tell_time(chat, monkeypatch)
     chat.say(chat.session(), 8 * 3600)
     return chat
+
+
+def _tell_time(chat, monkeypatch, zone="America/New_York"):
+    """The job reads ``chat.now`` as the time, and everyone lives in ``zone``."""
+    monkeypatch.setattr(background_clients, "has_background_client", lambda _config, ref: ref == "own-model")
+    monkeypatch.setattr(job, "time", SimpleNamespace(time=lambda: chat.now))
+    monkeypatch.setattr(job, "user_time_zone", lambda _config, _user: zone)
 
 
 def _setting(chat, value, scope="bot"):
@@ -259,6 +266,89 @@ def test_the_job_dreams_once_on_the_bots_own_model(quiet_chat):
                for c in calls if isinstance(c, dict))
     assert chat.read()[0].content == "I hold a gate."
     assert job.run_dreams(service, chat.bot)["dreamed"] == 0
+
+
+class Nights:
+    """Talk and dreams at times on New York's clock: ``"10 23:00"`` is November 10, 11 PM."""
+
+    def __init__(self, chat, monkeypatch):
+        _tell_time(chat, monkeypatch)
+        self.chat, self.sid = chat, chat.session()
+        self.service, _ = _service(chat, lambda _: "I hold a gate.")
+
+    def at(self, when):
+        self.chat.now = datetime.strptime(f"2026 11 {when}", "%Y %m %d %H:%M").replace(
+            tzinfo=ZoneInfo("America/New_York")).timestamp()
+
+    def say(self, when):
+        self.at(when)
+        self.chat.say(self.sid, 0)
+
+    def dreams(self, when):
+        self.at(when)
+        owed = self.chat.bot in job.bots_owed_a_dream(self.service)
+        dreamed = job.run_dreams(self.service, self.chat.bot)["dreamed"]
+        assert owed == bool(dreamed)
+        return dreamed
+
+
+@pytest.fixture
+def nights(chat, monkeypatch):
+    return Nights(chat, monkeypatch)
+
+
+def test_a_dream_comes_at_night_and_only_after_a_day_with_talk(nights):
+    nights.say("10 09:00")
+    assert [nights.dreams(t) for t in ("10 16:41", "10 23:59", "11 01:59", "11 02:00")] == [0, 0, 0, 1]
+    assert [nights.dreams(t) for t in ("11 05:00", "11 16:00", "12 02:00")] == [0, 0, 0]
+    nights.say("12 12:00")
+    assert nights.dreams("13 02:00") == 1
+
+
+def test_someone_silent_since_the_night_before_gets_none(nights):
+    nights.say("10 01:59")
+    assert nights.dreams("11 02:00") == 0
+
+
+def test_a_late_chat_dreams_once_it_stops_and_only_once_that_night(nights):
+    nights.say("11 01:55")
+    assert nights.dreams("11 02:00") == 0
+    nights.say("11 02:10")
+    assert [nights.dreams(t) for t in ("11 02:39", "11 02:40")] == [0, 1]
+    nights.say("11 03:00")
+    assert nights.dreams("11 04:00") == 0
+    # What they said after that dream is talk for the next night.
+    assert nights.dreams("12 02:00") == 1
+
+
+def test_a_missed_night_is_caught_up_before_six_or_skipped(nights):
+    nights.say("10 20:00")
+    assert nights.dreams("11 06:00") == 0
+    assert nights.dreams("12 02:00") == 0
+    nights.say("12 20:00")
+    assert nights.dreams("13 05:59") == 1
+
+
+def test_nobody_dreams_where_the_time_is_unknown(quiet_chat, monkeypatch):
+    _tell_time(quiet_chat, monkeypatch, zone=None)
+    service, _ = _service(quiet_chat, lambda _: "x")
+    assert quiet_chat.bot not in job.bots_owed_a_dream(service)
+
+
+@pytest.mark.parametrize("zone,day,starts", [
+    ("America/New_York", (2026, 3, 8), "07:00"),  # 2 AM is skipped: the clock jumps to 3
+    ("America/New_York", (2026, 11, 1), "07:00"),
+    ("Europe/Berlin", (2026, 10, 25), "00:00"),  # 2 AM comes twice: the first
+    ("Asia/Tokyo", (2026, 3, 8), "17:00"),
+])
+def test_a_clock_change_moves_no_night(zone, day, starts):
+    tz = ZoneInfo(zone)
+    start = datetime(*day, 2, tzinfo=tz).timestamp()
+    assert datetime.fromtimestamp(start, UTC).strftime("%H:%M") == starts
+    assert job._night(start - 1, zone) is None
+    assert job._night(start, zone) == (
+        (datetime(*day, 2, tzinfo=tz) - timedelta(days=1)).timestamp(), start)
+    assert job._night(datetime(*day, 6, tzinfo=tz).timestamp(), zone) is None
 
 
 def test_a_model_that_cannot_be_called_alone_means_no_dream(quiet_chat):

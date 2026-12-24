@@ -1,4 +1,8 @@
-"""The dreams job (TASK-4061): one dream per quiet stretch, on the bot's own model.
+"""The dreams job (TASK-4061): at most one dream a night, on the bot's own model.
+
+A bot dreams about a person from 2 AM on that person's clock, and only if they
+talked to it since 2 AM the night before (TASK-4106). Someone still talking then
+gets theirs once they stop. A night missed until :data:`NIGHT_ENDS` is skipped.
 
 Every call goes to the model the bot is bound to, with the bot's personality,
 through a client that knows nothing of its conversation: no thread, tools,
@@ -14,18 +18,24 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timedelta
+from datetime import time as clock
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ...memory import dreams
 from ...memory.dream_recipe import AVOID_LAST, MAX_TOKENS, DreamFailed, draw_scraps, make_dream
 from ...runtime_setting_resolution import resolve_bot_runtime_setting
+from ...user_time_zone import user_time_zone
 
 log = logging.getLogger(__name__)
 
 #: People one bot dreams about per run; the rest wait for the next one.
 PER_RUN = 3
-#: How long a person is away before the bot dreams, from their last message.
-QUIET_SECONDS = 6 * 3600
+#: The person's own clock. A 2 AM that daylight saving skips is the moment it jumps.
+NIGHT_STARTS, NIGHT_ENDS = clock(2), clock(6)
+#: How long someone up late is quiet before the bot dreams, from their last message.
+QUIET_SECONDS = 30 * 60
 CHECK_SECONDS = 15 * 60
 
 
@@ -33,13 +43,32 @@ def _dreams_on(config: Any, bot: Any) -> bool:
     return bot.bot_type == "chat" and resolve_bot_runtime_setting(config, bot.slug, "dreams") is True
 
 
-def _waiting(engine, bot_id: str) -> list[dict[str, Any]]:
+def _night(now: float, zone: str | None) -> tuple[float, float] | None:
+    """When last night and tonight started, or None by day or where the time isn't known."""
+    if zone is None:
+        return None
+    tz = ZoneInfo(zone)
+    today = datetime.fromtimestamp(now, tz).date()
+    last, start, end = (datetime.combine(day, at, tz).timestamp() for day, at in (
+        (today - timedelta(days=1), NIGHT_STARTS), (today, NIGHT_STARTS), (today, NIGHT_ENDS)))
+    return (last, start) if start <= now < end else None
+
+
+def _waiting(config: Any, engine, bot_id: str) -> list[dict[str, Any]]:
+    """The people this bot owes a dream now, each as their last message."""
+    now = time.time()
     with engine.connect() as conn:
-        return dreams.quiet_users(conn, bot_id, quiet_seconds=QUIET_SECONDS, now=time.time())
+        quiet = dreams.quiet_users(conn, bot_id, quiet_seconds=QUIET_SECONDS, now=now)
+    owed = []
+    for last in quiet:
+        night = _night(now, user_time_zone(config, last["user_id"]))
+        if night and last["at"] >= night[0] and (last["dreamed_at"] or 0) < night[1]:
+            owed.append(last)
+    return owed
 
 
 def bots_owed_a_dream(service: Any) -> list[str]:
-    """Active chat bots with Dreams on, a person who has gone quiet, and a model that can dream."""
+    """Active chat bots with Dreams on, a person to dream about tonight, and a model that can dream."""
     from ...bot_tags import BehaviorTag, BotTags
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -48,7 +77,7 @@ def bots_owed_a_dream(service: Any) -> list[str]:
     tags = BotTags(engine).snapshot()
     return [bot.slug for bot in BotManager(service.config).list_bots()
             if _dreams_on(service.config, bot) and not tags.has(bot.slug, BehaviorTag.INACTIVE)
-            and _waiting(engine, bot.slug)
+            and _waiting(service.config, engine, bot.slug)
             and _can_dream(service, bot)]
 
 
@@ -119,7 +148,7 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
     if bot is None or not _dreams_on(service.config, bot):
         return {"skipped": True, "reason": "Dreams are off"}
     result: dict[str, Any] = {"dreamed": 0, "superseded": 0, "failed": []}
-    for last in _waiting(engine, bot_id)[:PER_RUN]:
+    for last in _waiting(service.config, engine, bot_id)[:PER_RUN]:
         with engine.begin() as conn:
             held = dreams.claim(conn, bot_id, last, now=time.time())
         if held is None:

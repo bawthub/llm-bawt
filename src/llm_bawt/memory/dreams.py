@@ -106,15 +106,16 @@ def _scope(bot_id: str, user_id: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------- claim
 
 def quiet_users(conn, bot_id: str, *, quiet_seconds: float, now: float) -> list[dict[str, Any]]:
-    """The users who went quiet and are owed a dream, the most recent talker first.
+    """The users who went quiet and have had no dream since, the most recent talker first.
 
-    Each row is the user's last message. A user who has had a dream since it
-    isn't owed another, however long the silence lasts.
+    Each row is the user's last message, with ``dreamed_at`` of their last dream.
     """
     params = {"bot": bot_id, "partition": sanitize_table_name(bot_id), "now": now,
               "cutoff": now - quiet_seconds, "tries": MAX_ATTEMPTS}
     rows = conn.execute(text(f"""
-        SELECT last.* FROM (
+        SELECT last.*, (SELECT max(d.dreamed_at) FROM {TABLE} d WHERE d.bot_id = :bot
+                        AND d.user_id = last.user_id AND d.status = 'done') AS dreamed_at
+        FROM (
             SELECT DISTINCT ON (s.user_id) s.user_id, m.id, m.session_id, m.timestamp AS at
             FROM messages m JOIN sessions s ON s.id = m.session_id AND s.bot_id = :bot
                  AND {not_private_session()}

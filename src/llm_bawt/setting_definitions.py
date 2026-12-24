@@ -636,7 +636,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="Companion memory",
         help="Talk like a companion and remember significant moments from past conversations.",
     ),
-    # TASK-4061: a dream while the user is away.
+    # TASK-4061, TASK-4106: at most one dream a night.
     "dreams": SettingDefinition(
         key="dreams",
         type="bool",
@@ -645,7 +645,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
         label="Dreams",
-        help="Have one dream after you've been away for several hours. The bot may bring it up. "
+        help="Dream at night, after 2 AM your time, if you talked that day. The bot may bring it up. "
              "Bots on a subscription sign-in don't dream.",
     ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
