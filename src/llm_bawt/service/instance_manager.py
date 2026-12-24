@@ -160,9 +160,8 @@ class InstanceManagerMixin:
         # Resolve default model: bot default → config default → first available
         # TASK-2404: a botless install (before first-run setup) has no default.
         default_slug = getattr(self, "_default_bot_override", None) or optional_default_bot_id(self.config)
-        default_bot = (
-            (bot_manager.get_bot(default_slug) or bot_manager.get_default_bot()) if default_slug else None
-        )
+        # A deleted default counts as none too: raising here stops the app from starting.
+        default_bot = bot_manager.get_bot(default_slug) if default_slug else None
         if default_bot:
             backend_name = self._agent_backend_models.get(default_bot.slug)
             if backend_name:
