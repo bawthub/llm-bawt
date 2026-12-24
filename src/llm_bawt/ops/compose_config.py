@@ -52,7 +52,7 @@ else:  # standalone immutable worker
 
 BOOKKEEPING_PREFIXES = ("com.docker.compose.", "llm-bawt.ops.")
 CONFIG_HASH_LABEL = "com.docker.compose.config-hash"
-SERVICE_KEYS = frozenset({"command", "entrypoint", "environment", "extra_hosts", "image", "labels",
+SERVICE_KEYS = frozenset({"command", "cpu_shares", "entrypoint", "environment", "extra_hosts", "image", "labels",
                           "networks", "pull_policy", "restart", "volumes"})
 # The worker never pulls; the pinned image must already be on the daemon.
 PULL_POLICIES = frozenset({"missing", "never"})
@@ -134,10 +134,10 @@ MEMORY_KEYS = ("mem_limit", "memswap_limit")
 PINNED_PROFILE = ServiceProfile("pinned", SERVICE_KEYS, built=False, models_process=False,
                                 pull_policies=PULL_POLICIES)
 BUILT_PROFILE = ServiceProfile("built", frozenset({
-    "build", "command", "container_name", "depends_on", "entrypoint", "environment", "extra_hosts", "healthcheck",
-    "image", "init", "labels", "networks", "ports", "pull_policy", "restart", "security_opt", "stdin_open", "tmpfs",
-    "tty", "volumes", "cgroup_parent", "dns", "read_only", *MEMORY_KEYS}), built=True, models_process=True,
-    pull_policies=BUILT_PULL_POLICIES)
+    "build", "command", "container_name", "cpu_shares", "depends_on", "entrypoint", "environment", "extra_hosts",
+    "healthcheck", "image", "init", "labels", "networks", "ports", "pull_policy", "restart", "security_opt",
+    "stdin_open", "tmpfs", "tty", "volumes", "cgroup_parent", "dns", "read_only", *MEMORY_KEYS}),
+    built=True, models_process=True, pull_policies=BUILT_PULL_POLICIES)
 # TASK-1844: a Compose-built GPU service (local-model-bridge), selected only by
 # ``gpu: true`` on its reconcile spec; every other profile still refuses these
 # keys. Native CDI only: ``runtime`` is the literal ``runc`` (never the legacy
@@ -501,6 +501,15 @@ def _capabilities(value, key: str) -> list[str]:
     return names
 
 
+def _cpu_shares(value) -> int:
+    """``HostConfig.CpuShares`` (TASK-4107): Docker's CPU weight, 1024 by default.
+    Every profile accepts it; stored, compared and applied only when declared, so
+    a weight set on the container alone is carried forward and is not drift."""
+    if type(value) is not int or not 2 <= value <= 262144:
+        raise ComposeError("unsupported_compose_key", ["cpu_shares"])
+    return value
+
+
 def _hardening(service: dict) -> dict:
     """``HostConfig`` CapDrop/CapAdd/NanoCpus/PidsLimit/ReadonlyRootfs (TASK-1801).
     Undeclared means unconfined: no dropped capability, no CPU or PID limit, a
@@ -672,6 +681,8 @@ def translate(rendered: dict, spec: dict, image_ref: str, profile: ServiceProfil
         desired["read_only"] = True
     if GPU_KEYS <= profile.keys:
         desired["gpu"] = _gpu(service)
+    if service.get("cpu_shares") is not None:
+        desired["cpu_shares"] = _cpu_shares(service["cpu_shares"])
     if built_tag is not None:
         desired["image"] = built_tag  # identity only: the swap uses the bound image ID
     return desired
@@ -720,6 +731,7 @@ def running(container: dict) -> dict:
             "cgroup_parent": host.get("CgroupParent") or "",
             "dns": list(host.get("Dns") or []), "read_only": bool(host.get("ReadonlyRootfs")),
             "memory": {"Memory": int(host.get("Memory") or 0), "MemorySwap": int(host.get("MemorySwap") or 0)},
+            "cpu_shares": int(host.get("CpuShares") or 0),
             "hardening": _running_hardening(host), "gpu": _running_gpu(host)}
 
 
@@ -800,6 +812,8 @@ def drift(desired: dict, actual: dict) -> list[str]:
     # TASK-1649: only a profile that owns the memory cap compares it.
     if "memory" in desired and not _memory_matches(desired["memory"], actual["memory"]):
         names.append("memory:~")
+    if "cpu_shares" in desired and desired["cpu_shares"] != actual["cpu_shares"]:
+        names.append("cpu_shares:~")
     # TASK-1801: only a profile that owns confinement compares it.
     if "hardening" in desired:
         names += [f"hardening:~{k}" for k in desired["hardening"]
@@ -922,6 +936,8 @@ def apply_desired(body: dict, old: dict, desired: dict, *, container_name: str, 
         host["ReadonlyRootfs"] = desired.get("read_only", False)  # TASK-2406; hardening below overrides
     if "memory" in desired:
         host["Memory"], host["MemorySwap"] = desired["memory"]["Memory"], desired["memory"]["MemorySwap"]
+    if "cpu_shares" in desired:
+        host["CpuShares"] = desired["cpu_shares"]
     if "hardening" in desired:
         hardening = desired["hardening"]
         host["CapDrop"] = list(hardening["CapDrop"]) or None
