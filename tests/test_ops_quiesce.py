@@ -22,7 +22,7 @@ from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.ops.quiesce_settings import quiesce_binding, resolve_scope, validate_quiesce_settings
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import QUIESCE_FENCE_LABEL, atomic_json, fence_expired, run
-from llm_bawt.service.turn_gates import GateScope
+from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_ops_executor import JOB, FakeAPI, FakeContainer, setup
 from tests.test_ops_service import _make, _op_data, _store
 from llm_bawt.service.routes.service_auth import require_service_token
@@ -496,7 +496,7 @@ def test_the_receipt_prefix_is_a_registry_prompt_with_a_seed_fallback(monkeypatc
 def test_quiesce_driver_import_closure_has_no_app_wiring():
     code = (
         "import sys, llm_bawt.ops.quiesce, llm_bawt.ops.health_runtime, llm_bawt.ops.quiesce_settings\n"
-        "import llm_bawt.ops.receipt_callback, llm_bawt.inter_bot_delivery\n"
+        "import llm_bawt.ops.receipt_callback, llm_bawt.delivery.store\n"
         "bad = [m for m in ('fastapi', 'starlette', 'llm_bawt.service.dependencies',"
         " 'llm_bawt.service.api') if m in sys.modules]\n"
         "print(','.join(bad))\n"

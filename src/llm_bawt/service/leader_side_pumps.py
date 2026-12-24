@@ -48,8 +48,8 @@ class LeaderSidePumps:
     @classmethod
     def build(cls, service: Any, store: Any) -> "LeaderSidePumps":
         from .approval_fanout import ApprovalFanoutPump
-        from .delivery_cancel_notice import CancelNoticePump
-        from .delivery_failure_notice import FailureNoticePump
+        from ..delivery.cancel_notice import CancelNoticePump
+        from ..delivery.failure_notice import FailureNoticePump
         from .quiesce_control import build_producer
         from .quiesce_escalation import build_aborter, build_escalator
         from .talk_reply_outbox import TalkReplyOutbox

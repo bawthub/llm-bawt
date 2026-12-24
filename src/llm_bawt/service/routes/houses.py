@@ -108,7 +108,7 @@ def _after_move(slug: str, result: house_tenancy.MoveResult) -> None:
 
 def _continue_in_house(context: TaskTurnContext, house: str) -> bool:
     """Queue the turn that carries on inside ``house``; False when none was queued."""
-    from ..house_continuation import enqueue
+    from ...delivery.house_continuation import enqueue
 
     return enqueue(getattr(get_service(), "_inter_bot_dispatcher", None), context, house) is not None
 

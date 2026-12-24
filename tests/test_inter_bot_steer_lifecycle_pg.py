@@ -14,12 +14,12 @@ import threading
 import pytest
 from sqlalchemy import event, text as sa_text
 
-import llm_bawt.inter_bot_delivery as delivery_module
-from llm_bawt.inter_bot_delivery import DELIVERED, DISPATCHING, QUEUED, STEERING
-from llm_bawt.inter_bot_delivery_steer_fence import (
+import llm_bawt.delivery.store as delivery_module
+from llm_bawt.delivery.store import DELIVERED, DISPATCHING, QUEUED, STEERING
+from llm_bawt.delivery.steer_fence import (
     CANCELLED_BY_USER, IGNORED, PENDING, REOPENED, USER_CANCELLED, steer_uncertain,
 )
-from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
+from llm_bawt.delivery.dispatcher_steer import SteerGeneration
 from llm_bawt.service.inter_bot_steer_lifecycle import STARTED, UNCERTAIN, apply_bot_steer_lifecycle
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)

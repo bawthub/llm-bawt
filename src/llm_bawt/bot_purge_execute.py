@@ -281,7 +281,7 @@ def _release_admission_fence(raw, slug: str) -> None:
 
 
 def _check_active(conn, slug: str, tables: set[str]) -> None:
-    from .service.turn_admission import MAIN_LANE, SIDE_LANE, classify_target
+    from .delivery.turn_admission import MAIN_LANE, SIDE_LANE, classify_target
 
     if {"turn_logs"} <= tables:
         # The admission authority's own view, under its lock: any open turn row

@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import bindparam, text
 
-from ..service.turn_gates import ensure_gate_schema
+from ..delivery.turn_gates import ensure_gate_schema
 
 # Design §5: a ``steering`` member reports its linked delivery's state. A
 # DELIVERED row means the run was asked, not that it stopped: the drain never

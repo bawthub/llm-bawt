@@ -10,7 +10,7 @@ from typing import Any, Awaitable, Callable
 from agent_bridge.steer_contract import PROOF_USER_CANCEL
 
 from ..default_user import request_user_id
-from ..inter_bot_delivery_steer_fence import USER_CANCELLED
+from ..delivery.steer_fence import USER_CANCELLED
 from .delivery_reply import resolve_delivery_reply
 
 logger = logging.getLogger(__name__)

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from llm_bawt.prompt_synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route
 
 COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")

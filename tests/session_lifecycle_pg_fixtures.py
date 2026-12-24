@@ -21,7 +21,7 @@ from tests.pg_isolation import require_test_db_config
 def rig(private_app_pg):
     config = require_test_db_config()
     store = AgentContextStore(config)
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     InterBotDeliveryStore(config)
     profiles = BotProfileStore(config)
     bot = f"testidle{uuid.uuid4().hex}"
@@ -81,7 +81,7 @@ def lifecycle_backend(request):
 
 @pytest.fixture
 def real_lifecycle(rig, monkeypatch, lifecycle_backend):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 
     store = InterBotDeliveryStore(rig.config)

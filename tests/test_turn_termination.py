@@ -229,7 +229,7 @@ def test_response_and_error_logging_treat_markup_as_literal(monkeypatch):
 
 def test_user_stop_owns_the_cause_of_a_cancelling_turn(store):
     from agent_bridge.abort_contract import HOST_SHUTDOWN
-    from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+    from llm_bawt.delivery.retry import restart_abort_cause
 
     assert TurnAbortCoordinator(store).request("turn", source="chat_stop", peer=None)
     end_turn(store, "turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)

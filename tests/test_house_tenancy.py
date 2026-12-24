@@ -509,7 +509,7 @@ def test_route_recycles_the_stale_house_it_refused(api, monkeypatch):
 @pytest.fixture
 def follow_up(api, monkeypatch):
     """Whether the route's follow-up is queued, and what it was asked for."""
-    from llm_bawt.service import house_continuation
+    from llm_bawt.delivery import house_continuation
 
     state = SimpleNamespace(asked=[], queued=True)
 

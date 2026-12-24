@@ -27,7 +27,7 @@ from ..bot_types import durable_agent_backend
 from ..bot_session_state import BotSessionState
 from ..memory.session_reset_lineage import SessionResetLineage
 from ..working_memory.session_state import PINNED
-from .turn_admission import lock_target
+from ..delivery.turn_admission import lock_target
 
 log = logging.getLogger(__name__)
 

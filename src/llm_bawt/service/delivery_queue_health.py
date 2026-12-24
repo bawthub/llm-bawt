@@ -1,10 +1,10 @@
 """``deliveries.queue`` health: name what waits, flag only waits nothing explains (TASK-1458).
 
 The dispatcher acts on one row per target, so each target's waits are judged
-by the row its claim (``inter_bot_delivery_claim.claim_next``) would take next, read with
+by the row its claim (``delivery.claim.claim_next``) would take next, read with
 the claim's own selectors and authorities:
 
-* the candidate is the FIFO head (``inter_bot_preclaim.head_candidate``), or,
+* the candidate is the FIFO head (``delivery.preclaim.head_candidate``), or,
   under a live user-Stop hold, the user's ready chat row the hold lets run
   ahead (``user_bypass_candidate``), judged with that hold excluded exactly as
   the claim excludes it;
@@ -33,11 +33,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
-from ..inter_bot_preclaim import head_candidate, user_bypass_candidate
+from ..delivery.preclaim import head_candidate, user_bypass_candidate
 from .health_checks import DEGRADED, OK, _check
-from .turn_admission import TargetState, classify_targets
-from .turn_gates import GateActor, gate_blocks, live_gate_for_owner
-from .user_stop_hold import hold_owner
+from ..delivery.turn_admission import TargetState, classify_targets
+from ..delivery.turn_gates import GateActor, gate_blocks, live_gate_for_owner
+from ..delivery.user_stop_hold import hold_owner
 
 NAME = "deliveries.queue"
 STALE_QUEUED = timedelta(minutes=2)

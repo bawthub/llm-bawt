@@ -15,7 +15,7 @@ import uuid
 
 
 from .logging import get_service_logger
-from .turn_admission import MAIN_LANE, SIDE_LANE
+from ..delivery.turn_admission import MAIN_LANE, SIDE_LANE
 from .turn_termination import TurnAbortCoordinator
 
 log = get_service_logger(__name__)
@@ -149,8 +149,8 @@ async def _stop_reservation(
     A user Stop opens the queue hold in the revoke's own transaction, so the
     cancel and the hold commit together (TASK-1327).
     """
-    from .turn_admission import ReservationContended, revoke_reservation
-    from .user_stop_hold import hold_quietly, stop_hold_ttl
+    from ..delivery.turn_admission import ReservationContended, revoke_reservation
+    from ..delivery.user_stop_hold import hold_quietly, stop_hold_ttl
 
     engine = service._turn_log_store.engine
     audit = {"bridge_state": "reserved", "confirmed": False, "source": source, "peer": peer}
@@ -179,7 +179,7 @@ async def _stop_reservation(
 
 async def _hold_queue(service, bot_id: str | None, source: str) -> None:
     """Open or extend ``bot_id``'s user-Stop queue hold; never fails the Stop."""
-    from .user_stop_hold import hold_quietly, stop_hold_ttl
+    from ..delivery.user_stop_hold import hold_quietly, stop_hold_ttl
 
     engine = service._turn_log_store.engine
 

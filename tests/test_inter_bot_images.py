@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt import inter_bot_images as images
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import images
+from llm_bawt.delivery import send
 from llm_bawt import media
 from llm_bawt.service.routes import inter_bot_deliveries as route
 from llm_bawt.service.schemas import ChatCompletionRequest

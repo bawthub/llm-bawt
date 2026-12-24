@@ -14,7 +14,7 @@ from sqlalchemy import update
 from sqlmodel import Session, select
 
 from .tool_call_store import ToolCallRecord
-from .turn_gates import EXECUTION_EXIT_KEY
+from ..delivery.turn_gates import EXECUTION_EXIT_KEY
 
 
 def interrupt_unresolved_tools(session: Session, turn_id: str, ended_at: datetime) -> None:

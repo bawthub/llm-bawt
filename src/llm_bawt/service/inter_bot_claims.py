@@ -110,7 +110,7 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
     claims are validated again under the turn's target lock and a row lock, so
     lease takeover cannot happen between entry validation and turn creation.
     """
-    from .turn_admission import AdmissionClaim
+    from ..delivery.turn_admission import AdmissionClaim
 
     approval_claim = getattr(request, "_internal_approval_claim", None)
     if approval_claim is not None:
@@ -137,7 +137,7 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
     if not all((token, target, turn_id, message_id, bridge_id)):
         raise RuntimeError("Incomplete delivery claim; refusing unfenced delivery turn")
 
-    from ..inter_bot_claim_validation import validate_delivery_claim
+    from ..delivery.claim_validation import validate_delivery_claim
 
     def fence(conn):
         return validate_delivery_claim(

@@ -10,7 +10,7 @@ from llm_bawt import entity_presentation
 from llm_bawt.service import delivery_wait_reason
 from llm_bawt.service.held_messages import held_message, is_held_message
 from llm_bawt.service.inter_bot_delivery_events import lifecycle_event
-from llm_bawt.service.user_stop_hold import hold_owner
+from llm_bawt.delivery.user_stop_hold import hold_owner
 from tests.test_inter_bot_delivery_list import _record, route_client  # noqa: F401
 
 PAYLOAD = {"user": "operator", "messages": [{"role": "user", "content": "Message from bot 'snark': ready"}]}

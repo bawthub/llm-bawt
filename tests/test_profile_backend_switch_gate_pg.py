@@ -20,8 +20,10 @@ from sqlalchemy import text
 
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.routes import settings
-from llm_bawt.service.turn_admission import activate_hold, lock_target
-from llm_bawt.service.turn_gates import GateActor, GateScope, GateSpec, ensure_gate_schema, gate_blocks
+from llm_bawt.delivery.turn_admission import activate_hold, lock_target
+from llm_bawt.delivery.turn_gates import (
+    GateActor, GateScope, GateSpec, ensure_gate_schema, gate_blocks,
+)
 from tests.pg_lock_wait import wait_blocked_by
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

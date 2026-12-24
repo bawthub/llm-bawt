@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_preclaim import head_candidate
+from llm_bawt.delivery.preclaim import head_candidate
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_steer_order_pg import _send
 from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)

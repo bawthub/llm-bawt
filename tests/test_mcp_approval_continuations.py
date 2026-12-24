@@ -148,7 +148,7 @@ class FakeTurnStore:
             return fence(conn)
 
     def reserve_idle_turn(self, *, fence=None, **kwargs):
-        from llm_bawt.service.turn_admission import AdmissionFenceLost, TargetBusy
+        from llm_bawt.delivery.turn_admission import AdmissionFenceLost, TargetBusy
 
         if not self._holds(fence):
             raise AdmissionFenceLost(f"claim for turn '{kwargs['turn_id']}' is no longer held")

@@ -6,7 +6,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, text
 
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory import history_read_cursor as hrc
 from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.utils import db

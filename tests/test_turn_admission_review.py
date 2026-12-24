@@ -134,7 +134,7 @@ def test_stale_stream_cannot_consume_successor_reservation(monkeypatch):
     from sqlmodel import Session
 
     from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
-    from llm_bawt.service.turn_admission import AdmissionFenceLost, turn_request_extensions
+    from llm_bawt.delivery.turn_admission import AdmissionFenceLost, turn_request_extensions
     from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 
     approvals = base._store()

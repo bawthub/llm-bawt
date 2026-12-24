@@ -2,7 +2,7 @@
 
 A quiesce job's gate roster (``gate_members``) says which runs must be asked
 to stop. The producer turns each member that needs asking into a link to a
-control-lane delivery (``inter_bot_control_lane``). From then on the delivery
+control-lane delivery (``delivery.control_lane``). From then on the delivery
 dispatcher owns the ask: claim, steer under ``DeliveryControlGrant``, retry and
 settle. The producer itself has no claim, lease, retry, backoff, attempts or
 CAS. It runs in the app on the dispatcher leader's sweep (``LeaderSidePumps``).
@@ -40,7 +40,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import text as sa_text
 
-from ..inter_bot_control_lane import (
+from ..delivery.control_lane import (
     ABSORBING_SQL,
     CONTROL_LANE,
     control_metadata,
@@ -48,9 +48,9 @@ from ..inter_bot_control_lane import (
     pin_matches,
 )
 from ..steer_capabilities import NEXT, encode_caps
-from .system_gate_admission import LIVE_MEMBER_SQL, control_target
-from .turn_admission import lock_target
-from .turn_gates import REVOKED_UNSTARTED, ensure_gate_schema
+from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
+from ..delivery.turn_admission import lock_target
+from ..delivery.turn_gates import REVOKED_UNSTARTED, ensure_gate_schema
 
 log = logging.getLogger(__name__)
 

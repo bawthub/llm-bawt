@@ -135,7 +135,7 @@ def protocol_delivery(delivery_store, monkeypatch):  # noqa: F811
 
 
 def test_hold_requeue_reclaim_and_consume_preserves_producer_assistant_id(protocol_delivery):
-    from llm_bawt.service.turn_admission import AdmissionClaim, revoke_reservation
+    from llm_bawt.delivery.turn_admission import AdmissionClaim, revoke_reservation
     from llm_bawt.service.turn_logs import TurnLogStore
     from tests.test_turn_terminal_protocol import read
 
@@ -170,7 +170,7 @@ def test_hold_requeue_reclaim_and_consume_preserves_producer_assistant_id(protoc
 
 @pytest.mark.parametrize("action", ["stop", "fail"])
 def test_terminal_producer_outcome_freezes_unconsumed_reservation(protocol_delivery, action):
-    from llm_bawt.service.turn_admission import revoke_reservation
+    from llm_bawt.delivery.turn_admission import revoke_reservation
     from tests.test_turn_terminal_protocol import read
 
     store, delivery, claim, _ = protocol_delivery

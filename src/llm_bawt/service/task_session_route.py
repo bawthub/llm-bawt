@@ -225,7 +225,7 @@ def _remote_aliases(task_ref: str) -> list[str]:
     try:
         import asyncio
 
-        from ..inter_bot_auto_delivery import resolve_task_aliases
+        from ..delivery.auto import resolve_task_aliases
 
         return [n.upper() for n in asyncio.run(resolve_task_aliases(task_ref)) if n]
     except Exception:

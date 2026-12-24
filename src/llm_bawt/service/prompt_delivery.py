@@ -12,11 +12,13 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from ..bot_types import NATIVE_TURN
-from ..inter_bot_delivery import DeliveryRecord
+from ..delivery.store import DeliveryRecord
 from ..delivery.notice import send_system_notice
 from ..delivery.settle import CANCELLED, QUEUED, settle
-from ..inter_bot_delivery_ledger import scheduler_sender_id
-from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
+from ..delivery.ledger import scheduler_sender_id
+from ..delivery.prompt_capabilities import (
+    CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target,
+)
 from .prompt_delivery_state import gate_reason, receipt, schedule_author, transition
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import PromptScheduleStore
@@ -124,12 +126,12 @@ class PromptDeliveryWorker:
         # Dispatch takes target -> job -> delivery; this transaction now takes
         # target before the job row and shares its connection with enqueue.
         with Session(self.engine) as session, session.begin():
-            from .turn_admission import lock_target
+            from ..delivery.turn_admission import lock_target
 
             # claim_next takes target -> schedule row. Match that order before
             # _rows locks the schedule; enqueue joins this same transaction.
             lock_target(session.connection(), snapshot["bot_id"])
-            from .system_gate_admission import schedule_held
+            from ..delivery.system_gate_admission import schedule_held
 
             if schedule_held(session.connection(), snapshot["bot_id"]):
                 # A live system gate: a held no-op. The occurrence stays pending
@@ -438,7 +440,7 @@ class PromptDeliveryWorker:
                     scope = (f"occurrence:{run_id}" if snapshot["clear_context"] else
                              f"schedule:{job.id}:bot:{snapshot['bot_id']}:owner:{snapshot['owner_user_id']}"
                              + (f":model:{model}" if snapshot.get("target_mode") == "auto" else ""))
-                    from .turn_admission import lock_target
+                    from ..delivery.turn_admission import lock_target
 
                     # Both card names are fetched before the target lock.
                     aliases = (None if occurrence.session_id or not snapshot.get("task_id")

@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.inter_bot_batch import enabled
+from llm_bawt.delivery.batch import enabled
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from tests.delivery_support import fail_queued
 from tests.test_delivery_claim_gate_pg import _enqueue

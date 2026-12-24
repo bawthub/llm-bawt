@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from llm_bawt.service.session_lifecycle.admission import accept_session_binding
-from llm_bawt.service.turn_admission import AdmissionFenceLost
+from llm_bawt.delivery.turn_admission import AdmissionFenceLost
 
 
 @pytest.fixture

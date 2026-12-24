@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.steer_order import queued_send_ahead

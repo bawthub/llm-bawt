@@ -68,7 +68,7 @@ def check_route_claim(conn, candidate: dict, config) -> dict | None:
             except ValueError as exc:
                 reason = reason or str(exc)
     if reason:
-        from .inter_bot_delivery import InterBotDeliveryStore
+        from .delivery.store import InterBotDeliveryStore
 
         InterBotDeliveryStore.cancel_unaccepted_locked(conn, candidate, reason)
         return None

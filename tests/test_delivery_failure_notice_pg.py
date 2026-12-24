@@ -13,13 +13,13 @@ from sqlalchemy import text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.bot_session_state import BotSessionState
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.inter_bot_failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin
 from llm_bawt.memory.postgresql import (
     PARENT_TABLES, _sanitize_table_name, ensure_bot_partitions, partition_name,
 )
-from llm_bawt.service.delivery_failure_notice import FailureNoticePump
-from llm_bawt.service.delivery_failure_notice import PROMPT_KEY
+from llm_bawt.delivery.failure_notice import FailureNoticePump
+from llm_bawt.delivery.failure_notice import PROMPT_KEY
 from llm_bawt.task_turn_context import TaskTurnContext
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.delivery_support import fail_queued
@@ -484,7 +484,7 @@ def test_open_or_successful_owning_turn_never_produces_a_failure_notice(notices,
 
 
 def test_manual_retry_preserves_origin_but_not_the_parent_decision(notices):
-    from llm_bawt.inter_bot_delivery_retry import retry_failed_delivery
+    from llm_bawt.delivery.retry import retry_failed_delivery
 
     source, _ = _send(notices)
     assert fail_queued(notices.deliveries, source.id, "first failure")
@@ -517,7 +517,7 @@ def _killed_by_restart(notices):
 
 @pytest.mark.parametrize("ends", ["delivered", "failed"])
 def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends):
-    from llm_bawt.inter_bot_delivery_retry import restart_retry_delivery
+    from llm_bawt.delivery.retry import restart_retry_delivery
 
     source = _killed_by_restart(notices)
     # Invoke the existing retry producer explicitly in the fixture. The
@@ -547,8 +547,8 @@ def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends
 
 @pytest.mark.parametrize("deferred", [False, True])
 def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(notices, deferred):
-    from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
-    from llm_bawt.inter_bot_delivery_retry import _defer_restart_retry
+    from llm_bawt.delivery.lease_recovery import RESTART_RETRY_PENDING
+    from llm_bawt.delivery.retry import _defer_restart_retry
 
     source = _killed_by_restart(notices)
     with notices.store.engine.begin() as conn:
@@ -564,7 +564,7 @@ def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(
 
 
 def test_failure_notice_is_queued_under_a_deny_gate_and_claims_only_after_release(notices):
-    from llm_bawt.service.turn_gates import GateScope, release_gates
+    from llm_bawt.delivery.turn_gates import GateScope, release_gates
     from tests.test_turn_gates_pg import _activate, _spec
 
     source, _ = _send(notices)

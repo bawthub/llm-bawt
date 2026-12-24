@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.service.schemas import ChatCompletionRequest
-from llm_bawt.service.turn_admission import (
+from llm_bawt.delivery.turn_admission import (
     AdmissionClaim,
     AdmissionFenceLost,
     SystemGateRefused,
@@ -25,7 +25,7 @@ from llm_bawt.service.turn_admission import (
     activate_hold,
     lock_target,
 )
-from llm_bawt.service.turn_gates import (
+from llm_bawt.delivery.turn_gates import (
     GateActor,
     GateScope,
     GateSpec,
@@ -105,7 +105,7 @@ def _activate(store, spec):
 
 
 def _blocks(store, bot, kind="save_turn", turn_id=None):
-    from llm_bawt.service.turn_admission import lock_target
+    from llm_bawt.delivery.turn_admission import lock_target
 
     with store.engine.begin() as conn:
         lock_target(conn, bot)
@@ -159,7 +159,7 @@ def _members(store, gate_id):
 
 
 def _claimed_delivery(ctx, bot, **enqueue):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     deliveries = InterBotDeliveryStore(ctx.store.config)
     sender = f"test-gate-sender-{uuid.uuid4().hex}"
@@ -406,7 +406,7 @@ def test_b4_hold_of_a_rearmed_delivery_releases_only_its_reservation(gated):
 
 @pytest.mark.integration
 def test_activation_takes_target_locks_in_sorted_order(gated):
-    from llm_bawt.service.turn_admission import lock_target
+    from llm_bawt.delivery.turn_admission import lock_target
 
     store = gated.store
     first_bot, second_bot = gated.bot(), gated.bot()
@@ -771,7 +771,7 @@ def _drain(store, gate_id):
     "UPDATE gate_members SET ack_note = ack_note WHERE false",  # an open writer
 ])
 def test_bootstrap_on_a_migrated_schema_waits_on_no_open_transaction(gated, holder_sql):
-    from llm_bawt.service.turn_gates import (
+    from llm_bawt.delivery.turn_gates import (
         _GATE_RELATIONS,
         _MEMBER_ADDED_COLUMNS,
         _MEMBER_RETIRED_COLUMNS,
@@ -880,7 +880,7 @@ def _member_columns(conn):
 @pytest.mark.integration
 def test_bootstrap_contracts_a_pre_s4_roster_and_keeps_its_rows(gated):
     """TASK-1431 S4: a table still carrying the B3 pump's six columns loses them; rows survive."""
-    from llm_bawt.service.turn_gates import _MEMBER_RETIRED_COLUMNS, bootstrap_gate_schema
+    from llm_bawt.delivery.turn_gates import _MEMBER_RETIRED_COLUMNS, bootstrap_gate_schema
 
     store, bot = gated.store, gated.bot()
     turn = _open(store, bot)

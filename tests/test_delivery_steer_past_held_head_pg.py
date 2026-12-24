@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_preclaim import WAITING_FOR_TURN_END
+from llm_bawt.delivery.preclaim import WAITING_FOR_TURN_END
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)
 
@@ -86,7 +86,7 @@ def test_an_unsteerable_run_lets_nothing_pass(gated):
     assert _state(deliveries, held.id)["last_error"] is None
 
 def _from_same_sender(gated, held, bot, message):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     deliveries = InterBotDeliveryStore(gated.store.config)
     with deliveries.engine.connect() as conn:

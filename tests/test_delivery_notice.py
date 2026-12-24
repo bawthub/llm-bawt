@@ -79,6 +79,6 @@ def test_nothing_else_queues_system_messages_by_hand():
                if re.search(r"sender_bot_id=SYSTEM_BOT_ID,", path.read_text())}
     assert by_hand == {
         "delivery/notice.py",
-        "inter_bot_control_lane.py",      # a control row, on its own lane
+        "delivery/control_lane.py",      # a control row, on its own lane
         "service/setup_orientation.py",   # a new user's first chat, not a notice
     }

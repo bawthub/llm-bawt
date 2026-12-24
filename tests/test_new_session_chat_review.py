@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import AdmissionUnavailable
+from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 from tests.test_nonstream_turn_execution import _claimed, _isolate, _service
 
 __all__ = ["_isolate"]

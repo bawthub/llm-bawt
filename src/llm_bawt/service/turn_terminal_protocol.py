@@ -77,7 +77,7 @@ def consume_protocol_reservation(connection, *, turn_id: str, bot_id: str, user_
 
     A consumed ID can never be rearmed.
     """
-    from .turn_admission import AdmissionFenceLost
+    from ..delivery.turn_admission import AdmissionFenceLost
 
     row = connection.execute(select(TurnLog.__table__).where(TurnLog.id == turn_id)
                              .with_for_update()).mappings().one()
@@ -259,7 +259,7 @@ class TurnTerminalProtocol:
         """
         if not session_id or session_id != session_id.strip() or len(session_id) > 36:
             raise ValueError("history binding requires a canonical session ID")
-        from .turn_admission import lock_target
+        from ..delivery.turn_admission import lock_target
 
         with Session(self.engine) as session:
             bot_id = session.exec(select(TurnLog.bot_id).where(TurnLog.id == lease.turn_id)).first()

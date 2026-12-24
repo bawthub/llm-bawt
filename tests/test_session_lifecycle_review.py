@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from llm_bawt.service.session_lifecycle.admission import accept_session_binding
 from llm_bawt.service.session_lifecycle.intent import NewSessionResult
-from llm_bawt.service.turn_admission import AdmissionFenceLost
+from llm_bawt.delivery.turn_admission import AdmissionFenceLost
 from tests.test_session_lifecycle_admission import engine, pointer  # noqa: F401
 
 

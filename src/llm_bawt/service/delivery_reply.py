@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable
 
-from ..inter_bot_delivery_steer_fence import USER_CANCELLED
+from ..delivery.steer_fence import USER_CANCELLED
 
 # Ordinary agent admission never answers inline: it returns one of these
 # receipts. Every consumer recognizes them through this single definition.
@@ -105,7 +105,7 @@ def resolve_delivery_reply(
     ):
         raise DeliveryReplyMismatch("delivery receipt does not match the original request")
     if record.status == "FAILED":
-        from ..inter_bot_delivery_retry import verified_retry_child
+        from ..delivery.retry import verified_retry_child
 
         child = verified_retry_child(deliveries, record)
         if child is not None and child.target_bot_id == bot_id:
@@ -136,7 +136,7 @@ def resolve_delivery_reply(
 
 
 def _voice_binding(record: Any, turn: Any) -> dict[str, Any]:
-    from .inter_bot_dispatcher_steer import SteerGeneration
+    from ..delivery.dispatcher_steer import SteerGeneration
 
     return {"turn_id": turn.id, "run_request_id": turn.agent_request_id,
             "steer_rpc_id": SteerGeneration.of(record).request_id}

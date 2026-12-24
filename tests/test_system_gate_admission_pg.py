@@ -11,16 +11,16 @@ import uuid
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.service.system_gate_admission import SteerGateRefused, check_steer
-from llm_bawt.service.turn_admission import SystemGateRefused
-from llm_bawt.service.turn_gates import GateScope
+from llm_bawt.delivery.system_gate_admission import SteerGateRefused, check_steer
+from llm_bawt.delivery.turn_admission import SystemGateRefused
+from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
 
 def _deliveries(ctx):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     return InterBotDeliveryStore(ctx.store.config)
 

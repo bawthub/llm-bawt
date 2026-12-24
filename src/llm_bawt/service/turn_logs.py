@@ -24,7 +24,7 @@ from .turn_log_schema import (  # noqa: F401 — re-exported for existing import
     _extract_trigger_id,
 )
 from .turn_usage import encode_token_usage
-from .turn_admission import (
+from ..delivery.turn_admission import (
     RESERVED,
     AdmissionClaim,
     AdmissionUnavailable,
@@ -40,7 +40,7 @@ from .turn_admission import (
     release_reservation,
     reserve_turn,
 )
-from .turn_gates import GateActor, ensure_gate_schema, gate_blocks, pin_member_request
+from ..delivery.turn_gates import GateActor, ensure_gate_schema, gate_blocks, pin_member_request
 
 logger = logging.getLogger(__name__)
 

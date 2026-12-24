@@ -488,7 +488,7 @@ def list_turn_logs(
     live_phases = getattr(service, "_live_turn_phases", None)
     steer_caps_by_turn = _in_flight_steer_caps(service, rows)
     # Enrich, never filter: another-session busy work must not look idle.
-    from ..steer_session import owned_turn_sessions
+    from ...delivery.steer_session import owned_turn_sessions
 
     try:
         active_sessions = owned_turn_sessions(

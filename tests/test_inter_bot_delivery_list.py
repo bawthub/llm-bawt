@@ -12,12 +12,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.inter_bot_delivery_query import (
+from llm_bawt.delivery.query import (
     IN_FLIGHT_STATUSES,
     DeliveryListFilter,
     parse_statuses,
 )
-from llm_bawt.inter_bot_delivery_record import DeliveryRecord
+from llm_bawt.delivery.record import DeliveryRecord
 from llm_bawt.mcp_server import server  # noqa: F401  # registers tools; import first
 from llm_bawt.mcp_server import inter_bot_tools  # noqa: E402
 from llm_bawt.service.routes import inter_bot_deliveries as routes

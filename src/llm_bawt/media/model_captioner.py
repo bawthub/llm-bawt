@@ -59,7 +59,7 @@ def _ask_check(client: Any) -> str:
 
 
 def _known(config: Any, ref: str) -> bool | None:
-    from ..inter_bot_images import endpoint_accepts_images
+    from ..delivery.images import endpoint_accepts_images
 
     try:
         return endpoint_accepts_images(config.ensure_model_catalog().resolve_endpoint(ref, harness="background"))

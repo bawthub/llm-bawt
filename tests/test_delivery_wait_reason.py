@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from llm_bawt.service.delivery_wait_reason import reason_for
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnDecision
-from llm_bawt.service.turn_gates import GateBlock
+from llm_bawt.delivery.turn_gates import GateBlock
 
 NOW = datetime.now(timezone.utc)
 

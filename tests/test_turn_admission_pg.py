@@ -14,7 +14,7 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.service import session_resumption as receipts
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.turn_admission import AdmissionClaim, AdmissionFenceLost, TargetBusy
+from llm_bawt.delivery.turn_admission import AdmissionClaim, AdmissionFenceLost, TargetBusy
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_admission import _mcp_claim
@@ -132,7 +132,7 @@ def test_protocol_admission_lease_and_marker_rollback_with_the_shared_transactio
 @pytest.mark.integration
 @pytest.mark.parametrize("committed", [False, True], ids=["binding", "committed"])
 def test_durable_retry_reservation_never_rearms_a_protocol_attempt(pg_turns, committed):
-    from llm_bawt.service.turn_admission import write_reservation
+    from llm_bawt.delivery.turn_admission import write_reservation
     from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 
     turns, bot = pg_turns
@@ -154,7 +154,7 @@ def test_durable_retry_reservation_never_rearms_a_protocol_attempt(pg_turns, com
 
 @pytest.mark.integration
 def test_ordinary_agent_starts_enqueue_atomically_and_claim_fifo(pg_turns):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 
     turns, bot = pg_turns
@@ -227,7 +227,7 @@ def test_ordinary_agent_starts_enqueue_atomically_and_claim_fifo(pg_turns):
 
 
 def _voice_queue(rig):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
     from llm_bawt.service.turn_logs import TurnLogStore
 
@@ -318,7 +318,7 @@ def test_voice_steers_next_past_same_authors_typed_wait_without_changing_author(
     assert claimed.author == AuthorReference.user(rig.user)
     steer = AsyncMock(return_value=SimpleNamespace(ok=True, persisted=True))
     monkeypatch.setattr(chat, "steer_active_turn", steer)
-    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda record: "")
+    monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda record: "")
     service = SimpleNamespace(config=rig.config)
     dispatcher = InterBotDeliveryDispatcher(service)
     asyncio.run(dispatcher._steer(claimed))
@@ -349,7 +349,7 @@ def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeyp
     assert claimed.target_turn_id == rig.turn_id and turns.get_turn(first.turn_id) is None
     steer = AsyncMock(return_value=SimpleNamespace(ok=True, persisted=True))
     monkeypatch.setattr(chat, "steer_active_turn", steer)
-    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda record: "")
+    monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda record: "")
     asyncio.run(InterBotDeliveryDispatcher(SimpleNamespace(config=rig.config))._steer(claimed))
     sent = steer.await_args.args[1]
     assert sent.message_id == first_req.user_message_id and sent.priority == "next"
@@ -695,8 +695,8 @@ def test_voice_receipt_without_steer_stays_its_own_turn_when_target_readies(rig)
 @pytest.mark.integration
 @pytest.mark.parametrize("mode,gate", [("hold", "quiesce"), ("deny", "freeze")])
 def test_voice_system_hold_receipt_does_not_promise_steering(rig, mode, gate):
-    from llm_bawt.service.turn_admission import activate_hold
-    from llm_bawt.service.turn_gates import GateScope, GateSpec
+    from llm_bawt.delivery.turn_admission import activate_hold
+    from llm_bawt.delivery.turn_gates import GateScope, GateSpec
 
     _, deliveries, queue = _voice_queue(rig)
     owner = f"test-voice-{uuid.uuid4().hex}"
@@ -731,11 +731,11 @@ def test_spoken_new_remains_ordered_reset_and_preserves_internal_sender(rig):
 
 @pytest.mark.integration
 def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
     from llm_bawt.service.session_lifecycle.admission import accept_session_binding
-    from llm_bawt.service.steer_session import owned_turn_sessions
+    from llm_bawt.delivery.steer_session import owned_turn_sessions
     from llm_bawt.service.turn_logs import TurnLogStore
 
     turns = TurnLogStore(rig.config)
@@ -829,7 +829,7 @@ def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig)
 
 @pytest.mark.integration
 def test_idle_http_ack_survives_dispatcher_crash_before_bridge_send(pg_turns):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 
     turns, bot = pg_turns
@@ -920,7 +920,7 @@ def test_terminal_takeover_blocks_bridge_binding_under_row_lock(pg_turns):
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
 @pytest.mark.parametrize("busy", [False, True], ids=["idle", "busy"])
 def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatch, stream, busy):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
     from tests.test_nonstream_turn_execution import _service
 
@@ -977,7 +977,7 @@ def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatc
 
 @pytest.mark.integration
 def test_ordinary_start_can_commit_or_rollback_with_its_admission_connection(pg_turns):
-    from llm_bawt.service.turn_admission import lock_target
+    from llm_bawt.delivery.turn_admission import lock_target
 
     store, bot = pg_turns
     turn_id = f"turn-{uuid.uuid4().hex}"
@@ -1054,7 +1054,7 @@ def test_any_reservation_fences_start_even_when_not_newest(pg_turns):
 
 @pytest.mark.integration
 def test_delivery_claim_waits_instead_of_steering_ambiguous_or_reserved_targets(pg_turns):
-    from llm_bawt.inter_bot_delivery import STEERING, InterBotDeliveryStore
+    from llm_bawt.delivery.store import STEERING, InterBotDeliveryStore
 
     store, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)
@@ -1088,7 +1088,7 @@ def test_delivery_claim_waits_instead_of_steering_ambiguous_or_reserved_targets(
 
 @pytest.mark.integration
 def test_delivery_consumption_fence_rejects_reclaimed_claim_on_postgres(pg_turns):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.inter_bot_claims import turn_admission_claim
 
     turns, bot = pg_turns
@@ -1130,8 +1130,8 @@ def test_delivery_consumption_fence_rejects_reclaimed_claim_on_postgres(pg_turns
 
 @pytest.mark.integration
 def test_delivery_enqueue_can_share_the_admission_transaction(pg_turns):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-    from llm_bawt.service.turn_admission import lock_target
+    from llm_bawt.delivery.store import InterBotDeliveryStore
+    from llm_bawt.delivery.turn_admission import lock_target
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)
@@ -1164,9 +1164,9 @@ def test_delivery_enqueue_can_share_the_admission_transaction(pg_turns):
 
 @pytest.mark.integration
 def test_delivery_claim_fence_locks_out_concurrent_requeue(pg_turns):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.inter_bot_claims import turn_admission_claim
-    from llm_bawt.service.turn_admission import lock_target
+    from llm_bawt.delivery.turn_admission import lock_target
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)
@@ -1249,7 +1249,7 @@ def pg_approvals(pg_turns):
 
 @pytest.mark.integration
 def test_superseded_claim_can_neither_reserve_nor_release(pg_approvals):
-    from llm_bawt.service.turn_admission import AdmissionFenceLost
+    from llm_bawt.delivery.turn_admission import AdmissionFenceLost
 
     store, bot, approvals, request_id = pg_approvals
     old = _mcp_claim(approvals, request_id=request_id)
@@ -1322,7 +1322,7 @@ def test_claim_fence_serializes_a_concurrent_reclaim(pg_approvals):
 
 
 def _claimed_delivery(store, bot, sender, *, metadata=None):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     deliveries = InterBotDeliveryStore(store.config)
     record, _ = deliveries.enqueue(
@@ -1403,7 +1403,7 @@ def test_requeue_metadata_merge_is_ignored_when_stop_cancels(pg_turns):
 def test_tool_start_does_not_wait_on_a_locked_parent_turn(pg_turns):
     """A tool-start FK can coexist with an app writer's non-key row lock."""
     from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
-    from llm_bawt.service.turn_admission import fence_consumption
+    from llm_bawt.delivery.turn_admission import fence_consumption
 
     turns, bot = pg_turns
     turn_id = _open(turns, bot)
@@ -1447,7 +1447,7 @@ def test_reservation_delete_lock_excludes_concurrent_tool_start(pg_turns):
     from sqlmodel import Session
 
     from llm_bawt.service.tool_call_store import ToolCallStore
-    from llm_bawt.service.turn_admission import _LockedReservation, _lock_open_reservation
+    from llm_bawt.delivery.turn_admission import _LockedReservation, _lock_open_reservation
 
     turns, bot = pg_turns
     turn_id = f"turn-approval-{uuid.uuid4().hex}"

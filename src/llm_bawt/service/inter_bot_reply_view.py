@@ -15,7 +15,7 @@ class ReplyViewMismatch(ValueError):
 def _requester(record: Any) -> tuple[str | None, str | None]:
     """Who asked for this delivery: its author, or for a system-authored
     restart-retry child (TASK-1231B) the verified author of the original."""
-    from ..inter_bot_delivery_retry import retry_original_author
+    from ..delivery.retry import retry_original_author
 
     original = retry_original_author(record)
     if original is not None:

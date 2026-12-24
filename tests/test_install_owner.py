@@ -15,9 +15,9 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine, select
 
 from llm_bawt import default_user
-from llm_bawt.inter_bot_delivery_ledger import delivery_audience
-from llm_bawt.inter_bot_delivery_record import DeliveryRecord
-from llm_bawt.inter_bot_delivery_user import resolve_delivery_user
+from llm_bawt.delivery.ledger import delivery_audience
+from llm_bawt.delivery.record import DeliveryRecord
+from llm_bawt.delivery.user import resolve_delivery_user
 from llm_bawt.mcp_server import server as _server  # noqa: F401  (registers the tools; import first)
 from llm_bawt.mcp_server import inter_bot_tools, self_model_tools
 from llm_bawt.mcp_server.task_association import (

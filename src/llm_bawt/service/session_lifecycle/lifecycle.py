@@ -20,10 +20,10 @@ from ...bot_tags import BotTags
 from ...bot_types import durable_agent_backend
 from ...bots import BotManager
 from ...delivery.settle import FAILED, QUEUED, settle
-from ...inter_bot_delivery_record import DeliveryRecord
+from ...delivery.record import DeliveryRecord
 from ..jobs.cache_reset_protection import CACHE_WRITE_HOLD
 from ..jobs.idle_context_candidates import IdleContextCandidates
-from ..turn_admission import SIDE_LANE, classify_target, lock_target
+from ...delivery.turn_admission import SIDE_LANE, classify_target, lock_target
 from .intent import Admission, Continuity, NewSessionIntent, NewSessionResult, Origin, Outcome, Stage
 
 

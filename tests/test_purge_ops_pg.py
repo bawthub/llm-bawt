@@ -252,7 +252,7 @@ def test_a_purged_cards_stored_resolution_and_tool_card_carry_the_cancelled_resu
 
 def test_one_query_by_run_id_rebuilds_the_purge_report(stores, private_app_pg):
     """Snark ruling (a): every row a purge writes carries its actor and run id."""
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.recovery.audit import rows_for_run
 
     InterBotDeliveryStore(private_app_pg)  # rows_for_run reads every stamped table

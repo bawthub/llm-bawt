@@ -17,7 +17,7 @@ from llm_bawt.ops.release_store import ReleaseStore
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.service.commit_wake import WAKE_CHANNEL
 from llm_bawt.service.state_events import StateWatcher
-from llm_bawt.service.user_stop_hold import open_or_extend, resume
+from llm_bawt.delivery.user_stop_hold import open_or_extend, resume
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -33,7 +33,7 @@ class _Subscriber:
 
 @pytest.fixture
 def stores(private_app_pg):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 
     engine = OpsStore(private_app_pg).engine

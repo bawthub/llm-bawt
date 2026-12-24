@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..bot_identities import SYSTEM_BOT_ID
-from ..inter_bot_delivery_record import DeliveryRecord
-from ..inter_bot_steer_only import STEER_ONLY_KEY
+from .record import DeliveryRecord
+from .steer_only import STEER_ONLY_KEY
 from ..utils.db import is_postgresql
 
 log = logging.getLogger(__name__)

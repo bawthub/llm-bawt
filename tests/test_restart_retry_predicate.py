@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from agent_bridge.abort_contract import HOST_SHUTDOWN
-from llm_bawt import inter_bot_delivery_retry as retry
-from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+from llm_bawt.delivery import retry
+from llm_bawt.delivery.retry import restart_abort_cause
 from llm_bawt.prompt_synced_defaults import shipped_body
 
 ENDED = datetime(2026, 10, 22, 0, 26, 22, tzinfo=timezone.utc)

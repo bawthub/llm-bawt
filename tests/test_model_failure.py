@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from llm_bawt.inter_bot_failure import failure_code
+from llm_bawt.delivery.failure import failure_code
 from llm_bawt.service import model_failure as mf
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 

@@ -17,9 +17,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_delivery import DELIVERED, DISPATCHING, QUEUED, STEERING
+from llm_bawt.delivery.store import DELIVERED, DISPATCHING, QUEUED, STEERING
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
+from llm_bawt.delivery.dispatcher_steer import SteerGeneration
 from llm_bawt.service.turn_logs import TurnLogStore
 from tests.hang_guard import finishes
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
@@ -36,7 +36,7 @@ def rig(delivery_store, monkeypatch):  # noqa: F811
     third, _ = _enqueue(store, sender, target, "after that")
     bridge = _Bridge(registers_after=None, delivery_id=second.id)
     monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", bridge.steer_active_turn)
-    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda _r: None)
+    monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     # Backoff is unit-tested; here each requeue is claimable at once.
     monkeypatch.setattr(SteerGeneration, "backoff_seconds", staticmethod(lambda _n: 0.0))
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
@@ -236,7 +236,8 @@ def test_a_backend_that_cannot_steer_settles_steer_only_even_while_busy(delivery
 @pytest.fixture
 def batches(delivery_store, monkeypatch):  # noqa: F811
     """The real batch loop and ledger; ``_admit_one`` reduced to its enqueue."""
-    from llm_bawt import bot_tags, inter_bot_send as send
+    from llm_bawt import bot_tags
+    from llm_bawt.delivery import send
     from llm_bawt.bot_tags.facade import TagSnapshot
     from llm_bawt.message_authorship import AuthorReference
 

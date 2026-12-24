@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.inter_bot_dispatcher_steer import (
+from llm_bawt.delivery.dispatcher_steer import (
     NOT_READY_BOUND,
     SteerGeneration,
 )
@@ -234,7 +234,7 @@ class _Store:
 
 def _dispatcher(monkeypatch, bridge: _Bridge, *, turns: dict | None = None):
     monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", bridge.steer_active_turn)
-    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda _r: None)
+    monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     turns = turns if turns is not None else {TARGET: SimpleNamespace(ended_at=None, status="streaming")}
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.service = SimpleNamespace(

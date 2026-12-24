@@ -5,7 +5,7 @@ for a set of already-visible bots. Every value comes from the subsystem
 that owns it, never re-derived here:
 
 * turn: ``turn_admission.classify_targets`` (the admission classifier);
-* queued deliveries: ``inter_bot_delivery_query.in_flight_by_target``;
+* queued deliveries: ``delivery.query.in_flight_by_target``;
 * gate: ``turn_gates.covering_gates`` (strictest live gate, as admission picks);
 * pending approvals: ``approval_request_store.pending_counts_by_bot``;
 * session: ``BotSessionState.resolve_many`` (the ``last_session_id`` pointer);
@@ -109,7 +109,7 @@ class BotLiveStateReader:
 
     @staticmethod
     def _turns(conn, slugs: list[str]) -> Mapping[str, Any]:
-        from .service.turn_admission import classify_targets
+        from .delivery.turn_admission import classify_targets
 
         states = classify_targets(conn, slugs)
         turns = {}
@@ -156,7 +156,7 @@ class BotLiveStateReader:
 
     @staticmethod
     def _queues(conn, slugs: list[str]) -> Mapping[str, Any]:
-        from .inter_bot_delivery_query import in_flight_by_target
+        from .delivery.query import in_flight_by_target
 
         queued = in_flight_by_target(conn, slugs)
         return {
@@ -167,7 +167,7 @@ class BotLiveStateReader:
 
     @staticmethod
     def _gates(conn, bots: list[BotIdentity]) -> Mapping[str, Any]:
-        from .service.turn_gates import covering_gates
+        from .delivery.turn_gates import covering_gates
 
         covered = covering_gates(conn, {bot.slug: (bot.bot_type, bot.agent_backend) for bot in bots})
         return {

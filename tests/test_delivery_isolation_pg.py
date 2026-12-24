@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.inter_bot_delivery_claim import MAX_CLAIM_ERRORS
-from llm_bawt.inter_bot_delivery_recovery import DeliveryLeaseRecovery
-from llm_bawt.service import gate_steer_escalation
+from llm_bawt.delivery.claim import MAX_CLAIM_ERRORS
+from llm_bawt.delivery.lease_recovery import DeliveryLeaseRecovery
+from llm_bawt.delivery import gate_steer_escalation
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

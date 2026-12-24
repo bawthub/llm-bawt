@@ -8,12 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_wait_admission import (
+from llm_bawt.delivery.wait_admission import (
     TARGET_WAIT_IN_PROGRESS,
     WAIT_WOULD_DEADLOCK,
     WaitAdmissionRefused,
 )
-from llm_bawt.service.turn_admission import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import gated  # noqa: F401
 
@@ -27,7 +27,7 @@ def _name(ctx, role):
 
 
 def _send(ctx, sender, target, *, waited=True, connection=None):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     payload = {"messages": [{"role": "user", "content": "hi"}], "bot_id": target, "user": "operator"}
     if waited:

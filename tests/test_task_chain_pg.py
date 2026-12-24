@@ -20,7 +20,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def chain(private_app_pg):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.task_chain.checker import ChainChecker

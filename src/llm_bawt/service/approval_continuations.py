@@ -14,7 +14,7 @@ from uuid import NAMESPACE_URL, uuid5
 from ..approval_policies import KIND_HARNESS, KIND_MCP, REQ_APPROVED, REQ_DENIED, REQ_CANCELLED, REQ_RESPONDED, CONT_DISPATCHING
 from ..approval_models import CONT_DELIVERED, CONT_FAILED, CONTINUATION_LEASE_SECONDS, OPS_RUN_TOOL, REQ_SUPERSEDED, _as_aware_utc, _utcnow, is_approved_ops_run
 from ..approval_request_store import _continuation_id
-from ..inter_bot_delivery_retry import bridge_command_never_sent
+from ..delivery.retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
 from ..sessions.persistence import is_private_session
 from ..mcp_result_envelope import (
@@ -32,7 +32,7 @@ from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuati
 from .tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
 from .run_stream_retention import shorten_settled_runs
-from .turn_admission import RESERVED, TargetBusy, turn_request_extensions
+from ..delivery.turn_admission import RESERVED, TargetBusy, turn_request_extensions
 
 
 def _continuation_guidance(

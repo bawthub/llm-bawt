@@ -77,7 +77,7 @@ def exit_proven(row: Any) -> tuple[bool, str]:
     A missing, mismatched or unconfirmed ``execution_exit`` stamp is no proof:
     the turn then gets the ordinary failure notice, never a follow-up.
     """
-    from .turn_gates import EXECUTION_EXIT_KEY, execution_exit_drains
+    from ..delivery.turn_gates import EXECUTION_EXIT_KEY, execution_exit_drains
     from .turn_termination import turn_payload
 
     record = turn_payload(getattr(row, "request_json", None)).get(EXECUTION_EXIT_KEY)

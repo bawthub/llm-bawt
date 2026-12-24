@@ -40,7 +40,7 @@ def cutoff_of(row: Mapping[str, Any] | None) -> TurnCutoff | None:
     """The system cut-off that ended ``row``, or ``None`` for any other end."""
     if not row or row.get("ended_at") is None:
         return None
-    from .inter_bot_delivery_retry import _RowView, restart_abort_cause
+    from .delivery.retry import _RowView, restart_abort_cause
 
     status = row.get("status")
     ended_at = row.get("ended_at")

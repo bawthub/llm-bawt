@@ -6,8 +6,8 @@ from sqlalchemy import text
 from agent_bridge.maintenance import is_new_command
 
 from ...delivery.settle import FAILED, QUEUED, settle, settle_stopped, settle_where
-from ...inter_bot_delivery_ledger import DeliveryTransitionEvents
-from ...inter_bot_delivery_record import DeliveryRecord
+from ...delivery.ledger import DeliveryTransitionEvents
+from ...delivery.record import DeliveryRecord
 from ..turn_terminal_protocol import OBSERVATION_STATES
 from ..turn_terminal_reservations import interrupt_protocol_reservation
 
@@ -90,7 +90,7 @@ class NewSessionRecovery:
         """), params).mappings().one_or_none()
         if row is None:
             return None
-        from ...inter_bot_delivery import InterBotDeliveryStore
+        from ...delivery.store import InterBotDeliveryStore
 
         # Hold the delivery fence, then serialize with Stop's audit writer.
         # Choose once before writing: a transient FAILED would also fire the

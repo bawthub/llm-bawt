@@ -12,7 +12,7 @@ from sqlalchemy import (Column, DateTime, JSON, MetaData, String,
                         Table, create_engine, event, insert, select, text)
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
+from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from llm_bawt.prompt_purge import PromptPurgeGuard
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 

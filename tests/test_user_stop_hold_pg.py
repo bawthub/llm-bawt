@@ -14,8 +14,8 @@ import threading
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.service.turn_admission import activate_hold, lock_target
-from llm_bawt.service.turn_gates import (
+from llm_bawt.delivery.turn_admission import activate_hold, lock_target
+from llm_bawt.delivery.turn_gates import (
     OWNER_OPERATOR,
     GateActor,
     GateScope,
@@ -176,7 +176,7 @@ def test_gate_blocks_exclude_owner_drops_only_that_owner_before_choosing_the_str
 
 
 def _hold(gated, bot, ttl=600):
-    from llm_bawt.service.user_stop_hold import hold_owner, open_or_extend
+    from llm_bawt.delivery.user_stop_hold import hold_owner, open_or_extend
 
     gated.owners.append(hold_owner(bot))
     with gated.store.engine.begin() as conn:
@@ -208,7 +208,7 @@ def _finish(deliveries, record):
 
 
 def _live_hold(gated, bot):
-    from llm_bawt.service.user_stop_hold import hold_owner
+    from llm_bawt.delivery.user_stop_hold import hold_owner
 
     with gated.store.engine.begin() as conn:
         return live_gate_for_owner(conn, hold_owner(bot), fresh=True)
@@ -226,7 +226,7 @@ def _stop(gated, turn_id, source="chat_stop"):
 
 @pytest.mark.integration
 def test_user_chat_runs_past_the_hold_and_the_backlog_waits_for_resume(gated):
-    from llm_bawt.service.user_stop_hold import resume
+    from llm_bawt.delivery.user_stop_hold import resume
 
     bot = gated.bot()
     deliveries, held = _enqueue(gated, bot, "bot backlog")
@@ -332,7 +332,7 @@ def test_a_hold_that_expires_during_the_lock_wait_takes_the_normal_path(gated):
 
 @pytest.mark.integration
 def test_open_or_extend_never_stacks_and_a_released_hold_reopens_as_a_new_generation(gated):
-    from llm_bawt.service.user_stop_hold import HOLD_ALLOW_ACTORS, HOLD_REASON, hold_owner, resume
+    from llm_bawt.delivery.user_stop_hold import HOLD_ALLOW_ACTORS, HOLD_REASON, hold_owner, resume
 
     bot = gated.bot()
     first = _hold(gated, bot, ttl=60)
@@ -354,7 +354,7 @@ def test_open_or_extend_never_stacks_and_a_released_hold_reopens_as_a_new_genera
 
 @pytest.mark.integration
 def test_cancel_all_cancels_only_the_held_rows_and_releases_the_hold(gated):
-    from llm_bawt.service.user_stop_hold import HOLD_CANCEL_REASON, cancel_all, snapshot
+    from llm_bawt.delivery.user_stop_hold import HOLD_CANCEL_REASON, cancel_all, snapshot
 
     bot = gated.bot()
     deliveries, first = _enqueue(gated, bot, "one")
@@ -385,7 +385,7 @@ def test_cancel_all_cancels_only_the_held_rows_and_releases_the_hold(gated):
 
 @pytest.mark.integration
 def test_stop_on_a_reservation_cancels_it_and_holds_the_rest(gated):
-    from llm_bawt.service.user_stop_hold import hold_owner, snapshot
+    from llm_bawt.delivery.user_stop_hold import hold_owner, snapshot
 
     bot = gated.bot()
     deliveries, stopped = _enqueue(gated, bot, "reserved, never started")
@@ -404,7 +404,7 @@ def test_stop_on_a_reservation_cancels_it_and_holds_the_rest(gated):
 
 @pytest.mark.integration
 def test_stop_on_a_started_turn_holds_the_queue(gated):
-    from llm_bawt.service.user_stop_hold import hold_owner
+    from llm_bawt.delivery.user_stop_hold import hold_owner
 
     bot = gated.bot()
     deliveries, running = _enqueue(gated, bot, "started")
@@ -424,7 +424,7 @@ def test_stop_on_a_started_turn_holds_the_queue(gated):
 @pytest.mark.parametrize("source,ttl", [("unknown", 600), ("chat_stop", 0)])
 def test_no_hold_for_a_non_user_stop_or_a_zero_ttl(gated, monkeypatch, source, ttl):
     from llm_bawt import runtime_setting_resolution
-    from llm_bawt.service.user_stop_hold import HOLD_SETTING, hold_owner
+    from llm_bawt.delivery.user_stop_hold import HOLD_SETTING, hold_owner
 
     real = runtime_setting_resolution.resolve_global_runtime_setting
     monkeypatch.setattr(runtime_setting_resolution, "resolve_global_runtime_setting",
@@ -443,7 +443,7 @@ def test_no_hold_for_a_non_user_stop_or_a_zero_ttl(gated, monkeypatch, source, t
 
 @pytest.mark.integration
 def test_a_failed_hold_never_fails_the_stop(gated, monkeypatch):
-    from llm_bawt.service import user_stop_hold
+    from llm_bawt.delivery import user_stop_hold
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("hold store down")

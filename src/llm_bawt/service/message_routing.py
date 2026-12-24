@@ -22,7 +22,7 @@ from ..message_authorship import AuthorReference
 from ..model_catalog import bot_model_ref
 from ..utils.bot_partition import sanitize_table_name
 from ..utils.schema import SchemaBootstrapGuard
-from .turn_admission import classify_target, lock_target
+from ..delivery.turn_admission import classify_target, lock_target
 
 
 class RouteConflict(ValueError):

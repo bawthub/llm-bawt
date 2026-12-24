@@ -9,7 +9,7 @@ import pytest
 
 from llm_bawt import house_pool_config
 from llm_bawt.api_auth.mode import ModeResolver
-from llm_bawt.inter_bot_fanout_limit import FanoutBusy, batch_reader, sender_batch_lock
+from llm_bawt.delivery.fanout_limit import FanoutBusy, batch_reader, sender_batch_lock
 from llm_bawt.integrations.web_fetch import client as web_fetch
 
 

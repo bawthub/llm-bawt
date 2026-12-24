@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from llm_bawt.inter_bot_delivery_ledger import DeliveryTransitionEvents
+from llm_bawt.delivery.ledger import DeliveryTransitionEvents
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.profiles import EntityProfile, EntityType
 from tests.bot_tag_fixtures import clear_tags, make_private
@@ -31,7 +31,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def ledger(gated, monkeypatch):  # noqa: F811  (imported pytest fixture)
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.utils.config import config
 
     gated.deliveries = InterBotDeliveryStore(gated.store.config)
@@ -79,7 +79,7 @@ def _row(conn, delivery_id, *, lock=False):
 
 
 def _cancel(ctx, delivery_id, reason="user_stop"):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     with ctx.deliveries.engine.begin() as conn:
         row = InterBotDeliveryStore.cancel_unaccepted_locked(conn, _row(conn, delivery_id, lock=True), reason)
@@ -297,7 +297,7 @@ def test_staging_one_row_twice_appends_once(ledger):
 
 def test_a_rolled_back_transition_leaves_no_receipt(ledger):
     record, _ = _send(ledger, ledger.bot(), ledger.bot())
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     conn = ledger.deliveries.engine.connect()
     try:
@@ -319,7 +319,7 @@ def test_a_rolled_back_savepoint_drops_only_its_own_rows(ledger):
     kept, _ = _send(ledger, sender, target)
     released, _ = _send(ledger, sender, target)
     dropped, _ = _send(ledger, sender, target)
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     def cancel(conn, record):
         InterBotDeliveryStore.cancel_unaccepted_locked(conn, _row(conn, record.id, lock=True), "user_stop")
@@ -408,7 +408,7 @@ def test_a_bot_created_wakeup_is_the_creators_relay_for_the_owner(ledger, monkey
     """TASK-1790: the scheduler sends it, the creating bot authors it, the owner sees it."""
     from llm_bawt.utils.config import config
 
-    from llm_bawt.inter_bot_delivery_ledger import scheduler_sender_id
+    from llm_bawt.delivery.ledger import scheduler_sender_id
     from llm_bawt.service.inter_bot_delivery_events import delivery_event
 
     monkeypatch.setattr(config, "DEFAULT_USER", f"someone-else-{ledger.tag}", raising=False)
@@ -444,7 +444,7 @@ def test_a_claimed_schedule_owner_never_routes_a_receipt_to_that_user(ledger):
 
 
 def _check_claimed_owner(ledger, victim, bot, target):
-    from llm_bawt.inter_bot_delivery_ledger import scheduler_sender_id
+    from llm_bawt.delivery.ledger import scheduler_sender_id
     from llm_bawt.service.inter_bot_delivery_events import delivery_event
 
     claim = {"prompt_schedule": {"schedule_id": f"j-{ledger.tag}", "owner_user_id": victim}}
@@ -480,7 +480,7 @@ def test_competing_multi_row_cancels_never_deadlock_on_the_event_lock(ledger):
     A still waits on a row lock), B's commit would wait on A's event lock while
     A waits on B's row lock: a deadlock. Appended at commit, B finishes first.
     """
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     sender, target = ledger.bot(), ledger.bot()
     x, _ = _send(ledger, sender, target)
@@ -530,7 +530,7 @@ def test_an_ops_event_never_deadlocks_a_committing_delivery_transition(ledger):
     """
     from types import SimpleNamespace
 
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.ops.events import append_job_transition
     from llm_bawt.system_events import SystemEventEmitter
 

@@ -11,13 +11,13 @@ from typing import Any
 import httpx
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
-from ..inter_bot_auto_delivery import unclaim
-from ..inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
-from ..inter_bot_delivery_retry import fail_claim_with_restart_retry
-from ..inter_bot_delivery_user import resolve_delivery_user
+from ..delivery.auto import unclaim
+from ..delivery.store import DeliveryRecord, InterBotDeliveryStore
+from ..delivery.retry import fail_claim_with_restart_retry
+from ..delivery.user import resolve_delivery_user
 from ..steer_capabilities import bot_steer_caps
 from ..utils.error_text import FailureLog
-from .dispatcher_leadership import (
+from ..delivery.dispatcher_leadership import (
     PROBE_TIMEOUT_SECONDS,
     SESSION_GONE_ERRORS,
     close_quietly,
@@ -25,7 +25,7 @@ from .dispatcher_leadership import (
 )
 from .inter_bot_delivery_log import log_delivery_event
 from .inter_bot_dispatcher_recovery import StartupCheck, StartupRecoveryRunner
-from .inter_bot_dispatcher_steer import (
+from ..delivery.dispatcher_steer import (
     APP_RUN_NOT_READY,
     BRIDGE_RUN_NOT_READY,
     DEFINITIVE_NOT_ACCEPTED,
@@ -662,9 +662,9 @@ class InterBotDeliveryDispatcher:
         return changed
 
     async def _steer(self, record: DeliveryRecord) -> None:
-        from ..inter_bot_control_lane import ControlSteerFailure, DeliveryControlGrant
+        from ..delivery.control_lane import ControlSteerFailure, DeliveryControlGrant
         from ..sessions.private_prompts import PRIVATE_PROMPTS, PrivatePromptLost
-        from .system_gate_admission import SteerGateRefused
+        from ..delivery.system_gate_admission import SteerGateRefused
 
         # TASK-1431: a control row steers under its delivery grant, and a miss
         # settles there; it never falls back to a turn.
@@ -712,7 +712,7 @@ class InterBotDeliveryDispatcher:
     async def _send_steer(self, record: DeliveryRecord, payload: dict, user_id: str,
                           steer: SteerGeneration, control):
         """Put the message into the turn its claim names, exactly as the composer does."""
-        from ..inter_bot_reply_channel import delivery_reply_channel_note
+        from ..delivery.reply_channel import delivery_reply_channel_note
         from .routes.chat import ChatSteerRequest, steer_active_turn
 
         send_now = _is_send_now(record)
@@ -744,7 +744,7 @@ class InterBotDeliveryDispatcher:
 
     async def _settle_steer_response(self, record: DeliveryRecord, response, control) -> None:
         """Move the row on after the steer route answered without an error."""
-        from ..inter_bot_control_lane import ControlSteerFailure
+        from ..delivery.control_lane import ControlSteerFailure
 
         claim_token = record.claim_token or ""
         if response.ok:

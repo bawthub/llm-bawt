@@ -37,8 +37,8 @@ from mcp import Client
 import llm_bawt.mcp_server.server as _server  # registers tools; import first
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
-from llm_bawt.inter_bot_delivery import submission_result
-from llm_bawt.inter_bot_delivery_record import DeliveryRecord
+from llm_bawt.delivery.store import submission_result
+from llm_bawt.delivery.record import DeliveryRecord
 from llm_bawt.mcp_server import (
     bot_access_deliveries, house_tools, inter_bot_tools, media_generation_tools, project_tools,
     self_model_tools, self_tools, step_tools, task_review_tools, task_tools,

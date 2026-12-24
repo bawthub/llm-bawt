@@ -301,7 +301,7 @@ def test_real_scheduler_never_confirms_transport_only_delivery(rig, real_lifecyc
 @pytest.mark.parametrize("change", [None, "pointer", "usage", "new_work"])
 def test_manual_retry_of_failed_scheduled_reset_is_fenced_at_claim(rig, real_lifecycle, change):
     """TASK-1217: a manual retry copies the scheduler's intent; its stale fences still hold."""
-    from llm_bawt.inter_bot_delivery_retry import retry_failed_delivery
+    from llm_bawt.delivery.retry import retry_failed_delivery
 
     store = real_lifecycle.store
     original = store.get(asyncio.run(real_lifecycle.submit(

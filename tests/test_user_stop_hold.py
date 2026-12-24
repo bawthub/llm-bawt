@@ -9,7 +9,9 @@ import pytest
 
 from llm_bawt import runtime_setting_resolution
 from llm_bawt.service.routes.chat import ChatAbortRequest
-from llm_bawt.service.user_stop_hold import HOLD_SETTING, USER_STOP_SOURCES, snapshot, stop_hold_ttl
+from llm_bawt.delivery.user_stop_hold import (
+    HOLD_SETTING, USER_STOP_SOURCES, snapshot, stop_hold_ttl,
+)
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 PG = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))

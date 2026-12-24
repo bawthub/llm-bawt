@@ -17,7 +17,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def rig():
     from types import SimpleNamespace
 
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 
     config = require_test_db_config()
@@ -49,7 +49,7 @@ def _enqueue(rig, target, message="fixture", **update):
 
 
 def _queue(rig, bot):
-    from llm_bawt.inter_bot_delivery_queue_view import delivery_queues
+    from llm_bawt.delivery.queue_view import delivery_queues
 
     snapshot = delivery_queues(rig.engine)
     return next((q for q in snapshot["queues"] if q["bot_id"] == bot), None)
@@ -73,7 +73,7 @@ def test_head_is_the_lowest_ordinal_queued_row_and_prompt_schedules_count(rig):
 
 def test_head_is_the_row_the_claim_takes_next(rig):
     """TASK-3991: a ready ops resume goes before older bot messages."""
-    from llm_bawt.inter_bot_preclaim import head_candidate
+    from llm_bawt.delivery.preclaim import head_candidate
 
     _enqueue(rig, rig.agent, "older bot message")
     resume = _enqueue(rig, rig.agent, "ops resume", message_kind="'OPS_RESUME'")
@@ -84,7 +84,7 @@ def test_head_is_the_row_the_claim_takes_next(rig):
 
 
 def test_another_persons_waiting_message_has_no_preview(rig):
-    from llm_bawt.inter_bot_delivery_queue_view import delivery_queues
+    from llm_bawt.delivery.queue_view import delivery_queues
 
     _enqueue(rig, rig.agent, "for fixture-user only")
 

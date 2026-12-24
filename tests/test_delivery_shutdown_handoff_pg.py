@@ -12,7 +12,7 @@ import json
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.inter_bot_delivery_retry import restart_retry_recovered
+from llm_bawt.delivery.retry import restart_retry_recovered
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)

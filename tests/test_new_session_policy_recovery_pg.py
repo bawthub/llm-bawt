@@ -118,7 +118,7 @@ def test_public_bot_send_preserves_formatted_task_through_exact_receipt(rig, rea
     from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
 
     bot = SimpleNamespace(slug=rig.bot, agent_backend="claude-code", harness="claude-code")
-    from llm_bawt import inter_bot_send as send
+    from llm_bawt.delivery import send
 
     monkeypatch.setattr(send, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _slug: bot))
     monkeypatch.setattr(route, "get_service", lambda: real_lifecycle.service)

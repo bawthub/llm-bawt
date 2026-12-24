@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.inter_bot_failure import ORIGIN, FailureOrigin, failure_code
+from llm_bawt.delivery.failure import ORIGIN, FailureOrigin, failure_code
 from llm_bawt.delivery.notice import PassResult
-from llm_bawt.service.delivery_failure_notice import FailureNoticePump
-from llm_bawt.service.delivery_failure_notice import PROMPT_KEY
+from llm_bawt.delivery.failure_notice import FailureNoticePump
+from llm_bawt.delivery.failure_notice import PROMPT_KEY
 from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.task_turn_context import TaskTurnContext
 

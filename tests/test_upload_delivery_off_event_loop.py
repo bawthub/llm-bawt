@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt import inter_bot_send as send
+from llm_bawt.delivery import send
 from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.service.routes import inter_bot_deliveries as route
 from llm_bawt.service.routes import uploads

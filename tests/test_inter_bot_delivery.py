@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.agent_context import SessionPolicy
-from llm_bawt.inter_bot_delivery import (
+from llm_bawt.delivery.store import (
     DELIVERED,
     DISPATCHING,
     FAILED,
@@ -321,7 +321,7 @@ def _recover_legacy_ownerless_head(store, sender, target):
 
 
 def test_recovered_ownerless_head_releases_unaccepted_reservation_for_both_admissions(delivery_store):
-    from llm_bawt.service.turn_admission import TurnAdmission, classify_target
+    from llm_bawt.delivery.turn_admission import TurnAdmission, classify_target
 
     store, sender, target = delivery_store
     original = _recover_legacy_ownerless_head(store, sender, target)
@@ -1193,7 +1193,7 @@ def test_duplicate_idempotency_key_rejects_different_session_policy(delivery_sto
 
 
 def test_submission_result_reports_requested_durable_mode(delivery_store):
-    from llm_bawt.inter_bot_delivery import submission_result
+    from llm_bawt.delivery.store import submission_result
 
     store, sender, target = delivery_store
     record, _ = _enqueue(store, sender, target, "shape mode")
@@ -1502,7 +1502,7 @@ def test_stop_on_a_delivery_reservation_revokes_the_claim_and_drains(delivery_st
     assert (revoked.status, revoked.claim_token, revoked.last_error) == ("CANCELLED", None, "Stopped by user")
 
     # The stalled claimant can no longer consume its reservation.
-    from llm_bawt.inter_bot_claim_validation import validate_delivery_claim
+    from llm_bawt.delivery.claim_validation import validate_delivery_claim
     with store.engine.begin() as conn:
         assert not validate_delivery_claim(
             conn, delivery_id=original.id, claim_token=claim.claim_token or "", target_bot_id=target,
@@ -1519,7 +1519,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     through the bridge instead of reporting already_completed."""
     from llm_bawt import bots
     from llm_bawt.agent_backends import agent_bridge
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
     from llm_bawt.service.turn_abort import abort_turn
 
     store, sender, target = delivery_store
@@ -1563,7 +1563,7 @@ def test_stop_on_a_reservation_whose_producer_keeps_changing_is_contended_and_wr
         delivery_store, monkeypatch):
     """TASK-1259 N1: an exhausted revoke is not "consumed". Stop must leave the
     reservation open and its producer untouched, so a retried Stop revokes it."""
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
     from llm_bawt.service.turn_abort import abort_turn
 
     store, sender, target = delivery_store
@@ -1596,7 +1596,7 @@ def test_stop_on_a_reservation_whose_producer_keeps_changing_is_contended_and_wr
 
 def test_rearm_keeps_audits_but_drops_per_attempt_keys(delivery_store):
     """TASK-1232 r2-M1: a re-armed reservation keeps AUDIT_KEYS; ATTEMPT_KEYS drop."""
-    from llm_bawt.service.turn_admission import write_reservation
+    from llm_bawt.delivery.turn_admission import write_reservation
 
     store, sender, target = delivery_store
     original, _ = _enqueue(store, sender, target, "retried after a recovery settle")

@@ -22,7 +22,7 @@ from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
 from .delivery_reply import IN_FLIGHT_RECEIPT, QUEUED_RECEIPT
 from .delivery_wait_reason import wait_reason as read_wait_reason
-from .turn_admission import lock_target
+from ..delivery.turn_admission import lock_target
 
 logger = logging.getLogger(__name__)
 
@@ -270,8 +270,8 @@ class OrdinaryTurnQueue:
             reason = read_wait_reason(conn, bot_id) if record.status == "QUEUED" else None
             capable = busy = None
             if voice_input:
-                from .steer_session import voice_steer_target_ready
-                from .turn_admission import classify_target
+                from ..delivery.steer_session import voice_steer_target_ready
+                from ..delivery.turn_admission import classify_target
 
                 state = classify_target(conn, bot_id, exclude_turn_id=record.turn_id)
                 busy = not state.idle
@@ -297,7 +297,7 @@ class OrdinaryTurnQueue:
             # start) passes an "in the room" freeze. Read under this lock.
             rooms = frozenset()
             if sender is None and record.status == "QUEUED":
-                from .turn_gates import room_gate_ids
+                from ..delivery.turn_gates import room_gate_ids
 
                 rooms = room_gate_ids(conn, bot_id)
             decision = OrdinaryTurnDecision(
@@ -320,7 +320,7 @@ class OrdinaryTurnQueue:
         After commit, so the caller's dispatcher wake sees the stamp. A row
         already claimed or one the gates no longer hold is left as it is.
         """
-        from .gate_steer_escalation import SendNowRefused, stamp_send_now
+        from ..delivery.gate_steer_escalation import SendNowRefused, stamp_send_now
 
         try:
             stamp_send_now(self.turns.engine, decision.delivery_id, decision.user_id or "",

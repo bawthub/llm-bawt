@@ -17,7 +17,7 @@ from llm_bawt.service.session_lifecycle.intent import Admission, Continuity, Ori
     ("reset_without_history", Continuity.CLEAN, "user"),
 ])
 def test_public_policy_send_uses_one_typed_admission(monkeypatch, policy, mode, author_type):
-    from llm_bawt import inter_bot_send as send
+    from llm_bawt.delivery import send
     from llm_bawt.service.routes import inter_bot_deliveries as route
     from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 

@@ -1,7 +1,7 @@
 """Request-local automation instance using the ordinary chat implementation."""
 from __future__ import annotations
 
-from .prompt_capabilities import CHAT_EXECUTION
+from ..delivery.prompt_capabilities import CHAT_EXECUTION
 from .request_model_execution import BoundAgentLLMBawt, build_bound_instance
 from ..utils.history import HistoryManager
 
@@ -97,7 +97,7 @@ def build_prompt_seed(service, instance, binding):
 
 
 def create_prompt_instance(service, request):
-    from .prompt_capabilities import resolve_prompt_target
+    from ..delivery.prompt_capabilities import resolve_prompt_target
 
     model = resolve_prompt_target(service, request.bot_id, request.model, request.user)
     return build_bound_instance(service, request, model, instance_type=PromptLLMBawt)

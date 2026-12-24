@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.inter_bot_delivery_user import resolve_delivery_user
+from llm_bawt.delivery.user import resolve_delivery_user
 from llm_bawt.utils.config import Config
 
 
 @pytest.fixture(autouse=True)
 def no_owner(monkeypatch):
-    monkeypatch.setattr("llm_bawt.inter_bot_delivery_user.install_owner_id", lambda: "")
+    monkeypatch.setattr("llm_bawt.delivery.user.install_owner_id", lambda: "")
 
 
 @pytest.mark.parametrize("configured", [None, "", "   "])

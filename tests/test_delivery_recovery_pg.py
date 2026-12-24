@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.delivery.recovery import settle_ended_parked
-from llm_bawt.inter_bot_delivery import DELIVERED, QUEUED, STEERING
+from llm_bawt.delivery.store import DELIVERED, QUEUED, STEERING
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
 from tests.test_inter_bot_steer_generation_pg import _claim, _end_turn, _steer, rig  # noqa: F401
 from tests.test_inter_bot_steer_lifecycle_pg import _apply, life  # noqa: F401
@@ -196,7 +196,7 @@ def test_a_start_records_claimed_accepted_started_and_done(life):
 
 def test_a_started_start_torn_down_without_stop_is_resent_once(life):
     """Blocker 4: §4.4 covers an unfinished START teardown, not only host shutdown."""
-    from llm_bawt.inter_bot_delivery_retry import fail_claim_with_restart_retry
+    from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 
     head = life.store.get(life.first.id)
     assert life.store.note_start_started(head.id, head.claim_token or "")
@@ -208,7 +208,7 @@ def test_a_started_start_torn_down_without_stop_is_resent_once(life):
 
 
 def test_a_started_start_stopped_by_the_user_is_unknown(life):
-    from llm_bawt.inter_bot_delivery_retry import fail_claim_with_restart_retry
+    from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 
     head = life.store.get(life.first.id)
     assert life.store.note_start_started(head.id, head.claim_token or "")
@@ -222,7 +222,7 @@ def test_a_started_start_stopped_by_the_user_is_unknown(life):
 
 
 def test_new_rows_are_not_relabelled_legacy_on_a_later_boot(life):
-    from llm_bawt.inter_bot_delivery_schema import bootstrap_delivery_schema
+    from llm_bawt.delivery.schema import bootstrap_delivery_schema
 
     head = life.store.get(life.first.id)
     life.store.mark_delivered(head.id, head.claim_token or "", response_model="m", response_chars=1)
@@ -265,7 +265,7 @@ def test_start_lease_recovery_stamps_terminal_evidence(life, terminal, outcome):
 
 def test_late_conflict_during_fallback_abort_is_not_resent(life):
     """Codex r3: conflict precedence holds on failure settlement; no auto resend."""
-    from llm_bawt.inter_bot_delivery_retry import fail_claim_with_restart_retry
+    from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 
     old = _accepted(life)
     assert _apply(life, old, "cancelled", proof="sweep_receipt") == "reopened"

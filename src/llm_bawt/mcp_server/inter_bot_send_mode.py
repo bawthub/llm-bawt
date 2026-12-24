@@ -22,8 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..inter_bot_auto_delivery import AUTO
-from ..inter_bot_steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
+from ..delivery.auto import AUTO
+from ..delivery.steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
 
 __all__ = [
     "AUTO", "STEER_ONLY", "STEER_OR_IDLE", "WHEN_IDLE", "SendMode", "SendModeError",

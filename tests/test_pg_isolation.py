@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from llm_bawt import inter_bot_delivery
+from llm_bawt.delivery import store as inter_bot_delivery
 from llm_bawt.service import turn_logs
 from tests import pg_isolation
 

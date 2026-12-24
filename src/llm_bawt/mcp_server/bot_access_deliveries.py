@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.default_user import default_user_id
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.inter_bot_delivery_query import IN_FLIGHT_STATUSES, parse_statuses
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.query import IN_FLIGHT_STATUSES, parse_statuses
 from llm_bawt.utils.bounded_worker import BoundedWorker
 from llm_bawt.utils.config import Config
 

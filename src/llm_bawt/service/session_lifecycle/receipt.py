@@ -90,7 +90,7 @@ class NewSessionReceipt:
     @classmethod
     def reconcile_typed(cls, engine) -> list:
         """Repair a crash between DELIVERED and receipt, without replaying /new."""
-        from ...inter_bot_delivery_record import DeliveryRecord
+        from ...delivery.record import DeliveryRecord
         from .recovery import NewSessionRecovery
 
         with engine.connect() as conn:

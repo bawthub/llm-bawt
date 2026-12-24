@@ -6,7 +6,7 @@ always releases the claim and lease, clears the retry time, stamps
 can forget one of them. The caller holds the target lock and names the states
 it settles from; a row that moved on is left alone and comes back as ``None``.
 
-The one exception is the database trigger in ``inter_bot_batch``, which moves a
+The one exception is the database trigger in ``delivery.batch``, which moves a
 batch head's followers in the same statement as the head.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
-from ..inter_bot_delivery_ledger import DeliveryTransitionEvents
+from .ledger import DeliveryTransitionEvents
 
 QUEUED = "QUEUED"
 STEERING = "STEERING"

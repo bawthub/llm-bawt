@@ -17,7 +17,7 @@ from agent_bridge.steer_contract import (
     STEER_PRIORITY_UNSUPPORTED,
     STEER_UNSUPPORTED_TRANSPORT,
 )
-from llm_bawt.inter_bot_control_lane import pin_matches, pinned_steer_caps
+from llm_bawt.delivery.control_lane import pin_matches, pinned_steer_caps
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.steer_capabilities import (

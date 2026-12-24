@@ -301,7 +301,9 @@ class TurnLifecycleMixin:
                 connection=connection,
             )))
         except Exception as e:
-            from .turn_admission import AdmissionFenceLost, AdmissionUnavailable, TargetBusy
+            from ..delivery.turn_admission import (
+                AdmissionFenceLost, AdmissionUnavailable, TargetBusy,
+            )
             if isinstance(e, (TargetBusy, AdmissionFenceLost, AdmissionUnavailable)):
                 raise
             log.warning("Turn admission failed for %s: %s", turn_id, e)

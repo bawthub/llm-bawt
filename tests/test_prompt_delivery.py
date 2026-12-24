@@ -15,12 +15,12 @@ import pytest
 from sqlalchemy import event, text
 from sqlmodel import Session
 
-from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
-from llm_bawt.inter_bot_preclaim import load_claim_head
+from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
+from llm_bawt.delivery.preclaim import load_claim_head
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.prompt_capabilities import resolve_prompt_target
+from llm_bawt.delivery.prompt_capabilities import resolve_prompt_target
 from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
 from llm_bawt.service.prompt_delivery_state import receipt
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
@@ -128,7 +128,7 @@ def rig(tmp_path, monkeypatch):
             idempotency_key TEXT UNIQUE, status TEXT DEFAULT 'QUEUED', attempt_count INTEGER DEFAULT 0,
             max_attempts INTEGER DEFAULT 5, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP, available_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            transport_accepted_at TEXT, last_error TEXT, response_model TEXT, response_chars INTEGER,
+            transport_accepted_at TEXT, delivered_at TEXT, last_error TEXT, response_model TEXT, response_chars INTEGER,
             next_retry_at TEXT, claim_token TEXT, claim_owner TEXT, lease_expires_at TEXT,
             session_policy TEXT DEFAULT 'continue', lane TEXT DEFAULT 'normal',
             delivery_mode TEXT, batch_head_id TEXT, kind TEXT, target_turn_id TEXT)"""))

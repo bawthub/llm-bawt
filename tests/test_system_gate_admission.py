@@ -15,9 +15,9 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
 from llm_bawt.request_identity import AdmissionUnavailable
-from llm_bawt.service import system_gate_admission as gates
-from llm_bawt.service.turn_admission import SystemGateRefused
-from llm_bawt.service.turn_gates import GateBlock
+from llm_bawt.delivery import system_gate_admission as gates
+from llm_bawt.delivery.turn_admission import SystemGateRefused
+from llm_bawt.delivery.turn_gates import GateBlock
 from tests.test_prompt_delivery import rig  # noqa: F401 (pytest fixture registration)
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 
@@ -263,7 +263,7 @@ def test_held_steer_requeues_same_target_without_spending_an_attempt(monkeypatch
         raise gates.SteerGateRefused(QUIESCE)
 
     monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", refused)
-    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda _r: None)
+    monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     # The last attempt (and maybe already transport-accepted): any other
     # classification would dead-letter it or replay and burn it.
     record = SimpleNamespace(
@@ -305,7 +305,7 @@ def test_held_steer_requeues_same_target_without_spending_an_attempt(monkeypatch
 
 
 def test_retry_policies_declare_their_gate_disposition():
-    from llm_bawt.inter_bot_delivery_retry import MANUAL_RETRY, RESTART_RETRY
+    from llm_bawt.delivery.retry import MANUAL_RETRY, RESTART_RETRY
 
     assert MANUAL_RETRY.on_gate == "deny"
     assert RESTART_RETRY.on_gate == "hold"
@@ -362,7 +362,7 @@ def test_the_public_route_reads_the_capability_header(
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from llm_bawt.inter_bot_delivery_record import DeliveryRecord
+    from llm_bawt.delivery.record import DeliveryRecord
     from llm_bawt.service.routes import inter_bot_deliveries as route
     from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 
@@ -384,7 +384,7 @@ def test_the_public_route_reads_the_capability_header(
     async def emit(_record):
         return None
 
-    from llm_bawt import inter_bot_send as send
+    from llm_bawt.delivery import send
 
     bot = SimpleNamespace(slug=sender, agent_backend="claude-code", harness="claude-code")
     monkeypatch.setattr(send, "BotManager", lambda _cfg: SimpleNamespace(get_bot=lambda _slug: bot))

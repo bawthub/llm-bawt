@@ -30,9 +30,9 @@ from llm_bawt.profiles import ProfileManager
 from llm_bawt.service.schemas_bots import BotCreateRequest, BotProfileUpsertRequest
 from llm_bawt.service import profile_route_gate
 from llm_bawt.service.routes import bot_profile_validation, settings
-from llm_bawt.service.turn_admission import activate_hold, lock_target
+from llm_bawt.delivery.turn_admission import activate_hold, lock_target
 from llm_bawt.utils.bot_partition import lock_bot_storage, sanitize_table_name
-from llm_bawt.service.turn_gates import GateScope, GateSpec, ensure_gate_schema
+from llm_bawt.delivery.turn_gates import GateScope, GateSpec, ensure_gate_schema
 from tests.pg_lock_wait import wait_blocked_by
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

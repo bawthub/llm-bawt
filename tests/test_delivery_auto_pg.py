@@ -15,14 +15,14 @@ from sqlalchemy import text as sa_text
 
 import json
 
-from llm_bawt.inter_bot_auto_delivery import ALIASES_KEY, AUTO_KEY, CLAIMED_GENERATION_KEY
+from llm_bawt.delivery.auto import ALIASES_KEY, AUTO_KEY, CLAIMED_GENERATION_KEY
 from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
 
 def _send(ctx, bot, message, *, task_id=None, auto=True, sender=None, aliases=None):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     deliveries = InterBotDeliveryStore(ctx.store.config)
     if sender is None:
@@ -217,7 +217,7 @@ def test_a_possibly_sent_steer_replays_to_the_same_turn(gated):
 
 @pytest.mark.integration
 def test_a_first_attempt_refused_before_any_rpc_checks_the_card_again(gated):
-    from llm_bawt.inter_bot_auto_delivery import unclaim
+    from llm_bawt.delivery.auto import unclaim
 
     bot = gated.bot()
     deliveries, auto = _send(gated, bot, "run not ready yet", task_id="TASK-55")
@@ -240,7 +240,7 @@ def test_a_first_attempt_refused_before_any_rpc_checks_the_card_again(gated):
 
 @pytest.mark.integration
 def test_a_refusal_after_an_earlier_attempt_of_that_generation_stays_a_replay(gated):
-    from llm_bawt.inter_bot_auto_delivery import unclaim
+    from llm_bawt.delivery.auto import unclaim
 
     bot = gated.bot()
     deliveries, auto = _send(gated, bot, "maybe already sent", task_id="TASK-57")

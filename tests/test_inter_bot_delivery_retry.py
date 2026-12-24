@@ -13,15 +13,15 @@ import pytest
 from sqlalchemy import event, text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
-from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
-from llm_bawt.inter_bot_delivery_retry import (
+from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.lease_recovery import RESTART_RETRY_PENDING
+from llm_bawt.delivery.retry import (
     RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )
 from llm_bawt.prompt_synced_defaults import shipped_body
-from llm_bawt.inter_bot_reply_channel import delivery_reply_channel_note
+from llm_bawt.delivery.reply_channel import delivery_reply_channel_note
 from llm_bawt.message_authorship import AuthorReference
-from llm_bawt.service.turn_admission import write_reservation
+from llm_bawt.delivery.turn_admission import write_reservation
 from tests.delivery_support import fail_queued
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
@@ -608,7 +608,7 @@ def _expire_restart_retry_backoff(store, delivery_id):
 def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 SHOULD_FIX: FAILED commits before the retry transaction.
     A DB error there leaves the pending marker, and the next sweep retries."""
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
 
     store, slug = delivery
     original = submit(store, slug)
@@ -642,7 +642,7 @@ def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(deliver
 def test_a_transient_error_inside_the_retry_keeps_it_pending(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 recheck: an error the live dispatcher would swallow
     (here reading the turn row) must not clear recovery's pending marker."""
-    from llm_bawt import inter_bot_delivery_retry as retry
+    from llm_bawt.delivery import retry
 
     store, slug = delivery
     original = submit(store, slug)
@@ -692,7 +692,7 @@ def test_lease_expiry_never_restart_retries_other_endings(delivery, turn_cleanup
 def test_restart_retry_backoff_stays_capped_at_high_counts(delivery, turn_cleanup):
     """Codex TASK-2285: the exponent is clamped, so a long-failing row still
     gets a one-hour deferral instead of an interval overflow."""
-    from llm_bawt import inter_bot_delivery_retry as retry
+    from llm_bawt.delivery import retry
 
     store, slug = delivery
     original = submit(store, slug)

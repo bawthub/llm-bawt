@@ -13,8 +13,8 @@ Design record. When S1–S3 land, fold the contract into `docs/INTER_BOT_COMMUNI
 
 ## 0. Facts this design rests on (read at 4df476c)
 
-- `inter_bot_delivery_claim.claim_next` is the one target-locked claim. It already has one bypass precedent:
-  under a live `user_stop:<target>` gate, `inter_bot_preclaim.load_user_bypass` lets the user's own chat row run
+- `delivery.claim.claim_next` is the one target-locked claim. It already has one bypass precedent:
+  under a live `user_stop:<target>` gate, `delivery.preclaim.load_user_bypass` lets the user's own chat row run
   ahead of the held FIFO (TASK-1327) without reordering anything else.
 - `gate_blocks` at the claim leaves a held head QUEUED with no attempt spent; `check_steer` refuses every steer
   under a live gate unless it carries a `ControlGrant` that `_admit_grant` re-validates under `lock_target`.
@@ -26,13 +26,13 @@ Design record. When S1–S3 land, fold the contract into `docs/INTER_BOT_COMMUNI
 - The quiesce path has never run live: `ops_run restart-app` with quiesce on is refused by the worker fence
   (TASK-1430). Nothing live depends on the pump or its columns.
 - `/v1/*` has no service auth (TASK-1420 is QUEUED). Any field on the HTTP model is reachable by `curl` from a bot.
-- `inter_bot_delivery.py` is 997 lines and `inter_bot_dispatcher.py` 977: monolith gate. New logic goes in new
+- `delivery/store.py` is 997 lines and `inter_bot_dispatcher.py` 977: monolith gate. New logic goes in new
   modules; those two files get call-site edits only.
 
 ## 1. Shape
 
 One request type, `SendRequest`, and one service function, `DeliverySender.submit(request, principal)`, in a new
-module `llm_bawt/inter_bot_send.py`. Every producer calls it:
+module `llm_bawt/delivery/send.py`. Every producer calls it:
 
 | Caller | Surface | Principal |
 |---|---|---|
@@ -114,7 +114,7 @@ status='QUEUED'`.
 
 In `claim_next`, under the same `lock_target(target)` and before the user-Stop bypass:
 
-1. `load_control_head(conn, target)` (new, in `inter_bot_control_lane.py`) returns the oldest ready QUEUED
+1. `load_control_head(conn, target)` (new, in `delivery/control_lane.py`) returns the oldest ready QUEUED
    `lane='control'` row, locked, or none. Unlike `load_user_bypass` it doesn't wait for other claimed rows to
    finish: a control steer reserves nothing and only adds a `next`-priority message to a run that is already
    executing.
@@ -137,7 +137,7 @@ the control message, and held normal traffic resumes in its original order after
 
 `target_run = {turn_id, agent_request_id, backend, session_key}` is stored **immutably** in
 `metadata_json.control.target_run`, written once at enqueue (r2 S2). It is never derived from `target_turn_id`,
-which `requeue_claim(clear_delivery_mode=True)` NULLs (inter_bot_delivery.py:746). `target_turn_id` stays the
+which `requeue_claim(clear_delivery_mode=True)` NULLs (delivery/store.py:746). `target_turn_id` stays the
 dispatcher's steer bookkeeping only. No requeue/settle path writes `metadata_json.control`.
 
 - Claim judges **only the pinned turn's own `turn_logs` row**, as the pump does (r2 S5), never bot-level

@@ -337,7 +337,7 @@ def test_an_interrupted_turn_charges_the_checkpointed_cost(rig, monkeypatch):
 
 
 def test_a_turn_left_by_its_expired_delivery_is_charged_once_when_it_ends(rig):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     store, balances, bot = rig
     deliveries = InterBotDeliveryStore(require_test_db_config())

@@ -13,7 +13,7 @@ from sqlalchemy import text as sa_text
 from llm_bawt.approval_models import REQ_DENIED
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
-from llm_bawt.inter_bot_steer_only import STEER_ONLY_KEY
+from llm_bawt.delivery.steer_only import STEER_ONLY_KEY
 from llm_bawt.service import approval_fanout as fanout
 from llm_bawt.utils.bot_partition import sanitize_table_name
 from tests.test_ops_approvals_pg import BYSTANDER, HOLDER, REQUESTER, SECRET, USER, _private, ops  # noqa: F401
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def fan(ops, monkeypatch):  # noqa: F811
-    from llm_bawt import inter_bot_delivery
+    from llm_bawt.delivery import store as inter_bot_delivery
     from llm_bawt.utils.config import Config
 
     # The delivery store on the rig's database, beside the approval rows.

@@ -17,7 +17,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
 from .inspection_admission import INSPECTION_QUEUE_FIELD
-from .inter_bot_delivery_record import DeliveryRecord
+from .delivery.record import DeliveryRecord
 from .sessions.private_prompts import PROMPT_KEY
 
 IDENTITY_NS = 1144

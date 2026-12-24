@@ -1,7 +1,7 @@
 """Append-only per-attempt execution evidence (``delivery_events``).
 
 The evidence authority for MDv2 (TASK-1306 §4.1–4.2). Distinct from
-``inter_bot_delivery_ledger`` (a ``system_events`` transition ledger that
+``delivery.ledger`` (a ``system_events`` transition ledger that
 keeps its user-notification role) and ``service/inter_bot_delivery_events``
 (the wire/SSE shape).
 

@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.service.delivery_queue_health import DeliveryQueueHealth
-from llm_bawt.service.turn_gates import GateScope, GateSpec, insert_gate
+from llm_bawt.delivery.turn_gates import GateScope, GateSpec, insert_gate
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def rig():
     from types import SimpleNamespace
 
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 
     config = require_test_db_config()
@@ -230,7 +230,7 @@ def test_a_user_chat_row_past_a_user_stop_hold_is_judged_as_the_claim_judges_it(
     """Codex r1 Blocker 2: the hold lets the user's own chat run ahead, so an
     idle target that hasn't claimed it is stuck; the bot backlog is held."""
     from llm_bawt.message_authorship import AuthorReference
-    from llm_bawt.service.user_stop_hold import hold_owner, open_or_extend
+    from llm_bawt.delivery.user_stop_hold import hold_owner, open_or_extend
 
     sender, target = rig.bot(), rig.bot()
     backlog = _queued(rig, sender, target)

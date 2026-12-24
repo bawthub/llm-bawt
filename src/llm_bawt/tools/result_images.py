@@ -71,7 +71,7 @@ def take_images(result: Any, images: list[str] | None) -> str:
 
 
 def _model_reads_images(definition: dict[str, Any] | None) -> bool | None:
-    from ..inter_bot_images import definition_accepts_images
+    from ..delivery.images import definition_accepts_images
 
     return definition_accepts_images(definition or {})
 

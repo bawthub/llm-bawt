@@ -26,7 +26,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import text as sa_text
 
-from ..inter_bot_delivery_record import DeliveryRecord
+from .record import DeliveryRecord
 from . import events
 from .settle import FAILED, settle
 from .state import EventKind, unknown_error
@@ -38,7 +38,7 @@ UNKNOWN = "unknown"
 
 
 def _exclusion(row: Mapping[str, Any]) -> str | None:
-    from ..inter_bot_delivery_retry import RESTART_RETRY
+    from .retry import RESTART_RETRY
 
     metadata = row.get("metadata_json") or {}
     payload = row.get("payload_json") or {}
@@ -55,7 +55,7 @@ def _exclusion(row: Mapping[str, Any]) -> str | None:
 
 
 def _already_resent(conn, row: Mapping[str, Any]) -> bool:
-    from ..inter_bot_delivery_retry import RESTART_RETRY, _existing_child
+    from .retry import RESTART_RETRY, _existing_child
 
     if RESTART_RETRY.marker in (row.get("metadata_json") or {}):
         return True
@@ -90,7 +90,7 @@ def settle_uncertain(store, conn, row: Mapping[str, Any], cause: str
         failed = _fail(conn, row, unknown_error(reason), UNKNOWN)
         return DeliveryRecord.from_mapping(failed), None
 
-    from ..inter_bot_delivery_retry import RESTART_RETRY, _retry
+    from .retry import RESTART_RETRY, _retry
 
     failed = _fail(conn, row, f"outcome_uncertain ({cause}); resent once with a note", RESENT)
     try:
@@ -114,7 +114,7 @@ def settle_parked_after_run(store, target_turn_id: str) -> list[tuple[DeliveryRe
     """The target run ended: every accepted steer into it that never STARTED is UNCERTAIN."""
     if store.engine is None or not target_turn_id:
         return []
-    from ..service.turn_admission import lock_target
+    from .turn_admission import lock_target
 
     settled = []
     with store.engine.begin() as conn:
@@ -130,7 +130,7 @@ def settle_parked_after_run(store, target_turn_id: str) -> list[tuple[DeliveryRe
               AND claim_token IS NULL
             ORDER BY ordinal FOR UPDATE
         """), {"turn": target_turn_id}).mappings().all()
-        from ..inter_bot_delivery_steer_fence import steer_started
+        from .steer_fence import steer_started
 
         for row in rows:
             if steer_started(row):

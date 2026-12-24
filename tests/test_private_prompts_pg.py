@@ -11,7 +11,7 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.request_identity import IdentityConflict, ReplayUnverifiable
 from llm_bawt.sessions import private_prompts
-from llm_bawt.service.turn_admission import reserve_turn
+from llm_bawt.delivery.turn_admission import reserve_turn
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.sessions.private_prompts import (
     PLACEHOLDER, PROMPT_KEY, PrivatePromptLost, PrivatePromptStore,
@@ -179,7 +179,7 @@ def test_send_anyway_interrupts_only_a_turn_in_its_own_conversation(delivery_sto
     running = _session(store, target, False)
     sid = running if origin == "same" else _session(store, target, origin == "private")
     _running_turn(store, target, running)
-    monkeypatch.setattr("llm_bawt.service.gate_steer_escalation.send_now_exemption",
+    monkeypatch.setattr("llm_bawt.delivery.gate_steer_escalation.send_now_exemption",
                         lambda conn, head: frozenset({1}))
     record, _ = _send(store, sender, target, sid, extra={"prefer_steer": False})
     claimed = store.claim_next(target, claim_owner="test", steer_capable=frozenset({"next", "now"}))
@@ -344,7 +344,7 @@ def test_a_steer_from_before_the_update_never_becomes_a_new_turn(  # noqa: F811
 @pytest.mark.parametrize("private", [True, False])
 @pytest.mark.parametrize("manual", [False, True])
 def test_a_retry_never_copies_an_unprotected_private_row(delivery_store, private, manual):  # noqa: F811
-    from llm_bawt.inter_bot_delivery_retry import (
+    from llm_bawt.delivery.retry import (
         DeliveryRetryConflict, fail_claim_with_restart_retry, retry_failed_delivery,
     )
 

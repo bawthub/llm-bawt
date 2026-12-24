@@ -30,7 +30,7 @@ write goes through ``upsert`` with ``expected_fields``, which audits it.
 
 A move takes effect at the bot's next turn; the current turn finishes where it
 was admitted. After a move-in the route queues that next turn itself and the
-current one ends (:mod:`llm_bawt.service.house_continuation`).
+current one ends (:mod:`llm_bawt.delivery.house_continuation`).
 """
 from __future__ import annotations
 

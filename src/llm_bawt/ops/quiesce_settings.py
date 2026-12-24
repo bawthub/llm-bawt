@@ -24,7 +24,7 @@ from typing import Any, Mapping
 
 from agent_bridge.run_contract import QUIESCE_TIMEOUT_MAX_S
 
-from ..service.turn_gates import GateScope
+from ..delivery.turn_gates import GateScope
 from .models import EXECUTOR_DOCKER
 
 _STATIC_KEYS = ("all_agents", "backends", "bots")

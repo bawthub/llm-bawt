@@ -15,7 +15,7 @@ from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
-from llm_bawt.inter_bot_images import definition_accepts_images, endpoint_accepts_images
+from llm_bawt.delivery.images import definition_accepts_images, endpoint_accepts_images
 from llm_bawt.models.message import Message
 from llm_bawt.tools.formats import ToolFormat
 from llm_bawt.tools.loop import ToolLoop

@@ -44,7 +44,7 @@ from ..bot_tags import BehaviorTag
 from ..delivery.notice import NOTIFY, NoticePump, PassResult, send_system_notice
 from ..delivery.settle import CANCELLED as DELIVERY_CANCELLED
 from ..delivery.settle import QUEUED, settle
-from ..inter_bot_delivery_record import DeliveryRecord
+from ..delivery.record import DeliveryRecord
 from ..utils.db import is_postgresql
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .approver_eligibility import approver_eligible, holder_and_tags
@@ -232,7 +232,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _notify(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Record the pair and enqueue its request notice, or record why not."""
-        from .turn_admission import lock_target
+        from ..delivery.turn_admission import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)
@@ -262,7 +262,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _settle(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Close one open pair: revoke, withdraw, or follow up with the decision."""
-        from .turn_admission import lock_target
+        from ..delivery.turn_admission import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)

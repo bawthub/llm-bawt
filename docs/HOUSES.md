@@ -27,7 +27,7 @@ turn only, no bot argument; rules in `llm_bawt/house_tenancy.py`):
   (or on the main bridge, if the house went down). It is dropped if the user
   pressed Stop, or if another message already started the next turn. A side
   chat gets no follow-up: its move applies from the next turn. Rules in
-  `llm_bawt/service/house_continuation.py`.
+  `llm_bawt/delivery/house_continuation.py`.
 - `move_out`: leaves the caller's own house from the next turn, with no
   follow-up turn; idempotent in the mansion. A pin
   bound to that tenancy goes with it. An emptied house recycles.

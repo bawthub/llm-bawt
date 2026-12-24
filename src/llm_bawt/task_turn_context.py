@@ -29,7 +29,7 @@ TASK_TURN_CONTEXT_BACKENDS = frozenset({"claude-code", "codex"})
 # capability: ordinary chat turns (``turn-<32 hex>``), synthetic approval
 # continuations (``turn-approval-cont-<32 hex>``), and synthetic inter-bot
 # delivery turns (``turn-delivery-<32 hex>``, produced by
-# ``inter_bot_delivery.stable_ids`` for durable dispatch/callbacks). Rejecting
+# ``delivery.store.stable_ids`` for durable dispatch/callbacks). Rejecting
 # the delivery shape silently killed ``tasks_update(associate_current_turn=true)``
 # on every delivery-dispatched claude-code turn (TASK-783) because the mint
 # raised, the exception was swallowed to a warning, no capability header was

@@ -14,11 +14,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.inter_bot_control_lane import DeliveryControlGrant
+from llm_bawt.delivery.control_lane import DeliveryControlGrant
 from llm_bawt.service import quiesce_control as qc
-from llm_bawt.service import system_gate_admission as gates
+from llm_bawt.delivery import system_gate_admission as gates
 from llm_bawt.service.leader_side_pumps import CONTROL_RECHECK_CAP_SECONDS, LeaderSidePumps
-from llm_bawt.service.system_gate_admission import ControlGrantRefused, ControlTarget
+from llm_bawt.delivery.system_gate_admission import ControlGrantRefused, ControlTarget
 from llm_bawt.steer_capabilities import ALL_STEER_CAPS, LEGACY_STEER_CAPS, NEXT
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 

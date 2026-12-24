@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ...bot_session_state import BotSessionState
 from ...sessions.persistence import is_private_session
-from ..turn_admission import SIDE_LANE, AdmissionFenceLost, lock_target
+from ...delivery.turn_admission import SIDE_LANE, AdmissionFenceLost, lock_target
 
 
 def _delivery_stays_in_background(conn, *, bot_id: str, session_id: str) -> bool:

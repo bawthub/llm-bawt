@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from llm_bawt.service.gate_steer_escalation import KIND_QUIESCE_ESCALATE
+from llm_bawt.delivery.gate_steer_escalation import KIND_QUIESCE_ESCALATE
 from llm_bawt.service.quiesce_escalation import ESCALATED, QuiesceEscalator
 from tests.test_ops_quiesce_pg import rig  # noqa: F401
 from tests.test_quiesce_control_producer_pg import (  # noqa: F401
@@ -142,7 +142,7 @@ def test_an_ended_turn_or_a_control_not_yet_delivered_is_never_escalated(rig, mo
 
 # --- TASK-3045: abort fallback for holdouts that never drain -------------------
 
-from llm_bawt.service.gate_steer_escalation import KIND_QUIESCE_ABORT  # noqa: E402
+from llm_bawt.delivery.gate_steer_escalation import KIND_QUIESCE_ABORT  # noqa: E402
 from llm_bawt.service.quiesce_escalation import ABORT_SOURCE, QuiesceHoldoutAborter  # noqa: E402
 
 
@@ -295,7 +295,9 @@ def test_a_finished_ack_is_never_stopped(rig):
 
 
 def test_a_refused_escalation_falls_through_to_the_stop(rig):
-    from llm_bawt.service.gate_steer_escalation import KIND_QUIESCE_ESCALATE, record_gate_escalation
+    from llm_bawt.delivery.gate_steer_escalation import (
+        KIND_QUIESCE_ESCALATE, record_gate_escalation,
+    )
 
     turn_id, member = _unsupported(rig)
     with rig.engine.begin() as conn:

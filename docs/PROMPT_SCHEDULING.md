@@ -74,7 +74,7 @@ Product policy: calendar schedules **skip nonexistent wall-clock times** and fir
 
 Current verified seams:
 - `service/scheduler.py`: `JobScheduler`, `ScheduledJob`, `JobRun`, enum migration, maintenance loop. Currently serial maintenance processing, interval-only, no prompt job type, no atomic prompt claims.
-- `inter_bot_delivery.py`: durable store already accepts `AuthorReference.user(...)`, request payload/model, metadata and stable idempotency keys; same-key submissions use a DB lock.
+- `delivery/store.py`: durable store already accepts `AuthorReference.user(...)`, request payload/model, metadata and stable idempotency keys; same-key submissions use a DB lock.
 - `service/inter_bot_dispatcher.py`: per-target FIFO, PostgreSQL leadership, busy deferral, transport leases/recovery, normal chat/SSE execution, terminal-turn verification.
 - `service/routes/sessions.py`: `activate=false` creates a born-archived thread.
 - `service/routes/history_seed.py`: explicitly selected threads hydrate only their own history.

@@ -113,8 +113,8 @@ def test_expired_sender_capability_cannot_target_a_failure_callback(delivery_rou
 
 def test_sender_header_alone_never_grants_the_gate_hold(fernet):
     """The separate header carries provenance only (self-model hold stays on the turn header)."""
-    from llm_bawt import inter_bot_send as send
-    from llm_bawt.service.system_gate_admission import ON_GATE_DENY
+    from llm_bawt.delivery import send
+    from llm_bawt.delivery.system_gate_admission import ON_GATE_DENY
 
     body = _bot_body(message_kind="MODEL_SWITCH_CONTINUE", sender_bot_id="fixture-sender",
                      target_bot_id="fixture-sender")

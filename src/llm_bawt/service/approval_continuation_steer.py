@@ -25,7 +25,7 @@ from sqlalchemy import text as sa_text
 from ..approval_policies import KIND_MCP
 from ..bot_identities import SYSTEM_BOT_ID
 from ..delivery.notice import announcer, send_system_notice
-from ..inter_bot_delivery_steer_fence import steer_started, steer_uncertain
+from ..delivery.steer_fence import steer_started, steer_uncertain
 
 log = logging.getLogger(__name__)
 

@@ -19,8 +19,8 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.service.inter_bot_claims import turn_admission_claim
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.turn_admission import SystemGateRefused, TargetBusy, lock_target
-from llm_bawt.service.turn_gates import GateScope, insert_gate, release_gates
+from llm_bawt.delivery.turn_admission import SystemGateRefused, TargetBusy, lock_target
+from llm_bawt.delivery.turn_gates import GateScope, insert_gate, release_gates
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401
 from tests.turn_fakes import finished_turn
@@ -31,7 +31,7 @@ REFUSALS = 3
 
 
 def _enqueue(ctx, bot, message="callback"):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     deliveries = InterBotDeliveryStore(ctx.store.config)
     sender = f"test-gate-sender-{uuid.uuid4().hex}"
@@ -223,7 +223,7 @@ def test_claim_takes_the_shared_target_lock(gated):
 @pytest.mark.integration
 def test_claim_calls_lock_target_not_a_private_lock(gated, monkeypatch):
     """B2: claim_next linearizes through the one per-bot admission lock function."""
-    from llm_bawt.service import turn_admission
+    from llm_bawt.delivery import turn_admission
 
     bot = gated.bot()
     deliveries, _ = _enqueue(gated, bot)

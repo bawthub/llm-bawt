@@ -15,8 +15,8 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery import notice as notice_jobs
-from llm_bawt.service import delivery_cancel_notice as cn
-from llm_bawt.service.turn_admission import lock_target
+from llm_bawt.delivery import cancel_notice as cn
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import gated  # noqa: F401  (gated is a fixture)
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def notices(gated):
-    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+    from llm_bawt.delivery.store import InterBotDeliveryStore
 
     gated.senders.append(SYSTEM_BOT_ID)  # the notices: this module's private database only
     gated.deliveries = InterBotDeliveryStore(gated.store.config)
@@ -244,7 +244,9 @@ def test_a_private_bot_is_never_read_stamped_or_notified(notices, mode, side):
 
 @pytest.mark.integration
 def test_cancel_all_notifies_every_sender_of_the_held_rows(notices):
-    from llm_bawt.service.user_stop_hold import HOLD_CANCEL_REASON, cancel_all, hold_owner, open_or_extend
+    from llm_bawt.delivery.user_stop_hold import (
+        HOLD_CANCEL_REASON, cancel_all, hold_owner, open_or_extend,
+    )
 
     bot, first, second = notices.bot(), notices.bot(), notices.bot()
     rows = [_send(notices, first, bot, "one"), _send(notices, second, bot, "two")]
@@ -264,7 +266,7 @@ def test_cancel_all_notifies_every_sender_of_the_held_rows(notices):
 
 @pytest.mark.integration
 def test_the_notice_survives_a_freeze_and_waits_behind_it(notices):
-    from llm_bawt.service.turn_gates import GateScope
+    from llm_bawt.delivery.turn_gates import GateScope
     from tests.test_turn_gates_pg import _activate, _spec
 
     sender, target = notices.bot(), notices.bot()

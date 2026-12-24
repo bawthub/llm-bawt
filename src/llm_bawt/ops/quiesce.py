@@ -54,8 +54,8 @@ from sqlalchemy import text
 from ..delivery.settle import CANCELLED, settle_where
 from ..prompt_text import prompt_text
 from ..system_events import SystemEventEmitter
-from ..service.turn_admission import activate_hold
-from ..service.turn_gates import (GateScope, GateSpec, ensure_gate_schema, extend_gate, gate_drain_status,
+from ..delivery.turn_admission import activate_hold
+from ..delivery.turn_gates import (GateScope, GateSpec, ensure_gate_schema, extend_gate, gate_drain_status,
                                   release_gates)
 from .events import append_job_transition_by_id
 from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES)
@@ -112,9 +112,9 @@ def cancel_pending_controls(conn, *, gate_ids: Iterable[int]) -> int:
     STEERING row is left to settle; once nothing links it, its grant is
     refused. Returns the members cancelled.
     """
-    from ..inter_bot_control_lane import NOT_NEEDED
-    from ..service.system_gate_admission import LIVE_MEMBER_SQL
-    from ..service.turn_admission import lock_target
+    from ..delivery.control_lane import NOT_NEEDED
+    from ..delivery.system_gate_admission import LIVE_MEMBER_SQL
+    from ..delivery.turn_admission import lock_target
 
     ids = sorted({int(i) for i in gate_ids})
     if not ids:
@@ -340,7 +340,7 @@ def _status_row(status: Any, escalation: Any = None, abort: Any = None) -> dict[
 
 def _escalations(conn, gate_id: int, kind: str | None = None) -> dict[int, Any]:
     """The gate's quiesce escalation (or ``kind``) records (shared ``gate_escalations``), by member id."""
-    from ..service.gate_steer_escalation import KIND_QUIESCE_ESCALATE, gate_escalations
+    from ..delivery.gate_steer_escalation import KIND_QUIESCE_ESCALATE, gate_escalations
 
     want = kind or KIND_QUIESCE_ESCALATE
     return {int(row["subject"]): row for row in gate_escalations(conn, gate_id)
@@ -524,7 +524,7 @@ class QuiesceDriver:
             self._write(conn, job["id"], {"quiesce_gate_id": gate_id, "quiesce_json": json.dumps(receipt)})
         statuses = list(self.gates.drain_status(conn, gate_id))
         escalations = _escalations(conn, gate_id)
-        from ..service.gate_steer_escalation import KIND_QUIESCE_ABORT
+        from ..delivery.gate_steer_escalation import KIND_QUIESCE_ABORT
 
         aborts = _escalations(conn, gate_id, KIND_QUIESCE_ABORT)
         job = self._observe(conn, job)

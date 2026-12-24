@@ -129,7 +129,7 @@ async def _active(client: Any, rows: list[Any], turns: dict[str, Any] | None
 def _turns(engine: Any, slugs: list[str]) -> dict[str, dict] | None:
     """``{bot: {kind, request_id}}`` from turn admission; None if unreadable."""
     try:
-        from ..turn_admission import peek_targets
+        from ...delivery.turn_admission import peek_targets
 
         out = {}
         for slug, state in peek_targets(engine, slugs).items():

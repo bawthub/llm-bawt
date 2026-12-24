@@ -32,8 +32,8 @@ from agent_bridge.steer_contract import (
     PROOF_USER_CANCEL,
 )
 
-from ..inter_bot_delivery_steer_fence import CANCELLED_BY_USER, IGNORED, REOPENED, SteerLifecycleFence
-from .inter_bot_dispatcher_steer import SteerGeneration
+from ..delivery.steer_fence import CANCELLED_BY_USER, IGNORED, REOPENED, SteerLifecycleFence
+from ..delivery.dispatcher_steer import SteerGeneration
 
 logger = logging.getLogger(__name__)
 
