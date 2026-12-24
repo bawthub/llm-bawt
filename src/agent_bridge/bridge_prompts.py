@@ -24,6 +24,8 @@ CACHE_SECONDS = 300.0
 RETRY_SECONDS = 30.0
 #: Carries edited hook texts to the CLI hook processes, which can't see this one.
 HOOK_PROMPTS_ENV = "BAWT_HOOK_PROMPTS"
+#: Linux refuses to start a process with one env entry over 128 KiB.
+HOOK_PROMPTS_MAX_BYTES = 100_000
 
 _saved: dict[str, str] = {}
 _refresh_at = 0.0
@@ -53,9 +55,21 @@ def bridge_prompt(key: str, **variables: object) -> str:
 
 
 def hook_prompts_env(keys: Iterable[str]) -> dict[str, str]:
-    """The env carrying the saved texts of ``keys``; ``{}`` before the first fetch."""
-    saved = {key: _saved[key] for key in keys if key in _saved}
-    return {HOOK_PROMPTS_ENV: json.dumps(saved)} if saved else {}
+    """The env carrying the saved texts of ``keys``; ``{}`` before the first fetch.
+
+    A text that would overfill the entry is left out, so its hook uses the shipped one.
+    """
+    encoded = ""
+    saved: dict[str, str] = {}
+    for key in keys:
+        if key not in _saved:
+            continue
+        candidate = json.dumps({**saved, key: _saved[key]})  # ASCII, so length is bytes
+        if len(candidate) > HOOK_PROMPTS_MAX_BYTES:
+            logger.warning("saved prompt %s is too long for hooks; they use the shipped text", key)
+            continue
+        saved[key], encoded = _saved[key], candidate
+    return {HOOK_PROMPTS_ENV: encoded} if saved else {}
 
 
 def hook_prompt(env: Mapping[str, str], key: str, **variables: object) -> str:
