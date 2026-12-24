@@ -138,7 +138,7 @@ def _command_uuid(message_id: str | None) -> str:
 def _user_content(text: str, images: Any = ()) -> str | list[dict]:
     """The CLI user-message content: ``text``, plus image blocks when any.
 
-    Same block shape as a normal multimodal send (send_handler).
+    Same block shape as a normal multimodal send (send_turn).
     """
     if not images:
         return text

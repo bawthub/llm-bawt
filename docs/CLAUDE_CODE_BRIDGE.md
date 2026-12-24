@@ -128,7 +128,7 @@ Propagation trail (all in this repo — the bridge is a dumb executor here too):
    over association plumbing.
 2. `src/agent_bridge/subscriber.py` — capability rides as one of the
    Redis command fields (`task_turn_capability`).
-3. `src/claude_code_bridge/send_request.py` → `send_handler.py` →
+3. `src/claude_code_bridge/send_request.py` → `send_attempt.py` →
    `send_stream.py` — pops the field and sets the per-attempt MCP HTTP header.
    The SDK child environment also receives the opaque bearer as
    `LLM_BAWT_TASK_TURN_CONTEXT` for shell helpers. Each attempt gets a fresh
