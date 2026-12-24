@@ -12,6 +12,8 @@ import asyncio
 import pytest
 
 from llm_bawt.agent_backends import list_backends
+from llm_bawt.bot_access import TrustedCaller
+from llm_bawt.mcp_server import bot_access_identity as identity
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server import self_tools as st
 
@@ -103,3 +105,13 @@ def test_unchanged_edit_reports_no_changes(monkeypatch) -> None:
     assert res["updated"] is False
     assert res["changes"] == {"lines_added": 0, "lines_removed": 0,
                               "added_sample": [], "removed_sample": []}
+
+
+def test_a_bot_cannot_rewrite_another_bots_prompt(monkeypatch) -> None:
+    """TASK-3993: the bot_id argument is a claim; a verified caller edits only itself."""
+    _fake_app(monkeypatch, {"bot_type": "chat"}, "old")
+    monkeypatch.setattr(identity, "trusted_caller", lambda: TrustedCaller("other", "user_a", "turn"))
+    refused = asyncio.run(st.self_system_prompt(bot_id="probe", action="edit", new_prompt="new"))
+    assert "bots_profile_patch" in refused["error"] and "updated" not in refused
+    monkeypatch.setattr(identity, "trusted_caller", lambda: TrustedCaller("probe", "user_a", "turn"))
+    assert asyncio.run(st.self_system_prompt(bot_id="probe", action="edit", new_prompt="new"))["updated"]

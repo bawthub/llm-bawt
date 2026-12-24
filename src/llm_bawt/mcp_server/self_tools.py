@@ -9,6 +9,9 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
+from llm_bawt.bot_access import BotAccessError
+
+from .bot_access_identity import matching_caller
 from .bot_profile_api import http_error, read_profile, write_profile
 from .history_owner import history_caller_user
 from .registry import mcp
@@ -178,8 +181,8 @@ async def self_system_prompt(
 
     Args:
         bot_id: The bot whose system prompt to act on. Pass YOUR OWN slug
-            (e.g. "helper"). The literal "default" is rejected for edits to avoid
-            accidentally rewriting the wrong bot.
+            (e.g. "helper"). An edit of any other bot is refused; use
+            bots_profile_patch for that.
         action: "view" (default) to read the current prompt, or "edit" to
             replace it wholesale with ``new_prompt``.
         new_prompt: The full replacement system prompt (required for
@@ -233,6 +236,15 @@ async def self_system_prompt(
             "bot_id": bot_id,
             "action": action,
             "error": "Refusing to edit the 'default' bot — pass your own explicit slug.",
+        }
+    try:
+        matching_caller(bot_id=bot_id)
+    except BotAccessError:
+        return {
+            "bot_id": bot_id,
+            "action": action,
+            "error": "You can edit only your own prompt here. Nothing was changed. "
+                     "For another bot use bots_profile_patch, which takes a reason.",
         }
     if new_prompt is None or not str(new_prompt).strip():
         return {
