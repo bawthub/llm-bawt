@@ -55,24 +55,29 @@ def cut_reply_to_heard(snapshot: dict, rows) -> None:
 
     Runs right after the reply's row commits. An interruption is always held
     before it looks for the row, so either it finds the row or this finds it.
+    The held cut is taken, applied and announced under the row's lock, as
+    ``keep_full_reply`` does, so a cut can never land on top of its own undo.
     The turn log keeps the whole reply, which is what an undo restores.
     """
-    from sqlalchemy import update
+    from sqlalchemy import select, update
 
     from ..memory.heard_cut import apply_pending_cut, heard_segments
     from ..sessions.session_events import publish_reply_heard
 
     message_id, full = snapshot["assistant_message_id"], snapshot.get("response_text") or ""
-    heard = apply_pending_cut(message_id, full)
-    if heard == full:
-        return
-    segments = heard_segments(heard, full)
-    if not segments:
-        log.warning("Heard cut skipped for %s: it is not a cut of the saved reply", message_id)
-        return
+    reply = (rows.table.c.id == message_id, rows.table.c.role == "assistant")
     with rows.engine.begin() as connection:
-        connection.execute(update(rows.table).where(
-            rows.table.c.id == message_id, rows.table.c.role == "assistant",
-        ).values(content=heard))
-    completion = snapshot["completion"]
-    publish_reply_heard(completion["bot_id"], completion["user_id"], message_id, heard, segments)
+        stored = connection.execute(
+            select(rows.table.c.content).where(*reply).with_for_update()).scalar_one_or_none()
+        if stored is None:
+            return
+        heard = apply_pending_cut(message_id, full)
+        if heard in (full, stored):
+            return
+        segments = heard_segments(heard, full)
+        if not segments:
+            log.warning("Heard cut skipped for %s: it is not a cut of the saved reply", message_id)
+            return
+        connection.execute(update(rows.table).where(*reply).values(content=heard))
+        completion = snapshot["completion"]
+        publish_reply_heard(completion["bot_id"], completion["user_id"], message_id, heard, segments)

@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..memory.heard_cut import INTERRUPTION_MARK, HeardSegment, heard_segments
+from ..memory.heard_cut import INTERRUPTION_MARK, PENDING_CUTS, HeardSegment, heard_segments
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,8 @@ def keep_full_reply(engine, bot_id: str, message_id: str, user_id: str | None) -
     """Undo a cut: put the whole logged reply back in the message row.
 
     Returns ``{content, user_id}``, or None when there is no such cut reply
-    (for this user) to restore. Undoing twice is harmless.
+    (for this user) to restore. Undoing twice is harmless. The row's lock also
+    covers dropping a held cut, so a reply still being saved can't re-apply it.
     """
     from ..memory.postgresql import MESSAGES_PARENT
     from ..utils.bot_partition import sanitize_table_name
@@ -62,4 +63,5 @@ def keep_full_reply(engine, bot_id: str, message_id: str, user_id: str | None) -
             conn.execute(text(
                 f"UPDATE {MESSAGES_PARENT} SET content = :content WHERE bot_id = :partition AND id = :id"),
                 {**params, "content": logged})
+        PENDING_CUTS.take(message_id)
     return {"content": logged, "user_id": owner}

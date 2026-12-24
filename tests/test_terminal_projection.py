@@ -346,6 +346,36 @@ def test_interruption_during_the_save_is_not_lost(projection_case, heard_events,
     assert len(heard_events) == 1
 
 
+def test_undo_during_the_save_is_not_cut_again(projection_case, heard_events, monkeypatch):
+    """The undo arrives while the save is applying the cut it is undoing."""
+    import threading
+
+    from llm_bawt.memory import heard_cut
+    from llm_bawt.service.heard_reply import keep_full_reply
+
+    protocol, rows, turn, frozen, stream, run = projection_case
+    message_id, full = frozen["assistant_message_id"], frozen["response_text"]
+    bot_id, owner = frozen["completion"]["bot_id"], frozen["completion"]["user_id"]
+    heard_cut.PENDING_CUTS.put(message_id, len("immutable"))
+    apply, undone = heard_cut.apply_pending_cut, []
+    undo = threading.Thread(target=lambda: undone.append(
+        keep_full_reply(protocol.engine, bot_id, message_id, owner)))
+
+    def undo_after_take(*args):
+        heard = apply(*args)
+        undo.start()
+        undo.join(timeout=0.5)
+        assert undo.is_alive()  # waiting for the row, not finished underneath the cut
+        return heard
+
+    monkeypatch.setattr(heard_cut, "apply_pending_cut", undo_after_take)
+    run(lambda client: project_committed_terminal(protocol, turn, client))
+    undo.join(timeout=10)
+    assert undone[0]["content"] == full
+    assert history_rows(rows)[-1]["content"] == full
+    assert heard_cut.PENDING_CUTS.take(message_id) is None
+
+
 def test_a_failed_cut_still_delivers_the_whole_reply(projection_case, monkeypatch):
     from llm_bawt.service import turn_terminal_projection
 

@@ -89,9 +89,11 @@ def test_cut_twice_then_undo_gives_the_exact_original(chat):
 
     assert keep_full_reply(chat.engine, chat.bot, mid, "someone-else") is None
     assert chat.stored(mid) == f"Hello{MARK}"
+    PENDING_CUTS.put(mid, 7)  # still held for a reply that is being saved
     for _ in range(2):
         assert keep_full_reply(chat.engine, chat.bot, mid, chat.owner) == {"content": FULL, "user_id": chat.owner}
         assert chat.stored(mid) == FULL
+        assert PENDING_CUTS.take(mid) is None
     assert [m.content for m in context.get_messages() if m.db_id == mid] == [FULL]
     assert chat.stored(other) == FULL
 
@@ -158,7 +160,7 @@ def test_pending_cut_needs_a_saved_full_copy(monkeypatch, private, saved):
         ("b", "sample-user", "m1", stored, heard_segments(stored, FULL))])
 
 
-def test_undo_route_drops_a_waiting_cut_and_tells_open_chats(monkeypatch):
+def test_undo_route_tells_open_chats(monkeypatch):
     service = MagicMock(config=None)
     published = []
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
@@ -167,9 +169,7 @@ def test_undo_route_drops_a_waiting_cut_and_tells_open_chats(monkeypatch):
     monkeypatch.setattr(history_pages, "publish_reply_heard", lambda *a: published.append(a))
     monkeypatch.setattr(history_pages, "keep_full_reply",
                         lambda engine, bot, mid, user: {"content": FULL, "user_id": user} if mid == "m1" else None)
-    PENDING_CUTS.put("m1", 7)
     assert history_pages.keep_full("m1", "b", "sample-user") == {"ok": True, "content": FULL}
-    assert PENDING_CUTS.take("m1") is None
     service.invalidate_bot_instances.assert_called_once_with("b")
     assert published == [("b", "sample-user", "m1", FULL, None)]
     with pytest.raises(history_pages.HTTPException) as missing:

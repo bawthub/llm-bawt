@@ -984,7 +984,6 @@ def keep_full(
     user_id: Annotated[str | None, Query(description="Only this user's reply")] = None,
 ):
     """TASK-3893: undo a heard cut, so the bot remembers its whole reply."""
-    from ...memory.heard_cut import PENDING_CUTS
     from ..dependencies import get_turn_log_store
 
     service = get_service()
@@ -1000,7 +999,6 @@ def keep_full(
         raise internal_error(e, f"Failed to restore message {message_id}") from e
     if kept is None:
         raise HTTPException(status_code=404, detail="No interrupted reply to restore")
-    PENDING_CUTS.take(message_id)
     service.invalidate_bot_instances(bot_id)
     publish_reply_heard(bot_id, kept["user_id"], message_id, kept["content"], None)
     return {"ok": True, "content": kept["content"]}
