@@ -11,6 +11,7 @@ from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.bot_tags import catalog
 from llm_bawt.utils import db
+from tests.message_schema_fixture import create_ownership_activations
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -37,10 +38,9 @@ def rig(private_app_pg):
         conn.execute(text("""CREATE TABLE messages (
             id text, bot_id text, session_id text, role text,
             author_entity_type text, author_entity_id text)"""))
-        from llm_bawt.memory.ownership_migration import ensure_schema
         # Build the marker in this fixture's schema even if public has one.
         conn.execute(text(f"SET LOCAL search_path TO {schema}"))
-        ensure_schema(conn)
+        create_ownership_activations(conn)
     instance = SimpleNamespace(engine=engine)
     try:
         yield instance

@@ -16,25 +16,6 @@ from llm_bawt.utils.bot_partition import sanitize_table_name as _sanitize_table_
 ACTIVATIONS = "memory_ownership_activations"
 
 
-def ensure_schema(conn) -> None:
-    """Create the activation marker table; no data scan or backfill."""
-    ensure_activation_schema(conn)
-
-
-def ensure_activation_schema(conn) -> None:
-    """Profile creation can precede provisioning the message parents."""
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {ACTIVATIONS} (
-            bot_id TEXT PRIMARY KEY,
-            mode TEXT NOT NULL CHECK (mode IN ('new', 'inferred', 'attested', 'mark_only')),
-            owner_user_id TEXT,
-            actor_id TEXT NOT NULL,
-            activated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            counts JSONB NOT NULL DEFAULT '{{}}'::jsonb
-        )
-    """))
-
-
 def mark_new_bot(conn, bot_id: str) -> None:
     """Mark new profiles, never rediscovered/recreated historical identities.
 

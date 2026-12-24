@@ -22,7 +22,6 @@ unchanged; the partition bound guarantees correctness.
 """
 
 import logging
-import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,10 +33,8 @@ from .message_store import (
     FORGOTTEN_PARENT,
     MESSAGES_PARENT,
     MessageRowStore,
-    ensure_message_parent_tables,
     get_forgotten_message_table,
     get_message_table,
-    message_parent_indexes,
 )
 from ..utils.schema import SchemaBootstrapGuard
 # Compatibility export; policy and storage must use exactly the same mapping.
@@ -66,35 +63,6 @@ def partition_name(base: str, bot_id: str) -> str:
     ``forgotten_messages``); ``bot_id`` may be raw — it is sanitized here.
     """
     return f"{base}_p_{_sanitize_table_name(bot_id)}"
-
-
-def ensure_parent_tables(conn, embedding_dim: int = 384) -> None:
-    """Create the LIST-partitioned message parent tables + parent indexes.
-
-    Idempotent (CREATE ... IF NOT EXISTS throughout). Indexes created on the
-    parent are templates: every partition gets its own physical index.
-    """
-    ensure_message_parent_tables(conn)
-    from .ownership_migration import ensure_schema as ensure_ownership_schema
-    ensure_ownership_schema(conn)
-
-    # Each index runs under a SAVEPOINT (begin_nested) so a single failure
-    # doesn't abort the enclosing transaction.
-    # Only missing indexes: a no-op CREATE INDEX on the partitioned parent
-    # still locks it and every partition (TASK-3320).
-    present = {
-        sql for sql in message_parent_indexes()
-        if conn.execute(text("SELECT to_regclass(:n)"),
-                        {"n": re.search(r"IF NOT EXISTS (\w+)", sql).group(1)}).scalar()
-    }
-    for idx_sql in message_parent_indexes():
-        if idx_sql in present:
-            continue
-        try:
-            with conn.begin_nested():
-                conn.execute(text(idx_sql))
-        except Exception as e:
-            logger.debug(f"Parent index creation (may already exist): {e}")
 
 
 def ensure_bot_partitions(conn, bot_id: str) -> None:
@@ -301,14 +269,11 @@ class PostgreSQLMemoryBackend(
         self._schema_ready = True
     
     def _ensure_tables_exist(self) -> None:
-        """Ensure the partitioned parents + this bot's partitions exist.
+        """Ensure the shared companion tables + this bot's partitions exist.
 
-        Shared parents/extensions are guarded per engine and embedding
-        dimension. Bot partitions are guarded separately by sanitized storage
-        identity so distinct bots still provision independently.
-
-        The parents are created with the full current schema; runtime
-        bootstrap does not migrate legacy shard tables.
+        Bot partitions are guarded separately by sanitized storage identity so
+        distinct bots still provision independently. Revision 0022 creates the
+        partitioned parents they attach to.
         """
         self.provision_shared_schema(self.engine, self.embedding_dim)
 
@@ -323,29 +288,13 @@ class PostgreSQLMemoryBackend(
 
     @classmethod
     def provision_shared_schema(cls, engine: Any, embedding_dim: int) -> None:
-        """Provision the bot-independent memory schema (the parent tables).
+        """Provision the companion tables; migrations own the message parents.
 
         Needs no bot identity: app startup calls it so read-only paths on a
-        fresh install find the parents before any bot has
+        fresh install find the tables before any bot has
         written (TASK-2449). Bot partitions stay lazy.
         """
         def bootstrap_shared(conn) -> None:
-            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-            messages_was_new = (
-                conn.dialect.name == "postgresql" and
-                conn.execute(text("SELECT to_regclass('public.messages') IS NULL")).scalar_one()
-            )
-            ensure_parent_tables(conn, embedding_dim)
-            # The parent table's FK to sessions (revision 0021). Never retrofit an
-            # existing messages parent at startup.
-            if messages_was_new:
-                conn.execute(text("""
-                    ALTER TABLE public.messages ADD CONSTRAINT fk_messages_session
-                    FOREIGN KEY (session_id) REFERENCES public.sessions(id)
-                    ON DELETE NO ACTION NOT DEFERRABLE
-                """))
-
             from . import companion_digests, companion_moments
             companion_digests.ensure_schema(conn)
             companion_moments.ensure_schema(conn)

@@ -33,7 +33,6 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from ..message_authorship import AuthorReference
-from .message_tsv import ensure_message_tsv
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +44,7 @@ _forgotten_table_cache: dict[str, Table] = {}
 
 # Durable state of one message. Forget and restore move exactly these columns
 # between the canonical and forgotten tables (TASK-2251); a new durable message
-# column belongs here and in both table definitions.
+# column belongs here, in both table definitions below and in a migration.
 MESSAGE_STATE_COLUMNS: tuple[str, ...] = (
     "id",
     "role",
@@ -63,114 +62,6 @@ MESSAGE_STATE_COLUMNS: tuple[str, ...] = (
     "author_entity_id",
     "created_at",
 )
-
-# Added to existing forgotten parents (TASK-2251). Constant defaults keep each
-# ADD COLUMN a catalog-only change.
-_FORGOTTEN_STATE_COLUMN_DDL: tuple[tuple[str, str], ...] = (
-    ("summarized", "BOOLEAN DEFAULT FALSE"),
-    ("summary_metadata", "JSONB"),
-    ("recalled_history", "BOOLEAN DEFAULT FALSE"),
-    ("attachments", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
-    ("reasoning", "TEXT"),
-)
-
-
-def _ensure_forgotten_message_state_columns(conn) -> None:
-    """Add missing durable-state columns to the forgotten parent.
-
-    Probes the catalog first so an up-to-date schema takes no DDL lock.
-    """
-    present = set(conn.execute(text(
-        "SELECT attname FROM pg_attribute "
-        "WHERE attrelid = to_regclass(:name) AND attnum > 0 AND NOT attisdropped"
-    ), {"name": FORGOTTEN_PARENT}).scalars())
-    for name, ddl in _FORGOTTEN_STATE_COLUMN_DDL:
-        if name not in present:
-            conn.execute(text(
-                f"ALTER TABLE {FORGOTTEN_PARENT} ADD COLUMN IF NOT EXISTS {name} {ddl}"
-            ))
-
-
-def ensure_message_parent_tables(conn) -> None:
-    """Create the canonical and forgotten partitioned message parents."""
-    # Unqualified, like the DDL below, so it follows the connection's search_path.
-    messages_was_new = conn.execute(
-        text("SELECT to_regclass(:name) IS NULL"), {"name": MESSAGES_PARENT}
-    ).scalar_one()
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {MESSAGES_PARENT} (
-            bot_id VARCHAR(64) NOT NULL,
-            id VARCHAR(36) NOT NULL,
-            role VARCHAR(20) NOT NULL,
-            content TEXT NOT NULL,
-            timestamp DOUBLE PRECISION NOT NULL,
-            session_id VARCHAR(36),
-            summarized BOOLEAN DEFAULT FALSE,
-            summary_metadata JSONB,
-            recalled_history BOOLEAN DEFAULT FALSE,
-            attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
-            reasoning TEXT,
-            interrupt_source_message_id VARCHAR(36),
-            interrupt_content_offset INTEGER,
-            author_entity_type VARCHAR(16),
-            author_entity_id VARCHAR(100),
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (bot_id, id)
-        ) PARTITION BY LIST (bot_id)
-    """))
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {FORGOTTEN_PARENT} (
-            bot_id VARCHAR(64) NOT NULL,
-            id VARCHAR(36) NOT NULL,
-            role VARCHAR(20) NOT NULL,
-            content TEXT NOT NULL,
-            timestamp DOUBLE PRECISION NOT NULL,
-            session_id VARCHAR(36),
-            summarized BOOLEAN DEFAULT FALSE,
-            summary_metadata JSONB,
-            recalled_history BOOLEAN DEFAULT FALSE,
-            attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
-            reasoning TEXT,
-            interrupt_source_message_id VARCHAR(36),
-            interrupt_content_offset INTEGER,
-            author_entity_type VARCHAR(16),
-            author_entity_id VARCHAR(100),
-            created_at TIMESTAMP,
-            forgotten_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (bot_id, id)
-        ) PARTITION BY LIST (bot_id)
-    """))
-    for table_name in (MESSAGES_PARENT, FORGOTTEN_PARENT):
-        conn.execute(text(
-            f"ALTER TABLE {table_name} "
-            "ADD COLUMN IF NOT EXISTS author_entity_type VARCHAR(16)"
-        ))
-        conn.execute(text(
-            f"ALTER TABLE {table_name} "
-            "ADD COLUMN IF NOT EXISTS author_entity_id VARCHAR(100)"
-        ))
-        conn.execute(text(
-            f"ALTER TABLE {table_name} "
-            "ADD COLUMN IF NOT EXISTS interrupt_source_message_id VARCHAR(36)"
-        ))
-        conn.execute(text(
-            f"ALTER TABLE {table_name} "
-            "ADD COLUMN IF NOT EXISTS interrupt_content_offset INTEGER"
-        ))
-    _ensure_forgotten_message_state_columns(conn)
-    # TASK-1323: stored content_tsv for FTS. Built only on a new parent; an
-    # existing one needs the reviewed online upgrade (logged, never blocking).
-    ensure_message_tsv(conn, table_was_new=messages_was_new)
-
-
-def message_parent_indexes() -> list[str]:
-    """Return parent index DDL shared by existing and future partitions."""
-    return [
-        f"CREATE INDEX IF NOT EXISTS idx_{MESSAGES_PARENT}_timestamp ON {MESSAGES_PARENT}(timestamp)",
-        f"CREATE INDEX IF NOT EXISTS idx_{MESSAGES_PARENT}_session_ts ON {MESSAGES_PARENT}(session_id, timestamp DESC)",
-        f"CREATE INDEX IF NOT EXISTS {MESSAGES_PARENT}_content_trgm_idx ON {MESSAGES_PARENT} USING gin (content gin_trgm_ops)",
-        # FTS uses the stored content_tsv index (memory.message_tsv).
-    ]
 
 
 def get_message_table(

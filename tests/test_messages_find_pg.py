@@ -17,11 +17,11 @@ from sqlalchemy import create_engine, text
 from llm_bawt.bot_access import TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.bot_tags import catalog
-from llm_bawt.memory.message_tsv import ensure_message_tsv
 from llm_bawt.retrieval import find as find_mod
 from llm_bawt.retrieval.find import BUDGET, FindRequest, MessageFinder
 from llm_bawt.retrieval.handles import HandleStore
 from llm_bawt.utils import db
+from tests.message_schema_fixture import install_message_search
 from tests.pg_isolation import require_test_db_config
 from tests.test_ranked_search_pg import assert_no_stored_vector, result_columns
 
@@ -89,7 +89,7 @@ def world(private_app_pg):
         conn.execute(text("""CREATE TABLE messages (
             id text, bot_id text, session_id text, role text, content text,
             timestamp double precision, author_entity_type text, author_entity_id text)"""))
-        ensure_message_tsv(conn, table_was_new=True)
+        install_message_search(conn)
         conn.execute(text("CREATE TABLE bot_profiles (slug text, include_in_global_search boolean)"))
         for slug, public in BOTS.items():
             conn.execute(text("INSERT INTO bot_profiles VALUES (:s, :p)"), {"s": slug, "p": public})

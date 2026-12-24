@@ -9,11 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.memory.message_store import (
-    FORGOTTEN_PARENT,
-    MESSAGE_STATE_COLUMNS,
-    ensure_message_parent_tables,
-)
+from llm_bawt.memory.message_store import MESSAGE_STATE_COLUMNS
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.runtime_settings import BotProfileStore
@@ -141,23 +137,3 @@ def test_failed_forget_changes_nothing(backend, monkeypatch):
     monkeypatch.setattr(backend, "_forgotten_table_name", "forgotten_messages_p_missing")
     assert backend.ignore_message_by_id(mid) is False
     assert _state(backend, backend._messages_table_name, mid) == before
-
-
-def test_existing_forgotten_parent_gains_the_state_columns(backend):
-    added = ("summarized", "summary_metadata", "recalled_history", "attachments", "reasoning")
-    with backend.engine.begin() as conn:
-        for col in added:
-            conn.execute(text(f"ALTER TABLE {FORGOTTEN_PARENT} DROP COLUMN {col}"))
-        conn.execute(text(f"""
-            INSERT INTO {backend._forgotten_table_name} (id, role, content, timestamp)
-            VALUES ('legacy-row', 'user', 'from before', 1.0)
-        """))
-        ensure_message_parent_tables(conn)
-        present = set(conn.execute(text("""
-            SELECT column_name FROM information_schema.columns WHERE table_name = :t
-        """), {"t": FORGOTTEN_PARENT}).scalars())
-    assert set(added) <= present
-    legacy = _state(backend, backend._forgotten_table_name, "legacy-row")
-    assert legacy["attachments"] == [] and legacy["reasoning"] is None
-    assert backend.restore_ignored_messages() == 1
-    assert _state(backend, backend._messages_table_name, "legacy-row")["content"] == "from before"

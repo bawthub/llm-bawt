@@ -169,23 +169,3 @@ def test_readonly_capture_checks_disposable_identity_and_records_provenance(sche
     assert len(saved["catalog_sha256"]) == 64
     with pytest.raises(FileExistsError):
         tool["write_snapshot"](output, lines, metadata)
-
-
-def test_existing_table_rebootstrap_does_not_repair_missing_fk(schema_db):
-    config, engine = schema_db
-    from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
-    from llm_bawt.service.turn_logs import TurnLogStore
-    from llm_bawt.utils import db
-
-    with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE public.messages DROP CONSTRAINT fk_messages_session"))
-        conn.execute(text("ALTER TABLE public.tool_call_records DROP CONSTRAINT fk_toolcalls_turn"))
-    db.reset_shared_engines()
-    PostgreSQLMemoryBackend(config, bot_id="schema_proof")
-    TurnLogStore(config)
-    with engine.connect() as conn:
-        assert conn.execute(text("""
-            SELECT count(*) FROM pg_constraint
-            WHERE conname IN ('fk_messages_session', 'fk_toolcalls_turn')
-              AND conrelid IN ('public.messages'::regclass, 'public.tool_call_records'::regclass)
-        """)).scalar_one() == 0
