@@ -17,6 +17,7 @@ from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
+from .owned_thread import run_in_thread
 
 
 class MaintenanceQueue:
@@ -50,7 +51,8 @@ class MaintenanceQueue:
         if is_compact_command(turn.user_prompt):
             metadata["maintenance_barrier"] = {"turn_id": turn.id, "published": False}
         try:
-            record, duplicate = self.store.enqueue(
+            record, duplicate = await run_in_thread(
+                self.store.enqueue,
                 sender_bot_id="unknown", target_bot_id=turn.bot_id,
                 author=AuthorReference.user(turn.user_id),
                 message=request.message, user_message_id=message_id,
@@ -71,12 +73,14 @@ class MaintenanceQueue:
         persisted = private = await asyncio.to_thread(is_private_session, session_id)
         try:
             if not private:
-                await asyncio.to_thread(
-                    client.add_message, "user",
-                    self.store.payload(record.id)["messages"][-1]["content"],
-                    session_id, None, record.user_message_id,
-                    None, None, "user", turn.user_id,
-                )
+                def _save_history():
+                    client.add_message(
+                        "user", self.store.payload(record.id)["messages"][-1]["content"],
+                        session_id, None, record.user_message_id,
+                        None, None, "user", turn.user_id,
+                    )
+
+                await asyncio.to_thread(_save_history)
                 persisted = True
         except Exception:
             logging.getLogger(__name__).exception("Queued maintenance message history will be repaired by dispatch")

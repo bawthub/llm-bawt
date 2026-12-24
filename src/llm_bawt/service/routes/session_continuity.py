@@ -38,7 +38,8 @@ async def get_session_details(
     session_id: str, bot_id: str = Query(...), user: str | None = Query(None),
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
 ):
-    return await session_details(session_id, get_effective_bot_id(bot_id), _resolve_user(user), offset, limit)
+    owner = await asyncio.to_thread(_resolve_user, user)
+    return await session_details(session_id, get_effective_bot_id(bot_id), owner, offset, limit)
 
 
 @router.get("/v1/sessions/by-message/{message_id}/details", tags=["Sessions"])
@@ -46,7 +47,7 @@ async def get_message_session_details(
     message_id: str, bot_id: str = Query(...), user: str | None = Query(None),
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
 ):
-    bot, owner = get_effective_bot_id(bot_id), _resolve_user(user)
+    bot, owner = get_effective_bot_id(bot_id), await asyncio.to_thread(_resolve_user, user)
     def _session_for_message():
         with get_storage().engine.connect() as conn:
             return conn.execute(text("""

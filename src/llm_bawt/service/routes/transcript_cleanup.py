@@ -91,6 +91,16 @@ def speech_vocabulary() -> dict:
     return {"enabled": enabled, "words": words}
 
 
+def _cleanup_settings(config) -> tuple[bool, str | None, bool]:
+    """(enabled, model, use the backup model). Reads the settings table."""
+    # TASK-3291: the background backup is usually too slow for this budget, so
+    # by default a down primary sends the raw text at once instead of a
+    # doomed backup call (it would cost every dictation the full timeout).
+    return (bool(resolve_global_runtime_setting(config, "stt_cleanup_enabled", True)),
+            resolve_global_runtime_setting(config, "stt_cleanup_model") or None,
+            bool(resolve_global_runtime_setting(config, "stt_cleanup_use_backup", False)))
+
+
 @router.post("/v1/llm/transcript-cleanup", tags=["LLM"])
 async def transcript_cleanup(request: TranscriptCleanupRequest) -> dict:
     start = time.perf_counter()
@@ -100,16 +110,11 @@ async def transcript_cleanup(request: TranscriptCleanupRequest) -> dict:
         return {"text": text, "cleaned": reason is None, "drop": drop,
                 "reason": reason, "elapsed_ms": elapsed_ms}
 
-    config = get_service().config
-    if not resolve_global_runtime_setting(config, "stt_cleanup_enabled", True):
+    enabled, model, use_backup = await asyncio.to_thread(_cleanup_settings, get_service().config)
+    if not enabled:
         return answer(request.text, "off")
     if is_filler(request.text):
         return answer(request.text, "filler", drop=True)
-    model = resolve_global_runtime_setting(config, "stt_cleanup_model") or None
-    # TASK-3291: the background backup is usually too slow for this budget, so
-    # by default a down primary sends the raw text at once instead of a
-    # doomed backup call (it would cost every dictation the full timeout).
-    use_backup = bool(resolve_global_runtime_setting(config, "stt_cleanup_use_backup", False))
     try:
         cleaned = await asyncio.wait_for(_worker.run(_clean, request, model, use_backup), TIMEOUT_SECONDS)
     except TimeoutError:

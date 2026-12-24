@@ -122,8 +122,11 @@ async def push_usage(access_path_key: str) -> bool:
         adapter = usage_adapter_for_access_path(access_path_key)
         if adapter is None:
             return False
-        report = await get_usage(adapter.provider, force=adapter.balance_mode == BALANCE_PROVIDER)
-        return await _publish(usage_event(report, access_path_key, adapter), adapter.provider)
+        # Some adapters read their mode from the database: keep it off the loop.
+        mode = await asyncio.to_thread(getattr, adapter, "balance_mode")
+        report = await get_usage(adapter.provider, force=mode == BALANCE_PROVIDER)
+        event = await asyncio.to_thread(usage_event, report, access_path_key, adapter)
+        return await _publish(event, adapter.provider)
     except Exception:  # noqa: BLE001 - a missed push is recovered on resync or refresh
         logger.warning("provider_usage push failed for %s", access_path_key, exc_info=True)
         return False
@@ -140,7 +143,8 @@ async def publish_report(report: Any) -> bool:
         if not paths:
             return False
         adapter = _ACCESS_PATH_ADAPTERS[paths[0]]
-        return await _publish(usage_event(report, paths[0], adapter), adapter.provider)
+        event = await asyncio.to_thread(usage_event, report, paths[0], adapter)
+        return await _publish(event, adapter.provider)
     except Exception:  # noqa: BLE001 - the write itself succeeded; other windows resync
         logger.warning("provider_usage publish failed", exc_info=True)
         return False

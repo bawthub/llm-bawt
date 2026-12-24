@@ -134,7 +134,7 @@ class ClaudeCommandMixin:
                         backend = fields.get("backend", "")
 
                         from agent_bridge.private_home import end_from_command
-                        if end_from_command("claude", fields):  # TASK-3002
+                        if await end_from_command("claude", fields):  # TASK-3002
                             await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
                             continue
 

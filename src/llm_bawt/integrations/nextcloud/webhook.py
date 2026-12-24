@@ -1,5 +1,6 @@
 """Nextcloud Talk webhook handler."""
 
+import asyncio
 import hmac
 import hashlib
 import logging
@@ -66,7 +67,6 @@ async def send_nextcloud_message_outcome(
     """Send a Talk message and, with ``bot_id``, record that binding's outbound health."""
     outcome = await _send_outcome(nextcloud_url, conversation_token, message, secret, reply_to)
     if bot_id and outcome in ("sent", "failed"):
-        import asyncio
         stamp = datetime.now(timezone.utc).isoformat()
         await asyncio.to_thread(talk_signing.note_health, bot_id, conversation_token, secret,
                                 **({"outbound_at": stamp} if outcome == "sent" else {"outbound_failed_at": stamp}))
@@ -171,14 +171,13 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
     log.info(f"Conversation: {conversation_token}")
 
     # Look up bot configuration
-    manager = get_nextcloud_manager()
-    bot_config = manager.get_bot_by_conversation(conversation_token)
+    bot_config = await asyncio.to_thread(
+        lambda: get_nextcloud_manager().get_bot_by_conversation(conversation_token))
 
     authenticated = bool(bot_config) and verify_nextcloud_signature(signature, random, body, bot_config.secret)
     if not authenticated:
         # A callback signed by a pending (not yet verified) secret proves the
         # inbound path for setup. It is recorded and never starts a model turn.
-        import asyncio
         pending_bot = await asyncio.to_thread(talk_signing.match_pending, conversation_token, signature, random, body)
         if pending_bot:
             log.info(f"Pending Talk verification callback for {pending_bot}")
@@ -212,7 +211,6 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
     if not backend_ok:
         log.error("Nextcloud backend header does not match NEXTCLOUD_URL")
         raise HTTPException(status_code=403, detail="Unknown Nextcloud backend")
-    import asyncio
     await asyncio.to_thread(talk_signing.note_health, bot_config.llm_bawt_bot,
                             conversation_token, bot_config.secret,
                             inbound_at=datetime.now(timezone.utc).isoformat())
@@ -305,7 +303,6 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
                     raise RuntimeError("Talk reply outbox unavailable")
                 # Register before returning an ACK. A finished turn is also
                 # picked up by the next sweep, including after process restart.
-                import asyncio
                 state, newly_registered = await asyncio.to_thread(
                     dispatcher.talk_replies.register,
                     TalkReplySubscription(

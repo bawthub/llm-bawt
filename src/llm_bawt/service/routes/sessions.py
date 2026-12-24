@@ -399,7 +399,7 @@ async def list_sessions(
 ):
     """List a user's threads for a bot, newest first (excludes deleted)."""
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     rows = await get_storage().list_sessions(
         bot_id=effective_bot,
         user_id=user_id,
@@ -424,7 +424,7 @@ async def get_active_session(
 ):
     """Return the current active thread for (bot, user)."""
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     row = await get_storage().get_active_session(bot_id=effective_bot, user_id=user_id)
     if not row:
         raise HTTPException(status_code=404, detail="No active session")
@@ -440,7 +440,7 @@ async def get_session(
 ):
     """Return one thread's metadata (user-scoped)."""
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     row = await _owned_session_or_404(session_id, effective_bot, user_id)
     first = await _first_messages([row])
     return _to_info(row, first.get(str(row.get("id"))))
@@ -459,12 +459,13 @@ async def get_session_messages(
 ):
     """Return a thread's raw transcript (user-scoped)."""
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     await _owned_session_or_404(session_id, effective_bot, user_id)
     rows = await get_storage().get_messages(
         bot_id=effective_bot, session_id=session_id, limit=limit
     )
-    scheduler_by_id = hydrate_scheduler_for_page(get_service(), effective_bot, rows, user_id)
+    scheduler_by_id = await asyncio.to_thread(
+        hydrate_scheduler_for_page, get_service(), effective_bot, rows, user_id)
     return SessionTranscriptResponse(
         session_id=session_id,
         bot_id=effective_bot,
@@ -508,7 +509,7 @@ async def create_session(
     """
     body = body or CreateSessionRequest()
     effective_bot = get_effective_bot_id(body.bot_id or bot_id)
-    user_id = _resolve_user(body.user or user)
+    user_id = await asyncio.to_thread(_resolve_user, body.user or user)
     storage = get_storage()
     if body.private:
         if "activate" in body.model_fields_set and body.activate:
@@ -615,7 +616,7 @@ async def update_session(
       ``archived`` on a deleted thread restores it (undelete).
     """
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     # allow_deleted so a soft-deleted thread can be restored via PATCH.
     await _owned_session_or_404(
         session_id, effective_bot, user_id, allow_deleted=True
@@ -672,7 +673,7 @@ async def delete_session(
     thread is a no-op success.
     """
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     row = await _owned_session_or_404(
         session_id, effective_bot, user_id, allow_deleted=True
     )
@@ -770,7 +771,7 @@ async def activate_session(
 ):
     """Switch the active thread to an existing one (user-scoped)."""
     effective_bot = get_effective_bot_id(bot_id)
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     # Ownership check first so a cross-user id can't be activated (404, not 403,
     # to avoid confirming the session exists for another user).
     await _owned_session_or_404(session_id, effective_bot, user_id)

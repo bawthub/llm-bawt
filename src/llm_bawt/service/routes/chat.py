@@ -15,7 +15,7 @@ from agent_bridge.steer_contract import (
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from ...default_user import default_user_id
+from ...default_user import default_user_id, request_user_id
 from ...message_authorship import AuthorReference
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
@@ -324,7 +324,7 @@ async def steer_active_turn(
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     bot_id = request.bot_id.strip().lower()
-    user_id = request.user_id.strip().lower() or default_user_id()
+    user_id = await request_user_id(None, request.user_id.strip().lower())
     if turn.bot_id != bot_id or (turn.user_id or "").lower() != user_id:
         raise HTTPException(status_code=409, detail="Turn ownership mismatch")
     if getattr(turn, "lane", "main") == "side":
@@ -1140,7 +1140,7 @@ async def session_reset(request: SessionResetRequest) -> SessionResetResponse:
         raise HTTPException(status_code=404, detail=f"Bot '{request.bot_id}' not found")
     if not getattr(bot, "agent_backend", None):
         raise HTTPException(status_code=400, detail=f"Bot '{request.bot_id}' is not an agent backend bot")
-    user_id = (request.user_id or "").strip() or default_user_id(service.config)
+    user_id = await request_user_id(service.config, (request.user_id or "").strip())
     result = await NewSessionAPI.submit(
         service, bot_id=bot.slug, user_id=user_id,
         continuity=Continuity.CLEAN, origin=Origin.SESSION_API,
@@ -1210,7 +1210,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         row = await _owned_session_or_404(
             request.session_id.strip(),
             get_effective_bot_id(request.bot_id),
-            _resolve_user(request.user),
+            await asyncio.to_thread(_resolve_user, request.user),
         )
         request._http_selected_session_owner = (
             row.get("id"), row.get("bot_id"), row.get("user_id"),

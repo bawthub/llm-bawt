@@ -127,7 +127,7 @@ class BalanceAnchorRequest(BaseModel):
     amount_usd: Any
 
 
-def _anchored_provider(provider: str):
+def _anchored_provider(provider: str) -> None:
     adapter = get_adapter(provider)
     if adapter is None:
         raise HTTPException(status_code=404, detail=f"Unknown provider '{provider}'.")
@@ -135,13 +135,12 @@ def _anchored_provider(provider: str):
         detail = ("This provider reports its own balance" if adapter.balance_mode == BALANCE_PROVIDER
                   else "This provider has no prepaid API balance")
         raise HTTPException(status_code=409, detail=detail)
-    return adapter
 
 
 @router.put("/v1/usage/{provider}/balance", tags=["Usage"])
 async def set_balance_endpoint(provider: str, request: BalanceAnchorRequest) -> ProviderUsage:
     """Set "$X left as of now" (server clock); later turns on this provider count down."""
-    _anchored_provider(provider)
+    await asyncio.to_thread(_anchored_provider, provider)
     raw = request.amount_usd
     try:
         amount = Decimal(str(raw))
@@ -156,7 +155,7 @@ async def set_balance_endpoint(provider: str, request: BalanceAnchorRequest) -> 
 
 @router.delete("/v1/usage/{provider}/balance", tags=["Usage"])
 async def clear_balance_endpoint(provider: str) -> ProviderUsage:
-    _anchored_provider(provider)
+    await asyncio.to_thread(_anchored_provider, provider)
     await asyncio.to_thread(clear_balance, provider)
     return await _published_report(provider)
 

@@ -15,7 +15,7 @@ import uuid
 
 from sqlalchemy import text
 
-from ..default_user import default_user_id
+from ..default_user import request_user_id
 from ..utils.bot_partition import sanitize_table_name
 from .logging import get_service_logger
 from .turn_admission import MAIN_LANE, SIDE_LANE
@@ -367,7 +367,7 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
         return
     session_id, changed_files, balance_update, turn_log = await asyncio.to_thread(
         _abort_snapshot_reads, store, row)
-    await subscriber.publish_tool_event(row.bot_id, row.user_id or default_user_id(), {
+    await subscriber.publish_tool_event(row.bot_id, await request_user_id(None, row.user_id), {
         "_type": "turn_complete", "turn_id": row.id, "lane": row.lane,
         "trigger_message_id": row.trigger_message_id,
         "assistant_message_id": row.assistant_message_id,

@@ -371,7 +371,7 @@ async def connect_endpoint(provider_id: str, request: Request, response: Respons
     if not result.ok:
         raise HTTPException(status_code=400, detail=result.detail or "server unreachable")
     await run_in_threadpool(_reload_catalog_after_endpoint_change)
-    record = adapter.store.load(provider_id)
+    record = await run_in_threadpool(adapter.store.load, provider_id)
     return {
         "status": "connected",
         "account": result.account,

@@ -6,13 +6,18 @@ such calls when one happens to be slow at the moment it samples; this guard
 reports each offending call site the first time it runs, so the whole class
 shows up in the app log after normal use instead of one page at a time.
 
-It never changes behaviour: the checkout proceeds, and the guard only logs.
+In a running service it never changes behaviour: the checkout proceeds, and the
+guard only logs. Under pytest it raises instead when application code made the
+call, so a route test fails on a new case (TASK-3998). Startup is exempt: the
+app's ``lifespan`` runs before anything is served.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
+import os
 import sys
 import threading
 
@@ -55,6 +60,29 @@ def _on_shared_loop_thread() -> bool:
     return thread is threading.main_thread() or thread.name in SHARED_LOOP_THREAD_NAMES
 
 
+class SyncDatabaseOnLoop(RuntimeError):
+    """Application code used the database on the event loop (tests only)."""
+
+
+_COROUTINE = inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
+_STARTUP = ("llm_bawt.service.api", "lifespan")
+
+
+def _app_coroutine() -> bool:
+    """Whether the code to blame is the app's own, not startup or the test itself.
+
+    The blame is on the innermost coroutine: the last place that could have
+    handed the work to a thread.
+    """
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_flags & _COROUTINE:
+            module = frame.f_globals.get("__name__", "")
+            return module.startswith("llm_bawt.") and (module, frame.f_code.co_name) != _STARTUP
+        frame = frame.f_back
+    return False
+
+
 def on_checkout(dbapi_connection, connection_record, connection_proxy) -> None:
     if asyncio._get_running_loop() is None:  # C-fast, no exception path
         return
@@ -62,6 +90,9 @@ def on_checkout(dbapi_connection, connection_record, connection_proxy) -> None:
         return
     frames = _call_site()
     site = frames[0] if frames else "unknown"
+    if "PYTEST_CURRENT_TEST" in os.environ and _app_coroutine():
+        raise SyncDatabaseOnLoop(
+            "database call on the event loop; use asyncio.to_thread: " + " < ".join(frames))
     with _lock:
         if site in _reported or len(_reported) >= _MAX_SITES:
             return

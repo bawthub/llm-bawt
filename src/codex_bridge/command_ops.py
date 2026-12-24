@@ -108,7 +108,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                         backend = fields.get("backend", "")
 
                         from agent_bridge.private_home import end_from_command
-                        if end_from_command("codex", fields):  # TASK-3002
+                        if await end_from_command("codex", fields):  # TASK-3002
                             await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
                             continue
 
@@ -368,7 +368,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                         # TASK-3002: a private session's codex writes only into
                         # its per-session temporary CODEX_HOME; any turn for this
                         # bot ends the bot's other private homes.
-                        private_env = codex_env(bot_slug, private_session)
+                        private_env = await asyncio.to_thread(codex_env, bot_slug, private_session)
                         if private_env:
                             codex_environment = {**(codex_environment or os.environ), **private_env}
                         codex = (

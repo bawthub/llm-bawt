@@ -27,6 +27,7 @@ Imported by ``server.py`` so registration happens on startup.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from mcp.server.mcpserver import Image
@@ -106,18 +107,19 @@ async def generate_image(
 
     # Resolve the owner before generating, so a missing user never discards output.
     try:
-        owner = resolve_user_id(user_id)
+        owner = await asyncio.to_thread(resolve_user_id, user_id)
     except ValueError as e:
         return [{"error": str(e)}]
-    store = get_media_store()
+    store = await asyncio.to_thread(get_media_store)
 
     # A provider without its API key can only fail; say why instead (TASK-3682).
-    ready = availability.configured_providers("image")
+    ready = await asyncio.to_thread(availability.configured_providers, "image")
     if provider is None:
         if not ready:
             return [{"error": availability.no_image_provider_reason()}]
         provider = "grok" if "grok" in ready else ready[0]
-    reason = availability.unavailable_reason(provider) if provider not in ready else None
+    reason = (await asyncio.to_thread(availability.unavailable_reason, provider)
+              if provider not in ready else None)
     if reason:
         return [{"error": f"{reason} Image providers with a key: {', '.join(ready) or 'none'}."}]
 
@@ -125,7 +127,7 @@ async def generate_image(
     source_image: str | None = None
     if reference_asset_id:
         try:
-            source_image = store.read_preview_as_data_url(reference_asset_id)
+            source_image = await asyncio.to_thread(store.read_preview_as_data_url, reference_asset_id)
         except Exception as e:  # unknown id, missing blob, backend down
             logger.warning(
                 "generate_image: reference_asset_id=%s unreadable: %s",
@@ -160,7 +162,8 @@ async def generate_image(
     # 4) Store the raw bytes (content-addressed; deduped). The bridge re-uploads
     #    these SAME bytes for the chat thumbnail and dedups to this same asset.
     try:
-        asset = store.upload(
+        asset = await asyncio.to_thread(
+            store.upload,
             raw_bytes=raw,
             original_mime=f"image/{fmt}",
             source=_SOURCE,

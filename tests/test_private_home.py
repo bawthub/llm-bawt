@@ -1,5 +1,6 @@
 """TASK-3002: private agent turns run in a per-session temporary harness home."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,6 @@ def test_private_session_field_round_trips_to_the_claude_send_request():
 
 
 def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch, tmp_path):
-    import asyncio
 
     (tmp_path / "k").write_text("key")
     monkeypatch.setenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE", str(tmp_path / "k"))
@@ -113,8 +113,9 @@ def test_end_command_deletes_the_home_without_another_turn(homes):
     home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
     (home / "projects").mkdir()
     (home / "projects" / "t.jsonl").write_text("secret")
-    assert not ph.end_from_command("claude", {"action": "chat.send"})
-    assert ph.end_from_command("claude", {"action": ph.END_ACTION, "bot": "bot", ph.FIELD: "priv-1"})
+    assert not asyncio.run(ph.end_from_command("claude", {"action": "chat.send"}))
+    assert asyncio.run(ph.end_from_command(
+        "claude", {"action": ph.END_ACTION, "bot": "bot", ph.FIELD: "priv-1"}))
     assert not home.exists()
 
 
@@ -130,7 +131,6 @@ def test_idle_sweep_ends_homes_without_a_turn(homes, monkeypatch):
 
 
 def test_private_command_entry_is_deleted_once_read():
-    import asyncio
 
     class R:
         def __init__(self):

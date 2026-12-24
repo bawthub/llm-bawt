@@ -541,7 +541,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # Record which continuation turn carried the answer back to the agent.
         if answered_question_id:
             try:
-                self._pending_question_store.set_answered_turn(
+                await asyncio.to_thread(
+                    self._pending_question_store.set_answered_turn,
                     answered_question_id, turn_log_id,
                 )
             except Exception as _link_err:

@@ -20,6 +20,10 @@ def has_user_turn(user_prompt: str, user_attachments: list, attachments_to_persi
     return bool(user_prompt) or bool(user_attachments) or bool(attachments_to_persist)
 
 
+def _upload_inline(media_store: Any, data: str, **upload: Any) -> Any:
+    return media_store.upload(raw_bytes=base64.b64decode(data, validate=False), **upload)
+
+
 async def prepare_stream_request_attachments(
     request: Any,
     *,
@@ -76,8 +80,8 @@ async def prepare_stream_request_attachments(
                     try:
                         if media_store is None:
                             raise RuntimeError("MediaStore unavailable")
-                        asset = media_store.upload(
-                            raw_bytes=base64.b64decode(data, validate=False),
+                        asset = await asyncio.to_thread(
+                            _upload_inline, media_store, data,
                             original_mime=mime,
                             source="chat_upload",
                             owner_user_id=user_id,

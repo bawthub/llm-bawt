@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
-from .base import SearchError, SearchProvider, SearchResult
+from .base import SearchClient, SearchError, SearchProvider, SearchResult
 from .credentials import reddit_credentials, search_key
 from .factory import get_search_client, get_search_unavailable_reason, is_search_available
 
@@ -88,6 +88,19 @@ class SearchOutcome:
     fallbacks: dict[str, list[str]] = field(default_factory=dict)
 
 
+def _open_clients(config: "Config", provider_list: list[SearchProvider], max_results: int,
+                  errors: dict[str, str]) -> list[tuple[SearchProvider, SearchClient]]:
+    """A client per usable provider; the others go in ``errors``. Reads stored keys."""
+    clients = []
+    for prov in provider_list:
+        client = get_search_client(config, provider=prov, max_results=max_results, fallback=False)
+        if client is None:
+            errors[prov.value] = get_search_unavailable_reason(config, prov)
+        else:
+            clients.append((prov, client))
+    return clients
+
+
 async def search_all_detailed(
     config: "Config",
     query: str,
@@ -117,7 +130,7 @@ async def search_all_detailed(
     """
     outcome = SearchOutcome()
     if providers is None:
-        provider_list = available_providers(config)
+        provider_list = await asyncio.to_thread(available_providers, config)
     else:
         provider_list = []
         for p in providers:
@@ -130,13 +143,7 @@ async def search_all_detailed(
                     f"Use one of: {', '.join(s.value for s in SearchProvider)}."
                 )
 
-    clients = []
-    for prov in provider_list:
-        client = get_search_client(config, provider=prov, max_results=max_results, fallback=False)
-        if client is None:
-            outcome.errors[prov.value] = get_search_unavailable_reason(config, prov)
-        else:
-            clients.append((prov, client))
+    clients = await asyncio.to_thread(_open_clients, config, provider_list, max_results, outcome.errors)
 
     # No early return when nothing resolved: a default search whose keyed web
     # providers became unusable must still reach the fallback below.
@@ -170,13 +177,9 @@ async def search_all_detailed(
             and not any(p.value in outcome.providers for p in _KEYED_WEB)
             and SearchProvider.DUCKDUCKGO not in provider_list
             and is_search_available(SearchProvider.DUCKDUCKGO)):
-        ddg = get_search_client(config, provider=SearchProvider.DUCKDUCKGO,
-                                max_results=max_results, fallback=False)
-        if ddg is None:
-            outcome.errors[SearchProvider.DUCKDUCKGO.value] = get_search_unavailable_reason(
-                config, SearchProvider.DUCKDUCKGO)
-        else:
-            got = await _run(SearchProvider.DUCKDUCKGO, ddg)
+        for prov, ddg in await asyncio.to_thread(
+                _open_clients, config, [SearchProvider.DUCKDUCKGO], max_results, outcome.errors):
+            got = await _run(prov, ddg)
             if got is not None:
                 outcome.providers.append(SearchProvider.DUCKDUCKGO.value)
                 outcome.fallbacks[SearchProvider.DUCKDUCKGO.value] = failed_web

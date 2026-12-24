@@ -19,6 +19,7 @@ the persisted stream. The app sends the private session id in the command field
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -151,11 +152,11 @@ def end(kind: str, bot: str, session_id: str) -> None:
             _remove(home)
 
 
-def end_from_command(kind: str, fields: dict) -> bool:
+async def end_from_command(kind: str, fields: dict) -> bool:
     """Handle an ``END_ACTION`` command; False when it is some other action."""
     if fields.get("action") != END_ACTION:
         return False
-    end(kind, (fields.get("bot") or "").strip(), (fields.get(FIELD) or "").strip())
+    await asyncio.to_thread(end, kind, (fields.get("bot") or "").strip(), (fields.get(FIELD) or "").strip())
     return True
 
 
@@ -176,14 +177,16 @@ async def forget_command(redis, stream: str, fields: dict, msg_id: str) -> None:
             logger.warning("private command %s not deleted from %s", msg_id, stream, exc_info=True)
 
 
+def _sweep_idle_now(kind: str) -> None:
+    with _lock:
+        _sweep_idle(kind, time.time())
+
+
 async def sweep_forever(kind: str, interval: float = SWEEP_SECONDS) -> None:
     """Idle private homes end on time, even if no further turn arrives."""
-    import asyncio
-
     while True:
         await asyncio.sleep(interval)
-        with _lock:
-            _sweep_idle(kind, time.time())
+        await asyncio.to_thread(_sweep_idle_now, kind)
 
 
 def reset_all(kind: str) -> None:

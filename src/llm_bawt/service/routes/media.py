@@ -310,7 +310,7 @@ async def list_media_providers(media_type: str | None = Query(default=None)):
     """
     providers = []
     for capability in media_provider_registry.list_capabilities(media_type):
-        reason = media_availability.unavailable_reason(capability.provider)
+        reason = await asyncio.to_thread(media_availability.unavailable_reason, capability.provider)
         if capability.provider == "local-video" and not await _get_video_client("local-video").reachable():
             reason = media_availability.LOCAL_VIDEO_OFF
         providers.append(MediaProviderCapabilitiesResponse.model_validate(

@@ -423,6 +423,17 @@ def _clear_session_model_overrides(service, bot_id: str | None = None, user_id: 
     return len(keys_to_remove)
 
 
+def _apply_bot_change(service, slug: str, *, deleted: bool = False) -> None:
+    """Make a committed bot save or delete live in this process. Reads the DB."""
+    if deleted:
+        _reload_after_delete(slug)
+    else:
+        _reload_bot_registry()
+    _reload_service_model_catalog(service)
+    _invalidate_bot_instance_cache(service, slug)
+    _clear_session_model_overrides(service, bot_id=slug)
+
+
 def _invalidate_all_instance_cache(service) -> int:
     """Drop all cached ServiceLLMBawt instances."""
     invalidate = getattr(service, "invalidate_all_instances", None)
@@ -547,8 +558,15 @@ async def _persist_bot_profile(
             )
         return store.upsert(payload, guard=guard, require_existing=require_existing)
 
+    def _write_and_apply():
+        # Setup may have committed a claimable welcome alongside the profile:
+        # update process-local routing before anything else can run.
+        saved = _write()
+        _apply_bot_change(service, saved.slug)
+        return saved
+
     try:
-        profile = await asyncio.to_thread(_write)
+        profile = await asyncio.to_thread(_write_and_apply)
     except BotAlreadyExists as existing:
         raise HTTPException(status_code=409, detail=str(existing)) from existing
     except BotProfileNotFound as missing:
@@ -577,14 +595,8 @@ async def _persist_bot_profile(
         if msg is not None:
             raise HTTPException(status_code=400, detail=msg)
         raise
-    # Setup may have committed a claimable welcome alongside the profile.
-    # Update process-local routing before yielding to the dispatcher.
-    _reload_bot_registry()
-    _reload_service_model_catalog(service)
-    _invalidate_bot_instance_cache(service, profile.slug)
     if create_only:
         await _provision_bot_storage(service, profile.slug)
-    _clear_session_model_overrides(service, bot_id=profile.slug)
 
     def _finish():
         rotated = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
@@ -611,7 +623,7 @@ async def fill_avatar_renders(service, slugs: list[str] | None = None) -> list[s
     store = get_bot_profile_store(service.config)
     filled = await asyncio.to_thread(fill_missing_avatar_renders, store.engine, slugs)
     if filled:
-        _reload_bot_registry()
+        await asyncio.to_thread(_reload_bot_registry)
         for slug in filled:
             _invalidate_bot_instance_cache(service, slug)
             await _publish_bot_profile_changed(service, slug)
@@ -1249,10 +1261,7 @@ async def delete_bot_profile(
             _guarded_purge_or_raise, service.config, normalized_slug,
             None if throwaway else manifest_digest, delete_profile=True, throwaway=throwaway)
     if purge_result is not None:
-        _reload_after_delete(normalized_slug)
-        _reload_service_model_catalog(service)
-        _invalidate_bot_instance_cache(service, normalized_slug)
-        _clear_session_model_overrides(service, bot_id=normalized_slug)
+        await asyncio.to_thread(_apply_bot_change, service, normalized_slug, deleted=True)
         await _publish_bot_profile_changed(service, normalized_slug)
         await _end_voice_calls(service, normalized_slug)
         # A profile-only delete keeps the bot's data on purpose; a purge doesn't.
@@ -1281,10 +1290,7 @@ async def delete_bot_profile(
     if not deleted:
         raise HTTPException(status_code=404, detail="Bot profile not found")
 
-    _reload_after_delete(normalized_slug)
-    _reload_service_model_catalog(service)
-    _invalidate_bot_instance_cache(service, normalized_slug)
-    _clear_session_model_overrides(service, bot_id=normalized_slug)
+    await asyncio.to_thread(_apply_bot_change, service, normalized_slug, deleted=True)
 
     await _publish_bot_profile_changed(service, normalized_slug)
     await _end_voice_calls(service, normalized_slug)

@@ -420,7 +420,8 @@ class ApprovalAwareFastMCP(MCPServer):
 
                 store = self._approval_store()
                 try:
-                    for previous in superseded_by(store, outcome["approval_request_id"]):
+                    for previous in await asyncio.to_thread(
+                            superseded_by, store, outcome["approval_request_id"]):
                         await resolve_mcp_card(
                             store, previous, outcome="deny",
                             message=previous.resolution_message, resolved_by=previous.resolved_by,

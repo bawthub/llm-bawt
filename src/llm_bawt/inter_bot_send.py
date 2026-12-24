@@ -680,7 +680,8 @@ class DeliverySender:
                 if aliases:
                     payload[ALIASES_KEY] = aliases
         if body.session_id is not None:
-            self._require_owned_session(body.session_id, target, delivery_user)
+            await asyncio.to_thread(
+                self._require_owned_session, body.session_id, target, delivery_user)
             payload["session_id"] = body.session_id
         dispatcher = self._dispatcher()
         unknown, not_durable = admission_refusals(target)

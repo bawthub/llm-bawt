@@ -246,7 +246,7 @@ class MediaStorage:
         # Dedup: if the same video bytes have already produced a thumbnail,
         # the backend will have it under the same key — skip the work.
         try:
-            if self.backend.exists(thumb_rel):
+            if await asyncio.to_thread(self.backend.exists, thumb_rel):
                 logger.debug("Thumbnail already exists: %s", thumb_rel)
                 return thumb_rel
         except Exception as e:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from .server import mcp
 
 _PROFILE_MANAGER_SINGLETON = None
@@ -52,6 +54,11 @@ async def profile(
     semantic memory; use memory tools for free-text facts. A user
     ``entity_id`` defaults to the user this turn serves.
     """
+    return await asyncio.to_thread(_profile, action, entity_type, entity_id, category, key, value)
+
+
+def _profile(action: str, entity_type: str, entity_id: str | None, category: str | None,
+             key: str | None, value: str | None) -> str:
     from llm_bawt.bots import BotManager, refresh_bots
     from llm_bawt.mcp_server.turn_user import current_user_id
     from llm_bawt.profiles import AttributeCategory, EntityType

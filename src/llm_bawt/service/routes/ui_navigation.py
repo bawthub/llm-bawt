@@ -1,6 +1,7 @@
 """A tab reports what it did with a ``ui_navigate`` request (TASK-2626)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal
 
@@ -25,7 +26,7 @@ async def ack_navigation(
     """Accept one tab's outcome. Unknown, expired or another user's request: 404."""
     import redis.asyncio as aioredis
 
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     if not nav.valid_request_id(request_id):
         raise HTTPException(status_code=404, detail="navigation request not found")
     url = get_service().config.REDIS_URL
