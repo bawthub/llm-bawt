@@ -71,9 +71,16 @@ def test_localhost_means_the_computer_running_the_containers(server):
     assert server["url"] == "http://host.docker.internal:8080"
 
 
+def test_windows_connects_through_the_installers_relay(server, monkeypatch):
+    monkeypatch.setattr(ollama.platform, "release", lambda: "6.6.87.2-microsoft-standard-WSL2")
+    server["host"] = "http://host.docker.internal:28080"
+    assert _adapter().connect_endpoint("http://localhost:8080").ok
+    assert server["url"] == "http://host.docker.internal:28080"
+
+
 @pytest.mark.parametrize(("address", "command"), [("172.17.0.1", "--host 172.17.0.1"), ("192.0.2.5", None)])
 def test_linux_failure_never_opens_the_server_to_the_network(server, monkeypatch, address, command):
-    monkeypatch.setattr(llama_server.socket, "gethostbyname", lambda _host: address)
+    monkeypatch.setattr(ollama.socket, "gethostbyname", lambda _host: address)
     server["host"] = "http://elsewhere:1"
     result = _adapter().connect_endpoint("http://localhost:8080")
     assert not result.ok and server["url"] is None

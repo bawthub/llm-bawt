@@ -1,7 +1,7 @@
 """TASK-2449: a fresh install has shared memory schema before any bot writes.
 
 Read-only GETs never provision schema, so app startup must create
-``sessions`` and the parents with no bot identity and no bot partitions.
+the memory tables with no bot identity and no bot partitions.
 """
 from __future__ import annotations
 
@@ -31,8 +31,7 @@ def fresh_config(private_pg, private_module_db, monkeypatch):
         db.reset_shared_engines()
 
 
-def test_startup_helper_provisions_shared_schema_without_a_bot(fresh_config):
-    from llm_bawt.memory.postgresql import provision_shared_memory_schema
+def test_startup_provisions_shared_schema_without_a_bot(fresh_config):
     from llm_bawt.utils.alembic_state import upgrade_on_startup
     from llm_bawt.utils.db import get_shared_engine
 
@@ -40,14 +39,14 @@ def test_startup_helper_provisions_shared_schema_without_a_bot(fresh_config):
     with engine.connect() as conn:
         assert conn.execute(text("SELECT to_regclass('public.sessions')")).scalar() is None
 
-    # The exact calls app startup makes; twice for restart idempotence.
+    # The call app startup makes; twice for restart idempotence.
     for _ in range(2):
         upgrade_on_startup(engine)
-        provision_shared_memory_schema(fresh_config)
 
     with engine.connect() as conn:
         assert conn.execute(text("SELECT to_regclass('public.sessions')")).scalar() == "sessions"
         assert conn.execute(text("SELECT to_regclass('public.messages')")).scalar() == "messages"
+        assert conn.execute(text("SELECT to_regclass('public.companion_moments')")).scalar() == "companion_moments"
         assert conn.execute(text(
             "SELECT count(*) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent "
             "WHERE p.relname = 'messages'"

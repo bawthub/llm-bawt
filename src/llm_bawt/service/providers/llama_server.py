@@ -10,10 +10,8 @@ carry a per-connection key to a local server.
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
-import socket
 import threading
 import time
 from typing import Any
@@ -98,7 +96,7 @@ def _probe(root: str, *, timeout: float) -> tuple[str | None, bool]:
             return f"{root} answered, but not like a llama.cpp server", False
         # An empty request is refused by a server that has the route.
         messages = httpx.post(f"{root}/v1/messages/count_tokens", json={}, timeout=timeout)
-    except (httpx.TimeoutException, httpx.NetworkError) as exc:
+    except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
         return f"Couldn't reach llama.cpp at {root} ({type(exc).__name__})", True
     except httpx.HTTPError as exc:
         return f"Couldn't reach llama.cpp at {root} ({type(exc).__name__})", False
@@ -107,26 +105,14 @@ def _probe(root: str, *, timeout: float) -> tuple[str | None, bool]:
     return None, False
 
 
-def _container_gateway() -> str | None:
-    """This computer's address on Docker's private network, or None if unsure.
-
-    A server listening only there is reachable by containers on this computer,
-    not by other devices.
-    """
-    try:
-        address = ipaddress.ip_address(socket.gethostbyname(_local.HOST_ALIAS))
-    except (OSError, ValueError):
-        return None
-    # Docker's default range is the private block under 172; home networks rarely use it.
-    return str(address) if address.is_private and address.packed[0] == 172 else None
-
-
 def _same_computer_help(root: str) -> str:
     """What to do when llama.cpp on this computer didn't answer."""
     text = f"Couldn't reach llama.cpp on this computer ({root}). Check that llama-server is running."
     if _local._docker_desktop():
         return text
-    gateway = _container_gateway()
+    if _local._on_windows():
+        return f"{text} {_local.windows_help(8080)}"
+    gateway = _local.container_gateway()
     if gateway is None:
         return f"{text} It must also accept connections from BawtHub's containers. Keep it closed to other devices."
     return (
@@ -218,14 +204,14 @@ class LlamaServerAdapter(ProviderAdapter):
             return ValidateResult(ok=False, detail=str(exc).replace("11434", "8080"))
         problem, unreachable = _probe(root, timeout=_CONNECT_TIMEOUT)
         # In a container, localhost is the container; people mean their computer.
-        host_root = _local._host_root(root) if unreachable else None
-        if host_root:
-            problem, unreachable = _probe(host_root, timeout=_CONNECT_TIMEOUT)
-            if unreachable:
-                problem = _same_computer_help(root)
-            root = host_root
-        elif unreachable and urlsplit(root).hostname == _local.HOST_ALIAS:
-            problem = _same_computer_help(root)
+        asked = root
+        for candidate in _local.this_computer_roots(asked):
+            if not unreachable:
+                break
+            root = candidate
+            problem, unreachable = _probe(root, timeout=_CONNECT_TIMEOUT)
+        if unreachable and _local.is_this_computer(asked):
+            problem = _same_computer_help(asked)
         if problem:
             return ValidateResult(ok=False, detail=problem)
         account = f"llama.cpp · {root}"

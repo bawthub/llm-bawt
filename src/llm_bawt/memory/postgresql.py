@@ -198,16 +198,13 @@ class PostgreSQLMemoryBackend(
         LLM_BAWT_POSTGRES_PASSWORD: Database password
         LLM_BAWT_POSTGRES_DATABASE: Database name (default: llm_bawt)
     """
-    
-    # Embedding dimension (matches sentence-transformers all-MiniLM-L6-v2)
-    EMBEDDING_DIM = 384
+
     _schema_guard = SchemaBootstrapGuard()
     
     def __init__(
         self,
         config: Any,
         bot_id: str = "",
-        embedding_dim: int | None = None,
         *,
         provision_schema: bool = True,
     ):
@@ -215,8 +212,6 @@ class PostgreSQLMemoryBackend(
         
         # Get embedding settings from config
         self.embedding_model = getattr(config, 'MEMORY_EMBEDDING_MODEL', 'all-MiniLM-L6-v2')
-        if embedding_dim is None:
-            embedding_dim = getattr(config, 'MEMORY_EMBEDDING_DIM', 384)
         
         # Get PostgreSQL connection settings from config
         host = getattr(config, 'POSTGRES_HOST', 'localhost')
@@ -231,7 +226,6 @@ class PostgreSQLMemoryBackend(
         # keeps its exact shape — only the name changed.
         self._messages_table_name = partition_name(MESSAGES_PARENT, bot_id)
         self._forgotten_table_name = partition_name(FORGOTTEN_PARENT, bot_id)
-        self.embedding_dim = embedding_dim
         
         # Get table definitions
         self.messages_table = get_message_table_pg(bot_id)
@@ -257,7 +251,7 @@ class PostgreSQLMemoryBackend(
         logger.debug(f"Connected to PostgreSQL at {host}:{port}/{database} (bot: {bot_id})")
 
     def ensure_schema(self) -> None:
-        """Provision shared schema and this bot's partitions before a write.
+        """Provision this bot's partitions before a write.
 
         Read-only callers construct the backend with ``provision_schema=False``
         so an HTTP GET can never acquire DDL locks.  A cached read backend can
@@ -269,14 +263,11 @@ class PostgreSQLMemoryBackend(
         self._schema_ready = True
     
     def _ensure_tables_exist(self) -> None:
-        """Ensure the shared companion tables + this bot's partitions exist.
+        """Ensure this bot's partitions exist.
 
-        Bot partitions are guarded separately by sanitized storage identity so
-        distinct bots still provision independently. Revision 0022 creates the
-        partitioned parents they attach to.
+        They are guarded by sanitized storage identity, so distinct bots
+        provision independently. Revision 0022 creates the parents they attach to.
         """
-        self.provision_shared_schema(self.engine, self.embedding_dim)
-
         def bootstrap_partitions(conn) -> None:
             ensure_bot_partitions(conn, self.bot_id_sanitized)
 
@@ -287,40 +278,9 @@ class PostgreSQLMemoryBackend(
         )
 
     @classmethod
-    def provision_shared_schema(cls, engine: Any, embedding_dim: int) -> None:
-        """Provision the companion tables; migrations own the message parents.
-
-        Needs no bot identity: app startup calls it so read-only paths on a
-        fresh install find the tables before any bot has
-        written (TASK-2449). Bot partitions stay lazy.
-        """
-        def bootstrap_shared(conn) -> None:
-            from . import companion_digests, companion_moments
-            companion_digests.ensure_schema(conn)
-            companion_moments.ensure_schema(conn)
-
-        cls._schema_guard.run(
-            engine,
-            ("memory-shared", embedding_dim),
-            bootstrap_shared,
-        )
-
-    @classmethod
     def get_short_term_manager(cls, config: Any, bot_id: str = "") -> "PostgreSQLShortTermManager":
         """Factory method to get a short-term memory manager."""
         return PostgreSQLShortTermManager(config, bot_id)
-
-
-def provision_shared_memory_schema(config: Any) -> None:
-    """App-startup entry: shared memory schema with no bot identity (TASK-2449)."""
-    from ..utils.db import get_shared_engine
-
-    engine = get_shared_engine(config)
-    if engine is None:
-        raise RuntimeError("shared memory schema requires Postgres credentials")
-    PostgreSQLMemoryBackend.provision_shared_schema(
-        engine, int(getattr(config, "MEMORY_EMBEDDING_DIM", 384))
-    )
 
 
 # Compatibility export: existing callers import this class from postgresql.py.

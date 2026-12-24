@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.memory import companion_moments as cm
+from tests.message_schema_fixture import create_companion_tables
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.prompt_template_text import render_template
 
@@ -52,7 +53,7 @@ def test_moments_never_touch_the_profile():
 def _engine():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.connect() as conn:
-        cm.ensure_schema(conn)
+        create_companion_tables(conn)
         conn.execute(text("CREATE TABLE sessions (id TEXT, user_id TEXT)"))
         conn.commit()
     return engine

@@ -24,7 +24,6 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def new_bot(private_app_pg):
     config = require_test_db_config()
-    PostgreSQLMemoryBackend.provision_shared_schema(get_shared_engine(config), 1024)
     engine = get_shared_engine(config)
     bot = f"newbot{uuid.uuid4().hex[:12]}"
     BotProfileStore(config).upsert({"slug": bot, "name": "Fresh bot"})
@@ -142,31 +141,6 @@ def test_new_partition_matches_one_created_by_partition_of(new_bot):
             conn.execute(text(f"ALTER TABLE {reference} ALTER COLUMN bot_id SET DEFAULT '{reference_bot}'"))
             assert shape(conn, parent, new_bot.bot) == shape(conn, parent, reference_bot)
         conn.rollback()
-
-
-def test_repeat_shared_bootstrap_takes_no_table_locks(new_bot):
-    """TASK-3320: a restart on a set-up DB runs no ALTER or CREATE INDEX.
-
-    Even no-op ``ADD COLUMN IF NOT EXISTS`` / ``CREATE INDEX IF NOT EXISTS``
-    lock the live table and deadlocked running turns after app restarts.
-    """
-    from sqlalchemy import event
-
-    statements: list[str] = []
-
-    # After execution: the guard rewrites a no-op DDL to SELECT 1 first.
-    def capture(_conn, _cursor, statement, *_args):
-        statements.append(" ".join(statement.split()).upper())
-
-    PostgreSQLMemoryBackend._schema_guard.reset_for_tests(new_bot.engine)
-    event.listen(new_bot.engine, "after_cursor_execute", capture)
-    try:
-        PostgreSQLMemoryBackend.provision_shared_schema(new_bot.engine, 1024)
-    finally:
-        event.remove(new_bot.engine, "after_cursor_execute", capture)
-    locking = [s for s in statements if s.startswith(("ALTER TABLE", "CREATE INDEX"))]
-    assert statements, "the bootstrap ran"
-    assert locking == []
 
 
 def test_existing_check_constraint_is_not_replaced(new_bot):

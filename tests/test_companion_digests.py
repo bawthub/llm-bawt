@@ -10,6 +10,7 @@ from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import companion_digests as cd
+from tests.message_schema_fixture import create_companion_tables
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.prompt_synced_defaults import shipped_body
 
@@ -75,6 +76,7 @@ def test_render_replaces_folded_weeks_and_keeps_newest_under_budget():
 def _engine():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.connect() as conn:
+        create_companion_tables(conn)
         conn.execute(text("CREATE TABLE msgs (id TEXT, role TEXT, timestamp REAL, content TEXT, session_id TEXT)"))
         conn.execute(text("CREATE TABLE sessions (id TEXT, user_id TEXT)"))
         conn.execute(text("INSERT INTO sessions VALUES ('sa', 'Sam'), ('sb', 'kim')"))

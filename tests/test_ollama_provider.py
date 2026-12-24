@@ -231,16 +231,17 @@ def test_unreachable_server_saves_nothing(monkeypatch, path_url):
     assert path_url["url"] is None and adapter.store.load("ollama") is None
 
 
-def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True):
+def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True, port=11434, alias="172.17.0.1"):
     """Only the computer's address answers (or nothing does), as seen from the app container."""
     def fake_get(url, headers=None, timeout=None):
-        if answers and url.startswith("http://host.docker.internal:11434/"):
+        if answers and url.startswith(f"http://host.docker.internal:{port}/"):
             return _Response(payload={"version": "0.40"})
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr(ollama.httpx, "get", fake_get)
     monkeypatch.setattr(ollama, "_in_container", lambda: container)
     monkeypatch.setattr(ollama.platform, "release", lambda: release)
+    monkeypatch.setattr(ollama.socket, "gethostbyname", lambda _host: alias)
 
 
 @pytest.mark.parametrize("raw", ["http://localhost:11434", "127.0.0.1:11434", "http://[::1]:11434", "0.0.0.0:11434"])
@@ -266,9 +267,40 @@ def test_linux_failure_gives_the_exact_step(monkeypatch, path_url, raw):
 
 @pytest.mark.parametrize("release", ["6.10.14-linuxkit", "5.15.167.4-microsoft-standard-WSL2"])
 def test_docker_desktop_failure_only_asks_if_ollama_runs(monkeypatch, path_url, release):
-    _host_only(monkeypatch, answers=False, release=release)
+    _host_only(monkeypatch, answers=False, release=release, alias="192.168.65.254")
     detail = _adapter().connect_endpoint("http://localhost:11434").detail
-    assert "Check that Ollama is running" in detail and "sudo" not in detail
+    assert detail.endswith("Check that Ollama is running.")
+
+
+_WSL = "6.6.87.2-microsoft-standard-WSL2"
+
+
+@pytest.mark.parametrize("raw", ["http://localhost:11434", "http://host.docker.internal:11434"])
+def test_windows_connects_through_the_installers_relay(monkeypatch, path_url, raw):
+    # Docker Engine inside WSL: nothing answers on Ollama's own port (TASK-4043).
+    _host_only(monkeypatch, answers=True, release=_WSL, port=21434)
+    result = _adapter().connect_endpoint(raw)
+    assert result.ok and path_url["url"] == "http://host.docker.internal:21434/v1"
+
+
+def test_the_relay_is_only_tried_on_windows(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=True, port=21434)
+    assert not _adapter().connect_endpoint("http://localhost:11434").ok
+
+
+def test_windows_failure_names_the_usual_port(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=False, release=_WSL)
+    detail = _adapter().connect_endpoint("http://localhost:11500").detail
+    assert "usual port, 11434" in detail and "sudo" not in detail
+
+
+def test_a_relay_that_hangs_up_means_ollama_is_off(monkeypatch, path_url):
+    def hang_up(*_a, **_k):
+        raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+    monkeypatch.setattr(ollama.httpx, "get", hang_up)
+    path_url["url"] = "http://host.docker.internal:21434/v1"
+    assert _adapter().health()["state"] == "offline"
 
 
 def test_localhost_is_left_alone_outside_a_container(monkeypatch, path_url):
