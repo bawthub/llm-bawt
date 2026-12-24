@@ -115,6 +115,7 @@ def quiet_users(conn, bot_id: str, *, quiet_seconds: float, now: float) -> list[
             FROM messages m JOIN sessions s ON s.id = m.session_id AND s.bot_id = :bot
                  AND {not_private_session()}
             WHERE m.bot_id = :partition AND {SAID_BY_USER} AND s.user_id IS NOT NULL
+              AND COALESCE(m.recalled_history, FALSE) = FALSE
             ORDER BY s.user_id, m.timestamp DESC, m.id DESC
         ) last
         WHERE last.at <= :cutoff
@@ -211,6 +212,7 @@ def for_context(conn, bot_id: str, user_id: str, *, session_ids: list[str] | Non
             SELECT sm.id FROM (
                 SELECT m.id, m.timestamp FROM messages m
                 WHERE m.bot_id = :partition AND {SAID_BY_USER} AND m.timestamp > d.dreamed_at
+                  AND COALESCE(m.recalled_history, FALSE) = FALSE
                   AND {owner_sql("m.session_id", bot="bot", user="user")}
                 ORDER BY m.session_id = d.session_id DESC, m.timestamp, m.id LIMIT 1
             ) next

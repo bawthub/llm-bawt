@@ -65,16 +65,18 @@ NOW = datetime(2026, 12, 2, 18, tzinfo=UTC)
 
 
 def _messages(engine, *rows):
-    """rows: (id, role, content, seconds before NOW[, author_entity_type])."""
+    """rows: (id, role, content, seconds before NOW[, author_entity_type[, recalled]])."""
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS msgs (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, author_entity_type TEXT, author_entity_id TEXT, session_id TEXT)"))
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
+            "session_id TEXT)"))
         for mid, role, content, ago, *rest in rows:
             author = rest[0] if rest else None
-            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :a, :ai, NULL)"), {
+            recalled = rest[1] if len(rest) > 1 else False
+            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a, :ai, NULL)"), {
                 "b": "dash", "id": mid, "r": role, "c": content, "t": NOW.timestamp() - ago,
-                "a": author, "ai": "sam" if author == "user" else author})
+                "rc": recalled, "a": author, "ai": "sam" if author == "user" else author})
         conn.commit()
 
 
@@ -89,6 +91,7 @@ def test_extract_reads_new_turns_once_and_skips_repeats():
     _messages(engine,
               ("m0", "user", "old chat before the first-pass lookback", 8 * 86400),
               ("m1", "user", "my dad died in March", 3600, "user"),
+              ("r1", "user", "a recalled line", 3500, "user", True),
               ("b1", "user", "a probe another bot sent", 3400, "bot"),
               ("m2", "assistant", "I'm so sorry.", 3300, "bot"))
     stats = cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW)
@@ -234,7 +237,7 @@ def test_each_person_keeps_their_own_moments():
                 ("a2", "assistant", "I'm so sorry.", None, "sa"),
                 ("b2", "assistant", "hello Kim", None, "sb"),
                 ("c1", "user", "nobody known said this", None, "sc")]):
-            conn.execute(text("INSERT INTO msgs VALUES ('dash', :i, :r, :c, :t, :a, :ai, :s)"), {
+            conn.execute(text("INSERT INTO msgs VALUES ('dash', :i, :r, :c, :t, 0, :a, :ai, :s)"), {
                 "i": mid, "r": role, "c": content, "t": NOW.timestamp() - 600 + n,
                 "a": "user" if author else None, "ai": author, "s": session})
 
@@ -268,11 +271,11 @@ def test_lagging_bots_flags_companion_turns_left_unread():
                           "('bot','nova','companion_memory','false')"))
         conn.execute(text(
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, author_entity_type TEXT)"))
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
         rows = [("mydash", "d1", "user", 4 * 3600, "user"), ("mydash", "d2", "user", 3600, "user"),
                 ("mydash", "p1", "user", 5 * 3600, "bot"), ("nova", "n1", "user", 5 * 3600, "user")]
         for bot, mid, role, ago, author in rows:
-            conn.execute(text("INSERT INTO messages VALUES (:b,:id,:r,'x',:t,:a)"),
+            conn.execute(text("INSERT INTO messages VALUES (:b,:id,:r,'x',:t,0,:a)"),
                          {"b": bot, "id": mid, "r": role, "t": NOW.timestamp() - ago, "a": author})
         conn.commit()
         # A user turn unread for 4 hours: flagged. Bot-sent probes and non-companion bots never are.
@@ -291,10 +294,10 @@ def test_has_unread_wakes_the_job_for_a_kept_window():
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, author_entity_type TEXT, author_entity_id TEXT, "
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
             "session_id TEXT)"))
-        conn.execute(text("INSERT INTO messages VALUES ('mydash','d1','user','x',:t,'user','sam',NULL),"
-                          "('mydash','p1','user','x',:p,'bot','vex',NULL)"),
+        conn.execute(text("INSERT INTO messages VALUES ('mydash','d1','user','x',:t,0,'user','sam',NULL),"
+                          "('mydash','p1','user','x',:p,0,'bot','vex',NULL)"),
                      {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
         conn.commit()
         # Never read yet (TASK-4051): turns inside the first pass's lookback are waiting, older ones aren't.

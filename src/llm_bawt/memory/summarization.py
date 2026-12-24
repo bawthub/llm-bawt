@@ -869,11 +869,12 @@ class HistorySummarizer:
             where += """
                   AND role IN ('user', 'assistant')
                   AND COALESCE(summarized, FALSE) = FALSE
+                  AND COALESCE(recalled_history, FALSE) = FALSE
             """
         with self._backend.engine.connect() as conn:
             from sqlalchemy import text
             sql = text(f"""
-                SELECT id, role, content, timestamp, summarized, summary_metadata, session_id,
+                SELECT id, role, content, timestamp, summarized, recalled_history, summary_metadata, session_id,
                        author_entity_type, author_entity_id
                 FROM {self._backend._messages_table_name}
                 {where}
@@ -887,6 +888,7 @@ class HistorySummarizer:
                     "content": row.content,
                     "timestamp": row.timestamp,
                     "summarized": row.summarized,
+                    "recalled_history": row.recalled_history,
                     "summary_metadata": row.summary_metadata,
                     "session_id": row.session_id,
                     "author_entity_type": row.author_entity_type,
@@ -1016,6 +1018,7 @@ class HistorySummarizer:
             m
             for m in messages
             if m.get("role") in ("user", "assistant")
+            and not bool(m.get("recalled_history"))
             and not bool(m.get("summarized"))
         ]
         eligible = find_budget_overflow_sessions(
@@ -1283,6 +1286,7 @@ class HistorySummarizer:
                         WHERE session_id = :sid
                           AND role IN ('user', 'assistant')
                           AND COALESCE(summarized, FALSE) = FALSE
+                          AND COALESCE(recalled_history, FALSE) = FALSE
                         ORDER BY timestamp ASC, id ASC
                     """),
                     {"sid": session_id},
@@ -1910,6 +1914,7 @@ class HistorySummarizer:
             m
             for m in messages
             if m.get("role") != "summary"
+            and not bool(m.get("recalled_history"))
         ]
         eligible = find_budget_overflow_sessions(
             regular_messages,

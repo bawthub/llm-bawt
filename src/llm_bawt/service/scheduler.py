@@ -530,6 +530,7 @@ class JobScheduler:
             FROM messages
             WHERE bot_id = :bot_id
               AND role != 'summary'
+              AND COALESCE(recalled_history, FALSE) = FALSE
             """
         )
         with self.engine.connect() as conn:

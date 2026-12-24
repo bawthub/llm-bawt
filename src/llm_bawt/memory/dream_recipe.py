@@ -64,6 +64,7 @@ def draw_scraps(conn, held: Claim) -> list[Scrap]:
             SELECT m.id, m.content FROM messages m
             WHERE m.bot_id = :partition AND {owner_sql("m.session_id", bot="bot", user="user")}
               AND (({SAID_BY_USER}) OR m.role = 'assistant')
+              AND COALESCE(m.recalled_history, FALSE) = FALSE
               AND length(btrim(m.content)) >= 25 AND m.content !~* 'dream'
               AND NOT m.id = ANY(:taken) AND m.timestamp <= :anchor AND {where}
             ORDER BY random() LIMIT 1

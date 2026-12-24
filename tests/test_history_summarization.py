@@ -74,6 +74,7 @@ def test_preview_ignores_non_conversation_rows() -> None:
             "content": "internal context " * 100,
             "timestamp": float(i),
             "summarized": False,
+            "recalled_history": False,
         }
         for i in range(4)
     ]

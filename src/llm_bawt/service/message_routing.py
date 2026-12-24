@@ -187,6 +187,7 @@ class MessageRouter:
                             SELECT max(m.timestamp) FROM messages m
                             JOIN sessions s ON s.id=m.session_id
                             WHERE m.bot_id=:storage_bot AND s.bot_id=:bot AND s.user_id=:owner
+                              AND COALESCE(m.recalled_history, false) = false
                               AND ((m.role='assistant' AND COALESCE(m.author_entity_type, 'bot')='bot') OR
                                    (m.role='user' AND COALESCE(m.author_entity_type, 'user') IN ('user','bot')))
                         """), {"bot": slug, "storage_bot": sanitize_table_name(slug),
