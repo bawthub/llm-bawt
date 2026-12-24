@@ -253,7 +253,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         tr.write_line(f"  - {path}  ({count} test{'s' if count != 1 else ''})", yellow=True)
     tr.write_line("", yellow=True)
     tr.write_line("To run them:", yellow=True, bold=True)
-    tr.write_line("  make test-integration   # optional; CLI service tests remain blocked", yellow=True)
+    tr.write_line("  make test-integration   # optional", yellow=True)
     tr.write_line(
         "  make test-pg-acceptance # required private PostgreSQL SQL tests",
         yellow=True,

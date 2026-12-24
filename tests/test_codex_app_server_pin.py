@@ -52,7 +52,10 @@ def test_model_discovery_fallback_matches_the_installed_codex():
     assert CHATGPT_MODELS_CLIENT_VERSION == _pinned("openai-codex-cli-bin")
 
 
-def test_the_pinned_version_has_schema_fixtures():
+def test_only_the_pinned_version_has_schema_fixtures():
+    assert [path.name for path in FIXTURES.iterdir()] == [APP_SERVER_VERSION], (
+        "delete the previous version's folder when you bump the pin"
+    )
     for name in ("ClientNotification", "ClientRequest", "ServerNotification", "ServerRequest"):
         assert (FIXTURES / APP_SERVER_VERSION / f"{name}.json").is_file(), (
             f"generate with: codex app-server generate-json-schema --out "

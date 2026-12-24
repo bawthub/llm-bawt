@@ -22,18 +22,16 @@ user identities and archived coexistence on private databases.
 ## Cases still outside the gate
 
 Collection-only inventory (`pytest -o addopts='' --collect-only -q -m
-integration`): 253 integration cases. The required gate executes 161,
+integration`): 177 integration cases. The required gate executes 161,
 including five focused schema-convergence cases and two full-store pristine/
-synthetic-upgrade proofs; the remaining **92** are:
+synthetic-upgrade proofs; the remaining **16** are:
 
 | File | Cases | Reason for exclusion / required route |
 | --- | ---: | --- |
 | `test_history_timeline.py::TestLivePostgres` | 13 | 12 date/DST SQL cases use `require_test_db_config()` but have not been wired to the private fixture; the full-scan parity case additionally requires an existing live bot partition (named in the test) with >=50 real history rows, so it skips on a fresh DB. Replace that corpus with deterministic synthetic, test-owned history before requiring it. Never use the operational history as test input. |
 | `test_talk_reply_outbox_pg.py` | 3 | These tests require `POSTGRES_HOST == 127.0.0.1`, then create stores or issue SQL through a TCP-oriented engine. That route is not the private Unix socket fixture. Port them to `private_app_pg`, verify schema creation and cleanup, and include them only after a zero-skip private run. |
-| `test_cli_commands.py` | 76 | All cases intentionally fail closed before launching an installed CLI or probing `127.0.0.1:8642`. Of these, 53 carry a `service` mark. This is a **temporary safety hold, not CLI coverage**: allocate a process/service bound to an independently verified isolated address and private database, route the CLI explicitly to it, prevent inherited operational config, and only then replace the hold with tested cleanup. No production service probes. |
 
-Collection-only `-m service` selects 53 tests, all within the blocked CLI
-module. Other tests may depend on optional external resources (`llm_call`)
+Other tests may depend on optional external resources (`llm_call`)
 and are not claimed by this PostgreSQL gate.
 
 ## CI and operational limits
