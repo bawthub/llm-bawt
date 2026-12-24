@@ -476,21 +476,3 @@ def _is_cli_crash(exc: Exception) -> bool:
     """Return True if the exception looks like a CLI subprocess crash (exit code 1)."""
     msg = str(exc).lower()
     return "exit code: 1" in msg or "exit code 1" in msg
-
-
-def _is_auth_failure(exc: Exception, stderr_lines: list[str]) -> bool:
-    haystack = "\n".join([str(exc), *stderr_lines]).lower()
-    auth_markers = (
-        "oauth token has expired",
-        "failed to authenticate",
-        "authentication_error",
-        "401",
-        "unauthorized",
-        "invalid api key",
-        "invalid token",
-        "token has expired",
-        "invalid_grant",
-        "refresh token not found or invalid",
-        "claude oauth refresh failed",
-    )
-    return any(marker in haystack for marker in auth_markers)

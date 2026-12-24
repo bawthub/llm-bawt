@@ -30,9 +30,19 @@ BROKER_TIMEOUT_S = 15.0
 class BrokerKeyError(RuntimeError):
     """The broker could not supply a key (unreachable, refused, malformed)."""
 
+    #: The HTTP status this failure amounts to for the caller.
+    status_code = 503
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        if status_code is not None:
+            self.status_code = status_code
+
 
 class BrokerKeyNotInstalled(BrokerKeyError):
     """The broker answered 503: no key is connected for this provider."""
+
+    status_code = 401
 
 
 def broker_response(provider_id: str, *, wait_s: float | None = 0) -> httpx.Response:
@@ -66,7 +76,8 @@ def fetch_provider_api_key(provider_id: str) -> str:
         if response.status_code == 503:
             raise BrokerKeyNotInstalled(f"no {provider_id} API key is connected ({detail})")
         raise BrokerKeyError(
-            f"{provider_id} API-key broker returned {response.status_code}: {detail}"
+            f"{provider_id} API-key broker returned {response.status_code}: {detail}",
+            response.status_code,
         )
     try:
         key = (response.json() or {}).get("access_token")
@@ -79,7 +90,7 @@ def fetch_provider_api_key(provider_id: str) -> str:
 
 
 def provider_api_key(provider_id: str, label: str, *, legacy_envs: tuple[str, ...] = ()) -> str:
-    """The key a proxy adapter sends upstream; ``RuntimeError`` names ``label``.
+    """The key a proxy adapter sends upstream; a ``BrokerKeyError`` names ``label``.
 
     Only the broker's "nothing stored" answer lets a legacy env key apply. Any
     other broker failure (a disconnected or unreadable connection, the store
@@ -91,7 +102,7 @@ def provider_api_key(provider_id: str, label: str, *, legacy_envs: tuple[str, ..
     except BrokerKeyNotInstalled:
         pass
     except BrokerKeyError as exc:
-        raise RuntimeError(f"{label} API key unavailable: {exc}") from exc
+        raise BrokerKeyError(f"{label} API key unavailable: {exc}", exc.status_code) from exc
     for env in legacy_envs:
         key = os.getenv(env)
         if key:
@@ -100,4 +111,4 @@ def provider_api_key(provider_id: str, label: str, *, legacy_envs: tuple[str, ..
                 "is stored in the app (legacy)", env, label,
             )
             return key
-    raise RuntimeError(f"{label} API key required: connect it in {MODELS_SETTINGS}.")
+    raise BrokerKeyNotInstalled(f"{label} API key required: connect it in {MODELS_SETTINGS}.")

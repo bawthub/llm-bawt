@@ -9,6 +9,8 @@ from typing import Any
 from agent_bridge.abort_contract import aborted_terminal_raw
 from agent_bridge.bridge_prompts import refresh_bridge_prompts
 from agent_bridge.events import AgentEventKind
+from agent_bridge.private_home import files_root
+from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
@@ -53,16 +55,13 @@ class SendTurn:
     route: TurnRoute
     session: TurnSession
 
-    def __init__(
-        self, bridge: Any, req: SendRequest, message: str, attachments: list[dict],
-    ) -> None:
+    def __init__(self, bridge: Any, req: SendRequest, message: str) -> None:
         self.bridge = bridge
         self.req = req
         self.message = message
         self.request_id = req.request_id
         self.session_key = req.session_key
         self.system_prompt = req.system_prompt
-        self._attachments = attachments
         self.user_content: str | list[dict] = message
         self.seq = 0
         # Shared with StreamBlockState; clear it in place, never rebind it.
@@ -110,6 +109,12 @@ class SendTurn:
     async def open(self, *, reset: bool) -> None:
         """Resolve the credential, prompt and SDK session before the first run."""
         bridge, req = self.bridge, self.req
+        # TASK-3368: every attachment is saved for the agent's file tools;
+        # only images go to the model inline, the rest is just a path.
+        attachments, files_note = await prepare_turn_files(
+            req.attachments, self.request_id,
+            files_root("claude", req.bot_slug, req.private_session))
+        self.message = with_note(self.message, files_note)
         # Unknown/inconsistent access paths fail here, before any SDK work.
         self.route = self.route.resolve(req.access_path_provider)
         # Inject MCP tool context so Claude passes the right identifiers.
@@ -121,7 +126,7 @@ class SendTurn:
             )
             self.system_prompt += f"\n\n{mcp_ctx}"
         self.session = await TurnSession.open(bridge, req, self.route.model, reset=reset)
-        self.user_content = _user_content(self.message, self._attachments)
+        self.user_content = _user_content(self.message, attachments)
         # Pull (or create) the cooperative cancel event for this session so a
         # chat.abort that arrives mid-loop is observed at the next message
         # boundary — without waiting for `task.cancel()` to fire CancelledError

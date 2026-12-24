@@ -456,8 +456,34 @@ def test_delayed_abort_never_cancels_successor_or_repeats_done(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 
-@pytest.mark.parametrize("method", ["chat.abort", "chat.cancel"])
-def test_queued_cancellation_leaves_active_run_untouched(monkeypatch, method):
+def test_a_failed_attachment_save_ends_the_turn_with_its_reason(monkeypatch):
+    monkeypatch.setattr("claude_code_bridge.send_turn.prepare_turn_files",
+                        AsyncMock(side_effect=OSError("No space left on device")))
+
+    async def run():
+        harness = _SendHarness()
+        await harness.send()
+        error, = [e for e in harness.events if e.kind == AgentEventKind.ERROR]
+        assert "No space left on device" in error.text
+        harness.redis.xack.assert_awaited_once()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_a_stop_goes_ahead_when_withdrawing_queued_steers_hangs(monkeypatch):
+    monkeypatch.setattr("claude_code_bridge.command_ops.STOP_SWEEP_BOUND_S", 0.01)
+
+    async def run():
+        harness = _SendHarness()
+        harness._session_queue.set_active_client(SESSION, SimpleNamespace(
+            request_id="turn-request", sweep_for_stop=asyncio.Event().wait))
+        await harness.abort()
+        assert harness._session_queue.is_tombstoned(SESSION, "turn-request")
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_queued_cancellation_leaves_active_run_untouched(monkeypatch):
     async def run():
         harness = _SendHarness()
         sdk = _SDKStream(result=True)
@@ -466,7 +492,7 @@ def test_queued_cancellation_leaves_active_run_untouched(monkeypatch, method):
         await sdk.waiting.wait()
         queued = harness.send("queued")
         await harness.queued.wait()
-        await harness.abort("queued", method=method)
+        await harness.abort("queued")
         await asyncio.gather(queued, return_exceptions=True)
         _assert_cancelled(harness, "queued", partial=False)
         assert not active.done()

@@ -30,7 +30,7 @@ from .errors import (
 from agent_bridge.usage_exhaustion import PROXY_MARKER
 from .retry import (
     BrokerAuthorizationError, CallInFlightError, ReplayRefusedError, RetryAdmissionError,
-    RetryBudgetRegistry,
+    RetryBudgetRegistry, error_type_for_status, extract_status_code,
 )
 from .heartbeat import _PING_FRAME, DEFAULT_INTERVAL, with_heartbeat
 from .tool_recovery import ToolArgumentGenerationError, carrier_allowed, recovery_frames
@@ -205,20 +205,6 @@ def _error_status(error_type: str | None) -> int:
         "not_found_error": 404,
         "rate_limit_error": 429,
     }.get((error_type or "").strip(), 500)
-
-
-def _upstream_error_type(message: str, status_code: int | None) -> str:
-    lowered = message.lower()
-    if status_code in (401, 403) or "auth" in lowered:
-        return "authentication_error"
-    if status_code == 429 or "rate" in lowered:
-        return "rate_limit_error"
-    if (
-        (status_code is not None and 500 <= status_code <= 599)
-        or "overloaded" in lowered
-    ):
-        return "overloaded_error"
-    return "api_error"
 
 
 async def _proxy_iter(
@@ -431,31 +417,17 @@ async def _proxy_iter(
         logger.warning("proxy_upstream_rejected request_id=%s reason=%s", context.request_id, e)
         context.report_status({"state": "failed", "provider": provider})
         yield final_error_frame("invalid_request_error", str(e))
-    except RuntimeError as e:
-        if lease is not None:
-            lease.clear_auth_failure()
-        # Adapter failures (auth errors, upstream HTTP errors, etc.)
-        # surface as RuntimeError. Classify them so the SDK handles
-        # retries appropriately instead of treating all as auth errors.
-        msg = str(e)
-        status_match = re.search(r"\b([45]\d\d)\b", msg)
-        status_code = int(status_match.group(1)) if status_match else None
-        if status_code is None:
-            status_code = 500
-        OBSERVABILITY.record_error(provider, status_code)
-        etype = _upstream_error_type(msg, status_code)
-        logger.warning("Adapter error (type=%s): %s", etype, e)
-        context.report_status({"state": "failed", "provider": provider})
-        yield final_error_frame(etype, msg)
     except Exception as e:  # noqa: BLE001
         if lease is not None:
             lease.clear_auth_failure()
-        status_code = getattr(e, "status_code", None) or 500
+        status_code = extract_status_code(e) or 500
         OBSERVABILITY.record_error(provider, status_code)
-        logger.exception("Unexpected adapter failure")
+        etype = error_type_for_status(status_code)
+        # A RuntimeError is an adapter reporting its provider; the rest are ours.
+        reported = isinstance(e, RuntimeError)
+        logger.warning("Adapter error (type=%s): %s", etype, e, exc_info=not reported)
         context.report_status({"state": "failed", "provider": provider})
-        etype = _upstream_error_type(str(e), status_code)
-        yield final_error_frame(etype, f"Proxy error: {e}")
+        yield final_error_frame(etype, str(e) if reported else f"Proxy error: {e}")
     finally:
         guard.close()
         # A rejected terminal may leave an adapter pull in flight. Close both

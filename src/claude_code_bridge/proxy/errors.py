@@ -90,6 +90,14 @@ def final_error_frame(error_type: str, message: str, *, usage_exhausted: bool = 
     return sse_frames.error(error_type, message)
 
 
+class UpstreamError(RuntimeError):
+    """A provider call failed; ``status_code`` alone decides the error type."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class UpstreamUsageExhausted(RuntimeError):
     """TASK-2836: a passthrough upstream reported spent quota (structured code)."""
 
@@ -114,6 +122,15 @@ def upstream_request_rejected(label: str, detail: str, status: int) -> UpstreamR
         pass
     return UpstreamRequestRejected(
         f"{label} upstream {status}: the model server rejected this request: {str(reason)[:500]}"
+    )
+
+
+def upstream_failure(label: str, detail: str, status: int) -> RuntimeError:
+    """The typed error for a provider's HTTP error answer."""
+    if upstream_usage_exhausted(detail, status):
+        return UpstreamUsageExhausted(f"{label} upstream {status}: {detail[:500]}")
+    return upstream_request_rejected(label, detail, status) or UpstreamError(
+        f"{label} upstream {status}: {detail[:500]}", status,
     )
 
 

@@ -707,7 +707,7 @@ class ClaudeUsageMixin:
                         ctx_window,
                         cost,
                     )
-        except Exception as _usage_err:
-            logger.debug("Failed to extract token usage: %s", _usage_err)
+        except Exception:
+            logger.warning("This turn is stored without its usage and cost", exc_info=True)
 
         return token_usage_payload, ctx_window, max_output

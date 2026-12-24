@@ -47,6 +47,8 @@ from typing import TYPE_CHECKING, Any, Callable
 from agent_bridge.usage_exhaustion import classify as classify_usage
 from agent_bridge.usage_exhaustion import classify_payload as classify_usage_payload
 
+from .errors import UpstreamError, UpstreamRequestRejected, UpstreamUsageExhausted
+
 if TYPE_CHECKING:
     from .stream import TranslatorState
 
@@ -485,7 +487,7 @@ def classify_initial_exception(exc: BaseException) -> FailureBucket:
     control-flow signal).
     """
     module = type(exc).__module__.split(".", 1)[0]
-    status = _extract_status_code(exc)
+    status = extract_status_code(exc)
 
     # E: our own translation/prep code raising a data error before we even
     # asked the upstream. Never retry — we're not going to translate better
@@ -653,7 +655,7 @@ def permanent_error_type_for_exception(exc: BaseException | None) -> str | None:
     """Status-specific permanent error type pulled from an exception, or None."""
     if exc is None:
         return None
-    status = _extract_status_code(exc)
+    status = extract_status_code(exc)
     if (
         status is None
         and type(exc).__module__.split(".", 1)[0] == "openai"
@@ -692,7 +694,33 @@ def permanent_error_type_for_inband(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _extract_status_code(exc: BaseException) -> int | None:
+def error_type_for_status(status: int) -> str:
+    """Anthropic error type for a failed call; 429 and 5xx are the retryable ones."""
+    if status == 429:
+        return "rate_limit_error"
+    if status >= 500:
+        return "overloaded_error"
+    return _PERMANENT_TYPE_BY_STATUS.get(status, "api_error")
+
+
+def inband_failure(label: str, payload: dict[str, Any]) -> RuntimeError:
+    """The typed error for an error object a provider sent inside its stream."""
+    message = f"{label}: {payload.get('message') or 'upstream error'}"
+    bucket = classify_inband_error(payload)
+    if bucket is FailureBucket.Q_USAGE_EXHAUSTED:
+        return UpstreamUsageExhausted(message)
+    if bucket is FailureBucket.D_RATE_LIMIT:
+        return UpstreamError(message, 429)
+    if bucket is FailureBucket.C_PERMANENT:
+        permanent = permanent_error_type_for_inband(payload)
+        for status, error_type in _PERMANENT_TYPE_BY_STATUS.items():
+            if error_type == permanent and status >= 401:
+                return UpstreamError(message, status)
+        return UpstreamRequestRejected(message)
+    return UpstreamError(message, 502)
+
+
+def extract_status_code(exc: BaseException) -> int | None:
     """Best-effort pull of an HTTP status code from openai/httpx exceptions."""
     for attr in ("status_code", "http_status", "code"):
         value = getattr(exc, attr, None)

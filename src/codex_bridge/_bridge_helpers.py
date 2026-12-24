@@ -11,6 +11,7 @@ import asyncio
 import logging
 
 import httpx
+from agent_bridge.auth_errors import names_auth_failure
 from agent_bridge.shared_tls import shared_tls
 
 logger = logging.getLogger("codex_bridge.bridge")
@@ -44,27 +45,19 @@ def system_prompt_for_attempt(
 # --- TASK-204: failure detection helpers -----------------------------------
 
 
+#: The Codex CLI's own words for a login the provider refused.
 _AUTH_MARKERS = (
-    "401",
-    "403",
-    "unauthorized",
-    "authentication failed",
     "auth failure",
     "auth_failure",
-    "invalid_grant",
-    "invalid token",
     "refresh_token",
-    "token has expired",
     "auth_mode=null",
     "authmode=null",
-    "chatgpt token expired",
     "please run codex login",
 )
 
 
 def _is_auth_failure(exc: BaseException) -> bool:
-    msg = str(exc).lower()
-    return any(marker in msg for marker in _AUTH_MARKERS)
+    return names_auth_failure(str(exc), *_AUTH_MARKERS, statuses=(401, 403))
 
 
 # --- TASK-206: recoverable session errors ----------------------------------

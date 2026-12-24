@@ -200,13 +200,8 @@ def test_passthrough_round_trip(
     assert b"message_stop" in out
 
 
-def test_upstream_401_raises_labeled_runtime_error(fake_upstream, monkeypatch):
-    """A revoked key must surface as ``RuntimeError`` mentioning 401.
-
-    ``routes.py::_proxy_iter`` string-matches "401" / "auth" to classify the
-    failure as an Anthropic ``authentication_error``, so both the status code
-    and the provider label have to appear in the message.
-    """
+def test_upstream_401_raises_a_labeled_error_with_its_status(fake_upstream, monkeypatch):
+    """The status classifies the failure for the CLI; the label names the provider."""
     base_url, _captured, holder = fake_upstream
     holder["echo_model"] = "kimi-k3"
     holder["status"] = 401

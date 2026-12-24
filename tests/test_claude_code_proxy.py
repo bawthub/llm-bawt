@@ -669,6 +669,7 @@ def _xai_broker(monkeypatch, status: int, payload: dict | None = None) -> list:
                               request=httpx.Request("GET", url))
 
     monkeypatch.setenv("LLM_BAWT_API_URL", "http://app-fixture")
+    monkeypatch.delenv("BRIDGE_BROKER_TOKEN_FILE", raising=False)
     monkeypatch.setenv("BRIDGE_CLAUDE_TOKEN_SECRET", "bridge-secret")
     monkeypatch.setattr("claude_code_bridge.provider_key_broker.httpx.get", fake_get)
     return seen

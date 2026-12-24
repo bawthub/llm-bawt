@@ -35,11 +35,7 @@ from typing import AsyncIterator, ClassVar
 import httpx
 
 from .base import ProviderAdapter
-from ..errors import (
-    UpstreamUsageExhausted,
-    upstream_request_rejected,
-    upstream_usage_exhausted,
-)
+from ..errors import upstream_failure
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ..text_only_images import without_images
@@ -200,16 +196,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         ) as resp:
             if resp.status_code >= 400:
                 detail = (await resp.aread()).decode("utf-8", "replace")
-                if upstream_usage_exhausted(detail, resp.status_code):
-                    raise UpstreamUsageExhausted(
-                        f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
-                    )
-                rejected = upstream_request_rejected(self.LABEL, detail, resp.status_code)
-                if rejected is not None:
-                    raise rejected
-                raise RuntimeError(
-                    f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
-                )
+                raise upstream_failure(self.LABEL, detail, resp.status_code)
             # Observe decoded SSE before the model-name rewrite. The route
             # emits fresh SSE headers, not the upstream Content-Encoding, so
             # compressed HTTP bodies must be decoded here (unlike claude_oauth).

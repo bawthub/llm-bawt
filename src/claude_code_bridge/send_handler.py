@@ -9,9 +9,7 @@ from claude_agent_sdk import ClaudeSDKClient
 
 from agent_bridge.abort_contract import HOST_SHUTDOWN
 from agent_bridge.events import AgentEventKind
-from agent_bridge.private_home import files_root
 from agent_bridge.run_contract import UNATTEMPTED
-from agent_bridge.turn_files import prepare_turn_files, with_note
 
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
@@ -90,12 +88,7 @@ class ClaudeSendMixin(
                 f"{len(req.system_prompt)} chars" if req.system_prompt else "none",
                 len(preflight.message),
             )
-            # TASK-3368: every attachment is saved for the agent's file tools;
-            # only images go to the model inline, the rest is just a path.
-            attachments, files_note = await prepare_turn_files(
-                req.attachments, request_id,
-                files_root("claude", req.bot_slug, req.private_session))
-            turn = SendTurn(self, req, with_note(preflight.message, files_note), attachments)
+            turn = SendTurn(self, req, preflight.message)
             try:
                 await turn.open(reset=preflight.reset_requested)
                 aborted = await self._run_attempts(turn, terminal)

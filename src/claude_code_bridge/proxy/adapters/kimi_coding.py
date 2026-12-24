@@ -17,6 +17,7 @@ from typing import ClassVar
 
 import httpx
 
+from ..errors import upstream_failure
 from ..stream_cc import chat_completions_to_anthropic_sse
 from ..translate_cc import anthropic_to_chat_completions
 from ..request_context import ProxyRequestContext, report_egress
@@ -87,9 +88,7 @@ class KimiCodingAdapter(ProviderAdapter):
         ) as resp:
             if resp.status_code >= 400:
                 detail = (await resp.aread()).decode("utf-8", "replace")
-                raise RuntimeError(
-                    f"Kimi For Coding upstream {resp.status_code}: {detail[:500]}"
-                )
+                raise upstream_failure("Kimi For Coding", detail, resp.status_code)
             async for frame in chat_completions_to_anthropic_sse(
                 cut_when_idle(resp.aiter_lines(), self.stream_idle_timeout),
                 anthropic_model=anthropic_body.get("model", upstream_model),

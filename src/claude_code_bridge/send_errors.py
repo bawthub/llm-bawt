@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from agent_bridge.auth_errors import names_auth_failure
+
 
 CLAUDE_CREDENTIAL_ERROR_MARKER = "[credential_expired:claude]"
 
@@ -22,29 +24,9 @@ _PROXY_CREDENTIAL_CONTRACTS: dict[str, tuple[str, str]] = {
 }
 
 
-_AUTH_MARKERS = (
-    "oauth access token has been revoked",
-    "oauth token has expired",
-    "failed to authenticate",
-    "api error: 401",
-    "http 401",
-    "authentication_failed",
-    "authentication_error",
-    "invalid api key",
-    "invalid token",
-    "token has expired",
-    "invalid_grant",
-    "refresh token not found or invalid",
-    "claude oauth refresh failed",
-)
-
-
 def is_auth_failure_text(text: str, *, status: int | None = None) -> bool:
     """Classify only concrete authentication failures, not generic upstream errors."""
-    if status == 401:
-        return True
-    haystack = text.lower()
-    return any(marker in haystack for marker in _AUTH_MARKERS)
+    return status == 401 or names_auth_failure(text)
 
 
 def retry_exhausted_text(retry_count: int, last_error: str | None) -> str:

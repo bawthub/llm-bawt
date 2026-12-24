@@ -112,3 +112,12 @@ def test_pre_input_resume_failure_still_retries_once(monkeypatch, error):
 def test_session_error_after_tool_is_not_safe_to_replay(monkeypatch):
     _, state = asyncio.run(exercise(monkeypatch, error=RuntimeError("encrypted_content invalid")))
     assert state["effects"] == state["submissions"] == 1
+
+
+def test_a_failed_attachment_save_ends_the_turn_with_its_reason(monkeypatch):
+    monkeypatch.setattr("codex_bridge.command_ops.prepare_turn_files",
+                        AsyncMock(side_effect=OSError("No space left on device")))
+    bridge, state = asyncio.run(exercise(monkeypatch))
+    assert state["opens"] == 0
+    assert [c.kwargs["text"] for c in bridge._publish_event.call_args_list
+            if c.kwargs.get("kind") == AgentEventKind.ERROR] == ["No space left on device"]

@@ -7,10 +7,10 @@ import logging
 
 from agent_bridge.bridge_prompts import bridge_prompt
 
-from ._bridge_helpers import _is_auth_failure, _is_cli_crash
+from ._bridge_helpers import _is_cli_crash
 from .secondary_fallback import is_usage_exhausted, mark_transcript, plan_flip, prompt_text
 from .send_attempt import SendAttempt
-from .send_errors import AuthRetryPolicy, TerminalSDKResultError
+from .send_errors import AuthRetryPolicy, TerminalSDKResultError, is_auth_failure_text
 from .send_turn import SendTurn
 from .turn_watchdog import TurnWatchdogTimeout
 
@@ -103,7 +103,7 @@ class TurnRetry:
         auth_failure = (
             error.credential_error
             if isinstance(error, TerminalSDKResultError)
-            else _is_auth_failure(error, attempt.stderr_lines)
+            else is_auth_failure_text("\n".join([str(error), *attempt.stderr_lines]))
         )
         if self._auth.claim(
             is_auth_failure=auth_failure,

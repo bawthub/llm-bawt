@@ -311,7 +311,7 @@ class ProviderAdapter(ABC):
             # Only a failed open can prove the credential bad.
             auth_failed = boundary == "open" and bucket is retry_mod.FailureBucket.F_AUTH_BROKER
             if (auth_failed and not decision.retry
-                    and (retry_mod._extract_status_code(exc) == 401
+                    and (retry_mod.extract_status_code(exc) == 401
                          or isinstance(exc, retry_mod.BrokerAuthorizationError))):
                 lease.mark_auth_failure()
             elif not auth_failed or not decision.retry:
@@ -478,7 +478,7 @@ class ProviderAdapter(ABC):
                 # own attempt cap keeps a genuinely dead credential bounded.
                 if (
                     bucket is retry_mod.FailureBucket.C_PERMANENT
-                    and retry_mod._extract_status_code(initial_exc) == 401
+                    and retry_mod.extract_status_code(initial_exc) == 401
                     and hasattr(self, "_cached_expires_at")
                 ):
                     bucket = retry_mod.FailureBucket.F_AUTH_BROKER

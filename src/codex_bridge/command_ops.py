@@ -175,25 +175,25 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 f"{len(system_prompt)} chars" if system_prompt else "none",
                 len(message),
             )
-            # The CLI never refreshes OAuth itself (TASK-2974): give it the
-            # app's current token before each turn. One attempt; on failure
-            # the previous copy stays and the turn reports any auth error.
-            # No broker URL (tests, standalone CLI auth): nothing to fetch, and
-            # no worker thread, which a virtual-clock test loop cannot wait on.
-            if os.environ.get("LLM_BAWT_API_URL"):
-                await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
-            # TASK-3368: every attachment is saved for the agent's file tools;
-            # only images go to the model inline, the rest is just a path.
-            private_session = (fields.get(PRIVATE_FIELD) or "").strip() or None
-            attachments, files_note = await prepare_turn_files(
-                attachments, request_id, files_root("codex", bot_slug, private_session))
-            message = with_note(message, files_note)
-
             seq = 0
             text_parts: list[str] = []
             tmp_image_paths: list[str] = []
 
             try:
+                # The CLI never refreshes OAuth itself (TASK-2974): give it the
+                # app's current token before each turn. One attempt; on failure
+                # the previous copy stays and the turn reports any auth error.
+                # No broker URL (tests, standalone CLI auth): nothing to fetch, and
+                # no worker thread, which a virtual-clock test loop cannot wait on.
+                if os.environ.get("LLM_BAWT_API_URL"):
+                    await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
+                # TASK-3368: every attachment is saved for the agent's file tools;
+                # only images go to the model inline, the rest is just a path.
+                private_session = (fields.get(PRIVATE_FIELD) or "").strip() or None
+                attachments, files_note = await prepare_turn_files(
+                    attachments, request_id, files_root("codex", bot_slug, private_session))
+                message = with_note(message, files_note)
+
                 if reset_evidence is not None and reset_evidence.clean_start:
                     # Codex has no process-global conversation: continuity is
                     # solely the app-supplied resume ID. A clean standalone reset
