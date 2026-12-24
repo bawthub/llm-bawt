@@ -155,7 +155,9 @@ async def test_no_push_when_the_open_chat_already_showed_it(rig, bell):  # noqa:
 @pytest.mark.parametrize("status,result,done", [
     (200, "not_configured", True),  # no phone set up: the bell is the alert
     (200, "ha_error:503", False),
-    (503, "sent", False),  # BawtHub is down: try both again
+    (400, "sent", True),  # no bell entry never holds up the push
+    (503, "suppressed:dedupe", True),  # it was pushed before a restart
+    (503, "not_configured", False),  # neither: try both again
 ])
 async def test_what_counts_as_alerted(rig, bell, status, result, done):  # noqa: F811
     bell.status, bell.result = status, result

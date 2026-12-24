@@ -148,14 +148,13 @@ class ReminderAlerts:
                 await asyncio.sleep(SEEN_WAIT_S)
                 if await notify_bell.push_bell_read(http, push_id=key, user_id=alert.user_id):
                     return True
-            elif not alert.give_up:
-                return False  # web push goes through BawtHub too
+        # Without a bell entry the push still goes out now: a reminder is no use late.
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             receipt = await notify.Notifier(config, NotifyStore(self.engine), http).notify(
                 alert.bot_id, alert.message, urgency="high" if alert.on_time else "normal",
                 link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True)
-        # With no phone set up, or in quiet hours, the bell entry is the alert.
+        # A duplicate already went out. With no phone set up, or in quiet hours,
+        # the bell entry is the alert.
         result = receipt["result"]
-        return notify_bell.delivered(result) or (
-            belled and result in {"not_configured", "unknown", "suppressed:dedupe",
-                                  "suppressed:quiet_hours"})
+        return notify_bell.delivered(result) or result == "suppressed:dedupe" or (
+            belled and result in {"not_configured", "unknown", "suppressed:quiet_hours"})
