@@ -105,8 +105,8 @@ def _sniff_image_format(raw: bytes) -> str:
     access=Access.NOT_HISTORY,
     description=(
         "Generate or edit an image; provider: grok|openai, or omit for the first with a key. "
-        "reference_asset_id reuses an image; use_my_portrait pictures you (a selfie). "
-        "Returns inline image and asset_id/URLs for iteration."
+        "reference_asset_id reuses an image; use_my_portrait makes a selfie. "
+        "Returns the image and asset_id."
     ),
     structured_output=False,
 )
