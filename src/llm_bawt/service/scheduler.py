@@ -47,17 +47,14 @@ class JobType(str, Enum):
     IDLE_CONTEXT_RESET = "idle_context_reset"
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
-    DREAMS = "dreams"
 
 
 MAX_CONCURRENT_JOBS = 2
 
 # Wildcard jobs that skip bots tagged inactive (TASK-1440, TASK-2333).
 _INACTIVE_EXCLUDED_JOBS = frozenset({
-    JobType.HISTORY_SUMMARIZATION, JobType.DREAMS,
+    JobType.HISTORY_SUMMARIZATION,
 })
-# Jobs whose one "*" row runs once per bot.
-_PER_BOT_JOBS = _INACTIVE_EXCLUDED_JOBS
 
 
 class ScheduledJob(SQLModel, table=True):
@@ -120,6 +117,7 @@ class JobScheduler:
         # Do not consume billable occurrences into an unconsumed outbox on upgrade.
         self._prompt_sweep = prompt_sweep
         self._prompt_task: Optional[asyncio.Task] = None
+        self._dreams_task: Optional[asyncio.Task] = None
         # Each due job runs as its own task, so a slow one holds up only itself.
         self._running_jobs: dict[str, asyncio.Task] = {}
         self._job_slots = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
@@ -140,12 +138,13 @@ class JobScheduler:
         self._task = asyncio.create_task(self._run_loop())
         if self._prompt_sweep is not None:
             self._prompt_task = asyncio.create_task(self._run_prompt_loop(), name="prompt-scheduler")
+        self._dreams_task = asyncio.create_task(self._run_dreams_loop(), name="dreams")
         logger.debug(f"Scheduler started (check interval: {self.check_interval}s)")
     
     async def stop(self) -> None:
         """Stop the scheduler loop gracefully."""
         self._running = False
-        tasks = [task for task in (self._task, self._prompt_task, *self._running_jobs.values())
+        tasks = [task for task in (self._task, self._prompt_task, self._dreams_task, *self._running_jobs.values())
                  if task is not None]
         for task in tasks:
             task.cancel()
@@ -171,6 +170,19 @@ class JobScheduler:
                 self.prompt_health.failed(exc)
             await wait_for_wake(wake, 5)
     
+    async def _run_dreams_loop(self) -> None:
+        """Dreams keep their own time; ``jobs.dreams`` says why they have no job row."""
+        from .jobs.dreams import CHECK_SECONDS, bots_owed_a_dream
+        from .tasks import create_dreams_task
+
+        while self._running:
+            try:
+                for bot_id in await asyncio.to_thread(bots_owed_a_dream, self.task_processor):
+                    await self.task_processor.process_task(create_dreams_task(bot_id))
+            except Exception:
+                logger.exception("Looking for bots owed a dream failed")
+            await asyncio.sleep(CHECK_SECONDS)
+
     async def _run_loop(self) -> None:
         """Main scheduler loop."""
         while self._running:
@@ -259,7 +271,7 @@ class JobScheduler:
         needing a restart or per-bot job rows.
         """
         # Expand wildcard jobs into per-bot runs
-        if job.bot_id == WILDCARD_BOT_ID and job.job_type in _PER_BOT_JOBS:
+        if job.bot_id == WILDCARD_BOT_ID and job.job_type == JobType.HISTORY_SUMMARIZATION:
             from llm_bawt.bots import BotManager
 
             def list_bot_slugs() -> list[str]:
@@ -267,12 +279,7 @@ class JobScheduler:
                 # invalidation, so it must not run on the event loop (TASK-1358).
                 return [bot.slug for bot in BotManager(self.task_processor.config).list_bots()]
 
-            if job.job_type == JobType.DREAMS:
-                from .jobs.dreams import dreaming_bots
-
-                all_bots = await asyncio.to_thread(dreaming_bots, self.task_processor.config)
-            else:
-                all_bots = await asyncio.to_thread(list_bot_slugs)
+            all_bots = await asyncio.to_thread(list_bot_slugs)
             if job.job_type in _INACTIVE_EXCLUDED_JOBS and all_bots:
                 # History maintenance skips bots tagged inactive.
                 # Private bots keep theirs. An unreadable snapshot answers
@@ -647,11 +654,6 @@ class JobScheduler:
                     return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
 
-            if job.job_type == JobType.DREAMS:
-                from .jobs.dreams import dream_due
-
-                return dream_due(self.engine, job.bot_id, quiet_hours=config["quiet_hours"])
-
             if job.job_type == JobType.PROFILE_MAINTENANCE:
                 entity_type = config.get("entity_type", "user")
                 entity_id = profile_entity(config.get("entity_id"), entity_type)
@@ -706,7 +708,6 @@ class JobScheduler:
             create_thread_auto_archive_task,
             create_tool_result_gc_task,
             create_guidance_run_task,
-            create_dreams_task,
         )
 
         if job.job_type == JobType.PROFILE_MAINTENANCE:
@@ -759,8 +760,6 @@ class JobScheduler:
                 user_id=config["user_id"],
                 max_evidence=config["max_evidence"],
             )
-        elif job.job_type == JobType.DREAMS:
-            return create_dreams_task(bot_id=job.bot_id, quiet_hours=config["quiet_hours"])
         elif job.job_type == JobType.HARNESS_VERSION_CHECK:
             return create_harness_version_check_task(
                 config=config,
@@ -905,13 +904,6 @@ def init_default_jobs(engine, config) -> None:
                     "max_tokens_per_chunk": 4000,
                 }
             ),
-        ))
-
-        # TASK-4061: looks every 15 minutes for a bot whose user has gone quiet.
-        # Bots only take part once their own Dreams setting is on.
-        _ensure_wildcard_job(session, JobType.DREAMS, lambda: ScheduledJob(
-            job_type=JobType.DREAMS, bot_id=WILDCARD_BOT_ID,
-            enabled=config.SCHEDULER_ENABLED, interval_minutes=15,
         ))
 
         # TASK-231: nightly media_assets GC. Single global job (bot_id="system"

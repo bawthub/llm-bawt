@@ -14,7 +14,8 @@ from llm_bawt.bots import invalidate_bots_cache
 from llm_bawt.memory import dreams
 from llm_bawt.memory.dream_recipe import DAY, draw_scraps
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
-from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
+from llm_bawt.service import background_clients
 from llm_bawt.service.jobs import dreams as job
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -234,39 +235,66 @@ def _service(chat, reply):
 
 
 @pytest.fixture
-def switched_on(chat, monkeypatch):
-    monkeypatch.setattr(job.RuntimeSettingsResolver, "resolve",
-                        lambda self, key, fallback=None, **_: True if key == "dreams" else fallback)
+def quiet_chat(chat, monkeypatch):
+    """A bot nobody touched the Dreams setting of, whose user has gone quiet."""
+    monkeypatch.setattr(background_clients, "has_background_client", lambda _config, ref: ref == "own-model")
     chat.say(chat.session(), 8 * 3600)
     return chat
 
 
-def test_the_job_dreams_once_on_the_bots_own_model(switched_on):
-    chat = switched_on
+def _setting(chat, value, scope="bot"):
+    RuntimeSettingsStore(chat.config).set_value(scope, chat.bot if scope == "bot" else "*", "dreams", value)
+
+
+def test_the_job_dreams_once_on_the_bots_own_model(quiet_chat):
+    chat = quiet_chat
     service, calls = _service(chat, lambda prompt: "gate, garden" if prompt.startswith("Boil") else "I hold a gate.")
-    assert job.run_dreams(service, chat.bot, quiet_hours=6)["dreamed"] == 1
+    assert job.run_dreams(service, chat.bot)["dreamed"] == 1
     assert {c for c in calls if isinstance(c, str)} == {"own-model"}
     asked = [c["messages"] for c in calls if isinstance(c, dict)]
     assert len(asked) == 3 and all(m[0].content == "You are wry." for m in asked)
     assert all(set(c) == {"messages", "plaintext_output", "stream", "max_tokens", "temperature"}
                for c in calls if isinstance(c, dict))
     assert chat.read()[0].content == "I hold a gate."
-    assert job.run_dreams(service, chat.bot, quiet_hours=6)["dreamed"] == 0
+    assert job.run_dreams(service, chat.bot)["dreamed"] == 0
 
 
-def test_a_model_that_cannot_be_called_alone_means_no_dream(switched_on):
-    service, _ = _service(switched_on, lambda _: "")
+def test_a_model_that_cannot_be_called_alone_means_no_dream(quiet_chat):
+    service, _ = _service(quiet_chat, lambda _: "")
     service._get_background_client = lambda **_: (None, None)
-    result = job.run_dreams(service, switched_on.bot, quiet_hours=6)
+    result = job.run_dreams(service, quiet_chat.bot)
     assert result["dreamed"] == 0 and "own-model" in result["error"]
-    assert switched_on.read() == []
+    assert quiet_chat.read() == []
 
 
-def test_a_bot_with_dreams_off_never_dreams(chat):
-    chat.say(chat.session(), 8 * 3600)
+def test_a_bot_dreams_unless_told_not_to(quiet_chat):
+    service, _ = _service(quiet_chat, lambda _: "x")
+    assert quiet_chat.bot in job.bots_owed_a_dream(service)
+    _setting(quiet_chat, False)
+    assert quiet_chat.bot not in job.bots_owed_a_dream(service)
+
+
+def test_a_bot_whose_model_cannot_dream_is_left_alone(quiet_chat, monkeypatch):
+    service, calls = _service(quiet_chat, lambda _: "x")
+    service._resolve_request_model = lambda *_: ("subscription-model", [])
+    assert quiet_chat.bot not in job.bots_owed_a_dream(service)
+
+    def no_model(*_):
+        raise ValueError("no model")
+
+    service._resolve_request_model = no_model
+    assert quiet_chat.bot not in job.bots_owed_a_dream(service)
+    assert calls == []
+    with quiet_chat.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM bot_dreams WHERE bot_id = :b"),
+                            {"b": quiet_chat.bot}).scalar_one() == 0
+
+
+def test_a_bot_with_dreams_off_never_dreams(quiet_chat):
+    chat = quiet_chat
+    _setting(chat, False)
     service, calls = _service(chat, lambda _: "x")
-    assert job.run_dreams(service, chat.bot, quiet_hours=6)["skipped"] and calls == []
-    assert chat.bot not in job.dreaming_bots(chat.config)
+    assert job.run_dreams(service, chat.bot)["skipped"] and calls == []
 
 
 def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat):

@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **the migrations own every shared table (TASK-3977).** Head is `0039_remaining_stores`.
+Status: **the migrations own every shared table (TASK-3977).** Head is `0040_drop_dreams_job`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -49,7 +49,9 @@ and deletes the retired service plan operation; it changes no tables.
 `0032_bot_dreams` adds `bot_dreams`, the dreams companion bots have while the user is away.
 `0033_scheduler` owns `scheduled_jobs`, `job_runs`, `prompt_schedules` and `prompt_occurrences`. When it
 adds `creator_bot_id` it fills in who set the older wake-ups, and it clears the next run time that paused
-schedules of early releases kept. A new `JobType` needs a revision that adds its label.
+schedules of early releases kept. A new `JobType` needs a revision that adds its label,
+and a release that doesn't know the type can't read any job while such a row exists, so its rows may only be
+seeded one release after the type ships.
 `0034_turn_side_tables` owns the small tables a turn uses beside its messages: `message_routes`,
 `message_route_eligibility`, `bridge_run_accepts`, `chat_pending_questions`, `talk_reply_subscriptions`,
 `recall_evidence_ledgers`, `history_read_cursors`, `guidance_proposals` and `guidance_run_receipts`.
@@ -58,6 +60,7 @@ schedules of early releases kept. A new `JobType` needs a revision that adds its
 `0038_api_balances` owns `api_balances` and `api_balance_ledger`. An install from before the ledger gets it
 filled from its turn logs, and a balance kept in the `anthropic_api_balance_anchor` setting moves over.
 `0039_remaining_stores` owns the chain check, commit receipt, bot admin call, skill, MCP server, install mail and vault import tables.
+`0040_drop_dreams_job` deletes the scheduled job dreams had before v0.1.223, which v0.1.222 could not read.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

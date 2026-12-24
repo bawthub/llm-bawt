@@ -84,7 +84,7 @@ class BackgroundTasksMixin:
     def _process_dreams(self, task: Task) -> dict:
         from .jobs.dreams import run_dreams
 
-        return run_dreams(self, task.bot_id, quiet_hours=float(task.payload["quiet_hours"]))
+        return run_dreams(self, task.bot_id)
 
     def _process_profile_maintenance(self, task: Task) -> dict:
         """Process profile maintenance - curate candidate facts into a cited diff.

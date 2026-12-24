@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from llm_bawt.service import scheduler
 from llm_bawt.service.prompt_schedule_management import schedule_identifier, wakeup_create_key
 from llm_bawt.service.scheduler import JobStatus, JobType
 from tests.full_store_fixture import load_previous_release
@@ -120,3 +123,29 @@ def test_a_newer_row_that_copies_a_wake_up_name_gets_no_creator(existing):
         _schedule(conn, forged, "wakeup:helper:n2:forged")
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert _rows(existing, "SELECT creator_bot_id FROM prompt_schedules") == [(None,)]
+
+
+def test_the_previous_release_can_read_every_job_this_one_keeps(existing, monkeypatch):
+    """It fails on every job when it meets a type it doesn't know, so an install that goes back has none."""
+    known = {label for label, in _rows(existing, "SELECT unnest(enum_range(NULL::jobtype))::text")}
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver",
+                        lambda config: SimpleNamespace(resolve=lambda _key, fallback=None: fallback))
+    scheduler.init_default_jobs(existing, SimpleNamespace(
+        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60))
+    kept = {job_type for job_type, in _rows(existing, "SELECT job_type::text FROM scheduled_jobs")}
+    assert "HISTORY_SUMMARIZATION" in kept and kept <= known
+
+
+def test_the_dreams_job_of_an_earlier_build_goes_with_its_runs(existing):
+    with existing.begin() as conn:
+        conn.exec_driver_sql("ALTER TYPE jobtype ADD VALUE IF NOT EXISTS 'DREAMS'")
+    with existing.begin() as conn:
+        for job_id, job_type in (("dreams", "DREAMS"), ("upkeep", "MEDIA_GC")):
+            conn.exec_driver_sql("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes)"
+                                 f" VALUES ('{job_id}', '{job_type}', '*', true, 15)")
+            conn.exec_driver_sql("INSERT INTO job_runs (id, job_id, bot_id, status, started_at)"
+                                 f" VALUES ('{job_id}-run', '{job_id}', '*', 'SUCCESS', now())")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert _rows(existing, "SELECT id FROM scheduled_jobs") == [("upkeep",)]
+    assert _rows(existing, "SELECT id FROM job_runs") == [("upkeep-run",)]

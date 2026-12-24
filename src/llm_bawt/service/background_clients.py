@@ -24,7 +24,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
-from ..model_catalog import IncompatibleModelError, ProtocolCompatibility, resolve_model_config
+from ..model_catalog import IncompatibleModelError, ModelResolutionError, ProtocolCompatibility, resolve_model_config
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,15 @@ def resolve_background_model(config: Any, ref: str) -> dict | None:
         return model_def
     assert last_error is not None
     raise last_error
+
+
+def has_background_client(config: Any, ref: str) -> bool:
+    """Whether ``ref`` is a kind of model that can be called outside a conversation at all."""
+    try:
+        model_def = resolve_background_model(config, ref)
+    except ModelResolutionError:
+        return False
+    return bool(model_def) and factory_for(model_def) is not None
 
 
 class UnsupportedBackgroundModel(ValueError):
