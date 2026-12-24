@@ -231,6 +231,8 @@ class SkillService:
                 "injected_count": len(resolution.injected),
                 "injected_tokens": resolution.injected_tokens,
                 "over_cap": sorted(resolution.over_cap),
+                # The Skills page shows every bot, so it gets them all here.
+                "view": self._view(facts, caps, resolution),
             })
         return {"caps": vars(caps), "tags_available": world.snapshot.available, "bots": bots}
 
@@ -242,13 +244,17 @@ class SkillService:
         if slug not in world.bots:
             raise SkillServiceError(404, f"unknown bot {slug!r}")
         facts = world.facts(slug)
-        view = {"slug": slug, "locked": facts.private,
+        return self._view(facts, caps, None if facts.private else self._resolve(world, slug, caps))
+
+    @staticmethod
+    def _view(facts: BotFacts, caps, resolution) -> dict:
+        """One bot's effective skills; a private bot has no resolution and shows only a lock."""
+        view = {"slug": facts.slug, "locked": facts.private,
                 "harness": facts.harness,
                 "capabilities": capabilities_for(facts.harness).to_dict(), "caps": vars(caps)}
-        if facts.private:
+        if resolution is None:
             return {**view, "tags": [], "entries": [], "manifest": None,
                     "catalog_unreadable": False}
-        resolution = self._resolve(world, slug, caps)
         return {**view, "tags": sorted(facts.tags),
                 "entries": [e.to_dict() for e in resolution.entries],
                 "injected_tokens": resolution.injected_tokens,

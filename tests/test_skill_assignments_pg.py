@@ -409,6 +409,7 @@ def test_an_unmounted_source_applies_no_disable_and_says_so(world, monkeypatch, 
     assert view["manifest"] is None  # never an empty allow-list that hides every skill
     summary = {b["slug"]: b for b in client.get("/v1/skills/bots").json()["bots"]}
     assert summary["fixture-one"]["catalog_unreadable"] is True
+    assert summary["fixture-one"]["view"] == view
 
 
 def test_routes_serve_the_service_over_http(world, monkeypatch):
