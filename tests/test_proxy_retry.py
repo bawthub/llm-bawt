@@ -35,6 +35,7 @@ import pytest
 
 from claude_code_bridge.proxy import retry as retry_mod
 from claude_code_bridge.proxy import sse_frames, stream as stream_mod
+from claude_code_bridge.proxy.request_context import ProxyRequestContext
 from claude_code_bridge.proxy.adapters import base as base_mod
 from claude_code_bridge.proxy.repetition_breaker import RepetitionLoopError
 from claude_code_bridge.proxy.tool_guard import UnsafeToolCallError
@@ -799,6 +800,25 @@ class TestRetryLoop:
         assert b'"type":"error"' not in joined
         assert joined.count(b"event: message_start") == 1
         assert b"message_stop" in joined
+
+    @pytest.mark.anyio
+    async def test_failed_connection_reports_the_retry(self):
+        """F219: only stream failures used to tell the user about a retry."""
+        class FakeConnErr(Exception): pass
+        FakeConnErr.__module__ = "openai"
+        good_stream = _FakeUpstreamStream([
+            _mk_event("response.completed",
+                      response=types.SimpleNamespace(usage=None, status="completed")),
+        ])
+        statuses: list[dict] = []
+        context = ProxyRequestContext(
+            request_id="r", provider="fake",
+            status_callback=lambda _request_id, status: statuses.append(status),
+        )
+        adapter = _FakeAdapter(script=[FakeConnErr("boom"), good_stream])
+        await _drain(adapter.call({"model": "fake/foo"}, "foo", context))
+        assert [status["state"] for status in statuses][:2] == ["waiting", "retrying"]
+        assert statuses[1]["message"] == "Model request failed; retrying (attempt 2/3)"
 
     @pytest.mark.anyio
     async def test_tool_committed_never_retries(self):

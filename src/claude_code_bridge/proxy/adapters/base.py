@@ -277,6 +277,69 @@ class ProviderAdapter(ABC):
         await self.start()
         return prepared
 
+    def _settle_failure(
+        self, *, boundary: str, bucket: retry_mod.FailureBucket,
+        exc: BaseException | None, detail: str, permanent_type: str | None,
+        state: TranslatorState, policy: retry_mod.RetryPolicy,
+        context: ProxyRequestContext | None, lease: Any, attempt: int,
+        attempt_started: float, call_started: float,
+    ) -> retry_mod.RetryDecision:
+        """Decide, record, log and report one failed attempt.
+
+        ``boundary`` is ``open`` (no stream was returned) or ``stream``.
+        ``exc`` is None for an in-band upstream error.
+        """
+        phase = retry_mod.phase_from_state(state)
+        decision = retry_mod.decide(
+            bucket=bucket, phase=phase, policy=policy,
+            allow_text_continuation=(self.supports_text_continuation(context)
+                                     and state.committed_output.can_continue),
+            retry_after_s=retry_mod.extract_retry_after_seconds(exc),
+            permanent_error_type=permanent_type,
+        )
+        if lease is not None:
+            # A recovery sample never enters continuation/internal retries.
+            if lease.recovery_sample:
+                decision = retry_mod.RetryDecision(
+                    False, reason="auth_recovery_sample_failed", final_error_type="api_error",
+                )
+            # Only a failed open can prove the credential bad.
+            auth_failed = boundary == "open" and bucket is retry_mod.FailureBucket.F_AUTH_BROKER
+            if (auth_failed and not decision.retry
+                    and (retry_mod._extract_status_code(exc) == 401
+                         or isinstance(exc, retry_mod.BrokerAuthorizationError))):
+                lease.mark_auth_failure()
+            elif not auth_failed or not decision.retry:
+                lease.clear_auth_failure()
+        policy.record_decision(bucket, decision)
+        idle = getattr(exc, "productive_idle_seconds", None)
+        now = time.perf_counter()
+        logger.warning(
+            "proxy_retry request_id=%s bot_id=%s boundary=%s "
+            "transport=%s bucket=%s phase=%s stall_phase=%s "
+            "attempt=%d/%d decision=%s reason=%r "
+            "attempt_elapsed_ms=%.0f total_elapsed_ms=%.0f "
+            "productive_idle_ms=%s backoff_ms=%.0f detail=%r "
+            "tool=%s held_arg_chars=%s held_args_json=%s",
+            context.request_id if context else "unknown",
+            context.bot_id if context else "unknown",
+            boundary,
+            getattr(exc, "transport", None)
+            or (context.responses_transport if context else "unknown"),
+            bucket.value, phase.value, getattr(exc, "phase", "none"),
+            attempt, policy.max_attempts,
+            "retry" if decision.retry else "final", decision.reason,
+            (now - attempt_started) * 1000, (now - call_started) * 1000,
+            "unknown" if idle is None else round(idle * 1000),
+            decision.backoff_s * 1000, detail,
+            *_held_tool_fields(state.open_block),
+        )
+        if decision.retry and context is not None:
+            context.report_status(_retry_status(
+                context, exc, bucket=bucket, phase=phase, attempt=attempt, policy=policy,
+            ))
+        return decision
+
     async def call(
         self,
         anthropic_body: dict,
@@ -414,45 +477,11 @@ class ProviderAdapter(ABC):
                     and hasattr(self, "_cached_expires_at")
                 ):
                     bucket = retry_mod.FailureBucket.F_AUTH_BROKER
-                retry_after = retry_mod.extract_retry_after_seconds(initial_exc)
-                phase = retry_mod.phase_from_state(state)
-                decision = retry_mod.decide(
-                    bucket=bucket, phase=phase, policy=policy,
-                    allow_text_continuation=(self.supports_text_continuation(context)
-                                             and state.committed_output.can_continue),
-                    retry_after_s=retry_after,
-                    permanent_error_type=retry_mod.permanent_error_type_for_exception(
-                        initial_exc
-                    ),
-                )
-                if lease is not None:
-                    if lease.recovery_sample:
-                        decision = retry_mod.RetryDecision(
-                            False, reason="auth_recovery_sample_failed", final_error_type="api_error",
-                        )
-                    if (bucket is retry_mod.FailureBucket.F_AUTH_BROKER and not decision.retry
-                            and (retry_mod._extract_status_code(initial_exc) == 401
-                                 or isinstance(initial_exc, retry_mod.BrokerAuthorizationError))):
-                        lease.mark_auth_failure()
-                    elif bucket is not retry_mod.FailureBucket.F_AUTH_BROKER or not decision.retry:
-                        lease.clear_auth_failure()
-                policy.record_decision(bucket, decision)
-                logger.warning(
-                    "proxy_retry request_id=%s bot_id=%s boundary=open "
-                    "transport=%s bucket=%s phase=%s stall_phase=%s "
-                    "attempt=%d/%d decision=%s reason=%r "
-                    "attempt_elapsed_ms=%.0f total_elapsed_ms=%.0f "
-                    "backoff_ms=%.0f exc=%s",
-                    context.request_id if context else "unknown",
-                    context.bot_id if context else "unknown",
-                    context.responses_transport if context else "unknown",
-                    bucket.value, phase.value,
-                    getattr(initial_exc, "phase", "none"),
-                    attempt, policy.max_attempts,
-                    "retry" if decision.retry else "final", decision.reason,
-                    (time.perf_counter() - attempt_started) * 1000,
-                    (time.perf_counter() - call_started) * 1000,
-                    decision.backoff_s * 1000, type(initial_exc).__name__,
+                decision = self._settle_failure(
+                    boundary="open", bucket=bucket, exc=initial_exc, detail=type(initial_exc).__name__,
+                    permanent_type=retry_mod.permanent_error_type_for_exception(initial_exc),
+                    state=state, policy=policy, context=context, lease=lease, attempt=attempt,
+                    attempt_started=attempt_started, call_started=call_started,
                 )
                 if decision.retry:
                     # Bucket F (auth-broker) → invalidate cached token so the
@@ -538,68 +567,27 @@ class ProviderAdapter(ABC):
                 # In-band terminal — classify by payload code.
                 bucket = retry_mod.classify_inband_error(state.inband_error or {})
                 exc_repr = f"in-band {state.inband_error.get('code')}: {state.inband_error.get('message', '')[:120]}"
-                exc_hint = None
                 permanent_type = retry_mod.permanent_error_type_for_inband(
                     state.inband_error or {}
                 )
             else:
                 bucket = retry_mod.classify_stream_exception(stream_exc)
                 exc_repr = f"{type(stream_exc).__name__}: {str(stream_exc)[:120]}"
-                exc_hint = stream_exc
                 permanent_type = retry_mod.permanent_error_type_for_exception(
                     stream_exc
                 )
 
-            retry_after = retry_mod.extract_retry_after_seconds(exc_hint)
-            phase = retry_mod.phase_from_state(state)
-            decision = retry_mod.decide(
-                bucket=bucket, phase=phase, policy=policy,
-                allow_text_continuation=(self.supports_text_continuation(context)
-                                         and state.committed_output.can_continue),
-                retry_after_s=retry_after,
-                permanent_error_type=permanent_type,
-            )
-            if lease is not None:
-                # A recovery sample never enters continuation/internal retries.
-                if lease.recovery_sample:
-                    decision = retry_mod.RetryDecision(
-                        False, reason="auth_recovery_sample_failed", final_error_type="api_error",
-                    )
-                lease.clear_auth_failure()  # stream failures are not initial auth proof
-            policy.record_decision(bucket, decision)
-            logger.warning(
-                "proxy_retry request_id=%s bot_id=%s boundary=stream "
-                "transport=%s bucket=%s phase=%s stall_phase=%s "
-                "attempt=%d/%d decision=%s reason=%r "
-                "attempt_elapsed_ms=%.0f total_elapsed_ms=%.0f "
-                "productive_idle_ms=%s backoff_ms=%.0f detail=%r "
-                "tool=%s held_arg_chars=%s held_args_json=%s",
-                context.request_id if context else "unknown",
-                context.bot_id if context else "unknown",
-                getattr(stream_exc, "transport", None)
-                or (context.responses_transport if context else "unknown"),
-                bucket.value, phase.value,
-                getattr(stream_exc, "phase", "none"),
-                attempt, policy.max_attempts,
-                "retry" if decision.retry else "final", decision.reason,
-                (time.perf_counter() - attempt_started) * 1000,
-                (time.perf_counter() - call_started) * 1000,
-                round(stream_exc.productive_idle_seconds * 1000)
-                if stream_exc is not None
-                and hasattr(stream_exc, "productive_idle_seconds") else "unknown",
-                decision.backoff_s * 1000, exc_repr,
-                *_held_tool_fields(state.open_block),
+            decision = self._settle_failure(
+                boundary="stream", bucket=bucket, exc=stream_exc, detail=exc_repr,
+                permanent_type=permanent_type,
+                state=state, policy=policy, context=context, lease=lease, attempt=attempt,
+                attempt_started=attempt_started, call_started=call_started,
             )
 
             if decision.retry:
-                if phase is retry_mod.RetryPhase.TEXT:
+                if retry_mod.phase_from_state(state) is retry_mod.RetryPhase.TEXT:
                     responses_body = state.committed_output.request(original_body)
                     continuation_prefix = state.committed_output.text
-                if context is not None:
-                    context.report_status(_retry_status(
-                        context, stream_exc, bucket=bucket, phase=phase,
-                        attempt=attempt, policy=policy,
-                    ))
                 # Review #1 block-index hygiene: close any block that was open at
                 # failure time. The translator has already set state.open_block
                 # to None if it emitted the close naturally; if we exited via
