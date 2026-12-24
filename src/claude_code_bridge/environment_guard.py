@@ -15,13 +15,6 @@ import shutil
 from agent_bridge.bridge_token import BROKER
 
 
-DENY_REASON = (
-    "BLOCKED: this command can rewrite the shared checkout's host-owned .venv "
-    "from inside the bridge. Use a task-local environment in an isolated worktree, "
-    "or run the repository's Make target on the configured test host. Focused "
-    "pytest/ruff using an existing environment are allowed; broad checks still "
-    "belong on the heavy queue or make gate."
-)
 _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
 _UV_WRITERS = {"run", "sync", "add", "remove", "venv"}
@@ -250,4 +243,8 @@ def environment_gate(data: Mapping, env: Mapping[str, str]) -> dict | None:
     cwd = Path(data.get("cwd") or Path.cwd()).resolve()
     workspace = _path(env.get("BRIDGE_WORKSPACE_ROOT") or "~/dev", cwd, env)
     shared = (workspace / "llm-bawt" / ".venv").resolve()
-    return _deny(DENY_REASON) if _unsafe(command, cwd, env, shared) else None
+    if not _unsafe(command, cwd, env, shared):
+        return None
+    from agent_bridge.bridge_prompts import hook_prompt
+
+    return _deny(hook_prompt(env, "bridge.host_environment_blocked"))

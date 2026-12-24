@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from llm_bawt.models.message import Message
 from llm_bawt.tools import streaming
-from llm_bawt.tools.blank_reply import BLANK_REPLY_NOTICE, BLANK_REPLY_NUDGE
+from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.tools.blank_reply import BLANK_REPLY_NOTICE
 from llm_bawt.tools.loop import ToolLoop
 
 
@@ -33,7 +34,7 @@ def test_empty_reply_is_retried_once():
     result, client = _loop_run(["", "Three cards are in progress."])
     assert result == "Three cards are in progress."
     assert len(client.calls) == 2
-    assert client.calls[1][-1].content == BLANK_REPLY_NUDGE
+    assert client.calls[1][-1].content == shipped_body("tools.blank_reply_nudge")
 
 
 def test_scaffolding_only_reply_is_retried_with_the_raw_reply_kept():
@@ -42,7 +43,7 @@ def test_scaffolding_only_reply_is_retried_with_the_raw_reply_kept():
     assert result == "Here's the board."
     retry = client.calls[1]
     assert [m.role for m in retry[-2:]] == ["assistant", "user"]
-    assert retry[-2].content == raw and retry[-1].content == BLANK_REPLY_NUDGE
+    assert retry[-2].content == raw and retry[-1].content == shipped_body("tools.blank_reply_nudge")
 
 
 def test_second_blank_reply_becomes_a_visible_notice():
@@ -74,7 +75,7 @@ def _stream(replies):
 def test_stream_retries_a_blank_reply_once():
     text, calls = _stream(["Thought: let me check.", "Two cards are open."])
     assert text == "Two cards are open."
-    assert len(calls) == 2 and calls[1][-1].content == BLANK_REPLY_NUDGE
+    assert len(calls) == 2 and calls[1][-1].content == shipped_body("tools.blank_reply_nudge")
 
 
 def test_stream_second_blank_reply_becomes_a_visible_notice():

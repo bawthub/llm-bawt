@@ -33,11 +33,6 @@ from sqlalchemy import text
 
 log = logging.getLogger(__name__)
 
-#: "without guessing which app" stops small models calling every chat UI Discord.
-PROMPT = (
-    "Describe this image in one short sentence (max 20 words). If it is a screenshot, say what the "
-    "screen is for and its main visible text, without guessing which app it is. No preamble."
-)
 MAX_ATTEMPTS = 3
 STALE_CLAIM_MINUTES = 10
 #: Re-check for missed work (retries, stale claims, a model coming up).

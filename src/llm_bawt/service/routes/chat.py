@@ -23,6 +23,7 @@ from ..gate_steer_escalation import SendNow
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
+from ...prompt_text import prompt_text
 
 if TYPE_CHECKING:
     from ...inter_bot_control_lane import DeliveryControlGrant
@@ -30,12 +31,6 @@ if TYPE_CHECKING:
 router = APIRouter()
 log = get_service_logger(__name__)
 _DISMISSED_QUESTION_RESULT = "[Question dismissed by user.]"
-# TASK-3516: a user message sent while a live question form waits answers the
-# form with this, so the run reaches its next boundary and gets the message.
-_SUPERSEDED_QUESTION_RESULT = (
-    "[The user did not answer this form; they sent a new message instead, "
-    "which follows. Treat the question as dismissed and respond to that message.]"
-)
 
 
 async def _dismiss_live_question_for_message(service: Any, turn_id: str, bot_id: str, user_id: str) -> bool:
@@ -59,7 +54,7 @@ async def _dismiss_live_question_for_message(service: Any, turn_id: str, bot_id:
         return False
     try:
         await sub.send_tool_result(
-            row.session_key, row.tool_use_id, _SUPERSEDED_QUESTION_RESULT, backend="claude-code",
+            row.session_key, row.tool_use_id, prompt_text("chat.question_superseded"), backend="claude-code",
         )
         await sub.publish_user_event(bot_id, user_id, json.dumps({
             "_type": "question_answered", "bot_id": bot_id, "user_id": user_id,

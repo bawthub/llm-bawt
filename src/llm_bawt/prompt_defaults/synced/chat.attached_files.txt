@@ -1,0 +1,2 @@
+[Attached Files] The user attached {count} file(s) to this message ({image_count} image(s) visible inline). Read a file by downloading its `original` URL ({how_to_fetch}). The `public:` link is the one to paste back to the user:
+{files}

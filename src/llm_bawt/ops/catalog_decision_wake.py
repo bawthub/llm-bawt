@@ -25,15 +25,12 @@ from sqlalchemy import text
 from ..bot_identities import SYSTEM_BOT_ID
 from ..turn_task import resolve_turn_tasks
 from .catalog_proposals import PENDING, ensure_schema
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
 RECENT = timedelta(hours=1)
 MESSAGE_KIND = "OPS_CATALOG_DECISION"
-NOTICE = ("[Ops catalog decision] A person decided the catalog edit batch you proposed. "
-          "Approved edits are already applied at the versions shown; nothing to apply yourself. "
-          "If it was rejected or went stale, read the operations again before proposing anew. "
-          "Continue the card the batch was waiting on.")
 
 _DUE = text("""
     SELECT batch_id FROM ops_catalog_proposals
@@ -86,7 +83,7 @@ class CatalogDecisionSender:
             "operations": [{"slug": r["operation_slug"], "result_version": r["result_version"]}
                            for r in rows],
         }
-        message = NOTICE + "\n" + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
+        message = prompt_text("ops.catalog_decision") + "\n" + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
         record, duplicate = self.deliveries.enqueue(
             sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
             idempotency_key=f"ops-catalog-decision:{batch_id}", message_kind=MESSAGE_KIND,

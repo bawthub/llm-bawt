@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from typing import Iterable
+from ..prompt_text import prompt_text
 
 _CONVERSATION_ROLES = ("user", "assistant")
 
@@ -51,11 +52,7 @@ def history_gaps(messages: list, threshold_seconds: float) -> list[tuple[int, fl
 
 def gap_marker(seconds: float) -> str:
     """The note placed where an earlier quiet stretch sits in the history."""
-    return (
-        "[Context, not from the user]\n"
-        f"About {humanize_gap(seconds)} passed between the previous message and "
-        "the next one. What follows started as a new conversation."
-    )
+    return prompt_text("chat.conversation_gap_marker", variables={"gap": humanize_gap(seconds)})
 
 
 def humanize_gap(seconds: float) -> str:

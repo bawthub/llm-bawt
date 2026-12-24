@@ -18,6 +18,7 @@ import logging
 from typing import Any
 
 from ..bot_identities import SYSTEM_BOT_ID
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -51,9 +52,7 @@ def _tool_lines(details: Any) -> list[str]:
 
 def build_prompt(*, user_prompt: str, tool_details: Any) -> str:
     parts = [
-        "[System] Your primary model hit its usage limit partway through the previous turn, "
-        "so this follow-up runs on your secondary model. That failure already happened; "
-        "pick up where it left off and answer the user's message below.",
+        prompt_text("chat.quota_fallback"),
     ]
     tools = _tool_lines(tool_details)
     if tools:

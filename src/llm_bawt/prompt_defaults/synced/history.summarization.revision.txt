@@ -1,0 +1,7 @@
+Your previous summary was too vague. Rewrite with concrete specifics from source material only. Explicitly name entities, actions taken, tools/searches used, and unresolved items. Keep required sections including Key Details.
+
+Original conversation:
+{conversation}
+
+Previous summary:
+{summary}

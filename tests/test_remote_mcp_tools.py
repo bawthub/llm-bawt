@@ -14,7 +14,9 @@ from llm_bawt.integrations.mcp_servers.service import ResolvedServer
 from llm_bawt.integrations.mcp_servers.tools import RemoteMcpTools, split_tool_name
 from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.parser import ToolCall, strip_tool_result_tags, tool_result_is_error
-from llm_bawt.tools.taint import UNTRUSTED_LABEL
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+UNTRUSTED_LABEL = shipped_body("tools.external_content_label")
 
 _EMPTY = {"type": "object", "properties": {}}
 CATALOGS = {

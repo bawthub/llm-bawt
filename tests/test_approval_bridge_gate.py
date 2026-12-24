@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_bridge.bridge_prompts import bridge_prompt  # noqa: F401 (production AST namespace)
 from agent_bridge.mcp_call_context import (
     MCP_CALL_CONTEXT_KEY, mint_mcp_call_context, verify_mcp_call_context,  # noqa: F401 (AST namespace)
 )
@@ -74,7 +75,6 @@ class ClaudeCodeBridge(_namespace["ClaudeApprovalMixin"]):
         self._policy_bundle_ttl = 60
         self._approval_fail_closed = False
         self._policy_fetch_ok = True
-        self._APPROVAL_PENDING_ACK = "Approval pending"
         self._approval_grants = {}
 
 

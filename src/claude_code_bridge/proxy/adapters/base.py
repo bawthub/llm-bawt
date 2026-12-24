@@ -37,6 +37,7 @@ from .. import retry as retry_mod
 from ..stream import TranslatorState
 from ..repetition_breaker import RepetitionLoopError
 from ..tool_guard import UnsafeToolCallError
+from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -635,7 +636,7 @@ class ProviderAdapter(ABC):
                     and state.open_block is not None and state.open_block.get("kind") == "tool"
                     and (stall_phase in {"whitespace", retry_mod.ARGUMENT_SIZE_LIMIT_PHASE}
                          or isinstance(stream_exc, RepetitionLoopError))):
-                from ..tool_recovery import TOO_LARGE_GUIDANCE, ToolArgumentGenerationError
+                from ..tool_recovery import ToolArgumentGenerationError
                 name, chars, parses = _held_tool_fields(state.open_block)
                 discard_stream = getattr(upstream_stream, "discard", None)
                 if discard_stream is not None:
@@ -645,7 +646,7 @@ class ProviderAdapter(ABC):
                     # TASK-2330: a size cap, not a stall; the same call cannot fit.
                     cause = ("tool call too large: arguments were still streaming "
                              "at the per-call time limit")
-                    guidance = TOO_LARGE_GUIDANCE
+                    guidance = bridge_prompt("bridge.incomplete_call.too_large")
                 elif stall_phase == "whitespace":
                     cause = "upstream whitespace stall"
                 else:

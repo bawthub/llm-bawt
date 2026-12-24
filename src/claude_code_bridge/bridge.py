@@ -47,17 +47,6 @@ class ClaudeCodeBridge(
     # The CLI's internal API_TIMEOUT_MS is 600s; we cut shorter to fail fast.
     DEFAULT_REQUEST_TIMEOUT = 300
 
-    # TASK-269: tool_result fed back when an AskUserQuestion is NOT answered
-    # within the live window (TASK-1043). It's a deferral, not an answer, so it
-    # goes out via PermissionResultDeny.message; real answers ALLOW the tool
-    # with native ``answers`` instead. The model acknowledges and ends its
-    # turn; the user's answer arrives later as a continuation turn.
-    _DEFERRED_ACK = (
-        "[The question has been delivered to the user, who will answer it in a "
-        "separate later message. Do not wait and do not guess an answer. Briefly "
-        "acknowledge that you've asked, then end your turn — you'll receive the "
-        "user's answer as a new message and can act on it then.]"
-    )
 
     def __init__(
         self,
@@ -379,15 +368,6 @@ class ClaudeCodeBridge(
 
     # ----- Approval-gated tool policies (TASK-291 / TASK-292) -----
 
-    # Synthetic tool result fed back to the model when a call is gated. Mirrors
-    # _DEFERRED_ACK: the turn ends cleanly and the decision returns as a brand
-    # new continuation turn (approve → re-issue; deny → drop it).
-    _APPROVAL_PENDING_ACK = (
-        "[This action requires user approval and has been sent to the user. Do "
-        "NOT retry it now and do not work around it. Briefly acknowledge that "
-        "you've requested approval, then end your turn — you'll receive the "
-        "user's decision as a new message and can act on it then.]"
-    )
 
 
 

@@ -44,7 +44,6 @@ from typing import Any
 
 from .translate import (
     _SERVER_TOOL_TYPE_RE,
-    _SKILL_RETRY_FUSE_MESSAGE,
     _flatten_system,
     harden_skill_parameters,
     image_block_to_url,
@@ -53,6 +52,7 @@ from .translate import (
 )
 from .repeat_call_fuse import repeat_call_note
 from .tool_discovery import model_tool_description
+from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -332,7 +332,7 @@ def anthropic_to_chat_completions(
             logger.warning("Dropping unsupported message role=%r", role)
 
     if disable_skill:
-        messages.append({"role": "user", "content": _SKILL_RETRY_FUSE_MESSAGE})
+        messages.append({"role": "user", "content": bridge_prompt("bridge.skill_retry_stopped")})
         logger.warning("Disabled Skill tool after two identical unknown selectors")
     repeat_note = repeat_call_note(body.get("messages"))
     if repeat_note:

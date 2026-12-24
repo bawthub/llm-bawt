@@ -58,6 +58,7 @@ from .repeat_call_fuse import repeat_call_note
 from .strict_tools import to_strict_parameters
 from . import apply_patch as ap
 from .tool_sanitizers import normalize_skill_arguments
+from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -68,11 +69,6 @@ _SERVER_TOOL_TYPE_RE = re.compile(
     r"^(web_search|web_fetch|bash|text_editor|code_execution|computer)_\d{6,}$"
 )
 
-_SKILL_RETRY_FUSE_MESSAGE = (
-    "The Skill tool is unavailable for this sampling step after two identical "
-    "rejected selectors. Do not retry it; continue with already loaded tools "
-    "or another available tool."
-)
 
 
 def _tool_result_text(content: Any) -> str:
@@ -589,7 +585,7 @@ def anthropic_to_responses(
     if disable_skill:
         input_items.append({
             "role": "user",
-            "content": [{"type": "input_text", "text": _SKILL_RETRY_FUSE_MESSAGE}],
+            "content": [{"type": "input_text", "text": bridge_prompt("bridge.skill_retry_stopped")}],
         })
         logger.warning("Disabled Skill tool after two identical unknown selectors")
     repeat_note = repeat_call_note(messages)

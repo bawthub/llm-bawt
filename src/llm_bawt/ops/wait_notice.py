@@ -20,17 +20,12 @@ from sqlalchemy import text
 
 from ..bot_identities import SYSTEM_BOT_ID
 from .models import JOB_RUNNING
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
 NOTICE_AFTER_SECONDS = 300
 
-MESSAGE = (
-    "[Ops notice: a test run has been waiting for host memory for {minutes} min and has not "
-    "started. {message}. Test runs holding memory: {holders}. RAM held by tmpfs files "
-    "(echo /tmp is RAM): {shmem}. If any of that is yours (scratch under /tmp, leftover "
-    "processes), free it; the run starts on its own when memory frees. Do not resubmit it.]"
-)
 
 
 class WaitNoticeSender:
@@ -95,8 +90,9 @@ def notice_text(wait: dict) -> str:
 
     holders = ", ".join(f"{h.get('job')} {h.get('mb')} MB" for h in wait.get("holders") or []) or "none"
     shmem = f"{wait['shmem_mb']} MB" if wait.get("shmem_mb") is not None else "unknown"
-    return MESSAGE.format(minutes=int(wait.get("waited_s") or 0) // 60,
-                          message=wait.get("message") or describe_wait(wait), holders=holders, shmem=shmem)
+    return prompt_text("ops.memory_wait_notice", variables={
+        "minutes": int(wait.get("waited_s") or 0) // 60, "holders": holders, "shmem": shmem,
+        "message": wait.get("message") or describe_wait(wait)})
 
 
 __all__ = ["NOTICE_AFTER_SECONDS", "WaitNoticeSender", "notice_text"]

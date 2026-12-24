@@ -1,0 +1,2 @@
+[Context, not from the user]
+About {gap} passed between the previous message and the next one. What follows started as a new conversation.

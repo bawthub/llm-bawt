@@ -1,0 +1,1 @@
+CONTEXT WAS RESTORED FROM LOSSY SUMMARIES. Skills injected into your system prompt are still in context: {injected}. Any other skill you appear to have loaded earlier is NOT in context now, even though a summary may say you loaded it. Before acting on prior work that needs one, re-invoke it via the Skill tool. Do not operate on a summary as if it were the skill.

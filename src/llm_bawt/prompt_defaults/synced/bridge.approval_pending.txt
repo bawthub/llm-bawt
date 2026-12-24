@@ -1,0 +1,1 @@
+[This action requires user approval and has been sent to the user. Do NOT retry it now and do not work around it. Briefly acknowledge that you've requested approval, then end your turn — you'll receive the user's decision as a new message and can act on it then.]

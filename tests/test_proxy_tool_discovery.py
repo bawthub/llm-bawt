@@ -3,7 +3,10 @@ from copy import deepcopy
 
 import pytest
 
-from claude_code_bridge.proxy.tool_discovery import TOOL_SEARCH_GUIDANCE, model_tool_description
+from claude_code_bridge.proxy.tool_discovery import model_tool_description
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+TOOL_SEARCH_GUIDANCE = shipped_body("bridge.tool_search_guidance")
 from claude_code_bridge.proxy.translate import _tools_to_responses
 from claude_code_bridge.proxy.translate_cc import _tools_to_cc
 

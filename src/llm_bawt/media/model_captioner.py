@@ -16,6 +16,7 @@ import asyncio
 import io
 import logging
 from typing import Any
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,6 @@ TIMEOUT_SECONDS = 90.0
 #: Room for models that think first; a caption itself is about 30 tokens.
 MAX_TOKENS = 1024
 _CHECK_NUMBER = "7294"
-_CHECK_PROMPT = "What number is in this image? Reply with only the number."
 #: Rejections about the account or the moment, not about the image.
 _NOT_ABOUT_IMAGES = {401, 402, 403, 408, 409, 429}
 
@@ -72,7 +72,7 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
         return known
     if ref not in _reads_images:
         try:
-            reply = _ask(client, _CHECK_PROMPT, _check_image())
+            reply = _ask(client, prompt_text("media.vision_check"), _check_image())
         except Exception as error:
             status = getattr(error, "status_code", None)
             if not isinstance(status, int) or not 400 <= status < 500 or status in _NOT_ABOUT_IMAGES:
@@ -87,7 +87,7 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
 def model_describer(service: Any) -> tuple[Any, Any] | None:
     """Async ``(describe(data_url), answers())`` on the background job model, or None when it can't caption."""
     from ..service.maintenance_health import maintenance_health
-    from .captioner import PROMPT, clean_caption
+    from .captioner import clean_caption
 
     client, ref = service._get_background_client(job=JOB)
     if client is None or not ref:
@@ -101,12 +101,12 @@ def model_describer(service: Any) -> tuple[Any, Any] | None:
         return None
 
     async def describe(data_url: str) -> str:
-        return clean_caption(await asyncio.to_thread(_ask, client, PROMPT, data_url))
+        return clean_caption(await asyncio.to_thread(_ask, client, prompt_text("media.caption"), data_url))
 
     async def answers() -> bool:
         """Whether the model replies to the check image now. No: the provider is down or over its limit."""
         try:
-            return bool(await asyncio.to_thread(_ask, client, _CHECK_PROMPT, _check_image()))
+            return bool(await asyncio.to_thread(_ask, client, prompt_text("media.vision_check"), _check_image()))
         except Exception:
             return False
 

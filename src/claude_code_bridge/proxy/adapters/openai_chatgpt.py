@@ -23,6 +23,7 @@ from typing import ClassVar
 import httpx
 
 from agent_bridge import bridge_token
+from agent_bridge.bridge_prompts import bridge_prompt
 from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
@@ -50,8 +51,6 @@ API_BASE_ENV = "OPENAI_BASE_URL"
 # parameter" even though the standard Responses API accepts them.
 _UNSUPPORTED_PARAMS = ("temperature", "top_p", "max_output_tokens")
 
-# The codex backend hard-requires a non-empty ``instructions`` field.
-_FALLBACK_INSTRUCTIONS = "You are a helpful coding assistant."
 
 # Transport defaults must stay model-agnostic. Per-endpoint policy is resolved
 # from model_endpoints.serving_config by the app and reaches the proxy through
@@ -309,7 +308,7 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
         responses_body["stream"] = True
         responses_body["store"] = False
         if not responses_body.get("instructions"):
-            responses_body["instructions"] = _FALLBACK_INSTRUCTIONS
+            responses_body["instructions"] = bridge_prompt("bridge.default_instructions")
         responses_body["prompt_cache_key"] = (
             context.conversation_id if context and context.conversation_id
             else _prompt_cache_key(responses_body)

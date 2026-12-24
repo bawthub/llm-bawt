@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .companion_moments import TABLE
+from ..prompt_text import prompt_text
 
 MAX_OFFERED = 2
 TENDER_COOLDOWN_DAYS = 14
@@ -26,10 +27,6 @@ TENDER_COOLDOWN_DAYS = 14
 BROUGHT_UP = 0.34
 RECENCY_HALF_LIFE_DAYS = 180.0
 ANNIVERSARY_MIN_SIGNIFICANCE = 6
-HEADING = (
-    "## Things you remember with them\n"
-    "Only bring these up if they fit the moment, the way a friend would."
-)
 
 _STOP = frozenset("""
 about after again also been before being could didn does doing from have having here
@@ -162,7 +159,7 @@ def _line(offer: Offer) -> str:
 def render(offers: list[Offer]) -> str:
     if not offers:
         return ""
-    return HEADING + "\n" + "\n".join(_line(o) for o in offers)
+    return prompt_text("companion.recall_heading") + "\n" + "\n".join(_line(o) for o in offers)
 
 
 # --------------------------------------------------------------------------- store

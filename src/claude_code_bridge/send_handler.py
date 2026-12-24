@@ -23,6 +23,7 @@ from agent_bridge.maintenance import is_compact_command
 from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.run_contract import UNATTEMPTED
 from agent_bridge.user_scope import session_user
+from agent_bridge.bridge_prompts import bridge_prompt, refresh_bridge_prompts
 from claude_code_bridge.tool_policy import effective_disallowed_tools
 import llm_bawt.claude_accounts as claude_accounts
 
@@ -45,7 +46,7 @@ from .send_errors import (
 )
 from .run_teardown import RunTeardown, cli_process
 from .secondary_fallback import (
-    CONTINUE_NUDGE, egress_domain, is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
+    egress_domain, is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
 )
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
@@ -220,8 +221,8 @@ class ClaudeSendMixin(
                 # The access path this attempt actually uses (flips change it).
                 attempt_access_path = req.access_path
                 # Inject MCP tool context so Claude passes the right identifiers.
-                # Body comes from the registry (TASK-490) with a byte-identical
-                # local fallback; separator added here.
+                # Body comes from the registry (TASK-490); separator added here.
+                await refresh_bridge_prompts(self._app_api_url)
                 if system_prompt and self._mcp_servers and bot_slug:
                     mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_user(session_key, req.user_id))
                     system_prompt += f"\n\n{mcp_ctx}"
@@ -367,7 +368,7 @@ class ClaudeSendMixin(
                         resume_id = plan.resume_id
                         session_start = None
                         if plan.nudge:
-                            attempt_content = CONTINUE_NUDGE
+                            attempt_content = bridge_prompt("bridge.fallback_continue")
                         flipped_now = True
                         logger.warning(
                             "Quota exhausted for %s; continuing on secondary model %s "

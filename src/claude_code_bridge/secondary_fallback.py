@@ -28,11 +28,6 @@ from ._bridge_helpers import _session_transcript_path
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
-CONTINUE_NUDGE = (
-    "[system] The previous model hit its usage limit mid-turn and this turn "
-    "now continues on a fallback model. Continue the task from where it "
-    "stopped; do not repeat completed tool actions."
-)
 
 
 def is_usage_exhausted(exc: BaseException) -> bool:

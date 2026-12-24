@@ -1,0 +1,1 @@
+[system] The previous model hit its usage limit mid-turn and this turn now continues on a fallback model. Continue the task from where it stopped; do not repeat completed tool actions.

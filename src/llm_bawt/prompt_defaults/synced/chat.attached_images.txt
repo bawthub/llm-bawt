@@ -1,0 +1,2 @@
+[Attached Images] The user attached {count} image(s) to this message. You can see them inline; your tools can fetch the same assets by curling these URLs ({how_to_fetch}). The `public:` link is the one to paste back to the user:
+{files}

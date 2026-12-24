@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .prompt_definitions_notes import NOTE_PROMPTS
 from .prompt_synced_defaults import load_manifest, shipped_body, synced_body
 
 COMPACT_SUMMARY_KEY = "agents.compaction_summary"
@@ -1170,6 +1171,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                                "when its condition holds (TASK-2725). Override per bot."},
         )
         for key, title in COMPANION_MODULE_TITLES.items()
+    },
+    **{
+        key: PromptDefinition(key=key, title=title, category=category,
+                              required_vars=required,
+                              metadata={"notes": f"{notes} One text for every bot; a per-bot version is not used."})
+        for key, (title, category, required, notes) in NOTE_PROMPTS.items()
     },
 }
 

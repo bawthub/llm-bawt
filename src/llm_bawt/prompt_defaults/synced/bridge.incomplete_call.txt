@@ -1,0 +1,1 @@
+{error}. None of the 1 withheld tool calls ran. The next unavailable tool is a recovery notice, not an executable call. {next_step} Do not assume any side effects or repeat already completed calls.

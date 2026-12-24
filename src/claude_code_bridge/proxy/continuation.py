@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass, field
+from agent_bridge.bridge_prompts import bridge_prompt
 
 MAX_CAPTURE_CHARS = 1_000_000
 MAX_PENDING_EVENTS = 2048
@@ -64,22 +65,10 @@ class CommittedOutput:
         body = copy.deepcopy(original)
         body["input"] += copy.deepcopy(self.items)
         if not self.text:
-            body["input"].append({"role": "developer", "content": (
-                "Transport recovery: your previous response was interrupted after "
-                "the reasoning above and before any visible output or tool call. "
-                "Nothing from it was displayed or executed. Continue the original "
-                "task from that reasoning."
-            )})
+            body["input"].append({"role": "developer", "content": bridge_prompt("bridge.resume_from_reasoning")})
             return body
-        body["input"].append({"role": "developer", "content": (
-            "Transport recovery: the preceding assistant output was interrupted. "
-            "Resume the original task. Begin your visible output by reproducing "
-            "the following already-displayed text EXACTLY, with no preamble or "
-            "formatting changes, then continue from its end. The transport will "
-            "validate and remove that exact prefix; do not call any tools until "
-            "you have reproduced it. Already-displayed text (JSON string): "
-            + json.dumps(self.text)
-        )})
+        body["input"].append({"role": "developer", "content": bridge_prompt(
+            "bridge.resume_from_text", text=json.dumps(self.text))})
         return body
 
 

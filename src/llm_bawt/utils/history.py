@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Callable, Any
 
 from ..clients.base import LLMClient
 from ..models.message import Message
+from ..prompt_text import system_message
 from rich.rule import Rule
 from .config import Config
 from .token_estimate import estimate_message_tokens, estimate_tokens  # noqa: F401  (estimate_tokens re-exported)
@@ -683,7 +684,7 @@ class HistoryManager:
                     raw_stream.append(view)
 
         if not plain_system_messages:
-            plain_system_messages.append(Message(role="system", content=self.config.SYSTEM_MESSAGE))
+            plain_system_messages.append(Message(role="system", content=system_message(self.config)))
 
         # (TASK-615) The legacy message-count cap (max_context_messages) is
         # retired: history_tokens (the token budget below) is the sole control
