@@ -370,7 +370,9 @@ def test_bounded_text_is_not_bounded_again():
 
 
 def test_inside_of_a_quoted_secret_after_the_cut_is_not_taken_for_an_id():
-    secret = 'password="prefix req=Zq9Zq9 ' + "word " * 1000 + 'suffix"'
-    for lead in range(logfmt.SCRUB_WINDOW, logfmt.SCRUB_WINDOW + 6000, 500):
-        raw = "ab " * (lead // 3) + secret
-        assert "Zq9" not in logfmt.scrub_log(logfmt.bound_text(raw))
+    # Distances around 4,096, so a scan of the last 4,096 characters would
+    # start inside "prefix", past the opening quote, for some of them.
+    secret = 'password="prefix req=Zq9Zq9 suffix"'
+    for after in range(4_000, 4_200, 4):
+        raw = "x" * logfmt.SCRUB_WINDOW + " " + secret + " " + "y" * after
+        assert "Zq9" not in logfmt.scrub_log(logfmt.bound_text(raw)), after
