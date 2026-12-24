@@ -162,9 +162,11 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
 async def _republish(dispatcher: Any) -> None:
     # TASK-2109: a gate opened, released or lapsed (queue holds are gates), so
     # the state watcher re-reads the queue-hold fingerprint.
-    from .state_events import nudge
+    from .state_events import watcher_of
 
-    nudge(getattr(dispatcher, "service", None))
+    watcher = watcher_of(getattr(dispatcher, "service", None))
+    if watcher is not None:
+        watcher.nudge()
     try:
         await asyncio.to_thread(republish_waiting, dispatcher)
     except Exception:  # noqa: BLE001 - the next change retries
