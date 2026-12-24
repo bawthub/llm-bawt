@@ -88,6 +88,11 @@ def _svg_data_url(svg: bytes) -> str:
     return f"data:image/svg+xml;base64,{base64.b64encode(svg).decode('ascii')}"
 
 
+def is_fetched(avatar: str) -> bool:
+    """Whether resolving ``avatar`` requests an address the value itself names."""
+    return avatar.strip().startswith("http")
+
+
 def _read_image_bytes(value: str) -> bytes | None:
     """Fetch/decode raw image bytes from an http(s) URL or a data: URL."""
     try:
@@ -96,7 +101,7 @@ def _read_image_bytes(value: str) -> bytes | None:
             if ";base64" in header:
                 return base64.b64decode(payload)
             return urllib.parse.unquote_to_bytes(payload)
-        if value.startswith("http"):
+        if is_fetched(value):
             with urllib.request.urlopen(value, timeout=_FETCH_TIMEOUT) as resp:
                 if getattr(resp, "status", 200) != 200:
                     return None
@@ -142,7 +147,7 @@ def resolve_avatar_render(avatar: str | None, *, allow_remote: bool = True) -> s
     a = avatar.strip()
     if not a:
         return None
-    if a.startswith("data:image/") or (allow_remote and a.startswith("http")):
+    if a.startswith("data:image/") or (allow_remote and is_fetched(a)):
         return _resolve_image(a)
     if a.rstrip("\ufe0e\ufe0f") == _ROOK:
         return _svg_data_url(_ROOK_SVG.encode())
