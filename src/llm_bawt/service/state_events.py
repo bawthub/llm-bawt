@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterable
 
 from sqlalchemy import text as sa_text
 
-from . import commit_wake
+from . import coming_up, commit_wake
 from .runtime_health import LoopHealth, this_loop
 
 log = logging.getLogger(__name__)
@@ -322,6 +322,8 @@ class StateWatcher:
             return changed
         if changed & LIVE_JOB_TOPICS:
             await publish_live_jobs(self.service)
+        if SCHEDULES in changed:
+            await asyncio.to_thread(coming_up.publish_all, self.engine)
         return changed
 
 

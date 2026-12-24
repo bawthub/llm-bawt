@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from ...topic_reports import packet, sources, store, writer
 from ...utils.bot_partition import sanitize_table_name
+from .. import coming_up
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ def publish(engine, bot_id: str, user_id: str, message: dict[str, Any] | None = 
         shown = store.view(conn, bot_id, user_id)
     if shown is not None:
         publish_topic_report(bot_id, user_id, shown, message)
+    coming_up.publish(engine, user_id.lower())
     return shown
 
 

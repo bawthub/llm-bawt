@@ -71,6 +71,7 @@ clears quota fallbacks whose endpoint is gone.
 update went over, and the columns on `companion_moments` that keep the user's edits, old wordings and retirements.
 It also gives every scope that had `companion_memory` on the new `companion_style` setting.
 `0046_studio_links` lets a `media_generations` row point at a picture a bot made, and links the ones made before.
+`0047_missed_dismissed` adds `prompt_occurrences.missed_dismissed_at`.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

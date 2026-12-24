@@ -31,6 +31,7 @@ def client(monkeypatch):
     create_scheduler_tables(engine)
     monkeypatch.setattr(routes, "management", lambda: PromptManagement(engine))
     monkeypatch.setattr(routes, "validate_target", lambda *args: None)
+    monkeypatch.setattr(routes, "publish_coming_up", lambda user: None)  # test_coming_up.py
     app = FastAPI()
     app.include_router(routes.router)
     with TestClient(app) as client:

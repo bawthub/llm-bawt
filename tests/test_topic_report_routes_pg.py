@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import topic_report_tools as tool
+from llm_bawt.service import coming_up
 from llm_bawt.service.routes import topic_reports as route
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -75,6 +76,17 @@ def test_a_refused_change_says_why_and_changes_nothing(client, change):
     reply = put(client, **change)
     assert reply.status_code == 422 and isinstance(reply.json()["detail"], str)
     assert client.get(URL, params=SAM).json() == before
+
+
+def test_a_running_report_is_listed_as_coming_up(client, private_app_pg):  # noqa: F811
+    def listed():
+        return coming_up.read(get_shared_engine(private_app_pg), "sam")["items"]
+    put(client, **START)
+    [item] = listed()
+    assert (item["kind"], item["title"], item["bot_id"], item["cadence"]) == ("report", "Tech report", "reporter", "daily")
+    assert item["at"] and item["timezone"] == "America/Denver"
+    put(client, state="paused")
+    assert listed() == []
 
 
 def test_no_thanks_can_be_undone(client):

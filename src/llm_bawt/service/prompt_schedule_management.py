@@ -48,9 +48,12 @@ def run_view(occurrence, run):
                                  if occurrence.snapshot_json.get("bot_id") not in {None, "*"} else None))
 
 
+def display_name(schedule):
+    return _OLD_WAKEUP_NAME.sub("", schedule.name) if schedule.creator_bot_id else schedule.name
+
+
 def schedule_view(job, schedule, last_run=None):
-    name = _OLD_WAKEUP_NAME.sub("", schedule.name) if schedule.creator_bot_id else schedule.name
-    return dict(id=job.id, name=name, bot_id=job.bot_id if schedule.target_mode == "specific" else None,
+    return dict(id=job.id, name=display_name(schedule), bot_id=job.bot_id if schedule.target_mode == "specific" else None,
                 enabled=job.enabled, next_run_at=(db_utc(job.next_run_at) if schedule.lifecycle == "active" and job.enabled and job.next_run_at else None),
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
@@ -213,12 +216,14 @@ class PromptManagement:
         now = now_utc()
         with Session(self.engine) as session, session.begin():
             job, schedule = self._owned(session, owner, identifier, True)
-            target = {"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]
+            # "restore" undoes a cancel; "resume" only ends a pause.
+            starting = action in {"resume", "restore"}
+            target = "active" if starting else {"pause": "paused", "cancel": "cancelled"}[action]
             if schedule.lifecycle == target:
                 return schedule_view(job, schedule)
-            if schedule.lifecycle in {"completed", "cancelled"}:
+            if schedule.lifecycle in {"completed", "cancelled"} and (action, schedule.lifecycle) != ("restore", "cancelled"):
                 raise HTTPException(409, "Schedule is already terminal")
-            if action == "resume":
+            if starting:
                 if session.exec(select(PromptOccurrence).where(PromptOccurrence.job_id == identifier,
                       PromptOccurrence.state.in_(NONTERMINAL))).first():
                     raise HTTPException(409, "Wait for outstanding occurrence cancellation or completion")
@@ -238,7 +243,7 @@ class PromptManagement:
             schedule.cancelled_at = now if action == "cancel" else None
             schedule.revision += 1
             schedule.updated_at = now
-            job.enabled = action == "resume"
+            job.enabled = starting
             if not job.enabled:
                 job.next_run_at = None
             session.add(job)
