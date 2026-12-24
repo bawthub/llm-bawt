@@ -315,10 +315,9 @@ def test_reconciler_loop_failure_recovery_updates_actual_progress():
     assert state.ready()[1]["checks"][-1]["status"] == "ok"
 
 
-def test_reconciler_reports_changed_ops_tables_every_cycle_even_when_idle(monkeypatch):
-    """TASK-3073/3977: a raised ops schema version keeps readiness down with a
-    fixed reason even when no job path reads the schema, until the image is rebuilt."""
-    from llm_bawt.ops import reconciler as reconciler_module
+def test_reconciler_does_no_work_on_ops_tables_it_does_not_know(monkeypatch):
+    """TASK-3073/3977: the version is read before any work, so a raised one stops
+    reconciling and keeps readiness down until the image is rebuilt."""
     from llm_bawt.ops import schema_revision
 
     state = Clock().state()
@@ -327,38 +326,34 @@ def test_reconciler_reports_changed_ops_tables_every_cycle_even_when_idle(monkey
     context = Mock(__enter__=Mock(return_value=conn), __exit__=Mock(return_value=False))
     engine = SimpleNamespace(connect=lambda: context, dialect=SimpleNamespace(name="postgresql"))
     service = SimpleNamespace(store=SimpleNamespace(engine=engine), reconcile_active_jobs=Mock(return_value=0))
-    database = Mock(return_value=None)  # not recorded yet
-    monkeypatch.setattr(schema_revision, "database_ops_schema_version", database)
+    admission = Mock()
     known = schema_revision.source_ops_schema_version()
-    pump = OpsReconciler(service, interval=0)
+    database = Mock(side_effect=TimeoutError("lock wait"))
+    monkeypatch.setattr(schema_revision, "database_ops_schema_version", database)
+    pump = OpsReconciler(service, interval=0, admission=admission)
     stop = SimpleNamespace(wait=Mock())
 
     def cycle():
+        service.reconcile_active_jobs.reset_mock()
+        admission.reset_mock()
         stop.is_set = Mock(side_effect=[False, True])
         pump.run(stop, state)
-        return state.ready()
+        worked = service.reconcile_active_jobs.called
+        assert admission.admit_due.called == worked
+        return worked, state.ready()[0], state.ready()[1]["checks"][-1].get("reason")
 
-    assert cycle()[0] == 200
+    # The very first read fails: an unknown version is not permission to work.
+    assert cycle() == (False, 503, "reconciliation cycle failed")
+    database.side_effect = None
     database.return_value = known
-    assert cycle()[0] == 200
+    assert cycle()[:2] == (True, 200)
 
     database.return_value = known + 1  # the app changed the ops tables
-    for _ in range(2):  # idle cycles stay down, not just one
-        status, body = cycle()
-        assert status == 503
-        assert body["checks"][-1] == {"name": "reconciler.loop", "status": "degraded",
-                                      "reason": reconciler_module.SCHEMA_STALE_REASON}
-
-    service.reconcile_active_jobs.side_effect = RuntimeError("private error")
-    assert cycle()[1]["checks"][-1]["reason"] == reconciler_module.SCHEMA_STALE_REASON
+    for _ in range(2):
+        assert cycle() == (False, 503, schema_revision.SCHEMA_STALE_REASON)
     # Every probe is bounded by a short lock and statement timeout.
     sets = [str(c.args[0]) for c in conn.execute.call_args_list if "SET LOCAL" in str(c.args[0])]
     assert any("lock_timeout" in s for s in sets) and any("statement_timeout" in s for s in sets)
-
-    # A probe that times out keeps the last verdict instead of flapping to ok.
-    database.side_effect = TimeoutError("lock wait")
-    service.reconcile_active_jobs.side_effect = None
-    assert cycle()[0] == 503
 
 
 def test_gets_are_cache_only_and_no_generic_proxy_is_exposed(collector):

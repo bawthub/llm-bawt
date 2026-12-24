@@ -38,6 +38,7 @@ from .control_protocol import (BOT_KEY_PATH, CONTROL_PORT, EXECUTORS_PATH, MAX_B
                                PROTOCOL_VERSION, REQUEST_PATH, SERVER_BUDGET_SECONDS, control_token, refusal_status,
                                token_matches)
 from .health_http import _HealthProtocol
+from .schema_revision import OpsSchemaStale, require_ops_schema
 from .service import OpsDispatchError
 
 logger = logging.getLogger(__name__)
@@ -221,7 +222,10 @@ class OpsControlServer:
         with self._service_lock:
             if self._service is None:
                 self._service = self._service_factory()
-            return self._service
+            service = self._service
+        # The app may have migrated the database since this service was built.
+        require_ops_schema(getattr(getattr(service, "store", None), "engine", None))
+        return service
 
     def refuse_unauthorized(self, header):
         try:
@@ -243,7 +247,7 @@ class OpsControlServer:
         def run():
             try:
                 outcome["body"] = work()
-            except OpsDispatchError as exc:
+            except (OpsDispatchError, OpsSchemaStale) as exc:
                 outcome["refusal"] = exc
             except Exception:  # noqa: BLE001 - logged here, reported as unavailable
                 logger.exception("ops control request failed")

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from sqlalchemy import text
 
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401  (fixtures)
 from tests.test_alembic_ops_store_pg import OWNED_TABLES, make_db, stamp  # noqa: F401
 
-from llm_bawt.ops.schema_revision import database_ops_schema_version, source_ops_schema_version
+from llm_bawt.ops import health_runtime
+from llm_bawt.ops.control_http import OpsControlServer
+from llm_bawt.ops.schema_revision import (
+    OpsSchemaStale, database_ops_schema_version, require_ops_schema, source_ops_schema_version,
+)
 from llm_bawt.utils import alembic_state
 
 import pytest
@@ -62,3 +68,55 @@ def test_upgrade_records_the_version_and_never_lowers_it(make_db):  # noqa: F811
     alembic_state.upgrade_on_startup(engine)
     with engine.connect() as conn:
         assert database_ops_schema_version(conn) == 99
+
+
+def test_only_a_known_ops_schema_is_usable(make_db):  # noqa: F811
+    engine = make_db()
+    require_ops_schema(engine)  # not managed by Alembic yet
+    stamp(engine, "0017_ops_job_indexes")
+    require_ops_schema(engine)  # before the version was recorded
+    alembic_state.upgrade_on_startup(engine)
+    require_ops_schema(engine)
+
+    def execute(sql):
+        with engine.begin() as conn:
+            conn.execute(text(sql))
+
+    execute("UPDATE alembic_version SET version_num = '0999_other_tables'")
+    require_ops_schema(engine)  # a newer migration of other tables
+    execute("UPDATE schema_contracts SET version = version + 1")
+    with pytest.raises(OpsSchemaStale):
+        require_ops_schema(engine)
+    for lost in ("DELETE FROM schema_contracts", "DROP TABLE schema_contracts"):
+        execute(lost)
+        with pytest.raises(OpsSchemaStale):
+            require_ops_schema(engine)
+    execute("UPDATE alembic_version SET version_num = '0018_schema_contracts'")
+    with pytest.raises(OpsSchemaStale):
+        require_ops_schema(engine)
+
+
+def test_ops_service_neither_starts_nor_answers_on_newer_ops_tables(make_db, monkeypatch):  # noqa: F811
+    engine = make_db()
+    stamp(engine, "0001_baseline")
+    alembic_state.upgrade_on_startup(engine)
+    service = SimpleNamespace(store=SimpleNamespace(engine=engine))
+    control = OpsControlServer(lambda: service, ("127.0.0.1", 0))
+    try:
+        assert control.service() is service
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE schema_contracts SET version = version + 1"))
+        with pytest.raises(OpsSchemaStale):  # migrated while the service was running
+            control.service()
+    finally:
+        control.socket.close()
+
+    from llm_bawt.ops import store
+    from llm_bawt.utils import db
+
+    build = Mock()
+    monkeypatch.setattr(db, "get_shared_engine", lambda _config: engine)
+    monkeypatch.setattr(store, "OpsStore", build)
+    with pytest.raises(OpsSchemaStale):
+        health_runtime.build_full_service()
+    build.assert_not_called()

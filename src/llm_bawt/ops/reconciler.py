@@ -25,12 +25,9 @@ from threading import Event
 
 from .approved_admission import ApprovedOpsAdmission
 from .health_state import ExecutorModeSample, HealthSample
+from .schema_revision import OpsSchemaStale, require_ops_schema
 from .service import OpsService
 from .store import JOB_CREATED_CHANNEL
-
-# Fixed, credential-free readiness reason; the fix is docs/OPERATIONS_RUNNER.md step 3.
-SCHEMA_STALE_REASON = "the ops tables are newer than this reconciler image; rebuild and repin it"
-SCHEMA_PROBE_TIMEOUT_MS = 2000
 
 logger = logging.getLogger(__name__)
 
@@ -122,30 +119,6 @@ class OpsReconciler:
         self.offset = 0
         self.admission = admission
         self.waiter = waiter or IntervalWaiter()
-        self._schema_verdict = False
-
-    def _schema_stale(self) -> bool:
-        """True when a migration changed the ops tables since this image was
-        built (``migrations/ops_schema_version``). Newer migrations of other
-        tables don't count (TASK-3977). Checked every cycle, so readiness stays
-        down until the reconciler is rebuilt and repinned (TASK-3073)."""
-        engine = getattr(getattr(self.service, "store", None), "engine", None)
-        if engine is None or engine.dialect.name != "postgresql":
-            return False
-        from sqlalchemy import text
-        from .schema_revision import database_ops_schema_version, source_ops_schema_version
-        try:
-            with engine.connect() as conn, conn.begin():
-                # Bounded so a lock on the version table (schema maintenance)
-                # can't hold the job pump for the engine's long statement timeout.
-                conn.execute(text(f"SET LOCAL lock_timeout = '{SCHEMA_PROBE_TIMEOUT_MS}ms'"))
-                conn.execute(text(f"SET LOCAL statement_timeout = '{SCHEMA_PROBE_TIMEOUT_MS}ms'"))
-                observed = database_ops_schema_version(conn)
-            self._schema_verdict = observed is not None and observed > source_ops_schema_version()
-        except Exception:  # noqa: BLE001 - DB liveness has its own health check
-            # Probe unavailable (timeout, lock, outage): keep the last verdict.
-            pass
-        return self._schema_verdict
 
     def tick(self, progress=None):
         # Each half runs even when the other fails; the cycle reports the first
@@ -189,15 +162,15 @@ class OpsReconciler:
             while not stop.is_set():
                 sampled = health.sample_time() if health else None
                 try:
+                    # First, every cycle: no work on tables this image doesn't know.
+                    require_ops_schema(getattr(getattr(self.service, "store", None), "engine", None))
                     self.tick(partial(health.confirm, "reconciler.loop") if health else None)
-                    stale = self._schema_stale()
                     if health:
-                        health.publish("reconciler.loop", HealthSample(
-                            sampled, "degraded" if stale else "ok", SCHEMA_STALE_REASON if stale else None))
-                except Exception:
+                        health.publish("reconciler.loop", HealthSample(sampled, "ok"))
+                except Exception as exc:
                     logger.exception("ops reconciliation cycle failed; durable jobs remain pending")
                     if health:
-                        reason = SCHEMA_STALE_REASON if self._schema_stale() else "reconciliation cycle failed"
+                        reason = str(exc) if isinstance(exc, OpsSchemaStale) else "reconciliation cycle failed"
                         health.publish("reconciler.loop", HealthSample(sampled, "degraded", reason))
                 finally:
                     if health:

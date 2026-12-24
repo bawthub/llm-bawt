@@ -25,10 +25,13 @@ def build_full_service():
     the quiesce driver and its own approval store. Returns (service, approvals)."""
     from ..approval_policy_store import ToolApprovalPolicyStore
     from ..utils.config import Config
+    from ..utils.db import get_shared_engine
     from .release_executor import build_ops_service
+    from .schema_revision import require_ops_schema
     from .store import OpsStore
 
     config = Config()
+    require_ops_schema(get_shared_engine(config))  # building the stores already writes
     store = OpsStore(config)
     if store.engine is None:
         raise RuntimeError("ops reconciler requires a configured canonical database")
@@ -127,9 +130,13 @@ class OpsHealthRuntime:
                 pump = self.reconciler_factory(self.interval)
                 pump.run(self.stop, self.state)
                 return
-            except Exception:
+            except Exception as exc:
+                from .schema_revision import OpsSchemaStale
+
+                logger.exception("ops reconciler could not start; retrying")
                 self.state.publish("reconciler.loop", HealthSample(
-                    sampled, "down", "reconciler initialization unavailable"))
+                    sampled, "down", str(exc) if isinstance(exc, OpsSchemaStale)
+                    else "reconciler initialization unavailable"))
                 self.stop.wait(self.interval)
 
     @asynccontextmanager
