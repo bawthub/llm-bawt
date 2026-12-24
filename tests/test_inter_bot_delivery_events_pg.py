@@ -120,9 +120,6 @@ async def test_periodic_lease_recovery_commit_leaves_loop_responsive(ledger):
                 UPDATE inter_bot_deliveries SET lease_expires_at=now() - interval '1 second'
                 WHERE id=:id
             """), {"id": record.id})
-            conn.execute(sa_text("""
-                UPDATE turn_logs SET status='pending', terminal_protocol_state=NULL WHERE id=:id
-            """), {"id": claim.turn_id})
 
     def snapshot():
         with store.engine.connect() as conn:
@@ -178,7 +175,8 @@ async def test_periodic_lease_recovery_commit_leaves_loop_responsive(ledger):
         assert commit_threads[0] != loop_thread
         # A second connection can read the old state while the loop drives it.
         before, turn_status, events = await asyncio.to_thread(snapshot)
-        assert before["status"] == "DISPATCHING" and turn_status == "pending"
+        # The claimed run never started, so its turn is still a reservation.
+        assert before["status"] == "DISPATCHING" and turn_status == "reserved"
         assert events == before_events and not scheduled.is_set() and not committed.is_set()
         release_commit.set()
         await asyncio.wait_for(scheduled.wait(), timeout=5)

@@ -177,12 +177,8 @@ def test_cancel_before_follower_assigned_still_closes_it(monkeypatch):
     monkeypatch.setattr(tf, "RENEW_SECONDS", 0.05)
     monkeypatch.setattr(tf, "TurnExecution", slow_execution)
 
-    class Store:
-        def abandon_open_legacy_turn(self, turn_id):
-            pass
-
     async def main():
-        scope = tf.TerminalFollowerScope(Store())
+        scope = tf.TerminalFollowerScope(object())
         closed = []
         lease = FollowerLease("turn-race", "tok", datetime.now(timezone.utc))
 
