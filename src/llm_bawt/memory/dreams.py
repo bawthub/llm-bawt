@@ -200,17 +200,26 @@ def for_context(conn, bot_id: str, user_id: str, *, session_ids: list[str] | Non
                 limit: int = CONTEXT_LIMIT) -> list[Dream]:
     """The newest dreams, oldest first, each with the summary that stands for its stretch.
 
-    A summary is dated by its last message, so the earliest one dated after a
-    dream covers the conversation that followed it. Working that out here means
-    a rewritten summary keeps its dream, and no summary text ever holds one.
+    That is the summary made from the user's first message after the dream, in
+    the dream's own thread, or in any thread while they haven't come back to
+    that one. Until that message is summarized the dream stays whole, whatever
+    other threads' summaries are dated. Working it out here means a rewritten
+    summary keeps its dream, and no summary text ever holds one.
     Dreams of ``session_ids``, when given, come before any other thread's.
     """
     rows = conn.execute(text(f"""
         SELECT d.*, (
-            SELECT m.id FROM messages m
-            WHERE m.bot_id = :partition AND m.role = 'summary' AND m.timestamp >= d.dreamed_at
-              AND {owner_sql("m.session_id", bot="bot", user="user")}
-            ORDER BY m.timestamp, m.id LIMIT 1) AS summary_id
+            SELECT sm.id FROM (
+                SELECT m.id, m.timestamp FROM messages m
+                WHERE m.bot_id = :partition AND {SAID_BY_USER} AND m.timestamp > d.dreamed_at
+                  AND COALESCE(m.recalled_history, FALSE) = FALSE
+                  AND {owner_sql("m.session_id", bot="bot", user="user")}
+                ORDER BY m.session_id = d.session_id DESC, m.timestamp, m.id LIMIT 1
+            ) next
+            JOIN messages sm ON sm.bot_id = :partition AND sm.role = 'summary'
+                 AND sm.timestamp >= next.timestamp
+                 AND CAST(sm.summary_metadata AS jsonb)->'message_ids' ? next.id
+            ORDER BY sm.timestamp, sm.id LIMIT 1) AS summary_id
         {VISIBLE}
         ORDER BY d.session_id = ANY(CAST(:sessions AS text[])) DESC, d.dreamed_at DESC LIMIT :limit
     """), {**_scope(bot_id, user_id), "sessions": session_ids or [], "limit": limit}).all()

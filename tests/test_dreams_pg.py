@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from types import SimpleNamespace
@@ -49,6 +50,14 @@ class Chat:
                               " author_entity_type, author_entity_id) VALUES (:b, :i, :r, :c, :s, :t, :k, 'x')"),
                          {"b": self.backend.bot_id_sanitized, "i": mid, "r": role, "c": content, "s": sid,
                           "t": self.now - ago, "k": author})
+        return mid
+
+    def summarize(self, sid, ago, *covers):
+        """A summary of the messages ``covers``, dated ``ago`` like its last one."""
+        mid = self.say(sid, ago, "we talked", role="summary", author=None)
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE messages SET summary_metadata = CAST(:m AS jsonb) WHERE id = :i"),
+                         {"i": mid, "m": json.dumps({"message_ids": list(covers)})})
         return mid
 
     def due(self, now=None):
@@ -148,12 +157,40 @@ def test_a_dream_shows_only_while_the_message_before_it_is_there(chat):
 
 def test_its_line_goes_to_the_summary_of_the_talk_that_followed(chat):
     sid = chat.session()
-    chat.say(sid, 8 * 3600)
-    chat.say(sid, 7.9 * 3600, "before", role="summary", author=None)
+    before = chat.say(sid, 8 * 3600)
+    chat.summarize(sid, 8 * 3600, before)
     chat.dream()
     assert chat.read()[0].summary_id is None
-    wanted = chat.say(sid, -3600, "after", role="summary", author=None)
-    chat.say(sid, -7200, "later still", role="summary", author=None)
+    back, later = chat.say(sid, -3600), chat.say(sid, -7200)
+    assert chat.read()[0].summary_id is None
+    chat.summarize(sid, -7200, later)
+    assert chat.read()[0].summary_id is None
+    wanted = chat.summarize(sid, -3600, back)
+    assert chat.read()[0].summary_id == wanted
+
+
+def test_another_threads_summary_does_not_take_its_line(chat):
+    here, there = chat.session(), chat.session()
+    old = chat.say(there, 9 * 3600)
+    chat.say(here, 8 * 3600)
+    chat.dream()
+    # ``there`` was underway before the dream and is summarized first.
+    reply = chat.say(there, -60, role="assistant", author="bot")
+    chat.summarize(there, -60, old, reply)
+    assert chat.read()[0].summary_id is None
+    elsewhere = chat.say(there, -600)
+    back = chat.say(here, -3600)
+    chat.summarize(there, -600, elsewhere)
+    assert chat.read()[0].summary_id is None
+    wanted = chat.summarize(here, -3600, back)
+    assert chat.read()[0].summary_id == wanted
+
+
+def test_a_thread_never_reopened_leaves_its_line_where_the_user_came_back(chat):
+    chat.say(chat.session(), 8 * 3600)
+    chat.dream()
+    fresh = chat.session()
+    wanted = chat.summarize(fresh, -60, chat.say(fresh, -60))
     assert chat.read()[0].summary_id == wanted
 
 
@@ -240,7 +277,7 @@ def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat):
     here, there = chat.session(), chat.session()
     chat.say(there, 40 * 3600)
     elsewhere = chat.dream(chat.now - 30 * 3600)
-    line = chat.say(there, 20 * 3600, "we talked about the shed", role="summary", author="bot")
+    line = chat.summarize(there, 20 * 3600, chat.say(there, 20 * 3600))
     chat.say(here, 18 * 3600)
     mine = chat.dream(chat.now - 9 * 3600)
 
