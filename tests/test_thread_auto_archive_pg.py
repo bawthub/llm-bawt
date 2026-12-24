@@ -54,7 +54,7 @@ def add_thread(engine, sid, *, started_days, status="active", messages=(), meta=
         """), {"id": sid, "d": started_days, "status": status, "meta": meta})
         for i, (role, days_ago) in enumerate(messages):
             conn.execute(text(
-                "INSERT INTO messages VALUES (:mid, 'bot-a', :sid, :role, :ts)"
+                "INSERT INTO messages VALUES (:mid, 'bota', :sid, :role, :ts)"
             ), {"mid": f"{sid}-{i}", "sid": sid, "role": role, "ts": time.time() - days_ago * DAY})
 
 
@@ -93,7 +93,7 @@ def test_archives_only_active_threads_idle_past_cutoff(db):
 
 
 def _new_message_sql():
-    return text("INSERT INTO messages VALUES ('incoming', 'bot-a', 'race', 'user', "
+    return text("INSERT INTO messages VALUES ('incoming', 'bota', 'race', 'user', "
                 "EXTRACT(EPOCH FROM NOW()))")
 
 
