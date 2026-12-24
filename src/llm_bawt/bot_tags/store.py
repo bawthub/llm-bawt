@@ -177,6 +177,18 @@ def _prompt_key_conflicts(key: str | None):
                           "each tag needs its own") from exc
 
 
+@contextmanager
+def _instruction_key_conflicts(slug: str):
+    """Another writer took the allocated key: refuse rather than overwrite its prompt."""
+    from ..prompt_registry import PromptKeyTaken
+
+    try:
+        yield
+    except (IntegrityError, PromptKeyTaken) as exc:
+        raise TagConflict(f"prompt key for bot tag {slug!r} was taken concurrently; "
+                          "retry") from exc
+
+
 class BotTagStore:
     """Catalog and assignment writes on one engine; every write is one transaction."""
 
@@ -223,7 +235,15 @@ class BotTagStore:
 
     def create_role(self, slug: object, name: object, description: object = "",
                     prompt_key: object = None, capabilities: object = (),
-                    color: object = None) -> CatalogTag:
+                    color: object = None, instructions: object = None,
+                    updated_by: str | None = None) -> CatalogTag:
+        """Add a role tag, with its first instructions when given, in one transaction.
+
+        Create-only throughout: a taken slug or prompt key is a conflict, and a
+        refusal of either part leaves neither.
+        """
+        from sqlmodel import Session
+
         values = {
             "slug": RoleFields.slug(slug), "name": RoleFields.name(name),
             "description": RoleFields.description(description),
@@ -231,7 +251,15 @@ class BotTagStore:
             "capabilities": json.dumps(RoleFields.capabilities(capabilities)),
             "color": RoleFields.color(color),
         }
-        with _prompt_key_conflicts(values["prompt_key"]), self.engine.begin() as conn:
+        if instructions is not None:
+            instructions = RoleFields.instructions(instructions)
+            if values["prompt_key"] is not None:
+                raise TagValidationError("give instructions or a prompt_key, not both")
+        with (_instruction_key_conflicts(values["slug"]) if instructions is not None
+              else _prompt_key_conflicts(values["prompt_key"])), Session(self.engine) as session:
+            conn = session.connection()
+            if instructions is not None:
+                values["prompt_key"] = self._allocate_prompt_key(conn, values["slug"])
             self._require_free_prompt_key(conn, values["prompt_key"], values["slug"])
             created = conn.execute(text("""
                 INSERT INTO bot_tag_catalog (slug, name, description, kind, prompt_key,
@@ -243,8 +271,13 @@ class BotTagStore:
             """), values).scalar_one_or_none()
             if created is None:
                 raise TagConflict(f"bot tag {values['slug']!r} already exists")
+            if instructions is not None:
+                self._stage_instructions(session, values["prompt_key"], instructions, created,
+                                         values["name"], updated_by, create_only=True)
             policy_changed(conn)
-            return self._get(conn, created)
+            tag = self._get(conn, created)
+            session.commit()
+            return tag
 
     def update_role(self, slug: str, changes: Mapping[str, object]) -> CatalogTag:
         """Edit a role tag in one transaction; a ``slug`` change renames it first."""
@@ -286,37 +319,39 @@ class BotTagStore:
         """
         from sqlmodel import Session
 
-        from ..prompt_registry import PromptKeyTaken, stage_prompt_upsert
-
         body = RoleFields.instructions(body)
-        try:
-            with Session(self.engine) as session:
-                conn = session.connection()
-                self._lock_role(conn, slug)
-                row = conn.execute(text(
-                    "SELECT name, prompt_key FROM bot_tag_catalog WHERE slug = :slug"
-                ), {"slug": slug}).mappings().one()
-                fresh = row["prompt_key"] is None
-                key = self._allocate_prompt_key(conn, slug) if fresh else row["prompt_key"]
-                # Data from before the unique index may still share a key;
-                # never write a prompt another tag also points at.
-                self._require_free_prompt_key(conn, key, slug)
-                stage_prompt_upsert(
-                    session, key=key, body=body, scope_type="global",
-                    title=f"Bot tag: {row['name']}", category=INSTRUCTIONS_CATEGORY,
-                    updated_by=updated_by, change_note=f"Instructions for bot tag {slug}",
-                    create_only=fresh)
-                if fresh:
-                    conn.execute(text("""
-                        UPDATE bot_tag_catalog SET prompt_key = :key, updated_at = now()
-                        WHERE slug = :slug
-                    """), {"key": key, "slug": slug})
-                session.commit()
-        except (IntegrityError, PromptKeyTaken) as exc:
-            # Another writer took the allocated key: refuse rather than overwrite its prompt.
-            raise TagConflict(f"prompt key for bot tag {slug!r} was taken concurrently; "
-                              "retry") from exc
+        with _instruction_key_conflicts(slug), Session(self.engine) as session:
+            conn = session.connection()
+            self._lock_role(conn, slug)
+            row = conn.execute(text(
+                "SELECT name, prompt_key FROM bot_tag_catalog WHERE slug = :slug"
+            ), {"slug": slug}).mappings().one()
+            fresh = row["prompt_key"] is None
+            key = self._allocate_prompt_key(conn, slug) if fresh else row["prompt_key"]
+            # Data from before the unique index may still share a key;
+            # never write a prompt another tag also points at.
+            self._require_free_prompt_key(conn, key, slug)
+            self._stage_instructions(session, key, body, slug, row["name"], updated_by,
+                                     create_only=fresh)
+            if fresh:
+                conn.execute(text("""
+                    UPDATE bot_tag_catalog SET prompt_key = :key, updated_at = now()
+                    WHERE slug = :slug
+                """), {"key": key, "slug": slug})
+            session.commit()
         return self.get(slug)
+
+    @staticmethod
+    def _stage_instructions(session, key: str, body: str, slug: str, name: str,
+                            updated_by: str | None, *, create_only: bool) -> None:
+        """Stage a role's prompt row in the caller's transaction."""
+        from ..prompt_registry import stage_prompt_upsert
+
+        stage_prompt_upsert(
+            session, key=key, body=body, scope_type="global",
+            title=f"Bot tag: {name}", category=INSTRUCTIONS_CATEGORY,
+            updated_by=updated_by, change_note=f"Instructions for bot tag {slug}",
+            create_only=create_only)
 
     def clear_instructions(self, slug: str) -> CatalogTag:
         """Detach the tag's instructions; the registry prompt and its history stay."""

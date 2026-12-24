@@ -1,7 +1,8 @@
 """Create a bot, or a role for bots (TASK-4080).
 
 * ``bots_create``: ``POST /v1/bots``, the same writer **New Bot** uses.
-* ``bots_role_create``: the role tag, then its instructions.
+* ``bots_role_create``: the role tag and its instructions, sent to the app as
+  one create-only write, so a refusal leaves nothing behind.
 
 Both forward the signed turn capability, so the app records the bot that made
 the change. What the tools add:
@@ -32,7 +33,6 @@ from .bot_grant_tools import _all_text, _error, _forward
 from .bot_profile_api import request_profile
 from .bot_profile_tools import BACKEND, ENDPOINT, HARNESS, MODEL, _model_assignment, _protected_roles
 from .registry import mcp
-from .task_api import path_id
 from .task_association import current_task_turn_context
 from .tool_access import Access
 
@@ -152,17 +152,11 @@ async def bots_role_create(name: str, description: str, instructions: str, slug:
     if not _all_text(name, description, instructions):
         return _error("invalid_request", "name, description and instructions are required")
     tag = slug.strip().lower() if isinstance(slug, str) and slug.strip() else _slug(name, "_")
-    unknown = "the outcome is unknown; check the tag catalog before trying again"
     created = json.loads(await _forward("POST", "/v1/bot-tags", {
         "slug": tag, "name": name.strip(), "description": description.strip(), "capabilities": [],
-    }, unknown=unknown))
+        "instructions": instructions.strip(), "updated_by": f"bot:{turn.bot_id}",
+    }, unknown="the outcome is unknown; check the tag catalog before trying again"))
     if "error" in created:
         return json.dumps(created, ensure_ascii=False)
-    saved = json.loads(await _forward("PUT", f"/v1/bot-tags/{path_id(tag)}/instructions", {
-        "body": instructions.strip(), "updated_by": f"bot:{turn.bot_id}"}, unknown=unknown))
-    if "error" in saved:
-        return _error("instructions_not_saved", "the role was created, but its instructions were not "
-                      f"saved: {saved.get('message')}", role=tag)
-    return json.dumps({"created": {"slug": tag, "name": saved.get("name"),
-                                   "description": saved.get("description"), "capabilities": []}},
-                      ensure_ascii=False)
+    return json.dumps({"created": {field: created.get(field) for field in (
+        "slug", "name", "description", "capabilities")}}, ensure_ascii=False)

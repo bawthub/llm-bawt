@@ -176,7 +176,44 @@ def test_a_refused_save_writes_nothing(tags, slug, body, status):
     assert tags.prompts() == []
 
 
-def test_a_key_taken_after_allocation_is_a_conflict_and_never_overwritten(tags, monkeypatch):
+def _create_with(tags, slug, instructions, **fields):
+    return tags.client.post("/v1/bot-tags", json={
+        "slug": slug, "name": "New", "instructions": instructions,
+        "updated_by": "fixture-bot", **fields})
+
+
+def test_a_role_can_be_created_with_its_instructions(tags):
+    created = _create_with(tags, "fixture_new", "Cite sources.")
+
+    assert created.status_code == 201, created.text
+    assert (created.json()["prompt_key"], created.json()["capabilities"]) == ("role.fixture_new", [])
+    assert tags.prompts() == [("role.fixture_new", "Cite sources.", "bot_tag", 1)]
+
+
+@pytest.mark.parametrize("instructions, fields", [
+    ("   ", {}), ("x" * 20001, {}), ("Fine.", {"prompt_key": "role.fixture_else"})])
+def test_refused_instructions_leave_no_role_so_a_corrected_retry_works(tags, instructions, fields):
+    assert _create_with(tags, "fixture_new", instructions, **fields).status_code == 422
+    assert _tag(tags, "fixture_new") is None and tags.prompts() == []
+
+    assert _create_with(tags, "fixture_new", "Fixed.").status_code == 201
+
+
+def test_creating_over_an_existing_role_changes_neither_it_nor_its_prompt(tags):
+    tags.instructions("fixture_role", "Review carefully.")
+    before = _tag(tags, "fixture_role")
+
+    assert _create_with(tags, "fixture_role", "Mine now.").status_code == 409
+
+    assert _tag(tags, "fixture_role") == before
+    assert tags.prompts() == [("role.fixture_role", "Review carefully.", "bot_tag", 1)]
+
+
+@pytest.mark.parametrize("save", [
+    lambda store: store.save_instructions("fixture_role", "Mine.", None),
+    lambda store: store.create_role("fixture_new", "New", instructions="Mine."),
+])
+def test_a_key_taken_after_allocation_is_a_conflict_and_never_overwritten(tags, monkeypatch, save):
     """Another writer creates the chosen key between allocation and the write."""
     store = BotTagStore(tags.rig.engine)
     allocate = BotTagStore._allocate_prompt_key
@@ -193,9 +230,11 @@ def test_a_key_taken_after_allocation_is_a_conflict_and_never_overwritten(tags, 
     monkeypatch.setattr(BotTagStore, "_allocate_prompt_key", staticmethod(racing_allocate))
 
     with pytest.raises(TagConflict):
-        store.save_instructions("fixture_role", "Mine.", None)
+        save(store)
     assert _tag(tags, "fixture_role")["prompt_key"] is None
-    assert tags.prompts() == [("role.fixture_role", "Theirs.", None, 0)]
+    assert _tag(tags, "fixture_new") is None
+    ((_, body, _, versions),) = tags.prompts()
+    assert (body, versions) == ("Theirs.", 0)
 
 
 def test_a_key_held_by_another_tag_is_refused_on_create_and_patch(tags):
