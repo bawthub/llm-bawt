@@ -6,7 +6,7 @@ for a given model based on available resources.
 
 import logging
 import os
-import re
+import struct
 import subprocess
 from dataclasses import dataclass
 
@@ -134,64 +134,70 @@ def _detect_vram_nvidia_smi() -> VRAMInfo | None:
         return None
 
 
-# ── KV Cache Estimation ──────────────────────────────────────────────────────
+# ── KV Cache Size ────────────────────────────────────────────────────────────
 
-# Approximate total VRAM cost per token of context (not just KV cache).
-# These include KV cache + compute buffers + attention scratch space.
-# Based on empirical measurements with llama-cpp-python + flash attention.
-_KV_BYTES_PER_TOKEN_ESTIMATES = {
-    # (min_params_billions, max_params_billions): bytes_per_token
-    (0, 4): 512,         # ~0.5 KB/token (1-3B models)
-    (4, 10): 1024,       # ~1 KB/token (7-8B models)
-    (10, 20): 2560,      # ~2.5 KB/token (13-14B models)
-    (20, 30): 3584,      # ~3.5 KB/token (24-27B models)
-    (30, 50): 5120,      # ~5 KB/token (32-34B models)
-    (50, 80): 7168,      # ~7 KB/token (65-70B models)
-    (80, 200): 10240,    # ~10 KB/token (72B+ models)
-}
+# GGUF metadata value types: fixed-size ones by struct code, then the two others.
+_GGUF_SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+_GGUF_STRING, _GGUF_ARRAY = 8, 9
+_KV_ELEMENT_BYTES = 2  # llama.cpp caches keys and values as 16-bit floats
 
 
-def _estimate_kv_bytes_per_token(model_size_hint: str | None = None, file_size_bytes: int = 0) -> int:
-    """Estimate KV cache bytes per token based on model size.
+def _read_gguf_metadata(path: str) -> dict:
+    """The model settings in a GGUF header, without its text or tokenizer entries."""
+    with open(path, "rb") as handle:
+        def scalar(code: str):
+            layout = struct.Struct(f"<{code}")
+            return layout.unpack(handle.read(layout.size))[0]
 
-    Args:
-        model_size_hint: Optional string like "32B", "8B", "7b" from model name
-        file_size_bytes: Model file size in bytes (used to estimate param count if no hint)
+        def value(kind: int, keep: bool):
+            if kind == _GGUF_STRING:
+                handle.seek(scalar("Q"), os.SEEK_CUR)
+                return None
+            if kind == _GGUF_ARRAY:
+                item, count = scalar("I"), scalar("Q")
+                if item in _GGUF_SCALARS and not keep:
+                    handle.seek(count * struct.calcsize(f"<{_GGUF_SCALARS[item]}"), os.SEEK_CUR)
+                    return None
+                values = [value(item, keep) for _ in range(count)]
+                return values if keep else None
+            return scalar(_GGUF_SCALARS[kind])
 
-    Returns:
-        Estimated bytes per token for KV cache
+        if handle.read(4) != b"GGUF":
+            raise ValueError("not a GGUF file")
+        if scalar("I") < 2:
+            raise ValueError("unsupported GGUF version")
+        scalar("Q")  # tensor count
+        found = {}
+        for _ in range(scalar("Q")):
+            key = handle.read(scalar("Q")).decode("utf-8")
+            found[key] = value(scalar("I"), not key.startswith("tokenizer."))
+        return {key: item for key, item in found.items() if item is not None}
+
+
+def kv_bytes_per_token(model_path: str) -> int:
+    """GPU memory one token of context takes, from the model's own header; 0 if unknown.
+
+    Models that keep only a sliding window for some layers need less than this.
     """
-    param_billions = 0.0
-
-    # Try to extract from hint string (e.g., "32B", "8b", "7B")
-    if model_size_hint:
-        match = re.search(r"(\d+(?:\.\d+)?)\s*[bB]", model_size_hint)
-        if match:
-            param_billions = float(match.group(1))
-
-    # Estimate from file size if no hint
-    # Q4_K_M quantization: ~0.56 bytes per parameter
-    # Q8_0 quantization: ~1.0 bytes per parameter
-    # Use ~0.7 as a middle ground for estimating from file size
-    if param_billions == 0 and file_size_bytes > 0:
-        param_billions = (file_size_bytes / 0.7) / 1e9
-
-    if param_billions == 0:
-        # Default to 32B estimate if we can't determine
-        return 2048
-
-    for (min_p, max_p), kv_bytes in _KV_BYTES_PER_TOKEN_ESTIMATES.items():
-        if min_p <= param_billions < max_p:
-            return kv_bytes
-
-    # Larger than anything in the table
-    return 4096
+    try:
+        settings = {key.split(".", 1)[-1]: item for key, item in _read_gguf_metadata(model_path).items()}
+        layers = settings["block_count"]
+        heads = settings["attention.head_count"]
+        kv_heads = settings.get("attention.head_count_kv", heads)
+        kv_heads = sum(kv_heads) if isinstance(kv_heads, list) else kv_heads * layers
+        default = settings["embedding_length"] // (max(heads) if isinstance(heads, list) else heads)
+        head_size = (settings.get("attention.key_length", default)
+                     + settings.get("attention.value_length", default))
+        return kv_heads * head_size * _KV_ELEMENT_BYTES
+    except (OSError, KeyError, TypeError, ValueError, ArithmeticError, struct.error) as exc:
+        logger.warning("Could not read the KV cache size from %s: %s", model_path, exc)
+        return 0
 
 
 def estimate_max_context_from_vram(
     vram_info: VRAMInfo,
     model_file_size_bytes: int,
-    model_size_hint: str | None = None,
+    kv_bytes: int,
     safety_margin_gb: float = 1.5,
 ) -> int:
     """Estimate maximum safe context window based on available VRAM.
@@ -199,7 +205,7 @@ def estimate_max_context_from_vram(
     Args:
         vram_info: Detected VRAM info
         model_file_size_bytes: Size of the model file in bytes (≈ weight VRAM for GGUF)
-        model_size_hint: Optional string like "32B" for KV estimation
+        kv_bytes: KV cache bytes per token of context
         safety_margin_gb: VRAM to reserve for OS/other processes
 
     Returns:
@@ -222,8 +228,7 @@ def estimate_max_context_from_vram(
         # The caller should fall back to global config or a hardcoded default.
         return 0
 
-    kv_bytes_per_token = _estimate_kv_bytes_per_token(model_size_hint, model_file_size_bytes)
-    max_tokens = vram_for_kv // kv_bytes_per_token
+    max_tokens = vram_for_kv // kv_bytes
 
     # Round down to nearest 1024 for cleaner numbers
     max_tokens = (max_tokens // 1024) * 1024
@@ -235,7 +240,7 @@ def estimate_max_context_from_vram(
         f"VRAM auto-sizing: {vram_info.total_gb:.1f}GB total, {vram_info.free_gb:.1f}GB free, "
         f"{weight_bytes / 1e9:.1f}GB weights, {safety_margin_gb:.1f}GB safety, "
         f"{vram_for_kv / 1e9:.1f}GB for KV → {max_tokens} tokens "
-        f"(at {kv_bytes_per_token} bytes/token)"
+        f"(at {kv_bytes} bytes/token)"
     )
 
     return max_tokens
@@ -305,14 +310,12 @@ def auto_size_context_window(
 
     if vram_info and model_path:
         file_size = get_model_file_size(model_path)
-        if file_size > 0:
-            # Extract model size hint from filename or repo_id
-            size_hint = _extract_model_size_hint(model_definition)
-
+        kv_bytes = kv_bytes_per_token(model_path) if file_size > 0 else 0
+        if kv_bytes > 0:
             auto_ctx = estimate_max_context_from_vram(
                 vram_info=vram_info,
                 model_file_size_bytes=file_size,
-                model_size_hint=size_hint,
+                kv_bytes=kv_bytes,
             )
 
             # auto_ctx == 0 means VRAM budget is negative (model barely fits).
@@ -359,17 +362,3 @@ def auto_size_context_window(
         result.context_window = int(native_limit)
         result.source = "native-limit"
     return result
-
-
-def _extract_model_size_hint(model_definition: dict) -> str | None:
-    """Extract model size hint (e.g., '32B') from model definition.
-
-    Looks at repo_id, filename, and description fields.
-    """
-    for field in ("repo_id", "filename", "description"):
-        value = model_definition.get(field, "")
-        if value:
-            match = re.search(r"(\d+(?:\.\d+)?)\s*[bB]", str(value))
-            if match:
-                return match.group(0)
-    return None

@@ -309,6 +309,7 @@ def _collect_model_info(config: Config, model_alias: str) -> ModelStatusInfo | N
     )
 
     if model_type == "gguf":
+        from llm_bawt.gguf_handler import gguf_cache_path
         from llm_bawt.utils.vram import auto_size_context_window, detect_vram
 
         vram_info = detect_vram()
@@ -318,10 +319,13 @@ def _collect_model_info(config: Config, model_alias: str) -> ModelStatusInfo | N
             info.vram_free_gb = vram_info.free_gb
             info.vram_detection_method = vram_info.detection_method
 
+        repo_id, filename = model_def.get("repo_id"), model_def.get("filename")
+        local_file = gguf_cache_path(repo_id, filename, config) if repo_id and filename else None
         sizing = auto_size_context_window(
             model_definition=model_def,
             global_n_ctx=config.LLAMA_CPP_N_CTX,
             global_max_tokens=effective_max_tokens,
+            model_path=str(local_file) if local_file and local_file.is_file() else None,
         )
         info.context_window = sizing.context_window
         info.context_source = sizing.source

@@ -697,10 +697,9 @@ class ModelManager:
 
     def _get_gguf_file_size(self, repo_id: str, filename: str) -> Optional[str]:
         """Get the file size of a GGUF model file if it exists locally."""
-        from pathlib import Path
-        
-        # Check in the model cache directory
-        file_path = Path(self.config.MODEL_CACHE_DIR) / repo_id / filename
+        from .gguf_handler import gguf_cache_path
+
+        file_path = gguf_cache_path(repo_id, filename, self.config)
         if not file_path.exists():
             return None
         
