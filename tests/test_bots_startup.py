@@ -43,7 +43,6 @@ def test_import_does_not_load_profiles_or_construct_the_store(fresh_bots):
     lambda module: module.BotManager().get_bot("alpha"),
     lambda module: module.get_raw_bot_data("alpha"),
     lambda module: module.get_all_raw_bot_data(),
-    lambda module: module.get_system_prompt("refine"),
     lambda module: module.bot_registry_error(),
 ])
 def test_first_access_loads_the_same_bot_set_once(fresh_bots, monkeypatch, first_access):

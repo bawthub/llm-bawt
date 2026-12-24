@@ -82,12 +82,6 @@ def test_failed_reload_keeps_the_last_good_registry(monkeypatch, registry) -> No
     assert len(calls) == 3
 
 
-def test_named_prompts_do_not_depend_on_the_db_read(monkeypatch) -> None:
-    _loader(monkeypatch, [BotRegistryUnavailable("down")])
-    bots_module._load_bots_config()
-    assert bots_module._SYSTEM_PROMPTS.keys() == bots_module._BUILTIN_SYSTEM_PROMPTS.keys()
-
-
 def _configured_db(monkeypatch, store):
     from llm_bawt import runtime_settings
     from llm_bawt.utils import config as config_module

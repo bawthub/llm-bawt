@@ -929,33 +929,3 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
         except Exception as e:
             logger.warning(f"Failed to write debug turn log: {e}")
-    
-    def refine_prompt(self, prompt: str, history: list | None = None) -> str:
-        """Refine the user's prompt using context."""
-        try:
-            from ..bots import get_system_prompt
-            
-            messages = []
-            refine_prompt = get_system_prompt("refine") or "You are a prompt refinement assistant."
-            messages.append(Message(role="system", content=refine_prompt))
-            
-            if history:
-                history_text = []
-                for msg in history:
-                    if hasattr(msg, 'role') and hasattr(msg, 'content'):
-                        history_text.append(f"{msg.role}: {msg.content}")
-                    elif isinstance(msg, dict) and 'role' in msg and 'content' in msg:
-                        history_text.append(f"{msg['role']}: {msg['content']}")
-                
-                if history_text:
-                    context = f"Previous conversation:\n{chr(10).join(history_text)}\n\nUser's prompt: {prompt}"
-                    messages.append(Message(role="user", content=context))
-                else:
-                    messages.append(Message(role="user", content=f"User's prompt: {prompt}"))
-            else:
-                messages.append(Message(role="user", content=f"User's prompt: {prompt}"))
-            
-            return reply_or_raise(self.client.query(messages, plaintext_output=True, stream=False))
-        except Exception as e:
-            logger.warning(f"Prompt refinement failed: {e}")
-            return prompt
