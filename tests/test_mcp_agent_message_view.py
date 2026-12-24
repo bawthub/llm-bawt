@@ -27,7 +27,7 @@ def _author() -> dict:
 
 
 def _row(message_id: str = "m1") -> dict:
-    return {"id": message_id, "role": "assistant", "content": "hello", "author": _author()}
+    return {"id": message_id, "role": "assistant", "content": "hello", "timestamp": 1.0, "author": _author()}
 
 
 def _access(kind: str):
@@ -52,7 +52,10 @@ def storage(monkeypatch):
         history_calls.append(kwargs)
         return {"message": _row("m2"), "before": [_row("m1")], "after": [_row("m3")]}
 
-    fake = SimpleNamespace(search_all_messages=search_all_messages, get_messages=get_messages,
+    async def with_dreams(rows, *_args, **_kwargs):
+        return rows
+
+    fake = SimpleNamespace(search_all_messages=search_all_messages, get_messages=get_messages, with_dreams=with_dreams,
                            get_message_by_id=get_message_by_id, history_calls=history_calls)
     monkeypatch.setattr(tools, "get_storage", lambda: fake)
     return fake
