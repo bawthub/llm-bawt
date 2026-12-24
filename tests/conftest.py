@@ -310,6 +310,20 @@ def sessions_not_private(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def computer_open_without_a_database(monkeypatch):
+    """A turn run with no database is not locked off the computer (TASK-4073).
+
+    The real rule locks when it can't read the setting. ``tests/test_computer_lock.py``
+    covers it, and any test that supplies an engine still gets it.
+    """
+    from llm_bawt.agent_backends import agent_bridge
+
+    real = agent_bridge.turn_lock
+    monkeypatch.setattr(agent_bridge, "turn_lock",
+                        lambda engine, backend: None if engine is None else real(engine, backend))
+
+
+@pytest.fixture(autouse=True)
 def no_credential_event_delivery(monkeypatch):
     """Never write provider credential events or push alerts from tests (TASK-2974).
 

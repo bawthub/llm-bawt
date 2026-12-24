@@ -318,6 +318,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
 
     engine = create_engine(f"sqlite:///{tmp_path / 'content.sqlite'}")
     store = ContentProvenanceStore(create_store_tables(engine))
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     monkeypatch.setattr("llm_bawt.service.dependencies.get_content_provenance_store",
                         lambda _config: store)
     monkeypatch.setattr("llm_bawt.service.content_lineage.inherit_admitted_request",

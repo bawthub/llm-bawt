@@ -206,6 +206,46 @@ def test_a_backend_the_lock_does_not_cover_may_not_run_while_locked(engine):
         access.turn_lock(engine, "someone-elses")
 
 
+@pytest.mark.parametrize("allowed", [True, False])
+def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, allowed):
+    from llm_bawt.agent_backends import agent_bridge as module
+
+    set_row(engine, allowed)
+    sent: dict = {}
+
+    class Subscriber:
+        def __init__(self, _url):
+            pass
+
+        async def connect(self):
+            pass
+
+        async def send_command(self, **kwargs):
+            sent.update(kwargs)
+
+        async def subscribe_run(self, *_args, **_kwargs):
+            if False:
+                yield None
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(module, "_turn_log_engine", lambda: engine)
+    monkeypatch.setattr(module, "get_agent_subscriber",
+                        lambda: SimpleNamespace(_redis_url="redis://fixture.invalid/0"))
+    monkeypatch.setattr("agent_bridge.subscriber.RedisSubscriber", Subscriber)
+    backend = module.AgentBridgeBackend()
+    config = {"bot_id": "sample", "user_id": "operator", "model": "test-model"}
+    if not allowed:
+        with pytest.raises(access.BackendNotLockable):
+            list(backend.stream_raw("hello", config))
+        assert not sent
+    monkeypatch.setattr(backend, "name", "codex")
+    list(backend.stream_raw("hello", config))
+    assert sent["computer_access"] == (None if allowed else lock.LOCKED)
+    assert sent["message"].endswith("hello") and (sent["message"] == "hello") is allowed
+
+
 def test_the_notice_names_the_request_tool_and_skips_commands():
     notice = prompt_text(access.NOTICE_KEY, None, {})
     assert "computer_access_request" in notice
