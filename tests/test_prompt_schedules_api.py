@@ -282,7 +282,7 @@ async def test_real_tool_http_transport_sets_creator_and_lists_renames(client, m
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda *args: None)
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: None)
     created = json.loads(await schedule_tools.schedule_wakeup(message="Offline callback", in_minutes=60,
-                                                              for_user=True))
+                                                              for_user=True, label="Call back"))
     assert "error" not in created, created
     identifier = created["id"]
     url = f"/v1/prompt-schedules/{identifier}?user=test"
