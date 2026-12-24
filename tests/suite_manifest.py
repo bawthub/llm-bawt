@@ -178,6 +178,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_session_scoping.py::TestScopedContextProofs::",
     "test_session_threads.py::TestRegistryInvariantsLiveDB::",
     "test_profile_backend_switch_gate_pg.py::",
+    "test_profile_maintenance_gate_pg.py::",
     "test_profile_route_gate_pg.py::",
     "test_model_catalog_startup_pg.py::",
     "test_orphan_partitions_pg.py::",
