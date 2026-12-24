@@ -19,6 +19,7 @@ from .inter_bot_steer_only import (
     NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
 )
 from .maintenance_delivery import MaintenanceBarrier
+from .sessions.private_prompts import PROMPT_KEY
 from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 
 QUEUED = "QUEUED"
@@ -141,7 +142,8 @@ class DeliveryClaim:
                         return None
                 payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
                 policy = SessionPolicy(head.get("session_policy") or SessionPolicy.CONTINUE.value)
-                prefer_steer = bool(payload.get("prefer_steer", True))
+                private = PROMPT_KEY in payload  # TASK-3968: never steered
+                prefer_steer = bool(payload.get("prefer_steer", True)) and not private
                 steer_only = is_steer_only(payload)
                 from .service.turn_admission import classify_target, write_reservation
                 # Same classified view save_turn admits against (TASK-1082). Only an
@@ -227,7 +229,12 @@ class DeliveryClaim:
                 # TASK-1749: a forced chat row interrupts a run that takes `now`;
                 # any other run is never silently `next`-steered: the row waits
                 # for that turn to end, then starts past the hold.
-                prefer_steer = prefer_steer or (bool(forced) and NOW in run_caps)
+                # TASK-3968: a row sent from a selected conversation interrupts
+                # only a run in that conversation.
+                prefer_steer = prefer_steer or (
+                    bool(forced) and NOW in run_caps and not private
+                    and _same_conversation(conn, active, target, payload)
+                )
                 if steer_only and not can_steer:
                     # TASK-1431: nothing here can be steered, so the row is not
                     # needed; it never waits for or starts a turn.
@@ -414,6 +421,20 @@ class DeliveryClaim:
                                   {"mode": row.get("delivery_mode"), "turn_id": row.get("target_turn_id")})
                 break
         return DeliveryRecord.from_mapping(row) if row else None
+
+
+def _same_conversation(conn, active, target: str, payload: dict) -> bool:
+    """Whether ``active`` runs in the conversation the row was sent from, if it names one."""
+    selected = (payload.get("session_id") or "").strip()
+    if not selected:
+        return True
+    if active is None:
+        return False
+    from .service.steer_session import owned_turn_destination
+
+    destination = owned_turn_destination(
+        conn, turn_id=active["id"], bot_id=target, user_id=active["user_id"])
+    return destination is not None and destination[1] == selected
 
 
 def settle_refused_reservation(conn, head) -> DeliveryRecord | None:

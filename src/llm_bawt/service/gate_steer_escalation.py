@@ -213,10 +213,12 @@ def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str
 
     The claim then steers it at ``next`` into a ready run in its conversation
     (images only into a run that takes them), exactly like a queued typed send.
-    A reset, a pinned steer retry or inline media can't steer and is refused.
+    A reset, a pinned steer retry, inline media or a private message can't
+    steer and is refused.
     """
     from agent_bridge.maintenance import is_new_command
 
+    from ..sessions.private_prompts import PROMPT_KEY
     from .ordinary_turn_queue import payload_steer_attachment_ids
 
     payload = row["payload_json"] if isinstance(row["payload_json"], dict) else json.loads(row["payload_json"] or "{}")
@@ -225,7 +227,8 @@ def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str
         metadata = json.loads(metadata or "{}")
     if (metadata.get("new_session_intent") or (row.get("session_policy") or "continue") != "continue"
             or row.get("delivery_mode") not in (None, "turn")
-            or payload.get("voice_input") or is_new_command(row.get("message") or "")):
+            or payload.get("voice_input") or PROMPT_KEY in payload
+            or is_new_command(row.get("message") or "")):
         raise SendNowRefused(409, "steer_not_possible")
     ids = payload_steer_attachment_ids(payload)
     if ids is None:

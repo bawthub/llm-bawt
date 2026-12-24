@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..message_authorship import AuthorReference
 from ..retrieval.fts_query import FtsQuery
+from .ownership import not_private_sql
 from .message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
 
 logger = logging.getLogger(__name__)
@@ -244,7 +245,7 @@ class PostgreSQLMessageMixin:
                     FROM {self._messages_table_name}
                     WHERE content_tsv @@ {tsquery}
                     AND timestamp < :cutoff
-                    AND {ownership.message_read_predicate if ownership else 'TRUE'}
+                    AND {ownership.message_read_predicate if ownership else not_private_sql()}
                     {role_clause}
                     {since_clause}
                     {until_clause}
@@ -475,7 +476,7 @@ class PostgreSQLMessageMixin:
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE (timestamp < :ts OR (timestamp = :ts AND id < :tid))
-                          AND role != 'system'
+                          AND role != 'system' AND {not_private_sql()}
                         ORDER BY timestamp DESC, id DESC
                         LIMIT :n
                     """)
@@ -488,7 +489,7 @@ class PostgreSQLMessageMixin:
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE (timestamp > :ts OR (timestamp = :ts AND id > :tid))
-                          AND role != 'system'
+                          AND role != 'system' AND {not_private_sql()}
                         ORDER BY timestamp ASC, id ASC
                         LIMIT :n
                     """)

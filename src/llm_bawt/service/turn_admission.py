@@ -70,6 +70,13 @@ SIDE_LANE = "side"
 RESERVED = "reserved"
 # request_json key fencing a reservation to the producer claim that wrote it.
 RESERVATION_OWNER_KEY = "reservation_owner"
+# What a private session's reservation keeps: how the turn is admitted and
+# reattached, never what was said.
+PRIVATE_RESERVATION_FIELDS = (
+    "session_id", "inter_bot_delivery_id", "inter_bot_delivery_ids", "inter_bot_turn_id",
+    "inter_bot_bridge_request_id", "inter_bot_timeout_seconds", "inter_bot_session_policy",
+    "inter_bot_seed_session_id", ADMISSION_KEY, LANE_KEY,
+)
 
 
 class TargetBusy(RuntimeError):
@@ -448,8 +455,12 @@ def reserve_turn(
         from ..sessions.private_prompts import session_is_private
 
         if session_is_private(conn, request_json.get("session_id")):
-            # TASK-3968: a private session's reservation carries no words.
-            user_prompt, request_json = "", {**request_json, "messages": []}
+            # TASK-3968: a private session's reservation names its turn and
+            # carries no words, including an approved tool's result.
+            user_prompt, request_json = "", {
+                "messages": [],
+                **{name: request_json[name] for name in PRIVATE_RESERVATION_FIELDS if name in request_json},
+            }
         if not write_reservation(
             conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
             user_prompt=user_prompt,

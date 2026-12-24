@@ -5,6 +5,7 @@ import json
 from ..approval_models import _as_aware_utc
 from ..approval_policies import KIND_MCP
 from ..memory.session_reset_lineage import SessionResetLineage
+from ..sessions.persistence import is_private_session
 
 
 def approval_origin_session(row) -> str | None:
@@ -32,4 +33,6 @@ def approval_delivery_session(service, row) -> str | None:
     # Unlike an already-executed MCP result, it cannot move to a fresh session.
     if target != origin and row.request_kind != KIND_MCP:
         raise ValueError("Session was reset; native tool approval needs a fresh request")
+    if target != origin and is_private_session(origin):
+        raise ValueError("The private conversation has ended; its result is not moved to another one")
     return target

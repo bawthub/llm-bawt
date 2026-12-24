@@ -82,7 +82,7 @@ def engine(private_app_pg):
         ensure_tag_tables(conn)  # migrated catalog; priv is private by its column
         conn.execute(text("CREATE TABLE entity_profiles (entity_type text, entity_id text, "
                           "display_name text, color text, avatar text, avatar_render text)"))
-        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text)"))
+        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text, is_private boolean DEFAULT false)"))
         for ts, (mid, (partition, content)) in enumerate(MESSAGES.items(), start=1):
             conn.execute(text("INSERT INTO messages VALUES (:id, :bot, 's', 'user', :c, :ts, NULL, NULL)"),
                          {"id": mid, "bot": partition, "c": content, "ts": float(ts)})

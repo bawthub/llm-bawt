@@ -72,7 +72,7 @@ def window_db(monkeypatch):
             "CREATE TABLE messages_p_bot (id TEXT, role TEXT, content TEXT, timestamp REAL, "
             "session_id TEXT, author_entity_type TEXT, author_entity_id TEXT)"
         ))
-        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT)"))
+        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT, is_private BOOLEAN DEFAULT FALSE)"))
         conn.execute(text("INSERT INTO sessions (id, bot_id, user_id) VALUES ('sA', 'bot', 'operator'), ('sB', 'bot', 'other')"))
         for r in rows:
             conn.execute(text(
@@ -704,8 +704,8 @@ def prompt_bounds_db(monkeypatch):
         ("orphan", "missing", "user", midnight + 10 * 3600),
     ]
     with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT)"))
-        conn.execute(text("INSERT INTO sessions VALUES "
+        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT, is_private BOOLEAN DEFAULT FALSE)"))
+        conn.execute(text("INSERT INTO sessions (id, bot_id, user_id) VALUES "
                           "('own', 'synthetic', 'viewer'), ('sibling', 'synthetic', 'viewer'), "
                           "('foreign-user', 'synthetic', 'other'), ('foreign-bot', 'other', 'viewer'), "
                           "('null-owner', 'synthetic', NULL)"))

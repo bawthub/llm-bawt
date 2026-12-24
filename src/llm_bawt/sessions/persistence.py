@@ -284,6 +284,7 @@ def _lookup_private(session_id: str) -> bool | None:
 def is_private_session(session_id: str | None, lookup: Callable[[str], bool | None] | None = None) -> bool:
     """Whether a session is private. Lookup failures raise: guessing either way
     would leak a private message or drop an ordinary one."""
+    session_id = (session_id or "").strip()
     if not session_id:
         return False
     with _private_cache_lock:

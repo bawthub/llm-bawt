@@ -1,5 +1,5 @@
-"""TASK-3968: a private conversation's words never reach a table, and what an
-earlier version saved is removed at startup."""
+"""TASK-3968: a private conversation's words never reach a table, and never
+come back as another message or as ordinary history."""
 from __future__ import annotations
 
 import asyncio
@@ -9,12 +9,12 @@ import uuid
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.request_identity import IdentityConflict
-from llm_bawt.service.recovery.sweep import RecoverySweep
+from llm_bawt.request_identity import IdentityConflict, ReplayUnverifiable
+from llm_bawt.sessions import private_prompts
 from llm_bawt.service.turn_admission import reserve_turn
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.sessions.private_prompts import (
-    LOST_MESSAGE, PLACEHOLDER, PROMPT_KEY, PrivatePromptLost, PrivatePromptStore,
+    PLACEHOLDER, PROMPT_KEY, PrivatePromptLost, PrivatePromptStore,
 )
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
 
@@ -37,14 +37,18 @@ def _session(store, bot, private):
     return sid
 
 
-def _send(store, sender, target, sid):
-    message_id = str(uuid.uuid4())
+def _send(store, sender, target, sid, words=SECRET, message_id=None, context=SECRET, **options):
+    message_id = message_id or str(uuid.uuid4())
     return store.enqueue(
-        sender_bot_id=sender, target_bot_id=target, message=SECRET,
-        payload=_payload(bot_id=target, user="operator", session_id=sid, user_message_id=message_id,
-                         client_system_context=SECRET),
-        user_message_id=message_id,
+        sender_bot_id=sender, target_bot_id=target, message=words,
+        payload=_payload(words, bot_id=target, user="operator", session_id=sid, user_message_id=message_id,
+                         client_system_context=context, **options.pop("extra", {})),
+        user_message_id=message_id, **options,
     )
+
+
+def _restart(monkeypatch):
+    monkeypatch.setattr(private_prompts, "PRIVATE_PROMPTS", PrivatePromptStore())
 
 
 def _stored(store, target):
@@ -57,8 +61,7 @@ def _stored(store, target):
 
 @pytest.mark.parametrize("private", [True, False])
 def test_queue_row_and_reservation_hold_no_private_words_but_dispatch_gets_them(delivery_store, private):  # noqa: F811
-    from llm_bawt.sessions.private_prompts import PRIVATE_PROMPTS
-
+    PRIVATE_PROMPTS = private_prompts.PRIVATE_PROMPTS
     store, sender, target = delivery_store
     record, _ = _send(store, sender, target, _session(store, target, private))
     claimed = store.claim_next(target, claim_owner="test", steer_capable=False)
@@ -74,96 +77,180 @@ def test_an_approval_reservation_of_a_private_session_holds_no_words(delivery_st
     for private in (True, False):
         turn_id = f"turn-{uuid.uuid4().hex}"
         reserve_turn(store.engine, turn_id=turn_id, bot_id=target, user_id="operator", user_prompt=SECRET,
-                     request_json=_payload(session_id=_session(store, target, private)),
+                     request_json=_payload(session_id=_session(store, target, private),
+                                           continuation_payload={"result": SECRET}, inter_bot_turn_id=turn_id),
                      trigger_message_id=None, owner="claim")
         assert (SECRET in _stored(store, target)) is not private
         with store.engine.begin() as conn:
             conn.execute(sa_text("DELETE FROM turn_logs WHERE id=:id"), {"id": turn_id})
 
 
-def test_startup_removes_saved_private_text_and_nothing_else(delivery_store):  # noqa: F811
-    from llm_bawt.memory.postgresql import _sanitize_table_name
+@pytest.mark.parametrize("producer", ["bot", "ordinary", "maintenance"])
+def test_a_resend_is_the_same_request_or_refused(delivery_store, monkeypatch, producer):  # noqa: F811
+    store, sender, target = delivery_store
+    sid, other = _session(store, target, True), _session(store, target, True)
+    message_id = str(uuid.uuid4())
+    same = {"message_id": message_id, "producer": producer, "idempotency_key": f"{producer}:{message_id}"}
+    record, duplicate = _send(store, sender, target, sid, **same)
+    assert not duplicate and record.private_text == SECRET
+    again, duplicate = _send(store, sender, target, sid, **same)
+    assert duplicate and again.id == record.id
+
+    def refused(session, words, **changed):
+        with pytest.raises(IdentityConflict):
+            _send(store, sender, target, session, words, **{**same, **changed})
+
+    refused(sid, "other words")
+    refused(sid, SECRET, context="other context")
+    refused(other, "other words")
+    held = private_prompts.PRIVATE_PROMPTS.restore(store.payload(record.id))
+    assert held["messages"][0]["content"] == SECRET and held["client_system_context"] == SECRET
+
+    _restart(monkeypatch)
+    for session, words in ((sid, SECRET), (sid, "other words"), (other, "other words")):
+        with pytest.raises(ReplayUnverifiable):
+            _send(store, sender, target, session, words, **same)
+    with pytest.raises(PrivatePromptLost):
+        private_prompts.PRIVATE_PROMPTS.restore(store.payload(record.id))
+
+
+def test_a_padded_session_id_and_a_supplied_key_are_still_private(delivery_store):  # noqa: F811
+    from llm_bawt.service.schemas import ChatCompletionRequest
 
     store, sender, target = delivery_store
-    sids = {private: _session(store, target, private) for private in (True, False)}
-    turns = {}
+    sid = _session(store, target, True)
+    request = ChatCompletionRequest(messages=[{"role": "user", "content": "x"}], session_id=f" {sid}\t")
+    assert request.session_id == sid
+    record, _ = _send(store, sender, target, f" {sid} ", extra={PROMPT_KEY: "made-up"})
+    assert SECRET not in _stored(store, target)
+    assert private_prompts.PRIVATE_PROMPTS.restore(store.payload(record.id))["messages"][0]["content"] == SECRET
+
+
+@pytest.mark.parametrize("steering", [False, True])
+def test_a_lost_prompt_fails_its_delivery_and_starts_nothing(delivery_store, monkeypatch, steering):  # noqa: F811
+    from types import SimpleNamespace
+
+    from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+
+    store, sender, target = delivery_store
+    record, _ = _send(store, sender, target, _session(store, target, True))
+    claimed = store.claim_next(target, claim_owner="test", steer_capable=False)
+    _restart(monkeypatch)
+    service = SimpleNamespace(config=store.config)  # running anything would need more
+    dispatcher = InterBotDeliveryDispatcher(service)
+    emitted = []
+
+    async def emit(row, *_args, **_kwargs):
+        emitted.append(row.status)
+
+    monkeypatch.setattr(dispatcher, "_emit", emit)
+    asyncio.run((dispatcher._steer if steering else dispatcher._dispatch)(claimed))
+    failed = store.get(record.id)
+    assert failed.status == "FAILED" and "Send it again" in failed.last_error
+    assert emitted == ["FAILED"] and SECRET not in _stored(store, target)
+
+
+def _running_turn(store, target, sid):
+    """A live steerable turn in ``sid``."""
+    from llm_bawt.memory.postgresql import _sanitize_table_name
+
+    partition, turn_id, trigger = _sanitize_table_name(target), f"turn-{uuid.uuid4().hex}", str(uuid.uuid4())
+    with store.engine.begin() as conn:
+        conn.execute(sa_text(
+            f"CREATE TABLE IF NOT EXISTS messages_p_{partition} PARTITION OF messages FOR VALUES IN ('{partition}')"))
+        conn.execute(sa_text("""
+            INSERT INTO messages (id, bot_id, role, content, timestamp, session_id)
+            VALUES (:id, :bot, 'user', 'hi', 1, :sid)
+        """), {"id": trigger, "bot": partition, "sid": sid})
+        conn.execute(sa_text("""
+            INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,
+                response_text, trigger_message_id, agent_backend, agent_steer_caps, agent_session_key,
+                agent_request_id)
+            VALUES (:id, now(), '/test', true, :bot, 'operator', 'streaming', '', '', :trigger,
+                'claude-code', 'next,now', 'key', 'request')
+        """), {"id": turn_id, "bot": target, "trigger": trigger})
+    return turn_id
+
+
+@pytest.mark.parametrize("origin", ["private", "same", "other"])
+def test_send_anyway_interrupts_only_a_turn_in_its_own_conversation(delivery_store, monkeypatch, origin):  # noqa: F811
+    store, sender, target = delivery_store
+    running = _session(store, target, False)
+    sid = running if origin == "same" else _session(store, target, origin == "private")
+    _running_turn(store, target, running)
+    monkeypatch.setattr("llm_bawt.service.gate_steer_escalation.send_now_exemption",
+                        lambda conn, head: frozenset({1}))
+    record, _ = _send(store, sender, target, sid, extra={"prefer_steer": False})
+    claimed = store.claim_next(target, claim_owner="test", steer_capable=frozenset({"next", "now"}))
+    if origin == "same":
+        assert claimed.id == record.id and claimed.status == "STEERING"
+    else:
+        assert claimed is None and store.get(record.id).status == "QUEUED"
+
+
+def test_a_private_message_never_steers_even_when_asked(delivery_store):  # noqa: F811
+    store, sender, target = delivery_store
+    sid = _session(store, target, True)
+    _running_turn(store, target, sid)
+    for extra in ({"prefer_steer": True, "user_text_steer": True}, {"voice_input": True}):
+        record, _ = _send(store, sender, target, sid, extra=extra)
+        assert store.claim_next(target, claim_owner="test", steer_capable=frozenset({"next", "now"})) is None
+        assert store.get(record.id).status == "QUEUED"
+
+
+def test_ordinary_history_reads_leave_out_private_sessions(delivery_store):  # noqa: F811
+    from types import SimpleNamespace
+
+    from llm_bawt.memory.ownership import MemoryAuthority, OPERATOR_MEMORY_AUTHORITY, not_private_sql
+    from llm_bawt.memory.postgresql import _sanitize_table_name
+    from llm_bawt.service.routes.history_page_query import load_history_page
+    from llm_bawt.service.routes.history_pages import _WindowAnchorNotFound, _load_window_via_sql
+
+    store, _, target = delivery_store
+    ids = {}
     partition = _sanitize_table_name(target)
     with store.engine.begin() as conn:
         conn.execute(sa_text(
             f"CREATE TABLE messages_p_{partition} PARTITION OF messages FOR VALUES IN ('{partition}')"))
-        for private, sid in sids.items():
+    for private in (True, False):
+        ids[private], sid = str(uuid.uuid4()), _session(store, target, private)
+        with store.engine.begin() as conn:
             conn.execute(sa_text("""
                 INSERT INTO messages (id, bot_id, role, content, timestamp, session_id)
                 VALUES (:id, :bot, 'assistant', :text, 1, :sid)
-            """), {"id": str(uuid.uuid4()), "bot": partition, "text": SECRET, "sid": sid})
-            for state in ("published", "pending"):
-                turns[private, state] = turn_id = f"turn-{uuid.uuid4().hex}"
-                conn.execute(sa_text("""
-                    INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,
-                        request_json, response_text, reasoning, terminal_snapshot_json, terminal_protocol_state,
-                        history_session_id, ended_at)
-                    VALUES (:id, now(), '/test', true, :bot, 'operator', 'ok', :text, :req, :text, :text, :req,
-                        :state, :sid, now())
-                """), {"id": turn_id, "bot": target, "text": SECRET, "req": json.dumps(_payload()),
-                       "state": state, "sid": sid})
-            # A finished row from before the fix, whose payload still has the text.
-            conn.execute(sa_text("""
-                INSERT INTO inter_bot_deliveries (id, sender_bot_id, target_bot_id, message, payload_json,
-                    metadata_json, status, turn_id, idempotency_key, user_message_id,
-                    author_entity_type, author_entity_id)
-                SELECT :id, :sender, :bot, CAST(:text AS text), CAST(:payload AS jsonb), '{}'::jsonb,
-                    'DELIVERED', :id, :id, :id, 'bot', :sender
-            """), {"id": str(uuid.uuid4()), "sender": sender, "bot": target,
-                   "text": SECRET, "payload": json.dumps(_payload(session_id=sid))})
-
-    def run(dry_run):
-        report = asyncio.run(RecoverySweep(store.engine).run(
-            dry_run=dry_run, bots=[target], steps=["private_leftovers"]))
-        assert SECRET not in json.dumps(report)
-        return report["steps"][0]
-
-    assert [entry["session_id"] for entry in run(True)["planned"]] == [sids[True]]
-    done = run(False)["done"]
-    assert [(e["session_id"], e["messages"], e["turns"], e["deliveries"]) for e in done] == [(sids[True], 1, 1, 1)]
+            """), {"id": ids[private], "bot": partition, "text": SECRET, "sid": sid})
+    service = SimpleNamespace(config=store.config)
+    for user in ("operator", None):
+        page, _, _ = load_history_page(service, target, 10, None, None, None, user)
+        assert [row["id"] for row in page] == [ids[False]]
+        window, _, _ = _load_window_via_sql(service, target, ids[False], 5, 5, user_id=user)
+        assert [row["id"] for row in window] == [ids[False]]
+        with pytest.raises(_WindowAnchorNotFound):
+            _load_window_via_sql(service, target, ids[True], 5, 5, user_id=user)
+    scopes = [MemoryAuthority(user_id="operator").scope(target), OPERATOR_MEMORY_AUTHORITY.scope(target)]
     with store.engine.connect() as conn:
-        left = conn.execute(sa_text("SELECT session_id FROM messages WHERE session_id = ANY(:ids)"),
-                            {"ids": list(sids.values())}).scalars().all()
-        rows = {row["id"]: str(dict(row)) for row in conn.execute(sa_text(
-            "SELECT * FROM turn_logs WHERE bot_id=:bot"), {"bot": target}).mappings()}
-        queued = dict(conn.execute(sa_text(
-            "SELECT payload_json->>'session_id', message || payload_json::text FROM inter_bot_deliveries"
-            " WHERE target_bot_id=:bot"), {"bot": target}).all())
-    assert left == [sids[False]]
-    # An unfinished publication is left for its own recovery to finish first.
-    assert {key: SECRET in rows[turn_id] for key, turn_id in turns.items()} == {
-        (True, "published"): False, (True, "pending"): True,
-        (False, "published"): True, (False, "pending"): True}
-    assert SECRET not in queued[sids[True]] and SECRET in queued[sids[False]]
-    assert run(False)["found"] == []
-
-
-def test_a_lost_prompt_is_refused_and_a_resend_supplies_it_again():
-    first = PrivatePromptStore()
-    row = first.hide(_payload(session_id="s"), session_id="s", key="bot:m1")
-    assert SECRET not in json.dumps(row) and row["session_id"] == "s"
-    restarted = PrivatePromptStore()
-    with pytest.raises(PrivatePromptLost, match="Send it again"):
-        restarted.restore(row)
-    assert restarted.text(row) is None and LOST_MESSAGE
-    restarted.hide(_payload(session_id="s"), session_id="s", key="bot:m1")
-    assert restarted.restore(row)["messages"][0]["content"] == SECRET
-    with pytest.raises(IdentityConflict):
-        restarted.hide(_payload("other words"), session_id="s", key="bot:m1")
-    restarted.end("s")
-    assert restarted.text(row) is None
+        for clause, params in [(not_private_sql(), {}), *(
+                (scope.message_read_predicate, scope.params) for scope in scopes)]:
+            found = conn.execute(sa_text(f"SELECT id FROM messages WHERE bot_id=:part AND {clause}"),
+                                 {"part": partition, **params}).scalars().all()
+            assert found == [ids[False]]
 
 
 def test_a_retry_note_survives_and_held_prompts_expire():
     now = [0.0]
     store = PrivatePromptStore(ttl=10, clock=lambda: now[0])
-    row = store.hide(_payload(), session_id="s", key="k")
+    payload = _payload(session_id="s")
+    row = store.hide(payload, identity=("bot", "m1"))
+    assert SECRET not in json.dumps(row) and store.text(row) is None  # nothing held before admission
+    store.hold(row, payload)
     row["messages"][0]["content"] = f"Restart note.\n\n{PLACEHOLDER}"
     assert store.restore(row)["messages"][0]["content"] == f"Restart note.\n\n{SECRET}"
+    with pytest.raises(PrivatePromptLost):
+        store.restore({**row, "session_id": "other"})
     now[0] = 11
     with pytest.raises(PrivatePromptLost):
         store.restore(row)
+    now[0] = 0
+    store.hold(row, payload)
+    store.end("s")
+    assert store.text(row) is None

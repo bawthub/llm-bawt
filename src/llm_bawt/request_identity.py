@@ -18,6 +18,7 @@ from sqlalchemy.engine import Connection
 
 from .inspection_admission import INSPECTION_QUEUE_FIELD
 from .inter_bot_delivery_record import DeliveryRecord
+from .sessions.private_prompts import PROMPT_KEY
 
 IDENTITY_NS = 1144
 
@@ -140,6 +141,11 @@ class RequestIdentityResolver:
                     and (row["idempotency_key"] or "").startswith("ordinary:")):
                 raise ReplayUnverifiable("ordinary replay comparison evidence is unavailable")
             raise IdentityConflict("delivery belongs to another producer")
+        # TASK-3968: a private row stores no words, only their signature.
+        stored = row["payload_json"] if isinstance(row["payload_json"], dict) else {}
+        if stored.get(PROMPT_KEY) != payload.get(PROMPT_KEY):
+            raise ReplayUnverifiable(
+                "this private message can't be matched to the one already sent; send it as a new message")
         if producer == "ordinary":
             evidence = metadata.get("ordinary_chat")
             stored_payload = row["payload_json"]

@@ -9,9 +9,12 @@ visibly instead of running without its text.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import secrets
 import threading
 import time
-import uuid
 from collections import OrderedDict
 from typing import Any, Callable
 
@@ -41,37 +44,40 @@ class PrivatePromptStore:
     def __init__(self, ttl: float = PRIVATE_IDLE_SECONDS, clock: Callable[[], float] = time.monotonic):
         self._ttl, self._clock = ttl, clock
         self._lock = threading.Lock()
+        self._secret = secrets.token_bytes(32)
         # key -> (session_id, held at, content fields)
         self._held: OrderedDict[str, tuple[str, float, dict[str, Any]]] = OrderedDict()
 
-    def hide(self, payload: dict[str, Any], *, session_id: str, key: str | None) -> dict[str, Any]:
-        """The payload to store: content moved here, a placeholder left behind.
+    def hide(self, payload: dict[str, Any], *, identity: tuple[str | None, ...]) -> dict[str, Any]:
+        """The payload to store, with a placeholder for its content.
 
-        ``key`` is the message's own identity, so resending the same message
-        after a restart supplies its text again. The same identity with other
-        words is refused, as it is for a saved message.
+        Nothing is kept here until :meth:`hold`. The key signs the message's
+        ``identity``, its session and its content with a secret that lives as
+        long as this process, so the row can tell a resend of the same request
+        from any other without storing the words. After a restart no resend
+        matches, and it is refused.
         """
-        if PROMPT_KEY in payload:  # a retry copies an already hidden row
-            return payload
-        key = key or uuid.uuid4().hex
-        content = {name: payload[name] for name in _CONTENT_FIELDS if name in payload}
-        with self._lock:
-            self._sweep()
-            held = self._held.get(key)
-            if held is not None and held[2].get("messages") != content.get("messages"):
-                from ..request_identity import IdentityConflict
-
-                raise IdentityConflict("same message id has a different queued request")
-            while held is None and len(self._held) >= _MAX_PROMPTS:
-                self._held.popitem(last=False)
-            self._held[key] = (session_id, self._clock(), content)
+        signed = json.dumps([identity, payload.get("session_id"), _content(payload)],
+                            sort_keys=True, default=str)
         stored = {name: value for name, value in payload.items() if name not in _CONTENT_FIELDS}
         stored["messages"] = [
             {**{name: message[name] for name in _MESSAGE_FIELDS if name in message}, "content": PLACEHOLDER}
             for message in payload.get("messages") or []
         ]
-        stored[PROMPT_KEY] = key
+        # A private turn has no saved message a steer could be checked against,
+        # so its messages always wait for their own turn.
+        stored["prefer_steer"] = False
+        stored.pop("user_text_steer", None)
+        stored[PROMPT_KEY] = hmac.new(self._secret, signed.encode(), hashlib.sha256).hexdigest()
         return stored
+
+    def hold(self, stored: dict[str, Any], payload: dict[str, Any]) -> None:
+        """Keep an admitted message's content for its dispatch."""
+        with self._lock:
+            self._sweep()
+            while len(self._held) >= _MAX_PROMPTS:
+                self._held.popitem(last=False)
+            self._held[stored[PROMPT_KEY]] = (stored["session_id"], self._clock(), _content(payload))
 
     def restore(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The payload to execute. Raises :class:`PrivatePromptLost`."""
@@ -81,7 +87,7 @@ class PrivatePromptStore:
         with self._lock:
             self._sweep()
             held = self._held.get(key)
-        if held is None:
+        if held is None or held[0] != payload.get("session_id"):
             raise PrivatePromptLost(LOST_MESSAGE)
         content = dict(held[2])
         content["messages"] = [
@@ -112,6 +118,10 @@ class PrivatePromptStore:
         now = self._clock()
         for key in [k for k, held in self._held.items() if now - held[1] > self._ttl]:
             del self._held[key]
+
+
+def _content(payload: dict[str, Any]) -> dict[str, Any]:
+    return {name: payload[name] for name in _CONTENT_FIELDS if name in payload}
 
 
 def _reveal(stored: Any, original: Any) -> Any:

@@ -699,7 +699,8 @@ class InterBotDeliveryDispatcher:
                     bot_id=record.target_bot_id,
                     user_id=user_id,
                     session_id=(payload.get("session_id")
-                                if payload.get("voice_input") or payload.get("user_text_steer") else None),
+                                if send_now or payload.get("voice_input")
+                                or payload.get("user_text_steer") else None),
                     # Bot deliveries never kill running tools (TASK-934); only
                     # the user's own Send now may (TASK-1749, decided per run).
                     priority="next",

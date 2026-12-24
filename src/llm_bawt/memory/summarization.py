@@ -23,6 +23,7 @@ from typing import Any, Callable, TYPE_CHECKING
 
 import httpx
 
+from .ownership import not_private_sql
 from .speaker_attribution import speaker_of, summary_label
 from .summarization_limits import SUMMARY_MAX_OUTPUT_TOKENS
 
@@ -1034,10 +1035,10 @@ class HistorySummarizer:
         loading full histories made a large transient heap that kept RSS
         stepping up and stalled the loop when a full GC caught it (TASK-2798).
         """
-        where = ""
+        where = f"WHERE {not_private_sql()}"
         if unsummarized_turns_only:
-            where = """
-                WHERE role IN ('user', 'assistant')
+            where += """
+                  AND role IN ('user', 'assistant')
                   AND COALESCE(summarized, FALSE) = FALSE
                   AND COALESCE(recalled_history, FALSE) = FALSE
             """

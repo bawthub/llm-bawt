@@ -28,7 +28,8 @@ def engine(private_pg, private_module_db):
     engine = create_engine(private_url(private_pg, private_module_db))
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE sessions (id text PRIMARY KEY, bot_id text, user_id text, "
-                          "status text DEFAULT 'active', session_metadata jsonb DEFAULT '{}')"))
+                          "status text DEFAULT 'active', session_metadata jsonb DEFAULT '{}', "
+                          "is_private boolean NOT NULL DEFAULT FALSE)"))
         conn.execute(text("CREATE TABLE messages (id text, bot_id text, session_id text, role text, "
                           "content text, timestamp float8, created_at timestamp, summary_metadata jsonb, "
                           "author_entity_type text, author_entity_id text, PRIMARY KEY(bot_id, id))"))

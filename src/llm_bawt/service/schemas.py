@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, StrictBool
+from pydantic import BaseModel, Field, PrivateAttr, StrictBool, field_validator
 
 from ..inspection_admission import WebInspectionAdmission
 
@@ -169,6 +169,13 @@ class ChatCompletionRequest(BaseModel):
                     "TASK-215 will gate animation work on this so we don't waste "
                     "compute when no one can see the animation.",
     )
+
+    @field_validator("session_id")
+    @classmethod
+    def _trim_session_id(cls, value: str | None) -> str | None:
+        # Every reader must look up the same id. A blank one stays an unknown
+        # conversation, never "none selected".
+        return value.strip() or value if value else value
 
     def model_copy(self, *, update: dict[str, Any] | None = None, deep: bool = False):
         # A copy is a new ingress/execution object, not another admission read.

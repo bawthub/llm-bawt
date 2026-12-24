@@ -31,8 +31,8 @@ def page_db(monkeypatch):
             "CREATE TABLE messages_p_bot (id TEXT, role TEXT, content TEXT, timestamp REAL, "
             "session_id TEXT, summarized BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"
         ))
-        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT)"))
-        conn.execute(text("INSERT INTO sessions VALUES ('a','bot','owner'),('b','bot','other')"))
+        conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT, is_private BOOLEAN DEFAULT FALSE)"))
+        conn.execute(text("INSERT INTO sessions (id, bot_id, user_id) VALUES ('a','bot','owner'),('b','bot','other')"))
         conn.execute(text(
             "INSERT INTO messages_p_bot (id,role,content,timestamp,session_id,summarized) "
             "VALUES (:id,:role,:content,:timestamp,:session_id,:summarized)"

@@ -484,6 +484,7 @@ def _load_window_via_sql(
     if engine is None:
         return None
 
+    from ...memory.ownership import not_private_sql
     from .history_scope import owned_message_scope
 
     table = partition_name(MESSAGES_PARENT, bot_id)
@@ -498,6 +499,8 @@ def _load_window_via_sql(
         scope += " AND m.session_id = :session_id"
     if user_id:
         scope += f" AND {owned_message_scope()}"
+    else:
+        scope += f" AND {not_private_sql('m.session_id')}"
     older_sql = text(
         f"SELECT {columns} FROM {table} m WHERE {scope} "
         "AND (m.timestamp < :ts OR (m.timestamp = :ts AND m.id < :id)) "

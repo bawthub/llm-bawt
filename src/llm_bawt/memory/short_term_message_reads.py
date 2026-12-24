@@ -13,6 +13,8 @@ import time
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from .ownership import not_private_sql
+
 
 def history_owner_clause(params: dict, *, bot_id: str, user_id: str,
                          include_private: bool = False) -> str:
@@ -174,6 +176,9 @@ class ShortTermMessageReadsMixin:
             summary_clauses.append(
                 history_owner_clause(summary_params, bot_id=self.bot_id, user_id=owner)
             )
+        else:
+            raw_clauses.append(not_private_sql())
+            summary_clauses.append(not_private_sql())
 
         with self._backend.engine.connect() as conn:
             raw_rows = conn.execute(
@@ -269,9 +274,9 @@ class ShortTermMessageReadsMixin:
         owner = (
             history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)
             if user_id is not None
-            else None
+            else not_private_sql()
         )
-        owner_sql = f" AND {owner}" if owner else ""
+        owner_sql = f" AND {owner}"
         cols = (
             "id, role, content, timestamp, session_id,"
             " author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start"
@@ -414,7 +419,7 @@ class ShortTermMessageReadsMixin:
         owner = (
             history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)
             if user_id is not None
-            else None
+            else not_private_sql()
         )
         with self._backend.engine.connect() as conn:
             if include_summaries:
@@ -426,8 +431,7 @@ class ShortTermMessageReadsMixin:
                 if since_minutes is not None:
                     params["cutoff"] = time.time() - since_minutes
                     clauses.append("(timestamp >= :cutoff OR role = 'summary')")
-                if owner is not None:
-                    clauses.append(owner)
+                clauses.append(owner)
                 sql = f"""
                     SELECT id, role, content, timestamp, session_id,
                            author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
@@ -460,10 +464,7 @@ class ShortTermMessageReadsMixin:
                 if since_minutes is not None:
                     cutoff = time.time() - since_minutes
                     stmt = stmt.where(self._backend.messages_table.c.timestamp >= cutoff)
-                if owner is not None:
-                    stmt = stmt.where(text(owner).bindparams(
-                        owner_bot=params["owner_bot"], owner_user=params["owner_user"],
-                    ))
+                stmt = stmt.where(text(owner).bindparams(**params))
 
                 with Session(self._backend.engine) as session:
                     rows = session.execute(stmt).fetchall()

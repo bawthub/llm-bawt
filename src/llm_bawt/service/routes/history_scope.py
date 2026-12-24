@@ -17,13 +17,15 @@ MAX_TIMELINE_ANCHORS = 2000
 
 
 def owned_message_scope(alias: str = "m") -> str:
-    """Correlated predicate; caller binds :bot_id and :user_id."""
+    """Correlated predicate; caller binds :bot_id and :user_id.
+
+    Private sessions are never history (TASK-3968)."""
     if alias != "m":
         raise ValueError("Only fixed SQL alias 'm' is supported")
     return (
         "EXISTS (SELECT 1 FROM sessions owner "
         "WHERE owner.id = m.session_id AND owner.bot_id = :bot_id "
-        "AND owner.user_id = :user_id)"
+        "AND owner.user_id = :user_id AND NOT COALESCE(owner.is_private, FALSE))"
     )
 
 

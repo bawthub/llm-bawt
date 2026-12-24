@@ -19,6 +19,7 @@ def load_history_page(
     if limit <= 0:
         return None  # Preserve the legacy unlimited-read contract.
     from ...media.assets import _build_engine
+    from ...memory.ownership import not_private_sql
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
     from .history_pages import _resolve_cursor, _hydrate_window_authors, log
 
@@ -36,6 +37,8 @@ def load_history_page(
             scope.append("(m.summarized IS NULL OR m.summarized = FALSE)")
         if user_id:
             scope.append(owned_message_scope())
+        else:
+            scope.append(not_private_sql("m.session_id"))
         where = " AND ".join(scope)
         params = {"bot_id": bot_id, "user_id": user_id, "session_id": session_id}
         columns = (

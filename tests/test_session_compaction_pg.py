@@ -45,7 +45,8 @@ def engine(private_pg, private_module_db):
     with engine.begin() as conn:
         conn.execute(text("""
             CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT,
-                                   status TEXT, ended_at FLOAT8, started_at FLOAT8)
+                                   status TEXT, ended_at FLOAT8, started_at FLOAT8,
+                                   is_private BOOLEAN NOT NULL DEFAULT FALSE)
         """))
         conn.execute(text("""
             CREATE TABLE messages (
@@ -55,7 +56,7 @@ def engine(private_pg, private_module_db):
             )
         """))
         conn.execute(text("""
-            INSERT INTO sessions VALUES
+            INSERT INTO sessions (id, bot_id, user_id, status, ended_at, started_at) VALUES
               ('closed', :bot, 'owner', 'closed', 50, 1),
               ('live', :bot, 'owner', 'active', NULL, 100),
               ('other', :bot, 'someone-else', 'active', NULL, 100)

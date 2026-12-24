@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from dataclasses import replace
 from contextlib import nullcontext
 from datetime import datetime
 from collections.abc import Iterable, Mapping
@@ -276,6 +277,7 @@ class InterBotDeliveryStore:
             raise ValueError("message is required")
         idem = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
         policy = SessionPolicy(str(session_policy))
+        from .inter_bot_delivery_retry import RETRY_PRODUCER
         from .request_identity import RequestIdentityResolver
         from .sessions.private_prompts import PLACEHOLDER, PRIVATE_PROMPTS, PROMPT_KEY, session_is_private
 
@@ -296,13 +298,16 @@ class InterBotDeliveryStore:
             # a queued delivery could appear between the reset's queue check
             # and its durable thread rotation.
             lock_target(conn, target)
-            session_id = payload.get("session_id")
-            if PROMPT_KEY not in payload and session_is_private(conn, session_id):
+            original, private = payload, False
+            if producer != RETRY_PRODUCER:  # a retry copies an already hidden row
+                payload = {name: value for name, value in payload.items() if name != PROMPT_KEY}
+                private = session_is_private(conn, payload.get("session_id"))
+            if private:
                 # TASK-3968: a private message's words never enter the row.
-                payload = PRIVATE_PROMPTS.hide(
-                    payload, session_id=session_id,
-                    key=f"{target}:{user_message_id}" if user_message_id else None,
-                )
+                payload = PRIVATE_PROMPTS.hide(payload, identity=(
+                    target, idem or user_message_id or uuid.uuid4().hex, sender,
+                    resolved_author.entity_type, resolved_author.entity_id, body,
+                ))
                 values["message"] = PLACEHOLDER
             # Inbox ownership is server execution state, never caller metadata
             # (including on a new retry child).
@@ -313,6 +318,10 @@ class InterBotDeliveryStore:
                 producer=producer, explicit_user=user_message_id,
                 explicit_assistant=assistant_message_id,
             )
+            if private and not duplicate:
+                # Only an admitted request supplies words, never a refused resend.
+                PRIVATE_PROMPTS.hold(payload, original)
+                record = replace(record, private_text=PRIVATE_PROMPTS.text(payload))
             if not duplicate:
                 # After the identity check, so a retried key already accepted
                 # before the gate still gets its receipt. A refusal raises out

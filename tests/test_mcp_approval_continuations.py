@@ -917,3 +917,20 @@ def test_harness_resend_keeps_the_request_id_its_grant_is_bound_to():
     assert before["inter_bot_bridge_request_id"] == after["inter_bot_bridge_request_id"]
     assert before["inter_bot_turn_id"] != after["inter_bot_turn_id"]
     assert before["user_message_id"] != after["user_message_id"]
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_a_busy_private_session_keeps_its_result_out_of_the_steer_queue(monkeypatch, private):
+    """TASK-3968: a steer row would save the result; it waits for idle instead."""
+    from llm_bawt.service import approval_continuations
+
+    steers = []
+    monkeypatch.setattr(approval_continuations, "request_steer", lambda *a: steers.append(a))
+    monkeypatch.setattr(approval_continuations, "is_private_session", lambda _sid: private)
+    store = _store()
+    row = _ready_row(store)
+    service = FakeService()
+    service._turn_log_store = FakeTurnStore(busy="executing", engine=store.engine)
+    asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert service.requests == [] and len(steers) == (0 if private else 1)

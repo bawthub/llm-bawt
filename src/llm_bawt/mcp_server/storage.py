@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
-from llm_bawt.memory.ownership import MemoryAuthority
+from llm_bawt.memory.ownership import MemoryAuthority, not_private_sql
 from llm_bawt.memory.message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.memory.short_term_message_reads import history_owner_clause
@@ -313,7 +313,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                     SELECT id, role, content, timestamp, session_id
                     FROM {backend._messages_table_name}
                     WHERE timestamp >= :cutoff
-                    AND {ownership.message_read_predicate if ownership else 'TRUE'}
+                    AND {ownership.message_read_predicate if ownership else not_private_sql()}
                     ORDER BY timestamp DESC
                     LIMIT :limit
                 """)
@@ -501,6 +501,8 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             clauses.append("timestamp >= :cutoff")
         if user_id is not None:  # TASK-1774: only this user's sessions
             clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id))
+        else:
+            clauses.append(not_private_sql())
         where = " AND ".join(clauses)
         sql = f"""
             SELECT id, role, content, timestamp, session_id,
@@ -551,6 +553,8 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         params: dict[str, Any] = {}
         if user_id is not None:  # TASK-1774: only this user's summaries
             clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id))
+        else:
+            clauses.append(not_private_sql())
         sql = f"""
             SELECT id, role, content, timestamp, session_id,
                    summary_metadata->'session_start' AS summary_start,

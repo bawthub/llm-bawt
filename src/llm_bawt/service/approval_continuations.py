@@ -17,6 +17,7 @@ from ..approval_models import CONT_DELIVERED, CONT_FAILED, CONTINUATION_LEASE_SE
 from ..approval_request_store import _continuation_id
 from ..inter_bot_delivery_retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
+from ..sessions.persistence import is_private_session
 from ..mcp_result_envelope import (
     MCP_RESULT_ENVELOPE_PREFIX, append_reset_guidance, format_mcp_result_envelope,
 )
@@ -474,7 +475,9 @@ async def dispatch_mcp_result_continuation(
         )
         # TASK-1357: also offer the result to the running turn. Delivered only
         # once that steer starts (checked on the next pass); else idle as before.
-        await asyncio.to_thread(request_steer, service, row, prompt)
+        # A private session's result waits for idle: a steer row would save it.
+        if not await asyncio.to_thread(is_private_session, request.session_id):
+            await asyncio.to_thread(request_steer, service, row, prompt)
         delay = _admission_wait_delay(row)
         if delay >= ADMISSION_WAIT_WARN_S:
             log.warning("Approval continuation id=%s still waiting for idle target: %s", row.id, busy)

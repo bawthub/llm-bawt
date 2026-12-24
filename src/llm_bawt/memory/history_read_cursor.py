@@ -64,6 +64,7 @@ _PAGE = text("""
         FROM messages m
         JOIN sessions s ON s.id = m.session_id
          AND s.bot_id = :slug AND s.user_id = :user_id
+         AND NOT COALESCE(s.is_private, FALSE)
         WHERE m.role = 'user' AND m.bot_id = :part
           AND (m.timestamp, m.id) > (:after_ts, :after_id)
           AND m.timestamp < :until
