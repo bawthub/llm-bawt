@@ -118,14 +118,16 @@ def studio(store, monkeypatch):
     media = MagicMock()
     media.upload.return_value = SimpleNamespace(id=ASSET)
     media.stat.return_value = None
-    state = SimpleNamespace(bot="pixel", service=service, media=media)
+    state = SimpleNamespace(bot="pixel", service=service, media=media, gallery=MagicMock())
     monkeypatch.setattr(tools, "_generation_service", service)
     monkeypatch.setattr(tools, "get_media_store", lambda: media)
+    monkeypatch.setattr(tools, "MediaGenerationStore", lambda config: state.gallery)
+    monkeypatch.setattr(tools, "current_turn_id", lambda bot, user: "turn-1")
     monkeypatch.setattr(tools, "resolve_user_id", lambda user: "sam")
     monkeypatch.setattr(tools.availability, "configured_providers", lambda kind: ["grok"])
     monkeypatch.setattr(tools, "bot_is_private", lambda bot: bot == "quiet")
     monkeypatch.setattr(tools, "trusted_caller",
-                        lambda: SimpleNamespace(bot_id=state.bot) if state.bot else None)
+                        lambda: SimpleNamespace(bot_id=state.bot, user_id="sam") if state.bot else None)
     return state
 
 
@@ -148,6 +150,16 @@ def test_a_private_bots_picture_is_marked_as_its_own(studio, store):
     _make(use_my_portrait=True)
     _make()
     assert [c.kwargs["private_bot_id"] for c in studio.media.upload.call_args_list] == ["quiet", "quiet"]
+
+
+def test_a_picture_is_listed_in_studio_and_never_lost_to_that(studio):
+    assert _make(aspect_ratio="2:3")[1]["asset_id"] == ASSET
+    link = studio.gallery.link_picture.call_args
+    assert link.args == (studio.media.upload.return_value,)
+    assert link.kwargs == {"prompt": "on a pier", "provider": "grok", "model": "m", "revised_prompt": None,
+                           "aspect_ratio": "2:3", "resolution": None, "turn_id": "turn-1"}
+    studio.gallery.link_picture.side_effect = RuntimeError("database down")
+    assert _make()[1]["asset_id"] == ASSET
 
 
 @pytest.mark.parametrize("bot, args, reason", [

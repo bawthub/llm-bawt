@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/11"
+SCOPE_VERSION = "bot-purge/12"
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,9 @@ DELETED = (
     owned("session_resumption_receipts"), owned("companion_person_digests"), owned("companion_moments"),
     owned("companion_moment_cursors"), owned("companion_memory_updates"), owned("bot_dreams"),
     owned("topic_watches", reason="The daily report; its reports and told stories cascade with it."),
+    InventorySpec("studio_private_pictures", "media_generations", ("private_bot_id", "asset_id"),
+                  "private_bot_id=:slug AND asset_id IS NOT NULL", "deleted",
+                  "Studio's entries for this private bot's pictures; what the user made in Studio stays."),
     owned("companion_digests", reason="Digests an older release wrote after a rollback; the table is normally absent."),
     # Content provenance (TASK-3307): the bot's turn records, the lineage
     # edges touching them, and its tool-write decisions.

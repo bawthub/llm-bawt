@@ -10,8 +10,9 @@ rows are removed too, then the turn log row itself, so nothing re-injects them.
 
 Other copies of the turn's text go with it: captured provider requests, stored
 large tool results, worker summaries, asked questions, the reply's recording,
-and the text of the queue rows that carried its messages. A queue row itself
-stays as a receipt, and so do approval and changed-file records.
+Studio's entries for the pictures it made, and the text of the queue rows that
+carried its messages. A queue row itself stays as a receipt, and so do approval
+and changed-file records.
 
 Derived rows go too: summaries covering the turn (their other sources are
 marked unsummarized to rebuild), traits and companion moments sourced from the
@@ -35,7 +36,7 @@ from .turn_terminal_protocol import terminal_tools_message_id
 WIPED_TEXT = "[Message deleted]"
 #: Rows that hold a turn's text, keyed by ``turn_id``. Not every install has each.
 _TURN_TEXT_TABLES = ("turn_egress_requests", "worker_lifecycle_records", "chat_pending_questions",
-                     "response_audio")
+                     "response_audio", "media_generations")
 
 
 class TurnNotFound(LookupError):

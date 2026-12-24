@@ -41,6 +41,7 @@ def engine(private_pg, private_module_db):
                 storage_key text, expires_at timestamptz, last_used_at timestamptz,
                 created_at timestamptz NOT NULL DEFAULT now())
         """))
+        conn.execute(text("CREATE TABLE media_generations (id text, asset_id text, private_bot_id text)"))
         conn.execute(text("CREATE TABLE messages (id serial, content text, attachments jsonb)"))
         # A stopped turn: tool card saved, no assistant message.
         conn.execute(text("CREATE TABLE tool_call_records (id serial, attachments_json jsonb, result_text text)"))

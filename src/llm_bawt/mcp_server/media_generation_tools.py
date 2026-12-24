@@ -7,8 +7,8 @@ inline so the calling agent can inspect and refine them.
 Design (see TASK-599)
 ---------------------
 
-This mirrors the Playwright-screenshot path, NOT the Studio
-``/v1/media/generations`` route:
+The picture is stored like a Playwright screenshot, and Studio lists it by
+pointing at that stored picture (TASK-4126):
 
 - The tool returns a FastMCP ``Image`` content block. That block is what the
   model actually *sees* — enabling "make it warmer"-style iteration — and is
@@ -40,10 +40,12 @@ from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_
 from llm_bawt.media import availability
 from llm_bawt.media.asset_kinds import image_format
 from llm_bawt.media.bot_portraits import portrait_store
+from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.service.private_attachments import bot_is_private
+from llm_bawt.utils.config import Config
 
-from .bot_access_identity import trusted_caller
+from .bot_access_identity import current_turn_id, trusted_caller
 from .registry import mcp
 from .tool_access import Access
 
@@ -81,6 +83,16 @@ def may_read_asset(store: Any, asset_id: str) -> bool:
     asset = store.stat(asset_id)
     owner = getattr(asset, "private_bot_id", None)
     return not owner or owner == _caller_bot()
+
+
+def _list_in_studio(asset: Any, **made: Any) -> None:
+    """Studio shows this picture too. Never costs the caller a picture it already has."""
+    try:
+        caller = trusted_caller()
+        turn_id = current_turn_id(caller.bot_id, caller.user_id) if caller else None
+        MediaGenerationStore(Config()).link_picture(asset, turn_id=turn_id, **made)
+    except Exception:
+        logger.exception("generate_image: %s is not listed in Studio", asset.id)
 
 
 @mcp.tool(
@@ -226,6 +238,11 @@ async def generate_image(
     except Exception as e:
         logger.exception("generate_image: media store upload failed")
         return [{"error": f"Generated image but failed to store it: {e}"}]
+    await asyncio.to_thread(
+        _list_in_studio, asset, prompt=prompt, revised_prompt=result.revised_prompt,
+        provider=generated.provider, model=generated.model,
+        aspect_ratio=aspect_ratio, resolution=resolution,
+    )
 
     info = {
         "asset_id": asset.id,
