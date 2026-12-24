@@ -27,6 +27,7 @@ from .owned_thread import finish_in_thread, run_in_thread
 from .private_attachments import has_attachments
 from .turn_admission import turn_start_extensions
 from .turn_attachments import TurnAttachments, agent_attachments
+from .turn_lifecycle import log_prompt
 from .turn_stream_context import EMPTY_RESPONSE_ERROR, EmptyModelReply
 from ..tools.blank_reply import is_blank
 from ..utils.provider_errors import FailedModelReply
@@ -433,7 +434,7 @@ class ChatNonStreamMixin:
                     token_usage=terminal_metadata.token_usage,
                     attachments=terminal_metadata.frozen_attachments(),
                     reasoning=terminal_metadata.reasoning or None,
-                    completion_fields=fields,
+                    completion_fields=fields, abort_cause=terminal_metadata.abort_cause,
                 )
                 terminal_snapshot = result.snapshot
                 try:
@@ -783,6 +784,18 @@ class ChatNonStreamMixin:
                 )
                 outbound_messages = scheduled_notices.apply(outbound_messages)
 
+                # Splice the injected seed into the logged prompt so the turn
+                # log reflects what the harness session received: [system,
+                # ...seed history..., user]. Additive — nothing dropped.
+                _logged_messages = outbound_messages
+                if inject_seed_messages:
+                    _sys = [m for m in outbound_messages if getattr(m, "role", None) == "system"]
+                    _rest = [m for m in outbound_messages if getattr(m, "role", None) != "system"]
+                    _logged_messages = [*_sys, *inject_seed_messages, *_rest]
+
+                if terminal_scope.follower is not None:
+                    log_prompt(self, turn_log_id, _logged_messages, terminal_scope.follower)
+
                 def notice_bridge_event(item):
                     scheduled_notices.observe(item)
                     if terminal_scope.follower is not None:
@@ -836,15 +849,6 @@ class ChatNonStreamMixin:
                         except Exception:
                             log.exception("Failed to record tool calls for turn %s", turn_log_id)
 
-                # Splice the injected seed into the logged prompt so the turn
-                # log reflects what the harness session received: [system,
-                # ...seed history..., user]. Additive — nothing dropped.
-                _logged_messages = outbound_messages
-                if inject_seed_messages:
-                    _sys = [m for m in outbound_messages if getattr(m, "role", None) == "system"]
-                    _rest = [m for m in outbound_messages if getattr(m, "role", None) != "system"]
-                    _logged_messages = [*_sys, *inject_seed_messages, *_rest]
-
                 # Check if cancelled during generation
                 if cancel_event.is_set():
                     log.info("Generation cancelled - newer request received")
@@ -893,11 +897,25 @@ class ChatNonStreamMixin:
                     raise EmptyModelReply(EMPTY_RESPONSE_ERROR)
                 if terminal_scope.follower is not None:
                     terminal_finalizing = True
-                    return commit_protocol_terminal(
+                    winner = commit_protocol_terminal(
                         response=response, tool_context=tool_context, tool_calls=tool_call_details,
                         status="aborted" if cancelled or terminal_metadata.cancelled else "ok",
                         end_reason="aborted" if cancelled or terminal_metadata.cancelled else "stop",
                     )
+                    try:
+                        self._after_turn_ended(
+                            llm_bawt=llm_bawt, turn_id=turn_log_id, response_text=winner,
+                            tool_call_details=(
+                                tool_call_details
+                                or self._extract_agent_backend_tool_calls(llm_bawt=llm_bawt)),
+                            prepared_messages=_logged_messages, user_prompt=user_prompt,
+                            model=model_alias, bot_id=bot_id, user_id=user_id,
+                            elapsed_ms=(time.time() - llm_start_time) * 1000, stream=False,
+                            session_id=terminal_snapshot["history_session_id"], reply_loaded=False,
+                        )
+                    except Exception:
+                        log.exception("After-turn work failed for %s", turn_log_id)
+                    return winner
                 with history_context(thread_binding, task_turn_capability, phase="final"):
                     self._finalize_turn(
                         llm_bawt=llm_bawt,

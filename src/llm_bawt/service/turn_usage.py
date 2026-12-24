@@ -170,8 +170,10 @@ def encode_token_usage(
 class TurnUsageCoordinator:
     """Own latest-snapshot persistence and public live usage payloads."""
 
-    def __init__(self, turn_log_store: Any) -> None:
+    def __init__(self, turn_log_store: Any, follower: Any = None) -> None:
         self._turn_log_store = turn_log_store
+        # The turn's lease holder. Only it may write to a leased turn's row.
+        self._follower = follower
 
     def capture(
         self,
@@ -194,8 +196,15 @@ class TurnUsageCoordinator:
         # a turn_logs row-lock timeout), the bridge run is still going; raising
         # here would end the app's turn as an error the bridge never confirmed.
         # The next checkpoint or finalization rewrites the snapshot.
+        from .turn_execution import TurnExecutionDetached
+
         try:
-            self._turn_log_store.update_turn(turn_id=turn_id, token_usage=snapshot)
+            if self._follower is not None:
+                self._follower.record_progress(token_usage=snapshot)
+            else:
+                self._turn_log_store.update_turn(turn_id=turn_id, token_usage=snapshot)
+        except TurnExecutionDetached:
+            raise  # another owner has this turn; stop observing it
         except Exception as err:
             log.warning("Usage checkpoint for turn %s not persisted (%s: %s); turn continues",
                         turn_id, type(err).__name__, err)

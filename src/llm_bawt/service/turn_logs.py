@@ -565,7 +565,17 @@ class TurnLogStore:
                 # Protocol content, identity and accounting require its lease or
                 # interrupt authority, even before the terminal snapshot exists.
                 # Do not leave an unfenced "enrichment" or timeout-repair bypass.
-                logger.debug("update_turn: protocol-owned row id=%s", turn_id)
+                logger.warning(
+                    "update_turn refused for leased turn %s: %s was not saved", turn_id,
+                    ", ".join(name for name, value in {
+                        "status": status, "latency_ms": latency_ms, "response_text": response_text,
+                        "request_payload": request_payload, "tool_calls": tool_calls,
+                        "error_text": error_text, "assistant_message_id": assistant_message_id,
+                        "agent_session_key": agent_session_key, "agent_request_id": agent_request_id,
+                        "animation": animation, "token_usage": token_usage, "end_reason": end_reason,
+                        "question_id": question_id, "parent_turn_id": parent_turn_id,
+                        "tts_scrubbed": tts_scrubbed, "abort_cause": abort_cause,
+                    }.items() if value is not None) or "nothing")
                 return
             prior_status = row.status
             prior_end_reason = row.end_reason

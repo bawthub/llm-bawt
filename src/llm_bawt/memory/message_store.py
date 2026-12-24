@@ -344,12 +344,16 @@ class MessageRowStore:
         ).on_conflict_do_nothing(index_elements=conflict)
         from contextlib import nullcontext
 
+        from .heard_cut import heard_segments
+
         with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
             conn.execute(statement)
             stored = conn.execute(
                 select(self.table).where(self.table.c.id == message_id).with_for_update()
             ).mappings().one()
-            if any(stored[key] != value for key, value in frozen.items()):
+            if any(stored[key] != value for key, value in frozen.items()
+                   # A retry can find the reply already cut to what was heard.
+                   if not (key == "content" and heard_segments(stored[key], value))):
                 raise TerminalMessageConflict(f"terminal message identity collision: {message_id}")
 
     def upsert(

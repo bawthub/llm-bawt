@@ -284,3 +284,77 @@ def test_lease_loss_after_redis_ack_cannot_record_stale_owner_receipt(projection
 
     run(scenario)
     assert read(protocol.engine, turn).terminal_protocol_state == "published"
+
+
+@pytest.fixture
+def heard_events(monkeypatch):
+    from llm_bawt.sessions import session_events
+
+    published = []
+    monkeypatch.setattr(session_events, "publish_reply_heard", lambda *args: published.append(args))
+    return published
+
+
+@pytest.mark.parametrize("retried", [False, True])
+def test_interruption_before_the_reply_is_saved_cuts_it_and_can_be_undone(
+    projection_case, heard_events, monkeypatch, retried,
+):
+    """TASK-3974: a leased turn saved the whole reply over the interruption."""
+    from llm_bawt.memory.heard_cut import INTERRUPTION_MARK, PENDING_CUTS
+    from llm_bawt.service.heard_reply import keep_full_reply
+
+    protocol, rows, turn, frozen, stream, run = projection_case
+    message_id, full = frozen["assistant_message_id"], frozen["response_text"]
+    PENDING_CUTS.put(message_id, len("immutable"))
+
+    async def scenario(client):
+        if retried:
+            with monkeypatch.context() as patch:
+                patch.setattr(protocol, "mark_history_projected", Mock(side_effect=ConnectionError("lost")))
+                with pytest.raises(ConnectionError):
+                    await project_committed_terminal(protocol, turn, client)
+            expire(protocol.engine, turn)
+        result = await project_committed_terminal(protocol, turn, client)
+        assert result.status is TerminalPublishStatus.PUBLISHED
+
+    run(scenario)
+    heard = f"immutable{INTERRUPTION_MARK}"
+    assert history_rows(rows)[-1]["content"] == heard
+    assert read(protocol.engine, turn).response_text == full
+    assert PENDING_CUTS.take(message_id) is None
+    owner = frozen["completion"]["user_id"]
+    assert [event[:4] for event in heard_events] == [(frozen["completion"]["bot_id"], owner, message_id, heard)]
+    assert keep_full_reply(protocol.engine, frozen["completion"]["bot_id"], message_id, owner)["content"] == full
+    assert history_rows(rows)[-1]["content"] == full
+
+
+def test_interruption_during_the_save_is_not_lost(projection_case, heard_events, monkeypatch):
+    """The cut lands after the row commits but before the save looks for it."""
+    from llm_bawt.memory.heard_cut import INTERRUPTION_MARK, PENDING_CUTS
+    from llm_bawt.service import turn_terminal_projection
+
+    protocol, rows, turn, frozen, stream, run = projection_case
+    save = turn_terminal_projection.project_terminal_history
+
+    def interrupted_save(snapshot, target):
+        save(snapshot, target)
+        PENDING_CUTS.put(frozen["assistant_message_id"], len("immutable"))
+
+    monkeypatch.setattr(turn_terminal_projection, "project_terminal_history", interrupted_save)
+    run(lambda client: project_committed_terminal(protocol, turn, client))
+    assert history_rows(rows)[-1]["content"] == f"immutable{INTERRUPTION_MARK}"
+    assert len(heard_events) == 1
+
+
+def test_a_failed_cut_still_delivers_the_whole_reply(projection_case, monkeypatch):
+    from llm_bawt.service import turn_terminal_projection
+
+    protocol, rows, turn, frozen, stream, run = projection_case
+    monkeypatch.setattr(turn_terminal_projection, "cut_reply_to_heard", Mock(side_effect=OSError("no")))
+
+    async def scenario(client):
+        result = await project_committed_terminal(protocol, turn, client)
+        assert result.status is TerminalPublishStatus.PUBLISHED
+
+    run(scenario)
+    assert history_rows(rows)[-1]["content"] == frozen["response_text"]

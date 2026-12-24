@@ -218,9 +218,10 @@ def test_terminal_preparation_has_no_history_side_effect_and_preserves_tool_inpu
         svc, llm, response_text="answer", tool_context="", tool_call_details=calls,
         token_usage={"input_tokens": 4},
     )
-    assert result == {
+    assert result == {"tool_calls": calls, "terminal": {
         "response_text": "answer", "tool_context": "[Read]\nresult", "token_usage": {"input_tokens": 4},
-    }
+        "advertised_tools": None,
+    }}
     assert calls == original
     llm.finalize_response.assert_not_called()
 
@@ -350,3 +351,64 @@ def test_acknowledged_projection_waits_behind_prior_live_events(monkeypatch):
         project.assert_awaited_once_with("protocol", "turn", subscriber._pub_redis)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_leased_turn_still_compacts_and_writes_the_debug_log(protocol, stream_case, stopped):
+    """TASK-3974: the leased ending skipped everything that follows a saved reply."""
+    from llm_bawt.memory.session_compaction import CompactionWindow
+    from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
+
+    ctx, finalizer, project, _, _ = stream_case
+    svc = type("Service", (TurnLifecycleMixin,), {})()
+    vars(svc).update(vars(ctx.svc))
+    order, tasks, debug = Mock(), [], Mock()
+    svc.config = SimpleNamespace(DEBUG_TURN_LOG=True)
+    svc.submit_task = lambda task: (order.compacted(), tasks.append(task))
+    svc._turn_persistence = lambda turn_id: SimpleNamespace(write_debug_turn=debug)
+    project.side_effect = lambda *args, **kwargs: order.saved()
+    ctx.svc = svc
+    # The loaded pool alone is under the threshold; this reply crosses it.
+    ctx.full_response_holder[0] = "word " * 400
+    ctx.llm_bawt.history_manager = SimpleNamespace(
+        messages=[], compaction=CompactionWindow(threshold=50, target=10))
+    if stopped:
+        protocol.interrupt(ctx.turn_log_id, status="aborted", end_reason="aborted",
+                           response_text="word " * 300)
+
+    finalizer.finalize(prepared_messages=["sent prompt"])
+
+    assert [call[0] for call in order.method_calls] == ["saved", "compacted"]
+    assert tasks[0].payload["session_id"] == ctx.terminal_history_session_id
+    logged = debug.call_args.kwargs
+    assert logged["prepared_messages"] == ["sent prompt"]
+    assert logged["response"] == snapshot(protocol, ctx)["response_text"]
+
+
+def test_the_ending_records_which_tools_the_turn_was_offered(protocol, stream_case):
+    ctx, finalizer, _, _, _ = stream_case
+    ctx.llm_bawt.advertised_tools = {"tools": ["search"], "tool_search_lists": []}
+    finalizer.finalize(prepared_messages=[])
+    payload = json.loads(read(protocol.engine, ctx.turn_log_id).request_json)
+    assert payload["advertised_tools"] == {"tools": ["search"], "tool_search_lists": []}
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case, stream):
+    """Delivery retry reads this to resend a turn a bridge restart cut off."""
+    from agent_bridge.abort_contract import HOST_SHUTDOWN
+    from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
+
+    ctx, finalizer, _, _, _ = stream_case
+    if stream:
+        ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN
+        finalizer.finalize(prepared_messages=[])
+    else:
+        metadata = NonstreamTerminalMetadata(
+            ctx.svc, None, turn_id=ctx.turn_log_id, trigger_message_id=None, bot_id="b", user_id="u", loop=None)
+        metadata.observe({"event": "turn_cancelled", "abort_cause": HOST_SHUTDOWN}, session_id=None)
+        commit_nonstream_terminal(
+            ctx.svc, ctx.llm_bawt, ctx.terminal_follower, status="aborted", end_reason="aborted",
+            response_text="partial", abort_cause=metadata.abort_cause)
+    row = read(protocol.engine, ctx.turn_log_id)
+    assert row.status == "aborted" and restart_abort_cause(row) == HOST_SHUTDOWN

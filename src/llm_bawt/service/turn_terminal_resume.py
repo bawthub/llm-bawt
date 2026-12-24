@@ -190,7 +190,7 @@ def _follow_run(service, loop, evidence, follower) -> None:
         persist_publish_approval=publisher._persist_publish_approval,
         persist_publish_await=publisher._persist_publish_await,
         changed_files=_ResumedChangedFiles(ToolChangedFilesCoordinator(engine), resume.ended),
-        turn_usage=TurnUsageCoordinator(service._turn_log_store),
+        turn_usage=TurnUsageCoordinator(service._turn_log_store, follower),
         # The first process confirmed this run's start and its notices.
         pin_confirmer=_noop_observer(), scheduled_notices=_noop_observer(),
         confirmed_start_reaped=[True],

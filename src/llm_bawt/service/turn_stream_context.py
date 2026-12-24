@@ -112,6 +112,7 @@ class TurnStreamContext:
     # TASK-3843: the plain message chat shows instead of terminal_error_text.
     model_failure: Any = None
     terminal_error_code: str | None = None  # TASK-2836
+    abort_cause: str | None = None  # TASK-1231B: why the bridge itself cancelled
     # TASK-2872: the model's last reply had no text or tool call, even after
     # the silent retry; finalize records end_reason "empty_response".
     empty_response: bool = False

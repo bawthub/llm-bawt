@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from agent_bridge.terminal_publish import TerminalPublishResult, publish_terminal
 
-from .turn_terminal_history import project_terminal_history
+from .turn_terminal_history import cut_reply_to_heard, project_terminal_history
 from .turn_terminal_protocol import TurnTerminalProtocol
+
+log = logging.getLogger(__name__)
 
 
 def terminal_message_rows(engine, bot_id: str):
@@ -51,6 +54,11 @@ async def project_committed_terminal(
             if rows.engine is not protocol.engine:
                 raise ValueError("terminal history and protocol must share the canonical engine")
             await asyncio.to_thread(project_terminal_history, snapshot, rows)
+            try:
+                await asyncio.to_thread(cut_reply_to_heard, snapshot, rows)
+            except Exception:
+                # The whole reply is saved; a lost cut must not block its delivery.
+                log.warning("Heard cut failed for turn %s", turn_id, exc_info=True)
         await asyncio.to_thread(protocol.mark_history_projected, lease)
     if redis is None:
         # Redis was down when the app started. The reply is saved, so the next

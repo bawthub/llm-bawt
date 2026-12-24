@@ -14,6 +14,7 @@ from typing import Any
 import uuid
 
 from sqlalchemy import or_, text
+from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
@@ -184,8 +185,11 @@ class TurnTerminalProtocol:
 
     @staticmethod
     def _row(session: Session, turn_id: str) -> TurnLog:
+        # The logged prompt can be large and most writes here never read it
+        # (every text checkpoint and lease renewal), so it loads on first use.
         row = session.exec(
-            select(TurnLog).where(TurnLog.id == turn_id).with_for_update()
+            select(TurnLog).options(defer(TurnLog.request_json))
+            .where(TurnLog.id == turn_id).with_for_update()
         ).first()
         if row is None or row.terminal_protocol_state is None:
             raise FollowerFenceLost("missing or legacy turn is not protocol recovery work")
@@ -294,6 +298,28 @@ class TurnTerminalProtocol:
             session.add(row)
             session.commit()
 
+    def record_progress(
+        self, lease: FollowerLease, *, request_payload: dict | None = None,
+        token_usage: dict | None = None,
+    ) -> None:
+        """Record what an open turn was sent, or has used so far.
+
+        A turn that is stopped or crashes keeps both: the terminal commit
+        charges the last checkpoint when it brings no usage of its own.
+        """
+        with Session(self.engine) as session:
+            row = self._row(session, lease.turn_id)
+            self._fence(row, lease, _db_now(session))
+            if row.terminal_protocol_state != "open" or row.ended_at is not None:
+                raise FollowerFenceLost("terminal content is immutable")
+            if request_payload is not None:
+                from .turn_termination import request_payload_with_audit
+                row.request_json = request_payload_with_audit(row.request_json, request_payload)
+            if token_usage is not None:
+                row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
+            session.add(row)
+            session.commit()
+
     def commit(self, lease: FollowerLease, **candidate) -> TerminalCommitResult:
         """Commit once under the current owner, or return the existing winner."""
         return self._commit(lease.turn_id, lease=lease, **candidate)
@@ -312,7 +338,7 @@ class TurnTerminalProtocol:
         error_text: str | None = None, completion_fields: dict | None = None,
         tts_tail: dict | None = None, audit_key: str | None = None,
         audit: dict | None = None, abort_cause: str | None = None,
-        connection=None,
+        advertised_tools: dict | None = None, connection=None,
     ) -> TerminalCommitResult:
         if status not in TERMINAL_TURN_STATUSES or not end_reason:
             raise ValueError("terminal commit requires an explicit terminal outcome")
@@ -355,6 +381,11 @@ class TurnTerminalProtocol:
                 row.request_json = merge_audit(
                     row.request_json, audit_key, {**(audit or {}), "settled_at": now.isoformat()},
                 )
+            if advertised_tools:
+                # TASK-3194: names only, so "which tools did this turn see?"
+                # is answerable from the DB.
+                from .turn_termination import merge_audit
+                row.request_json = merge_audit(row.request_json, "advertised_tools", advertised_tools)
             row.status, row.end_reason, row.ended_at = status, end_reason, now
             if response_text is not None:
                 row.response_text = response_text

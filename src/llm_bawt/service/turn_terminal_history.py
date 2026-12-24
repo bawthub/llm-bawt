@@ -1,7 +1,11 @@
 """History projection from the immutable winning terminal snapshot only."""
 from __future__ import annotations
 
+import logging
+
 from ..message_authorship import AuthorReference
+
+log = logging.getLogger(__name__)
 
 
 def project_terminal_history(snapshot: dict, rows) -> None:
@@ -44,3 +48,31 @@ def project_terminal_history(snapshot: dict, rows) -> None:
                 attachments=snapshot.get("attachments"), reasoning=snapshot.get("reasoning"),
                 author=AuthorReference.bot(completion["bot_id"]), connection=connection,
             )
+
+
+def cut_reply_to_heard(snapshot: dict, rows) -> None:
+    """Apply a voice interruption that arrived before the reply was saved.
+
+    Runs right after the reply's row commits. An interruption is always held
+    before it looks for the row, so either it finds the row or this finds it.
+    The turn log keeps the whole reply, which is what an undo restores.
+    """
+    from sqlalchemy import update
+
+    from ..memory.heard_cut import apply_pending_cut, heard_segments
+    from ..sessions.session_events import publish_reply_heard
+
+    message_id, full = snapshot["assistant_message_id"], snapshot.get("response_text") or ""
+    heard = apply_pending_cut(message_id, full)
+    if heard == full:
+        return
+    segments = heard_segments(heard, full)
+    if not segments:
+        log.warning("Heard cut skipped for %s: it is not a cut of the saved reply", message_id)
+        return
+    with rows.engine.begin() as connection:
+        connection.execute(update(rows.table).where(
+            rows.table.c.id == message_id, rows.table.c.role == "assistant",
+        ).values(content=heard))
+    completion = snapshot["completion"]
+    publish_reply_heard(completion["bot_id"], completion["user_id"], message_id, heard, segments)

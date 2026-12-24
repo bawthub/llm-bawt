@@ -23,6 +23,7 @@ class NonstreamTerminalMetadata(TurnStreamPublishMixin):
         self.reasoning = ""
         self.token_usage = None
         self.cancelled = False
+        self.abort_cause = None
 
     def observe(self, item, *, session_id):
         event = item.get("event")
@@ -36,6 +37,7 @@ class NonstreamTerminalMetadata(TurnStreamPublishMixin):
             self.token_usage = item["token_usage"]
         elif event == "turn_cancelled":
             self.cancelled = True
+            self.abort_cause = item.get("abort_cause")
         elif event == "approval_required":
             self.ctx.request = SimpleNamespace(session_id=session_id)
             self._persist_publish_approval(item)
@@ -69,6 +71,9 @@ def prepare_terminal_content(
 ) -> dict:
     """Finish local output before commit; never persist history or accounting.
 
+    ``terminal`` is what the commit freezes; ``tool_calls`` is the turn's calls
+    for the work that follows it.
+
     A projector must never call this helper: client state and adapters belong
     to normal execution, not to replay of the already frozen winning bytes.
     """
@@ -82,11 +87,12 @@ def prepare_terminal_content(
             f"[{call.get('tool') or call.get('name', 'unknown')}]\n{call.get('result', '')}"
             for call in calls
         )
-    return {
+    return {"tool_calls": calls, "terminal": {
         "response_text": response_text,
         "tool_context": tool_context,
         "token_usage": svc._resolve_turn_token_usage(llm_bawt, token_usage),
-    }
+        "advertised_tools": getattr(llm_bawt, "advertised_tools", None),
+    }}
 
 
 def commit_nonstream_terminal(
@@ -95,6 +101,7 @@ def commit_nonstream_terminal(
     tool_call_details: list[dict] | None = None, token_usage: dict | None = None,
     attachments: list[dict] | None = None, reasoning: str | None = None,
     error_text: str | None = None, completion_fields: dict | None = None,
+    abort_cause: str | None = None,
 ):
     """The real nonstream worker commits once, before any history writer."""
     row = svc._turn_log_store.get_turn(follower.lease.turn_id)
@@ -121,7 +128,7 @@ def commit_nonstream_terminal(
                 response_text=response_text if response_text is not None else (row.response_text or ""),
                 tool_context=tool_context, tool_call_details=tool_call_details or [],
                 token_usage=token_usage,
-            )
+            )["terminal"]
         fields = dict(completion_fields or {})
         try:
             fields["changed_files"] = svc._turn_log_store.changed_files_summary(row.id)
@@ -130,7 +137,7 @@ def commit_nonstream_terminal(
         result = follower.protocol.commit(
             follower.lease, status=status, end_reason=end_reason, **content,
             attachments=attachments, reasoning=reasoning, error_text=error_text,
-            completion_fields=fields,
+            completion_fields=fields, abort_cause=abort_cause,
         )
     follower.close()
     return result

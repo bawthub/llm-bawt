@@ -134,7 +134,7 @@ class TurnStreamFinalizer:
         """Finalize persistence and publish the authoritative terminal outcome."""
         ctx = self.ctx
         if getattr(ctx, "terminal_follower", None) is not None:
-            self._finalize_protocol()
+            self._finalize_protocol(prepared_messages=prepared_messages)
             return
         svc = ctx.svc
         end_time = ctx.timing_holder[1] or time.time()
@@ -516,7 +516,7 @@ class TurnStreamFinalizer:
             "ts": time.time(),
         })
 
-    def _finalize_protocol(self) -> None:
+    def _finalize_protocol(self, *, prepared_messages: list[Any]) -> None:
         """Freeze everything before commit; only project the winning snapshot."""
         from .turn_terminal_finalize import prepare_terminal_content
 
@@ -603,14 +603,14 @@ class TurnStreamFinalizer:
                 log.warning("Terminal speech cleanup failed for %s", ctx.turn_log_id)
         try:
             result = follower.protocol.commit(
-                follower.lease, status=status, end_reason=reason, **content,
+                follower.lease, status=status, end_reason=reason, **content["terminal"],
                 reasoning=ctx.reasoning_holder[0] or None,
                 attachments=attachments,
                 error_text=error_text or (
                     json.dumps(ctx.approval_persist_failed_holder[0])
                     if ctx.approval_persist_failed_holder[0] else None
                 ),
-                tts_tail=tail,
+                tts_tail=tail, abort_cause=getattr(ctx, "abort_cause", None),
                 completion_fields={
                     "question_id": question,
                     "approval_id": ctx.approval_id_holder[0],
@@ -626,6 +626,19 @@ class TurnStreamFinalizer:
             log.exception("Protocol terminal commit failed for %s", ctx.turn_log_id)
             return
         self._project_protocol_result(result)
+        start = ctx.timing_holder[0]
+        try:
+            ctx.svc._after_turn_ended(
+                llm_bawt=ctx.llm_bawt, turn_id=ctx.turn_log_id,
+                response_text=result.snapshot["response_text"],
+                tool_call_details=ctx.tool_call_details_holder or content["tool_calls"],
+                prepared_messages=prepared_messages, user_prompt=ctx.user_prompt,
+                model=ctx.model_alias, bot_id=ctx.bot_id, user_id=ctx.user_id,
+                elapsed_ms=((ctx.timing_holder[1] or time.time()) - start) * 1000 if start else 0.0,
+                stream=True, session_id=result.snapshot["history_session_id"], reply_loaded=False,
+            )
+        except Exception:
+            log.exception("After-turn work failed for %s", ctx.turn_log_id)
 
     def _project_protocol_result(self, result) -> None:
         from .turn_terminal_finalize import project_execution_terminal_from_worker

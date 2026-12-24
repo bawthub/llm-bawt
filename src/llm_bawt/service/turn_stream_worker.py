@@ -24,6 +24,7 @@ from .pending_tool_calls import PendingToolCallCorrelator
 from .system_prompt_pin import SessionPinConfirmer, apply_session_pin, pin_backend_kwargs
 from .tool_event_interceptor import ToolEventInterceptor
 from .tool_execution_stamps import ToolExecutionStamps
+from .turn_lifecycle import log_prompt
 from .turn_stream_context import TurnStreamContext
 from .turn_stream_finalize import TurnStreamFinalizer
 from .turn_stream_publish import TurnStreamPublishMixin
@@ -72,7 +73,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
         _publish_event_direct = self._publish_event_direct
         from .tool_changed_files import ToolChangedFilesCoordinator
         _changed_files = ToolChangedFilesCoordinator(ctx.svc._turn_log_store.engine)
-        _turn_usage = TurnUsageCoordinator(ctx.svc._turn_log_store)
+        _turn_usage = TurnUsageCoordinator(
+            ctx.svc._turn_log_store, getattr(ctx, "terminal_follower", None))
         _enrich_attachment_refs = self._enrich_attachment_refs
         _redis_sub = ctx._redis_sub
         _upstream_model = ctx._upstream_model
@@ -319,10 +321,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 _system = [m for m in messages if getattr(m, "role", None) == "system"]
                 _rest = [m for m in messages if getattr(m, "role", None) != "system"]
                 _logged_messages = [*_system, *inject_seed_messages, *_rest]
-            self._update_turn_log(
-                turn_id=turn_log_id,
-                prepared_messages=_logged_messages,
-            )
+            log_prompt(self, turn_log_id, _logged_messages, terminal_follower)
 
             # Log what we're sending to the LLM (verbose mode)
             log.llm_context(messages)
@@ -560,14 +559,15 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         self._turn_log_store.set_error_code(turn_log_id, code)
                     except Exception:
                         log.warning("error_code record failed for %s", turn_log_id)
-                self._update_turn_log(
-                    turn_id=turn_log_id,
-                    status="error",
-                    latency_ms=elapsed_ms,
-                    response_text=full_response_holder[0] or None,
-                    error_text=error_text,
-                    token_usage=_usage_so_far(),
-                )
+                if getattr(ctx, "terminal_follower", None) is None:
+                    self._update_turn_log(
+                        turn_id=turn_log_id,
+                        status="error",
+                        latency_ms=elapsed_ms,
+                        response_text=full_response_holder[0] or None,
+                        error_text=error_text,
+                        token_usage=_usage_so_far(),
+                    )
         finally:
             if not is_agent_backend and "stream_iter" in locals():
                 try:

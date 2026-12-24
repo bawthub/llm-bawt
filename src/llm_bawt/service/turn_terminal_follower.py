@@ -95,9 +95,17 @@ class TerminalFollower:
 
     def write_partial(self, *, text_value: str, reasoning: str | None = None) -> None:
         """Checkpoint observed content under this exact admission lease."""
+        self._checkpoint(self.protocol.write_partial, text_value=text_value, reasoning=reasoning)
+
+    def record_progress(self, *, request_payload: dict | None = None, token_usage: dict | None = None) -> None:
+        """Record the sent prompt or the usage so far under this lease."""
+        self._checkpoint(
+            self.protocol.record_progress, request_payload=request_payload, token_usage=token_usage)
+
+    def _checkpoint(self, write, **fields) -> None:
         self.check()
         try:
-            self.protocol.write_partial(self.lease, text_value=text_value, reasoning=reasoning)
+            write(self.lease, **fields)
         except FollowerFenceLost as exc:
             # A synchronous write can discover lease loss before the heartbeat.
             # No more text, tools or events may leave this observation worker.
@@ -105,10 +113,10 @@ class TerminalFollower:
             raise TurnExecutionDetached() from exc
         except OperationalError:
             # TASK-2402: a transient row lock timeout must not kill a healthy
-            # turn. Each checkpoint carries the full text so far, so the next
+            # turn. Each checkpoint carries the full state so far, so the next
             # one (or the terminal commit) catches up; the heartbeat still
             # owns fence-loss detection.
-            log.warning("Skipped partial checkpoint for turn %s", self.lease.turn_id, exc_info=True)
+            log.warning("Skipped checkpoint for turn %s", self.lease.turn_id, exc_info=True)
 
     def close(self, *, timeout: float = 5.0) -> bool:
         """Stop heartbeats without pretending the provider itself has exited.

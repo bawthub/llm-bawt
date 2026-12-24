@@ -287,6 +287,7 @@ class ToolEventInterceptor:
                 if evt == "turn_cancelled":
                     if getattr(ctx, "terminal_follower", None) is not None:
                         ctx.cancelled_holder[0] = True
+                        ctx.abort_cause = item.get("abort_cause")
                     else:
                         self.svc._update_turn_log(
                             turn_id=self.turn_id, status="aborted", end_reason="aborted",

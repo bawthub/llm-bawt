@@ -576,3 +576,81 @@ def test_released_lease_is_recoverable_now_and_only_by_its_owner(protocol):
         with pytest.raises(FollowerFenceLost):
             stale(first)
     assert protocol.renew(second).token == second.token
+
+
+def _leased(protocol, **overrides):
+    turn = insert_turn(protocol.engine, expired_owner=False, **overrides)
+    row = read(protocol.engine, turn)
+    return turn, FollowerLease(turn, row.follower_owner, row.follower_lease_until)
+
+
+def test_stopped_turn_keeps_its_prompt_and_its_last_usage(protocol):
+    """TASK-3974: both writes used to be refused on every leased turn."""
+    turn, lease = _leased(protocol, request_json=json.dumps(
+        {"messages": [], "bridge_command": {"state": "sending"}}))
+    sent = {"messages": [{"role": "user", "content": "hello"}]}
+    protocol.record_progress(lease, request_payload=sent)
+    protocol.record_progress(lease, token_usage={"input_tokens": 5})
+    protocol.record_progress(lease, token_usage={"input_tokens": 9})
+    frozen = protocol.interrupt(turn, status="aborted", end_reason="aborted").snapshot
+    row = read(protocol.engine, turn)
+    payload = json.loads(row.request_json)
+    assert payload["messages"] == sent["messages"]
+    assert payload["bridge_command"] == {"state": "sending"}
+    assert frozen["completion"]["token_usage"] == {"input_tokens": 9}
+    for late in ({"request_payload": {"messages": []}}, {"token_usage": {"input_tokens": 1}}):
+        with pytest.raises(FollowerFenceLost):
+            protocol.record_progress(lease, **late)
+    assert json.loads(read(protocol.engine, turn).token_usage_json) == {"input_tokens": 9}
+
+
+def test_only_the_lease_holder_records_progress(protocol):
+    turn, lease = _leased(protocol)
+    stale = FollowerLease(turn, "someone-else", lease.expires_at)
+    with pytest.raises(FollowerFenceLost):
+        protocol.record_progress(stale, token_usage={"input_tokens": 1})
+    assert read(protocol.engine, turn).token_usage_json is None
+
+
+def test_live_usage_is_checkpointed_through_the_lease(protocol):
+    from llm_bawt.service.turn_execution import TurnExecutionDetached
+    from llm_bawt.service.turn_usage import TurnUsageCoordinator
+
+    turn, lease = _leased(protocol)
+    refused = Mock(side_effect=AssertionError("unleased write"))
+    follower = SimpleNamespace(record_progress=lambda **fields: protocol.record_progress(lease, **fields))
+    usage = TurnUsageCoordinator(SimpleNamespace(update_turn=refused), follower)
+    seen = dict(turn_id=turn, trigger_message_id=None, bot_id="b", user_id="u", model="m")
+    assert usage.capture(**seen, token_usage={"input_tokens": 3}) is not None
+    assert json.loads(read(protocol.engine, turn).token_usage_json)["input_tokens"] == 3
+
+    follower.record_progress = Mock(side_effect=TurnExecutionDetached())
+    with pytest.raises(TurnExecutionDetached):
+        usage.capture(**seen, token_usage={"input_tokens": 4})
+
+
+def test_checkpoints_do_not_read_the_logged_prompt(protocol):
+    from sqlalchemy import event
+
+    turn, lease = _leased(protocol, request_json=json.dumps({"messages": ["x" * 1000]}))
+    statements = []
+    event.listen(protocol.engine, "before_cursor_execute",
+                 lambda conn, cursor, statement, *rest: statements.append(statement))
+    protocol.write_partial(lease, text_value="so far")
+    protocol.renew(lease)
+    assert statements and not any("request_json" in statement for statement in statements)
+
+
+def test_a_failed_prompt_log_never_fails_the_turn_but_a_lost_lease_ends_it():
+    from llm_bawt.service.turn_execution import TurnExecutionDetached
+    from llm_bawt.service.turn_lifecycle import log_prompt
+
+    svc = SimpleNamespace(_turn_persistence=lambda turn: SimpleNamespace(turn_log_fields=lambda fields: fields))
+    follower = Mock()
+    log_prompt(svc, "t", [{"role": "user", "content": "hi"}], follower)
+    assert follower.record_progress.call_args.kwargs["request_payload"]["messages"]
+    follower.record_progress.side_effect = ConnectionError("db")
+    log_prompt(svc, "t", [], follower)
+    follower.record_progress.side_effect = TurnExecutionDetached()
+    with pytest.raises(TurnExecutionDetached):
+        log_prompt(svc, "t", [], follower)

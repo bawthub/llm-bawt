@@ -393,7 +393,9 @@ class TurnLifecycleMixin:
             extracted.append(entry)
         return extracted
 
-    def _maybe_compact_history(self, llm_bawt, *, bot_id: str, user_id: str) -> None:
+    def _maybe_compact_history(
+        self, llm_bawt, *, bot_id: str, user_id: str, session_id: str | None = None, unloaded_reply: str = "",
+    ) -> None:
         """Queue a compaction when this chat turn may have left its thread over the threshold (TASK-3189).
 
         The window is set only on a chat bot's turn with a maintenance model
@@ -402,6 +404,10 @@ class TurnLifecycleMixin:
         gates the queueing: the task measures and folds the current thread
         alone, read fresh from the DB. One compaction per bot and user is
         queued at a time.
+
+        ``session_id`` is the thread the turn is bound to, when known.
+        ``unloaded_reply`` is a reply saved without passing through the loaded
+        pool, so it is counted here.
         """
         history = getattr(llm_bawt, "history_manager", None)
         window = getattr(history, "compaction", None)
@@ -412,18 +418,22 @@ class TurnLifecycleMixin:
             return
         try:
             from ..memory.session_compaction import raw_conversation_tokens
+            from ..utils.token_estimate import estimate_message_tokens
             from .tasks import create_history_compaction_task
 
-            if raw_conversation_tokens(history.messages) <= window.threshold:
+            size = raw_conversation_tokens(history.messages)
+            if unloaded_reply:
+                size += estimate_message_tokens(unloaded_reply)
+            if size <= window.threshold:
                 return
             pending = self.__dict__.setdefault("_compaction_pending", set())
             if (bot_id, user_id) in pending:
                 return
             pending.add((bot_id, user_id))
             # Pin the thread this turn wrote to, so a /new before the task
-            # runs can't retarget it: the explicit thread, else the one the
-            # history backend resolved for this turn's writes.
-            thread = (getattr(llm_bawt, "_session_id_override", None) or "").strip() or None
+            # runs can't retarget it: the bound or explicit thread, else the
+            # one the history backend resolved for this turn's writes.
+            thread = session_id or (getattr(llm_bawt, "_session_id_override", None) or "").strip() or None
             if thread is None:
                 backend = getattr(history, "_db_backend", None)
                 thread = str(getattr(backend, "last_write_session_id", None) or "").strip() or None
@@ -516,29 +526,6 @@ class TurnLifecycleMixin:
                     parts.append(f"[{name}]\n{result}")
                 tool_context = "\n\n".join(parts)
 
-        # TASK-306 Section B: turn-integrity guard. A bridge/agent turn that
-        # produced a non-trivial narration but recorded ZERO tool calls is
-        # claiming work it may not have done (the "claims work, no tool_use"
-        # bug). We cannot yet reliably separate a legitimate conversational
-        # reply from a fabricated work-claim without a task-bound signal (not
-        # available in this turn path), so we FLAG (warn) rather than reject —
-        # rejecting on this imperfect predicate would drop legitimate no-tool
-        # replies, which violates the same honesty invariant in reverse.
-        # Escalation to reject is gated on a reliable "claims work" predicate.
-        is_bridge_turn = isinstance(getattr(llm_bawt, "client", None), AgentBackendClient)
-        if _is_unbacked_work_claim(
-            is_bridge_turn=is_bridge_turn,
-            tool_call_details=tool_call_details,
-            response_text=response_text,
-        ) and not _turn_has_reset_ack(self.config, turn_id):
-            stripped = response_text.strip()
-            log.warning(
-                "TURN-INTEGRITY: bridge turn %s (bot=%s) finalized with "
-                "non-trivial narration (%d chars) but ZERO tool_use — possible "
-                "fabricated work claim. response_head=%r",
-                turn_id, bot_id, len(stripped), stripped[:160],
-            )
-
         # TASK-2992: the user interrupted playback before this write; store only what they heard.
         # The cut is stored only after the turn log durably holds the whole reply, so no
         # failure can lose text and the cut can be undone (TASK-3893). A private turn
@@ -571,7 +558,52 @@ class TurnLifecycleMixin:
         if stored_text != response_text:
             from ..sessions.session_events import publish_reply_heard
             publish_reply_heard(bot_id, user_id, assistant_message_id, stored_text, segments)
-        self._maybe_compact_history(llm_bawt, bot_id=bot_id, user_id=user_id)
+        self._after_turn_ended(
+            llm_bawt=llm_bawt, turn_id=turn_id, response_text=response_text,
+            tool_call_details=tool_call_details, prepared_messages=prepared_messages,
+            user_prompt=user_prompt, model=model, bot_id=bot_id, user_id=user_id,
+            elapsed_ms=elapsed_ms, stream=stream,
+        )
+
+    def _after_turn_ended(
+        self, *, llm_bawt, turn_id: str, response_text: str, tool_call_details: list[dict],
+        prepared_messages: list, user_prompt: str, model: str, bot_id: str, user_id: str,
+        elapsed_ms: float, stream: bool, session_id: str | None = None, reply_loaded: bool = True,
+    ) -> None:
+        """What every ended turn with a reply does once the reply is saved.
+
+        ``reply_loaded`` is False when the reply was written straight to the
+        database, so the bot's loaded history doesn't hold it yet.
+        """
+        if not response_text:
+            return
+        # TASK-306 Section B: turn-integrity guard. A bridge/agent turn that
+        # produced a non-trivial narration but recorded ZERO tool calls is
+        # claiming work it may not have done (the "claims work, no tool_use"
+        # bug). We cannot yet reliably separate a legitimate conversational
+        # reply from a fabricated work-claim without a task-bound signal (not
+        # available in this turn path), so we FLAG (warn) rather than reject —
+        # rejecting on this imperfect predicate would drop legitimate no-tool
+        # replies, which violates the same honesty invariant in reverse.
+        # Escalation to reject is gated on a reliable "claims work" predicate.
+        is_bridge_turn = isinstance(getattr(llm_bawt, "client", None), AgentBackendClient)
+        if _is_unbacked_work_claim(
+            is_bridge_turn=is_bridge_turn,
+            tool_call_details=tool_call_details,
+            response_text=response_text,
+        ) and not _turn_has_reset_ack(self.config, turn_id):
+            stripped = response_text.strip()
+            log.warning(
+                "TURN-INTEGRITY: bridge turn %s (bot=%s) finalized with "
+                "non-trivial narration (%d chars) but ZERO tool_use — possible "
+                "fabricated work claim. response_head=%r",
+                turn_id, bot_id, len(stripped), stripped[:160],
+            )
+
+        self._maybe_compact_history(
+            llm_bawt, bot_id=bot_id, user_id=user_id, session_id=session_id,
+            unloaded_reply="" if reply_loaded else response_text,
+        )
 
         if stream:
             log.llm_response(response_text, elapsed_ms=elapsed_ms)
@@ -587,6 +619,24 @@ class TurnLifecycleMixin:
                 user_id=user_id,
                 tool_calls=tool_call_details,
             )
+
+
+def log_prompt(svc, turn_id: str, prepared_messages: list, follower=None) -> None:
+    """Save what this turn sent to the model. Never fails the turn."""
+    if follower is None:
+        svc._update_turn_log(turn_id=turn_id, prepared_messages=prepared_messages)
+        return
+    from .turn_execution import TurnExecutionDetached
+
+    try:
+        fields = svc._turn_persistence(turn_id).turn_log_fields({
+            "request_payload": {"messages": [_message_to_dict(msg) for msg in prepared_messages]},
+        })
+        follower.record_progress(request_payload=fields["request_payload"])
+    except TurnExecutionDetached:
+        raise
+    except Exception as e:
+        log.warning("Could not log the prompt for turn %s: %s", turn_id, e)
 
 
 def _write_debug_turn_log(
