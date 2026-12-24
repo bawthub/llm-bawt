@@ -119,3 +119,18 @@ def test_an_unsigned_call_creates_nothing(app, monkeypatch, call):
     monkeypatch.setattr(tools, "current_task_turn_context", unsigned)
     assert call()["error"] == "unauthorized"
     assert app.calls == []
+
+
+@pytest.mark.parametrize("avatar, locked, refused", [
+    ("http://192.0.2.7/relay/0?turn=off", True, True),
+    (" https://example.test/a.png", True, True),
+    ("http://192.0.2.7/a.png", False, False),
+    ("📄", True, False),
+    ("data:image/png;base64,AAAA", True, False),
+])
+def test_a_locked_bot_cant_have_the_app_fetch_an_avatar(app, monkeypatch, avatar, locked, refused):
+    """TASK-4073: the app requests a web avatar from the home network."""
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: locked)
+    result = _create(avatar=avatar)
+    assert (result.get("error") == "computer_access_off") is refused
+    assert bool(app.calls) is not refused  # a refusal saves nothing

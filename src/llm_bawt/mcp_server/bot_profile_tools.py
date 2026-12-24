@@ -103,6 +103,21 @@ def _denied() -> str:
     return _error("access_denied", "no such editable bot")
 
 
+async def _held_avatar(avatar: Any) -> str | None:
+    """Refuse an avatar the app would fetch while computer access is off (TASK-4073).
+
+    The app requests it from the home network, so a locked bot could reach a
+    device through it. Refused before saving: a stored one is fetched later.
+    """
+    from llm_bawt.computer_access import tools_held
+    from llm_bawt.media.avatar import is_fetched
+
+    if isinstance(avatar, str) and is_fetched(avatar) and await asyncio.to_thread(tools_held):
+        return _error("computer_access_off", "computer access is off, so an avatar can't be a web "
+                      "address; nothing was saved. Use an emoji.")
+    return None
+
+
 def _same(field: str, left: Any, right: Any) -> bool:
     if field == TAGS:
         return sorted(left or []) == sorted(right or [])
@@ -371,6 +386,9 @@ async def bots_profile_patch(
     invalid = _validate(changes, reason, expected)
     if invalid is not None:
         return invalid
+    held = await _held_avatar(changes.get("avatar"))
+    if held is not None:
+        return held
     if BACKEND in changes and changes[BACKEND] is not None:
         changes = {**changes, BACKEND: changes[BACKEND].strip().lower()}
         try:
