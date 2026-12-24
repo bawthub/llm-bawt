@@ -83,6 +83,28 @@ def test_head_is_the_row_the_claim_takes_next(rig):
     assert _queue(rig, rig.agent)["waiting"]["head"]["id"] == resume
 
 
+def test_a_delayed_control_row_does_not_hide_the_row_that_goes_next(rig):
+    """TASK-3991: the claim skips a backed-off control row, so the page does too."""
+    from llm_bawt.delivery.control_lane import ControlClaim
+
+    def claimable_control():
+        with rig.engine.begin() as conn:
+            row = ControlClaim.load_head(conn, rig.agent)
+            return row and row["id"]
+
+    delayed = _enqueue(rig, rig.agent, "delayed control", lane="'control'",
+                       available_at="now() + interval '1 hour'")
+    assert _queue(rig, rig.agent)["waiting"]["head"]["id"] == delayed
+
+    normal = _enqueue(rig, rig.agent, "ready normal")
+    assert claimable_control() is None
+    assert _queue(rig, rig.agent)["waiting"]["head"]["id"] == normal
+
+    ready = _enqueue(rig, rig.agent, "ready control", lane="'control'")
+    assert claimable_control() == ready
+    assert _queue(rig, rig.agent)["waiting"]["head"]["id"] == ready
+
+
 def test_another_persons_waiting_message_has_no_preview(rig):
     from llm_bawt.delivery.queue_view import delivery_queues
 

@@ -30,7 +30,8 @@ _WAITING_SQL = """
     GROUP BY target_bot_id
 """
 
-# The queued row the claim takes next: a control row, else the claim's own order.
+# The queued row the claim takes next: a ready control row, else the claim's own
+# order. The claim skips a delayed control row, so it never hides other work.
 _HEAD_SQL = f"""
     SELECT DISTINCT ON (target_bot_id)
         target_bot_id, id, sender_bot_id, author_entity_type, author_entity_id,
@@ -39,7 +40,9 @@ _HEAD_SQL = f"""
         (metadata_json -> 'prompt_schedule') IS NOT NULL AS prompt_schedule
     FROM inter_bot_deliveries d
     WHERE status = 'QUEUED' AND target_bot_id = ANY(:bots)
-    ORDER BY target_bot_id, (lane = 'control') DESC, {HEAD_ORDER}
+    ORDER BY target_bot_id,
+        CASE WHEN lane <> 'control' THEN 1 WHEN available_at <= CURRENT_TIMESTAMP THEN 0 ELSE 2 END,
+        {HEAD_ORDER}
 """
 
 _IN_FLIGHT_SQL = """
