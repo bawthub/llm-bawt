@@ -20,7 +20,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Annotated, Any, Literal
@@ -30,6 +29,7 @@ from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
+from llm_bawt.task_refs import short_task_ref
 from .registry import mcp
 from .task_api import path_id
 
@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 _APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
 _TIMEOUT_S = 30.0
 _MISFIRE_GRACE_S = 604800
-_TASK_RE = re.compile(r"^TASK-\d+$")
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 
 
@@ -93,8 +92,8 @@ async def short_task_id(ref: str | None) -> str | None:
     """``TASK-N`` for a ``TASK-N`` or a cuid BawtHub knows; None otherwise."""
     if not ref:
         return None
-    if _TASK_RE.match(ref):
-        return ref
+    if short := short_task_ref(ref):
+        return short
     try:
         from .task_api import api_get
 
@@ -102,8 +101,7 @@ async def short_task_id(ref: str | None) -> str | None:
     except Exception:
         logger.debug("No shortId for %s", ref, exc_info=True)
         return None
-    short = str((found or {}).get("shortId") or "").strip().upper() if isinstance(found, dict) else ""
-    return short if _TASK_RE.match(short) else None
+    return short_task_ref(found.get("shortId")) if isinstance(found, dict) else None
 
 
 async def task_owner(task: str) -> str | None:
@@ -250,8 +248,8 @@ async def schedule_wakeup(
     refusal = _target_refusal(target, bot)
     if refusal:
         return _error("refused", refusal)
-    task = task_id.strip().upper() if task_id and task_id.strip() else None
-    if task and not _TASK_RE.match(task):
+    task = short_task_ref(task_id)
+    if task is None and (task_id or "").strip():
         return _error("invalid_request", "task_id must look like TASK-123")
     if task is None:
         task = await short_task_id(await asyncio.to_thread(current_turn_task))

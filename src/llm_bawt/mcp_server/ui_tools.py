@@ -11,6 +11,7 @@ import logging
 
 from llm_bawt import ui_navigation as nav
 from llm_bawt.bot_access import BotAccessError
+from llm_bawt.task_refs import task_ref
 
 from .registry import mcp
 
@@ -66,7 +67,7 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
     if task is not None and str(task).strip():
         # A card opens as its popup over the user's current page (TASK-3705);
         # any path is ignored so the page under it stays.
-        ref = nav.clean_task(task)
+        ref = task_ref(task)
         if ref is None:
             return {"error": "task must be a TASK-N or task id"}
         clean = ""

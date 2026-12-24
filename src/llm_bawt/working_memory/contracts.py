@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from ..task_refs import task_ref
+
 OPEN_STATUSES = ("planned", "active", "blocked")
 ARCHIVED_STATUSES = ("done", "cancelled")
 STATUSES = OPEN_STATUSES + ARCHIVED_STATUSES
@@ -31,8 +33,7 @@ MAX_REF_EXCERPT = 200
 REF_KEYS = ("kind", "id", "label", "excerpt")
 
 # Same shape BawtHub accepts for a task reference (taskConversationValidation.ts).
-_TASK_REF = re.compile(r"^(?:TASK-\d+|[A-Za-z0-9][A-Za-z0-9_-]{0,63})$", re.IGNORECASE)
-_SHORT_TASK_REF = re.compile(r"^TASK-\d+$", re.IGNORECASE)
+_TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _CANONICAL_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 # Fields a caller may change after create. ``kind`` and ``initiative_task_id``
@@ -185,9 +186,9 @@ def normalize_refs(value: Any) -> list[dict[str, str]]:
 def normalize_task_ref(value: Any) -> str:
     """Format check only; the task's existence is not looked up (slice 1)."""
     ref = str(value or "").strip()
-    if not _TASK_REF.fullmatch(ref):
+    if not _TASK_ID.fullmatch(ref):
         raise _invalid("initiative_task_id must be a task key (TASK-N or a task id)")
-    return ref.upper() if _SHORT_TASK_REF.fullmatch(ref) else ref
+    return task_ref(ref) or ref
 
 
 def canonical_json(value: Any) -> str:

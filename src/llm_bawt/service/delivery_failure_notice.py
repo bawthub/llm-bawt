@@ -27,6 +27,7 @@ from ..bot_tags import BehaviorTag, sql_allowed
 from ..bot_types import normalize_bot_type
 from ..inter_bot_failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
+from ..task_refs import task_ref
 from ..utils.db import is_postgresql, prefer_indexes
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .delivery_cancel_notice import PassResult
@@ -126,7 +127,6 @@ _SELECT = """
     LEFT JOIN turn_logs t ON t.id=CASE WHEN d.delivery_mode='steer'
                                      THEN d.target_turn_id ELSE d.turn_id END
 """
-_SAFE_TASK = re.compile(r"(?:TASK-[0-9]+|c[a-z0-9]{20,40})\Z")
 _SAFE_DELIVERY = re.compile(r"delivery-[0-9a-f]{32}\Z")
 
 
@@ -293,10 +293,9 @@ class FailureNoticePump:
         metadata = row["metadata_json"] or {}
         original = ((metadata.get("manual_retry_of") or metadata.get("restart_retry_of"))
                     if metadata.get("_request_identity_producer") == "retry" else None)
-        task = row["task_id"] or ""
         return {
             "worker_bot_id": row["target_bot_id"],
-            "task_id": task if _SAFE_TASK.fullmatch(task) else "unavailable",
+            "task_id": task_ref(row["task_id"]) or "unavailable",
             "delivery_id": row["id"],
             "original_delivery_id": original if isinstance(original, str) and _SAFE_DELIVERY.fullmatch(original) else row["id"],
             # Stable fallback identity remains inspectable even before a turn

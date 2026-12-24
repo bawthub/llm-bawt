@@ -18,6 +18,7 @@ from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidId
 from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 from .owned_thread import run_in_thread
+from .turn_admission import lock_target
 
 
 class MaintenanceQueue:
@@ -97,8 +98,7 @@ class MaintenanceQueue:
 
     def _pending(self, target):
         with self.store.engine.begin() as conn:
-            if conn.dialect.name == "postgresql":
-                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:target))"), {"target": target})
+            lock_target(conn, target)
             head = load_claim_head(conn, target, self.store.config)
             if not head or head["status"] != "QUEUED":
                 return None
@@ -112,8 +112,7 @@ class MaintenanceQueue:
 
     def _release(self, target, delivery_id, source_id):
         with self.store.engine.begin() as conn:
-            if conn.dialect.name == "postgresql":
-                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:target))"), {"target": target})
+            lock_target(conn, target)
             head = conn.execute(text(
                 "SELECT * FROM inter_bot_deliveries WHERE id=:id AND status='QUEUED'"
             ), {"id": delivery_id}).mappings().first()

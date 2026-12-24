@@ -28,9 +28,10 @@ from agent_bridge.shared_tls import shared_tls
 from llm_bawt.bawthub_auth import service_auth
 from llm_bawt.mcp_server.task_api import API_PREFIX, BASE_URL
 from llm_bawt.mcp_server.task_association import _INTERNAL_URL
+from llm_bawt.task_refs import is_cuid, task_ref
 
 from .contracts import (
-    CUID, MAX_SOURCE_RECORDS, TASK_REF, Evidence, EvidenceBatch, RecallError, RecallScope, SourceProvider,
+    MAX_SOURCE_RECORDS, Evidence, EvidenceBatch, RecallError, RecallScope, SourceProvider,
 )
 from .excerpts import focused_window, term_coverage
 from .http import BoundedHTTP
@@ -124,7 +125,7 @@ class TaskSource(SourceProvider):
                 or not isinstance(payload.get("results"), list) or len(payload["results"]) > MAX_TASKS):
             raise RecallError("source_unavailable")
         found = tuple(row.get("id") if isinstance(row, dict) else None for row in payload["results"])
-        if any(not isinstance(ref, str) or not TASK_REF.fullmatch(ref) for ref in found):
+        if any(task_ref(ref) is None for ref in found):
             raise RecallError("source_unavailable")
         return tuple(dict.fromkeys(named + found)), payload["mode"]
 
@@ -228,12 +229,12 @@ class TaskSource(SourceProvider):
         # Semantic candidates intentionally lack assignment. Fetch it
         # before admitting any task content to the utility model.
         row = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/tasks/{ref}", byte_limit=RESPONSE_BYTES)
-        if not isinstance(row, dict) or not CUID.fullmatch(str(row.get("id", ""))):
+        if not isinstance(row, dict) or not is_cuid(row.get("id")):
             raise RecallError("source_unavailable")
         if not await self._authorized(reader, row, scope):
             return None
         short_id = row.get("shortId")
-        if not isinstance(short_id, str) or not TASK_REF.fullmatch(short_id):
+        if task_ref(short_id) is None:
             raise RecallError("source_unavailable")
         if not all(isinstance(row.get(k), str) for k in ("title", "status")):
             raise RecallError("source_unavailable")
@@ -247,7 +248,7 @@ class TaskSource(SourceProvider):
             return False
         if row.get("projectId"):
             project_id = str(row["projectId"])
-            if not CUID.fullmatch(project_id):
+            if not is_cuid(project_id):
                 return False
             project = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/projects/{project_id}")
             if not isinstance(project, dict):
@@ -336,7 +337,7 @@ class TaskDetailSource(TaskSource):
                 # task's: an excluded or unknown author is withheld, not shown.
                 result.withheld += 1
                 continue
-            if not isinstance(review_id, str) or not CUID.fullmatch(review_id):
+            if not is_cuid(review_id):
                 result.withheld += 1
                 continue
             stage, verdict = _text(review.get("stage"))[:16], _text(review.get("verdict"))[:24]

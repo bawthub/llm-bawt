@@ -259,15 +259,6 @@ def test_task_opens_the_card_popup_in_place_without_a_path(monkeypatch):
     assert sent[0]["task"] == "TASK-12" and sent[0]["path"] == ""
 
 
-@pytest.mark.parametrize("raw,expected", [
-    ("TASK-3705", "TASK-3705"), ("task-7", "TASK-7"),
-    ("cm1abcdefghijklmnopqrstu", "cm1abcdefghijklmnopqrstu"),
-    ("/tasks/tasks/TASK-1", None), ("TASK-", None), ("", None),
-])
-def test_clean_task(raw, expected):
-    assert nav.clean_task(raw) == expected
-
-
 def test_tool_refuses_a_bad_task_or_no_target(monkeypatch):
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
     sent = _tool(monkeypatch)

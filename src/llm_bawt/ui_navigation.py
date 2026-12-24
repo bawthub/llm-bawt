@@ -50,7 +50,6 @@ EVENT_TTL_SECONDS = 30
 
 #: A task card ref: TASK-N or a cuid (TASK-3705). The tab opens that card's
 #: popup over whatever page it shows instead of moving to a page.
-_TASK_REF = re.compile(r"^(?:TASK-\d{1,9}|c[a-z0-9]{20,40})$", re.I)
 _REQUEST_ID = re.compile(r"^[0-9a-f]{32}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f\\]")
 
@@ -95,14 +94,6 @@ def clean_path(raw: str) -> str | None:
     if decoded == "/api" or decoded.startswith("/api/"):
         return None
     return path
-
-
-def clean_task(raw: str) -> str | None:
-    """Return ``TASK-N`` (upper-cased) or a cuid as given; None for anything else."""
-    ref = (raw or "").strip()
-    if not _TASK_REF.match(ref):
-        return None
-    return ref.upper() if ref[:5].upper() == "TASK-" else ref
 
 
 def new_event(*, bot_id: str, user_id: str, path: str, reason: str | None,
