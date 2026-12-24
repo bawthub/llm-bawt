@@ -18,7 +18,7 @@ import secrets
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.runtime_settings import BotProfile, RuntimeSetting
@@ -133,6 +133,20 @@ class SigningStore(IntegrationStore):
             self._write_health(conn, bot_id, {"outbound_at": _now(),
                                               "inbound_at": prior.get("pending_inbound_at") if proven else None})
             notify_in_transaction(conn, "nextcloud_talk")
+
+    def clear_change_history(self) -> int:
+        """Remove the signing secrets older versions copied into the profile change history.
+
+        Every bot's rows, whatever its profile holds now: a reconnected,
+        disconnected or deleted bot can have them too. Nothing reads these copies.
+        """
+        with self._store.engine.begin() as conn:
+            return conn.execute(text("""
+                UPDATE bot_profile_changes
+                SET changes = changes #- '{nextcloud_config,before,secret}' #- '{nextcloud_config,after,secret}'
+                WHERE changes #> '{nextcloud_config,before,secret}' IS NOT NULL
+                   OR changes #> '{nextcloud_config,after,secret}' IS NOT NULL
+            """)).rowcount
 
     def bots_with_plaintext(self) -> list[str]:
         """Bots whose profile still holds a signing secret in plain text."""
@@ -320,6 +334,18 @@ def match_pending(room_token: str, signature: str, random: str, body: bytes) -> 
         return default_store().match_pending(room_token, signature, random, body)
     except Exception:  # noqa: BLE001 - treat as no pending match
         return None
+
+
+def clear_change_history(config) -> None:
+    """Run :meth:`SigningStore.clear_change_history` at startup; a failure is retried at the next one."""
+    try:
+        store = SigningStore(config)
+        cleared = store.clear_change_history() if store.available else 0
+    except Exception as exc:  # noqa: BLE001 - startup continues
+        logger.warning("Could not clear Talk signing secrets from the bot change history (%s)", type(exc).__name__)
+        return
+    if cleared:
+        logger.info("Cleared Talk signing secrets from %d bot change record(s)", cleared)
 
 
 def encrypt_plaintext_secrets(config) -> int:

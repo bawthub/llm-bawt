@@ -164,8 +164,10 @@ async def lifespan(app):
         log.info("ollama routes: %s", sync_routes(model_engine))
     except Exception:  # rolled back whole: the saved routes still work as they were
         log.exception("Ollama route sync failed; keeping the saved routes")
-    # TASK-3996: older versions stored Talk signing secrets in the bot profile.
-    from ..integrations.nextcloud.signing import encrypt_plaintext_secrets
+    # TASK-3996: older versions stored Talk signing secrets in the bot profile
+    # and copied them into its change history.
+    from ..integrations.nextcloud.signing import clear_change_history, encrypt_plaintext_secrets
+    await asyncio.to_thread(clear_change_history, config)
     if await asyncio.to_thread(encrypt_plaintext_secrets, config):
         invalidate_bots_cache()  # drop the copies read before the move
     normalized_catalog = ModelCatalogStore(model_engine).load()

@@ -211,6 +211,11 @@ def test_an_unreadable_encrypted_secret_keeps_the_leftover_plaintext_one(env, mo
     assert profile(env)["secret"] == OLD and raw_settings(env) == before
 
 
+def test_a_failed_history_cleanup_does_not_stop_startup(env, caplog):
+    signing.clear_change_history(None)  # this database has no change history table
+    assert "Could not clear" in caplog.text and "UPDATE" not in caplog.text
+
+
 def test_disconnect_during_verification_fences_the_commit(env):
     env.fake.hook = lambda: env.bindings.disconnect("test-bot")
     with pytest.raises(SetupError, match="reconnect_superseded"):
