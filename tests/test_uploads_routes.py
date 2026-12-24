@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -707,4 +708,5 @@ def test_post_unexpected_error_does_not_echo_its_text(
     )
 
     assert resp.status_code == 500
-    assert resp.json() == {"detail": "upload failed (RuntimeError); see the app log"}
+    detail = resp.json()["detail"]
+    assert re.fullmatch(r"upload failed \(RuntimeError, ref \w+\); see the app log", detail)

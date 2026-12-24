@@ -10,6 +10,7 @@ import openai
 import pytest
 from fastapi import HTTPException
 
+from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.models.message import Message
@@ -36,12 +37,12 @@ def _rate_limited(*_args, **_kwargs):
 
 def _client(cls):
     client = _bare(cls)
-    client.config = SimpleNamespace(
-        TEMPERATURE=0.5, TOP_P=1.0, SYSTEM_MESSAGE=None, VERBOSE=False, NO_STREAM=False)
+    LLMClient.__init__(client, "m", SimpleNamespace(
+        TEMPERATURE=0.5, TOP_P=1.0, SYSTEM_MESSAGE=None, VERBOSE=False, NO_STREAM=False,
+        PLAIN_OUTPUT=True), {"type": "openai"})
     client.client = Mock()
     client.client.responses.create.side_effect = _rate_limited
     client._chat_create_with_fallback = _rate_limited
-    client.model_definition = {"type": "openai"}
     client.begin_turn_usage = lambda: None
     return client
 

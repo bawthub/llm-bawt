@@ -9,6 +9,8 @@ import httpx
 import pytest
 from mcp.server.mcpserver import Image
 
+# Load the server first: it registers attachment_tools itself.
+from llm_bawt.mcp_server import server as _server  # noqa: F401
 from llm_bawt.mcp_server import attachment_tools
 from llm_bawt.mcp_server.task_images import ImageRefError
 

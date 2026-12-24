@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -69,13 +70,13 @@ def follow(monkeypatch):
         monkeypatch.setattr(media, "_get_store", lambda: store)
         monkeypatch.setattr(media, "_get_storage", Storage)
         monkeypatch.setattr(media, "_get_video_client", lambda _p: client)
-        monkeypatch.setattr(media.time, "monotonic", lambda: clock["now"])
+        # Only this module's clock: the event loop keeps the real one.
+        monkeypatch.setattr(media, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+        monkeypatch.setattr(media.asyncio, "sleep", sleep)
 
         async def scenario():
             await media.resume_generations()
-            tasks = list(media._poll_tasks.values())
-            monkeypatch.setattr(media.asyncio, "sleep", sleep)
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*media._poll_tasks.values())
 
         asyncio.run(scenario())
         return pauses

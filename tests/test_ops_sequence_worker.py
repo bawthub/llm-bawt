@@ -221,7 +221,7 @@ def test_reconciliation_retains_ledger_and_never_replays(tmp_path, monkeypatch, 
         container.status = "exited"
     elif state == "unconfirmed":
         from llm_bawt.ops.worker_launch import Liveness
-        launcher = executor._launcher_for(snapshot)
+        launcher = executor._launcher
         monkeypatch.setattr(launcher, "probe", lambda **kwargs: Liveness.START_UNCONFIRMED)
     result = executor.reconcile(job_id=JOB, snapshot=snapshot, output_tail_bytes=1)
     assert result.state == ("running" if state == "running" else "lost")
