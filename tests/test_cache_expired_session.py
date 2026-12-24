@@ -107,6 +107,9 @@ def rows(monkeypatch):
         def get_scope_settings(self, scope_type, scope_id):
             return dict(stored.get((scope_type, scope_id), {}))
 
+        def get_value(self, scope_type, scope_id, key):
+            return self.get_scope_settings(scope_type, scope_id).get(key)
+
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsStore", Store)
     monkeypatch.setattr(expiry_module, "session_cache_expiry",
                         lambda *_a, **_kw: CacheExpiry(LAST_USE, 300, "t1"))

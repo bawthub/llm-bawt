@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from sqlalchemy import BigInteger, Boolean, String, Text
 
 from llm_bawt.profiles import EntityProfile
@@ -61,11 +63,15 @@ def test_additive_tool_call_identifiers_are_unbounded(monkeypatch):
 
     monkeypatch.setattr(turn_log_schema.SQLModel.metadata, "create_all", lambda **kwargs: None)
 
+    empty_catalog = MagicMock()  # iterates as no rows
+    empty_catalog.scalar_one.return_value = False
+
     class Recorder:
         statements: list[str] = []
 
-        def execute(self, statement):
+        def execute(self, statement, _params=None):
             self.statements.append(str(statement))
+            return empty_catalog
 
     recorder = Recorder()
     bootstrap_turn_log_schema(recorder)
