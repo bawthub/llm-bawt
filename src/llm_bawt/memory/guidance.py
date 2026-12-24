@@ -270,11 +270,11 @@ def _decider(conn, decided_by: str, owner: str) -> None:
                        {"u": decided_by}).first()
     if bot is None:
         from ..bot_slug_aliases import _exists
+        from ..utils.bot_partition import storage_id_sql
         if _exists(conn):
             # Retired slugs are stored as their storage IDs (old_slug).
             bot = conn.execute(text(
-                "SELECT 1 FROM bot_slug_aliases WHERE old_slug = COALESCE(NULLIF("
-                "regexp_replace(lower(:u), '[^a-z0-9_]', '', 'g'), ''), 'default')"),
+                f"SELECT 1 FROM bot_slug_aliases WHERE old_slug = {storage_id_sql(':u')}"),
                 {"u": decided_by}).first()
     if bot is not None:
         raise PermissionError("a bot cannot decide guidance")

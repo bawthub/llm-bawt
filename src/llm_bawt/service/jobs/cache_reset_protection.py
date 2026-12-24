@@ -7,6 +7,8 @@ from sqlalchemy import text
 
 from agent_bridge.prompt_cache_clock import prompt_cache_clock, sdk_session_ref
 
+from ...utils.bot_partition import storage_id_sql
+
 CACHE_WRITE_HOLD = "observed native cache write protection window"
 _WINDOW_MS = 3_600_000
 
@@ -20,7 +22,7 @@ _RECENT_WRITE = text("""
                THEN CAST(tl.token_usage_json AS jsonb)->'prompt_cache' END AS cache
         FROM messages m
         JOIN turn_logs tl ON tl.trigger_message_id=m.id AND tl.bot_id=:bot AND tl.user_id=:owner
-        WHERE m.bot_id=regexp_replace(lower(:bot), '[^a-z0-9_]', '', 'g')
+        WHERE m.bot_id=""" + storage_id_sql(":bot") + """
           AND m.session_id=:thread AND m.role='user' AND tl.ended_at IS NOT NULL
           AND tl.token_usage_json LIKE '%sdk_session_ref%'
     ), latest_binding AS (

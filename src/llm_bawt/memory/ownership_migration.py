@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from llm_bawt.memory.message_store import FORGOTTEN_PARENT
 from llm_bawt.utils.bot_partition import sanitize_table_name as _sanitize_table_name
+from llm_bawt.utils.bot_partition import storage_id_sql
 
 ACTIVATIONS = "memory_ownership_activations"
 
@@ -34,7 +35,7 @@ def mark_new_bot(conn, bot_id: str) -> None:
         if conn.execute(text("SELECT to_regclass(:table)"), {"table": table}).scalar():
             collision = conn.execute(text(f"""
                 SELECT 1 FROM {table} WHERE {column}<>:bot AND
-                    COALESCE(NULLIF(regexp_replace(lower({column}), '[^a-z0-9_]', '', 'g'), ''), 'default')=:partition
+                    {storage_id_sql(column)}=:partition
                 LIMIT 1
             """), {"bot": bot_id, "partition": partition}).first()
             if collision:
@@ -93,11 +94,11 @@ def activate(conn, bot_id: str, *, actor_id: str, attest_user: str | None = None
         return {"status": "refused", "reason": "unknown_bot", "dry_run": dry_run}
     # A partition can outlive a deleted profile; check session identities as
     # well as current profiles before activating that partition.
-    aliases = conn.execute(text("""
+    aliases = conn.execute(text(f"""
         SELECT count(*) FROM (
             SELECT slug AS bot FROM bot_profiles UNION SELECT bot_id AS bot FROM sessions
         ) identities WHERE bot<>:bot AND
-          COALESCE(NULLIF(regexp_replace(lower(bot), '[^a-z0-9_]', '', 'g'), ''), 'default')=:partition
+          {storage_id_sql('bot')}=:partition
     """), params).scalar_one()
     if aliases:
         return {"status": "refused", "reason": "storage_identity_collision", "dry_run": dry_run}
@@ -176,5 +177,5 @@ def status(conn) -> dict:
     return dict(conn.execute(text(f"""
         SELECT count(*) AS bots, count(*) FILTER (WHERE a.bot_id IS NULL) AS unmarked_bots
         FROM bot_profiles b LEFT JOIN {ACTIVATIONS} a
-          ON a.bot_id=COALESCE(NULLIF(regexp_replace(lower(b.slug), '[^a-z0-9_]', '', 'g'), ''), 'default')
+          ON a.bot_id={storage_id_sql('b.slug')}
     """)).mappings().one())

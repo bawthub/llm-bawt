@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import re
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
@@ -16,6 +15,7 @@ from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
 from ..default_user import default_user_id
 from ..runtime_settings import RuntimeSettingsResolver
+from ..utils.bot_partition import sanitize_table_name
 
 logger = logging.getLogger(__name__)
 
@@ -501,11 +501,6 @@ class JobScheduler:
             logger.debug("maintenance run change notice failed", exc_info=True)
 
     @staticmethod
-    def _sanitize_identifier(identifier: str) -> str:
-        """Sanitize table identifier to lowercase alnum/underscore."""
-        return re.sub(r"[^a-z0-9_]", "", (identifier or "").lower())
-
-    @staticmethod
     def _parse_config_json(config_json: str | None) -> dict:
         """Parse job config JSON safely."""
         if not config_json:
@@ -521,8 +516,7 @@ class JobScheduler:
         Queries the partitioned ``messages`` parent (TASK-571); the
         ``bot_id`` equality prunes the plan to that bot's partition.
         """
-        table_bot = self._sanitize_identifier(bot_id)
-        if not table_bot:
+        if not bot_id:
             return None
         sql = text(
             """
@@ -534,7 +528,7 @@ class JobScheduler:
             """
         )
         with self.engine.connect() as conn:
-            row = conn.execute(sql, {"bot_id": table_bot}).fetchone()
+            row = conn.execute(sql, {"bot_id": sanitize_table_name(bot_id)}).fetchone()
             if not row:
                 return None
             latest_ts = row[0]

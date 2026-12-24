@@ -157,3 +157,10 @@ def test_no_query_joins_message_rows_to_a_raw_bot_id():
                 line = source.count("\n", 0, pair.start()) + 1
                 found.append(f"{path.relative_to(root)}:{line} {pair[0]}")
     assert found == [], "compare through sanitize_table_name() or storage_id_sql()"
+
+
+def test_the_storage_id_rule_is_written_once():
+    root = Path(llm_bawt.__file__).parent
+    copy = re.compile(r"""\[\^a-z0-9_\]['"],\s*(['"])\1""")
+    found = {str(path.relative_to(root)) for path in root.rglob("*.py") if copy.search(path.read_text())}
+    assert found == {"utils/bot_partition.py"}, "use sanitize_table_name() or storage_id_sql()"

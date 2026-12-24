@@ -27,6 +27,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from .bot_identities import RESERVED_JOB_BOT_IDS
 from .bot_purge_preview import collect_preview, normalize_slug
+from .utils.bot_partition import lock_bot_storage, sanitize_table_name
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 LOCK_TIMEOUT = "3s"
@@ -93,7 +94,7 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
     predicates mirror ``bot_purge_inventory.DELETED``; partition rows use the
     sanitized storage key. Profile, tags, receipts and audit rows are retained.
     """
-    storage = re.sub(r"[^a-z0-9_]", "", slug) or "default"
+    storage = sanitize_table_name(slug)
     deleted: dict[str, int] = {}
 
     def run(key: str, sql: str, value: str = slug) -> None:
@@ -163,7 +164,6 @@ def drop_empty_partitions(engine, slug: str) -> list[str]:
     """
     from . import bot_slug_aliases
     from .memory.postgresql import partition_name
-    from .utils.bot_partition import lock_bot_storage, sanitize_table_name
 
     storage = sanitize_table_name(slug)
     dropped: list[str] = []
@@ -193,7 +193,7 @@ def drop_empty_partitions(engine, slug: str) -> list[str]:
 
 def evict_partition_caches(slug: str) -> None:
     """Drop cached partition Table objects so a later write re-resolves them."""
-    storage = re.sub(r"[^a-z0-9_]", "", slug) or "default"
+    storage = sanitize_table_name(slug)
     try:
         from .memory.message_store import _forgotten_table_cache, _message_table_cache
     except ImportError:  # pragma: no cover - memory backend not importable

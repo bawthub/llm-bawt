@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 
 from ...bot_tags import BehaviorTag, sql_allowed
+from ...utils.bot_partition import storage_id_sql
 from ..job_parameters import IdleContextResetParameters
 from ..prompt_stale import STALE_KEY, marker_value, settled
 
@@ -63,7 +64,7 @@ class IdleContextCandidates:
                 LEFT JOIN LATERAL (
                     SELECT tl.id, tl.ended_at, tl.token_usage_json
                     FROM turn_logs tl
-                    JOIN messages m ON m.bot_id=regexp_replace(lower(b.slug), '[^a-z0-9_]', '', 'g')
+                    JOIN messages m ON m.bot_id={storage_id_sql('b.slug')}
                       AND m.id=tl.trigger_message_id
                     WHERE s.id IS NOT NULL AND tl.bot_id=b.slug
                       AND m.session_id=s.id

@@ -12,7 +12,7 @@ from sqlmodel import Session
 
 from .runtime_settings import BotProfile, BotProfileStore, ProfileWriteGuard, RuntimeSetting
 from .setting_definitions import HISTORY_SCOPES, SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
-from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name
+from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name, storage_id_sql
 
 
 class BotCreateTransaction:
@@ -56,11 +56,9 @@ class BotCreateTransaction:
             if table not in tables:
                 continue
             where = (f"{qualifier} AND " if qualifier else "")
-            # Keep this SQL mapping identical to sanitize_table_name() above.
             collision = conn.execute(text(
                 f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {where}"
-                f"COALESCE(NULLIF(regexp_replace(lower({column}), '[^a-z0-9_]', '', 'g'), ''),"
-                "'default')=:storage)"
+                f"{storage_id_sql(column)}=:storage)"
             ), {"storage": storage_id}).scalar_one()
             if collision:
                 raise HTTPException(status_code=409, detail="Bot slug has an existing or retained storage identity")
