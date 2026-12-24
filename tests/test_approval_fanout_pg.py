@@ -240,7 +240,6 @@ def test_history_marks_notice_rows_and_stubs_them_once_ineligible(fan, monkeypat
     message_id = str(notice["user_message_id"])
     with fan.deliveries.engine.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS sessions (id text, bot_id text, user_id text)")
-        conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS messages (id text, bot_id text, session_id text, role text)")
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user'), ('m-plain', :b, 's1', 'user')"),
                      {"m": message_id, "b": sanitize_table_name(HOLDER)})
@@ -290,7 +289,6 @@ def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
     message_id = str(notice["user_message_id"])
     with fan.deliveries.engine.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS sessions (id text, bot_id text, user_id text)")
-        conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS messages (id text, bot_id text, session_id text, role text)")
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user')"), {"m": message_id, "b": sanitize_table_name(HOLDER)})
     monkeypatch.setattr(assets, "_build_engine", lambda _config: fan.deliveries.engine)
@@ -323,7 +321,7 @@ def _turn(ctx, turn_id):
 @pytest.mark.parametrize("withdrawn_by", ["claim_fence", "pump"])
 def test_a_requeued_notice_withdrawn_ends_its_unstarted_turn(fan, withdrawn_by, monkeypatch):
     from llm_bawt.service import turn_terminal_effects
-    # The rig has no sessions/messages tables; context-stat side effects are not under test.
+    # The rig has no sessions table; context-stat side effects are not under test.
     monkeypatch.setattr(turn_terminal_effects, "record_terminal_effects", lambda session, row: None)
     request_id = fan.card()
     fan.pump.run_pass()
