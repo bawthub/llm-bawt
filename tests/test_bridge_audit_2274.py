@@ -229,6 +229,23 @@ def test_vllm_chunks_preserve_leading_whitespace():
     assert "".join(VLLMClient._stream_chunks(None, "\n\n  ")) == "\n\n  "
 
 
+@pytest.mark.parametrize("definition,trusted", [
+    ({}, False), ({"trust_remote_code": "false"}, False), ({"trust_remote_code": True}, True)])
+def test_vllm_runs_repository_code_only_on_opt_in(monkeypatch, definition, trusted):
+    from types import SimpleNamespace
+
+    from local_model_bridge import vllm_client
+    engines = []
+    monkeypatch.setattr(vllm_client, "LLM", lambda **kw: engines.append(kw) or MagicMock())
+    monkeypatch.setattr(vllm_client, "SamplingParams", MagicMock())
+    client = vllm_client.VLLMClient.__new__(vllm_client.VLLMClient)
+    client.llm_engine, client.model_id = None, "org/model"
+    client.model_definition = {"max_model_len": 4096, **definition}
+    client.config, client.console = SimpleNamespace(VERBOSE=False), MagicMock()
+    client._load_model()
+    assert engines[0]["trust_remote_code"] is trusted
+
+
 def test_llama_cpp_stream_error_propagates():
     from local_model_bridge.llama_cpp_client import LlamaCppClient
 

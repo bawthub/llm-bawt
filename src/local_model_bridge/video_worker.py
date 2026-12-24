@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
+MODEL_REVISION = "b8fff7315c768468a5333511427288870b2e9635"
 FPS = 24
 # Official Wan 2.2 TI2V-5B sampling config (wan/configs/wan_ti2v_5B.py):
 # 50 steps, guide_scale 5.0, and the stock negative prompt. diffusers
@@ -123,11 +124,12 @@ class WanPipelineRunner:
         if not torch.cuda.is_available():
             raise RuntimeError("GPU not available in local-model-bridge; check NVIDIA container runtime")
         vae = AutoencoderKLWan.from_pretrained(
-            MODEL_ID, subfolder="vae", torch_dtype=torch.float32, local_files_only=True,
+            MODEL_ID, revision=MODEL_REVISION, subfolder="vae", torch_dtype=torch.float32,
+            local_files_only=True,
         )
         pipeline_class = WanImageToVideoPipeline if image_mode else WanPipeline
         pipeline = pipeline_class.from_pretrained(
-            MODEL_ID, vae=vae, torch_dtype=torch.bfloat16, local_files_only=True,
+            MODEL_ID, revision=MODEL_REVISION, vae=vae, torch_dtype=torch.bfloat16, local_files_only=True,
         )
         if image_mode and not pipeline.config.expand_timesteps:
             raise RuntimeError("Wan TI2V image conditioning requires expand_timesteps; check the checkpoint")

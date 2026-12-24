@@ -18,7 +18,7 @@ from huggingface_hub import constants, snapshot_download, try_to_load_from_cache
 # Transfer-cache behavior is process-wide: set this in the GPU bridge environment
 # before importing huggingface_hub, rather than mutating it after other imports.
 
-from .video_worker import MODEL_ID
+from .video_worker import MODEL_ID, MODEL_REVISION
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,8 @@ class VideoModelManager:
 
     def installed(self) -> bool:
         return all(
-            isinstance(path := try_to_load_from_cache(MODEL_ID, name, cache_dir=self.cache), str)
+            isinstance(path := try_to_load_from_cache(
+                MODEL_ID, name, cache_dir=self.cache, revision=MODEL_REVISION), str)
             and Path(path).is_file()
             for name in REQUIRED_FILES
         )
@@ -95,7 +96,7 @@ class VideoModelManager:
         try:
             # Existing shared mounted cache; no local_dir or second copy.
             await asyncio.to_thread(
-                snapshot_download, MODEL_ID, revision="main", cache_dir=self.cache,
+                snapshot_download, MODEL_ID, revision=MODEL_REVISION, cache_dir=self.cache,
                 allow_patterns=list(REQUIRED_FILES),
             )
             if not self.installed():

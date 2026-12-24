@@ -39,6 +39,20 @@ def test_provider_is_visible_without_changing_default() -> None:
     assert media_provider_registry.canonical_provider(None) == "grok"
 
 
+def test_a_copy_cached_from_main_counts_as_the_pinned_revision(tmp_path) -> None:
+    from local_model_bridge.video_models import REQUIRED_FILES
+    from local_model_bridge.video_worker import MODEL_REVISION
+
+    manager = VideoModelManager(tmp_path)
+    for name in REQUIRED_FILES:
+        path = manager.repo_dir / "snapshots" / MODEL_REVISION / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    assert manager.installed()
+    (manager.repo_dir / "snapshots" / MODEL_REVISION).rename(manager.repo_dir / "snapshots" / ("0" * 40))
+    assert not manager.installed()
+
+
 def test_video_dimensions_and_image_input_are_bounded() -> None:
     assert dimensions("720p", "16:9") == (1280, 704)
     with pytest.raises(ValueError, match="Unsupported"):

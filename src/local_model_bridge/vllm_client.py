@@ -121,7 +121,9 @@ class VLLMClient(LLMClient):
             "gpu_memory_utilization": gpu_memory_utilization,
             "enforce_eager": enforce_eager,
             "enable_prefix_caching": enable_prefix_caching,
-            "trust_remote_code": True,  # Always True for community models
+            # Runs the model repository's own Python here, so only a model whose
+            # serving config opts in gets it.
+            "trust_remote_code": self.model_definition.get("trust_remote_code") is True,
         }
         if max_num_seqs:
             engine_params["max_num_seqs"] = int(max_num_seqs)
