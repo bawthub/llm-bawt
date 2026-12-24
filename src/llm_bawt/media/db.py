@@ -154,6 +154,13 @@ class MediaGenerationStore:
             row = conn.execute(sql, {"pjid": provider_job_id}).mappings().first()
             return dict(row) if row else None
 
+    def unfinished(self) -> list[dict[str, Any]]:
+        """Generations still open, or marked completed without a stored file."""
+        sql = text(f"SELECT * FROM {TABLE_NAME} WHERE status IN ('pending', 'processing') "
+                   "OR (status = 'completed' AND file_path IS NULL) ORDER BY created_at")
+        with self.engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql).mappings()]
+
     def list_generations(
         self,
         media_type: str | None = None,

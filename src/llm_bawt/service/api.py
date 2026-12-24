@@ -439,6 +439,11 @@ async def lifespan(app):
     from .ollama_pulls import OllamaPulls
     service._ollama_pulls = OllamaPulls(service)
     await service._ollama_pulls.resume()
+    from .routes.media import resume_generations
+    try:
+        await resume_generations()
+    except Exception:
+        log.exception("Unfinished media generations were not resumed")
     # TASK-3686: bots created without avatar egress get their render now.
     from .routes.settings import schedule_avatar_render_fill
     schedule_avatar_render_fill(service)

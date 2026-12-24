@@ -15,6 +15,7 @@ import asyncio
 import base64
 import logging
 import mimetypes
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -46,6 +47,7 @@ from ...media.schemas import (
 from ...media.storage import MediaStorage
 from ...utils.db import get_shared_engine
 from ..dependencies import get_media_generation_store, get_ops_service, get_service
+from ..http_errors import safe_error_text
 from .media_handoff import router as handoff_router
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,8 @@ _generation_service = MediaGenerationService()
 _video_clients: dict[str, MediaClient] = {}
 # Track active polling tasks so they can be cancelled on shutdown
 _poll_tasks: dict[str, asyncio.Task] = {}
+#: Pause between checks of a video job; it doubles, up to the maximum, while checks fail.
+POLL_SECONDS, MAX_POLL_SECONDS = 5, 60
 
 
 def _get_store() -> MediaGenerationStore:
@@ -155,121 +159,94 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
 # Background polling
 # ------------------------------------------------------------------
 
-async def _poll_video_job(gen_id: str) -> None:
-    """Background task that polls xAI for video completion.
+def _follow_video_job(gen_id: str, provider: str) -> None:
+    _poll_tasks[gen_id] = asyncio.create_task(_poll_video_job(gen_id, provider))
 
-    Runs every 5 seconds until the job completes or fails, then
-    downloads the video, stores it, and extracts a poster frame.
-    """
+
+async def resume_generations() -> None:
+    """Pick up what an app restart interrupted: follow videos the provider is
+    still making (or finished meanwhile), and fail what can't be recovered."""
     store = _get_store()
-    storage = _get_storage()
-
-    row = await asyncio.to_thread(store.get_by_id, gen_id)
-    if not row:
-        logger.error("Poll task: generation %s not found", gen_id)
-        return
-
-    client = _get_video_client(row.get("provider") or "grok")
-    provider_job_id = row["provider_job_id"]
-    if not provider_job_id:
-        logger.error("Poll task: no provider_job_id for %s", gen_id)
-        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": "Missing provider job ID"})
-        return
-
-    logger.info("Starting poll loop for generation %s (job %s)", gen_id, provider_job_id)
-
-    max_polls = 720 if row.get("provider") == "local-video" else 120  # Local offloading can take up to an hour.
-    transient_errors = 0
-    max_transient_errors = 5
-
-    try:
-        for poll_num in range(max_polls):
-            await asyncio.sleep(5)
-
-            try:
-                result = await client.poll_status(provider_job_id)
-                transient_errors = 0  # Reset on success
-            except Exception as e:
-                transient_errors += 1
-                logger.warning("Poll error for %s (%d/%d): %s", gen_id, transient_errors, max_transient_errors, e)
-                if transient_errors >= max_transient_errors:
-                    await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": f"Too many poll errors: {e}"})
-                    return
-                continue
-
-            # Update progress
-            await asyncio.to_thread(store.update, gen_id, {
-                "status": result.status,
-                "progress": result.progress,
-                "revised_prompt": result.revised_prompt,
-            })
-
-            if result.status == "failed":
-                await asyncio.to_thread(store.update, gen_id, {"error": result.error or "Generation failed"})
-                logger.warning("Generation %s failed: %s", gen_id, result.error)
-                return
-
-            if result.status == "completed":
-                break
+    for row in await asyncio.to_thread(store.unfinished):
+        if row["media_type"] == "video" and row.get("provider_job_id"):
+            _follow_video_job(row["id"], row["provider"])
         else:
-            # Exhausted all polls
-            await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": f"Generation timed out after {max_polls * 5 // 60} minutes"})
-            logger.error("Generation %s timed out", gen_id)
-            return
+            await asyncio.to_thread(store.update, row["id"], {
+                "status": "failed", "error": "The app restarted before this finished. Generate it again."})
 
-        # Download the completed video
-        if not result.media_url:
-            await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": "No media URL in completed response"})
-            logger.error("Generation %s completed but no media URL", gen_id)
-            return
 
-        logger.info("Downloading video for %s from %s", gen_id, result.media_url[:80])
-        video_data = await client.download(result.media_url)
+async def _poll_video_job(gen_id: str, provider: str) -> None:
+    """Follow one video until its file is stored or it fails.
 
-        # Determine extension from media type
-        media_type = row.get("media_type", "video")
-        ext = ".mp4" if media_type == "video" else ".png"
-        subdir = "videos" if media_type == "video" else "images"
-        mime = "video/mp4" if media_type == "video" else "image/png"
-
-        # Store to filesystem
-        rel_path, sha256 = await storage.write_async(video_data, subdir, ext)
-
-        updates: dict = {
-            "status": "completed",
-            "progress": 100,
-            "file_path": rel_path,
-            "file_size_bytes": len(video_data),
-            "mime_type": mime,
-            "completed_at": datetime.now(timezone.utc),
-            "width": result.width,
-            "height": result.height,
-            "actual_duration": result.actual_duration,
-            "revised_prompt": result.revised_prompt,
-        }
-
-        # Extract poster frame for videos
-        if media_type == "video":
-            thumb_path = await storage.extract_poster_frame(rel_path)
-            if thumb_path:
-                updates["thumbnail_path"] = thumb_path
-
-        await asyncio.to_thread(store.update, gen_id, updates)
-        if row.get("provider") == "local-video" and hasattr(client, "remove_job"):
+    A failed check, download or save is retried with growing pauses until the
+    job's time is up: the clip is already paid for."""
+    # Local offloading can take up to an hour.
+    minutes = 60 if media_provider_registry.canonical_provider(provider) == "local-video" else 10
+    give_up_at = time.monotonic() + minutes * 60
+    delay = POLL_SECONDS
+    try:
+        while True:
+            await asyncio.sleep(delay)
             try:
-                await client.remove_job(provider_job_id)
-            except Exception:
-                logger.warning("Could not remove local video staging file for %s", gen_id, exc_info=True)
-        logger.info("Generation %s completed: %s (%d bytes)", gen_id, rel_path, len(video_data))
-
-    except asyncio.CancelledError:
-        logger.info("Poll task cancelled for %s", gen_id)
-        raise
-    except Exception as e:
-        logger.exception("Unexpected error polling generation %s", gen_id)
-        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(e)})
+                if await _advance_video_job(gen_id, provider):
+                    return
+                delay, reason = POLL_SECONDS, ""
+            except Exception as exc:  # noqa: BLE001 - retried until the deadline
+                delay, reason = min(delay * 2, MAX_POLL_SECONDS), f": {safe_error_text(exc)}"
+                logger.warning("Generation %s: check failed, retrying in %ss%s", gen_id, delay, reason)
+            if time.monotonic() >= give_up_at:
+                logger.error("Generation %s timed out%s", gen_id, reason)
+                await asyncio.to_thread(_get_store().update, gen_id, {
+                    "status": "failed", "error": f"Generation timed out after {minutes} minutes{reason}"})
+                return
     finally:
         _poll_tasks.pop(gen_id, None)
+
+
+async def _advance_video_job(gen_id: str, provider: str) -> bool:
+    """One check of a video job; True once there is nothing left to do."""
+    store, storage, client = _get_store(), _get_storage(), _get_video_client(provider)
+    row = await asyncio.to_thread(store.get_by_id, gen_id)
+    if row is None:
+        return True  # deleted
+    result = await client.poll_status(row["provider_job_id"])
+    if result.status == "completed" and not result.media_url:
+        result.status, result.error = "failed", "The provider finished without returning a video"
+    if result.status == "failed":
+        logger.warning("Generation %s failed: %s", gen_id, result.error)
+        await asyncio.to_thread(store.update, gen_id, {
+            "status": "failed", "progress": result.progress, "error": result.error or "Generation failed"})
+        return True
+    if result.status != "completed":
+        await asyncio.to_thread(store.update, gen_id, {
+            "status": result.status, "progress": result.progress, "revised_prompt": result.revised_prompt})
+        return False
+
+    # The row says "completed" only once the file is stored.
+    logger.info("Downloading video for %s from %s", gen_id, result.media_url[:80])
+    video_data = await client.download(result.media_url)
+    rel_path, _sha256 = await storage.write_async(video_data, "videos", ".mp4")
+    thumbnail = await storage.extract_poster_frame(rel_path)
+    await asyncio.to_thread(store.update, gen_id, {
+        "status": "completed",
+        "progress": 100,
+        "file_path": rel_path,
+        "file_size_bytes": len(video_data),
+        "mime_type": "video/mp4",
+        "completed_at": datetime.now(timezone.utc),
+        "width": result.width,
+        "height": result.height,
+        "actual_duration": result.actual_duration,
+        "revised_prompt": result.revised_prompt,
+        **({"thumbnail_path": thumbnail} if thumbnail else {}),
+    })
+    if hasattr(client, "remove_job"):
+        try:
+            await client.remove_job(row["provider_job_id"])
+        except Exception:
+            logger.warning("Could not remove local video staging file for %s", gen_id, exc_info=True)
+    logger.info("Generation %s completed: %s (%d bytes)", gen_id, rel_path, len(video_data))
+    return True
 
 
 async def _store_image_job(gen_id: str, img_data: bytes) -> None:
@@ -546,14 +523,15 @@ async def create_generation(request: MediaGenerationRequest):
                 **({"negative_prompt": negative_prompt} if negative_prompt else {}),
             )
             await asyncio.to_thread(store.update, gen_id, {
-                "status": result.status,
+                # Finished already? The file still has to be fetched.
+                "status": "processing" if result.status == "completed" else result.status,
                 "provider_job_id": result.provider_job_id,
                 "progress": result.progress,
                 "revised_prompt": result.revised_prompt,
+                "error": result.error,
             })
-            if result.status in ("pending", "processing"):
-                task = asyncio.create_task(_poll_video_job(gen_id))
-                _poll_tasks[gen_id] = task
+            if result.status != "failed":
+                _follow_video_job(gen_id, provider)
     except Exception as exc:
         logger.exception("Failed to submit generation %s", gen_id)
         await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(exc)})
