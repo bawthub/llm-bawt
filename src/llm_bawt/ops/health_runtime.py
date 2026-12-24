@@ -101,6 +101,7 @@ class OpsHealthRuntime:
         self.interval = interval
         self._started = False
         self._closed = False
+        self._building = False
         # The app's prepare/readiness channel (TASK-1169 S3a): its own listener,
         # so a slow Docker read there never delays the health surface.
         self.control = None
@@ -117,9 +118,15 @@ class OpsHealthRuntime:
         A wedged thread keeps the HTTP health host alive but stops publishing;
         Docker's healthcheck can only mark that unhealthy. Exiting lets the
         container's restart policy recover it, with no extra Docker access
-        (TASK-1991). Workers and receipts are durable across the restart."""
+        (TASK-1991). Workers and receipts are durable across the restart.
+
+        Building the reconciler sets up the database, or waits for the app to,
+        which can outlast the limit on a slow first start. It only talks to the
+        database, whose own timeouts bound it, so it is not a wedge (TASK-4058)."""
         while not self.stop.wait(min(self.interval, self.wedge_seconds)):
             silent = self.state.silent(self.wedge_seconds)
+            if self._building:
+                silent = [name for name in silent if name != "reconciler.loop"]
             if silent:
                 logger.critical("ops producers silent for over %ss (%s); exiting for restart",
                                 self.wedge_seconds, ", ".join(silent))
@@ -128,9 +135,13 @@ class OpsHealthRuntime:
 
     def _reconcile(self):
         while not self.stop.is_set():
-            sampled = self.state.sample_time()
             try:
-                pump = self.reconciler_factory(self.interval)
+                self._building = True
+                try:
+                    pump = self.reconciler_factory(self.interval)
+                finally:
+                    self.state.confirm("reconciler.loop")  # silence counts from here
+                    self._building = False
                 pump.run(self.stop, self.state)
                 return
             except Exception as exc:
@@ -138,7 +149,7 @@ class OpsHealthRuntime:
 
                 logger.exception("ops reconciler could not start; retrying")
                 self.state.publish("reconciler.loop", HealthSample(
-                    sampled, "down", str(exc) if isinstance(exc, OpsSchemaStale)
+                    self.state.sample_time(), "down", str(exc) if isinstance(exc, OpsSchemaStale)
                     else "reconciler initialization unavailable"))
                 self.stop.wait(self.interval)
 

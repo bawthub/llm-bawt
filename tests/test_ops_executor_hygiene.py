@@ -141,6 +141,42 @@ def test_watchdog_exits_once_when_a_producer_is_silent():
     assert exits == [WEDGE_EXIT_CODE]
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_slow_first_database_setup_is_not_a_wedge(fails):
+    """TASK-4058: exiting mid-setup would fail a fresh install on a slow disk."""
+    clock = Clock()
+    state = OpsHealthState(clock=clock)
+    exits, silent_after = [], []
+
+    def watch_once():
+        ticks = iter([False, True])
+        runtime.stop.wait = lambda _timeout: next(ticks)
+        runtime._watchdog()
+
+    def slow_build(_interval):
+        clock.now += 200
+        for name in ("database", "docker", "ops.executor"):
+            state.publish(name, HealthSample(state.sample_time(), "ok"))
+        watch_once()
+        assert exits == []
+        if fails:
+            runtime.stop.wait = lambda _timeout: after_setup()
+            raise RuntimeError("setup failed")
+        return SimpleNamespace(run=lambda _stop, _state: after_setup())
+
+    def after_setup():
+        silent_after.extend(state.silent(180))
+        clock.now += 200  # now nothing is being set up, so silence is a wedge
+        watch_once()
+        runtime.stop.set()
+
+    runtime = OpsHealthRuntime(state=state, collector=SimpleNamespace(), interval=5,
+                               reconciler_factory=slow_build, wedge_seconds=180, exit=exits.append)
+    runtime._reconcile()
+    assert silent_after == []
+    assert exits == [WEDGE_EXIT_CODE]
+
+
 def test_wedge_setting(monkeypatch):
     monkeypatch.delenv("LLM_BAWT_OPS_WEDGE_SECONDS", raising=False)
     assert _wedge_seconds() == 180
