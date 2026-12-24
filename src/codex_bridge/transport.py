@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from llm_bawt import secret_files
+from llm_bawt.secret_files import without as without_secrets
 
 if TYPE_CHECKING:
     from openai_codex_sdk import Codex
@@ -123,7 +123,7 @@ class CodexTransport:
         validate_auth_json()
         from openai_codex_sdk import Codex
 
-        opts: dict = {"env": secret_files.without(environment)}
+        opts: dict = {"env": without_secrets(environment)}
         if self._codex_bin:
             opts["codex_path_override"] = self._codex_bin
         return Codex(opts)
