@@ -273,14 +273,14 @@ def _json_or_none(raw):
 
 
 def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:
-    """``[Now: Mon Dec 14 9:25 PM EST (02:25 UTC)]`` in the installation's zone.
+    """``[Now: Mon Dec 14 9:25 PM EST (02:25 UTC)]`` in the zone ``tz_name``.
 
-    The zone is the installation's configured ``TZ``; without one (or with an
-    unknown name) only UTC is shown. Kept out of the system prompt for caching.
+    Without one (or with an unknown name) only UTC is shown. Kept out of the
+    system prompt for caching.
     """
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     utc = now.strftime("%H:%M UTC")
-    name = (os.environ.get("TZ", "") if tz_name is None else tz_name).strip().lstrip(":")
+    name = (tz_name or "").strip()
     try:
         zone = ZoneInfo(name) if name and name.upper() not in {"UTC", "ETC/UTC"} else None
     except Exception:
@@ -300,7 +300,7 @@ def render_block(bot_id: str, cards: str, fleet: str) -> str:
 
 
 def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
-                          decision: Any, eligible: bool = True) -> str | None:
+                          decision: Any, eligible: bool = True, tz_name: str | None = None) -> str | None:
     """The block for this turn, or None. Never raises."""
     if engine is None or not bot_id or not session_id or not eligible or decision is None:
         return None
@@ -319,7 +319,7 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         from .service.task_session_route import side_work_lines
 
         side = side_work_lines(engine, bot_id=bot_id, session_id=session_id)
-        return f"{now_line()}\n{waiting}{side}{render_block(bot_id, cards, fleet)}"
+        return f"{now_line(tz_name=tz_name)}\n{waiting}{side}{render_block(bot_id, cards, fleet)}"
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",
                        bot_id, session_id, exc_info=True)
@@ -354,6 +354,7 @@ def user_queue_line(engine, bot_id: str) -> str:
 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
     """``messages`` with the block on the last user message of an eligible turn."""
+    from .user_time_zone import user_time_zone
     from .working_memory.turn import append_to_last_user, is_maintenance_command, scheduler_turn
 
     block = assigned_cards_notice(
@@ -362,6 +363,7 @@ def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
         session_id=str((ctx.thread_binding or {}).get("thread_session_id") or "").strip(),
         decision=decision,
         eligible=not is_maintenance_command(ctx.user_prompt) and scheduler_turn(ctx.svc, ctx.request) is False,
+        tz_name=user_time_zone(ctx.svc.config, ctx.user_id),
     )
     return append_to_last_user(messages, block) if block else messages
 

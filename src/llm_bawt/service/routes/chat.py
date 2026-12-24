@@ -24,6 +24,7 @@ from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from ...prompt_text import prompt_text
+from ...user_time_zone import save_user_time_zone
 
 if TYPE_CHECKING:
     from ...delivery.control_lane import DeliveryControlGrant
@@ -1201,6 +1202,10 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # After the read-only thread check (its 404/410 answer first), before any
     # session or delivery is written.
     _reject_unknown_bot(service, request)
+
+    if request.time_zone:
+        await asyncio.to_thread(save_user_time_zone, service.config,
+                                await request_user_id(service.config, request.user), request.time_zone)
 
     if request.stream:
         admission_comment = http_request.headers.get("X-LLM-Bawt-Admission-Events") == "comment"

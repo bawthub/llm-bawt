@@ -390,6 +390,7 @@ def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(schedule_tools, "signed_caller",
                         lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda target, caller: None)
+    monkeypatch.setattr(schedule_tools, "_user_zone", lambda user: "America/New_York")
     monkeypatch.setattr(schedule_tools, "task_owner", task_owner)
     monkeypatch.setattr(schedule_tools, "short_task_id", short_task_id)
     monkeypatch.setattr(schedule_tools, "_now", lambda: datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc))

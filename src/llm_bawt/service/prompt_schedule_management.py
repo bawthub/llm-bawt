@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -24,7 +25,8 @@ def schedule_identifier(owner, idempotency_key):
     return str(uuid5(NAMESPACE_URL, f"prompt-schedule:{owner}:{idempotency_key}"))
 
 
-WAKEUP_PREFIX = "wakeup:"
+# How wake-ups were named before TASK-4078; their rows keep it, readers don't see it.
+_OLD_WAKEUP_NAME = re.compile(r"^wakeup:[^:]+:[0-9a-f]{16}:(?=.)")
 
 
 def wakeup_create_key(bot, nonce):
@@ -46,11 +48,12 @@ def run_view(occurrence, run):
 
 
 def schedule_view(job, schedule, last_run=None):
-    return dict(id=job.id, bot_id=job.bot_id if schedule.target_mode == "specific" else None,
+    name = _OLD_WAKEUP_NAME.sub("", schedule.name) if schedule.creator_bot_id else schedule.name
+    return dict(id=job.id, name=name, bot_id=job.bot_id if schedule.target_mode == "specific" else None,
                 enabled=job.enabled, next_run_at=(db_utc(job.next_run_at) if schedule.lifecycle == "active" and job.enabled and job.next_run_at else None),
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
-                    "owner_user_id", "creator_bot_id", "name", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
+                    "owner_user_id", "creator_bot_id", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
                     "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
 

@@ -18,7 +18,7 @@ Consolidated tools (10 total):
 import logging
 import threading
 from itertools import zip_longest
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Callable, TYPE_CHECKING
 
 from agent_bridge.content_provenance import (
@@ -873,16 +873,8 @@ class ToolExecutor:
             return format_tool_result(tool_call.name, None, error=str(e))
 
     def _execute_time(self, tool_call: ToolCall) -> str:
-        """Execute time tool - returns current date and time."""
-        now = datetime.now()
-        # Format: "Thursday, January 23, 2026 at 6:45 PM"
-        datetime_str = now.strftime("%A, %B %d, %Y at %I:%M %p")
-        # Also include timezone if available
-        try:
-            import time
-            tz_name = time.tzname[time.daylight] if time.daylight else time.tzname[0]
-            datetime_str += f" ({tz_name})"
-        except Exception:
-            pass
+        """The current date and time where the user is."""
+        from ..user_time_zone import spoken_time, user_time_zone
 
-        return format_tool_result(tool_call.name, datetime_str)
+        zone = user_time_zone(self.config, self.user_id) or "UTC"
+        return format_tool_result(tool_call.name, f"{spoken_time(datetime.now(UTC), zone)} ({zone})")

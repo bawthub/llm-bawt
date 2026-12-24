@@ -87,7 +87,7 @@ def rig(monkeypatch):
                    "creator_bot_id": caller.bot_id,
                    "bot_id": body["bot_id"], "name": body["name"],
                    "description": body["description"], "timing": body["timing"],
-                   "next_run_at": "x", "lifecycle": "active"}
+                   "next_run_at": body["timing"].get("once_at", "2026-10-30T11:17:00Z"), "lifecycle": "active"}
             if row["id"] in state.schedules:
                 return Response(409, {"detail": "Idempotency key already used for another request"})
             state.schedules[row["id"]] = row
@@ -109,6 +109,8 @@ def rig(monkeypatch):
     monkeypatch.setattr(schedule_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: state.tags))
     monkeypatch.setattr(schedule_tools, "_request", request)
     monkeypatch.setattr(schedule_tools, "_now", lambda: NOW)
+    state.zone = "America/New_York"
+    monkeypatch.setattr(schedule_tools, "_user_zone", lambda user: state.zone)
     state.turn_task = None
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: state.turn_task)
     state.owners = {}
@@ -140,12 +142,13 @@ async def test_create_uses_signed_owner_and_callback_defaults(rig):
     method, path, user, body, _ = [c for c in rig.calls if c[0] == "POST"][0]
     assert (method, path, user) == ("POST", "/v1/prompt-schedules", "owner")
     assert body["bot_id"] == "byte" and body["target_mode"] == "specific"
-    assert body["timing"] == {"kind": "once", "once_at": "2026-10-29T15:30:00+00:00", "timezone": "UTC"}
+    assert body["timing"] == {"kind": "once", "once_at": "2026-10-29T15:30:00+00:00",
+                              "timezone": "America/New_York"}
     assert (body["clear_context"], body["augment_memory"],
             body["missed_policy"]) == (True, False, "run_latest")
     # A wake-up missed by hours (outage, restart) still fires: the API max, not the 1h default.
     assert body["misfire_grace_seconds"] == 604800
-    assert body["name"].startswith("wakeup:byte:") and body["name"].endswith(":TASK-1713")
+    assert body["name"] == "check the deploy"
     assert body["description"] == "task_id=TASK-1713"
     assert body["task_id"] == "TASK-1713"
     assert body["prompt"].startswith("[Scheduled wake-up from byte, TASK-1713]\n\n")
@@ -166,12 +169,59 @@ async def test_retry_with_same_key_returns_original_even_when_time_moved(rig, mo
 
 
 @pytest.mark.anyio
-async def test_cron_and_at_timings(rig):
-    await schedule_tools.schedule_wakeup(message="a", cron="17 7 * * *", timezone="America/New_York")
-    await schedule_tools.schedule_wakeup(message="a", at="2026-10-30T07:17:00-04:00")
-    assert rig.calls[0][3]["timing"] == {"kind": "cron", "cron_expression": "17 7 * * *",
-                                         "timezone": "America/New_York"}
-    assert rig.calls[1][3]["timing"]["once_at"] == "2026-10-30T07:17:00-04:00"
+@pytest.mark.parametrize("kwargs,timing,fires", [
+    # No zone given: the user's own, for a one-time and a repeating reminder.
+    ({"at": "2026-10-30T07:17"},
+     {"kind": "once", "once_at": "2026-10-30T11:17:00+00:00", "timezone": "America/New_York"},
+     "Friday, October 30, 2026 at 7:17 AM EDT"),
+    ({"cron": "17 7 * * *"},
+     {"kind": "cron", "cron_expression": "17 7 * * *", "timezone": "America/New_York"},
+     "Friday, October 30, 2026 at 7:17 AM EDT"),
+    # A named zone reads the time there; the answer is still in the user's words.
+    ({"at": "2026-10-30T07:17", "timezone": "Europe/Paris"},
+     {"kind": "once", "once_at": "2026-10-30T06:17:00+00:00", "timezone": "Europe/Paris"},
+     "Friday, October 30, 2026 at 2:17 AM EDT"),
+    ({"cron": "17 7 * * *", "timezone": "Europe/Paris"},
+     {"kind": "cron", "cron_expression": "17 7 * * *", "timezone": "Europe/Paris"},
+     "Friday, October 30, 2026 at 7:17 AM EDT"),
+    # An explicit offset always wins.
+    ({"at": "2026-10-30T07:17:00-04:00"},
+     {"kind": "once", "once_at": "2026-10-30T07:17:00-04:00", "timezone": "America/New_York"},
+     "Friday, October 30, 2026 at 7:17 AM EDT"),
+    ({"at": "2026-10-30T07:17:00Z", "timezone": "America/New_York"},
+     {"kind": "once", "once_at": "2026-10-30T07:17:00+00:00", "timezone": "America/New_York"},
+     "Friday, October 30, 2026 at 3:17 AM EDT"),
+])
+async def test_times_are_the_users_and_said_back_in_words(rig, kwargs, timing, fires):
+    out = result(await schedule_tools.schedule_wakeup(message="a", **kwargs))
+    assert rig.calls[0][3]["timing"] == timing
+    assert out["fires"] == fires and "note" not in out
+    listed = result(await schedule_tools.schedule_wakeup(action="list"))
+    assert listed["wakeups"][0]["fires"] == fires
+
+
+@pytest.mark.anyio
+async def test_an_unknown_zone_is_said_never_read_as_utc(rig):
+    rig.zone = None
+    for kwargs in ({"at": "2026-10-30T07:17"}, {"cron": "17 7 * * *"}):
+        out = result(await schedule_tools.schedule_wakeup(message="a", **kwargs))
+        assert out["error"] == "invalid_request" and "time zone is unknown" in out["message"]
+    assert rig.calls == []
+    # These need no zone; the result says the clock time still has to be checked.
+    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=30))
+    assert out["fires"].endswith("3:30 PM UTC") and "time zone is unknown" in out["note"]
+    out = result(await schedule_tools.schedule_wakeup(message="b", at="2026-10-30T07:17", timezone="Asia/Tokyo"))
+    assert out["fires"] == "Friday, October 30, 2026 at 7:17 AM JST"
+
+
+@pytest.mark.anyio
+async def test_the_name_is_the_label_or_how_the_message_starts(rig):
+    for kwargs in ({"message": "a", "label": " Call mom "}, {"message": "Water the plants\non the porch"},
+                   {"message": "word " * 40}):
+        await schedule_tools.schedule_wakeup(in_minutes=5, **kwargs)
+    names = [c[3]["name"] for c in rig.calls if c[0] == "POST"]
+    assert names[:2] == ["Call mom", "Water the plants on the porch"]
+    assert len(names[2]) <= 60 and names[2].endswith("word…")
 
 
 @pytest.mark.anyio
@@ -179,7 +229,11 @@ async def test_cron_and_at_timings(rig):
     ({"message": " "}, "message"),
     ({"message": "a"}, "exactly one"),
     ({"message": "a", "in_minutes": 5, "cron": "* * * * *"}, "exactly one"),
-    ({"message": "a", "at": "2026-10-30T07:17:00"}, "offset"),
+    ({"message": "a", "at": "2026-10-29T10:59"}, "already past. It is now Thursday, October 29, 2026 at 11:00 AM EDT"),
+    ({"message": "a", "at": "2027-03-14T02:30"}, "does not exist"),
+    ({"message": "a", "at": "2026-10-30T07:17", "timezone": "Nope"}, "unknown timezone 'Nope'"),
+    # Everything missing is named at once.
+    ({}, "message is required: the text you'll be told when it fires; also give exactly one of at"),
     ({"message": "a", "at": "tomorrow"}, "ISO"),
     ({"message": "a", "in_minutes": 5, "task_id": "1713"}, "TASK-"),
 ])
@@ -249,7 +303,7 @@ async def test_app_rejection_and_outage_are_reported(rig, monkeypatch):
         return Response(422, {"detail": "Use a valid IANA timezone"})
 
     monkeypatch.setattr(schedule_tools, "_request", rejected)
-    out = result(await schedule_tools.schedule_wakeup(message="a", cron="* * * * *", timezone="Nope"))
+    out = result(await schedule_tools.schedule_wakeup(message="a", cron="* * * * *", timezone="Asia/Tokyo"))
     assert out == {"error": "rejected", "message": "Use a valid IANA timezone", "status_code": 422}
 
     async def down(*args, **kwargs):

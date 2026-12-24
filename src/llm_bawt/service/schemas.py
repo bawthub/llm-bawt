@@ -81,6 +81,8 @@ class ChatCompletionRequest(BaseModel):
     user: str | None = None
     # llm-bawt extensions
     bot_id: str | None = Field(default=None, description="Bot personality to use")
+    time_zone: str | None = Field(default=None, description="The IANA time zone of the user's browser; "
+                                  "saved as theirs, so reminders and bots use their local time.")
     session_id: str | None = Field(
         default=None,
         description="TASK-251: converse in an explicitly selected thread — the "

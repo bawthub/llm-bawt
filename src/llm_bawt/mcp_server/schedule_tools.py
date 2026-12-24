@@ -8,10 +8,14 @@ so the wake-up survives all of those.
 The owning user and the creating bot come from the signed turn, never from
 arguments: an unsigned client can't schedule, and a bot can't schedule as
 another bot. Wake-ups are ordinary schedules owned by the caller's user (they
-show on the Schedules page) whose name carries ``wakeup:<creator>:``. The
+show on the Schedules page) named by their label or message. The
 server proves and persists that creator (``creator_bot_id``), and runs are
 authored by it (TASK-1790); list and cancel only see wake-ups the caller
 created or that target the caller, never the user's own hand-made schedules.
+
+Times are the user's (TASK-4078): one without a zone means the user's own
+(``user_time_zone``), and every result says in words when the wake-up fires
+there. An unknown zone is reported, never quietly read as UTC.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from pydantic import Field
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
+from llm_bawt.user_time_zone import known_zone, spoken_time, user_time_zone
 from .bot_access_identity import signed_caller
 from .registry import mcp
 from .tool_access import Access
@@ -40,6 +45,7 @@ logger = logging.getLogger(__name__)
 _APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
 _TIMEOUT_S = 30.0
 _MISFIRE_GRACE_S = 604800
+_NAME_CHARS = 60
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
 
 
@@ -157,46 +163,90 @@ def _visible(schedule: dict, bot: str) -> bool:
     return creator is not None and bot in {creator, schedule.get("bot_id")}
 
 
-def _summary(schedule: dict) -> dict:
-    return {key: schedule.get(key) for key in (
+def _user_zone(user: str) -> str | None:
+    from llm_bawt.utils.config import Config
+
+    return user_time_zone(Config(), user)
+
+
+def _summary(schedule: dict, zone: str | None) -> dict:
+    """One wake-up, with ``fires``: its next time in words, in the user's ``zone``."""
+    out = {key: schedule.get(key) for key in (
         "id", "bot_id", "name", "description", "next_run_at", "lifecycle", "timing")}
+    try:
+        due = datetime.fromisoformat(str(out["next_run_at"]))
+    except ValueError:
+        return out  # paused, cancelled or finished: nothing fires next
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=dt_timezone.utc)
+    out["fires"] = spoken_time(due, zone or known_zone((out["timing"] or {}).get("timezone")) or "UTC")
+    return out
+
+
+def _created(schedule: dict, zone: str | None, **extra: Any) -> str:
+    if zone is None:
+        extra["note"] = "The user's time zone is unknown, so check the fires time with them."
+    return _dump({**_summary(schedule, zone), **extra})
 
 
 def _timing(at: str | None, in_minutes: int | None, cron: str | None,
-            timezone_name: str) -> tuple[dict | None, str | None]:
+            zone: str | None) -> tuple[dict | None, str | None]:
+    """The schedule's timing, reading a time without an offset in ``zone``."""
+    from llm_bawt.service.prompt_timing import resolve_local
+
+    now = _now()
+    clock = f"It is now {spoken_time(now, zone or 'UTC')}."
     if sum(value is not None for value in (at, in_minutes, cron)) != 1:
-        return None, "give exactly one of at, in_minutes or cron"
+        return None, ("give exactly one of at (like 2026-10-30T07:17), in_minutes (like 30) "
+                      f"or cron (like 0 9 * * *). {clock}")
+    unknown = "the user's time zone is unknown: ask where they are, then pass timezone (like Europe/Paris)"
     if cron is not None:
-        return {"kind": "cron", "cron_expression": cron, "timezone": timezone_name}, None
+        if zone is None:
+            return None, unknown
+        return {"kind": "cron", "cron_expression": cron, "timezone": zone}, None
     if in_minutes is not None:
-        when = _now() + timedelta(minutes=in_minutes)
+        when = now + timedelta(minutes=in_minutes)
     else:
         try:
             when = datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
         except ValueError:
-            return None, "at must be an ISO-8601 time with a UTC offset"
+            return None, f"at must be an ISO-8601 date and time, like 2026-10-30T07:17. {clock}"
         if when.tzinfo is None:
-            return None, "at needs a UTC offset (e.g. 2026-10-30T07:17:00-04:00)"
-    return {"kind": "once", "once_at": when.isoformat(), "timezone": timezone_name}, None
+            if zone is None:
+                return None, unknown
+            try:
+                when = resolve_local(when, zone)
+            except ValueError as problem:
+                return None, str(problem)
+    return {"kind": "once", "once_at": when.isoformat(), "timezone": zone or "UTC"}, None
+
+
+def _name(label: str | None, message: str) -> str:
+    """What the Schedules page calls it: the label, else how the message starts."""
+    text = " ".join((label or "").split()) or " ".join(message.split())
+    return text if len(text) <= _NAME_CHARS else f"{text[:_NAME_CHARS - 1].rstrip()}…"
 
 
 @mcp.tool(
     name="schedule_wakeup",
     access=Access.NOT_HISTORY,
     description=(
-        "Durable future message to a bot (default you); survives restart, /new, compaction. "
-        "Use instead of CronCreate. at|in_minutes|cron; task_id tags it. list/cancel your "
-        "wake-ups."
+        "Set a reminder or wake-up: a durable future message to a bot (default you). create needs "
+        "message plus one of at, in_minutes, cron; times are the user's local time. Tell the user "
+        "the returned fires time. Use instead of CronCreate. list/cancel your wake-ups."
     ),
 )
 async def schedule_wakeup(
     action: Literal["create", "list", "cancel"] = "create",
-    message: Annotated[str | None, Field(max_length=20000)] = None,
+    message: Annotated[str | None, Field(
+        max_length=20000, description="Required to create: what you'll be told when it fires.")] = None,
     target_bot_id: Annotated[str | None, Field(max_length=64)] = None,
-    at: Annotated[str | None, Field(max_length=64)] = None,
+    at: Annotated[str | None, Field(
+        max_length=64, description="Local date and time, e.g. 2026-10-30T07:17.")] = None,
     in_minutes: Annotated[int | None, Field(ge=1, le=525600)] = None,
     cron: Annotated[str | None, Field(max_length=120)] = None,
-    timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC",
+    timezone: Annotated[str | None, Field(
+        max_length=64, description="IANA; only if not the user's own.")] = None,
     task_id: Annotated[str | None, Field(max_length=32)] = None,
     label: Annotated[str | None, Field(max_length=80)] = None,
     idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
@@ -204,8 +254,9 @@ async def schedule_wakeup(
 ) -> str:
     """Durable wake-up: a future message to a bot that survives restarts, /new and compaction.
 
-    create: message plus one of at (ISO with offset), in_minutes or cron
-    (recurring, in timezone). target_bot_id defaults to you. An agent bot runs
+    create: message plus one of at (ISO; without an offset it is local time in
+    timezone), in_minutes or cron (recurring, in timezone). timezone defaults to
+    the user's own. target_bot_id defaults to you. An agent bot runs
     it in a fresh context, no memory augment/extract; a chat bot runs it as a
     normal turn in the user's current chat. A run missed by up to 7 days fires
     once on recovery. Reusing idempotency_key returns the original.
@@ -216,9 +267,9 @@ async def schedule_wakeup(
     except BotAccessError:
         return _error("unauthorized", "a signed bot turn is required")
     bot, user = caller.bot_id.strip().lower(), caller.user_id.strip().lower()
-    from llm_bawt.service.prompt_schedule_management import (
-        WAKEUP_PREFIX, schedule_identifier, wakeup_create_key,
-    )
+    from llm_bawt.service.prompt_schedule_management import schedule_identifier, wakeup_create_key
+
+    zone = await asyncio.to_thread(_user_zone, user)
 
     if action == "list":
         payload, error = await _call("GET", "/v1/prompt-schedules", user,
@@ -226,7 +277,7 @@ async def schedule_wakeup(
                                      unknown="the schedule list is unavailable; try again")
         if error:
             return error
-        mine = [_summary(s) for s in payload.get("schedules", []) if _visible(s, bot)]
+        mine = [_summary(s, zone) for s in payload.get("schedules", []) if _visible(s, bot)]
         return _dump({"wakeups": mine})
 
     if action == "cancel":
@@ -240,10 +291,19 @@ async def schedule_wakeup(
             return _error("forbidden", "only wake-ups you created or that target you can be cancelled")
         payload, error = await _call("DELETE", path, user,
                                      unknown="the cancel's outcome is unknown; check action=list")
-        return error or _dump(_summary(payload))
+        return error or _dump(_summary(payload, zone))
 
+    chosen = (timezone or "").strip()
+    if chosen and known_zone(chosen) is None:
+        return _error("invalid_request", f"unknown timezone {chosen!r}: use an IANA name like Europe/Paris, "
+                                         "or leave it out for the user's own")
+    timing, problem = _timing(at or None, in_minutes, cron or None, chosen or zone)
     if not message or not message.strip():
-        return _error("invalid_request", "message is required")
+        # Both gaps at once: a model fixing one per call needs a call for each.
+        missing = "message is required: the text you'll be told when it fires"
+        problem = f"{missing}; also {problem}" if problem else missing
+    if problem:
+        return _error("invalid_request", problem)
     target = (target_bot_id or bot).strip().lower()
     refusal = _target_refusal(target, bot)
     if refusal:
@@ -253,9 +313,6 @@ async def schedule_wakeup(
         return _error("invalid_request", "task_id must look like TASK-123")
     if task is None:
         task = await short_task_id(await asyncio.to_thread(current_turn_task))
-    timing, problem = _timing(at, in_minutes, cron, timezone)
-    if problem:
-        return _error("invalid_request", problem)
     replayable = bool(idempotency_key and idempotency_key.strip())
     nonce = (hashlib.sha256(idempotency_key.strip().encode()).hexdigest()[:16]
              if replayable else uuid4().hex[:16])
@@ -267,11 +324,13 @@ async def schedule_wakeup(
         if existing is not None:
             if _creator(existing) != bot:
                 return _error("rejected", "Idempotency key already used by another creator", status_code=409)
-            return _dump({**_summary(existing), "duplicate": True})
+            return _created(existing, zone, duplicate=True)
+    if at and datetime.fromisoformat(timing["once_at"]) <= _now():
+        return _error("invalid_request",
+                      f"at is already past. It is now {spoken_time(_now(), chosen or zone or 'UTC')}.")
     header = f"[Scheduled wake-up from {bot}" + (f", {task}" if task else "") + "]"
-    name = f"{WAKEUP_PREFIX}{bot}:{nonce}:{(label or task or 'wake-up').strip()}"[:120]
     body = {
-        "name": name, "description": f"task_id={task}" if task else "",
+        "name": _name(label, message), "description": f"task_id={task}" if task else "",
         "task_id": task, "task_owner_bot_id": await task_owner(task) if task else None,
         "prompt": f"{header}\n\n{message.strip()}", "bot_id": target, "target_mode": "specific",
         "timing": timing, "clear_context": True, "augment_memory": False,
@@ -286,4 +345,4 @@ async def schedule_wakeup(
     proof = ServicePrincipal(bot, user).mint(CREATE_PURPOSE, create_invocation(user, body))
     payload, error = await _call("POST", "/v1/prompt-schedules", user, body, headers={SERVICE_HEADER: proof},
                                  unknown="the create's outcome is unknown; check action=list")
-    return error or _dump(_summary(payload))
+    return error or _created(payload, zone)

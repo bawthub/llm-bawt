@@ -212,6 +212,12 @@ def test_notice_sends_block_every_turn(stubs):
     assert stubs["rendered"] == 3
 
 
+def test_notice_clock_is_the_users(stubs):
+    out = acn.assigned_cards_notice(object(), bot_id="al", session_id="s",
+                                    decision=SimpleNamespace(pin_turn_id="p"), tz_name="Asia/Tokyo")
+    assert " JST (" in out.split("\n", 1)[0]
+
+
 @pytest.mark.parametrize("kwargs", [
     {"bot_id": "mira"}, {"eligible": False}, {"session_id": ""}, {"decision": None},
 ])
