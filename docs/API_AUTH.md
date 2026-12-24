@@ -29,8 +29,19 @@ The global runtime setting `api_auth_mode` is `off`, `log` or `enforce`.
   `auth_mode_unresolved`.
 - `LLM_BAWT_API_AUTH_MODE_FORCE=off|log|enforce` overrides everything, for an
   operator running without the database.
-- **Rollback:** write `log` (or `off`) to `api_auth_mode`; it takes effect
-  within the cache window, without a restart.
+- **Change it** with `PUT /v1/admin/api-auth` (service bearer). The body holds
+  any of `api_auth_mode`, `mcp_auth_mode` and `api_auth_denylist`; `null`
+  returns one to its env default. The general settings API refuses these keys,
+  because every bot can call it. From the host:
+
+  ```bash
+  docker compose exec app sh -c 'printf "header = \"Authorization: Bearer %s\"" \
+    "$(cat "$BAWTHUB_SERVICE_TOKEN_EXPORT_FILE")" | curl -sS -K - -X PUT \
+    -H "Content-Type: application/json" --data "{\"api_auth_mode\":\"log\"}" \
+    localhost:8642/v1/admin/api-auth'
+  ```
+- **Rollback:** set `api_auth_mode` to `log` (or `off`) that way; it takes
+  effect within the cache window, without a restart.
 
 ## Credentials and principals
 
@@ -63,8 +74,8 @@ A key is derived, not stored: HMAC-SHA256 of a master-key subkey
   (`ROUTE_LIMITED_PRINCIPALS` in `middleware.py`) so a setting can't widen
   them. Such a key is refused on any other route. Add the entry and have it
   live *before* handing out the key, or the key works everywhere.
-- **Revoke one principal:** add its name to the `api_auth_denylist` runtime
-  setting. **Rotate every key:** bump the derivation label version.
+- **Revoke one principal:** add its name to `api_auth_denylist` (the write
+  replaces the list). **Rotate every key:** bump the derivation label version.
 
 Nothing in this path logs a key. Don't print one to check it; compare its
 length or use it in a request.
@@ -89,9 +100,9 @@ app's `http_access` log lines carry the status code for older history.
 
 ## Rolling out to a new installation
 
-1. Set `api_auth_mode=log` and give every caller its key.
+1. Set `api_auth_mode` to `log` (see [Mode](#mode)) and give every caller its key.
 2. Watch `auth-observations` for `anon` rows across a window that covers
    low-frequency callers (scheduled jobs, notifiers), and key each one.
-3. When the window is clean, write `enforce`. Confirm an anonymous request to
+3. When the window is clean, set `enforce`. Confirm an anonymous request to
    a protected route returns 401 and the UI, bridges, houses, CLI and voice
    still work.

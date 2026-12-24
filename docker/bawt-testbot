@@ -16,11 +16,10 @@
 #
 # env:
 #   LLM_BAWT_API_URL               llm-bawt app (default http://app:8642)
-#   LLM_BAWT_TASK_TURN_CONTEXT     signed turn header, sent when set
-#   LLM_BAWT_API_KEY_FILE          API key, sent when no turn header is set
+#   LLM_BAWT_TASK_TURN_CONTEXT     signed turn header; required, only a bot's own turn may delete
 set -euo pipefail
 
-usage_text() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage_text() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 usage() { usage_text >&2; exit 2; }
 # --help/-h anywhere: that subcommand's usage lines (all of them if none matches), exit 0.
 for a in "$@"; do
@@ -34,14 +33,9 @@ api="${LLM_BAWT_API_URL:-http://app:8642}"
 [ $# -ge 2 ] || usage
 cmd="$1"; slug="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"; shift 2
 
-# Credentials go to curl on stdin, never in argv.
-auth_cfg() {
-  if [ -n "${LLM_BAWT_TASK_TURN_CONTEXT:-}" ]; then
-    printf 'header = "X-LLM-Bawt-Task-Turn-Context: %s"\n' "$LLM_BAWT_TASK_TURN_CONTEXT"
-  elif [ -n "${LLM_BAWT_API_KEY_FILE:-}" ] && [ -r "$LLM_BAWT_API_KEY_FILE" ]; then
-    printf 'header = "X-LLM-Bawt-Key: %s"\n' "$(tr -d '[:space:]' < "$LLM_BAWT_API_KEY_FILE")"
-  fi
-}
+[ -n "${LLM_BAWT_TASK_TURN_CONTEXT:-}" ] || { echo "bawt-testbot: run it from a bot's own turn" >&2; exit 2; }
+# The credential goes to curl on stdin, never in argv.
+auth_cfg() { printf 'header = "X-LLM-Bawt-Task-Turn-Context: %s"\n' "$LLM_BAWT_TASK_TURN_CONTEXT"; }
 
 request() {  # method path [json-body]
   local resp code

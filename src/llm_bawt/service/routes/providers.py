@@ -141,7 +141,7 @@ async def get_provider(provider_id: str):
     return await run_in_threadpool(_adapter_or_404(provider_id).descriptor)
 
 
-@router.post("/v1/providers/{provider_id}/connect/start")
+@router.post("/v1/providers/{provider_id}/connect/start", dependencies=_SERVICE)
 async def connect_start(provider_id: str):
     adapter = _adapter_or_404(provider_id)
     if not adapter.supports(AUTH_DEVICE_OAUTH):
@@ -162,7 +162,7 @@ async def connect_start(provider_id: str):
     }
 
 
-@router.post("/v1/providers/{provider_id}/connect/poll")
+@router.post("/v1/providers/{provider_id}/connect/poll", dependencies=_SERVICE)
 async def connect_poll(provider_id: str, body: PollRequest):
     adapter = _adapter_or_404(provider_id)
     if not adapter.supports(AUTH_DEVICE_OAUTH):
@@ -181,7 +181,7 @@ async def connect_poll(provider_id: str, body: PollRequest):
 
 
 # --- CLI-driven OAuth (e.g. Claude subscription login) ----------------------
-@router.post("/v1/providers/{provider_id}/login/start")
+@router.post("/v1/providers/{provider_id}/login/start", dependencies=_SERVICE)
 async def cli_login_start(provider_id: str):
     """Spawn the provider's login CLI under a PTY and return the authorize URL.
 
@@ -203,7 +203,7 @@ async def cli_login_start(provider_id: str):
     }
 
 
-@router.post("/v1/providers/{provider_id}/login/complete")
+@router.post("/v1/providers/{provider_id}/login/complete", dependencies=_SERVICE)
 async def cli_login_complete(provider_id: str, body: CliLoginCompleteRequest):
     """Submit the pasted code into the live login session; persist on success."""
     adapter = _adapter_or_404(provider_id)
@@ -235,7 +235,7 @@ def _browser_adapter(provider_id: str):
     return adapter
 
 
-@router.post("/v1/providers/{provider_id}/browser/start")
+@router.post("/v1/providers/{provider_id}/browser/start", dependencies=_SERVICE)
 async def browser_login_start(provider_id: str, response: Response):
     from ..providers.chatgpt_app_auth import SignInError
 
@@ -248,7 +248,7 @@ async def browser_login_start(provider_id: str, response: Response):
         raise HTTPException(status_code=502, detail="Could not start app sign-in") from None
 
 
-@router.post("/v1/providers/{provider_id}/browser/complete")
+@router.post("/v1/providers/{provider_id}/browser/complete", dependencies=_SERVICE)
 async def browser_login_complete(provider_id: str, body: BrowserLoginRequest, response: Response):
     from ..providers.chatgpt_app_auth import SignInError
 
@@ -264,7 +264,7 @@ async def browser_login_complete(provider_id: str, body: BrowserLoginRequest, re
         raise HTTPException(status_code=502, detail="App sign-in failed") from None
 
 
-@router.post("/v1/providers/{provider_id}/browser/cancel")
+@router.post("/v1/providers/{provider_id}/browser/cancel", dependencies=_SERVICE)
 async def browser_login_cancel(provider_id: str, body: BrowserLoginRequest):
     return await run_in_threadpool(_browser_adapter(provider_id).cancel_browser_login, body.session_id)
 

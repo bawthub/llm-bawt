@@ -91,6 +91,10 @@ def test_delete_with_aliases_refuses_before_any_purge(rig, monkeypatch):  # noqa
     monkeypatch.setattr(db_utils, "get_shared_engine", lambda _config: rig.engine)
     digest = bot_purge_preview.preview_bot_purge(rig.engine, target, delete_profile=True)["manifest_digest"]
 
+    async def _allow(*_args):
+        return None
+
+    monkeypatch.setattr(settings, "require_service_token", _allow)
     with pytest.raises(HTTPException) as refused:
         asyncio.run(settings.delete_bot_profile(target, SimpleNamespace(headers={}), purge=True,
                                                 manifest_digest=digest, throwaway=False))

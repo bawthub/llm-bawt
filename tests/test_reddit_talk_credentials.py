@@ -417,6 +417,7 @@ def test_provision_route_reports_an_unusable_record_as_400(monkeypatch, code):
                         lambda: SimpleNamespace(get_bot=lambda _bot: None))
     app = FastAPI()
     app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
 
     response = TestClient(app).post("/admin/nextcloud-talk/provision", json={"bot_id": "synthetic"})
 

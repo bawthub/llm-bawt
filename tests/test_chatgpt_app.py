@@ -472,6 +472,7 @@ def test_real_browser_routes_broker_gate_and_secret_free_failures(adapter, upstr
     monkeypatch.setattr(routes, "_adapter_or_404", lambda _: adapter)
     app = FastAPI()
     app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
     with TestClient(app) as client:
         started = client.post("/v1/providers/chatgpt-app/browser/start")
         assert started.status_code == 200
@@ -501,11 +502,11 @@ def test_real_browser_routes_broker_gate_and_secret_free_failures(adapter, upstr
             "session_id": session, "callback_url": callback(pending),
         })
         assert failure.status_code == 502 and "secret-access-refresh-callback" not in failure.text
-        # Disconnecting is an operator write: refused without BawtHub's bearer (TASK-2370);
+        # An operator write is refused without BawtHub's bearer (TASK-2370);
         # 503 when this environment has no token configured, 401 when it does.
+        app.dependency_overrides.clear()
         assert client.delete("/v1/providers/chatgpt-app").status_code in (401, 503)
-        from llm_bawt.service.routes.service_auth import require_service_token
-        app.dependency_overrides[require_service_token] = lambda: None
+        app.dependency_overrides[routes.require_service_token] = lambda: None
         assert client.delete("/v1/providers/chatgpt-app").json()["disconnected"]
 
 

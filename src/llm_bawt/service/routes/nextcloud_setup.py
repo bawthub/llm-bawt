@@ -1,5 +1,5 @@
 """Browser-bound Nextcloud setup API; separate from Google-specific handlers."""
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -7,8 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetup, SetupError, LOGIN_TTL
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from ..dependencies import get_service
+from .service_auth import require_service_token
 
 router = APIRouter(prefix="/v1/integrations/nextcloud-talk", tags=["Integrations"])
+_SERVICE = [Depends(require_service_token)]
 COOKIE = "__Secure-bawthub-nextcloud-login"
 COOKIE_PATH = "/api/chat/proxy/v1/integrations/nextcloud-talk"
 
@@ -70,7 +72,7 @@ async def status():
     return await call(manager().status)
 
 
-@router.post("/login")
+@router.post("/login", dependencies=_SERVICE)
 async def login(body: LoginBody):
     service = manager()
     try:
@@ -84,7 +86,7 @@ async def login(body: LoginBody):
     return response
 
 
-@router.post("/login/poll")
+@router.post("/login/poll", dependencies=_SERVICE)
 async def poll(request: Request):
     return await call(manager().poll, request.cookies.get(COOKIE, ""))
 
@@ -99,36 +101,36 @@ async def bots():
     return await call(manager().bots)
 
 
-@router.post("/bindings")
+@router.post("/bindings", dependencies=_SERVICE)
 async def connect_binding(body: BindingBody):
     return await call(manager().bindings.connect, body.bot_id, body.room_token, body.nextcloud_bot_id, body.user_id)
 
 
-@router.post("/bindings/{bot_id}/reconnect")
+@router.post("/bindings/{bot_id}/reconnect", dependencies=_SERVICE)
 async def reconnect_binding(bot_id: str, body: ReconnectBody):
     return await call(manager().bindings.reconnect, bot_id, body.room_token, body.nextcloud_bot_id,
                       body.user_id, body.secret.get_secret_value(), body.actor_id)
 
 
-@router.post("/bindings/{bot_id}/bootstrap")
+@router.post("/bindings/{bot_id}/bootstrap", dependencies=_SERVICE)
 async def bootstrap_binding(bot_id: str, body: BootstrapBody):
     # The one intentional reveal of a generated secret: no-store via call().
     return await call(manager().bindings.bootstrap, bot_id, body.room_token, body.user_id,
                       body.webhook_url, body.bot_name, body.actor_id)
 
 
-@router.post("/bindings/{bot_id}/bootstrap/complete")
+@router.post("/bindings/{bot_id}/bootstrap/complete", dependencies=_SERVICE)
 async def complete_bootstrap(bot_id: str, body: BootstrapCompleteBody):
     return await call(manager().bindings.complete_bootstrap, bot_id, body.nextcloud_bot_id)
 
 
-@router.delete("/bindings/{bot_id}")
+@router.delete("/bindings/{bot_id}", dependencies=_SERVICE)
 async def disconnect_binding(bot_id: str):
     return await call(manager().disconnect_binding, bot_id)
 
 
-@router.delete("/account")
-@router.delete("")
+@router.delete("/account", dependencies=_SERVICE)
+@router.delete("", dependencies=_SERVICE)
 async def disconnect_account():
     response = await call(manager().disconnect)
     response.delete_cookie(COOKIE, path=COOKIE_PATH, secure=True, httponly=True, samesite="strict")

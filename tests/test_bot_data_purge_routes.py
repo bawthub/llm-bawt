@@ -7,9 +7,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt import bot_purge_execute as ex
-from llm_bawt.service.routes import settings
+from llm_bawt.bawthub_auth.service_token import TokenCheck
+from llm_bawt.service.routes import service_auth, settings
 
 DIGEST = "a" * 64
+
+
+def _bearer(monkeypatch, result):
+    monkeypatch.setattr(service_auth, "service_token_source",
+                        lambda: SimpleNamespace(check=lambda header: result))
 
 
 @pytest.fixture
@@ -33,6 +39,7 @@ def env(monkeypatch):
     monkeypatch.setattr(settings, "_end_voice_calls", AsyncMock())
     execute = Mock(return_value={"slug": "source", "deleted_rows": {"sessions": 3}, "profile_deleted": True})
     monkeypatch.setattr(ex, "execute_bot_purge", execute)
+    _bearer(monkeypatch, TokenCheck.OK)
     app = FastAPI()
     app.include_router(settings.router)
     with TestClient(app) as client:
@@ -228,6 +235,28 @@ def test_created_via_records_how_the_bot_was_created(monkeypatch, signed, user_i
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
     request = SimpleNamespace(headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {})
     assert settings._created_via(request, user_id) == expected
+
+
+@pytest.mark.parametrize("query, signed, disposable, allowed", [
+    ("throwaway=true", True, False, True),   # bawt-testbot; the executor refuses an older bot
+    ("", True, True, True),                  # a test bot an agent made
+    ("", True, False, False),                # anyone else's bot
+    ("purge=false", True, True, False),
+    (f"purge=true&manifest_digest={DIGEST}", True, True, False),
+    ("throwaway=true", False, True, False),  # an API key alone, or nothing
+])
+def test_without_the_service_token_a_bot_deletes_only_a_test_bot(
+        env, monkeypatch, query, signed, disposable, allowed):
+    """TASK-3999: any API key could delete any bot with its data."""
+    _bearer(monkeypatch, TokenCheck.INVALID)
+    monkeypatch.setattr(service_auth.bot_admin_access, "is_enabled", lambda: False)
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: disposable)
+    monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
+    headers = {settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {}
+    response = env.client.delete(f"/v1/bots/source/profile?{query}", headers=headers)
+    assert response.status_code == (200 if allowed else 401)
+    assert env.execute.called is allowed
+    env.store.delete.assert_not_called()
 
 
 def test_an_invalid_signature_is_refused(env):

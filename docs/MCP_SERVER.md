@@ -36,8 +36,8 @@ operator override `LLM_BAWT_MCP_AUTH_MODE_FORCE`), independent of `/v1`'s
 `X-LLM-Bawt-Key` for the service principal `llm-bawt-app` (the app's own
 client). Bot keys, and a turn capability presented together with a key, are
 refused. In `log` mode anonymous calls are admitted and counted under `mcp` in
-`GET /v1/admin/auth-observations`; in `enforce` they get 401. Writing `off`
-rolls back. A standalone server reads the mode from the same database; if it
+`GET /v1/admin/auth-observations`; in `enforce` they get 401. Setting it to `off`
+with `PUT /v1/admin/api-auth` rolls back. A standalone server reads the mode from the same database; if it
 can't, it answers 503 until it can (or the force override is set).
 
 Under `enforce`, unauthenticated operator tools stop working: a manual MCP

@@ -165,6 +165,7 @@ def test_routes_and_bounded_errors(api, manager, monkeypatch):
     keep, state = api
     monkeypatch.setattr(routes, "manager", lambda _id: manager)
     app = FastAPI(); app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
     client = TestClient(app)
     assert client.get("/v1/integrations/google-keep/keep/notes").json()["total"] == 1
     created = client.post("/v1/integrations/google-keep/keep/notes", json={"title": "T", "items": [{"text": "a"}]})

@@ -151,7 +151,7 @@ async def configure_client(integration_id: str, body: ClientConfig):
                       body.client_id.strip(), body.client_secret, body.redirect_uri.strip())
 
 
-@router.post("/{integration_id}/connect")
+@router.post("/{integration_id}/connect", dependencies=_SERVICE)
 async def connect(integration_id: str, body: StartConfig, request: Request):
     result = await call(manager(integration_id).start, integration_id, body.return_to,
                         request.headers.get("origin", ""))
@@ -226,7 +226,7 @@ async def keep_list(integration_id: str, trashed: bool = False):
     return await call(lambda: keep(integration_id).list(trashed=trashed))
 
 
-@router.post("/{integration_id}/keep/notes")
+@router.post("/{integration_id}/keep/notes", dependencies=_SERVICE)
 async def keep_create(integration_id: str, body: KeepNoteBody):
     return await call(keep(integration_id).create, body.title, body.text, _items(body), body.collaborators)
 
@@ -236,22 +236,22 @@ async def keep_get(integration_id: str, note_id: str):
     return await call(keep(integration_id).get, note_id)
 
 
-@router.delete("/{integration_id}/keep/notes/{note_id}")
+@router.delete("/{integration_id}/keep/notes/{note_id}", dependencies=_SERVICE)
 async def keep_delete(integration_id: str, note_id: str):
     return await call(keep(integration_id).delete, note_id)
 
 
-@router.post("/{integration_id}/keep/notes/{note_id}/replace")
+@router.post("/{integration_id}/keep/notes/{note_id}/replace", dependencies=_SERVICE)
 async def keep_replace(integration_id: str, note_id: str, body: KeepNoteBody):
     return await call(keep(integration_id).replace, note_id, body.title, body.text, _items(body))
 
 
-@router.post("/{integration_id}/keep/notes/{note_id}/permissions")
+@router.post("/{integration_id}/keep/notes/{note_id}/permissions", dependencies=_SERVICE)
 async def keep_share(integration_id: str, note_id: str, body: KeepShareBody):
     return await call(keep(integration_id).share, note_id, body.emails)
 
 
-@router.post("/{integration_id}/keep/notes/{note_id}/permissions/remove")
+@router.post("/{integration_id}/keep/notes/{note_id}/permissions/remove", dependencies=_SERVICE)
 async def keep_unshare(integration_id: str, note_id: str, body: KeepUnshareBody):
     return await call(keep(integration_id).unshare, note_id, body.names)
 

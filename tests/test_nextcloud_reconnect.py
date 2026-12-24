@@ -183,6 +183,7 @@ def test_route_validation_never_echoes_the_pasted_secret(env, monkeypatch):
     monkeypatch.setattr(routes, "manager", lambda: SimpleNamespace(bindings=env.bindings))
     app = FastAPI()
     app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
     client = TestClient(app)
     bad = client.post("/v1/integrations/nextcloud-talk/bindings/test-bot/reconnect",
                       json={"room_token": "bad token!", "nextcloud_bot_id": 12, "user_id": "u", "actor_id": "operator", "secret": NEW})

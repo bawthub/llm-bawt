@@ -100,6 +100,7 @@ def test_routes_reveal_with_no_store_and_status_never_carries_secret(env, monkey
     monkeypatch.setattr(routes, "manager", lambda: SimpleNamespace(bindings=env.bindings))
     app = FastAPI()
     app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
     client = TestClient(app)
     base = "/v1/integrations/nextcloud-talk/bindings/test-bot/bootstrap"
     res = client.post(base, json={"room_token": "room123", "user_id": "test-user", "actor_id": "operator", "webhook_url": HOOK,

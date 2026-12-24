@@ -2,14 +2,16 @@
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..dependencies import get_bot_profile_store, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import NextcloudProvisionRequest, NextcloudProvisionResponse
+from .service_auth import require_service_token
 
 router = APIRouter()
+_SERVICE = [Depends(require_service_token)]
 log = get_service_logger(__name__)
 
 @router.post("/webhook/nextcloud", tags=["Webhooks"])
@@ -22,7 +24,8 @@ async def nextcloud_talk_webhook(request: Request):
 # Admin: Nextcloud Talk Provisioning
 # -------------------------------------------------------------------------
 
-@router.post("/admin/nextcloud-talk/provision", response_model=NextcloudProvisionResponse, tags=["Admin"])
+@router.post("/admin/nextcloud-talk/provision", response_model=NextcloudProvisionResponse, tags=["Admin"],
+             dependencies=_SERVICE)
 async def provision_nextcloud_talk(request: NextcloudProvisionRequest):
     """Provision a Nextcloud Talk room and bot for an llm_bawt bot."""
     from llm_bawt.integrations.nextcloud.provisioner import get_provisioner_client
@@ -80,7 +83,7 @@ async def provision_nextcloud_talk(request: NextcloudProvisionRequest):
     except Exception as e:
         raise internal_error(e, "Provisioning failed") from e
 
-@router.post("/admin/nextcloud-talk/reload", tags=["Admin"])
+@router.post("/admin/nextcloud-talk/reload", tags=["Admin"], dependencies=_SERVICE)
 def reload_nextcloud_bots():
     """Force reload Nextcloud bot configuration from disk."""
     from llm_bawt.integrations.nextcloud.manager import get_nextcloud_manager

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from ... import bot_profile_changes as profile_changes
@@ -60,6 +60,7 @@ from ..schemas import (
     RuntimeSettingsResponse,
     RuntimeSettingUpsertRequest,
 )
+from .service_auth import require_service_token
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
     _request_to_profile_payload,
@@ -96,7 +97,7 @@ def _refuse_credential_key(key: str) -> None:
     Credential rows are written only through the provider/integration APIs
     (TASK-1520). Security controls (TASK-2369) would let an unauthenticated
     caller switch off the protection guarding this same API, so they change
-    only through the operator's database access or env.
+    only through their own service-token routes, database access or env.
     """
     if is_credential_setting_key(key):
         raise HTTPException(
@@ -112,6 +113,7 @@ def _refuse_credential_key(key: str) -> None:
 
 def is_protected_setting_key(key: str) -> bool:
     """Security-control keys the settings API never writes or deletes (TASK-2369)."""
+    from ...api_auth import mcp, mode  # noqa: PLC0415
     from ..bot_admin_access import SETTING_KEY as BOT_ADMIN_ACCESS_KEY  # noqa: PLC0415
     from ..bridge_gate import SETTING_PREFIX  # noqa: PLC0415
     from ..crawl4ai_token_export import GENERATION_KEY  # noqa: PLC0415
@@ -120,6 +122,10 @@ def is_protected_setting_key(key: str) -> bool:
     return key.startswith(SETTING_PREFIX) or key in {
         GENERATION_KEY,
         BOT_ADMIN_ACCESS_KEY,
+        # PUT /v1/admin/api-auth writes these.
+        mode.SETTING_KEY,
+        mode.DENYLIST_KEY,
+        mcp.SETTING_KEY,
         "workspace.bridge_url",
     }
 
@@ -1213,6 +1219,9 @@ async def delete_bot_profile(
 ):
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
+    Needs BawtHub's service token, except that a bot in its own signed turn may
+    delete a throwaway (``?throwaway=true``, or a test bot as below).
+
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
     Without either, only the profile goes and its data is kept, except for a
     test bot (TASK-3327): one an agent created in its own signed turn within
@@ -1225,8 +1234,11 @@ async def delete_bot_profile(
     normalized_slug = slug.strip().lower()
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
-    if purge is None and not throwaway and _signed_bot(http_request):
+    signed = _signed_bot(http_request)
+    if purge is None and not throwaway and signed:
         throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
+    if not (signed and throwaway):
+        await require_service_token(http_request, http_request.headers.get("authorization"))
     purge_result = None
     # Before the purge: BawtHub rows older than this are the deleted bot's.
     started = datetime.now(timezone.utc).isoformat()
@@ -1303,7 +1315,7 @@ async def retry_bawthub_cleanup(
     return {"slug": normalized_slug, "bawthub_cleanup": await _remove_bawthub_rows(normalized_slug, before, keep_data=keep_data)}
 
 
-@router.post("/v1/bots/{slug}/purge-data", tags=["System"])
+@router.post("/v1/bots/{slug}/purge-data", tags=["System"], dependencies=[Depends(require_service_token)])
 def purge_bot_data_endpoint(
     slug: str,
     manifest_digest: str | None = Query(None, description="Digest of GET purge-preview (no delete_profile)"),
@@ -1318,7 +1330,7 @@ def purge_bot_data_endpoint(
     return result
 
 
-@router.post("/v1/bots/cleanup-orphans", tags=["System"])
+@router.post("/v1/bots/cleanup-orphans", tags=["System"], dependencies=[Depends(require_service_token)])
 def cleanup_orphans(
     dry_run: bool = Query(True, description="Preview a bounds-based partition manifest"),
     manifest_digest: str | None = Query(None, description="Digest from an exact preview; required to execute"),

@@ -380,6 +380,7 @@ def test_route_cookie_and_callback_redirect(manager, monkeypatch):
     monkeypatch.setattr(routes, "manager", lambda _: manager)
     app = FastAPI()
     app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None  # BawtHub's bearer
     client = TestClient(app, base_url=ORIGIN)
     response = client.post("/v1/integrations/google-keep/connect", json={}, headers={"origin": ORIGIN})
     assert response.status_code == 200

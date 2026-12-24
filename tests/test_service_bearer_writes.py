@@ -23,14 +23,17 @@ from llm_bawt.service.routes import (
     integrations,
     mcp_servers,
     model_catalog,
+    nextcloud,
+    nextcloud_setup,
     ops,
     providers,
     service_auth,
     skills,
 )
-from llm_bawt.service.routes.service_auth import require_service_token
+from llm_bawt.service.routes.service_auth import require_mutation_service_token, require_service_token
 
-ROUTERS = (approval_policies, ops, model_catalog, mcp_servers, integrations, providers, guidance, skills)
+ROUTERS = (approval_policies, ops, model_catalog, mcp_servers, nextcloud_setup, nextcloud,
+           integrations, providers, guidance, skills)
 
 PROTECTED = {
     ("POST", "/v1/tool-approval-policies"),
@@ -91,6 +94,228 @@ PROTECTED = {
     ("POST", "/v1/skills/sources/{source_id}/update"),
     ("POST", "/v1/skills/sources/{source_id}/rollback"),
     ("DELETE", "/v1/skills/sources/{source_id}"),
+    # TASK-3999: signing the install in to an account, and the user's own notes and rooms.
+    ("POST", "/admin/nextcloud-talk/provision"),
+    ("POST", "/admin/nextcloud-talk/reload"),
+    ("POST", "/v1/providers/{provider_id}/connect/start"),
+    ("POST", "/v1/providers/{provider_id}/connect/poll"),
+    ("POST", "/v1/providers/{provider_id}/login/start"),
+    ("POST", "/v1/providers/{provider_id}/login/complete"),
+    ("POST", "/v1/providers/{provider_id}/browser/start"),
+    ("POST", "/v1/providers/{provider_id}/browser/complete"),
+    ("POST", "/v1/providers/{provider_id}/browser/cancel"),
+    ("POST", "/v1/integrations/nextcloud-talk/login"),
+    ("POST", "/v1/integrations/nextcloud-talk/login/poll"),
+    ("POST", "/v1/integrations/nextcloud-talk/bindings"),
+    ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/reconnect"),
+    ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/bootstrap"),
+    ("POST", "/v1/integrations/nextcloud-talk/bindings/{bot_id}/bootstrap/complete"),
+    ("DELETE", "/v1/integrations/nextcloud-talk"),
+    ("DELETE", "/v1/integrations/nextcloud-talk/account"),
+    ("DELETE", "/v1/integrations/nextcloud-talk/bindings/{bot_id}"),
+    ("POST", "/v1/integrations/{integration_id}/connect"),
+    ("POST", "/v1/integrations/{integration_id}/keep/notes"),
+    ("DELETE", "/v1/integrations/{integration_id}/keep/notes/{note_id}"),
+    ("POST", "/v1/integrations/{integration_id}/keep/notes/{note_id}/replace"),
+    ("POST", "/v1/integrations/{integration_id}/keep/notes/{note_id}/permissions"),
+    ("POST", "/v1/integrations/{integration_id}/keep/notes/{note_id}/permissions/remove"),
+}
+
+#: Every other write in the API: an API key or a bot's signed turn is enough.
+#: A new write needs the bearer or a line here, so leaving one open is a choice.
+#: Two check the caller themselves: ``DELETE /v1/bots/{slug}/profile`` (a bot may
+#: delete only a test bot) and ``/v1/internal/inbox`` (a bridge token).
+OPEN_WRITES = {
+    # health
+    "POST /v1/maintenance/primary-available",
+    # nextcloud
+    "POST /webhook/nextcloud",
+    # models
+    "POST /v1/models/switch",
+    "POST /v1/models/reload",
+    # botchat
+    "POST /v1/botchat/{bot_id}/{user_id}/chat/completions",
+    # chat
+    "POST /v1/chat/abort",
+    "POST /v1/chat/steer",
+    "POST /v1/chat/steer/escalate",
+    "POST /v1/chat/steer/cancel",
+    "POST /v1/chat/tool-result",
+    "POST /v1/chat/questions/{question_id}/timeout",
+    "POST /v1/chat/questions/{question_id}/answer",
+    "POST /v1/chat/questions/answer-spoken",
+    "POST /v1/chat/session/reset",
+    "POST /v1/chat/completions",
+    # tasks
+    "POST /v1/tasks",
+    # task_events
+    "POST /v1/events/task-changed",
+    "POST /v1/events/project-changed",
+    "POST /v1/events/health-changed",
+    "POST /v1/events/services-changed",
+    "POST /v1/events/auth-settings-changed",
+    "POST /v1/events/notification-changed",
+    "POST /v1/events/bot-colors-changed",
+    "POST /v1/events/look-at-changed",
+    "POST /v1/events/avatar-preset-changed",
+    "POST /v1/events/avatar-model-changed",
+    "POST /v1/events/avatar-clip-tuning-changed",
+    "POST /v1/events/feedback-changed",
+    # task_chain
+    "POST /v1/task-chain/holds",
+    "POST /v1/task-chain/holds/release",
+    "POST /v1/task-chain/events",
+    # turn_logs
+    "POST /v1/turn-logs/egress",
+    "POST /v1/turn-logs/identities",
+    "POST /v1/turn-changed-files/commit-requested",
+    "POST /v1/turn-changed-files/decision",
+    # workspace_provenance
+    "POST /v1/workspace-provenance",
+    # inter_bot_deliveries
+    "POST /v1/inter-bot-deliveries",
+    "POST /v1/inter-bot-deliveries/batch",
+    "POST /v1/inter-bot-deliveries/{delivery_id}/retry",
+    "POST /v1/inter-bot-deliveries/{delivery_id}/send-now",
+    "POST /v1/inter-bot-deliveries/{delivery_id}/cancel",
+    # bridge_inbox
+    "POST /v1/internal/inbox/inventory",
+    "POST /v1/internal/inbox/claim",
+    "POST /v1/internal/inbox/prepare",
+    "POST /v1/internal/inbox/release",
+    "POST /v1/internal/inbox/repair/claim",
+    "POST /v1/internal/inbox/repair",
+    "POST /v1/internal/inbox/lifecycle",
+    # queue_hold
+    "POST /v1/bots/{bot_id}/queue-hold/resume",
+    "POST /v1/bots/{bot_id}/queue-hold/cancel-all",
+    # side_chat
+    "POST /v1/bots/{bot_id}/side",
+    "POST /v1/bots/{bot_id}/side/end",
+    # agent_context
+    "POST /v1/agent-context/reset",
+    # usage
+    "DELETE PUT /v1/usage/{provider}/balance",
+    # jobs
+    "POST /v1/jobs/{job_type}/trigger",
+    "PATCH /v1/jobs/{job_id}",
+    # voice_state
+    "POST /v1/state/voice-cloning",
+    # release_state
+    "POST /v1/state/release-updates",
+    # prompt_schedules
+    "POST /v1/prompt-schedules/preview",
+    "POST /v1/prompt-schedules/resolve-local",
+    "POST /v1/prompt-schedules",
+    "DELETE PATCH /v1/prompt-schedules/{identifier}",
+    "POST /v1/prompt-schedules/{identifier}/pause",
+    "POST /v1/prompt-schedules/{identifier}/resume",
+    "POST /v1/prompt-schedules/{identifier}/run-now",
+    "POST /v1/prompt-schedules/{identifier}/runs/{run_id}/cancel",
+    # message_routing
+    "PUT /v1/message-routing/config",
+    "POST /v1/message-routing/preview",
+    "POST /v1/message-routing/route",
+    # history_timeline
+    "POST /v1/history/timeline/anchors",
+    # history_search
+    "POST /v1/history/search",
+    "POST /v1/history/search_all",
+    # prompts
+    "POST /v1/prompts/seed-defaults",
+    "PUT /v1/prompts/{key}/sync-class",
+    "PATCH PUT /v1/prompts/{key}",
+    "POST /v1/prompts/{key}/validate",
+    "POST /v1/prompts/{key}/preview",
+    "POST /v1/prompts/{key}/reset",
+    "POST /v1/personas",
+    "DELETE PATCH PUT /v1/personas/{persona_id}",
+    # providers
+    "POST /v1/git/commits",
+    # settings
+    "DELETE PUT /v1/settings",
+    "POST /v1/settings/batch",
+    "POST /v1/bots",
+    "DELETE PATCH PUT /v1/bots/{slug}/profile",
+    "POST /v1/admin/reload-bots",
+    "POST /v1/bots/{slug}/bawthub-cleanup",
+    # task_retros
+    "POST /v1/task-retros/read",
+    # bot_tags
+    "POST /v1/bot-tags",
+    "DELETE PATCH /v1/bot-tags/{slug}",
+    "DELETE PUT /v1/bot-tags/{slug}/instructions",
+    "DELETE /v1/bot-tags/{slug}/assignments/{bot}",
+    # bot_grants
+    "PUT /v1/bot-grants/{tag}/bots/{slug}",
+    # bawthub_relay
+    "DELETE PATCH POST PUT /v1/bawthub/api/{path:path}",
+    # houses
+    "POST /v1/houses/self/move-in",
+    "POST /v1/houses/self/move-out",
+    # skills
+    "DELETE PUT /v1/skills/assignments",
+    # setup
+    "POST /v1/setup/seed",
+    "POST /v1/setup/first-bot",
+    # setup_presets
+    "POST PUT /v1/setup/bot-presets",
+    # sessions
+    "POST /v1/sessions",
+    "DELETE PATCH /v1/sessions/{session_id}",
+    "PUT /v1/sessions/{session_id}/agent-session-key",
+    "POST /v1/sessions/{session_id}/activate",
+    # session_continuity
+    "POST /v1/sessions/{session_id}/continuity-receipt",
+    # approval_policies
+    "POST /v1/tool-approval-policies/preview",
+    # content_provenance
+    "POST /v1/agent-content/exposure",
+    # ops_approvals
+    "POST /v1/ops-approvals/{request_id}/resolve",
+    "POST /v1/ops-approvals/{request_id}/withdraw",
+    # profiles
+    "DELETE PATCH /v1/profiles/attribute/{attribute_id}",
+    "PATCH /v1/profiles/{entity_type}/{entity_id}",
+    "POST /v1/profiles/attribute",
+    # recall_completion
+    "POST /v1/llm/recall-complete",
+    # transcript_cleanup
+    "POST /v1/llm/transcript-cleanup",
+    # llm
+    "POST /v1/llm/complete",
+    # media_handoff
+    "POST /v1/media/local-video/handoff/offer",
+    "POST /v1/media/local-video/handoff/confirm",
+    "POST /v1/media/local-video/handoff/resume-video",
+    "POST /v1/media/local-video/handoff/claims/resolve",
+    "POST /v1/media/local-video/handoff/restore/offer",
+    "POST /v1/media/local-video/handoff/restore/confirm",
+    # media
+    "POST /v1/media/local-video/model/install",
+    "DELETE /v1/media/local-video/model",
+    "POST /v1/media/prompts/expand",
+    "POST /v1/media/generations",
+    "DELETE /v1/media/generations/{gen_id}",
+    # uploads
+    "POST /v1/uploads",
+    "DELETE /v1/uploads/{asset_id}",
+    # working_memory
+    "DELETE PATCH /v1/working-memory/{bot_id}/{user_id}/{item_id}",
+    # workspace
+    "POST /v1/workspace/clone",
+    # playground
+    "POST /v1/playground/{artifact_id}/open",
+    "POST /v1/playground/{artifact_id}/close",
+    "POST /v1/playground/batch",
+    "POST /v1/playground/{artifact_id}/state",
+    "POST /v1/playground/{artifact_id}/approve",
+    "POST /v1/playground/{artifact_id}/delete",
+    # ui_navigation
+    "POST /v1/ui/navigate/{request_id}/ack",
+    # bawthub_auth_secrets
+    "POST /v1/bot-secrets",
+    "POST /v1/bot-secrets/{short_name}/show",
 }
 
 
@@ -111,6 +336,18 @@ def test_exactly_the_dangerous_routes_need_the_bearer():
     assert guarded == PROTECTED
 
 
+def test_every_other_write_is_open_on_purpose():
+    from llm_bawt.service.api import app
+
+    open_writes: dict[str, set[str]] = {}
+    for route in app.routes:
+        if isinstance(route, APIRoute) and not {require_service_token, require_mutation_service_token} & {
+                dep.call for dep in route.dependant.dependencies}:
+            for method in route.methods - {"GET", "HEAD"}:
+                open_writes.setdefault(route.path, set()).add(method)
+    assert {f"{' '.join(sorted(methods))} {path}" for path, methods in open_writes.items()} == OPEN_WRITES
+
+
 def test_bridge_and_browser_reads_stay_open():
     # Bridges fetch the policy bundle; the UI and agents read the catalogs.
     open_reads = {("GET", "/v1/tool-approval-policies/bundle"), ("GET", "/v1/ops/operations"),
@@ -126,7 +363,9 @@ def test_protected_route_refuses_a_caller_without_the_bearer(monkeypatch, method
                         lambda: SimpleNamespace(check=lambda header: TokenCheck.INVALID))
     url = path.format(policy_id="p", request_id="r", slug="s", job_id="j", model_key="m",
                       access_key="a", endpoint_id="e", integration_id="unraid", provider_id="openai-api", host_id="h",
-                      proposal_id="1", source_id="s", batch_id="b")
-    response = TestClient(_app()).request(method, url)
+                      proposal_id="1", source_id="s", batch_id="b", bot_id="b", note_id="n")
+    # A route that declares its body has it decoded before the check.
+    body = {"json": {"bot_id": "b"}} if path == "/admin/nextcloud-talk/provision" else {}
+    response = TestClient(_app()).request(method, url, **body)
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
