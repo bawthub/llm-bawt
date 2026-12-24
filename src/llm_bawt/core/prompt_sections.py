@@ -177,7 +177,8 @@ class PromptSectionsMixin:
         try:
             from ..memory import companion_digests
             from ..utils.db import get_shared_engine
-            body = companion_digests.load_section(get_shared_engine(self.config), self.bot_id)
+            body = companion_digests.load_section(
+                get_shared_engine(self.config), self.bot_id, self.user_id)
         except Exception:
             logger.warning("companion digests unavailable; section skipped", exc_info=True)
             return
@@ -204,7 +205,8 @@ class PromptSectionsMixin:
             from ..memory import companion_recall
             from ..utils.db import get_shared_engine
             now = datetime.now(UTC).replace(tzinfo=None)
-            offers = companion_recall.recall(get_shared_engine(self.config), self.bot_id, prompt or "", now)
+            offers = companion_recall.recall(
+                get_shared_engine(self.config), self.bot_id, self.user_id, prompt or "", now)
         except Exception:
             logger.warning("companion moments unavailable; section skipped", exc_info=True)
             return

@@ -21,7 +21,7 @@ def _ts(y, m, d):
 def _summaries():
     # Two in the week of Mon 5 Oct 2026, one in the week of 12 Oct, three recent.
     days = [(2026, 10, 5), (2026, 10, 7), (2026, 10, 13), (2026, 11, 30), (2026, 12, 1), (2026, 12, 2)]
-    return [cd.SourceSummary(f"s{i}", _ts(*d), f"summary {i}") for i, d in enumerate(days)]
+    return [cd.SourceSummary(f"s{i}", _ts(*d), f"summary {i}", "sam") for i, d in enumerate(days)]
 
 
 def test_weeks_cover_only_summaries_outside_the_window():
@@ -75,11 +75,13 @@ def test_render_replaces_folded_weeks_and_keeps_newest_under_budget():
 def _engine():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.connect() as conn:
-        conn.execute(text("CREATE TABLE msgs (id TEXT, role TEXT, timestamp REAL, content TEXT)"))
+        conn.execute(text("CREATE TABLE msgs (id TEXT, role TEXT, timestamp REAL, content TEXT, session_id TEXT)"))
+        conn.execute(text("CREATE TABLE sessions (id TEXT, user_id TEXT)"))
+        conn.execute(text("INSERT INTO sessions VALUES ('sa', 'Sam'), ('sb', 'kim')"))
         for s in _summaries():
-            conn.execute(text("INSERT INTO msgs VALUES (:i, 'summary', :t, :c)"),
+            conn.execute(text("INSERT INTO msgs VALUES (:i, 'summary', :t, :c, 'sa')"),
                          {"i": s.id, "t": s.timestamp, "c": s.text})
-        conn.execute(text("INSERT INTO msgs VALUES ('u1', 'user', 1, 'raw')"))
+        conn.execute(text("INSERT INTO msgs VALUES ('u1', 'user', 1, 'raw', 'sa')"))
         conn.commit()
     return engine
 
@@ -100,7 +102,21 @@ def test_roll_up_writes_weeks_then_months_and_is_idempotent():
     assert calls == [] and stats["weeks_written"] == stats["months_written"] == 0
     # Another bot's digests are separate.
     with engine.connect() as conn:
-        assert cd.load(conn, "other") == []
+        assert cd.load(conn, "other", "sam") == []
+
+
+def test_people_never_share_a_digest():
+    """TASK-3999: two people's conversations in one week give two digests."""
+    engine, sources = _engine(), []
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO msgs VALUES ('k1', 'summary', :t, 'kim talked', 'sb')"),
+                     {"t": _ts(2026, 10, 6)})
+    cd.roll_up(engine, "msgs", "dash", keep_recent=0, today=date(2026, 10, 20),
+               write=lambda b: sources.append(b.sources) or " / ".join(b.sources))
+    assert ("kim talked",) in sources and ("summary 0", "summary 1") in sources
+    with engine.connect() as conn:
+        assert [d.content for d in cd.load(conn, "dash", "Kim")] == ["kim talked"]
+        assert not any("kim" in d.content for d in cd.load(conn, "dash", "sam"))
 
 
 def test_failed_write_keeps_going_and_retries_later():
@@ -122,6 +138,7 @@ class _Bot(PromptSectionsMixin):
     def __init__(self, companion):
         self.bot = SimpleNamespace(requires_memory=True)
         self.bot_id = "dash"
+        self.user_id = "sam"
         self.config = SimpleNamespace()
         self._db_available = True
         self._settings = {"companion_memory": companion}
@@ -134,8 +151,8 @@ def test_section_only_for_companions(monkeypatch):
     spec = next(s for s in PROMPT_MANIFEST if s.name == "companion_digests")
     assert spec.applies_to == ("chat",)
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _c: "engine")
-    monkeypatch.setattr(cd, "load_section", lambda engine, bot: f"STORY {engine} {bot}")
-    for companion, expected in ((True, "STORY engine dash"), (False, None)):
+    monkeypatch.setattr(cd, "load_section", lambda engine, bot, user: f"STORY {engine} {bot} {user}")
+    for companion, expected in ((True, "STORY engine dash sam"), (False, None)):
         builder = PromptBuilder()
         _Bot(companion)._sec_companion_digests(builder, "hi")
         section = dict(builder._sections).get("companion_digests")

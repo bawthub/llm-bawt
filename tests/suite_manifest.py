@@ -188,6 +188,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_scheduled_run_notice_pg.py::",
     "test_prompt_schedule_creator_pg.py::",
     "test_commit_wake_pg.py::",
+    "test_companion_memory_users_pg.py::",
     "test_state_events_pg.py::",
     "test_utility_usage_pg.py::",
     "test_playground_pg.py::",

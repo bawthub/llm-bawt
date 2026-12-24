@@ -34,37 +34,37 @@ DIGESTS = [
 @pytest.fixture
 def store(monkeypatch):
     seen = []
-    monkeypatch.setattr(tool, "load_moments", lambda conn, bot: seen.append(bot) or list(MOMENTS))
-    monkeypatch.setattr(tool, "load_digests", lambda conn, bot: list(DIGESTS))
+    monkeypatch.setattr(tool, "load_moments", lambda conn, bot, user: seen.append((bot, user)) or list(MOMENTS))
+    monkeypatch.setattr(tool, "load_digests", lambda conn, bot, user: list(DIGESTS))
     return seen
 
 
 def test_finds_a_moment_and_digest_by_words(store):
-    out = tool.search("conn", "fixture-bot", "how is the bakery job going")
+    out = tool.search("conn", "fixture-bot", "sam", "how is the bakery job going")
     assert [m["id"] for m in out["moments"]] == ["m-1"]
     assert out["digests"][0]["start"] == "2026-11-02"
-    assert store == ["fixture-bot"]
+    assert store == [("fixture-bot", "sam")]
 
 
 def test_muted_moments_never_come_back(store):
-    assert tool.search("conn", "fixture-bot", "dog surgery paw")["moments"] == []
-    listed = tool.search("conn", "fixture-bot", "")["moments"]
+    assert tool.search("conn", "fixture-bot", "sam", "dog surgery paw")["moments"] == []
+    listed = tool.search("conn", "fixture-bot", "sam", "")["moments"]
     assert "m-3" not in {m["id"] for m in listed}
     assert [m["id"] for m in listed][:1] == ["m-1"]  # empty query: most significant first
 
 
 def test_resolved_tender_and_filters(store):
-    out = tool.search("conn", "fixture-bot", "marathon")
+    out = tool.search("conn", "fixture-bot", "sam", "marathon")
     assert out["moments"][0]["status"] == "resolved"
-    assert tool.search("conn", "fixture-bot", "sister")["moments"][0]["tender"] is True
-    recent = tool.search("conn", "fixture-bot", "marathon", since=date(2026, 6, 1))
+    assert tool.search("conn", "fixture-bot", "sam", "sister")["moments"][0]["tender"] is True
+    recent = tool.search("conn", "fixture-bot", "sam", "marathon", since=date(2026, 6, 1))
     assert recent == {"query": "marathon", "moments": [], "digests": []}
-    only = tool.search("conn", "fixture-bot", "bakery", kind="digests", limit=1)
+    only = tool.search("conn", "fixture-bot", "sam", "bakery", kind="digests", limit=1)
     assert only["moments"] == [] and len(only["digests"]) == 1
 
 
 def _call(monkeypatch, *, bot="fixture-bot", on=True, **args):
-    monkeypatch.setattr(tool, "current_task_turn_context", lambda: SimpleNamespace(bot_id=bot))
+    monkeypatch.setattr(tool, "current_task_turn_context", lambda: SimpleNamespace(bot_id=bot, user_id="sam"))
     monkeypatch.setattr(tool, "companion_memory_on", lambda b: on)
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _c: SimpleNamespace(
         connect=lambda: _Conn()))
@@ -81,7 +81,7 @@ class _Conn:
 
 def test_tool_uses_signed_caller_and_companion_gate(monkeypatch, store):
     assert _call(monkeypatch, query="bakery")["moments"][0]["id"] == "m-1"
-    assert store == ["fixture-bot"]
+    assert store == [("fixture-bot", "sam")]
     assert _call(monkeypatch, on=False, query="bakery")["error"] == "companion_memory_off"
     assert _call(monkeypatch, query="x", since="soon")["error"] == "invalid_request"
 

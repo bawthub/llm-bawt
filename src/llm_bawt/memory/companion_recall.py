@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from .companion_moments import TABLE
+from .companion_moments import TABLE, person_key
 from ..prompt_text import prompt_text
 
 MAX_OFFERED = 2
@@ -164,13 +164,14 @@ def render(offers: list[Offer]) -> str:
 
 # --------------------------------------------------------------------------- store
 
-def load_active(conn, bot_id: str) -> list[dict[str, Any]]:
+def load_active(conn, bot_id: str, user_id: str) -> list[dict[str, Any]]:
     if conn.execute(text("SELECT to_regclass(:t)"), {"t": TABLE}).scalar() is None:
         return []
     return [dict(r) for r in conn.execute(text(
         f"SELECT id, what, kind, when_happened, told_at, significance, arousal, sensitivity, "
         f"follow_up_after, last_mentioned_at, status FROM {TABLE} "
-        "WHERE bot_id=:b AND status='active'"), {"b": bot_id}).mappings()]
+        "WHERE bot_id=:b AND user_id=:u AND status='active'"),
+        {"b": bot_id, "u": person_key(user_id)}).mappings()]
 
 
 def mark_offered(conn, bot_id: str, ids: list[str], now: datetime) -> None:
@@ -181,10 +182,10 @@ def mark_offered(conn, bot_id: str, ids: list[str], now: datetime) -> None:
             {"now": now, "b": bot_id, "ids": list(ids)})
 
 
-def recall(engine: Any, bot_id: str, message: str, now: datetime) -> list[Offer]:
-    """Select this turn's moments and record that they were offered."""
+def recall(engine: Any, bot_id: str, user_id: str, message: str, now: datetime) -> list[Offer]:
+    """Select this turn's moments, from what this person told the bot, and record that they were offered."""
     with engine.connect() as conn:
-        offers = select(load_active(conn, bot_id), message, now)
+        offers = select(load_active(conn, bot_id, user_id), message, now)
         mark_offered(conn, bot_id, [o.moment["id"] for o in offers], now)
         conn.commit()
     return offers

@@ -5,6 +5,7 @@ summaries. Older summaries used to fall off a hard wall. Here they fold into
 one digest per week, and weeks of a month that ended long enough ago fold into
 one line per month, so the past compresses instead of disappearing.
 
+Digests are kept per person: only conversations with the same user fold together.
 Each digest records a hash of its sources. The rollup rebuilds a digest only
 when its sources changed, and deletes one whose sources are gone. Planning and
 rendering are pure functions; the store and the LLM call are thin shells.
@@ -20,6 +21,8 @@ from typing import Any
 
 from sqlalchemy import text
 from ..prompt_text import prompt_text
+
+from .companion_moments import person_key
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +43,7 @@ class SourceSummary:
     id: str
     timestamp: float
     text: str
+    user_id: str
 
 
 @dataclass(frozen=True)
@@ -147,24 +151,33 @@ def render(digests: list[Digest], budget_tokens: int = BUDGET_TOKENS,
 # --------------------------------------------------------------------------- store
 
 def ensure_schema(conn) -> None:
+    if conn.dialect.name == "postgresql" and conn.execute(text(
+            "SELECT 1 FROM pg_class c WHERE c.oid = to_regclass(:t) AND NOT EXISTS (SELECT 1 FROM "
+            "pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'user_id' AND NOT a.attisdropped)"),
+            {"t": TABLE}).scalar():
+        # These digests mixed every person a bot talks to. They are derived
+        # from the summaries, so the next roll-up rebuilds them per person.
+        conn.execute(text(f"DROP TABLE {TABLE}"))
     conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS {TABLE} (
             bot_id VARCHAR(64) NOT NULL,
+            user_id VARCHAR(100) NOT NULL,
             period VARCHAR(8) NOT NULL,
             period_start DATE NOT NULL,
             content TEXT NOT NULL,
             source_hash VARCHAR(64) NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (bot_id, period, period_start)
+            PRIMARY KEY (bot_id, user_id, period, period_start)
         )
     """))
 
 
-def load(conn, bot_id: str) -> list[Digest]:
+def load(conn, bot_id: str, user_id: str) -> list[Digest]:
     rows = conn.execute(text(
         f"SELECT period, period_start, content, source_hash FROM {TABLE} "
-        "WHERE bot_id=:b ORDER BY period_start"), {"b": bot_id}).mappings()
+        "WHERE bot_id=:b AND user_id=:u ORDER BY period_start"),
+        {"b": bot_id, "u": person_key(user_id)}).mappings()
     return [Digest(r["period"], _as_date(r["period_start"]), r["content"], r["source_hash"])
             for r in rows]
 
@@ -175,27 +188,29 @@ def _as_date(value: Any) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
 
 
-def _upsert(conn, bot_id: str, build: Build, content: str) -> None:
+def _upsert(conn, bot_id: str, user_id: str, build: Build, content: str) -> None:
     conn.execute(text(f"""
-        INSERT INTO {TABLE} (bot_id, period, period_start, content, source_hash)
-        VALUES (:b, :p, :s, :c, :h)
-        ON CONFLICT (bot_id, period, period_start)
+        INSERT INTO {TABLE} (bot_id, user_id, period, period_start, content, source_hash)
+        VALUES (:b, :u, :p, :s, :c, :h)
+        ON CONFLICT (bot_id, user_id, period, period_start)
         DO UPDATE SET content=EXCLUDED.content, source_hash=EXCLUDED.source_hash,
                       updated_at=CURRENT_TIMESTAMP
-    """), {"b": bot_id, "p": build.period, "s": build.period_start, "c": content,
+    """), {"b": bot_id, "u": user_id, "p": build.period, "s": build.period_start, "c": content,
            "h": build.source_hash})
 
 
-def _delete(conn, bot_id: str, period: str, start: date) -> None:
-    conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id=:b AND period=:p AND period_start=:s"),
-                 {"b": bot_id, "p": period, "s": start})
+def _delete(conn, bot_id: str, user_id: str, period: str, start: date) -> None:
+    conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id=:b AND user_id=:u AND period=:p AND period_start=:s"),
+                 {"b": bot_id, "u": user_id, "p": period, "s": start})
 
 
 def _load_summaries(conn, messages_table: str) -> list[SourceSummary]:
     rows = conn.execute(text(
-        f"SELECT id, timestamp, content FROM {messages_table} "
-        "WHERE role='summary' ORDER BY timestamp")).mappings()
-    return [SourceSummary(str(r["id"]), float(r["timestamp"]), r["content"] or "") for r in rows]
+        "SELECT m.id, m.timestamp, m.content, s.user_id "
+        f"FROM {messages_table} m JOIN sessions s ON s.id = m.session_id "
+        "WHERE m.role='summary' ORDER BY m.timestamp")).mappings()
+    return [SourceSummary(str(r["id"]), float(r["timestamp"]), r["content"] or "", person)
+            for r in rows if (person := person_key(r["user_id"]))]
 
 
 # --------------------------------------------------------------------------- LLM
@@ -233,42 +248,47 @@ def write_digest(client: Any, config: Any, bot_id: str, build: Build) -> str | N
 
 def roll_up(engine: Any, messages_table: str, bot_id: str, *, keep_recent: int,
             write: Callable[[Build], str | None], today: date | None = None) -> dict[str, int]:
-    """Bring a bot's digests in line with its summaries. Returns counts."""
+    """Bring a bot's digests in line with its summaries, person by person. Returns counts."""
     today = today or datetime.now(UTC).date()
     stats = {"weeks_written": 0, "months_written": 0, "deleted": 0, "failed": 0}
     with engine.connect() as conn:
         ensure_schema(conn)
         summaries = _load_summaries(conn, messages_table)
-        existing = load(conn, bot_id)
+        people = sorted({s.user_id for s in summaries} | {row[0] for row in conn.execute(text(
+            f"SELECT DISTINCT user_id FROM {TABLE} WHERE bot_id=:b"), {"b": bot_id})})
         conn.commit()
 
-    def apply(builds: list[Build], deletes: list[tuple[str, date]], counter: str) -> None:
+    def apply(user_id: str, builds: list[Build], deletes: list[tuple[str, date]], counter: str) -> None:
         for build in builds:
             content = write(build)
             if not content:
                 stats["failed"] += 1
                 continue
             with engine.connect() as conn:
-                _upsert(conn, bot_id, build, content)
+                _upsert(conn, bot_id, user_id, build, content)
                 conn.commit()
             stats[counter] += 1
         if deletes:
             with engine.connect() as conn:
                 for period, start in deletes:
-                    _delete(conn, bot_id, period, start)
+                    _delete(conn, bot_id, user_id, period, start)
                 conn.commit()
             stats["deleted"] += len(deletes)
 
-    apply(*plan_weeks(summaries, keep_recent, existing), "weeks_written")
-    with engine.connect() as conn:
-        current = load(conn, bot_id)
-    apply(*plan_months(current, current, today), "months_written")
+    for user_id in people:
+        with engine.connect() as conn:
+            existing = load(conn, bot_id, user_id)
+        theirs = [s for s in summaries if s.user_id == user_id]
+        apply(user_id, *plan_weeks(theirs, keep_recent, existing), "weeks_written")
+        with engine.connect() as conn:
+            current = load(conn, bot_id, user_id)
+        apply(user_id, *plan_months(current, current, today), "months_written")
     return stats
 
 
-def load_section(engine: Any, bot_id: str, budget_tokens: int = BUDGET_TOKENS) -> str:
-    """The rendered prompt section, or "" when the bot has no digests yet."""
+def load_section(engine: Any, bot_id: str, user_id: str, budget_tokens: int = BUDGET_TOKENS) -> str:
+    """The rendered prompt section, or "" when the bot has no digests of this person yet."""
     with engine.connect() as conn:
         if conn.execute(text("SELECT to_regclass(:t)"), {"t": TABLE}).scalar() is None:
             return ""
-        return render(load(conn, bot_id), budget_tokens)
+        return render(load(conn, bot_id, user_id), budget_tokens)

@@ -2,9 +2,9 @@
 
 Companion memory (TASK-2725) recalls moments and digests into the prompt on
 its own; this tool lets the bot look further on purpose. It reads the caller's
-significant moments and its weekly/monthly digests.
+significant moments and its weekly/monthly digests of the user in this turn.
 
-There is no bot argument: identity comes only from the signed turn capability.
+There is no bot or user argument: both come only from the signed turn capability.
 The tool answers only when that bot's ``companion_memory`` setting is on (and
 the bot keeps memory at all). Muted moments never come back and
 forgotten ones are deleted rows. It is read-only: searching does not count as
@@ -79,29 +79,29 @@ def _table_exists(conn, table: str) -> bool:
     return conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar() is not None
 
 
-def load_moments(conn, bot_id: str) -> list[dict[str, Any]]:
+def load_moments(conn, bot_id: str, user_id: str) -> list[dict[str, Any]]:
     """The bot's searchable moments; muted ones stay out, forgotten ones are gone."""
     if not _table_exists(conn, moments.TABLE):
         return []
     return [dict(r) for r in conn.execute(text(
         f"SELECT id, what, kind, when_happened, told_at, significance, sensitivity, "
         f"follow_up_after, status FROM {moments.TABLE} "
-        "WHERE bot_id=:b AND status = ANY(:s)"),
-        {"b": bot_id, "s": list(SEARCHABLE_STATUSES)}).mappings()]
+        "WHERE bot_id=:b AND user_id=:u AND status = ANY(:s)"),
+        {"b": bot_id, "u": moments.person_key(user_id), "s": list(SEARCHABLE_STATUSES)}).mappings()]
 
 
-def load_digests(conn, bot_id: str) -> list[digests.Digest]:
-    return digests.load(conn, bot_id) if _table_exists(conn, digests.TABLE) else []
+def load_digests(conn, bot_id: str, user_id: str) -> list[digests.Digest]:
+    return digests.load(conn, bot_id, user_id) if _table_exists(conn, digests.TABLE) else []
 
 
-def search(conn, bot_id: str, query: str, *, kind: str = "all", since: date | None = None,
+def search(conn, bot_id: str, user_id: str, query: str, *, kind: str = "all", since: date | None = None,
            limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
     """Rank the bot's searchable moments and digests against ``query``."""
     terms = _terms(query)
     out: dict[str, Any] = {"query": query, "moments": [], "digests": []}
     if kind in ("all", "moments"):
         found = []
-        for r in load_moments(conn, bot_id):
+        for r in load_moments(conn, bot_id, user_id):
             if r.get("status") not in SEARCHABLE_STATUSES:
                 continue
             when = r["when_happened"] or r["told_at"]
@@ -121,7 +121,7 @@ def search(conn, bot_id: str, query: str, *, kind: str = "all", since: date | No
         } for _, _, _, r in found[:limit]]
     if kind in ("all", "digests"):
         found = []
-        for d in load_digests(conn, bot_id):
+        for d in load_digests(conn, bot_id, user_id):
             if since and d.period_start < since.replace(day=1):
                 continue
             score = match(terms, d.content)
@@ -154,7 +154,7 @@ def companion_memory_on(bot_id: str) -> bool:
         "companion_memory", False) is True
 
 
-def _run(bot_id: str, query: str, kind: str, since: date | None, limit: int) -> str:
+def _run(bot_id: str, user_id: str, query: str, kind: str, since: date | None, limit: int) -> str:
     if not companion_memory_on(bot_id):
         return _error("companion_memory_off", "companion memory is off for this bot")
     from llm_bawt.utils.config import Config
@@ -164,7 +164,7 @@ def _run(bot_id: str, query: str, kind: str, since: date | None, limit: int) -> 
     if engine is None:
         return _error("unavailable", "companion memory store unavailable")
     with engine.connect() as conn:
-        return _dump(search(conn, bot_id, query, kind=kind, since=since, limit=limit))
+        return _dump(search(conn, bot_id, user_id, query, kind=kind, since=since, limit=limit))
 
 
 @mcp.tool(name="companion_memory_search", annotations=ToolAnnotations(readOnlyHint=True))
@@ -194,7 +194,7 @@ async def companion_memory_search(query: str = "",
             return _error("invalid_request", "since must be YYYY-MM-DD")
     limit = max(1, min(MAX_LIMIT, int(limit or DEFAULT_LIMIT)))
     try:
-        return await asyncio.to_thread(_run, context.bot_id, (query or "").strip()[:300],
+        return await asyncio.to_thread(_run, context.bot_id, context.user_id, (query or "").strip()[:300],
                                        kind, since_day, limit)
     except Exception:
         logger.exception("companion_memory_search failed")
@@ -206,7 +206,7 @@ async def companion_memory_search(query: str = "",
 REMEMBER_KINDS = moments.KINDS
 
 
-def _remember(bot_id: str, what: str, kind: str, when: date | None, feeling: float,
+def _remember(bot_id: str, user_id: str, what: str, kind: str, when: date | None, feeling: float,
               tender: bool, follow_up: date | None) -> str:
     if not companion_memory_on(bot_id):
         return _error("companion_memory_off", "companion memory is off for this bot")
@@ -224,7 +224,7 @@ def _remember(bot_id: str, what: str, kind: str, when: date | None, feeling: flo
         if not _table_exists(conn, moments.TABLE):
             moments.ensure_schema(conn)
         moment_id, created = moments.remember(
-            conn, bot_id, moment, told_at=datetime.now(UTC).replace(tzinfo=None))
+            conn, bot_id, user_id, moment, told_at=datetime.now(UTC).replace(tzinfo=None))
     return _dump({"saved": created, "already_kept": not created, "id": moment_id, "what": what})
 
 
@@ -262,6 +262,9 @@ async def companion_remember(what: str,
         context = current_task_turn_context()
     except TaskTurnContextError:
         return _error("unauthorized", "a trusted turn capability is required")
+    person = moments.person_key(context.user_id)
+    if person is None:
+        return _error("unauthorized", "this turn has no user to remember it for")
     text_ = " ".join((what or "").split())[:500]
     if not text_:
         return _error("invalid_request", "what is required")
@@ -278,7 +281,7 @@ async def companion_remember(what: str,
     except (TypeError, ValueError):
         feeling_ = 0.0
     try:
-        return await asyncio.to_thread(_remember, context.bot_id, text_, kind, when_day,
+        return await asyncio.to_thread(_remember, context.bot_id, person, text_, kind, when_day,
                                        feeling_, bool(tender), follow_day)
     except Exception:
         logger.exception("companion_remember failed")

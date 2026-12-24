@@ -3,7 +3,7 @@
 A moment is an episode a close friend would still remember a year later: a
 loss, a milestone, a struggle, a joy, a disclosure, or a thread left open. It
 carries when it happened and how it felt. Moments belong to one companion bot
-and never write to the user's profile: an episode is not a defining trait.
+and the one person who told it (``user_id``, lower case), and never write to the user's profile: an episode is not a defining trait.
 
 Extraction runs on each summarization job run, reading the turns since the
 bot's last pass (TASK-2935; it used to wait for a new summary, which a light
@@ -158,11 +158,11 @@ def parse_profile(raw: str | None) -> list[ProfileFact]:
     return facts[:MAX_PROFILE_PER_WINDOW]
 
 
-def known_lines(conn, bot_id: str) -> str:
-    """The bot's most recent active moments, one per line, for the prompt."""
+def known_lines(conn, bot_id: str, user_id: str) -> str:
+    """The most recent active moments this person told the bot, one per line, for the prompt."""
     rows = conn.execute(text(
-        f"SELECT what FROM {TABLE} WHERE bot_id=:b AND status='active' "
-        "ORDER BY told_at DESC LIMIT :n"), {"b": bot_id, "n": MAX_KNOWN}).all()
+        f"SELECT what FROM {TABLE} WHERE bot_id=:b AND user_id=:u AND status='active' "
+        "ORDER BY told_at DESC LIMIT :n"), {"b": bot_id, "u": user_id, "n": MAX_KNOWN}).all()
     return "\n".join(f"- {row[0]}" for row in rows) or "(none yet)"
 
 
@@ -177,6 +177,7 @@ def ensure_schema(conn) -> None:
         CREATE TABLE IF NOT EXISTS {TABLE} (
             bot_id VARCHAR(64) NOT NULL,
             id VARCHAR(36) NOT NULL,
+            user_id VARCHAR(100),
             what TEXT NOT NULL,
             kind VARCHAR(16) NOT NULL,
             when_happened DATE,
@@ -214,7 +215,35 @@ def ensure_schema(conn) -> None:
     # TASK-2873: "told" = saved on purpose by the bot's remember tool; older
     # tables gain the column here.
     if conn.dialect.name == "postgresql":
-        ensure_columns(conn, TABLE, {"origin": ("VARCHAR(8) NOT NULL DEFAULT 'summary'", None)})
+        added = ensure_columns(conn, TABLE, {"origin": ("VARCHAR(8) NOT NULL DEFAULT 'summary'", None),
+                                             "user_id": ("VARCHAR(100)", None)})
+        if any("user_id" in ddl for ddl in added):
+            _assign_users(conn)
+
+
+def _assign_users(conn) -> None:
+    """Give moments kept before ``user_id`` to the person talking when they were told.
+
+    One whose person can't be found stays NULL: no conversation recalls it,
+    and the Memories panel still lists it.
+    """
+    conn.execute(text(f"""
+        UPDATE {TABLE} c SET user_id = (
+            SELECT lower(COALESCE(CASE WHEN m.author_entity_type='user' THEN m.author_entity_id END, s.user_id))
+            FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
+            WHERE m.bot_id = c.bot_id AND m.role = 'user'
+              AND COALESCE(m.author_entity_type, '') <> 'bot'
+              AND m.timestamp <= EXTRACT(EPOCH FROM c.told_at AT TIME ZONE 'UTC') + 1
+            ORDER BY m.timestamp DESC LIMIT 1)
+        WHERE c.user_id IS NULL AND NOT EXISTS (
+            -- a window that mixed two people belongs to neither
+            SELECT 1 FROM messages m WHERE m.bot_id = c.bot_id AND m.role = 'user'
+              AND m.author_entity_type = 'user'
+              AND m.id IN (SELECT jsonb_array_elements_text(
+                  CASE WHEN jsonb_typeof(c.source_message_ids) = 'array'
+                       THEN c.source_message_ids ELSE '[]'::jsonb END))
+            HAVING count(DISTINCT lower(m.author_entity_id)) > 1)
+    """))
 
 
 def load(conn, bot_id: str) -> list[dict[str, Any]]:
@@ -222,11 +251,12 @@ def load(conn, bot_id: str) -> list[dict[str, Any]]:
         f"SELECT * FROM {TABLE} WHERE bot_id=:b ORDER BY told_at"), {"b": bot_id}).mappings()]
 
 
-def store(conn, bot_id: str, moments: list[Moment], *, told_at: datetime,
+def store(conn, bot_id: str, user_id: str, moments: list[Moment], *, told_at: datetime,
           source_summary_id: str | None, source_message_ids: list[str]) -> int:
-    """Insert moments not already held for this bot (same summary or same wording)."""
+    """Insert moments not already held for this bot and person (same summary or same wording)."""
     existing = conn.execute(text(
-        f"SELECT what, source_summary_id FROM {TABLE} WHERE bot_id=:b"), {"b": bot_id}).all()
+        f"SELECT what, source_summary_id FROM {TABLE} WHERE bot_id=:b AND user_id=:u"),
+        {"b": bot_id, "u": user_id}).all()
     if source_summary_id and any(row[1] == source_summary_id for row in existing):
         return 0
     seen = {_key(row[0]) for row in existing}
@@ -236,10 +266,10 @@ def store(conn, bot_id: str, moments: list[Moment], *, told_at: datetime,
             continue
         seen.add(_key(m.what))
         conn.execute(text(f"""
-            INSERT INTO {TABLE} (bot_id, id, what, kind, when_happened, told_at, significance,
+            INSERT INTO {TABLE} (bot_id, id, user_id, what, kind, when_happened, told_at, significance,
                 valence, arousal, sensitivity, follow_up_after, source_summary_id, source_message_ids)
-            VALUES (:b, :id, :what, :kind, :when, :told, :sig, :val, :aro, :sens, :fup, :sid, :mids)
-        """), {"b": bot_id, "id": str(uuid.uuid4()), "what": m.what, "kind": m.kind,
+            VALUES (:b, :id, :u, :what, :kind, :when, :told, :sig, :val, :aro, :sens, :fup, :sid, :mids)
+        """), {"b": bot_id, "id": str(uuid.uuid4()), "u": user_id, "what": m.what, "kind": m.kind,
                "when": m.when_happened, "told": told_at, "sig": m.significance,
                "val": m.valence, "aro": m.arousal, "sens": m.sensitivity,
                "fup": m.follow_up_after, "sid": source_summary_id,
@@ -251,23 +281,23 @@ def store(conn, bot_id: str, moments: list[Moment], *, told_at: datetime,
 TOLD_SIGNIFICANCE = 7  # told on purpose: kept, but below a loss or milestone
 
 
-def remember(conn, bot_id: str, moment: Moment, *, told_at: datetime) -> tuple[str, bool]:
+def remember(conn, bot_id: str, user_id: str, moment: Moment, *, told_at: datetime) -> tuple[str, bool]:
     """Save a moment the bot was told to keep (TASK-2873). Returns (id, created).
 
     A moment with the same wording already held (any status) is returned as is,
     so a repeated "remember this" never doubles a row or revives a muted one.
     """
     key = _key(moment.what)
-    for row in conn.execute(text(f"SELECT id, what FROM {TABLE} WHERE bot_id=:b"),
-                            {"b": bot_id}).all():
+    for row in conn.execute(text(f"SELECT id, what FROM {TABLE} WHERE bot_id=:b AND user_id=:u"),
+                            {"b": bot_id, "u": user_id}).all():
         if _key(row[1]) == key:
             return row[0], False
     moment_id = str(uuid.uuid4())
     conn.execute(text(f"""
-        INSERT INTO {TABLE} (bot_id, id, what, kind, when_happened, told_at, significance,
+        INSERT INTO {TABLE} (bot_id, id, user_id, what, kind, when_happened, told_at, significance,
             valence, arousal, sensitivity, follow_up_after, origin)
-        VALUES (:b, :id, :what, :kind, :when, :told, :sig, :val, :aro, :sens, :fup, 'told')
-    """), {"b": bot_id, "id": moment_id, "what": moment.what, "kind": moment.kind,
+        VALUES (:b, :id, :u, :what, :kind, :when, :told, :sig, :val, :aro, :sens, :fup, 'told')
+    """), {"b": bot_id, "id": moment_id, "u": user_id, "what": moment.what, "kind": moment.kind,
            "when": moment.when_happened, "told": told_at, "sig": moment.significance,
            "val": moment.valence, "aro": moment.arousal, "sens": moment.sensitivity,
            "fup": moment.follow_up_after})
@@ -314,25 +344,42 @@ def forget(conn, bot_id: str, moment_id: str) -> bool:
 def _new_turns(conn, messages_table: str, bot_id: str, after: float) -> list[dict[str, Any]]:
     """The user's and the bot's turns after ``after``, oldest first.
 
+    ``user_id`` on each is the person in that conversation: a user turn's
+    author, and for a reply whoever last spoke in the same session.
     Recalled rows and messages another bot sent in the user's place are not
     the user talking, so they never become the user's moments.
     """
-    return [dict(r) for r in conn.execute(text(
-        f"SELECT id, role, content, timestamp, author_entity_type, author_entity_id FROM {messages_table} "
-        "WHERE bot_id=:b AND timestamp > :after AND role IN ('user', 'assistant') "
-        "AND NOT COALESCE(recalled_history, FALSE) "
-        "AND NOT (role='user' AND COALESCE(author_entity_type, '')='bot') "
-        "ORDER BY timestamp, id"), {"b": bot_id, "after": after}).mappings()]
+    turns = [dict(r) for r in conn.execute(text(
+        "SELECT m.id, m.role, m.content, m.timestamp, m.session_id, s.user_id, "
+        "CASE WHEN m.role='user' AND m.author_entity_type='user' THEN m.author_entity_id END AS author "
+        f"FROM {messages_table} m LEFT JOIN sessions s ON s.id = m.session_id "
+        "WHERE m.bot_id=:b AND m.timestamp > :after AND m.role IN ('user', 'assistant') "
+        "AND NOT COALESCE(m.recalled_history, FALSE) "
+        "AND NOT (m.role='user' AND COALESCE(m.author_entity_type, '')='bot') "
+        "ORDER BY m.timestamp, m.id"), {"b": bot_id, "after": after}).mappings()]
+    speakers: dict[Any, str | None] = {}
+    for turn in turns:
+        session, person = turn["session_id"], person_key(turn.pop("author"))
+        if person is None:
+            person = speakers.get(session) or person_key(turn["user_id"])
+        speakers[session] = turn["user_id"] = person
+    return turns
+
+
+def person_key(user_id: Any) -> str | None:
+    """How a person is stored on companion memories; None when unknown."""
+    return str(user_id or "").strip().lower() or None
 
 
 def _chunks(turns: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Split turns into consecutive windows that fit one extraction prompt."""
+    """Split turns into consecutive one-person windows that fit one extraction prompt."""
     chunks: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     size = 0
     for turn in turns:
         cost = len(_line(turn)) + 1
-        if current and size + cost > MAX_TRANSCRIPT_CHARS:
+        if current and (size + cost > MAX_TRANSCRIPT_CHARS
+                        or turn["user_id"] != current[-1]["user_id"]):
             chunks.append(current)
             current, size = [], 0
         current.append(turn)
@@ -436,14 +483,6 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
         return None
 
 
-def window_user(window: list[dict[str, Any]]) -> str | None:
-    """The person who said the window's user turns; None when it isn't one person."""
-    authors = {str(t.get("author_entity_id") or "").strip().lower() for t in window
-               if t["role"] == "user" and t.get("author_entity_type") == "user"}
-    authors.discard("")
-    return authors.pop() if len(authors) == 1 else None
-
-
 def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
                       ask: Callable[[str, date, str], str | None], *, now: datetime,
                       add_profile: Callable[[str, list[ProfileFact], str], int] | None = None,
@@ -457,8 +496,8 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
     the model answered, so a failed call is retried on the next run.
 
     ``add_profile(user_id, facts, source_message_id)`` records the lasting
-    user facts the same reply named; a window whose user turns aren't one
-    known person records none.
+    user facts the same reply named. Turns whose person isn't known are
+    passed over: a memory nobody owns could never be recalled.
     """
     stats: dict[str, Any] = {"windows": 0, "moments": 0, "profile": 0, "failed": 0}
     with engine.connect() as conn:
@@ -473,9 +512,14 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
             conn.commit()
         turns = _new_turns(conn, messages_table, bot_id, float(cursor))
     for window in _chunks(turns)[:MAX_WINDOWS_PER_RUN]:
+        user_id = window[0]["user_id"]
+        if user_id is None:
+            with engine.begin() as conn:
+                _set_cursor(conn, bot_id, float(window[-1]["timestamp"]))
+            continue
         told_at = datetime.fromtimestamp(float(window[-1]["timestamp"]), tz=UTC)
         with engine.connect() as conn:
-            known = known_lines(conn, bot_id)
+            known = known_lines(conn, bot_id, user_id)
         raw = ask("\n".join(_line(t) for t in window), told_at.date(), known)
         # An empty or non-JSON reply is a failed call, not "nothing here":
         # advancing past it would lose the window for good.
@@ -487,8 +531,7 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
         moments = parse_moments(raw)
         stats["windows"] += 1
         facts = parse_profile(raw)
-        user_id = window_user(window)
-        if facts and user_id and add_profile is not None:
+        if facts and add_profile is not None:
             # A failed profile write is logged and skipped; it never holds
             # the moment cursor back.
             try:
@@ -497,7 +540,7 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
                 logger.warning("Companion profile candidates failed for %s: %s", bot_id, e)
         with engine.connect() as conn:
             if moments:
-                stats["moments"] += store(conn, bot_id, moments, told_at=told_at.replace(tzinfo=None),
+                stats["moments"] += store(conn, bot_id, user_id, moments, told_at=told_at.replace(tzinfo=None),
                                           source_summary_id=None,
                                           source_message_ids=[str(t["id"]) for t in window])
             _set_cursor(conn, bot_id, float(window[-1]["timestamp"]))

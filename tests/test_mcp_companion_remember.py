@@ -34,7 +34,7 @@ class _Conn:
         if "INSERT" in sql:
             self.held.append(dict(params, origin="told"))
         if sql.lstrip().startswith("SELECT id, what"):
-            return _Result([(r["id"], r["what"]) for r in self.held if r["b"] == params["b"]])
+            return _Result([(r["id"], r["what"]) for r in self.held if (r["b"], r["u"]) == (params["b"], params["u"])])
         return _Result([])
 
     def __enter__(self):
@@ -54,19 +54,22 @@ def test_remember_inserts_once_and_dedupes_wording():
     held = []
     conn = _Conn(held)
     told = datetime(2026, 12, 6, 2, 0)
-    first, created = moments.remember(conn, "fixture-bot", _moment(), told_at=told)
+    first, created = moments.remember(conn, "fixture-bot", "sam", _moment(), told_at=told)
     assert created and held[0]["what"] == "Their sister moved to Lisbon"
     again, created_again = moments.remember(
-        conn, "fixture-bot", _moment("their sister moved to Lisbon."), told_at=told)
+        conn, "fixture-bot", "sam", _moment("their sister moved to Lisbon."), told_at=told)
     assert (again, created_again) == (first, False) and len(held) == 1
-    _, other = moments.remember(conn, "other-bot", _moment(), told_at=told)
+    _, other = moments.remember(conn, "other-bot", "sam", _moment(), told_at=told)
     assert other and len(held) == 2
+    _, theirs = moments.remember(conn, "fixture-bot", "kim", _moment(), told_at=told)
+    assert theirs and len(held) == 3
 
 
 @pytest.fixture
 def call(monkeypatch):
     held = []
-    monkeypatch.setattr(tool, "current_task_turn_context", lambda: SimpleNamespace(bot_id="fixture-bot"))
+    monkeypatch.setattr(tool, "current_task_turn_context", lambda: SimpleNamespace(
+        bot_id="fixture-bot", user_id="Sam"))
     state = {"on": True}
     monkeypatch.setattr(tool, "companion_memory_on", lambda b: state["on"])
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine",
@@ -83,7 +86,7 @@ def test_tool_saves_a_told_moment(call):
               when="2026-12-08", feeling=0.9, tender=False)
     assert out["saved"] is True and out["what"] == "They start a new job on Monday"
     row = held[0]
-    assert row["b"] == "fixture-bot" and row["kind"] == "milestone"
+    assert row["b"] == "fixture-bot" and row["u"] == "sam" and row["kind"] == "milestone"
     assert row["sig"] == moments.TOLD_SIGNIFICANCE and row["when"] == date(2026, 12, 8)
     assert row["sens"] == "normal" and row["val"] == 0.9
     assert run(what="They start a new job on Monday")["already_kept"] is True

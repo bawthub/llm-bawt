@@ -53,6 +53,7 @@ def _engine():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.connect() as conn:
         cm.ensure_schema(conn)
+        conn.execute(text("CREATE TABLE sessions (id TEXT, user_id TEXT)"))
         conn.commit()
     return engine
 
@@ -65,11 +66,12 @@ def _messages(engine, *rows):
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS msgs (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"))
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
+            "session_id TEXT)"))
         for mid, role, content, ago, *rest in rows:
             author = rest[0] if rest else None
             recalled = rest[1] if len(rest) > 1 else False
-            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a, :ai)"), {
+            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a, :ai, NULL)"), {
                 "b": "dash", "id": mid, "r": role, "c": content, "t": NOW.timestamp() - ago,
                 "rc": recalled, "a": author, "ai": "sam" if author == "user" else author})
         conn.commit()
@@ -170,13 +172,38 @@ def test_extract_sends_profile_facts_for_the_one_user_and_shows_known_moments():
         assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 60
 
 
-def test_profile_facts_skip_windows_without_one_known_user():
-    assert cm.window_user([{"role": "user", "author_entity_type": "user", "author_entity_id": "Sam"},
-                           {"role": "assistant", "author_entity_type": "bot",
-                            "author_entity_id": "dash"}]) == "sam"
-    assert cm.window_user([{"role": "user", "author_entity_type": None, "author_entity_id": None}]) is None
-    assert cm.window_user([{"role": "user", "author_entity_type": "user", "author_entity_id": "a"},
-                           {"role": "user", "author_entity_type": "user", "author_entity_id": "b"}]) is None
+def test_each_person_keeps_their_own_moments():
+    """TASK-3999: what one person told the bot is never another person's memory."""
+    engine, asked, added = _engine(), [], []
+    _messages(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO sessions VALUES ('sa','Sam'),('sb','kim'),('sc',NULL)"))
+        for n, (mid, role, content, author, session) in enumerate([
+                ("a1", "user", "my dad died", "sam", "sa"),
+                ("b1", "user", "hi there", None, "sb"),
+                ("a2", "assistant", "I'm so sorry.", None, "sa"),
+                ("b2", "assistant", "hello Kim", None, "sb"),
+                ("c1", "user", "nobody known said this", None, "sc")]):
+            conn.execute(text("INSERT INTO msgs VALUES ('dash', :i, :r, :c, :t, 0, :a, :ai, :s)"), {
+                "i": mid, "r": role, "c": content, "t": NOW.timestamp() - 600 + n,
+                "a": "user" if author else None, "ai": author, "s": session})
+
+    def ask(transcript, told_on, known):
+        asked.append((transcript, known))
+        return json.dumps({"moments": [LOSS], "profile": [
+            {"category": "fact", "key": "k", "value": "v", "confidence": 0.9}]})
+
+    stats = cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW,
+                                 add_profile=lambda user, facts, src: added.append(user) or 1)
+    assert [t for t, _ in asked] == ["user: my dad died", "user: hi there",
+                                     "assistant: I'm so sorry.", "assistant: hello Kim"]
+    # Kim's window isn't told what Sam said; Sam's second one is.
+    assert [known for _, known in asked] == ["(none yet)", "(none yet)"] + [f"- {LOSS['what']}"] * 2
+    assert added == ["sam", "kim", "sam", "kim"] and stats["moments"] == 2
+    with engine.connect() as conn:
+        assert sorted(row["user_id"] for row in cm.load(conn, "dash")) == ["kim", "sam"]
+        # The turn nobody is known for is passed over, not retried forever.
+        assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 596
 
 
 def test_lagging_bots_flags_companion_turns_left_unread():
@@ -211,9 +238,10 @@ def test_has_unread_wakes_the_job_for_a_kept_window():
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"))
-        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user','sam'),"
-                          "('dash','p1','user','x',:p,0,'bot','vex')"),
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
+            "session_id TEXT)"))
+        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user','sam',NULL),"
+                          "('dash','p1','user','x',:p,0,'bot','vex',NULL)"),
                      {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
         conn.commit()
         # Never read yet: the first pass starts on the next new message.

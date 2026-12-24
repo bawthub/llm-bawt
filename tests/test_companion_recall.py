@@ -73,6 +73,7 @@ class _Bot(PromptSectionsMixin):
     def __init__(self, companion):
         self.bot = SimpleNamespace(requires_memory=True)
         self.bot_id = "dash"
+        self.user_id = "sam"
         self.config = SimpleNamespace()
         self._db_available = True
         self._settings = {"companion_memory": companion}
@@ -86,15 +87,15 @@ def test_section_uses_the_user_message_and_only_for_companions(monkeypatch):
     assert spec.applies_to == ("chat",)
     seen = []
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _c: "engine")
-    monkeypatch.setattr(cr, "recall", lambda engine, bot, message, now: seen.append(message) or
+    monkeypatch.setattr(cr, "recall", lambda engine, bot, user, message, now: seen.append((user, message)) or
                         [cr.Offer(DOG, 1.0, ["relevant"])])
     builder = PromptBuilder()
     bot = _Bot(True)
     bot._sec_companion_moments(builder, "Biscuit update")
     # Moments ride the per-turn context block on the user message, not the system prompt.
     assert dict(builder._sections) == {}
-    assert seen == ["Biscuit update"] and "Biscuit" in bot._turn_context_block()
+    assert seen == [("sam", "Biscuit update")] and "Biscuit" in bot._turn_context_block()
     assert bot._companion_offers[0].moment["id"] == "dog"
     off = _Bot(False)
     off._sec_companion_moments(PromptBuilder(), "Biscuit")
-    assert seen == ["Biscuit update"] and off._companion_offers == []
+    assert seen == [("sam", "Biscuit update")] and off._companion_offers == []
