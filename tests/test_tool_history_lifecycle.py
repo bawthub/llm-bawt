@@ -27,7 +27,8 @@ def test_history_exposes_parent_terminal_signal_without_completing_tool(monkeypa
             exec_tracked=tracking, exec_started_at=execution,
         ))
         session.commit()
-    store = SimpleNamespace(engine=engine, list_turns=lambda **kwargs: ([row], 1))
+    store = SimpleNamespace(engine=engine, list_turns=lambda **kwargs: ([row], 1),
+                            request_json_for=lambda ids: {})
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: store)
     response = routes.get_tool_call_events(
         bot_id="snark", user_id="operator", message_id=None, message_ids=["user-history"],

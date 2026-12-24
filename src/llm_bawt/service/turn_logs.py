@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from sqlalchemy import exists as sa_exists, func, text as sa_text
+from sqlalchemy.orm import defer
 from sqlmodel import Session, delete, select
 
 from ..utils.config import Config, has_database_credentials
@@ -922,7 +923,9 @@ class TurnLogStore:
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[TurnLog], int]:
-        """List turns with filters and pagination."""
+        """List turns with filters and pagination, without their stored requests.
+
+        ``request_json`` can be large and is not loaded; see ``request_json_for``."""
         if self.engine is None:
             return [], 0
         self._cleanup_expired_if_due()
@@ -969,7 +972,8 @@ class TurnLogStore:
                 | TurnLog.trigger_message_id.is_(None)
             )
 
-        statement = select(TurnLog).where(*conditions).order_by(TurnLog.created_at.desc())
+        statement = (select(TurnLog).where(*conditions).order_by(TurnLog.created_at.desc())
+                     .options(defer(TurnLog.request_json)))
         count_statement = select(func.count()).select_from(TurnLog).where(*conditions)
 
         with Session(self.engine) as session:
@@ -981,6 +985,14 @@ class TurnLogStore:
             rows = session.exec(statement.offset(offset).limit(limit)).all()
 
         return rows, total_count
+
+    def request_json_for(self, turn_ids: list[str]) -> dict[str, str | None]:
+        """The stored request of each turn, for rows ``list_turns`` returned."""
+        if self.engine is None or not turn_ids:
+            return {}
+        with Session(self.engine) as session:
+            return dict(session.exec(
+                select(TurnLog.id, TurnLog.request_json).where(TurnLog.id.in_(turn_ids))).all())
 
     def recent_turns_by_bot(
         self,

@@ -94,6 +94,9 @@ class _EmptyResult(list):
     def all(self):
         return []
 
+    def scalar_one(self):  # to_regclass(...) IS NOT NULL: no such index
+        return False
+
 
 class FakeConnection:
     def __init__(self) -> None:

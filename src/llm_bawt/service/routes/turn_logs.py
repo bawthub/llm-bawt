@@ -29,6 +29,7 @@ from ..schemas import (
     TurnLogListItem,
     TurnLogListResponse,
 )
+from ..request_body import capped_route
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
 from ..llm_response_store import LlmResponseStore, serialize_responses
 from ..worker_lifecycle_store import WorkerLifecycleStore
@@ -725,7 +726,6 @@ class EgressCaptureIn(BaseModel):
     body_json: str
 
 
-@router.post("/v1/turn-logs/egress", tags=["Debug"])
 def record_turn_egress(capture: EgressCaptureIn):
     """Attach a proxy egress capture to the turn bound to its request id."""
     store = get_turn_log_store()
@@ -745,6 +745,14 @@ def record_turn_egress(capture: EgressCaptureIn):
         turn_id=turn_id, capture=capture.model_dump(),
     )
     return {"turn_id": turn_id, "created": created}
+
+
+# The body is JSON inside JSON, so it arrives larger than the store counts it. One
+# somewhat over the store's limit must still get in: its size and hash are recorded.
+router.add_api_route(
+    "/v1/turn-logs/egress", record_turn_egress, methods=["POST"], tags=["Debug"],
+    route_class_override=capped_route(64 * 1024 * 1024, "egress capture too large"),
+)
 
 
 class TurnIdentitiesRequest(BaseModel):
@@ -968,6 +976,8 @@ def get_tool_call_events(
     responses_by_turn = _turn_responses(store, rows)
     workers_by_turn = _turn_workers(store, rows)
     events: list[ToolCallEvent] = []
+    requests = store.request_json_for([row.id for row in rows if not row.trigger_message_id
+                                       and row.id in records_by_turn])
     for row in rows:
         # TASK-364: tool cards render straight from the canonical
         # tool_call_records rows (batch-fetched above), which already carry
@@ -980,7 +990,7 @@ def get_tool_call_events(
         trigger_role = "user"
         trigger_timestamp: float | None = None
         if not trigger_id:
-            parsed_request = _parse_json(row.request_json)
+            parsed_request = _parse_json(requests.get(row.id))
             trigger = extract_trigger_message(parsed_request)
             if trigger is not None:
                 trigger_id, trigger_role, trigger_timestamp = trigger
