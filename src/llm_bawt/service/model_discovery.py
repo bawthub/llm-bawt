@@ -39,6 +39,46 @@ class ModelDiscoveryError(RuntimeError):
         self.status_code = status_code
 
 
+def _get_json(
+    url: str,
+    label: str,
+    *,
+    rows: str = "data",
+    timeout: float = 20.0,
+    unreachable: str = "Network error reaching {label}: {exc}",
+    **request: Any,
+) -> list[Any]:
+    """The list under ``rows`` in a catalog answer; any failure is a ModelDiscoveryError.
+
+    ``label`` names the source in the message; ``request`` is headers and
+    params. An HTTP failure keeps its ``httpx.HTTPStatusError`` as the cause
+    (see :func:`_http_status`).
+    """
+    try:
+        response = httpx.get(url, timeout=timeout, **request)
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise ModelDiscoveryError(f"{label} returned HTTP {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise ModelDiscoveryError(
+            unreachable.format(label=label, exc=exc, kind=type(exc).__name__)
+        ) from exc
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ModelDiscoveryError(f"{label} returned non-JSON data") from exc
+    data = payload.get(rows) if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise ModelDiscoveryError(f"{label} returned an invalid payload")
+    return data
+
+
+def _http_status(exc: ModelDiscoveryError) -> int | None:
+    """The upstream HTTP status behind a :func:`_get_json` failure, if it got one."""
+    cause = exc.__cause__
+    return cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+
+
 # The OpenAI /v1/models catalog is authoritative for availability but does not
 # include context windows or display metadata. Enrich only models confirmed by
 # that live response, using facts from OpenAI's official model documentation.
@@ -276,31 +316,12 @@ class ClaudeSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
             "Accept": "application/json",
         }
         try:
-            response = httpx.get(CLAUDE_MODELS_URL, headers=headers, timeout=20.0)
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"Network error reaching the Anthropic model catalog: {exc}"
-            ) from exc
-
-        status = response.status_code
-        if status >= 500 or status in (408, 429):
-            raise ModelDiscoveryError(
-                f"Anthropic model catalog returned HTTP {status}"
-            )
-        if status != 200:
+            data = _get_json(CLAUDE_MODELS_URL, "Anthropic model catalog", headers=headers)
+        except ModelDiscoveryError as exc:
+            status = _http_status(exc)
+            if status is None or status >= 500 or status in (408, 429):
+                raise
             return self._curated(f"HTTP {status}")
-
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ModelDiscoveryError(
-                "Anthropic model catalog returned non-JSON data"
-            ) from exc
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise ModelDiscoveryError(
-                "Anthropic model catalog returned an invalid payload"
-            )
         rows = _normalize(
             {
                 "id": item.get("id"),
@@ -327,6 +348,7 @@ class ClaudeSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
 #: ChatGPT Codex backend the subscription bearer authenticates against
 #: (same base as the ``openai-oauth`` access path and the proxy adapter).
 CHATGPT_CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
+_CHATGPT_LABEL = "ChatGPT subscription model catalog"
 
 
 MANSION_VERSIONS_PATTERN = "agent:mansion:versions:*"
@@ -415,34 +437,23 @@ class ChatGPTSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
             client_version=client_version,
         )
         try:
-            response = httpx.get(url, params=params, headers=headers, timeout=20.0)
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"ChatGPT subscription model discovery failed: {exc}"
-            ) from exc
-        status = response.status_code
-        if status in (401, 403):
-            raise ModelDiscoveryError(
-                "ChatGPT rejected the subscription token while listing models",
-                status_code=503,
+            data = _get_json(
+                url, _CHATGPT_LABEL, rows="models", headers=headers, params=params,
             )
-        if status != 200:
-            raise ModelDiscoveryError(
-                f"ChatGPT subscription model discovery failed: HTTP {status}"
-            )
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ModelDiscoveryError(
-                "ChatGPT subscription model discovery returned non-JSON data"
-            ) from exc
+        except ModelDiscoveryError as exc:
+            if _http_status(exc) in (401, 403):
+                raise ModelDiscoveryError(
+                    "ChatGPT rejected the subscription token while listing models",
+                    status_code=503,
+                ) from exc
+            raise
         models = _normalize(
             {**item, "context_length": item.get("context_window")}
-            for item in parse_chatgpt_models(payload)
+            for item in parse_chatgpt_models({"models": data})
         )
         if not models:
             raise ModelDiscoveryError(
-                "ChatGPT subscription model discovery returned no available models"
+                f"{_CHATGPT_LABEL} returned no available models"
             )
         return models
 
@@ -463,18 +474,12 @@ class ChatGPTAppDiscoveryProvider(ModelDiscoveryProvider):
             credential = ChatGPTAppAdapter(self._config).access_token()
             if not credential.get("access_token"):
                 raise SignInError("Reconnect ChatGPT app in Providers")
-            response = httpx.get(
-                "https://api.openai.com/v1/models",
-                headers={"Authorization": f"Bearer {credential['access_token']}"}, timeout=20.0,
-                follow_redirects=False,
+            models = _get_json(
+                "https://api.openai.com/v1/models", "ChatGPT app catalog", rows="models",
+                headers={"Authorization": f"Bearer {credential['access_token']}"},
             )
-            response.raise_for_status()
-            payload = response.json()
-        except (SignInError, httpx.HTTPError, ValueError):
+        except (SignInError, ModelDiscoveryError, httpx.HTTPError, ValueError):
             raise ModelDiscoveryError("ChatGPT app model discovery unavailable; check this connection in Providers") from None
-        models = payload.get("models") if isinstance(payload, dict) else None
-        if not isinstance(models, list):
-            raise ModelDiscoveryError("ChatGPT app catalog returned an invalid payload")
         return _normalize({
             "id": model.get("slug"), "description": model.get("display_name"),
             "context_length": model.get("context_window"),
@@ -494,38 +499,22 @@ class CodexBridgeDiscoveryProvider(ModelDiscoveryProvider):
         self._url = url
 
     def fetch(self) -> list[dict[str, Any]]:
-        url = self._url
         try:
-            response = httpx.get(url, timeout=10.0)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            detail = None
+            data = _get_json(self._url, _CHATGPT_LABEL, rows="models", timeout=10.0)
+        except ModelDiscoveryError as exc:
+            if _http_status(exc) is None:
+                raise
+            # The bridge says what went wrong upstream.
             try:
-                payload = exc.response.json()
-                if isinstance(payload, dict):
-                    detail = payload.get("detail") or payload.get("error")
+                payload = exc.__cause__.response.json()
             except ValueError:
-                pass
-            message = str(detail).strip() if detail else f"HTTP {exc.response.status_code}"
+                payload = None
+            detail = (payload.get("detail") or payload.get("error")) if isinstance(payload, dict) else None
+            if not detail:
+                raise
             raise ModelDiscoveryError(
-                f"ChatGPT subscription model discovery failed: {message}"
+                f"ChatGPT subscription model discovery failed: {str(detail).strip()}"
             ) from exc
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"ChatGPT subscription model discovery failed: {exc}"
-            ) from exc
-
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ModelDiscoveryError(
-                "ChatGPT subscription model discovery returned non-JSON data"
-            ) from exc
-        data = payload.get("models") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise ModelDiscoveryError(
-                "ChatGPT subscription model discovery returned an invalid payload"
-            )
         models = _normalize(
             {
                 **item,
@@ -536,7 +525,7 @@ class CodexBridgeDiscoveryProvider(ModelDiscoveryProvider):
         )
         if not models:
             raise ModelDiscoveryError(
-                "ChatGPT subscription model discovery returned no available models"
+                f"{_CHATGPT_LABEL} returned no available models"
             )
         return models
 
@@ -578,30 +567,14 @@ class KimiCodingDiscoveryProvider(ModelDiscoveryProvider):
         key = self._key()
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
         try:
-            response = httpx.get(self._url, headers=headers, timeout=20.0)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            if status == 401:
+            data = _get_json(self._url, "Kimi model catalog", headers=headers)
+        except ModelDiscoveryError as exc:
+            if _http_status(exc) == 401:
                 raise ModelDiscoveryError(
                     "Kimi rejected the Kimi For Coding key while listing models",
                     status_code=503,
                 ) from exc
-            raise ModelDiscoveryError(
-                f"Kimi model catalog returned HTTP {status}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"Network error reaching Kimi model catalog: {exc}"
-            ) from exc
-
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ModelDiscoveryError("Kimi model catalog returned non-JSON data") from exc
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise ModelDiscoveryError("Kimi model catalog returned an invalid payload")
+            raise
 
         # Kimi currently lists Highspeed even for BASIC subscriptions, then
         # rejects inference with 401. Hide that known-unusable choice; upgraded
@@ -640,31 +613,7 @@ class OpenRouterDiscoveryProvider(ModelDiscoveryProvider):
     _url = "https://openrouter.ai/api/v1/models"
 
     def fetch(self) -> list[dict[str, Any]]:
-        try:
-            response = httpx.get(
-                self._url, headers={"Accept": "application/json"}, timeout=20.0
-            )
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise ModelDiscoveryError(
-                f"OpenRouter model catalog returned HTTP {exc.response.status_code}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"Network error reaching OpenRouter model catalog: {exc}"
-            ) from exc
-
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ModelDiscoveryError(
-                "OpenRouter model catalog returned non-JSON data"
-            ) from exc
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise ModelDiscoveryError(
-                "OpenRouter model catalog returned an invalid payload"
-            )
+        data = _get_json(self._url, "OpenRouter model catalog", headers={"Accept": "application/json"})
         # Prefer the human ``name`` over OpenRouter's long-form ``description``
         # blurbs — the dialog shows one line. _normalize keeps id/context_length.
         rows = [
@@ -709,23 +658,10 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
             root, headers = access_server(self._config, self._access)
         except OllamaAccessError as exc:
             raise ModelDiscoveryError(str(exc), status_code=400) from exc
-        try:
-            response = httpx.get(f"{root}/api/tags", headers=headers, timeout=10.0)
-            response.raise_for_status()
-            payload = response.json()
-        except httpx.HTTPStatusError as exc:
-            raise ModelDiscoveryError(
-                f"Ollama at {root} returned HTTP {exc.response.status_code} listing models"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise ModelDiscoveryError(
-                f"Couldn't reach Ollama at {root} ({type(exc).__name__}). Check the server URL in Provider accounts."
-            ) from exc
-        except ValueError as exc:
-            raise ModelDiscoveryError(f"Ollama at {root} returned non-JSON data") from exc
-        models = payload.get("models") if isinstance(payload, dict) else None
-        if not isinstance(models, list):
-            raise ModelDiscoveryError(f"Ollama at {root} returned an invalid model list")
+        models = _get_json(
+            f"{root}/api/tags", f"Ollama at {root}", rows="models", headers=headers, timeout=10.0,
+            unreachable="Couldn't reach {label} ({kind}). Check the server URL in Provider accounts.",
+        )
 
         rows: list[dict[str, Any]] = []
         shows = 0
