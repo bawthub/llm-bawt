@@ -53,6 +53,8 @@ def is_execution_item(item: Any) -> bool:
 
     Output does (text, reasoning, a tool call), and so does the run failing.
     Tool results, usage and turn bookkeeping follow output or prove nothing.
+    Text counts from its first fragment, even while the reader-facing stream
+    still holds it back to finish a sentence.
     """
     if isinstance(item, dict):
         return (item.get("_type") in ("tool_call_delta", "reasoning_delta")

@@ -61,6 +61,7 @@ def test_only_output_or_a_failed_run_proves_execution():
     for item in ("", {"_type": "turn_usage"}, {"_type": "tool_calls_finish"},
                  {"event": "tool_result"}, {"event": "approval_required"}):
         assert not is_execution_item(item)
+    # "hi" has no sentence end: the run is proven before the reader sees it.
     for item in ("hi", {"_type": "tool_call_delta"}, {"_type": "reasoning_delta", "delta": "x"},
                  {"event": "tool_call"}, RuntimeError("upstream closed")):
         assert is_execution_item(item)

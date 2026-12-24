@@ -615,3 +615,23 @@ def test_a_preapproved_tool_is_marked_even_when_nobody_reads_the_turn():
     [event] = [e for e in h.published if e["_type"] == "tool_preapproved"]
     assert (event["turn_id"], event["tool_use_id"], event["severity"]) == ("turn-1", "tu1", "medium")
     h.svc._turn_log_store.set_preapproved.assert_called_once_with("tu1")
+
+
+def test_a_preapproval_that_beats_its_tool_start_is_saved_once_the_row_exists():
+    # The bridge's PreToolUse hook can outrun the call's own start.
+    h = _make()
+
+    def mark(tool_use_id):
+        return any(e.get("event") == "tool_start" and e["tool_use_id"] == tool_use_id
+                   for e in h.published)
+
+    h.svc._turn_log_store.set_preapproved = Mock(side_effect=mark)
+    saved = h.svc._turn_log_store.set_preapproved
+    list(h.it.run([
+        {"event": "tool_preapproved", "tool_use_id": "tu1", "tool_name": "Bash"},
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu0"},
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu1"},
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu2"},
+    ]))
+    assert [c.args for c in saved.call_args_list] == [("tu1",), ("tu1",)]
+    assert saved("tu1")

@@ -109,6 +109,7 @@ class ToolEventInterceptor:
         # the model has written so far; ids whose real start already ran.
         self._pending_rows: dict[str, dict] = {}
         self._started_tool_use_ids: set[str] = set()
+        self._unsaved_preapprovals: set[str] = set()  # marks waiting for their row
         self._model_self_hosted: bool | None = None  # resolved on the first phase
         self._user_steers: set[str | None] = set()  # the user's waiting messages
         # Per-turn identity, read once like the closure's captured locals.
@@ -405,11 +406,18 @@ class ToolEventInterceptor:
             "provider": item.get("provider", ""),
             "ts": time.time(),
         })
-        if tool_use_id and self.svc._turn_log_store:
-            try:
-                self.svc._turn_log_store.set_preapproved(tool_use_id)
-            except Exception:
-                log.warning("Could not save the pre-approved mark for %s", tool_use_id, exc_info=True)
+        # The grant can arrive before the call's own start has saved its row.
+        if tool_use_id and not self._save_preapproved(tool_use_id):
+            self._unsaved_preapprovals.add(tool_use_id)
+
+    def _save_preapproved(self, tool_use_id: str) -> bool:
+        if not self.svc._turn_log_store:
+            return False
+        try:
+            return self.svc._turn_log_store.set_preapproved(tool_use_id)
+        except Exception:
+            log.warning("Could not save the pre-approved mark for %s", tool_use_id, exc_info=True)
+            return False
 
     def _reap_on_confirmed_start(self) -> None:
         """Reap other still-open turns for this bot, once per turn.
@@ -696,6 +704,9 @@ class ToolEventInterceptor:
             "reasoning_offset": self.state.reasoning_units,
         })
         self.exec_stamps.on_tool_started(item.get("tool_use_id"), cid)
+        if item.get("tool_use_id") in self._unsaved_preapprovals:
+            self._unsaved_preapprovals.discard(item["tool_use_id"])
+            self._save_preapproved(item["tool_use_id"])
 
     def _enrich_tool_end_attachments(self, item: dict) -> list | None:
         # TASK-483: enrich this call's screenshot refs into the canonical
