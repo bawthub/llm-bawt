@@ -2,7 +2,8 @@
 
 Takes these tables over from the runtime bootstrap (TASK-3977). A fresh
 database gets them complete. On an existing one only what is missing is added,
-so a database the previous release ran on needs no DDL.
+so a database the previous release ran on needs no DDL. Profile tables from
+early releases have dates without a time zone; those columns stay as they are.
 
 Revision ID: 0026_profiles
 Revises: 0025_media
@@ -35,9 +36,9 @@ TABLES = {
             avatar VARCHAR(512),
             avatar_render TEXT,
             summary TEXT,
-            summary_updated_at TIMESTAMP,
-            created_at TIMESTAMP NOT NULL,
-            updated_at TIMESTAMP NOT NULL
+            summary_updated_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL
         )
     """,
     "entity_profile_attributes": """
@@ -54,8 +55,8 @@ TABLES = {
             status VARCHAR(16) NOT NULL DEFAULT 'live',
             retire_reason TEXT,
             owner_bot_id VARCHAR(100),
-            created_at TIMESTAMP NOT NULL,
-            updated_at TIMESTAMP NOT NULL
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL
         )
     """,
     "runtime_settings": """
@@ -74,7 +75,7 @@ TABLES = {
 ADDED_COLUMNS = {
     "entity_profiles": {
         "email": "VARCHAR(255)",
-        "summary_updated_at": "TIMESTAMP",
+        "summary_updated_at": "TIMESTAMPTZ",
         "color": "VARCHAR(64)",
         "avatar": "VARCHAR(512)",
         "avatar_render": "TEXT",

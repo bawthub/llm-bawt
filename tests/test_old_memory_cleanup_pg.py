@@ -28,7 +28,7 @@ def seed_old_memory(engine) -> None:
         conn.execute(text("CREATE TABLE prompt_schedules (id text, extract_memory boolean NOT NULL)"))
         conn.execute(text("CREATE TABLE scheduled_jobs (id text, job_type text, config_json text)"))
         conn.execute(text("CREATE TABLE job_runs (id text, job_id text)"))
-        conn.execute(text("CREATE TABLE runtime_settings (key text, value text)"))
+        conn.execute(text("CREATE TABLE runtime_settings (key text, value text, scope_type text, scope_id text)"))
         conn.execute(text("CREATE TABLE prompt_templates (key text)"))
         conn.execute(text(
             "INSERT INTO scheduled_jobs VALUES ('j1', 'MEMORY_EXTRACTION', NULL), "
