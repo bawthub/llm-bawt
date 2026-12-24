@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver, TrustedCaller
+from llm_bawt.memory.postgresql import PARENT_TABLES, partition_name
+from llm_bawt.utils.bot_partition import MAX_BOT_SLUG
 
 
 ROWS = [
@@ -66,13 +68,55 @@ def test_provenance_requires_a_trusted_user(identity):
         resolver().resolve_sync(identity).aggregate_scope(require_user=True)
 
 
+LIMIT = MAX_BOT_SLUG
+
+
+@pytest.mark.parametrize("saved,denied", [
+    # Over the limit by one: only that bot.
+    ([("a" * LIMIT, True), ("b" * (LIMIT + 1), True)], {"b" * (LIMIT + 1)}),
+    # A private bot sharing a storage name with a public one: both.
+    ([("shared-name", True), ("sharedname", False)], {"shared-name", "sharedname"}),
+    # PostgreSQL would cut the long one's table name down to the other's: both.
+    ([("c" * LIMIT, False), ("c" * (LIMIT + 5), True)], {"c" * LIMIT, "c" * (LIMIT + 5)}),
+])
+def test_a_bad_saved_bot_is_denied_alone_and_never_exposed(saved, denied, caplog):
+    from llm_bawt.bot_access.refresh import PolicyRefresher
+
+    rows = ROWS + [{"slug": slug, "include_in_global_search": flag, "tags": ["external"]}
+                   for slug, flag in saved]
+    policy = resolver(rows)
+    assert PolicyRefresher(policy.engine).refresh()
+    # Everyone else keeps working, private bots stay private.
+    healthy = {slug for slug, _ in saved} - denied
+    for identity in (None, caller("public-fixture"), caller()):
+        access = policy.resolve_sync(identity)
+        scope = access.aggregate_scope()
+        own = {identity.bot_id} if identity else set()
+        assert {p.bot_id for p in scope.partitions} == {"public-fixture", "second_public"} | healthy | own
+        assert scope.public_authors == {"public-fixture", "second_public"} | healthy
+        assert not denied & (set(access.partitions) | access.searchable_bots | access.readable_bots)
+        assert denied <= access.private_bots
+        for bot in denied:
+            for attempt in (access.require_target, access.aggregate_scope):
+                with pytest.raises(BotAccessError, match="^access_denied$"):
+                    attempt(bot)
+            assert access.has_tag(bot, "private") and not access.has_tag(bot, "external")
+    for bot in denied:
+        with pytest.raises(BotAccessError, match="^caller_unavailable$"):
+            policy.resolve_sync(caller(bot))
+        assert any(repr(bot) in message and "storage name" in message for message in caplog.messages)
+
+
+def test_the_limit_is_what_postgres_can_name():
+    names = [partition_name(parent, "a" * LIMIT) for parent in PARENT_TABLES]
+    assert max(map(len, names)) == 63
+
+
 @pytest.mark.parametrize("rows", [[], ROWS * 65, ROWS + [ROWS[0]],
-    [{"slug": "public-fixture", "include_in_global_search": True},
-     {"slug": "publicfixture", "include_in_global_search": False}],
-] + [[{"slug": "public-fixture", "include_in_global_search": value}]
+] +[[{"slug": "public-fixture", "include_in_global_search": value}]
      for value in [None, 0, 1, "false", "true", {}]]
   + [[{"slug": slug, "include_in_global_search": True}]
-     for slug in [None, "", " PUBLIC ", "PUBLIC", "a" * 64, "bad\x00slug"]])
+     for slug in [None, "", " PUBLIC ", "PUBLIC", "bad\x00slug"]])
 def test_invalid_policy_never_becomes_a_public_default(rows):
     with pytest.raises(BotAccessError, match="^policy_unavailable$"):
         resolver(rows).resolve_sync()

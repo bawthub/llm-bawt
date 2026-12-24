@@ -342,8 +342,8 @@ def test_new_profile_storage_collision_does_not_activate_legacy_identity(history
     with backend.engine.begin() as conn:
         conn.execute(text(f"DELETE FROM {migration.ACTIVATIONS} WHERE bot_id=:bot"),
                      {"bot": backend.bot_id_sanitized})
-    # The lossy partition map is identical even with another dash.
-    store.upsert({"slug": bot + "-"})
+        # The lossy partition map is identical even with another dash.
+        migration.mark_new_bot(conn, bot + "-")
     with backend.engine.connect() as conn:
         assert not conn.execute(text(f"SELECT 1 FROM {migration.ACTIVATIONS} WHERE bot_id=:bot"),
                                 {"bot": backend.bot_id_sanitized}).first()
@@ -353,7 +353,7 @@ def test_direct_profile_creation_cannot_reuse_retired_alias(history_rig):
     from llm_bawt.bot_slug_aliases import ensure_schema
     storage, backend, bot = history_rig
     store = BotProfileStore(storage.config)
-    target = "synthetic-target-" + uuid4().hex
+    target = "synthetic-target-" + uuid4().hex[:12]
     store.upsert({"slug": target})
     with backend.engine.begin() as conn:
         ensure_schema(conn)

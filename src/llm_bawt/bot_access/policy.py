@@ -178,15 +178,10 @@ class BotPolicyResolver:
             tags = TagSnapshot.from_rows(rows)
         except TagPolicyUnavailable:
             raise BotAccessError("policy_unavailable") from None
-        partitions: dict[str, str] = {}
-        for bot in tags.tags:
-            partition = sanitize_table_name(bot)
-            # PostgreSQL truncates identifiers at 63 bytes. Reject aliases there
-            # too, rather than trusting a distinct untruncated Python mapping.
-            if (partition in partitions.values()
-                    or len("forgotten_messages_p_" + partition) > 63):
-                raise BotAccessError("policy_unavailable")
-            partitions[bot] = partition
+        # A denied bot gets no partition, so nobody can target it and it can't
+        # call; ``tags`` still lists it as private (TASK-4040).
+        partitions = {bot: sanitize_table_name(bot) for bot in tags.tags
+                      if bot not in tags.denied}
         if caller is not None and caller.bot_id not in partitions:
             raise BotAccessError("caller_unavailable")
         return BotAccess(caller, MappingProxyType(partitions), tags)

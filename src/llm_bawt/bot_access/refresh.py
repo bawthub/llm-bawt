@@ -127,6 +127,9 @@ class PolicyRefresher:
             installed = self.snapshot.install(
                 policy, self._revision, float("inf"), generation)
             if installed:
+                for bot, reason in policy.tags.denied.items():
+                    logger.warning("Bot %r is denied all bot access: %s. Delete it and create "
+                                   "it again with a different ID.", bot, reason)
                 self.ready.set()
                 self._complete(generation, "installed")
             return installed

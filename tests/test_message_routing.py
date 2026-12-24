@@ -33,7 +33,7 @@ def rig(monkeypatch):
         """))
         ensure_tag_tables(conn)
     owner = "route-owner-" + uuid.uuid4().hex
-    slugs = ["test_route_a_" + uuid.uuid4().hex, "test_route_b_" + uuid.uuid4().hex]
+    slugs = ["test_route_a_" + uuid.uuid4().hex[:12], "test_route_b_" + uuid.uuid4().hex[:12]]
     bots = [Bot(slug=slug, name=slug, description="test", system_prompt="test",
                 bot_type="agent", agent_backend="claude-code", harness="claude-code",
                 endpoint_id=1, default_model="route-test") for slug in slugs]
@@ -121,7 +121,7 @@ def test_revocation_prevents_unaccepted_claim_and_accepted_work_is_not_retargete
 
 def _excluded_bot(rig, kind: str, mode: str | None = None) -> str:
     """A fixture bot listed by BotManager and excluded by its tags."""
-    slug = f"test_route_{kind}_{uuid.uuid4().hex}"
+    slug = f"test_route_{kind}_{uuid.uuid4().hex[:12]}"
     rig.tagged.append(slug)
     bot = Bot(slug=slug, name=slug, description="test", system_prompt="test",
               bot_type="agent", agent_backend="claude-code", harness="claude-code",
@@ -302,7 +302,7 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     from llm_bawt.service.prompt_timing import PromptTiming
     from llm_bawt.service.scheduler import ScheduledJob, create_scheduler_tables
 
-    third = "test_route_c_" + uuid.uuid4().hex
+    third = "test_route_c_" + uuid.uuid4().hex[:12]
     rig.bots.append(Bot(slug=third, name=third, description="test", system_prompt="test",
                         bot_type="agent", agent_backend="claude-code", harness="claude-code",
                         endpoint_id=1, default_model="route-test"))
@@ -508,7 +508,7 @@ def test_hyphenated_bot_activity_is_read_from_its_stored_history(rig):
     from llm_bawt.memory.postgresql import ensure_bot_partitions
     from llm_bawt.utils.bot_partition import sanitize_table_name
 
-    slug = "test-route-" + uuid.uuid4().hex
+    slug = "test-route-" + uuid.uuid4().hex[:12]
     rig.bots[0].slug = slug
     rig.tagged.append(slug)
     session_id = str(uuid.uuid4())

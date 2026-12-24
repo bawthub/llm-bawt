@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from llm_bawt.runtime_settings import BotAlreadyExists
 from llm_bawt.service.routes import settings as routes
+from llm_bawt.utils.bot_partition import BotSlugRefused
 
 PAYLOAD = {"slug": "fresh", "name": "Fresh", "system_prompt": "hi"}
 
@@ -100,4 +101,13 @@ def test_refused_create_does_not_provision():
         with pytest.raises(HTTPException) as refused:
             asyncio.run(routes._persist_bot_profile(dict(PAYLOAD), create_only=True))
     assert refused.value.status_code == 409
+    provision.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status,message", [(422, "Bot ID is too long"), (409, "too close to another bot's")])
+def test_an_unusable_id_is_refused_with_what_to_change(status, message):
+    with _env(create_error=BotSlugRefused(message, status)) as provision:
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(routes._persist_bot_profile(dict(PAYLOAD), create_only=True))
+    assert (refused.value.status_code, refused.value.detail) == (status, message)
     provision.assert_not_awaited()

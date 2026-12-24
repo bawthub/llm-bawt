@@ -29,6 +29,7 @@ from ...runtime_settings import (
 )
 from ...bot_create_transaction import BotCreateTransaction
 from ...utils.bot_identity import optional_default_bot_id
+from ...utils.bot_partition import BotSlugRefused
 from ...orphan_partitions import PartitionExecutionHalted
 from ..providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
 from ...working_memory.contracts import WorkingMemoryError
@@ -573,6 +574,8 @@ async def _persist_bot_profile(
         profile = await asyncio.to_thread(_write_and_apply)
     except BotAlreadyExists as existing:
         raise HTTPException(status_code=409, detail=str(existing)) from existing
+    except BotSlugRefused as refused:  # too long, or too close to another bot's; nothing written
+        raise HTTPException(status_code=refused.status_code, detail=str(refused)) from refused
     except BotProfileNotFound as missing:
         raise HTTPException(status_code=404, detail=str(missing)) from missing
     except HTTPException:

@@ -299,3 +299,13 @@ def test_a_facade_with_no_engine_or_a_broken_one_is_private_and_inactive(monkeyp
     tags = BotTags(_Broken())
     assert tags.has("fixture-public", BehaviorTag.PRIVATE)
     assert tags.has("fixture-public", BehaviorTag.INACTIVE)
+
+
+def test_a_bot_with_unusable_storage_is_private_with_no_opt_in_tag():
+    snap = TagSnapshot.from_rows([
+        {"slug": "fixture-twin", "include_in_global_search": True, "tags": ["external"]},
+        {"slug": "fixturetwin", "include_in_global_search": False},
+        {"slug": "fixture-ok", "include_in_global_search": True, "tags": ["external"]}])
+    assert snap.private_bots == {"fixture-twin", "fixturetwin"} == set(snap.denied)
+    assert snap.has("fixture-twin", BehaviorTag.PRIVATE) and not snap.has("fixture-twin", "external")
+    assert snap.has("fixture-ok", "external") and not snap.has("fixture-ok", BehaviorTag.PRIVATE)

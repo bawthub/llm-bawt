@@ -6,7 +6,9 @@ Effective rules, everywhere (BOT_TAGS.md §3, §4.1, §5.2):
 - a bot with no profile row is private;
 - a snapshot that could not be read treats every bot as private AND inactive;
 - an opt-in tag (``external``) fails closed the other way: an unread snapshot,
-  or a catalog not yet seeded with it, grants it to nobody (TASK-1362).
+  or a catalog not yet seeded with it, grants it to nobody (TASK-1362);
+- a saved bot whose storage name is too long or shared is denied: private, with
+  no opt-in tag, and unable to call as itself. Other bots are unaffected.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from types import MappingProxyType
 
 from sqlalchemy import text
 
+from ..utils.bot_partition import unusable_bot_slugs
 from .vocabulary import OPT_IN_BEHAVIOR_TAGS, TAG_SLUG, BehaviorTag, is_canonical_bot_slug
 
 logger = logging.getLogger(__name__)
@@ -63,6 +66,8 @@ class TagSnapshot:
     column_private: frozenset[str] = frozenset()
     catalog: frozenset[str] = _BEHAVIOR
     available: bool = True
+    # Saved bots with no storage name of their own, and why (TASK-4040).
+    denied: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     @classmethod
     def unavailable(cls) -> TagSnapshot:
@@ -97,7 +102,8 @@ class TagSnapshot:
             tags[bot] = bot_tags
             if not flag:
                 column_private.add(bot)
-        return cls(MappingProxyType(tags), frozenset(column_private), catalog)
+        return cls(MappingProxyType(tags), frozenset(column_private), catalog,
+                   denied=MappingProxyType(unusable_bot_slugs(tags)))
 
     @staticmethod
     def _slugs(values) -> frozenset[str]:
@@ -115,10 +121,11 @@ class TagSnapshot:
 
     @property
     def private_bots(self) -> frozenset[str]:
-        """Known bots that are private (tag or legacy column fallback)."""
+        """Known bots that are private (tag, legacy column fallback or denied)."""
         if not self.available:
             return self.known_bots
-        return frozenset(b for b, t in self.tags.items() if _PRIVATE in t) | self.column_private
+        return (frozenset(b for b, t in self.tags.items() if _PRIVATE in t)
+                | self.column_private | frozenset(self.denied))
 
     @property
     def searchable_bots(self) -> frozenset[str]:
@@ -146,7 +153,9 @@ class TagSnapshot:
         if stored is None:
             # Unknown bot: private for every check, nothing else.
             return tag in (_PRIVATE, _NO_GLOBAL)
-        private = _PRIVATE in stored or bot in self.column_private
+        if tag in _OPT_IN and bot in self.denied:
+            return False
+        private = _PRIVATE in stored or bot in self.column_private or bot in self.denied
         if tag == _PRIVATE:
             return private
         if tag == _NO_GLOBAL:

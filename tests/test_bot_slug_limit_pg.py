@@ -1,0 +1,78 @@
+"""TASK-4040: a new bot's ID must give it a storage name of its own (private PostgreSQL)."""
+from __future__ import annotations
+
+import uuid
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import text
+
+from llm_bawt.bot_create_transaction import BotCreateTransaction
+from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.utils.bot_partition import MAX_BOT_SLUG, BotSlugRefused
+from tests.bot_policy_helpers import warm_policy_resolver
+from tests.pg_isolation import require_test_db_config
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+
+
+@pytest.fixture
+def store():
+    return BotProfileStore(require_test_db_config())
+
+
+def by_store(store, slug):
+    return store.upsert({"slug": slug})
+
+
+def by_create(store, slug):
+    return BotCreateTransaction(store).create(
+        {"slug": slug, "name": "Sample", "system_prompt": "hi", "tags": []}, {}, MagicMock(), MagicMock())
+
+
+@pytest.fixture(params=[by_store, by_create])
+def create(request, store):
+    return lambda slug: request.param(store, slug)
+
+
+def unique(length):
+    return uuid.uuid4().hex.ljust(length, "x")
+
+
+def saved(store, slug):
+    with store.engine.connect() as conn:
+        return conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:s"), {"s": slug}).first() is not None
+
+
+def test_the_longest_id_is_accepted_and_one_more_is_refused(store, create):
+    longest = unique(MAX_BOT_SLUG)
+    assert create(longest).slug == longest
+    too_long = unique(MAX_BOT_SLUG + 1)
+    with pytest.raises(BotSlugRefused, match=f"too long.*at most {MAX_BOT_SLUG}") as refused:
+        create(too_long)
+    assert refused.value.status_code == 422
+    assert not saved(store, too_long)
+
+
+def test_an_id_matching_a_live_bot_without_punctuation_is_refused(store, create):
+    live = f"sample-{uuid.uuid4().hex[:12]}"
+    store.upsert({"slug": live})  # no messages, sessions or storage yet
+    twin = live.replace("-", "")
+    with pytest.raises(BotSlugRefused, match="hyphens and other punctuation") as refused:
+        create(twin)
+    assert refused.value.status_code == 409 and live not in str(refused.value)
+    assert not saved(store, twin)
+
+
+def test_a_bad_bot_saved_earlier_can_be_edited_and_does_not_stop_the_others(store):
+    good, bad = unique(20), unique(MAX_BOT_SLUG + 8)
+    store.upsert({"slug": good})
+    store.upsert({"slug": unique(12)})
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET slug=:bad WHERE slug=("
+                          "SELECT slug FROM bot_profiles WHERE slug<>:good ORDER BY created_at DESC LIMIT 1)"),
+                     {"bad": bad, "good": good})
+    assert store.upsert({"slug": bad, "description": "still editable"}).description == "still editable"
+    access = warm_policy_resolver(store.engine).resolve_sync()
+    assert good in access.readable_bots
+    assert bad not in access.partitions and bad in access.private_bots

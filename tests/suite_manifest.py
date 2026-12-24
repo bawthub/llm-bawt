@@ -12,6 +12,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_history_timeline_summaries_pg.py::",
     "test_bounded_agent_history_pg.py::",
     "test_new_bot_storage_pg.py::",
+    "test_bot_slug_limit_pg.py::",
     "test_skill_sources_pg.py::",
     "test_setup_orientation_pg.py::",
     "test_setup_seed_source_pg.py::",

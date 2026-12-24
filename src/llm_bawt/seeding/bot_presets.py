@@ -26,6 +26,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
+from ..utils.bot_partition import MAX_BOT_SLUG, NEW_BOT_SLUG_PATTERN
+
 if TYPE_CHECKING:
     from .setup_role_dependencies import SetupRole
 
@@ -37,7 +39,7 @@ GENERATED_PACK = "stock"
 _PRODUCT_PACKS = frozenset({"starter", GENERATED_PACK})
 GENERATED_CATALOG = Path(__file__).with_name("setup_catalog.json")
 
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+_SLUG = re.compile(NEW_BOT_SLUG_PATTERN)
 _PACK = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _TEXT_LIMITS = {"name": 255, "icon": 16, "color": 64, "role": 80, "summary": 400,
                 "pick_if": 300, "differs": 400, "title": 120, "description": 600}
@@ -300,7 +302,7 @@ def presets_by_ref(packs: Iterable[PresetPack]) -> dict[str, BotPreset]:
 
 def slug_for_name(name: str) -> str:
     """The bot ID a display name implies; the wizard's ``slugify`` does the same."""
-    slug = re.sub(r"[^a-z0-9_-]+", "-", name.strip().lower()).strip("-")[:64]
+    slug = re.sub(r"[^a-z0-9_-]+", "-", name.strip().lower()).strip("-")[:MAX_BOT_SLUG]
     return slug if _SLUG.fullmatch(slug) else ""
 
 

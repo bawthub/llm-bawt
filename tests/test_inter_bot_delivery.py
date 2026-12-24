@@ -43,7 +43,7 @@ def delivery_store(monkeypatch):
     assert store.config.DEFAULT_USER == "operator"
     if store.engine is None:
         pytest.skip("PostgreSQL unavailable")
-    token = uuid.uuid4().hex
+    token = uuid.uuid4().hex[:24]
     sender = f"test-sender-{token}"
     target = f"test-target-{token}"
     from llm_bawt.runtime_settings import BotProfileStore

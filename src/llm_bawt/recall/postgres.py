@@ -139,14 +139,12 @@ class RecallDatabase:
                 # A private (or no_global_search) bot recalls searchable bots
                 # plus its own history, matching BotAccess.aggregate_scope; it
                 # never joins anyone else's allowed set (TASK-2654).
-                if bot_id not in tags.known_bots:
+                # A denied bot shares its storage name, so it may not even read
+                # what looks like its own partition (TASK-4040).
+                if bot_id not in tags.known_bots or bot_id in tags.denied:
                     raise RecallError("unauthorized")
                 allowed = allowed | {bot_id}
             excluded = tags.known_bots - allowed
-            # Sanitation collisions must never broaden partition scope.
-            identities = [partition_id(r["slug"]) for r in rows]
-            if len(set(identities)) != len(identities):
-                raise RecallError("policy_unavailable")
             return RecallScope(bot_id, user_id, session_id, excluded, allowed, expires_at)
         except RecallError:
             raise

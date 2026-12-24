@@ -328,6 +328,9 @@ class BotProfileStore(DatabaseStore):
                 raise BotProfileNotFound(f"Bot '{slug}' was deleted during update; retry creation explicitly")
             if require_existing and row is None:
                 raise BotProfileNotFound(f"Bot '{slug}' not found")
+            if creating:
+                from .utils.bot_partition import require_usable_new_slug
+                require_usable_new_slug(session.connection(), slug)
             if create_only:
                 if row is not None:
                     raise BotAlreadyExists(f"Bot '{slug}' already exists")

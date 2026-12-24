@@ -20,7 +20,7 @@ def context_store():
     config = require_test_db_config()  # Validated before the store acquires its engine.
     store = AgentContextStore(config)
     assert store.engine is not None
-    bot = f"testcontext{uuid.uuid4().hex}"
+    bot = f"testcontext{uuid.uuid4().hex[:12]}"
     user = f"user-{uuid.uuid4().hex}"
     table = partition_name(MESSAGES_PARENT, bot)
     from llm_bawt.memory.postgresql import ensure_bot_partitions

@@ -12,7 +12,7 @@ from sqlmodel import Session
 
 from .runtime_settings import BotProfile, BotProfileStore, ProfileWriteGuard, RuntimeSetting
 from .setting_definitions import HISTORY_SCOPES, SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
-from .utils.bot_partition import lock_bot_storage, sanitize_table_name
+from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name
 
 
 class BotCreateTransaction:
@@ -33,17 +33,17 @@ class BotCreateTransaction:
     def _refuse_retained_identity(conn, slug: str, storage_id: str) -> None:
         """A create may not inherit a deleted bot's audit, settings or stored turns.
 
-        Partition rows use a lossy sanitized ID; profile, tag, setting and audit
-        slugs can also identify a *different* bot that maps to that same ID.
-        Check both forms under the create storage lock before any write (purge
-        serializes separately via LOCK TABLE bot_profiles).
+        Partition rows use a lossy sanitized ID; tag, setting and audit slugs
+        can also identify a *different* bot that maps to that same ID (live
+        bots are :func:`require_usable_new_slug`'s job). Check both forms under
+        the create storage lock before any write (purge serializes separately
+        via LOCK TABLE bot_profiles).
         """
         tables = set(inspect(conn).get_table_names())
         from . import bot_slug_aliases
         if bot_slug_aliases.storage_id_reserved(conn, storage_id):
             raise HTTPException(status_code=409, detail="Bot slug is reserved as a retired name of another bot")
         identities = (
-            ("bot_profiles", "slug", None),
             ("bot_profile_tags", "bot_slug", None),
             ("bot_profile_changes", "bot_slug", None),
             ("runtime_settings", "scope_id", "scope_type='bot'"),
@@ -104,6 +104,9 @@ class BotCreateTransaction:
             slug = str(payload["slug"]).strip().lower()
             storage_id = sanitize_table_name(slug)
             lock_bot_storage(conn, storage_id)
+            # The store checks this too; here it answers before the vaguer
+            # retained-data refusals.
+            require_usable_new_slug(conn, slug)
             self._refuse_retained_identity(conn, slug, storage_id)
             profile = self.store.upsert(
                 payload, guard=guard, session=session, create_only=True,

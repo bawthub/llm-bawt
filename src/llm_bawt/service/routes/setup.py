@@ -38,6 +38,7 @@ from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
 from ..setup_orientation import prepare_first_chat, record_choice
 from ...utils.bot_identity import optional_default_bot_id
+from ...utils.bot_partition import NEW_BOT_SLUG_PATTERN
 from ..dependencies import get_bot_profile_store, get_runtime_settings_store, get_service
 from ... import bot_profile_changes as profile_changes
 from .settings import _USER_ID_QUERY, _persist_bot_profile, profile_actor
@@ -48,7 +49,6 @@ router = APIRouter()
 FIRST_AGENT_PROMPT_KEY = "setup.first_agent_prompt"
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_SLUG_RE = r"^[a-z0-9][a-z0-9_-]{1,63}$"
 
 
 class TenantPreferences(BaseModel):
@@ -80,7 +80,7 @@ class FirstBotRequest(TenantPreferences):
     """
 
     endpoint_id: int = Field(gt=0)
-    slug: str = Field(pattern=_SLUG_RE)
+    slug: str = Field(pattern=NEW_BOT_SLUG_PATTERN)
     name: str = Field(min_length=1, max_length=255)
     description: str = Field(default="", max_length=2000)
     system_prompt: str = Field(min_length=1)
