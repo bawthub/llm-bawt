@@ -46,6 +46,19 @@ async def test_tool_exception_text_reaches_the_model():
 
 
 @pytest.mark.anyio
+async def test_an_exception_without_text_is_named():
+    server = _server()
+
+    @server.tool(name="slow")
+    def slow() -> str:
+        raise TimeoutError
+
+    async with Client(server, mode="legacy") as client:
+        result = await client.call_tool("slow", {})
+    assert result.content[0].text == "Error executing tool slow: TimeoutError"
+
+
+@pytest.mark.anyio
 async def test_sync_tools_still_run_on_the_event_loop_thread():
     # 2.x moves sync tools to a worker thread; that change is not part of this migration.
     server = _server()

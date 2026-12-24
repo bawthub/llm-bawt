@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
 
@@ -233,22 +235,54 @@ async def api_get(path: str, params: dict | None = None) -> Any:
     return json_body(await get_client().get(url, params=params))
 
 
+class WriteUnconfirmed(httpx.TransportError):
+    """A write whose reply never came; the message says whether to retry."""
+
+
+#: Transport errors raised before BawtHub could receive the request.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
+
+
+@contextmanager
+def _write_outcome(method: str, url: str) -> Iterator[None]:
+    """Give a write's transport failure a reason a bot can act on.
+
+    A timed-out create may already have made its card, and the call has no
+    retry key, so a blind retry makes a second one.
+    """
+    try:
+        yield
+    except _NOT_SENT as error:
+        raise WriteUnconfirmed(
+            f"BawtHub could not be reached ({type(error).__name__}); {method} {url} changed nothing. "
+            "Try again shortly."
+        ) from error
+    except httpx.TransportError as error:
+        raise WriteUnconfirmed(
+            f"BawtHub did not answer {method} {url} ({type(error).__name__}). It may still have been "
+            "applied: read the current state (tasks_board or tasks_get) before you try again."
+        ) from error
+
+
 async def api_post(path: str, json: dict | list, headers: dict | None = None) -> Any:
     url = f"{API_PREFIX}{path}"
     logger.debug("Task API POST %s", url)
-    return json_body(await get_client().post(url, json=json, headers=headers or {}))
+    with _write_outcome("POST", url):
+        return json_body(await get_client().post(url, json=json, headers=headers or {}))
 
 
 async def api_patch(path: str, json: dict, headers: dict | None = None) -> Any:
     url = f"{API_PREFIX}{path}"
     logger.debug("Task API PATCH %s", url)
-    return json_body(await get_client().patch(url, json=json, headers=headers or {}))
+    with _write_outcome("PATCH", url):
+        return json_body(await get_client().patch(url, json=json, headers=headers or {}))
 
 
 async def api_put(path: str, json: dict | list, headers: dict | None = None) -> Any:
     url = f"{API_PREFIX}{path}"
     logger.debug("Task API PUT %s", url)
-    return json_body(await get_client().put(url, json=json, headers=headers or {}))
+    with _write_outcome("PUT", url):
+        return json_body(await get_client().put(url, json=json, headers=headers or {}))
 
 
 async def api_delete(
@@ -259,11 +293,12 @@ async def api_delete(
     url = f"{API_PREFIX}{path}"
     logger.debug("Task API DELETE %s", url)
     client = get_client()
-    if json is None:
-        resp = await client.delete(url, headers=headers or {})
-    else:
-        resp = await client.request("DELETE", url, json=json, headers=headers or {})
-    return json_body(resp)
+    with _write_outcome("DELETE", url):
+        if json is None:
+            resp = await client.delete(url, headers=headers or {})
+        else:
+            resp = await client.request("DELETE", url, json=json, headers=headers or {})
+        return json_body(resp)
 
 
 def http_error(error: httpx.HTTPStatusError) -> dict:

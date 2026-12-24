@@ -115,7 +115,8 @@ def _v1_tool_semantics(fn: Callable[..., Any]) -> Callable[..., Any]:
         except (ToolError, MCPError):
             raise
         except Exception as error:
-            raise ToolError(str(error)) from error
+            # A timeout's text is often empty; name it so the bot sees a reason.
+            raise ToolError(str(error) or type(error).__name__) from error
 
     tool.__signature__ = signature
     tool.__annotations__ = inspect.get_annotations(fn, eval_str=True)
