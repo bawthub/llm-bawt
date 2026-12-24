@@ -26,7 +26,7 @@ from llm_bawt.service.prompt_delivery_state import receipt
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun
-from tests.scheduler_tables import create_scheduler_tables
+from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
 from tests.turn_fakes import finished_turn
 
@@ -151,17 +151,9 @@ def reserve(rig, *, clear=True, once=False, now=NOW, grace=3600, creator=None, t
             task_owner=None, model="second"):
     timing = (PromptTiming(kind="once", once_at=now + timedelta(seconds=1)) if once else
               PromptTiming(kind="interval", interval_seconds=60, anchor_at=now + timedelta(seconds=1)))
-    job = rig.worker.store.create(owner=OWNER, bot_id=BOT, name="Automation", prompt="Literal saved prompt",
-                                  now=now, timing=timing, clear_context=clear,
-                                  requested_model=model, misfire_grace_seconds=grace)
-    if creator or task or task_owner:
-        with Session(rig.engine) as session:
-            row = session.get(PromptSchedule, job)
-            row.creator_bot_id = creator
-            row.task_id = task
-            row.task_owner_bot_id = task_owner
-            session.add(row)
-            session.commit()
+    job = create_schedule(rig.engine, owner=OWNER, bot_id=BOT, name="Automation", prompt="Literal saved prompt",
+                          now=now, timing=timing, clear_context=clear, creator_bot_id=creator, task_id=task,
+                          task_owner_bot_id=task_owner, requested_model=model, misfire_grace_seconds=grace)
     run = rig.worker.store.reserve_due(now + timedelta(seconds=1))[0]
     return job, run
 
@@ -608,18 +600,12 @@ def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkey
 
     monkeypatch.setattr(message_routing.MessageRouter, "preview", preview)
     monkeypatch.setattr(route_dispatch_gate, "route_opted_in", lambda *args: True)
-    job = rig.worker.store.create(
-        owner=OWNER, bot_id=BOT, name="Automatic automation", prompt="Literal saved prompt",
-        now=NOW, timing=PromptTiming(kind="interval", interval_seconds=60,
+    job = create_schedule(
+        rig.engine, owner=OWNER, bot_id=None, target_mode="auto", candidate_bot_ids=[BOT, other_id],
+        name="Automatic automation", now=NOW, timing=PromptTiming(kind="interval", interval_seconds=60,
                                    anchor_at=NOW + timedelta(seconds=1)),
         clear_context=False, requested_model="second",
     )
-    with Session(rig.engine) as session:
-        schedule = session.get(PromptSchedule, job)
-        schedule.target_mode = "auto"
-        schedule.candidate_bot_ids = [BOT, other_id]
-        session.add(schedule)
-        session.commit()
     session_ids = []
     for index, target in enumerate((BOT, other_id, BOT)):
         selected[0] = target

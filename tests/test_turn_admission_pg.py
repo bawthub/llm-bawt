@@ -1478,6 +1478,12 @@ def test_reservation_delete_lock_excludes_concurrent_tool_start(pg_turns):
             conn.execute(sa_text("DELETE FROM tool_call_records WHERE turn_id=:id"), {"id": turn_id})
 
 
+def _tool_calls(turns, turn_id):
+    with turns.engine.connect() as conn:
+        return conn.execute(sa_text(
+            "SELECT ended_at, result_complete FROM tool_call_records WHERE turn_id=:id"), {"id": turn_id}).all()
+
+
 @pytest.mark.integration
 def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turns, monkeypatch):
     """The terminal post-commit sweep catches a start paused before recheck."""
@@ -1513,7 +1519,7 @@ def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turn
         worker.join(10)
         assert not worker.is_alive()
     try:
-        calls = turns.get_tool_calls_for_turn(turn_id)
+        calls = _tool_calls(turns, turn_id)
         assert len(calls) == 1 and calls[0].ended_at is not None
         assert calls[0].result_complete is False
         ended_at = calls[0].ended_at
@@ -1521,7 +1527,7 @@ def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turn
             turn_id=turn_id, bot_id=bot, user_id=user_id, call_id="review-tool",
             tool_name="tasks_reviews_add",
         )
-        assert turns.get_tool_calls_for_turn(turn_id)[0].ended_at == ended_at
+        assert _tool_calls(turns, turn_id)[0].ended_at == ended_at
     finally:
         with turns.engine.begin() as conn:
             conn.execute(sa_text("DELETE FROM tool_call_records WHERE turn_id=:id"), {"id": turn_id})
@@ -1541,7 +1547,7 @@ def test_tool_start_after_parent_terminal_is_interrupted_by_recheck(pg_turns):
             turn_id=turn_id, bot_id=bot, user_id=user_id, call_id="late-review",
             tool_name="tasks_reviews_add",
         )
-        calls = turns.get_tool_calls_for_turn(turn_id)
+        calls = _tool_calls(turns, turn_id)
         assert len(calls) == 1 and calls[0].ended_at is not None
         assert calls[0].result_complete is False
     finally:

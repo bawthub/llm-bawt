@@ -28,6 +28,12 @@ def _make_service(model_def: dict | None, preferred: str = "grok-4.3") -> Backgr
     return svc
 
 
+def _background_client(svc):
+    """The job settings' model, resolved the way ``get_background_client`` does it."""
+    preferred = svc._preferred_background_model()
+    return svc._resolve_background_endpoint(preferred)[:2] if preferred else (None, None)
+
+
 @pytest.fixture
 def job_model(monkeypatch):
     monkeypatch.setattr(
@@ -41,7 +47,7 @@ def test_resolves_with_chat_harness_and_no_bot(job_model):
     fake_client = MagicMock()
     with patch("llm_bawt.clients.grok_client.GrokClient", return_value=fake_client) as grok_cls, \
          patch("llm_bawt.service.instance_manager.BotManager") as bot_manager:
-        client, alias = svc._resolve_background_client()
+        client, alias = _background_client(svc)
 
     assert client is fake_client
     assert alias == "grok-4.3"
@@ -57,8 +63,8 @@ def test_cached_by_canonical_model_key(job_model):
     svc = _make_service({"type": "openai", "model_id": "gpt-x", "model_key": "gpt-x"})
     fake_client = MagicMock()
     with patch("llm_bawt.clients.openai_client.OpenAIClient", return_value=fake_client) as cls:
-        first = svc._resolve_background_client()
-        second = svc._resolve_background_client()
+        first = _background_client(svc)
+        second = _background_client(svc)
     assert first == (fake_client, "gpt-x") == second
     assert cls.call_count == 1
 
@@ -72,8 +78,8 @@ def test_alias_is_the_endpoint_ref_once_the_model_has_an_access_path(job_model):
                          "access_path": "path-a"})
     svc.config.get_model_context_window = lambda ref: {"shared@path-a": 1_000_000}[ref]
     with patch("llm_bawt.clients.openai_client.OpenAIClient", return_value=MagicMock()):
-        first = svc._resolve_background_client()
-        cached = svc._resolve_background_client()
+        first = _background_client(svc)
+        cached = _background_client(svc)
     assert first[1] == cached[1] == "shared@path-a"
     assert resolve_summarization_limits(svc.config, first[1]) != UNKNOWN_MODEL_LIMITS
 
@@ -81,18 +87,18 @@ def test_alias_is_the_endpoint_ref_once_the_model_has_an_access_path(job_model):
 def test_agent_only_endpoint_still_rejected(job_model):
     """A model whose chat-harness type is not a plain client still falls back."""
     svc = _make_service({"type": "claude-code", "model_id": "x", "model_key": "x"})
-    assert svc._resolve_background_client() == (None, None)
+    assert _background_client(svc) == (None, None)
 
 
 def test_unknown_model_falls_back(job_model):
     svc = _make_service(None)
-    assert svc._resolve_background_client() == (None, None)
+    assert _background_client(svc) == (None, None)
 
 
 def test_no_job_model_configured(monkeypatch):
     monkeypatch.setattr("llm_bawt.runtime_settings.resolve_job_model", lambda c, k: None)
     svc = _make_service({"type": "grok"})
-    assert svc._resolve_background_client() == (None, None)
+    assert _background_client(svc) == (None, None)
     svc.config.resolve_model.assert_not_called()
 
 

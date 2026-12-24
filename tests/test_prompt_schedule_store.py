@@ -11,7 +11,7 @@ from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSche
 from llm_bawt.service.prompt_schedule_store import PromptScheduleStore, db_utc
 from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun, JobScheduler, JobType, ScheduledJob
-from tests.scheduler_tables import create_scheduler_tables
+from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
 NOW = datetime(2026, 9, 15, 12, tzinfo=timezone.utc)
 
@@ -27,10 +27,14 @@ def engine():
     engine.dispose()
 
 
-def create(store, **kwargs):
-    return store.create(owner="test-owner", bot_id="test-scheduler", name="Test", prompt="Saved prompt",
-                        timing=PromptTiming(kind="interval", interval_seconds=60, anchor_at=NOW + timedelta(minutes=1)),
-                        now=NOW, **kwargs)
+def create(engine, *, timing=None, **fields):
+    every_minute = PromptTiming(kind="interval", interval_seconds=60, anchor_at=NOW + timedelta(minutes=1))
+    return create_schedule(engine, timing=timing or every_minute, now=NOW, **fields)
+
+
+def pending(engine):
+    with Session(engine) as session:
+        return session.exec(select(PromptOccurrence).where(PromptOccurrence.state == "pending")).all()
 
 
 def test_maintenance_jobs_are_never_reserved_as_prompts(engine):
@@ -44,12 +48,12 @@ def test_maintenance_jobs_are_never_reserved_as_prompts(engine):
 
 def test_due_reservation_snapshot_and_pending_survive_new_store(engine):
     store = PromptScheduleStore(engine)
-    job = create(store, requested_model="explicit-model")
+    job = create(engine, requested_model="explicit-model")
     assert store.reserve_due(NOW) == []
     ids = store.reserve_due(NOW + timedelta(minutes=1, seconds=3))
     assert len(ids) == 1
     assert store.reserve_due(NOW + timedelta(minutes=1, seconds=4)) == []
-    occurrence = PromptScheduleStore(engine).pending()[0]
+    occurrence = pending(engine)[0]
     assert occurrence.run_id == ids[0]
     assert occurrence.snapshot_json["prompt"] == "Saved prompt"
     assert occurrence.snapshot_json["model"] == "explicit-model"
@@ -60,21 +64,21 @@ def test_due_reservation_snapshot_and_pending_survive_new_store(engine):
         schedule.prompt = "Changed later"
         session.add(schedule)
         session.commit()
-    assert store.pending()[0].snapshot_json["prompt"] == "Saved prompt"
+    assert pending(engine)[0].snapshot_json["prompt"] == "Saved prompt"
 
 
 def test_long_downtime_coalesces_without_backlog(engine):
     store = PromptScheduleStore(engine)
-    create(store)
+    create(engine)
     ids = store.reserve_due(NOW + timedelta(days=400, seconds=10))
     assert len(ids) == 1
-    assert db_utc(store.pending()[0].scheduled_for) == NOW + timedelta(days=400)
+    assert db_utc(pending(engine)[0].scheduled_for) == NOW + timedelta(days=400)
     assert store.reserve_due(NOW + timedelta(days=401)) == []
 
 
 def test_completed_prior_run_allows_latest_pending_slot(engine):
     store = PromptScheduleStore(engine)
-    create(store)
+    create(engine)
     first = store.reserve_due(NOW + timedelta(minutes=1))[0]
     assert store.reserve_due(NOW + timedelta(minutes=5)) == []
     with Session(engine) as session:
@@ -83,12 +87,12 @@ def test_completed_prior_run_allows_latest_pending_slot(engine):
         session.add(occurrence)
         session.commit()
     assert len(store.reserve_due(NOW + timedelta(minutes=5, seconds=10))) == 1
-    assert db_utc(store.pending()[0].scheduled_for) == NOW + timedelta(minutes=5)
+    assert db_utc(pending(engine)[0].scheduled_for) == NOW + timedelta(minutes=5)
 
 
 def test_skip_policy_skips_backlog_but_not_tick_latency(engine):
     store = PromptScheduleStore(engine)
-    create(store, missed_policy="skip")
+    create(engine, missed_policy="skip")
     assert store.reserve_due(NOW + timedelta(minutes=5)) == []
     with Session(engine) as session:
         occurrence = session.exec(select(PromptOccurrence)).one()
@@ -99,9 +103,8 @@ def test_skip_policy_skips_backlog_but_not_tick_latency(engine):
 
 def test_expired_one_shot_terminal_skip(engine):
     store = PromptScheduleStore(engine)
-    job = store.create(owner="owner", bot_id="test", name="One", prompt="Once", now=NOW,
-                       timing=PromptTiming(kind="once", once_at=NOW + timedelta(minutes=1)),
-                       misfire_grace_seconds=60)
+    job = create(engine, timing=PromptTiming(kind="once", once_at=NOW + timedelta(minutes=1)),
+                 misfire_grace_seconds=60)
     assert store.reserve_due(NOW + timedelta(hours=1)) == []
     with Session(engine) as session:
         assert session.get(PromptSchedule, job).lifecycle == "completed"
@@ -111,8 +114,7 @@ def test_expired_one_shot_terminal_skip(engine):
 
 def test_one_shot_pending_is_not_completed_or_reserved_again(engine):
     store = PromptScheduleStore(engine)
-    job = store.create(owner="owner", bot_id="test", name="One", prompt="Once", now=NOW,
-                       timing=PromptTiming(kind="once", once_at=NOW + timedelta(minutes=1)))
+    job = create(engine, timing=PromptTiming(kind="once", once_at=NOW + timedelta(minutes=1)))
     assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
     assert store.reserve_due(NOW + timedelta(minutes=2)) == []
     with Session(engine) as session:
@@ -122,21 +124,21 @@ def test_one_shot_pending_is_not_completed_or_reserved_again(engine):
 
 def test_paused_schedule_never_claimed(engine):
     store = PromptScheduleStore(engine)
-    create(store, enabled=False)
+    create(engine, enabled=False)
     assert store.reserve_due(NOW + timedelta(minutes=1)) == []
 
 
 def test_active_jobs_do_not_starve_later_due_jobs(engine):
     store = PromptScheduleStore(engine)
-    create(store)
+    create(engine)
     assert len(store.reserve_due(NOW + timedelta(minutes=1), limit=1)) == 1
-    create(store)
+    create(engine)
     assert len(store.reserve_due(NOW + timedelta(minutes=5), limit=1)) == 1
 
 
 def test_partial_unique_index_blocks_overlapping_occurrence(engine):
     store = PromptScheduleStore(engine)
-    job = create(store)
+    job = create(engine)
     store.reserve_due(NOW + timedelta(minutes=1))
     with Session(engine) as session:
         run = JobRun(job_id=job, bot_id="test")
@@ -150,9 +152,8 @@ def test_partial_unique_index_blocks_overlapping_occurrence(engine):
 
 def test_end_bound_prevents_late_start(engine):
     store = PromptScheduleStore(engine)
-    job = store.create(owner="owner", bot_id="test", name="End", prompt="Bounded", now=NOW,
-                       timing=PromptTiming(kind="interval", interval_seconds=60,
-                                           anchor_at=NOW + timedelta(minutes=1), ends_at=NOW + timedelta(minutes=3)))
+    job = create(engine, timing=PromptTiming(kind="interval", interval_seconds=60,
+                                             anchor_at=NOW + timedelta(minutes=1), ends_at=NOW + timedelta(minutes=3)))
     assert store.reserve_due(NOW + timedelta(minutes=3)) == []
     with Session(engine) as session:
         assert session.get(PromptSchedule, job).lifecycle == "completed"
@@ -161,7 +162,7 @@ def test_end_bound_prevents_late_start(engine):
 
 def test_reservation_failure_rolls_back_occurrence_and_due_pointer(engine):
     store = PromptScheduleStore(engine)
-    job = create(store)
+    job = create(engine)
     def fail_occurrence_insert(_conn, _cursor, statement, _parameters, _context, _many):
         if statement.startswith("INSERT INTO prompt_occurrences"):
             raise RuntimeError("injected before outbox commit")
@@ -188,10 +189,10 @@ def _edit(engine, job_id, **values):
 
 def test_a_schedule_with_unusable_timing_is_paused_and_the_rest_still_run(engine):
     store = PromptScheduleStore(engine)
-    broken, good = create(store), create(store)
+    broken, good = create(engine), create(engine)
     _edit(engine, broken, timing_json={"kind": "interval", "timezone": "No/Such_Zone"})
     assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
-    assert store.pending()[0].job_id == good
+    assert pending(engine)[0].job_id == good
     with Session(engine) as session:
         assert session.get(PromptSchedule, broken).lifecycle == "paused"
         job = session.get(ScheduledJob, broken)
@@ -202,11 +203,11 @@ def test_a_schedule_with_unusable_timing_is_paused_and_the_rest_still_run(engine
 
 def test_a_due_time_outside_the_timing_is_worked_out_again(engine):
     store = PromptScheduleStore(engine)
-    moved, good = create(store), create(store)
+    moved, good = create(engine), create(engine)
     later = PromptTiming(kind="interval", interval_seconds=60, anchor_at=NOW + timedelta(hours=1))
     _edit(engine, moved, timing_json=later.model_dump(mode="json"))
     assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
-    assert store.pending()[0].job_id == good
+    assert pending(engine)[0].job_id == good
     with Session(engine) as session:
         assert db_utc(session.get(ScheduledJob, moved).next_run_at) == NOW + timedelta(hours=1)
         assert session.get(PromptSchedule, moved).lifecycle == "active"
@@ -214,7 +215,7 @@ def test_a_due_time_outside_the_timing_is_worked_out_again(engine):
 
 def test_a_database_failure_stops_the_pass_without_pausing_anything(engine):
     store = PromptScheduleStore(engine)
-    job = create(store)
+    job = create(engine)
     def outage(_conn, _cursor, statement, _parameters, _context, _many):
         if statement.startswith("INSERT INTO job_runs"):
             raise OperationalError(statement, {}, Exception("server closed the connection"))

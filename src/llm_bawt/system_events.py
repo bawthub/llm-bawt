@@ -339,12 +339,6 @@ class SystemEventEmitter:
                 return None
             return _receipt(row)
 
-    def list_user(
-        self, user_id: str, *, after: int | None = None,
-        before: int | None = None, limit: int = MAX_EVENTS,
-    ) -> list[dict[str, Any]]:
-        return self.list_page(user_id, after=after, before=before, limit=limit)[0]
-
     def publish_batch(self, redis: Any, *, limit: int = 50, report_only: bool = False) -> int:
         """Bounded transactional outbox drain. Run off the asyncio event loop.
 

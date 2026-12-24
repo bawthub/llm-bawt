@@ -87,9 +87,6 @@ def _lock(provider: str) -> threading.Lock:
         return _LOCKS.setdefault(provider, threading.Lock())
 
 
-# Back-compat name for the first account's lock.
-_REFRESH_LOCK = _lock(_PROVIDER_ID)
-
 # SHA-256 of a login access token that inference rejected and that a forced
 # recovery could not replace (TASK-2768). While the login still holds that
 # bearer, the broker serves the setup-token fallback without another 401 per
@@ -277,7 +274,7 @@ def _expired(expires_at: int | None, *, buffer_ms: int = 0) -> bool:
 
 
 def _refresh_upstream(bundle: dict) -> dict:
-    """Exchange the refresh token upstream. Caller must hold _REFRESH_LOCK."""
+    """Exchange the refresh token upstream. Caller must hold the account's lock."""
     refresh_token = bundle.get("refreshToken")
     if not refresh_token:
         raise RuntimeError("Claude credential has no refreshToken")

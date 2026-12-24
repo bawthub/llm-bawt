@@ -56,7 +56,7 @@ def _edit(store):  # noqa: F811
                                    {"session_id": None}])
 def test_changed_files_bar_lists_the_edit(store, where):  # noqa: F811
     _edit(store)
-    resolved, summary = store.uncommitted_summary_for_session(bot_id=SLUG, user_id="u", **where)
+    resolved, summary, _ = store.uncommitted_summaries_for_session(bot_id=SLUG, user_id="u", **where)
     assert resolved == "s"
     assert [f["path"] for f in summary["files"]] == ["a.py"]
 

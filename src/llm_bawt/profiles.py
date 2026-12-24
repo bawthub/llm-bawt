@@ -330,20 +330,6 @@ class ProfileManager:
             session.commit()
         return now if saved is not None else None
 
-    def set_display_name(
-        self,
-        entity_type: EntityType,
-        entity_id: str,
-        display_name: str,
-    ) -> EntityProfile | None:
-        """Set the display name for an entity's profile.
-        
-        Convenience method that ensures profile exists before updating.
-        """
-        # Ensure profile exists
-        self.get_or_create_profile(entity_type, entity_id)
-        return self.update_profile(entity_type, entity_id, display_name=display_name)
-
     def fill_display_name_if_empty(self, entity_type: EntityType, entity_id: str, display_name: str) -> bool:
         """Set display_name only where it is still blank, in one conditional UPDATE.
 
@@ -629,56 +615,6 @@ class ProfileManager:
             profile.summary = None
             session.add(profile)
 
-    def search_and_delete_attributes(
-        self,
-        entity_type: EntityType,
-        entity_id: str,
-        query: str,
-        category: str | None = None,
-    ) -> tuple[int, list[str]]:
-        """Search for attributes matching query and delete them.
-        
-        Args:
-            entity_type: USER or BOT
-            entity_id: The entity ID
-            query: Search term to match against key or value
-            category: Optional category to filter by
-            
-        Returns:
-            Tuple of (count_deleted, list of deleted descriptions)
-        """
-        entity_id = entity_id.lower().strip()
-        query_lower = query.lower().strip()
-        
-        with Session(self.engine) as session:
-            # Only facts visible to callers count as deletable matches.
-            statement = select(ProfileAttribute).where(
-                ProfileAttribute.entity_type == entity_type,
-                ProfileAttribute.entity_id == entity_id,
-                ProfileAttribute.status == STATUS_LIVE,
-            )
-            if category:
-                statement = statement.where(ProfileAttribute.category == category.lower().strip())
-            
-            attributes = list(session.exec(statement).all())
-            
-            # Find matches (search in key and value)
-            deleted = []
-            for attr in attributes:
-                key_match = query_lower in attr.key.lower()
-                value_match = query_lower in str(attr.value).lower()
-                if key_match or value_match:
-                    desc = f"{attr.category}.{attr.key}: {str(attr.value)[:50]}"
-                    session.delete(attr)
-                    deleted.append(desc)
-                    logger.debug(f"Deleted attribute {entity_type}/{entity_id}: {desc}")
-            
-            if deleted:
-                self._invalidate_summary(session, entity_type, entity_id)
-                session.commit()
-            
-            return len(deleted), deleted
-    
     def delete_attribute(
         self,
         entity_type: EntityType,

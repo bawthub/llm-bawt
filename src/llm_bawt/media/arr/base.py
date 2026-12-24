@@ -53,7 +53,7 @@ class _BaseArrClient:
     """Common HTTP plumbing for Sonarr/Radarr v3-style APIs.
 
     Subclasses set ``service`` (used in errors/logs), ``base_url``, and
-    ``api_key``, then call ``_get``/``_post``/``_put``/``_delete``.
+    ``api_key``, then call ``_get``/``_post``/``_delete``.
     """
 
     service: str = "arr"
@@ -100,9 +100,6 @@ class _BaseArrClient:
 
     async def _post(self, path: str, json: Any = None) -> Any:
         return await self._request("POST", path, json=json)
-
-    async def _put(self, path: str, json: Any = None) -> Any:
-        return await self._request("PUT", path, json=json)
 
     async def _delete(self, path: str, **params: Any) -> Any:
         return await self._request("DELETE", path, params=params or None)

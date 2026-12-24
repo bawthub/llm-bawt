@@ -357,22 +357,6 @@ def get_all_raw_bot_data() -> dict[str, dict]:
     return _RAW_BOT_DATA.copy()
 
 
-def get_bot_settings_template() -> dict[str, Any]:
-    """Get default bot settings.
-
-    Returns RuntimeTunables class-level defaults. Per-bot and global overrides
-    are resolved at runtime by RuntimeSettingsResolver.
-    """
-    from .utils.config import RuntimeTunables
-
-    defaults: dict[str, Any] = {}
-    for fname in RuntimeTunables.model_fields:
-        field_info = RuntimeTunables.model_fields[fname]
-        if field_info.default is not None:
-            defaults[fname.lower()] = field_info.default
-    return defaults
-
-
 def save_user_bot_config(slug: str, section: str, data: dict) -> None:
     """Save bot-specific integration config to DB-backed bot profile."""
     normalized_slug = (slug or "").strip().lower()

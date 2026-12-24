@@ -214,7 +214,7 @@ def test_winning_job_transitions_append_once_without_args_or_output():
     store.mark_running(job.id)
     store.mark_terminal(job.id, state=JOB_SUCCEEDED, output_tail="sensitive output")
     store.mark_terminal(job.id, state=JOB_FAILED, output_tail="losing update")
-    events = store.events.list_user("test-user")
+    events = store.events.list_page("test-user")[0]
     assert len(events) == 4
     assert [row["id"] for row in events] == sorted((row["id"] for row in events), key=int)
     assert all(row["subject_id"] == job.id for row in events)

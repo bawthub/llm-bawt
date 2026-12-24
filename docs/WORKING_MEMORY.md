@@ -278,9 +278,8 @@ The notice is one short line, appended to the user message, so the cached prefix
 ### 10.1 Resets [C1, A3, L9 #8]
 
 - `SessionResetLineage.rotate` (`memory/session_reset_lineage.py:19`) gets a required `working_memory_mode` argument and writes it to the successor's `session_metadata.working_memory.mode` in the rotate transaction. No blind low-level default: each caller passes its origin's mode.
-- The five callers at `9e874dc` (files unchanged since `4883515`):
+- The callers:
   - `agent_context.py:211` (overflow recovery);
-  - `agent_context.py:469` `rotate_locked` (idle sweep, context API);
   - `memory/postgresql_short_term.py:430`;
   - `service/runtime_switch_rotation.py:85`;
   - `service/session_lifecycle/lifecycle.py:74` (delivery claims).

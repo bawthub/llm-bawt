@@ -795,20 +795,6 @@ class TurnLogStore(DatabaseStore):
             turn_id=turn_id, repo_key=repo_key, path=path
         )
 
-    def get_tool_calls_for_turn(self, turn_id: str) -> list[ToolCallRecord]:
-        """Get all tool call records for a turn."""
-        if self.engine is None:
-            return []
-        try:
-            with Session(self.engine) as session:
-                return list(session.exec(
-                    select(ToolCallRecord)
-                    .where(ToolCallRecord.turn_id == turn_id)
-                    .order_by(ToolCallRecord.created_at)
-                ).all())
-        except Exception:
-            return []
-
     def set_approval_status(
         self,
         tool_use_id: str,

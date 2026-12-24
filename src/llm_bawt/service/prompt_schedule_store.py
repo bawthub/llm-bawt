@@ -15,7 +15,7 @@ from sqlmodel import Session, select
 from ..utils.error_text import is_bad_input
 from .commit_wake import notify_in_transaction
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
-from .prompt_timing import PromptTiming, utc
+from .prompt_timing import utc
 from .scheduler import JobRun, JobStatus, JobType, ScheduledJob
 
 logger = logging.getLogger(__name__)
@@ -29,41 +29,6 @@ def db_utc(value: datetime) -> datetime:
 class PromptScheduleStore:
     def __init__(self, engine):
         self.engine = engine
-
-    def create(self, *, owner: str, bot_id: str, name: str, prompt: str,
-               timing: PromptTiming, now: datetime, enabled: bool = True,
-               requested_model: str | None = None, clear_context: bool = True,
-               description: str = "", augment_memory: bool = True,
-               missed_policy: str = "run_latest",
-               misfire_grace_seconds: int = 3600) -> str:
-        """Persistence primitive; caller owns catalog/auth checks before calling."""
-        now = utc(now)
-        if not owner.strip() or not bot_id.strip() or bot_id.strip() == "*":
-            raise ValueError("A concrete owner and target bot are required")
-        if not 1 <= len(name.strip()) <= 120 or not 1 <= len(prompt.strip()) <= 100000:
-            raise ValueError("Name or prompt is blank or too long")
-        if len(description) > 2000:
-            raise ValueError("Description exceeds 2000 characters")
-        if missed_policy not in {"skip", "run_latest"} or not 60 <= misfire_grace_seconds <= 604800:
-            raise ValueError("Invalid missed-run policy or deadline")
-        due = timing.next_after(now)
-        if due is None:
-            raise ValueError("Schedule has no future execution within its bounds")
-        with Session(self.engine) as session, session.begin():
-            job = ScheduledJob(job_type=JobType.SEND_PROMPT, bot_id=bot_id.strip(),
-                               enabled=enabled, next_run_at=due if enabled else None)
-            session.add(job)
-            session.flush()
-            schedule = PromptSchedule(
-                job_id=job.id, owner_user_id=owner.strip(), name=name.strip(),
-                description=description, prompt=prompt, timing_json=timing.model_dump(mode="json"),
-                requested_model=requested_model, clear_context=clear_context,
-                augment_memory=augment_memory,
-                missed_policy=missed_policy, misfire_grace_seconds=misfire_grace_seconds,
-                lifecycle="active" if enabled else "paused", created_at=now, updated_at=now,
-            )
-            session.add(schedule)
-            return job.id
 
     def reserve_due(self, now: datetime, limit: int = 100) -> list[str]:
         """Reserve at most one latest occurrence per job, advancing atomically.
@@ -192,11 +157,3 @@ class PromptScheduleStore:
         session.add(job)
         session.add(schedule)
         return None if reason else run_id
-
-    def pending(self, limit: int = 100) -> list[PromptOccurrence]:
-        """Recoverable outbox inventory, safe to re-enqueue by occurrence key."""
-        if not 1 <= limit <= 1000:
-            raise ValueError("Outbox limit must be between 1 and 1000")
-        with Session(self.engine) as session:
-            return session.exec(select(PromptOccurrence).where(PromptOccurrence.state == "pending")
-                                .order_by(PromptOccurrence.created_at).limit(limit)).all()

@@ -296,7 +296,7 @@ def test_uncommitted_summary_is_session_scoped_and_deduplicates_paths(store):
         files=[_mod("other.py", "x", "y", additions=9, deletions=9)],
     )
 
-    resolved, summary = store.uncommitted_summary_for_session(
+    resolved, summary, _ = store.uncommitted_summaries_for_session(
         session_id="session-a", bot_id="b", user_id="u"
     )
 
@@ -356,7 +356,7 @@ def test_uncommitted_summary_anchor_survives_active_session_rotation(store):
         files=[_mod("old.py", "a", "b")],
     )
 
-    resolved, summary = store.uncommitted_summary_for_session(
+    resolved, summary, _ = store.uncommitted_summaries_for_session(
         session_id=None, anchor_turn_id="turn-old", bot_id="b", user_id="u"
     )
 
@@ -381,7 +381,7 @@ def test_commit_requested_advances_only_selected_turns_in_active_session(store):
     resolved, marked = store.mark_commit_requested(
         session_id=None, bot_id="b", user_id="u", turn_ids=["turn-1"]
     )
-    _, remaining = store.uncommitted_summary_for_session(
+    _, remaining, _ = store.uncommitted_summaries_for_session(
         session_id=None, bot_id="b", user_id="u"
     )
     committed = store.summary_for_turn("turn-1")
@@ -475,7 +475,7 @@ def test_latest_snapshot_controls_action_scope_not_older_unverified_bytes(store,
             file["commit_state"] = "committed" if file["turn_id"] == "new" else "unknown"
 
     monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
-    _, scope = store.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, scope, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert scope["total_files"] == 0
     assert len(scope["history_files"]) == 2
     assert scope["history_files"][0]["commit_state"] == "unknown"

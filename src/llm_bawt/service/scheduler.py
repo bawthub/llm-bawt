@@ -617,17 +617,6 @@ class JobScheduler:
         with self.engine.connect() as conn:
             return has_replaceable_summaries(conn, bot_id)
 
-    @staticmethod
-    def _has_datetime_activity_since(
-        latest_value: datetime | None, last_run_at: datetime | None
-    ) -> bool:
-        """Check if a datetime value indicates new activity since last run."""
-        if latest_value is None:
-            return False
-        if last_run_at is None:
-            return True
-        return latest_value > last_run_at
-
     def _has_new_activity_for_job(self, job: ScheduledJob) -> tuple[bool, str | None]:
         """Return whether this job has relevant new activity since last run."""
         from .job_parameters import JobParameterRegistry

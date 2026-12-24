@@ -29,14 +29,14 @@ def test_ignore_restore_durable_history_and_git_independent(store):
     assert decide(store, [file]) == ("s", 1)
     # Fresh store simulates reload, without any in-memory decision cache.
     fresh = ChangedFileDecisionsStore(store.engine)
-    _, summary = fresh.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, summary, _ = fresh.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert [f["path"] for f in summary["files"]] == ["other.py"]
     ignored = next(f for f in summary["history_files"] if f["path"] == "same.py")
     assert ignored["ignored"] is True
     assert ignored["commit_state"] == "unknown"
     assert ignored["commit_requested"] is False
     assert decide(store, [file], False) == ("s", 1)
-    _, summary = fresh.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, summary, _ = fresh.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert summary["total_files"] == 2
 
 
@@ -63,7 +63,7 @@ def test_new_turn_and_in_place_edits_become_pending_again(store):
     latest = store.summary_for_turn("t1")["files"][1]
     decide(store, [latest])
     capture(store, turn="t2", after="v3")
-    _, summary = store.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, summary, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert any(f["path"] == "same.py" and f["turn_id"] == "t2" for f in summary["files"])
 
 

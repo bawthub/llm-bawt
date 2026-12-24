@@ -14,9 +14,6 @@ from ...bot_tags import BehaviorTag, sql_allowed
 from ..job_parameters import IdleContextResetParameters
 from ..prompt_stale import STALE_KEY, marker_value, settled
 
-# Compatibility exports; the parameter model owns defaults.
-MIN_RESIDENT_TOKENS = IdleContextResetParameters().resident_tokens_gt
-MIN_IDLE = timedelta(minutes=IdleContextResetParameters().idle_minutes_gt)
 # Privacy boundary: private and inactive bots are excluded in the target CTE,
 # before any session or turn is read for them (BOT_TAGS.md §5.3).
 _TAGS_ALLOWED, _TAG_PARAMS = sql_allowed("bp.slug", {BehaviorTag.PRIVATE, BehaviorTag.INACTIVE})

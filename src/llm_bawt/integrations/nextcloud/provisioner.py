@@ -170,52 +170,6 @@ class ProvisionerClient:
                 log.error(f"Provisioner request failed: {e}")
                 raise
 
-    async def rename_room(self, room_token: str, new_name: str) -> bool:
-        """
-        Rename a Nextcloud Talk room.
-
-        Args:
-            room_token: The room token
-            new_name: New name for the room
-
-        Returns:
-            True if successful
-
-        Raises:
-            httpx.HTTPError: If rename fails
-        """
-        url = f"{self.base_url}/room/rename"
-
-        payload = {
-            "token": room_token,
-            "name": new_name,
-        }
-
-        log.info(f"Renaming room {room_token} to '{new_name}'")
-
-        async with httpx.AsyncClient(verify=shared_tls(), timeout=self.timeout) as client:
-            try:
-                response = await client.post(
-                    url,
-                    json=payload,
-                    headers=self._get_headers(),
-                )
-                response.raise_for_status()
-
-                log.info(f"✓ Renamed room {room_token}")
-                return True
-
-            except httpx.HTTPStatusError as e:
-                log.error(
-                    f"Room rename failed {e.response.status_code}: "
-                    f"{e.response.text}"
-                )
-                raise
-            except httpx.RequestError as e:
-                log.error(f"Room rename request failed: {e}")
-                raise
-
-
 def _first_env(names: tuple[str, ...]) -> Optional[str]:
     return next((value for name in names if (value := os.getenv(name)) and value.strip()), None)
 

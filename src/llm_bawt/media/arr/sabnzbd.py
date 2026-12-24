@@ -66,9 +66,6 @@ class SabnzbdClient:
 
     # ---- info ------------------------------------------------------------
 
-    async def version(self) -> dict:
-        return await self._call("version")
-
     async def queue(self, *, limit: int = 50) -> dict:
         """Current download queue.
 

@@ -34,7 +34,7 @@ def test_concurrent_normalized_creation_returns_one_new_profile(manager):
     assert is_new and bot.id != results[0][0].id
 
 
-@pytest.mark.parametrize("method", ["key", "search", "id"])
+@pytest.mark.parametrize("method", ["key", "id"])
 def test_deletion_invalidates_summary_and_preserves_hidden_rows(manager, method):
     profile, _ = manager.get_or_create_profile(EntityType.USER, "fixture")
     with Session(manager.engine) as session:
@@ -49,9 +49,6 @@ def test_deletion_invalidates_summary_and_preserves_hidden_rows(manager, method)
     if method == "key":
         assert manager.delete_attribute(EntityType.USER, " Fixture ", "fact", "city")
         assert not manager.delete_attribute(EntityType.USER, "fixture", "fact", "city")
-    elif method == "search":
-        count, _ = manager.search_and_delete_attributes(EntityType.USER, "fixture", "Boston")
-        assert count == 1
     else:
         assert manager.delete_attribute_by_id(live_id)
     with Session(manager.engine) as session:

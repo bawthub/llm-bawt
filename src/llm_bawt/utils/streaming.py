@@ -50,37 +50,6 @@ def render_streaming_response(
         return _stream_rich_live(stream_iterator, console, panel_title, panel_border_style)
 
 
-def render_complete_response(
-    response: str,
-    console: Console,
-    panel_title: str,
-    panel_border_style: str = "green",
-    plaintext_output: bool = False,
-) -> None:
-    """Render a complete (non-streaming) response.
-    
-    Args:
-        response: The complete response text
-        console: Rich Console for output
-        panel_title: Title for the panel
-        panel_border_style: Border style for the panel
-        plaintext_output: If True, output plain text without formatting
-    """
-    if plaintext_output:
-        print(response)
-        return
-    
-    split_marker = "\n\n"
-    stripped = response.lstrip()
-    if split_marker in stripped:
-        first_part, remainder = stripped.split(split_marker, 1)
-        _print_panel(console, first_part, panel_title, panel_border_style)
-        if remainder.strip():
-            console.print(Align(Markdown(remainder.strip()), align="left", pad=False))
-    else:
-        _print_panel(console, response, panel_title, panel_border_style)
-
-
 def _print_panel(
     console: Console,
     content: str,

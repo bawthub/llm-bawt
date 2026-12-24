@@ -22,7 +22,6 @@ from .gpu_handoff_store import (ASLEEP_OWNER, OPS_ACTIONS, START_OPERATIONS, STO
 from .gpu_profile import CALIBRATION_PROFILE
 
 ACTIONS = ("park_voice", "stop_moshi_stt", "stop_moshi_tts", "verify_video_capacity")
-RESTORE_ACTIONS = ("reset_video_worker", "start_moshi_stt", "start_moshi_tts", "verify_voice", "unpark_voice")
 SERVICES = ("stt", "tts")
 #: Ops job states whose side effect is unknown: only start evidence releases them.
 _UNCERTAIN_STATES = frozenset({"lost", "timed_out", "cancelled", "failed"})
@@ -365,7 +364,6 @@ class GpuHandoff:
         if state.phase == "recovery_required" and (observed["model"]["active"] or observed["model"]["queued"]):
             raise HandoffConflict("A video render may still be running; do not reset its worker")
 
-
     async def _check_recovery_receipt(self, state) -> dict | None:
         """A missing dispatch response is not evidence that the op never ran."""
         if state.phase != "recovery_required" or state.pending_action not in OPS_ACTIONS:
@@ -528,7 +526,6 @@ class GpuHandoff:
                     await asyncio.sleep(self.poll_interval * 5)
         except TimeoutError as exc:
             raise HandoffConflict(f"Moshi did not become healthy within {int(self.health_timeout)}s") from exc
-
 
     # ── TTS restart (TASK-1171) ─────────────────────────────────────────────
     @staticmethod

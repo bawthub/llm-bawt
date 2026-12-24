@@ -289,11 +289,9 @@ def test_concurrent_independent_intents_choose_distinct_idle_targets(rig):
 def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     from sqlmodel import Session
     from llm_bawt.service.prompt_delivery import PromptDeliveryWorker
-    from llm_bawt.service.prompt_schedule_models import PromptSchedule
     from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
     from llm_bawt.service.prompt_timing import PromptTiming
-    from llm_bawt.service.scheduler import ScheduledJob
-    from tests.scheduler_tables import create_scheduler_tables
+    from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
     third = "test_route_c_" + uuid.uuid4().hex[:12]
     rig.bots.append(Bot(slug=third, name=third, description="test", system_prompt="test",
@@ -311,11 +309,8 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     schedules = PromptScheduleStore(rig.store.engine)
     run_ids = []
     for index in (1, 2):
-        job = schedules.create(owner=rig.owner, bot_id=rig.slugs[0], name=f"Test {index}",
-                               prompt=f"automated {index}", timing=timing, now=now)
-        with Session(rig.store.engine) as session, session.begin():
-            session.get(ScheduledJob, job).bot_id = "*"
-            session.get(PromptSchedule, job).target_mode = "auto"
+        create_schedule(rig.store.engine, owner=rig.owner, bot_id=None, target_mode="auto",
+                        name=f"Test {index}", prompt=f"automated {index}", timing=timing, now=now)
     run_ids = schedules.reserve_due(now + timedelta(seconds=2))
     assert len(run_ids) == 2
     worker = PromptDeliveryWorker(rig.store.engine, rig.router.service)

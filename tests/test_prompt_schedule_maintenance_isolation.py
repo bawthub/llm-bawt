@@ -10,18 +10,17 @@ from sqlmodel import create_engine
 from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
 from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.routes import jobs
-from tests.scheduler_tables import create_scheduler_tables
+from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
 
 @pytest.fixture
 def api(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     create_scheduler_tables(engine)
-    store = PromptScheduleStore(engine)
     now = datetime(2026, 9, 15, tzinfo=timezone.utc)
-    job = store.create(owner="private-owner", bot_id="test", name="Private", prompt="Private content",
-                       timing=PromptTiming(kind="once", once_at=now + timedelta(minutes=1)), now=now)
-    store.reserve_due(now + timedelta(minutes=1))
+    job = create_schedule(engine, name="Private", prompt="Private content",
+                          timing=PromptTiming(kind="once", once_at=now + timedelta(minutes=1)), now=now)
+    PromptScheduleStore(engine).reserve_due(now + timedelta(minutes=1))
     monkeypatch.setattr(jobs, "_get_scheduler_engine", lambda: engine)
     app = FastAPI()
     app.include_router(jobs.router)

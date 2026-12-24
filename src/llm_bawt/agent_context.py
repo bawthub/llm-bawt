@@ -8,7 +8,6 @@ per-iteration usage snapshot, never cumulative billing totals.
 from __future__ import annotations
 
 import json
-import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
@@ -323,81 +322,4 @@ class AgentContextStore:
             "last_lifecycle_action": latest_action,
             # TASK-1771: the pinned prompt drifted from the current render.
             "prompt_stale": _prompt_stale(metadata),
-        }
-
-    def reset_idle_session(
-        self,
-        *,
-        bot_id: str,
-        user_id: str,
-        backend: str | None,
-        policy: SessionPolicy,
-        reason: str,
-        include_working_memory: bool | None = None,
-    ) -> dict[str, Any]:
-        """Rotate one idle durable thread; prior messages remain untouched.
-
-        Only an explicit ``include_working_memory=False`` suppresses working
-        memory for the successor; omitted pins it (docs/WORKING_MEMORY.md 10.1).
-        """
-        from .working_memory.session_state import mode_from_flag
-
-        working_memory_mode = mode_from_flag(include_working_memory)
-        validate_session_policy(backend, policy)
-        if policy == SessionPolicy.CONTINUE:
-            raise ValueError("continue does not reset a session")
-        if self.engine is None:
-            raise RuntimeError("Context-health database unavailable")
-        with self.engine.begin() as conn:
-            from .delivery.turn_admission import classify_target, lock_target
-
-            lock_target(conn, bot_id)
-            state = classify_target(conn, bot_id, exclude_turn_id=None)
-            if not state.idle:
-                raise RuntimeError(f"target bot is active in turn {state.blocking_id()}")
-            return self.rotate_locked(
-                conn, bot_id=bot_id, user_id=user_id, policy=policy, reason=reason,
-                working_memory_mode=working_memory_mode,
-            )
-
-    @staticmethod
-    def rotate_locked(
-        conn, *, bot_id: str, user_id: str, policy: SessionPolicy,
-        reason: str, working_memory_mode: str,
-        expected_session_id: str | None = None,
-        new_session_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Rotate under the caller's per-bot lock, with /new lineage and a receipt.
-
-        An automated caller supplies the expected old thread and a deterministic
-        successor; a changed active thread must never be reset by a stale sweep.
-        """
-        from .memory.session_reset_lineage import SessionResetLineage
-
-        if conn.dialect.name == "postgresql":
-            conn.execute(sa_text("SELECT pg_advisory_xact_lock(hashtext(:bot), hashtext(:user))"),
-                         {"bot": bot_id, "user": user_id})
-        old = conn.execute(sa_text("""
-            SELECT id FROM sessions
-            WHERE bot_id=:bot AND user_id=:user AND status='active' AND ended_at IS NULL
-            ORDER BY started_at DESC LIMIT 1 FOR UPDATE
-        """), {"bot": bot_id, "user": user_id}).mappings().first()
-        if old is None or (expected_session_id is not None and old["id"] != expected_session_id):
-            raise RuntimeError("active context session changed or is missing")
-        old_session = old["id"]
-        new_session = new_session_id or str(uuid.uuid4())
-        SessionResetLineage.rotate(
-            None, connection=conn, bot_id=bot_id, user_id=user_id,
-            new_id=new_session, accept_pointer=True,
-            working_memory_mode=working_memory_mode,
-            context_lifecycle={
-                "action": policy.value, "reason": reason,
-                "old_session_id": old_session,
-            },
-        )
-        return {
-            "reset": True, "session_policy": policy.value,
-            "retained_history": policy == SessionPolicy.RESET_RETAIN_HISTORY,
-            "old_session_id": old_session, "new_session_id": new_session,
-            "reason": reason,
         }

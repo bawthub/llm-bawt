@@ -31,7 +31,6 @@ AUTH_CLI_OAUTH = "cli_oauth"
 
 # Connection status values.
 STATUS_CONNECTED = "connected"
-STATUS_PENDING = "pending"
 STATUS_DISCONNECTED = "disconnected"
 STATUS_ERROR = "error"
 

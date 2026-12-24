@@ -225,7 +225,6 @@ def test_config_is_encrypted_separate_and_stored_values_override_env(adapter, ap
     monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY", "wrong-env-key")
     assert adapter._device_client_id() == "test-client-id"
     assert_app_jwt({"Authorization": "Bearer " + adapter._installation_jwt()}, app_key[0])
-    assert adapter.is_configured()
 
 
 def test_device_flow_start_and_poll_use_stored_client_id(adapter, app_key, monkeypatch):
@@ -248,7 +247,6 @@ def test_unusable_stored_config_does_not_fall_back_to_env(adapter, monkeypatch):
         adapter._device_client_id()
     with pytest.raises(github.GitHubConfigError):
         adapter._installation_jwt()
-    assert not adapter.is_configured()
 
 
 def test_configuration_requires_durable_encryption_before_writing(adapter, app_key):
@@ -456,7 +454,7 @@ def test_no_app_descriptor_reuses_pat_form_without_inference_balance(adapter):
     descriptor = adapter.descriptor()
     assert descriptor["id"] == "github"
     assert descriptor["auth_methods"] == ["api_key"]
-    assert descriptor["category"] == "git" and adapter.is_configured()
+    assert descriptor["category"] == "git"
     assert "Contents: Read" in descriptor["credential_help"]
     assert "personal access token" in descriptor["credential_label"]
 

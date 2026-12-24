@@ -191,15 +191,6 @@ class GitHubAdapter(ApiKeyAdapter):
         # App installation token it cannot be narrowed per request.
         return token
 
-    def is_configured(self) -> bool:
-        if not self.uses_app():
-            return True  # PAT entry needs no operator App configuration.
-        try:
-            self._device_client_id()
-            return True
-        except GitHubConfigError:
-            return False
-
     def health(self) -> dict[str, Any]:
         record = self.store.load(self.id)
         if record and record.auth_method == AUTH_API_KEY and self.uses_app():

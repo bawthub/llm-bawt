@@ -31,9 +31,6 @@ class SonarrClient(_BaseArrClient):
 
     # ---- discovery -------------------------------------------------------
 
-    async def system_status(self) -> dict:
-        return await self._get(f"{self.api_prefix}/system/status")
-
     async def lookup(self, term: str) -> list[dict]:
         """Search for a series by title/tvdb id (``tvdb:NNNN``) etc.
 
@@ -99,12 +96,6 @@ class SonarrClient(_BaseArrClient):
             }
         )
         return await self._post(f"{self.api_prefix}/series", json=payload)
-
-    async def trigger_series_search(self, series_id: int) -> dict:
-        return await self._post(
-            f"{self.api_prefix}/command",
-            json={"name": "SeriesSearch", "seriesId": series_id},
-        )
 
     # ---- queue / history -------------------------------------------------
 

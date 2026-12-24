@@ -675,23 +675,6 @@ class InstanceManagerMixin:
         except Exception:  # noqa: BLE001 - labels are best-effort, never fail the job
             return None, None
 
-    def _resolve_background_client(self, model_override: str | None = None) -> tuple[Any | None, str | None]:
-        """Get or create an API client for background tasks (summarization, extraction).
-
-        This client is completely isolated from the main chat model lifecycle —
-        it never triggers model switches or unloads the active chat model.
-
-        Which endpoints are servable: ``service.background_clients`` (TASK-1726).
-
-        Returns:
-            ``(client, model_alias)`` or ``(None, None)`` if unavailable.
-        """
-        preferred = self._preferred_background_model(model_override)
-        if not preferred:
-            return None, None
-        client, model_alias, _ = self._resolve_background_endpoint(preferred)
-        return client, model_alias
-
     def _preferred_background_model(self, model_override: str | None = None) -> str | None:
         """The model a background job asks for: the caller's, else the job settings."""
         from ..runtime_settings import resolve_job_model

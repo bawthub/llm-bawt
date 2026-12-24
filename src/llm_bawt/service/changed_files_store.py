@@ -942,23 +942,6 @@ class ChangedFilesStore:
 
         return {id(chain) for chain in chains if since(chain)}
 
-    def uncommitted_summary_for_session(
-        self,
-        *,
-        session_id: str | None,
-        bot_id: str,
-        user_id: str,
-        anchor_turn_id: str | None = None,
-    ) -> tuple[str | None, dict[str, Any]]:
-        """Aggregate unacknowledged changed files inside one conversation."""
-        resolved, summary, _ = self.uncommitted_summaries_for_session(
-            session_id=session_id,
-            anchor_turn_id=anchor_turn_id,
-            bot_id=bot_id,
-            user_id=user_id,
-        )
-        return resolved, summary
-
     def mark_commit_requested(
         self,
         *,

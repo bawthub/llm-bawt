@@ -32,7 +32,6 @@ from .object_store import (
     BlobBackend,
     BlobNotFound,
     BlobRange,
-    FsBlobBackend,
     get_blob_backend,
 )
 
@@ -157,31 +156,6 @@ class MediaStorage:
             return self.backend.get_range(relative_path, range_header)
         except BlobNotFound as e:
             raise FileNotFoundError(f"Media file not found: {relative_path}") from e
-
-    def resolve(self, relative_path: str) -> Path:
-        """Resolve a relative path to an absolute filesystem path.
-
-        **FS backend only.** Raises :class:`RuntimeError` if the active
-        backend is S3 — there's no local-disk equivalent. Callers that
-        previously used ``resolve()`` to feed ``FileResponse`` should
-        migrate to :meth:`read_range` + ``StreamingResponse``.
-
-        Args:
-            relative_path: Backend key (forward-slash relative path).
-
-        :raises FileNotFoundError: if the file does not exist.
-        :raises RuntimeError: if the active backend is not FS.
-        """
-        if not isinstance(self.backend, FsBlobBackend):
-            raise RuntimeError(
-                "MediaStorage.resolve() requires the FS backend "
-                "(LLM_BAWT_STORAGE_BACKEND=fs). For S3 mode, use read_range() "
-                "and stream the BlobRange data through StreamingResponse."
-            )
-        abs_path = self.base_path / relative_path
-        if not abs_path.is_file():
-            raise FileNotFoundError(f"Media file not found: {abs_path}")
-        return abs_path
 
     def exists(self, relative_path: str) -> bool:
         """``True`` iff the backend has an object at ``relative_path``."""

@@ -39,14 +39,7 @@ def api(monkeypatch):
     ))
     monkeypatch.setattr(NewSessionLifecycle, "submit", submit)
     # Legacy paths are quarantined fakes, never real DB/Redis/provider calls.
-    def legacy_reset(**kwargs):
-        if kwargs["policy"] == "continue":
-            raise ValueError("continue does not reset a session")
-        return {"reset": True, "new_session_id": "legacy-successor"}
-
-    legacy_context = Mock(side_effect=legacy_reset)
     monkeypatch.setattr(AgentContextStore, "__init__", lambda self, _config: None)
-    monkeypatch.setattr(AgentContextStore, "reset_idle_session", legacy_context)
     subscriber = SimpleNamespace(send_rpc=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
     storage = SimpleNamespace(rotate_session=AsyncMock(return_value="legacy-successor"))
@@ -55,7 +48,7 @@ def api(monkeypatch):
     app.include_router(agent_context.router)
     app.include_router(chat.router)
     return SimpleNamespace(client=TestClient(app), submit=submit, bot=bot,
-                           legacy_context=legacy_context, subscriber=subscriber,
+                           subscriber=subscriber,
                            storage=storage, service=service)
 
 
@@ -74,7 +67,6 @@ def post(api, route, *, policy="reset_without_history", owner="caller-owner"):
 
 
 def no_adapter_side_effects(api):
-    api.legacy_context.assert_not_called()
     api.storage.rotate_session.assert_not_awaited()
     api.subscriber.send_rpc.assert_not_awaited()
     api.service._publish_thread_switched.assert_not_called()

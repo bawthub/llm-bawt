@@ -40,10 +40,10 @@ def test_after_cursor_cannot_skip_a_late_commit(private_app_pg):
                 pid = holder.execute(text("SELECT pg_backend_pid()")).scalar_one()
                 second = pool.submit(competing_append)
                 wait_blocked_by(engine, pid, second)
-                assert events.list_user(user, after=0) == []
+                assert events.list_page(user, after=0)[0] == []
             second_id = second.result()
             assert second_id is not None and second_id > first
-            assert [row["id"] for row in events.list_user(user, after=first)] == [str(second_id)]
+            assert [row["id"] for row in events.list_page(user, after=first)[0]] == [str(second_id)]
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM system_events WHERE event_key IN (:first, :second)"),

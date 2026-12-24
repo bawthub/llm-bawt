@@ -31,7 +31,6 @@ class TestModelAdapter:
         test_input = "Hello [HUMAN] world"
         assert adapter.clean_output(test_input) == test_input
         assert adapter.get_stop_sequences() == []
-        assert adapter.supports_system_role() is True
 
     def test_pygmalion_adapter_name(self):
         """PygmalionAdapter has correct name."""
@@ -285,7 +284,6 @@ class TestModelAdapterBaseInterface:
         adapter = MinimalAdapter()
         assert adapter.get_stop_sequences() == []
         assert adapter.clean_output("test") == "test"
-        assert adapter.supports_system_role() is True
         assert adapter.transform_messages(["msg"]) == ["msg"]
 
     def test_transform_messages_passthrough(self):

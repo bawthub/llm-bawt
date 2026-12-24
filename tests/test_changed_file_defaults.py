@@ -51,7 +51,7 @@ def test_defaults_apply_to_history_and_totals_without_changing_capture(store):
     assert (summary["total_files"], summary["total_additions"], summary["total_deletions"]) == (1, 2, 1)
     cache = next(f for f in summary["files"] if f["path"].endswith(".pyc"))
     assert cache["ignored"] and cache["has_content"]
-    _, pending = store.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, pending, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert [f["path"] for f in pending["files"]] == ["src/real.py"]
     assert len(pending["history_files"]) == 2
     assert pending["history_files"][0]["ignored"]
@@ -68,7 +68,7 @@ def test_restore_is_durable_for_exact_snapshot_and_new_edits_default_again(store
     cache = store.summary_for_turn("cache-turn")["files"][0]
     decide(store, [cache], False)
     assert not store.summary_for_turn("cache-turn")["files"][0]["ignored"]
-    _, pending = store.uncommitted_summary_for_session(session_id="s", bot_id="b", user_id="u")
+    _, pending, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert pending["total_files"] == 2
     save(store)  # Same capture retry preserves Restore.
     assert not store.summary_for_turn("cache-turn")["files"][0]["ignored"]

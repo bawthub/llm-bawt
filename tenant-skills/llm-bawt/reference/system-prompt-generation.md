@@ -304,8 +304,8 @@ section content directly.
   `seed_summary_on_new_session` — dead flags.)
 - **"Prompt cache keeps missing"** → something per-turn leaked into the system
   prompt. Diff two turns' prompts; check for temporal/response-style/TTS leakage.
-- **Inspecting the live prompt** → `PromptBuilder.get_verbose_summary()` /
-  `build_with_debug()` list sections, positions, and sizes. The agent bridges log
+- **Inspecting the live prompt** → `PromptBuilder.get_verbose_summary()`
+  lists sections, positions, and sizes. The agent bridges log
   the system-prompt length per turn.
 - **Editing pipeline.py expecting a behavior change** → don't. The live path is
   `base.py`; `RequestPipeline` is dormant. Verify with a grep for an actual

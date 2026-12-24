@@ -186,27 +186,6 @@ class PromptBuilder:
         
         return result
     
-    def build_with_debug(self) -> tuple[str, dict[str, Any]]:
-        """Build prompt and return debug info.
-        
-        Returns:
-            Tuple of (prompt_string, debug_info_dict)
-        """
-        enabled = self.enabled_sections
-        disabled = [s for s in self.sections if not s.enabled]
-        
-        debug_info = {
-            "total_sections": len(self._sections),
-            "enabled_count": len(enabled),
-            "disabled_count": len(disabled),
-            "section_order": [s.name for s in enabled],
-            "disabled_sections": [s.name for s in disabled],
-            "section_sizes": {s.name: len(s.content) for s in enabled},
-            "total_chars": sum(len(s.content) for s in enabled),
-        }
-        
-        return self.build(), debug_info
-    
     def get_verbose_summary(self) -> str:
         """Get a human-readable summary for --verbose output."""
         lines = ["[dim]─── System Prompt Structure ───[/dim]"]

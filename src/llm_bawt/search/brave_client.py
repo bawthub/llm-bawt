@@ -392,19 +392,6 @@ class BraveSearchClient(SearchClient):
         params = self._params(f"site:reddit.com {query}".strip(), max_results, time_range)
         return self._web_results(self._get_json("/web/search", params))[:max_results]
 
-    def search_with_summary(
-        self,
-        query: str,
-        max_results: int | None = None,
-    ) -> tuple[list[SearchResult], str | None]:
-        """Search with AI-generated summary (requires Pro plan)."""
-        max_results = max_results or self.max_results
-        params = {**self._params(query, max_results), "summary": "1"}
-        data = self._get_json("/web/search", params)
-
-        summary = (data.get("summarizer") or {}).get("summary")
-        return self._web_results(data, extra_snippets=False)[:max_results], summary
-
     def _normalize_score(self, raw: dict) -> float | None:
         """Return no score: Brave does not expose a comparable relevance score."""
         return None

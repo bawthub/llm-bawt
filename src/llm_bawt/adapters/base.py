@@ -28,10 +28,6 @@ class ModelAdapter(ABC):
         """
         return response
     
-    def supports_system_role(self) -> bool:
-        """Whether model natively supports system role messages."""
-        return True
-    
     def transform_messages(self, messages: list["Message"]) -> list["Message"]:
         """Apply model-specific message transformations.
         

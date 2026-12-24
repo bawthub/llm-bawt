@@ -22,9 +22,6 @@ class RadarrClient(_BaseArrClient):
 
     # ---- discovery -------------------------------------------------------
 
-    async def system_status(self) -> dict:
-        return await self._get(f"{self.api_prefix}/system/status")
-
     async def lookup(self, term: str) -> list[dict]:
         """Search for a movie by title/imdb id (``imdb:tt...``)/tmdb id."""
         return await self._get(f"{self.api_prefix}/movie/lookup", term=term) or []
@@ -71,12 +68,6 @@ class RadarrClient(_BaseArrClient):
             }
         )
         return await self._post(f"{self.api_prefix}/movie", json=payload)
-
-    async def trigger_movie_search(self, movie_id: int) -> dict:
-        return await self._post(
-            f"{self.api_prefix}/command",
-            json={"name": "MoviesSearch", "movieIds": [movie_id]},
-        )
 
     # ---- queue / history -------------------------------------------------
 

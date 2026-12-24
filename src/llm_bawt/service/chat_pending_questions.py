@@ -166,13 +166,6 @@ class PendingQuestionStore(DatabaseStore):
             "awaiting_live", {"status": "awaiting", "live_deadline": None},
         ) == 1
 
-    def expire_live_for_turn(self, turn_id: str) -> int:
-        """Abort moves any still-live question into ordinary deferred mode."""
-        return self._transition(
-            PendingQuestion.turn_id == turn_id,
-            "awaiting_live", {"status": "awaiting", "live_deadline": None},
-        )
-
     def claim_live_answer(
         self, tool_use_id: str, answer: str, answer_json: list | dict | None,
     ) -> bool:

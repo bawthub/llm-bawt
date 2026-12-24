@@ -98,7 +98,7 @@ class TestBraveSearchClient:
 
     @pytest.mark.parametrize("call", [
         lambda c: c.search("q"), lambda c: c.search_news("q"),
-        lambda c: c.search_reddit("q"), lambda c: c.search_with_summary("q"),
+        lambda c: c.search_reddit("q"),
     ])
     def test_no_api_key_is_an_error_not_an_empty_answer(self, call):
         with pytest.raises(SearchError, match="has no API key"):
@@ -264,7 +264,6 @@ class TestBraveFailuresAreErrors:
     @pytest.mark.parametrize("call", [
         lambda c: c.search_news("q"),
         lambda c: c.search_reddit("q"),
-        lambda c: c.search_with_summary("q"),
     ])
     def test_every_endpoint_raises(self, call):
         with pytest.raises(SearchError):

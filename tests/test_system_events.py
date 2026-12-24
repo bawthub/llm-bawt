@@ -45,15 +45,15 @@ def test_one_transactional_event_owner_scope_and_idempotent_outbox():
         assert store.append(conn, event_key="ops:job1:queued", kind="ops", source="ops",
                             user_id="user-a", tone="info", summary="job queued") == event_id
     assert event_id is not None
-    assert [row["id"] for row in store.list_user("user-a")] == [str(event_id)]
+    assert [row["id"] for row in store.list_page("user-a")[0]] == [str(event_id)]
     assert store.list_page("user-a", limit=1)[1] is False
-    assert store.list_user("user-b") == []
+    assert store.list_page("user-b")[0] == []
     assert store.get_user_event("user-b", event_id) is None
-    assert store.get_user_event("user-a", event_id) == store.list_user("user-a")[0]
+    assert store.get_user_event("user-a", event_id) == store.list_page("user-a")[0][0]
     redis = RecordingRedis()
     assert store.publish_batch(redis) == 1
     assert store.publish_batch(redis) == 0
-    assert redis.events == [("system_events:user-a", store.list_user("user-a")[0])]
+    assert redis.events == [("system_events:user-a", store.list_page("user-a")[0][0])]
 
 
 def test_newly_private_bot_is_hidden_on_read_and_replayed_sse(monkeypatch):
@@ -85,7 +85,7 @@ def test_newly_private_bot_is_hidden_on_read_and_replayed_sse(monkeypatch):
     MutableTags.available = True
     MutableTags.private = True
     assert store.get_user_event("user-a", event_id) is None
-    assert store.list_user("user-a") == []
+    assert store.list_page("user-a")[0] == []
     assert store.list_page("user-a")[1] is False
     assert store.publish_batch(RecordingRedis()) == 1  # stamps without publishing
 
@@ -98,7 +98,7 @@ def test_ownerless_and_private_events_are_audit_only_without_leaking_payloads():
                                 user_id=owner, tone="error", summary="private job detail",
                                 bot_id="private-bot", subject_type="ops_job", subject_id=str(index),
                                 payload={"operation": "private operation"}, visible=visible)
-    assert store.list_user("user-a") == []
+    assert store.list_page("user-a")[0] == []
     assert store.publish_batch(RecordingRedis()) == 0
     with store.engine.connect() as conn:
         rows = conn.execute(text("SELECT user_id, bot_id, summary, payload FROM system_events")).all()
@@ -137,10 +137,10 @@ def test_rollback_does_not_publish_and_scoped_cursors_follow_ids():
         with store.engine.begin() as conn:
             ids.append(store.append(conn, event_key=f"ops:{index}", kind="ops", source="ops",
                                     user_id="a", tone="info", summary="fine"))
-    assert store.list_user("a", limit=2) == store.list_user("a", after=ids[0])
+    assert store.list_page("a", limit=2)[0] == store.list_page("a", after=ids[0])[0]
     assert store.list_page("a", limit=2)[1] is True
     assert store.list_page("a", after=ids[0], limit=2)[1] is False
-    assert [r["id"] for r in store.list_user("a", before=ids[2])] == [str(ids[0]), str(ids[1])]
+    assert [r["id"] for r in store.list_page("a", before=ids[2])[0]] == [str(ids[0]), str(ids[1])]
     redis = RecordingRedis(fail=True)
     assert store.publish_batch(redis) == 0
     assert store.pending_count() == 3
@@ -161,8 +161,8 @@ def test_unknown_owner_is_audit_only_and_same_transition_key_never_duplicates():
         assert unknown is not None
         assert store.append(conn, event_key="ops:job:queued", kind="ops_job", source="ops",
                             user_id="user-a", tone="info", summary="different retry") == unknown
-    assert store.list_user("user-a") == []
-    assert store.list_user("nonexistent") == []
+    assert store.list_page("user-a")[0] == []
+    assert store.list_page("nonexistent")[0] == []
     with store.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM system_events")).scalar_one() == 1
 
@@ -179,8 +179,8 @@ def test_uncommitted_event_not_visible_to_a_second_reader(tmp_path):
         first = store.append(conn, event_key="first", kind="ops", source="ops",
                              user_id="reader", tone="info", summary="pending")
         assert first is not None
-        assert store.list_user("reader", after=0) == []
-    assert [row["id"] for row in store.list_user("reader", after=0)] == [str(first)]
+        assert store.list_page("reader", after=0)[0] == []
+    assert [row["id"] for row in store.list_page("reader", after=0)[0]] == [str(first)]
 
 
 def test_producers_only_stage_appends_for_commit():

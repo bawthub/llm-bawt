@@ -32,16 +32,6 @@ class EmbedOutcome:
     failure: Literal["transient", "permanent"] | None = None
 
 
-def meaning_text(
-    content: str, intent: str | None, stakes: str | None,
-    emotional_charge: float | None, recurrence_keywords: list[str] | None,
-) -> str:
-    """One representation for both new and repaired meaning vectors."""
-    parts = [intent or "", stakes or "", "emotional" if emotional_charge else "",
-             " ".join(recurrence_keywords or [])]
-    return " | ".join(part for part in parts if part) or content
-
-
 logger = logging.getLogger(__name__)
 
 # MiniLM dimension. Returned by get_embedding_dimension() with no network call
