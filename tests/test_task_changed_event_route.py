@@ -265,3 +265,38 @@ def test_a_bad_blocked_count_is_refused(monkeypatch: pytest.MonkeyPatch, extra: 
 
     assert response.status_code == 422
     subscriber.publish_global_config_event.assert_not_awaited()
+
+
+def test_task_changed_carries_the_changed_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-3987: rows ride along, unread, so open boards patch instead of reloading."""
+    subscriber = _subscriber()
+    body = {
+        "_type": "task_changed", "task_ids": IDS, "blocked_count": 0, "blocked_count_at": 5.5,
+        "rows": [{"id": IDS[0], "title": "A title", "project": None, "stepsDone": 2}],
+    }
+
+    response = _client(monkeypatch, subscriber).post(TASK_URL, json=body)
+
+    assert response.status_code == 202
+    subscriber.publish_global_config_event.assert_awaited_once_with(body)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"task_ids": None},
+        {"blocked_count": None, "blocked_count_at": None},
+        {"rows": ["not a row"]},
+        {"rows": [{}] * (task_events.MAX_IDS + 1)},
+        {"rows": [{"title": "x" * task_events.MAX_SNAPSHOT_BYTES}]},
+    ],
+    ids=["unknown-ids", "unstamped", "not-a-row", "too-many", "too-big"],
+)
+def test_bad_rows_are_refused(monkeypatch: pytest.MonkeyPatch, over: dict) -> None:
+    subscriber = _subscriber()
+    body = {"_type": "task_changed", "task_ids": IDS, "blocked_count": 0, "blocked_count_at": 5.5, "rows": [], **over}
+
+    response = _client(monkeypatch, subscriber).post(TASK_URL, json=body)
+
+    assert response.status_code == 422
+    subscriber.publish_global_config_event.assert_not_awaited()

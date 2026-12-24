@@ -54,12 +54,24 @@ class TaskChangedEvent(BaseModel):
     # of order, and UIs drop one older than a count they already applied.
     # Not strict: a whole-millisecond stamp arrives as a JSON integer.
     blocked_count_at: float | None = Field(default=None, gt=0, strict=False)
+    # TASK-3987: the board rows after the write, read with the count and under
+    # the same stamp, so open boards patch them in instead of reloading every
+    # task. An id with no row is a deleted task. BawtHub owns their shape; this
+    # relay only bounds the size.
+    rows: list[dict] | None = Field(default=None, max_length=MAX_IDS)
 
     @model_validator(mode="after")
-    def _count_and_stamp_together(self) -> "TaskChangedEvent":
+    def _count_stamp_and_rows_together(self) -> "TaskChangedEvent":
         if (self.blocked_count is None) != (self.blocked_count_at is None):
             raise ValueError("blocked_count and blocked_count_at go together")
+        if self.rows is not None and (self.task_ids is None or self.blocked_count_at is None):
+            raise ValueError("rows need task_ids and blocked_count_at")
         return self
+
+    @field_validator("rows")
+    @classmethod
+    def _bounded(cls, value: list[dict] | None) -> list[dict] | None:
+        return _bounded_snapshot(value, "rows")
 
     @field_validator("task_ids")
     @classmethod
@@ -71,6 +83,8 @@ class TaskChangedEvent(BaseModel):
         if self.blocked_count is not None:
             event["blocked_count"] = self.blocked_count
             event["blocked_count_at"] = self.blocked_count_at
+        if self.rows is not None:
+            event["rows"] = self.rows
         return event
 
 
@@ -166,7 +180,7 @@ async def publish_health_changed(event: HealthChangedEvent):
 MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
 
-def _bounded_snapshot(value: dict | None, field: str) -> dict | None:
+def _bounded_snapshot[T: dict | list[dict]](value: T | None, field: str) -> T | None:
     if value is not None and len(json.dumps(value, separators=(",", ":"))) > MAX_SNAPSHOT_BYTES:
         raise ValueError(f"{field} exceeds {MAX_SNAPSHOT_BYTES} bytes")
     return value
