@@ -104,9 +104,6 @@ class ProfileCurationService:
             logger.exception("Profile curation call failed for %s", entity_id)
             result.error = safe_error_text(error)
             return
-        if not isinstance(response, str) or response.lstrip().startswith("ERROR:"):
-            result.error = "model call failed"
-            return
         ops = parse_ops(response)
         if ops is None:
             result.error = "model reply is not a JSON object with an ops list"

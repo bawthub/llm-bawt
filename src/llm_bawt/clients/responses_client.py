@@ -11,12 +11,11 @@ import json
 import logging
 from typing import Any, Iterator, List
 
-from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
+from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..prompt_text import system_message
 from ..utils.config import Config
-from ..utils.provider_errors import ProviderErrorText
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
@@ -420,7 +419,8 @@ class ResponsesClient(LLMClient):
             reasoning_effort=reasoning_effort, cache_routing_key=cache_routing_key,
         )
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
-        response = bounded.responses.create(**payload)
+        with provider_call("Responses API"):
+            response = bounded.responses.create(**payload)
         report_usage(self, response)
         return self._response_text(response).strip()
 
@@ -451,18 +451,16 @@ class ResponsesClient(LLMClient):
                     if isinstance(item, str):
                         yield item
 
-            return self._handle_streaming_output(
-                stream_iterator=text_iter(),
-                plaintext_output=plaintext_output,
-            )
+            with provider_call("Responses API", OpenAIError):
+                return self._handle_streaming_output(
+                    stream_iterator=text_iter(),
+                    plaintext_output=plaintext_output,
+                )
 
         # Non-streaming
         payload = self._build_base_payload(messages, **kwargs)
-        try:
+        with provider_call("Responses API", OpenAIError):
             response = self.client.responses.create(**payload)
-        except OpenAIError as e:
-            logger.error("Responses API error for model '%s': %s", self.model, e)
-            return ProviderErrorText(f"ERROR: Responses API Error - {api_error_text(e)}", e)
 
         report_usage(self, response)
         response_text = self._response_text(response)

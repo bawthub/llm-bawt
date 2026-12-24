@@ -19,7 +19,7 @@ from typing import Any, List
 
 from anthropic import Anthropic, BadRequestError
 
-from .base import PROVIDER_MAX_RETRIES, LLMClient
+from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..utils.config import Config
@@ -172,7 +172,8 @@ class AnthropicMessagesClient(LLMClient):
         optional: dict[str, Any] = {"temperature": float(temperature)}
         if kwargs.get("thinking"):
             optional["thinking"] = kwargs["thinking"]
-        return self._create(self.client, messages, max_tokens=max_tokens, optional=optional)
+        with provider_call("Anthropic API"):
+            return self._create(self.client, messages, max_tokens=max_tokens, optional=optional)
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
@@ -182,7 +183,8 @@ class AnthropicMessagesClient(LLMClient):
         optional: dict[str, Any] = {"temperature": float(temperature)}
         if thinking:
             optional["thinking"] = thinking
-        return self._create(bounded, messages, max_tokens=max_tokens, optional=optional)
+        with provider_call("Anthropic API"):
+            return self._create(bounded, messages, max_tokens=max_tokens, optional=optional)
 
     @staticmethod
     def _rejected_field(error: BadRequestError, sent: dict[str, Any]) -> str | None:

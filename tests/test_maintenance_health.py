@@ -8,12 +8,27 @@ import pytest
 
 from llm_bawt.service import maintenance_health as mh
 from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient, classify_failure
+from llm_bawt.utils.provider_errors import ProviderError
 
 
 class _StatusError(Exception):
     def __init__(self, status: int, text: str = ""):
         super().__init__(text or f"Error code: {status}")
         self.status_code = status
+
+
+class APITimeoutError(Exception):
+    pass
+
+
+class APIConnectionError(Exception):
+    pass
+
+
+def _raised_from(cause: Exception, text: str = "no reply") -> ProviderError:
+    error = ProviderError(text)
+    error.__cause__ = cause
+    return error
 
 
 @pytest.mark.parametrize("error, expected", [
@@ -25,8 +40,10 @@ class _StatusError(Exception):
     (_StatusError(503), mh.UNAVAILABLE),
     (TimeoutError("read timed out"), mh.TIMEOUT),
     (ValueError("weird"), mh.UNKNOWN),
-    ("ERROR: OpenAI API Error - Error code: 403 - {'code': 'personal-team-blocked:spending-limit'}", mh.SPENDING_LIMIT),
-    ("ERROR: OpenAI API Error - Error code: 429 - slow down", mh.RATE_LIMIT),
+    (ProviderError("OpenAI API Error - Error code: 403 - {'code': 'personal-team-blocked:spending-limit'}"), mh.SPENDING_LIMIT),
+    (ProviderError("OpenAI API Error - slow down", status_code=429), mh.RATE_LIMIT),
+    (_raised_from(APITimeoutError()), mh.TIMEOUT),
+    (_raised_from(APIConnectionError()), mh.UNAVAILABLE),
 ])
 def test_classifier_reads_code_before_status(error, expected):
     assert classify_failure(error) == expected
@@ -62,12 +79,12 @@ def test_repeated_failures_collapse_into_one_row_and_success_clears_it():
     assert _only(health) == [{"name": "history_summarization", "status": "ok", "reason": None}]
 
 
-def test_error_string_and_empty_replies_count_as_failures():
+def test_empty_replies_count_as_failures_and_error_like_text_is_a_reply():
     health = MaintenanceHealth()
     inner = MagicMock()
-    inner.query_bounded.return_value = "ERROR: OpenAI API Error - Error code: 429 - slow"
+    inner.query_bounded.return_value = "ERROR: in the log means the write failed"
     assert _client(health, inner).query_bounded(messages=[]).startswith("ERROR:")
-    assert "rate_limit" in _only(health)[0]["reason"]
+    assert _only(health)[0]["status"] == "ok"
     inner.query_bounded.return_value = "   "
     _client(health, inner).query_bounded(messages=[])
     assert "empty_response" in _only(health)[0]["reason"]
@@ -194,9 +211,10 @@ def test_raw_error_text_never_reaches_reason_or_log(caplog):
         _client(health, inner).query(messages=[])
     reason = _only(health)[0]["reason"]
     assert "HTTP 401" in reason and "invalid_api_key" not in reason
-    inner.query.side_effect = None
-    inner.query.return_value = f"ERROR: request echoed {secret}"
-    _client(health, inner).query(messages=[])
+    inner.query.side_effect = _raised_from(APITimeoutError(), f"request echoed {secret}")
+    with pytest.raises(ProviderError):
+        _client(health, inner).query(messages=[])
+    assert "APITimeoutError" in _only(health)[0]["reason"]
     inner.query.side_effect = ValueError(f"request echoed {{'code':'{secret}'}}")
     with pytest.raises(ValueError):
         _client(health, inner).query(messages=[])

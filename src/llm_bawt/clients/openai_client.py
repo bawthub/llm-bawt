@@ -11,11 +11,10 @@ from openai import OpenAI, OpenAIError
 from typing import List, Iterator, Any
 from rich.json import JSON
 from rich.rule import Rule
-from ..clients.base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text as _api_error_text
+from ..clients.base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text as _api_error_text, provider_call
 from .usage_hook import report_usage
 from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
-from ..utils.provider_errors import ProviderErrorText
 from ..models.message import Message
 from ..prompt_text import system_message
 from ..tools.formats.dsml import (
@@ -587,7 +586,8 @@ class OpenAIClient(LLMClient):
         # Recall never retries token/temperature compatibility errors: each
         # request is one transport-bounded call, without mutating a pooled client.
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
-        completion = bounded.chat.completions.create(**payload)
+        with provider_call("OpenAI API"):
+            completion = bounded.chat.completions.create(**payload)
         report_usage(self, completion)
         return (completion.choices[0].message.content or "").strip()
 
@@ -716,18 +716,12 @@ class OpenAIClient(LLMClient):
 
     def _stream_response(self, api_messages: List[dict], plaintext_output: bool, payload: dict) -> str:
         """Stream the response using the base class handler."""
-        try:
+        with provider_call("OpenAI API", OpenAIError):
             stream = self._chat_create_with_fallback(payload)
             return self._handle_streaming_output(
                 stream_iterator=self._iterate_openai_chunks(stream),
                 plaintext_output=plaintext_output,
             )
-        except OpenAIError as e:
-            logger.error(f"Error during OpenAI API request: {e}")
-            return ProviderErrorText(f"ERROR: OpenAI API Error - {_api_error_text(e)}", e)
-        except Exception as e:
-            logger.error("Unexpected error during OpenAI streaming: %s: %s", type(e).__name__, e, exc_info=True)
-            return ProviderErrorText(f"ERROR: Unexpected error - {type(e).__name__}: {e}", e)
 
     def _iterate_openai_chunks(self, stream: Iterator) -> Iterator[str]:
         """Yield the stream's text. A failure raises: it is not part of the reply."""
@@ -748,7 +742,7 @@ class OpenAIClient(LLMClient):
 
     def _get_full_response(self, api_messages: List[dict], plaintext_output: bool, payload: dict) -> str:
         """Gets the full response without streaming."""
-        try:
+        with provider_call("OpenAI API", OpenAIError):
             payload['stream'] = False
             completion = self._chat_create_with_fallback(payload)
             report_usage(self, completion)
@@ -769,15 +763,6 @@ class OpenAIClient(LLMClient):
                 self._print_assistant_message(first_part, second_part=second_part)
 
             return response_text.strip()
-
-        except OpenAIError as e:
-            logger.error(f"Error making OpenAI API request: {e}")
-            return ProviderErrorText(f"ERROR: OpenAI API Error - {_api_error_text(e)}", e)
-        except Exception as e:
-            # Log the type and traceback: some failures (e.g. AssertionError)
-            # have an empty message and were invisible (TASK-2339).
-            logger.error("Unexpected error during OpenAI request: %s: %s", type(e).__name__, e, exc_info=True)
-            return ProviderErrorText(f"ERROR: Unexpected error - {type(e).__name__}: {e}", e)
 
     def get_styling(self) -> tuple[str | None, str]:
         """Return OpenAI specific styling."""

@@ -76,24 +76,15 @@ def test_single_summary_and_system_use_bot_scope_with_global_fallback(resolver, 
     assert "Keep API config and TASK-1234." in user
 
 
-@pytest.mark.parametrize("content,accepted", [
-    ("Summary: Fixed KeyError: missing session after a configuration change.", True),
-    ("Summary: Diagnosed CUDA error: out of memory and reduced the batch size.", True),
-    ("Summary: The exception occurred during startup; the patch fixed it.", True),
-    ("Summary: Checked whether tokens exceed the configured budget.", True),
-    ("Summary: Requests can exceed context window limits; split the input.", True),
-    ("Error: model unavailable", False),
-    ("  CUDA error: out of memory  ", False),
-    ("Exception occurred while loading the model", False),
-    ("Tokens exceed the configured context", False),
-    ("Exceed context window", False),
-    ("Out of memory", False),
+@pytest.mark.parametrize("content", [
+    "Summary: Fixed KeyError: missing session after a configuration change.",
+    "Error: model unavailable, the user's subject; the setting was changed.",
 ])
-def test_summary_error_mentions_are_not_provider_failures(resolver, content, accepted):
+def test_a_summary_about_an_error_is_kept(resolver, content):
     seed(resolver)
     client = MagicMock()
     client.query.return_value = content
-    assert summarize_session_with_client(session(), client) == (content.strip() if accepted else None)
+    assert summarize_session_with_client(session(), client) == content
 
 
 @pytest.mark.parametrize("bot_id,label", [("scoped-bot", "BOT"), ("other-bot", "GLOBAL")])

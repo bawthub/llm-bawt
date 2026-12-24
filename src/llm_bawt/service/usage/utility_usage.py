@@ -29,6 +29,8 @@ from typing import Any, Iterator
 
 from sqlalchemy import inspect, text
 
+from ...utils.provider_errors import is_timeout
+
 logger = logging.getLogger(__name__)
 
 TOKEN_KEYS = ("input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
@@ -99,15 +101,12 @@ def job_call(job: str, model: str | None, messages: Any) -> Iterator[dict]:
         try:
             yield box
         except BaseException as error:
-            outcome = "timeout" if isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower() else "error"
+            outcome = "timeout" if is_timeout(error) else "error"
             raise
         finally:
             reply = box.get("reply")
-            if outcome == "ok" and isinstance(reply, str):
-                if not reply.strip():
-                    outcome = "empty"
-                elif reply.lstrip().startswith("ERROR:"):
-                    outcome, reply = "error", ""
+            if outcome == "ok" and isinstance(reply, str) and not reply.strip():
+                outcome = "empty"
             record(build_row(
                 caller=job, bot_id=None, model=model, box=box,
                 estimate={"input_tokens": _text_chars(messages) // 4,

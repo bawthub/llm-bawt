@@ -196,7 +196,7 @@ def test_finished_summary_worker_reports_success_not_just_completion(monkeypatch
     ) is expected
 
 
-@pytest.mark.parametrize("failure", ["ERROR: 401 Unauthorized", "", "  ", _StatusError(401)])
+@pytest.mark.parametrize("failure", ["", "  ", _StatusError(401)])
 def test_failed_maintenance_probe_preserves_exhaustion_and_releases_claim(failure):
     rig = Rig()
     rig.primary_inner.query.side_effect = _spend()

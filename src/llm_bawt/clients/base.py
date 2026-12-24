@@ -10,12 +10,16 @@ from ..shared.rich_safe import escape
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.align import Align
+import logging
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from typing import Iterator, List, Any
 from ..models.message import Message
 from ..utils.config import Config
+from ..utils.provider_errors import ProviderError
 from ..utils.streaming import render_streaming_response
 
+logger = logging.getLogger(__name__)
 
 #: Retries for one provider request (TASK-3483). The OpenAI and Anthropic
 #: SDKs retry 408/409/429/5xx (Anthropic's 529 overloaded included) with
@@ -26,10 +30,9 @@ PROVIDER_MAX_RETRIES = 6
 
 
 def api_error_text(error: Exception) -> str:
-    """SDK error text that keeps the HTTP status for ``ERROR:`` reply strings.
+    """SDK error text that keeps the HTTP status and the provider's reason.
 
-    A non-JSON gateway reply's SDK message is just its body, and callers
-    classify the string later (maintenance fallback), so the status must survive.
+    A non-JSON gateway reply's SDK message is just its body, without the status.
     """
     text = str(error)
     # TASK-2339: openai 3 keeps the body in the message only for an
@@ -46,6 +49,30 @@ def api_error_text(error: Exception) -> str:
     if isinstance(status, int) and not text.startswith("Error code:"):
         return f"Error code: {status} - {text}"
     return text
+
+
+@contextmanager
+def provider_call(provider: str, expected: type[Exception] = Exception) -> Iterator[None]:
+    """Raise any failure of the wrapped call as one :class:`ProviderError`.
+
+    The caller reports it. An exception that isn't ``expected`` (the SDK's own
+    error type) is a fault on our side, so its traceback is logged here too:
+    some, like ``AssertionError``, have an empty message (TASK-2339).
+    """
+    try:
+        yield
+    except ProviderError:
+        raise
+    except expected as error:
+        raise ProviderError(
+            f"{provider} Error - {api_error_text(error)}",
+            status_code=getattr(error, "status_code", None),
+            response=getattr(error, "response", None),
+        ) from error
+    except Exception as error:
+        detail = f"{type(error).__name__}: {error}"
+        logger.error("Unexpected error during %s request: %s", provider, detail, exc_info=True)
+        raise ProviderError(f"Unexpected error - {detail}") from error
 
 
 class LLMClient(ABC):
@@ -116,6 +143,9 @@ class LLMClient(ABC):
 
         Returns:
             The model's response as a string.
+
+        Raises:
+            ProviderError: The model gave no reply (see :func:`provider_call`).
         """
         pass
 

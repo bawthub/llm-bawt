@@ -241,9 +241,7 @@ def write_digest(client: Any, config: Any, bot_id: str, build: Build) -> str | N
         logger.error("Companion digest LLM call failed (%s %s): %s", build.period, build.period_start, e)
         return None
     content = " ".join((response or "").split())
-    if not content or content.lower().startswith(("error:", "exception occurred")):
-        return None
-    return content
+    return content or None
 
 
 def roll_up(engine: Any, messages_table: str, bot_id: str, *, keep_recent: int,

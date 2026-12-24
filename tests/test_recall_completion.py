@@ -19,6 +19,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service import utility_completion as llm
 from llm_bawt.service.routes import recall_completion as module
 from llm_bawt.service.schemas import RawCompletionRequest
+from llm_bawt.utils.provider_errors import ProviderError
 
 
 @pytest.fixture
@@ -141,10 +142,11 @@ def test_sdk_transport_receives_timeout_and_does_not_retry(cls):
 
     client = _client(cls, handler)
     try:
-        with pytest.raises(APIStatusError):
+        with pytest.raises(ProviderError) as caught:
             client.query_bounded([Message(role="system", content="extract"),
                                   Message(role="user", content="evidence")],
                                  timeout_seconds=7.0, max_tokens=100)
+        assert caught.value.status_code == 503 and isinstance(caught.value.__cause__, APIStatusError)
         assert len(seen) == 1
         assert set(seen[0].extensions["timeout"].values()) == {7.0}
         assert b'"tools"' not in seen[0].content
@@ -242,10 +244,9 @@ def test_recall_route_works_with_isolated_input(api, utility):
     assert response.json() == {"content": '{"findings":[]}'}
 
 
-@pytest.mark.parametrize("output", ["ERROR: provider rejected temperature", None])
-def test_incompatible_model_output_is_typed_failure(api, utility, output):
+def test_incompatible_model_output_is_typed_failure(api, utility):
     _, client, _ = utility
-    client.query_bounded.return_value = output
+    client.query_bounded.return_value = None
     response = api.post("/v1/llm/recall-complete", json={"prompt": "evidence", "system": "extract"})
     assert response.status_code == 502
     assert response.json() == {"detail": "recall_completion_unavailable"}

@@ -21,6 +21,7 @@ from llm_bawt.clients import openai_client
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.models.message import Message
 from llm_bawt.utils.config import Config
+from llm_bawt.utils.provider_errors import ProviderError
 
 COMPLETION = {
     "id": "c1", "object": "chat.completion", "created": 1, "model": "fake",
@@ -108,8 +109,8 @@ def test_unreachable_endpoint_is_reported(monkeypatch):
     base = "http://127.0.0.1:9/v1"
     client = _client(base)
     client.client = client.client.with_options(max_retries=0)
-    reply = client.query([Message(role="user", content="hi")], plaintext_output=True, stream=False)
-    assert reply.startswith("ERROR")
+    with pytest.raises(ProviderError):
+        client.query([Message(role="user", content="hi")], plaintext_output=True, stream=False)
     assert seen == [base]
 
 
@@ -120,9 +121,9 @@ def test_unexpected_error_logs_type_and_traceback(server, monkeypatch, caplog):
         raise AssertionError  # blank str(), as in the openai 3 break
 
     monkeypatch.setattr(client, "_chat_create_with_fallback", boom)
-    with caplog.at_level(logging.ERROR, logger=openai_client.logger.name):
-        reply = client.query([Message(role="user", content="hi")], plaintext_output=True, stream=False)
-    assert reply == "ERROR: Unexpected error - AssertionError: "
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(ProviderError, match="^Unexpected error - AssertionError: $"):
+            client.query([Message(role="user", content="hi")], plaintext_output=True, stream=False)
     record = caplog.records[-1]
     assert "AssertionError" in record.getMessage()
     assert record.exc_info is not None

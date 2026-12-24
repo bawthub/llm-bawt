@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from .dependencies import get_service
 from .http_errors import internal_error
 from .logging import get_service_logger
+from ..utils.provider_errors import is_timeout
 from .schemas import RawCompletionRequest, RawCompletionResponse
 
 log = get_service_logger(__name__)
@@ -63,9 +64,7 @@ def _outcome(error: BaseException | None) -> str:
         error = error.__context__  # failures are re-raised as sanitized HTTP errors
     if isinstance(error, EmptyCompletion):
         return "empty"
-    if isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower():
-        return "timeout"
-    return "error"
+    return "timeout" if is_timeout(error) else "error"
 
 
 def complete_utility(
@@ -199,11 +198,7 @@ def _complete_utility(
             )
         if isinstance(response, str) and not response.strip():
             raise EmptyCompletion("Model returned an empty completion")
-        if not isinstance(response, str) or response.lstrip().startswith("ERROR:"):
-            # Ordinary clients flatten SDK timeouts ("Request timed out.") into
-            # error strings; keep the class for the usage outcome, not the text.
-            if isinstance(response, str) and "timed out" in response.lower():
-                raise TimeoutError("Model call timed out")
+        if not isinstance(response, str):
             raise ValueError("Model returned no usable completion")
         return RawCompletionResponse(
             content=response, model=box["served"](),
@@ -213,9 +208,10 @@ def _complete_utility(
     except Exception as error:
         if timeout_seconds is not None:
             from .maintenance_fallback import PrimaryDown
+            from .maintenance_health import safe_detail
             if isinstance(error, PrimaryDown):
                 raise HTTPException(status_code=503, detail=PRIMARY_DOWN_DETAIL) from None
-            log.warning("Bounded utility completion failed (%s)", type(error).__name__)
+            log.warning("Bounded utility completion failed (%s)", safe_detail(error))
             if isinstance(error, EmptyCompletion):
                 from ..recall.contracts import EMPTY_COMPLETION_DETAIL
                 raise HTTPException(status_code=502, detail=EMPTY_COMPLETION_DETAIL) from None

@@ -39,10 +39,7 @@ def _ask(client: Any, prompt_key: str, data_url: str) -> str:
     message = Message(role="user", content=prompt_text(prompt_key),
                       content_parts=[{"type": "image_url", "image_url": {"url": data_url}}])
     reply = client.query_bounded([message], timeout_seconds=TIMEOUT_SECONDS, max_tokens=MAX_TOKENS)
-    reply = str(reply or "").strip()
-    if reply.startswith("ERROR:"):
-        raise RuntimeError("caption model returned an error")
-    return reply
+    return str(reply or "").strip()
 
 
 def _check_image() -> str:

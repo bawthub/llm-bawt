@@ -24,7 +24,6 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
-from ..utils.provider_errors import reply_or_raise
 from ..prompt_registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..utils.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
@@ -370,13 +369,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 else:
                     # Pass adapter stop sequences even without tools
                     adapter_stops = self.adapter.get_stop_sequences()
-                    assistant_response = reply_or_raise(self.client.query(
+                    assistant_response = self.client.query(
                         context_messages,
                         plaintext_output=plaintext_output,
                         stream=stream,
                         stop=adapter_stops or None,
                         **gen_kwargs,
-                    ))
+                    )
                     # Apply adapter output cleaning as safety net
                     if assistant_response:
                         cleaned = self.adapter.clean_output(assistant_response)
@@ -406,13 +405,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             else:
                 # Pass adapter stop sequences even without tools
                 adapter_stops = self.adapter.get_stop_sequences()
-                assistant_response = reply_or_raise(self.client.query(
+                assistant_response = self.client.query(
                     context_messages,
                     plaintext_output=plaintext_output,
                     stream=stream,
                     stop=adapter_stops or None,
                     **gen_kwargs,
-                ))
+                )
                 # Apply adapter output cleaning as safety net
                 if assistant_response:
                     cleaned = self.adapter.clean_output(assistant_response)

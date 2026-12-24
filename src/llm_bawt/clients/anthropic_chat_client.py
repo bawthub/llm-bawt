@@ -25,6 +25,7 @@ from typing import Any, Iterator, List
 from anthropic import BadRequestError
 
 from .anthropic_messages_client import AnthropicMessagesClient
+from .base import provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
 
@@ -260,7 +261,8 @@ class AnthropicChatClient(AnthropicMessagesClient):
     def query(self, messages: List[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
         """Whole reply, streamed underneath so large ``max_tokens`` never times out."""
         kwargs.pop("stream", None)
-        return "".join(i for i in self.stream_raw(messages, **kwargs) if isinstance(i, str))
+        with provider_call("Anthropic API"):
+            return "".join(i for i in self.stream_raw(messages, **kwargs) if isinstance(i, str))
 
     def query_with_tools(
         self,

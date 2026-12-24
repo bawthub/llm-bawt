@@ -17,7 +17,7 @@ from llm_bawt.service.chat_response_adapter import completion_response
 from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.routes import botchat
 from llm_bawt.tools.loop import ToolLoop
-from llm_bawt.utils.provider_errors import FailedModelReply, ProviderErrorText
+from llm_bawt.utils.provider_errors import FailedModelReply, ProviderError
 from tests.test_job_request_options import _bare
 from tests.test_nonstream_turn_execution import (
     _claimed, _isolate, _protocol_admission, _request, _service,
@@ -47,10 +47,12 @@ def _client(cls):
 
 
 @pytest.mark.parametrize("cls", [ResponsesClient, OpenAIClient])
-def test_jobs_still_get_error_text_and_chat_gets_a_failure(cls):
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_failed_call_raises_one_error_with_its_status(cls, stream):
     client = _client(cls)
-    text = client.query(HELLO, plaintext_output=True, stream=False)
-    assert isinstance(text, ProviderErrorText) and text.startswith("ERROR: ") and "429" in text
+    with pytest.raises(ProviderError, match="API Error - Error code: 429 - .*slow down") as caught:
+        client.query(HELLO, plaintext_output=True, stream=stream)
+    assert (caught.value.status_code, caught.value.response.status_code) == (429, 429)
     with pytest.raises(openai.RateLimitError, match="slow down"):
         list(client.stream_raw(HELLO))
 
@@ -76,6 +78,9 @@ def test_stream_that_breaks_midway_raises_instead_of_adding_error_text():
         for piece in client.stream_raw(HELLO):
             got.append(piece)
     assert got == ["Hel"]
+    client._chat_create_with_fallback = lambda _payload: chunks()
+    with pytest.raises(ProviderError):
+        client.query(HELLO, plaintext_output=True, stream=True)
 
 
 def test_chat_sends_the_bots_settings():

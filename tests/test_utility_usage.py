@@ -12,6 +12,7 @@ from llm_bawt.clients.usage_hook import report_usage
 from llm_bawt.service import utility_completion as llm
 from llm_bawt.service.schemas import RawCompletionRequest
 from llm_bawt.service.usage import utility_usage
+from llm_bawt.utils.provider_errors import ProviderError
 
 SECRET = "SOURCE_SECRET_DO_NOT_STORE"
 
@@ -198,9 +199,11 @@ def test_primary_served_call_keeps_the_primary(fallback):
     assert result.model == rows[0]["model"] == "primary-ref"
 
 
-def test_unbounded_timeout_string_is_a_timeout_outcome(rig):
+def test_unbounded_timeout_is_a_timeout_outcome(rig):
     client, rows = rig
-    client.query.return_value = f"ERROR: OpenAI API Error - Request timed out. {SECRET}"
+    error = ProviderError(f"OpenAI API Error - Request timed out. {SECRET}")
+    error.__cause__ = TimeoutError()
+    client.query.side_effect = error
     with pytest.raises(HTTPException):
         llm.complete_utility(RawCompletionRequest(prompt="p"))
     assert rows[0]["outcome"] == "timeout"
@@ -312,12 +315,16 @@ def _boom(_client):
     raise TimeoutError()
 
 
+def _refused(_client):
+    raise ProviderError("no", status_code=401)
+
+
 @pytest.mark.parametrize("answer,outcome", [
-    (_boom, "timeout"), (lambda _c: "ERROR: no", "error"), (lambda _c: " ", "empty")])
+    (_boom, "timeout"), (_refused, "error"), (lambda _c: " ", "empty")])
 def test_a_failed_job_call_records_its_outcome_without_a_cost(rig, answer, outcome):
     _, rows = rig
     try:
         _job(answer).query([])
-    except TimeoutError:
+    except (TimeoutError, ProviderError):
         pass
     assert (rows[0]["outcome"], rows[0]["cost_usd"], rows[0]["output_tokens"]) == (outcome, None, 0)

@@ -39,7 +39,8 @@ def render_streaming_response(
         plaintext_output: If True, output plain text without formatting
         
     Returns:
-        The complete response text
+        The complete response text. A stream that breaks raises, after what
+        arrived has been shown.
     """
     if plaintext_output:
         return _stream_plaintext(stream_iterator)
@@ -107,9 +108,9 @@ def _stream_plaintext(stream_iterator: Iterator[str]) -> str:
         print()
     except KeyboardInterrupt:
         print("\nInterrupted!")
-    except Exception as e:
-        print(f"\nError: {e}")
-        total_response += f"\nERROR: {e}"
+    except Exception:
+        print()  # what streamed so far stays on its own line
+        raise
     return total_response
 
 
@@ -169,10 +170,9 @@ def _stream_windows(
     except KeyboardInterrupt:
         print()
         console.print("[bold yellow]Interrupted![/bold yellow]")
-    except Exception as e:
-        print()
-        console.print(f"[bold red]Error during streaming:[/bold red] {e}")
-        total_response += f"\nERROR: {e}"
+    except Exception:
+        print()  # what streamed so far stays on its own line
+        raise
     
     return total_response
 
@@ -265,9 +265,6 @@ def _stream_rich_live(
 
     except KeyboardInterrupt:
         console.print("\n[bold yellow]Interrupted![/bold yellow]")
-    except Exception as e:
-        console.print(f"\n[bold red]Error during streaming:[/bold red] {e}")
-        total_response += f"\nERROR: {e}"
     finally:
         if live_display:
             _update_live(add_cursor=False)

@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
 
+from ..utils.provider_errors import ProviderError, causes, is_timeout
 from .logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -57,8 +58,8 @@ def _status_of(error: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def classify_failure(error: Any) -> str:
-    """Error class for an exception or an ``ERROR: …`` reply string.
+def classify_failure(error: BaseException) -> str:
+    """Error class for a failed model call.
 
     Code before status: a 403 is ``spending_limit`` only when the provider's
     code says so; a bare 403 is ``auth``. 429 is always ``rate_limit``.
@@ -73,22 +74,23 @@ def classify_failure(error: Any) -> str:
         return SPENDING_LIMIT
     if status in (401, 403):
         return AUTH
-    name = type(error).__name__.lower()
-    if "timeout" in name or "timed out" in text.lower():
+    if is_timeout(error) or "timed out" in text.lower():
         return TIMEOUT
-    if (status is not None and status >= 500) or "connection" in name:
+    if (status is not None and status >= 500) or any(
+            "connection" in type(cause).__name__.lower() for cause in causes(error)):
         return UNAVAILABLE
     return UNKNOWN
 
 
-def safe_detail(error: Any) -> str:
+def safe_detail(error: BaseException) -> str:
     """Secret-free description: exception type and HTTP status only.
 
     Raw exception/reply text is never kept: provider errors can echo request
     content or credentials (even in a ``code`` field), and this lands in a bell reason and a log line.
     """
-    kind = "error reply" if isinstance(error, str) else type(error).__name__
-    parts = [kind]
+    # The provider's own type says more than the ProviderError around it.
+    origin = error.__cause__ if isinstance(error, ProviderError) else None
+    parts = [type(origin or error).__name__]
     status = _status_of(error)
     if status is not None:
         parts.append(f"HTTP {status}")
@@ -224,8 +226,7 @@ def maintenance_health() -> MaintenanceHealth:
 class MonitoredClient:
     """Delegating proxy that records each ``query``/``query_bounded`` outcome.
 
-    Clients sometimes return an ``ERROR: …`` string instead of raising; that
-    counts as a failure too. The reply/exception reaches the caller unchanged.
+    The reply/exception reaches the caller unchanged.
     Each call also leaves its job's tokens and cost in ``utility_usage``.
     """
 
@@ -261,9 +262,7 @@ class MonitoredClient:
         except Exception as error:
             self._health.record_failure(self._job, classify_failure(error), safe_detail(error), **self._labels)
             raise
-        if isinstance(result, str) and result.lstrip().startswith("ERROR:"):
-            self._health.record_failure(self._job, classify_failure(result), safe_detail(result), **self._labels)
-        elif isinstance(result, str) and not result.strip():
+        if isinstance(result, str) and not result.strip():
             self._health.record_failure(self._job, EMPTY_RESPONSE, "empty completion", **self._labels)
         else:
             self._health.record_success(self._job, **self._labels)

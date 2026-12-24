@@ -13,6 +13,7 @@ from llm_bawt.service.maintenance_fallback import (
     Backup, Exhaustion, FallbackClient, MemoryExhaustionStore, StateHealth, fallback_checks, served_model,
 )
 from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient
+from llm_bawt.utils.provider_errors import ProviderError, is_timeout
 
 PRIMARY, PRIMARY_PROVIDER = "primary-model", "prov-a"
 BACKUP, BACKUP_PROVIDER = "backup-model", "prov-b"
@@ -99,13 +100,6 @@ def test_other_failures_never_use_backup(error):
         rig.client().query(messages=[])
     rig.backup_inner.query.assert_not_called()
     assert rig.store.get(PRIMARY_PROVIDER) is None
-
-
-def test_spending_limit_error_string_also_triggers():
-    rig = Rig()
-    rig.primary_inner.query.return_value = "ERROR: API Error - Error code: 402"
-    rig.backup_inner.query.return_value = "ok"
-    assert rig.client().query(messages=[]) == "ok"
 
 
 def test_unset_backup_fails_visibly_with_primary_error():
@@ -437,7 +431,7 @@ def test_unreachable_primary_switches_with_cause(error):
     rig.primary_inner.query.side_effect = error
     rig.backup_inner.query.return_value = "from backup"
     client = rig.client()
-    for _ in range(mf.TIMEOUT_STRIKES - 1 if mf._is_timeout(error) else 0):
+    for _ in range(mf.TIMEOUT_STRIKES - 1 if is_timeout(error) else 0):
         assert client.query(messages=[]) == "from backup"
         assert rig.store.get(PRIMARY_PROVIDER) is None
     assert client.query(messages=[]) == "from backup"
@@ -446,17 +440,6 @@ def test_unreachable_primary_switches_with_cause(error):
     assert record.until == rig.clock.now + 600
     [row] = fallback_checks(rig.store, now=rig.clock.now)
     assert "prov-a unreachable since" in row["reason"]
-
-
-@pytest.mark.parametrize("reply", ["ERROR: OpenAI API Error - Connection error.",
-                                   "ERROR: OpenAI API Error - Request timed out."])
-def test_unreachable_error_string_also_triggers(reply):
-    rig = Rig()
-    rig.primary_inner.query.return_value = reply
-    rig.backup_inner.query.return_value = "ok"
-    for _ in range(mf.TIMEOUT_STRIKES if mf._is_timeout(reply) else 1):
-        assert rig.client().query(messages=[]) == "ok"
-    assert rig.store.get(PRIMARY_PROVIDER).cause == mf.UNREACHABLE
 
 
 def test_http_reply_is_never_unreachable():
@@ -531,25 +514,19 @@ def _sdk_error(status: int | None, body: str = "") -> Exception:
 @pytest.mark.parametrize("status, body", [(503, "upstream connection refused"),
                                           (504, "upstream timed out"),
                                           (502, "Connection error.")])
-def test_gateway_5xx_never_unreachable_as_exception_or_client_string(status, body):
+def test_gateway_5xx_is_never_unreachable(status, body):
     error = _sdk_error(status, body)
     assert mf.switch_cause(error) is None
-    # OpenAIClient's real serialization keeps the status in the string.
-    from llm_bawt.clients.base import api_error_text as _api_error_text
-    reply = f"ERROR: OpenAI API Error - {_api_error_text(error)}"
-    assert mf.switch_cause(reply) is None
     rig = Rig()
-    rig.primary_inner.query.return_value = reply
-    rig.client().query(messages=[])
+    rig.primary_inner.query.side_effect = error
+    with pytest.raises(type(error)):
+        rig.client().query(messages=[])
     rig.backup_inner.query.assert_not_called()
     assert rig.store.get(PRIMARY_PROVIDER) is None
 
 
-def test_real_sdk_refused_connect_is_unreachable_both_forms():
-    error = _sdk_error(None)
-    assert mf.switch_cause(error) == mf.UNREACHABLE
-    from llm_bawt.clients.base import api_error_text as _api_error_text
-    assert mf.switch_cause(f"ERROR: OpenAI API Error - {_api_error_text(error)}") == mf.UNREACHABLE
+def test_real_sdk_refused_connect_is_unreachable():
+    assert mf.switch_cause(_sdk_error(None)) == mf.UNREACHABLE
 
 
 def _probe_fails_with(rig, client, error):
@@ -573,8 +550,8 @@ def test_failed_probe_records_its_own_cause_both_directions():
     assert mf.announce_available(rig.store, now=rig.clock.now) == [PRIMARY_PROVIDER]
 
 
-def _responses_reply(status: int | None, body: str = "") -> str:
-    """The real ResponsesClient.query reply over a mocked transport."""
+def _responses_error(status: int | None, body: str = "", headers: dict | None = None) -> ProviderError:
+    """What the real ResponsesClient.query raises over a mocked transport."""
     import httpx
 
     from llm_bawt.clients.responses_client import ResponsesClient
@@ -585,29 +562,35 @@ def _responses_reply(status: int | None, body: str = "") -> str:
             raise httpx.ConnectError("[Errno 111] Connection refused", request=request)
         if status == 0:
             raise httpx.ReadTimeout("timed out", request=request)
-        return httpx.Response(status, text=body, headers={"content-type": "text/plain"})
+        return httpx.Response(status, text=body, headers={"content-type": "text/plain", **(headers or {})})
 
     client = ResponsesClient("m", config=Config(), base_url="http://model.invalid/v1", api_key="x")
     import openai
     client.client = openai.OpenAI(api_key="x", base_url="http://model.invalid/v1", max_retries=0,
                                   http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    return client.query([], plaintext_output=True, stream=False)
+    with pytest.raises(ProviderError, match="^Responses API Error - ") as caught:
+        client.query([], plaintext_output=True, stream=False)
+    return caught.value
 
 
 @pytest.mark.parametrize("status", [None, 0])
 def test_responses_client_no_reply_is_unreachable(status):
-    reply = _responses_reply(status)
-    assert reply.startswith("ERROR: Responses API Error -"), reply
-    assert mf.switch_cause(reply) == mf.UNREACHABLE
+    error = _responses_error(status)
+    assert mf.switch_cause(error) == mf.UNREACHABLE
+    assert is_timeout(error) is (status == 0)
 
 
 @pytest.mark.parametrize("status, body", [(503, "upstream connection refused"),
                                           (504, "upstream timed out"),
                                           (502, "Connection error.")])
 def test_responses_client_gateway_5xx_never_unreachable(status, body):
-    reply = _responses_reply(status, body)
-    assert reply.startswith("ERROR: Responses API Error -"), reply
-    assert mf.switch_cause(reply) is None
+    assert mf.switch_cause(_responses_error(status, body)) is None
+
+
+def test_a_spending_limit_error_keeps_the_providers_reset_hint():
+    error = _responses_error(402, "out of credit", {"retry-after": "90"})
+    assert mf.switch_cause(error) == mf.SPENDING_LIMIT
+    assert mf.reset_hint_seconds(error) == 90.0
 
 
 def test_one_slow_reply_falls_back_for_that_call_only():

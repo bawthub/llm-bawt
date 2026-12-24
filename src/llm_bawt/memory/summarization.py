@@ -674,21 +674,6 @@ def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = Non
         scope_type="bot" if bot_id else "global", scope_id=bot_id,
     )
 
-# Leading failure markers, not arbitrary mentions: valid summaries often
-# discuss exceptions, context limits or CUDA failures that were fixed.
-_SUMMARY_ERROR_INDICATORS = (
-    "error:",
-    "exception occurred",
-    "exceed context window",
-    "tokens exceed",
-    "cuda error",
-    "out of memory",
-)
-
-
-def _summary_is_error(content: str) -> bool:
-    return content.lower().startswith(_SUMMARY_ERROR_INDICATORS)
-
 
 def summarize_session_with_client(
     session: Session,
@@ -743,13 +728,7 @@ def summarize_session_with_client(
     except Exception as e:  # noqa: BLE001
         logger.error(f"History summarization LLM call failed: {e}")
         return None
-    content = (response or "").strip()
-    if not content:
-        return None
-    if _summary_is_error(content):
-        logger.error(f"LLM returned error in content: {content[:100]}...")
-        return None
-    return content
+    return (response or "").strip() or None
 
 
 def summarize_session_heuristic(session: Session) -> str:

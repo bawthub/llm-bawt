@@ -12,7 +12,6 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from ..utils.provider_errors import reply_or_raise
 from . import blank_reply
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
@@ -461,8 +460,8 @@ class ToolLoop:
                 adapter_stops = self.adapter.get_stop_sequences()
                 if adapter_stops:
                     stop_sequences.extend(adapter_stops)
-        return reply_or_raise(client.query(
-            messages, plaintext_output=True, stream=False, stop=stop_sequences, **self.generation_kwargs))
+        return client.query(
+            messages, plaintext_output=True, stream=False, stop=stop_sequences, **self.generation_kwargs)
 
 
 def query_with_tools(

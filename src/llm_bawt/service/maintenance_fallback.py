@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable
 
+from ..utils.provider_errors import causes, is_timeout
 from .logging import get_service_logger
 from .maintenance_health import (
     SPENDING_LIMIT, MaintenanceHealth, MonitoredClient, _status_of, classify_failure,
@@ -56,13 +57,6 @@ UNREACHABLE = "unreachable"
 _CAUSE_TEXT = {SPENDING_LIMIT: "spending limit", UNREACHABLE: "unreachable"}
 _TRANSPORT_TYPES = ("connecterror", "apiconnectionerror", "connectionrefusederror",
                     "connectionerror", "gaierror")
-# OpenAIClient's string forms: an SDK error (status dropped; only the SDK's own
-# no-reply messages count) vs a non-SDK exception (transport only, no HTTP body).
-_SDK_ERROR = ("ERROR: OpenAI API Error -", "ERROR: Responses API Error -")
-_SDK_NO_REPLY = ("Connection error.", "Request timed out.")
-_UNEXPECTED_ERROR = "ERROR: Unexpected error -"
-_CONNECT_TEXT = ("connection refused", "connecterror", "name or service not known",
-                 "failed to establish", "timed out")
 
 _KEY = "maintenance:fallback:{provider}"
 _PROBE = "maintenance:fallback:{provider}:probe"
@@ -88,20 +82,6 @@ _strikes: dict[str, tuple[int, float]] = {}
 _strikes_lock = threading.Lock()
 
 
-def _is_timeout(error: Any) -> bool:
-    """The no-reply failure is a timeout, not a refused/failed connect or DNS error."""
-    if isinstance(error, BaseException):
-        seen: set[int] = set()
-        current: Any = error
-        while isinstance(current, BaseException) and id(current) not in seen:
-            seen.add(id(current))
-            if "timeout" in type(current).__name__.lower():
-                return True
-            current = current.__cause__
-        return False
-    return "timed out" in str(error).lower()
-
-
 def _timeout_strike(provider: str, now: float) -> bool:
     """Count one timeout; True once the provider has TIMEOUT_STRIKES in a row."""
     with _strikes_lock:
@@ -120,45 +100,23 @@ class StateUnavailable(RuntimeError):
     """The shared exhaustion state can't be read or written (Redis down)."""
 
 
-def _transport_type(error: BaseException) -> bool:
-    """The exception (or its cause chain) is a transport failure: no HTTP reply."""
-    seen: set[int] = set()
-    current: Any = error
-    while isinstance(current, BaseException) and id(current) not in seen:
-        seen.add(id(current))
-        if _status_of(current) is not None:
-            return False
-        name = type(current).__name__.lower()
-        if name in _TRANSPORT_TYPES or "timeout" in name:
-            return True
-        current = current.__cause__
-    return False
-
-
-def is_unreachable(error: Any) -> bool:
+def is_unreachable(error: BaseException) -> bool:
     """No HTTP reply at all: connect refused/failed, DNS failure, or a timeout.
 
     An HTTP reply (5xx included) means the server answered, so it never counts.
-    Exceptions are judged by type, never by message text, since a gateway body
-    can say "connection refused". Clients that return ``ERROR:`` strings drop the
-    status, so a string counts only as the SDK's own no-reply messages or a
-    non-HTTP transport error.
+    Judged by the types in the cause chain, never by message text, since a
+    gateway body can say "connection refused".
     """
-    if isinstance(error, BaseException):
-        return _transport_type(error)
-    text = str(error).strip()
-    if _status_of(text) is not None:
-        return False
-    for prefix in _SDK_ERROR:
-        if text.startswith(prefix):
-            return text[len(prefix):].strip() in _SDK_NO_REPLY
-    if text.startswith(_UNEXPECTED_ERROR):
-        lowered = text.lower()
-        return any(marker in lowered for marker in _CONNECT_TEXT)
+    for cause in causes(error):
+        if _status_of(cause) is not None:
+            return False
+        name = type(cause).__name__.lower()
+        if name in _TRANSPORT_TYPES or "timeout" in name:
+            return True
     return False
 
 
-def switch_cause(error: Any) -> str | None:
+def switch_cause(error: BaseException) -> str | None:
     """``spending_limit`` / ``unreachable`` when this failure moves to the backup, else None."""
     if classify_failure(error) == SPENDING_LIMIT:
         return SPENDING_LIMIT
@@ -650,12 +608,9 @@ class FallbackClient:
                 self._defer_failed_probe(probing)
                 raise
             return self._switch(error, cause, probing, stateful, method, args, kwargs)
-        if isinstance(result, str) and result.lstrip().startswith("ERROR:") \
-                and (cause := switch_cause(result)) is not None:
-            return self._switch(result, cause, probing, stateful, method, args, kwargs)
         self._served(self._model, self._provider, False)
         _clear_strikes(self._provider)
-        if isinstance(result, str) and (not result.strip() or result.lstrip().startswith("ERROR:")):
+        if isinstance(result, str) and not result.strip():
             self._defer_failed_probe(probing)
             return result
         if probing is not None:
@@ -674,10 +629,10 @@ class FallbackClient:
                 self._provider, record.since, token,
                 self._clock() + float(self._cooldown()), record.cause), False)
 
-    def _switch(self, error: Any, cause: str, probing: tuple[Exhaustion, str] | None,
+    def _switch(self, error: BaseException, cause: str, probing: tuple[Exhaustion, str] | None,
                 stateful: bool, method: str, args: tuple, kwargs: dict) -> Any:
         until, source = self._until(error)
-        if cause == UNREACHABLE and probing is None and stateful and _is_timeout(error) \
+        if cause == UNREACHABLE and probing is None and stateful and is_timeout(error) \
                 and not _timeout_strike(self._provider, self._clock()):
             # Slow, not proven down: this call only (TIMEOUT_STRIKES).
             stateful = False
@@ -695,7 +650,7 @@ class FallbackClient:
                             self._provider, _CAUSE_TEXT[cause], _iso(until), source)
         return self._via_backup(method, error, args, kwargs)
 
-    def _via_backup(self, method: str, primary_error: Any, args: tuple, kwargs: dict) -> Any:
+    def _via_backup(self, method: str, primary_error: BaseException | None, args: tuple, kwargs: dict) -> Any:
         if not self._use_backup:
             # The switch state is still recorded; only this caller skips the backup.
             raise PrimaryDown(f"{self._provider} is unavailable; backup disabled for {self._job}")
@@ -707,9 +662,7 @@ class FallbackClient:
             # Visible: open_backup recorded why. The primary's outcome stands.
             if primary_error is None:
                 raise RuntimeError(f"{self._provider} is exhausted and no usable backup maintenance model is configured")
-            if isinstance(primary_error, BaseException):
-                raise primary_error
-            return primary_error
+            raise primary_error
         self._served(backup.model, backup.provider, True)
         return getattr(backup.client, method)(*args, **kwargs)
 
