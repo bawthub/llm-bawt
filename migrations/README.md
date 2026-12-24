@@ -49,6 +49,8 @@ The table isn't Alembic's default `alembic_version` because releases up to v0.1.
 refuse to start on a revision they don't know in that table. An install whose update
 fails goes back to such a release; without the table it runs as it always did. A
 database that still has `alembic_version` gets it renamed at the next start.
+`make migrate` runs this same upgrade by hand. Don't run `alembic upgrade` directly: it
+skips the rename and the lock.
 
 Not covered yet:
 - **Parity.** `target_metadata` is None, so autogenerate is off. The SQLModel

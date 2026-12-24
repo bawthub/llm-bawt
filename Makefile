@@ -389,8 +389,9 @@ test-paid: ## Refuse paid calls until isolated target/credentials are wired
 migrate-current: ## Show the database's Alembic revision (read-only)
 	alembic current
 
-migrate: ## Apply pending Alembic revisions (the app does this at startup)
-	alembic upgrade head
+migrate: ## Apply pending Alembic revisions, exactly as the app does at startup
+	python -c "from llm_bawt.utils.alembic_state import upgrade_configured_database; upgrade_configured_database()"
+	alembic current
 
 migrate-schema-snapshot: ## Regenerate migrations/baseline_schema.sql (PGHOST/PGUSER/PGDATABASE + PGPASSFILE)
 	scripts/alembic_schema_snapshot.sh migrations/baseline_schema.sql
