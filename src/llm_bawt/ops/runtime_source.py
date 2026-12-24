@@ -165,38 +165,43 @@ def source_revision(api, spec, container, revision, *, tag, allow_dirty=False):
 
 
 MIGRATIONS = "migrations"
+#: The one number that says when a pinned ops image is too old for the database.
+#: Raise it with any migration that changes an ops or gate table;
+#: ``tests/test_ops_schema_version_pg.py`` fails until you do.
+OPS_SCHEMA_VERSION_PATH = f"{MIGRATIONS}/ops_schema_version"
 
 
 def reconciler_migration_lag(spec, revision, *, pinned, repo):
-    """TASK-3494: refusal text when restarting onto ``revision`` would migrate
-    the DB past the pinned ops reconciler, else None.
+    """TASK-3494: refusal text when restarting onto ``revision`` would change
+    the ops tables under the pinned ops reconciler, else None.
 
-    A restart whose source includes ``migrations`` applies them at startup; a
-    reconciler baked from an older graph then fails every loop on the unknown
-    revision and ops goes down. Compare the two commits' ``migrations`` trees
-    (the reconciler entrypoint already proved its image equals ``pinned``).
-    Fails closed: an unreadable tree refuses rather than risk the outage."""
+    A restart whose source includes ``migrations`` applies them at startup. The
+    reconciler tolerates any migration that leaves the ops tables alone, so only
+    ``migrations/ops_schema_version`` is compared between the two commits (the
+    reconciler entrypoint already proved its image equals ``pinned``). Fails
+    closed: an unreadable number refuses rather than risk the outage, which also
+    covers a pin from before that file existed."""
     guard = spec.get("runtime_source") or {}
     if MIGRATIONS not in guard.get("paths", ()) or not pinned or not repo:
         return None
     fix = (f"rebuild and repin the ops images first (`make ops-images SHA={revision} WRITE_ENV=.env` "
            "on the host), then recreate app + ops-reconciler together; that recreate applies the migration")
 
-    def tree(sha):
+    def version(sha):
         out = subprocess.run(
-            ["git", "-c", f"safe.directory={repo}", "-C", repo, "rev-parse", "--verify", "-q",
-             f"{sha}:{MIGRATIONS}"], capture_output=True, text=True, timeout=30)
-        return out.stdout.strip() if out.returncode == 0 else None
+            ["git", "-c", f"safe.directory={repo}", "-C", repo, "show",
+             f"{sha}:{OPS_SCHEMA_VERSION_PATH}"], capture_output=True, text=True, timeout=30)
+        return int(out.stdout) if out.returncode == 0 else None
 
     try:
-        target, current = tree(revision), tree(pinned)
-    except (OSError, subprocess.SubprocessError):
+        target, current = version(revision), version(pinned)
+    except (OSError, ValueError, subprocess.SubprocessError):
         target = current = None
     if target is None or current is None:
-        return f"cannot compare {MIGRATIONS}/ with the ops reconciler pin {pinned[:12]}; {fix}"
-    if target != current:
-        return (f"{revision[:12]} changes {MIGRATIONS}/ since the ops reconciler pin {pinned[:12]}; "
-                f"this restart would migrate the database past the reconciler and take ops down. {fix}")
+        return f"cannot compare {OPS_SCHEMA_VERSION_PATH} with the ops reconciler pin {pinned[:12]}; {fix}"
+    if target > current:
+        return (f"{revision[:12]} changes the ops tables since the ops reconciler pin {pinned[:12]} "
+                f"(version {current} to {target}); this restart would take ops down. {fix}")
     return None
 
 

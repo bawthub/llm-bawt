@@ -761,8 +761,10 @@ An operator setting up a new installation must:
    Set `LLM_BAWT_OPS_RECONCILER_IMAGE` to its immutable image ID/digest and
    `LLM_BAWT_OPS_RECONCILER_SOURCE_SHA` to that full SHA. Preserve historical
    images/volumes while jobs are active. When a release changes reconciler code
-   or the Alembic graph, rebuild and repin the reconciler; restarting it will
-   not load changes from the checkout. `make ops-images SHA=<landed sha>`
+   or raises `migrations/ops_schema_version`, rebuild and repin the reconciler;
+   restarting it will not load changes from the checkout. Other migrations need
+   no repin: the reconciler runs on a database newer than its image as long as
+   the ops tables match that number. `make ops-images SHA=<landed sha>`
    (`scripts/build-ops-images`) builds the worker and reconciler together from
    one commit and prints the three pins (`WRITE_ENV=.env` writes them), so the
    worker never lags the reconciler; apply them with one app + reconciler recreate.

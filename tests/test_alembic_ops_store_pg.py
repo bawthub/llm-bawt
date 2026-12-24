@@ -24,7 +24,7 @@ from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0017_ops_job_indexes"
+HEAD = "0018_schema_contracts"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -230,6 +230,21 @@ def test_invalid_states_fail_closed(make_db, rows):
         alembic_state.upgrade_on_startup(engine)
     with pytest.raises(alembic_state.AlembicStateError):
         alembic_state.owns(engine, "0002_ops_store")
+
+
+def test_older_source_runs_on_a_newer_database_but_the_app_refuses(make_db):
+    """TASK-3977: an app migration must not lock out the ops reconciler's older image."""
+    engine = make_db()
+    stamp(engine, "0001_baseline")
+    alembic_state.upgrade_on_startup(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '9999_from_a_newer_app'"))
+    older = new_process(engine)
+    assert alembic_state.owns(older, "0002_ops_store")
+    assert ops_store.OpsStore(None, engine=older).list_jobs(limit=1) == []
+    with pytest.raises(alembic_state.AlembicStateError, match="newer than this app"):
+        alembic_state.upgrade_on_startup(older)
+    older.dispose()
 
 
 def test_ancestry_not_string_order():

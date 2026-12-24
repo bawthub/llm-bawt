@@ -787,7 +787,7 @@ class DockerExecutor(Executor):
         selected = selected_runtime_spec(spec, args)
         if selected is None:
             return None
-        # TASK-3494: never migrate the DB past the pinned reconciler (the entrypoint
+        # TASK-3494: never change the ops tables under the pinned reconciler (the entrypoint
         # verified its image against this pin and repo).
         lag = reconciler_migration_lag(selected, args.get("expected_runtime_sha") or "",
                                        pinned=os.environ.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA", ""),
@@ -811,13 +811,13 @@ class DockerExecutor(Executor):
             raise ConfigCheckError(exc.code, str(exc)) from exc
         except (KeyError, ValueError) as exc:
             raise ExecutorError(f"cannot bind runtime source: {exc}") from exc
-        # A break-glass (allow_dirty) restart binds uncommitted bytes; a dirty
-        # migration would strand the reconciler just the same.
+        # A break-glass (allow_dirty) restart binds uncommitted bytes. A database
+        # migrated by them is newer than every commit, so no landed app starts on it.
         dirty = dirty_migrations(selected, binding)
         if dirty:
             raise ConfigCheckError("reconciler_stale", (
                 f"uncommitted {MIGRATIONS}/ changes ({', '.join(dirty[:5])}) would migrate the database "
-                "past the ops reconciler; commit and land them, then repin the ops images"))
+                "past every landed commit; commit and land them first"))
         return binding
 
     def self_target(self, snapshot):

@@ -6,7 +6,10 @@ A database is in one of three states:
   ``ensure_*`` bootstrap runs exactly as before; nothing here changes behavior.
 * **stamped** at one known revision: the app upgrades it to head at startup,
   and runtime bootstraps whose DDL a revision now owns are skipped.
-* **invalid** (empty table, unknown revision, several rows): fail closed.
+* **newer** (numbered past this source's head): a newer app migrated it. The app
+  itself refuses to start, but other processes built from older source (the ops
+  reconciler above all) keep running: every revision they know is behind it.
+* **invalid** (empty table, unrecognizable revision, several rows): fail closed.
 
 The app's startup upgrade uses one connection for the advisory lock, the state
 read and every migration statement, so all three target the same database.
@@ -15,7 +18,9 @@ read and every migration statement, so all three target the same database.
 from __future__ import annotations
 
 import logging
+import re
 import threading
+from functools import lru_cache
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
@@ -40,7 +45,7 @@ class AlembicStateError(RuntimeError):
     """The database's Alembic state is not one this source can safely run on."""
 
 
-def _repo_root() -> Path:
+def repo_root() -> Path:
     # src/llm_bawt/utils/alembic_state.py -> repo root (or /app in images)
     return Path(__file__).resolve().parents[3]
 
@@ -48,12 +53,13 @@ def _repo_root() -> Path:
 def alembic_config(connection: Connection | None = None):
     from alembic.config import Config as AlembicConfig
 
-    cfg = AlembicConfig(str(_repo_root() / "alembic.ini"))
+    cfg = AlembicConfig(str(repo_root() / "alembic.ini"))
     if connection is not None:
         cfg.attributes["connection"] = connection
     return cfg
 
 
+@lru_cache(maxsize=1)
 def _script():
     from alembic.script import ScriptDirectory
 
@@ -69,6 +75,12 @@ def _known(rev: str) -> bool:
         return False
 
 
+def _newer(rev: str) -> bool:
+    """Whether ``rev`` is an unknown revision numbered past this source's head."""
+    number = re.match(r"(\d{4})_", rev)
+    return bool(number) and not _known(rev) and all(number[1] > head[:4] for head in _script().get_heads())
+
+
 def read_revision(conn: Connection) -> str | None:
     """Return the stamped revision, None when unstamped; raise when invalid."""
     if not inspect(conn).has_table(VERSION_TABLE):
@@ -79,7 +91,7 @@ def read_revision(conn: Connection) -> str | None:
             f"{VERSION_TABLE} has {len(rows)} rows; expected exactly one. Refusing to guess."
         )
     rev = rows[0]
-    if not _known(rev):
+    if not _known(rev) and not _newer(rev):
         raise AlembicStateError(f"database is at unknown revision {rev!r}; this source does not know it")
     return rev
 
@@ -90,6 +102,8 @@ def is_at_or_after(current: str | None, target: str) -> bool:
         return False
     if not _known(target):
         raise AlembicStateError(f"unknown target revision {target!r}")
+    if _newer(current):
+        return True
     return any(r.revision == target for r in _script().iterate_revisions(current, "base"))
 
 
@@ -135,6 +149,10 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
         heads = _script().get_heads()
         if len(heads) != 1:
             raise AlembicStateError(f"source has {len(heads)} Alembic heads; expected one")
+        if _newer(current):
+            raise AlembicStateError(
+                f"database is at {current!r}, newer than this app ({heads[0]}); run the release that migrated it"
+            )
         if current != heads[0]:
             logger.info("schema: upgrading %s -> %s", current, heads[0])
             command.upgrade(alembic_config(conn), "head")

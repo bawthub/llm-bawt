@@ -13,8 +13,10 @@ Offline mode (``--sql``) needs no database connection at all.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from alembic import context
+from sqlalchemy import text
 
 config = context.config
 target_metadata = None
@@ -47,13 +49,31 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def record_ops_schema_version(ctx, step, heads, run_args) -> None:
+    """After each applied revision, tell the ops reconciler which tables it now faces.
+
+    Never lowers the number: older source must not hide a newer ops schema.
+    """
+    conn = ctx.connection
+    if not step.is_upgrade or conn is None:
+        return
+    if conn.execute(text("SELECT to_regclass('schema_contracts')")).scalar() is None:
+        return
+    version = int(Path(__file__).with_name("ops_schema_version").read_text())
+    conn.execute(text(
+        "INSERT INTO schema_contracts (name, version) VALUES ('ops', :v) "
+        "ON CONFLICT (name) DO UPDATE SET version = GREATEST(schema_contracts.version, EXCLUDED.version)"
+    ), {"v": version})
+
+
 def run_migrations_online() -> None:
     supplied = config.attributes.get("connection")
     if supplied is not None:
         # App startup (utils.alembic_state): the caller owns the connection, its
         # transaction and the schema advisory lock. Never build a second engine or
         # honor LLM_BAWT_ALEMBIC_URL here, so lock, check and DDL hit one database.
-        context.configure(connection=supplied, target_metadata=target_metadata)
+        context.configure(connection=supplied, target_metadata=target_metadata,
+                          on_version_apply=record_ops_schema_version)
         with context.begin_transaction():
             context.run_migrations()
         return
@@ -63,7 +83,8 @@ def run_migrations_online() -> None:
     engine = create_engine(_database_url(), poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection, target_metadata=target_metadata)
+            context.configure(connection=connection, target_metadata=target_metadata,
+                              on_version_apply=record_ops_schema_version)
             with context.begin_transaction():
                 context.run_migrations()
     finally:

@@ -87,7 +87,7 @@ def test_complete_catalog_upgrade_preserves_rows_sequence_and_issues_no_ddl(make
         assert alembic_state.upgrade_on_startup(engine) == HEAD
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    assert not any(s.startswith(("CREATE ", "ALTER ", "DROP ")) for s in statements)
+    assert not any(s.startswith(("CREATE ", "ALTER ", "DROP ")) and "UTILITY_USAGE" in s for s in statements)
     assert schema(engine) == before_schema
     assert data_and_sequence(engine) == before_data
     # Subsequent writes must use the preserved sequence.

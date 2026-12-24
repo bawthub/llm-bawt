@@ -37,7 +37,7 @@ def _statements(sql: str) -> list[str]:
 
 def test_single_baseline_head() -> None:
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["0017_ops_job_indexes"]
+    assert script.get_heads() == ["0018_schema_contracts"]
     base = script.get_revision("0001_baseline")
     assert base.down_revision is None
 
@@ -59,7 +59,7 @@ def test_baseline_downgrade_touches_only_version_table(monkeypatch: pytest.Monke
 def test_env_does_not_import_runtime_bootstrap() -> None:
     env = (ROOT / "migrations" / "env.py").read_text()
     imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", env, re.MULTILINE)
-    allowed = {"__future__", "os", "alembic", "sqlalchemy", "llm_bawt.utils.config", "llm_bawt.utils.db"}
+    allowed = {"__future__", "os", "pathlib", "alembic", "sqlalchemy", "llm_bawt.utils.config", "llm_bawt.utils.db"}
     assert set(imports) <= allowed, imports
     assert "target_metadata = None" in env
 

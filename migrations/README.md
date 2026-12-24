@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0010_drop_old_memory`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0018_schema_contracts`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -20,6 +20,8 @@ no DDL. Runtime ownership is checked on the existing turn-log bootstrap connecti
 `0010_drop_old_memory` removes the retired long-term memory system's tables, jobs,
 settings, prompts and extraction-only columns (TASK-2875); unstamped databases get
 the same cleanup from `memory/old_memory_cleanup` at app startup.
+`0018_schema_contracts` adds the one-row-per-family version table the ops reconciler
+reads (see "Changing an ops or gate table").
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 
@@ -33,8 +35,10 @@ advisory lock:
 - **Stamped at a known revision:** the app runs `alembic upgrade head` on that one
   locked connection, then skips the runtime DDL that a revision now owns. The ops
   store's current-revision repair still runs every start.
-- **Invalid** (empty table, several rows, a revision this source doesn't know): the
-  app refuses to start rather than guess.
+- **Newer** (a revision numbered past this source's head): the app refuses to start.
+  Other processes built from older source, such as the ops reconciler, keep running.
+- **Invalid** (empty table, several rows, an unrecognizable revision): everything
+  refuses rather than guess.
 
 So **stamping `0001_baseline` activates migrations**: the next app start applies
 every later revision up to head. A database already stamped
@@ -52,6 +56,15 @@ What this slice does NOT provide:
   every other table still needs the runtime bootstrap.
 - **Drift detection.** That comes in a later slice, along with schema reconstruction
   and retiring runtime DDL.
+
+## Changing an ops or gate table
+
+The ops reconciler runs from its own pinned image. Raise the number in
+`migrations/ops_schema_version` in the same change as any migration that alters an
+ops or gate table: each upgrade copies it to `schema_contracts`, an older reconciler
+then reports itself stale, and a source restart onto that commit is refused until the
+ops images are repinned. `tests/test_ops_schema_version_pg.py` fails if you forget.
+Migrations of other tables need no repin.
 
 ## Stamping a database
 

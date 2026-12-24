@@ -1,4 +1,4 @@
-"""TASK-3494: a source restart that would migrate the DB past the pinned ops
+"""TASK-3494: a source restart that would change the ops tables under the pinned
 reconciler is refused at approval, before anything migrates."""
 from __future__ import annotations
 
@@ -33,35 +33,43 @@ def spec(paths=("src", "migrations")):
     return {"action": "restart", "runtime_source": {"paths": list(paths)}}
 
 
-def test_migration_diff_refuses_and_names_the_repin(repo):
-    pinned = commit(repo, "migrations/versions/0012_a.py", "a")
-    commit(repo, "src/app.py", "code only")
-    code_only = git(repo, "rev-parse", "HEAD")
-    assert reconciler_migration_lag(spec(), code_only, pinned=pinned, repo=str(repo)) is None
-
-    migrated = commit(repo, "migrations/versions/0013_b.py", "b")
-    text = reconciler_migration_lag(spec(), migrated, pinned=pinned, repo=str(repo))
-    assert text and "changes migrations/" in text
-    assert f"make ops-images SHA={migrated} WRITE_ENV=.env" in text
-    # Once repinned to the migrated commit the same restart passes.
-    assert reconciler_migration_lag(spec(), migrated, pinned=migrated, repo=str(repo)) is None
+VERSION = "migrations/ops_schema_version"
 
 
-def test_fails_closed_when_trees_unreadable(repo):
-    pinned = commit(repo, "migrations/versions/0012_a.py", "a")
+def test_only_a_raised_ops_schema_version_refuses(repo):
+    pinned = commit(repo, VERSION, "1\n")
+    # A migration that leaves the ops tables alone needs no repin (TASK-3977).
+    unrelated = commit(repo, "migrations/versions/0019_a.py", "a")
+    assert reconciler_migration_lag(spec(), unrelated, pinned=pinned, repo=str(repo)) is None
+
+    raised = commit(repo, VERSION, "2\n")
+    text = reconciler_migration_lag(spec(), raised, pinned=pinned, repo=str(repo))
+    assert text and "version 1 to 2" in text
+    assert f"make ops-images SHA={raised} WRITE_ENV=.env" in text
+    # Once repinned to that commit the same restart passes, and so does going back.
+    assert reconciler_migration_lag(spec(), raised, pinned=raised, repo=str(repo)) is None
+    assert reconciler_migration_lag(spec(), unrelated, pinned=raised, repo=str(repo)) is None
+
+
+def test_fails_closed_when_the_version_is_unreadable(repo):
+    before = commit(repo, "migrations/versions/0017_a.py", "a")  # a pin from before the file existed
+    pinned = commit(repo, VERSION, "1\n")
+    assert "cannot compare" in reconciler_migration_lag(spec(), pinned, pinned=before, repo=str(repo))
     assert "cannot compare" in reconciler_migration_lag(spec(), "f" * 40, pinned=pinned, repo=str(repo))
+    garbled = commit(repo, VERSION, "two\n")
+    assert "cannot compare" in reconciler_migration_lag(spec(), garbled, pinned=pinned, repo=str(repo))
 
 
 def test_skips_targets_without_migrations_or_without_a_pin(repo):
-    pinned = commit(repo, "migrations/versions/0012_a.py", "a")
-    migrated = commit(repo, "migrations/versions/0013_b.py", "b")
-    assert reconciler_migration_lag(spec(("src",)), migrated, pinned=pinned, repo=str(repo)) is None
-    assert reconciler_migration_lag(spec(), migrated, pinned="", repo=str(repo)) is None
+    pinned = commit(repo, VERSION, "1\n")
+    raised = commit(repo, VERSION, "2\n")
+    assert reconciler_migration_lag(spec(("src",)), raised, pinned=pinned, repo=str(repo)) is None
+    assert reconciler_migration_lag(spec(), raised, pinned="", repo=str(repo)) is None
 
 
 def test_executor_approval_raises_reconciler_stale(repo, monkeypatch):
-    pinned = commit(repo, "migrations/versions/0012_a.py", "a")
-    migrated = commit(repo, "migrations/versions/0013_b.py", "b")
+    pinned = commit(repo, VERSION, "1\n")
+    migrated = commit(repo, VERSION, "2\n")
     monkeypatch.setenv("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA", pinned)
     monkeypatch.setenv("LLM_BAWT_OPS_GATE_REPOSITORY", str(repo))
     executor = DockerExecutor.__new__(DockerExecutor)
@@ -79,7 +87,7 @@ def test_break_glass_dirty_migration_refused_even_when_committed_trees_match(rep
     # Codex review: HEAD at the pin, a new uncommitted revision, allow_dirty=true.
     import llm_bawt.ops.executor as executor_module
 
-    pinned = commit(repo, "migrations/versions/0012_a.py", "a")
+    pinned = commit(repo, VERSION, "1\n")
     monkeypatch.setenv("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA", pinned)
     monkeypatch.setenv("LLM_BAWT_OPS_GATE_REPOSITORY", str(repo))
     bound = {"dirty_paths": ["migrations/versions/0013_dirty.py", "src/app.py"]}

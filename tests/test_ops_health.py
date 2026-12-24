@@ -315,59 +315,50 @@ def test_reconciler_loop_failure_recovery_updates_actual_progress():
     assert state.ready()[1]["checks"][-1]["status"] == "ok"
 
 
-def test_reconciler_reports_stale_schema_every_cycle_even_when_idle(monkeypatch):
-    """TASK-3073: an unknown DB revision keeps readiness down with a fixed
-    reason even when no job path reads the schema, until the image is rebuilt."""
+def test_reconciler_reports_changed_ops_tables_every_cycle_even_when_idle(monkeypatch):
+    """TASK-3073/3977: a raised ops schema version keeps readiness down with a
+    fixed reason even when no job path reads the schema, until the image is rebuilt."""
     from llm_bawt.ops import reconciler as reconciler_module
-    from llm_bawt.utils import alembic_state
+    from llm_bawt.ops import schema_revision
 
     state = Clock().state()
     seed(state)
-    revisions = {"rev": "0010_known"}
-    reads = []
     conn = MagicMock()
-    conn.execute.side_effect = lambda stmt: [(revisions["rev"],)] if "SELECT" in str(stmt) else []
     context = Mock(__enter__=Mock(return_value=conn), __exit__=Mock(return_value=False))
     engine = SimpleNamespace(connect=lambda: context, dialect=SimpleNamespace(name="postgresql"))
     service = SimpleNamespace(store=SimpleNamespace(engine=engine), reconcile_active_jobs=Mock(return_value=0))
-
-    def read_revision(_conn):
-        reads.append(revisions["rev"])
-        if revisions["rev"] != "0010_known":
-            raise alembic_state.AlembicStateError("unknown")
-        return revisions["rev"]
-
-    monkeypatch.setattr(alembic_state, "read_revision", read_revision)
+    database = Mock(return_value=None)  # not recorded yet
+    monkeypatch.setattr(schema_revision, "database_ops_schema_version", database)
+    known = schema_revision.source_ops_schema_version()
     pump = OpsReconciler(service, interval=0)
-    stop = SimpleNamespace(is_set=Mock(side_effect=[False, True]), wait=Mock())
-    pump.run(stop, state)
-    assert state.ready()[0] == 200
+    stop = SimpleNamespace(wait=Mock())
 
-    revisions["rev"] = "0099_future"  # the app applied a newer migration
-    for _ in range(2):  # idle cycles stay down, not just one
+    def cycle():
         stop.is_set = Mock(side_effect=[False, True])
         pump.run(stop, state)
-        status, body = state.ready()
+        return state.ready()
+
+    assert cycle()[0] == 200
+    database.return_value = known
+    assert cycle()[0] == 200
+
+    database.return_value = known + 1  # the app changed the ops tables
+    for _ in range(2):  # idle cycles stay down, not just one
+        status, body = cycle()
         assert status == 503
         assert body["checks"][-1] == {"name": "reconciler.loop", "status": "degraded",
                                       "reason": reconciler_module.SCHEMA_STALE_REASON}
 
     service.reconcile_active_jobs.side_effect = RuntimeError("private error")
-    stop.is_set = Mock(side_effect=[False, True])
-    pump.run(stop, state)
-    assert state.ready()[1]["checks"][-1]["reason"] == reconciler_module.SCHEMA_STALE_REASON
-    # Full discovery runs once per observed revision, not every cycle.
-    assert reads == ["0010_known", "0099_future"]
+    assert cycle()[1]["checks"][-1]["reason"] == reconciler_module.SCHEMA_STALE_REASON
     # Every probe is bounded by a short lock and statement timeout.
     sets = [str(c.args[0]) for c in conn.execute.call_args_list if "SET LOCAL" in str(c.args[0])]
     assert any("lock_timeout" in s for s in sets) and any("statement_timeout" in s for s in sets)
 
     # A probe that times out keeps the last verdict instead of flapping to ok.
-    conn.execute.side_effect = TimeoutError("lock wait")
+    database.side_effect = TimeoutError("lock wait")
     service.reconcile_active_jobs.side_effect = None
-    stop.is_set = Mock(side_effect=[False, True])
-    pump.run(stop, state)
-    assert state.ready()[0] == 503
+    assert cycle()[0] == 503
 
 
 def test_gets_are_cache_only_and_no_generic_proxy_is_exposed(collector):
