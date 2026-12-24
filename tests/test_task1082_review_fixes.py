@@ -147,8 +147,7 @@ def test_both_paths_return_the_shared_receipt_without_starting(monkeypatch, stre
         "llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
         AsyncMock(return_value=("hello", [], [], None)),
     )
-    module = "chat_streaming" if stream else "chat_nonstream"
-    monkeypatch.setattr(f"llm_bawt.service.{module}.admit_ordinary_agent_turn", Mock(return_value=_decision()))
+    monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn", Mock(return_value=_decision()))
 
     async def run():
         if not stream:

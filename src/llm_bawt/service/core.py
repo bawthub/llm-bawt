@@ -15,11 +15,9 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient, GrokClient
 from ..clients.agent_backend_client import AgentBackendClient
 from ..clients.openai_client import OpenAIClient
-from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop, warm_mcp_catalog
+from ..core.base import BaseLLMBawt, is_operator_turn
 from ..utils.config import Config, has_database_credentials
 from ..utils.history import Message
-from ..utils.provider_errors import provider_failures, reply_or_raise
-from ..tools import query_with_tools
 from .logging import get_service_logger
 
 if TYPE_CHECKING:
@@ -847,135 +845,6 @@ class ServiceLLMBawt(BaseLLMBawt):
 
         return messages
     
-    def execute_llm_query(
-        self,
-        messages: list[Message],
-        plaintext_output: bool = False,
-        stream: bool = False,
-        inject_messages: list | None = None,
-        thread_binding: dict | None = None,
-        bridge_reset_action: str | None = None,
-        bridge_request_id: str | None = None,
-        bridge_timeout_seconds: float | None = None,
-        bridge_event_callback=None,
-        turn_execution=None,
-        task_turn_capability: str | None = None,
-        trigger_message_id: str | None = None,
-        turn_id: str | None = None,
-        attachments: list[dict] | None = None,
-    ) -> tuple[str, str, list[dict]]:
-        """Execute the LLM query and return response.
-        
-        Handles tool calling loop if bot has tools enabled.
-        Called by the service API to get the response.
-        
-        Args:
-            messages: Prepared messages from prepare_messages_for_query
-            plaintext_output: Skip rich formatting
-            stream: Enable streaming output
-            
-        Returns:
-            Tuple of (response, tool_context, tool_call_details).
-            tool_context is empty if no tools used.
-            tool_call_details is a list of per-call dicts for debug logging.
-        """
-        _is_agent_backend = str(
-            (getattr(self.client, "model_definition", None) or {}).get("type", "")
-        ).strip() in ("agent_backend", "claude-code")
-        begin_usage = getattr(self.client, "begin_turn_usage", None)
-        if not _is_agent_backend and callable(begin_usage):
-            begin_usage()
-        # An explicit [] is proof of a clean reset, not an absent seed. Only
-        # agent backends accept this request-local bridge argument.
-        _q_kwargs = (
-            {"inject_messages": inject_messages}
-            if _is_agent_backend and inject_messages is not None else {}
-        )
-        # TASK-252: request-local per-thread SDK binding (explicit session_id
-        # turns) — rides the same kwarg channel as inject_messages so it can
-        # never leak between concurrent turns via shared instance state.
-        if thread_binding:
-            _q_kwargs["thread_binding"] = thread_binding
-        if bridge_reset_action:
-            _q_kwargs["bridge_reset_action"] = bridge_reset_action
-        if bridge_request_id:
-            _q_kwargs["bridge_request_id"] = bridge_request_id
-        if bridge_timeout_seconds:
-            _q_kwargs["bridge_timeout_seconds"] = bridge_timeout_seconds
-        if bridge_event_callback is not None:
-            _q_kwargs["bridge_event_callback"] = bridge_event_callback
-        # TASK-1015: request-local execution handle + trusted task capability,
-        # identical to what the streaming worker hands the agent client.
-        if turn_execution is not None:
-            _q_kwargs["turn_execution"] = turn_execution
-        if task_turn_capability:
-            _q_kwargs["task_turn_capability"] = task_turn_capability
-        if attachments and _is_agent_backend:
-            _q_kwargs["attachments"] = attachments
-
-        # Agent backends (claude-code/codex) execute tools in their OWN
-        # bridge/runtime — they must NOT go through llm-bawt's tool loop. The
-        # streaming path already enforces this (not is_agent_backend); mirror it
-        # here so non-streaming stays consistent AND so inject_messages reaches
-        # the single client.query below instead of being dropped in the tool
-        # branch.
-        # Use tool loop if bot has tools enabled, model supports tool format,
-        # and at least one tool backend is available.
-        if uses_tool_loop(self, is_agent_backend=_is_agent_backend):
-            from ..task_turn_context import mint_mcp_turn_identity
-
-            mcp_capability = mint_mcp_turn_identity(
-                self, turn_id=turn_id, trigger_message_id=trigger_message_id)
-            warm_mcp_catalog(self, mcp_capability)
-            tool_definitions = self._get_tool_definitions()
-            if not tool_definitions:
-                return self._query_plain_chat(messages, plaintext_output, stream), "", []
-            with provider_failures():
-                return query_with_tools(
-                    messages=messages,
-                    client=self.client,
-                    search_client=self.search_client,
-                    ha_native_client=self.ha_native_client,
-                    news_client=self.news_client,
-                    web_fetch_client=self.web_fetch_client,
-                    model_lifecycle=self.model_lifecycle,
-                    config=self.config,
-                    user_id=self.user_id,
-                    bot_id=self.bot_id,
-                    stream=stream,
-                    tool_format=self.tool_format,
-                    tools=tool_definitions,
-                    adapter=self.adapter,
-                    ha_mode=self._ha_mode,
-                    trigger_message_id=trigger_message_id,
-                    turn_id=turn_id,
-                    generation_kwargs=self._get_generation_kwargs(),
-                    **mcp_tool_kwargs(self, mcp_capability),
-                )
-
-        if not _is_agent_backend:
-            return self._query_plain_chat(messages, plaintext_output, stream, **_q_kwargs), "", []
-        response = self.client.query(
-            messages,
-            plaintext_output=plaintext_output,
-            stream=stream,
-            **_q_kwargs,
-        )
-        return response, "", []
-
-    def _query_plain_chat(self, messages, plaintext_output: bool, stream: bool, **kwargs) -> str:
-        """One tool-less chat reply; an empty one is asked for once more, as when streaming."""
-        options = self._get_generation_kwargs()
-        for attempt in (1, 2):
-            with provider_failures():
-                response = reply_or_raise(self.client.query(
-                    messages, plaintext_output=plaintext_output, stream=stream, **options, **kwargs,
-                ))
-            if (response or "").strip():
-                break
-            slog.warning("Empty model reply for bot %s (attempt %d of 2)", self.bot_id, attempt)
-        return response
-
     def finalize_response(
         self,
         response: str,

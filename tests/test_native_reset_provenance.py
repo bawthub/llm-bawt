@@ -13,6 +13,7 @@ from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution, PreparedChatSession
+from llm_bawt.utils.provider_errors import FailedModelReply
 from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
@@ -91,7 +92,7 @@ def test_raw_or_unknown_owner_and_signing_failure_keep_fallback(monkeypatch):
 
 @pytest.mark.parametrize("failure", ["prepare", "query", "finalize"])
 def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure):
-    service = _service(Mock(return_value=("answer", "", [])), model_type="openai")
+    service = _service(Mock(return_value=["answer"]), model_type="openai")
     llm = service._get_llm_bawt.return_value
     llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
         bot_id="caid", user_id="operator", get_session=lambda sid: None,
@@ -99,7 +100,7 @@ def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure
     service._rotate_chat_session = Mock(return_value=SessionResetLineage.delivery_successor_id("delivery-test"))
     llm.prepare_messages_for_query.return_value = [Message(role="user", content="/new task")]
     target = {"prepare": llm.prepare_messages_for_query,
-              "query": llm.execute_llm_query, "finalize": service._finalize_turn}[failure]
+              "query": llm.client.stream_raw, "finalize": service._finalize_turn}[failure]
     target.side_effect = RuntimeError("fixture failure")
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_task_turn_context", lambda **kw: "proof")
     original = service_codec.bind_service_turn
@@ -117,6 +118,9 @@ def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure
 
     monkeypatch.setattr(service_codec, "bind_service_turn", track)
     request = _claimed(_request().model_copy(update={"messages": [ChatMessage(role="user", content="/new task")]}))
-    with pytest.raises(Exception, match="fixture failure"):
+    if failure == "finalize":  # the model did reply; only saving it failed
         asyncio.run(service.chat_completion(request))
+    else:
+        with pytest.raises(FailedModelReply):
+            asyncio.run(service.chat_completion(request))
     assert exits == [None]

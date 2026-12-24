@@ -1,0 +1,79 @@
+"""Wait for a started turn and return it as one OpenAI ``chat.completion``.
+
+The counterpart of :mod:`openai_stream` for ``stream=false``: the turn is the
+same one, only the way its reply is handed over differs.
+"""
+
+from __future__ import annotations
+
+from ..bots import strip_emotes
+from ..utils.provider_errors import FailedModelReply
+from .chat_message_text import message_content_text
+from .http_errors import client_error_text
+from .logging import get_service_logger
+from .model_failure import without_bridge_detail
+from .schemas import (
+    ChatCompletionChoice,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatMessage,
+    UsageInfo,
+)
+from .turn_handle import TurnHandle
+from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
+
+log = get_service_logger(__name__)
+
+
+async def openai_completion(
+    turn: TurnHandle, request: ChatCompletionRequest,
+) -> ChatCompletionResponse | dict:
+    """The finished reply, or the receipt of a turn that was queued instead.
+
+    Raises the refusal of a turn that never started, and ``FailedModelReply``
+    for one that ended without a reply.
+    """
+    if turn.refusal is not None:
+        raise turn.refusal
+    if turn.receipt is not None:
+        return turn.receipt
+    failure = await turn.wait()
+    ctx = turn.context
+    cancelled = bool(ctx.cancelled_holder[0])
+    if not cancelled:
+        _raise_if_failed(ctx, failure)
+
+    text = ctx.full_response_holder[0] or ""
+    # As when streaming: an agent's asterisks are markdown, not emotes.
+    if getattr(ctx.llm_bawt.bot, "voice_optimized", False) and not ctx.is_agent_backend:
+        text = strip_emotes(text)
+    # Rough: one token is about four characters.
+    prompt_tokens = len(" ".join(message_content_text(m.content) or "" for m in request.messages)) // 4
+    completion_tokens = len(text) // 4
+    log.llm_response(text, tokens=completion_tokens)
+    return ChatCompletionResponse(
+        model=turn.model,
+        choices=[ChatCompletionChoice(
+            index=0,
+            message=ChatMessage(role="assistant", content=text),
+            finish_reason="cancelled" if cancelled else "stop",
+        )],
+        usage=UsageInfo(
+            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        ),
+    )
+
+
+def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:
+    if ctx.execution is not None and ctx.execution.detached_exit:
+        # The app is shutting down; the next process finishes this turn.
+        raise FailedModelReply("The server is restarting; the reply will be in the chat history")
+    if ctx.model_failure is not None:
+        raise FailedModelReply(ctx.model_failure.message) from failure
+    if failure is not None:
+        raise FailedModelReply(client_error_text(failure, "Turn failed", "Reply interrupted")) from failure
+    if ctx.terminal_error_text:
+        raise FailedModelReply(without_bridge_detail(ctx.terminal_error_text))
+    if ctx.empty_response and not ctx.full_response_holder[0]:
+        raise FailedModelReply(EMPTY_RESPONSE_ERROR)

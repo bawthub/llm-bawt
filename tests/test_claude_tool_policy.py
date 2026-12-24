@@ -175,7 +175,7 @@ class TestTransport:
         )
         assert captured["disallowed_tools"] == ["EnterPlanMode"]
 
-    def test_agent_bridge_forwards_live_tool_callbacks(self, monkeypatch):
+    def test_agent_bridge_streams_tool_events(self, monkeypatch):
         from agent_bridge.events import AgentEvent, AgentEventKind
         from llm_bawt.agent_backends import agent_bridge as module
 
@@ -227,20 +227,13 @@ class TestTransport:
             "agent_bridge.subscriber.RedisSubscriber", FakeRedisSubscriber
         )
 
-        callbacks = []
         backend = module.AgentBridgeBackend()
-        list(backend.stream_raw(
-            "hello",
-            {
-                "bot_id": "test",
-                "timeout_seconds": 1,
-                "event_callback": callbacks.append,
-            },
-        ))
+        streamed = list(backend.stream_raw("hello", {"bot_id": "test", "timeout_seconds": 1}))
 
-        assert [item["event"] for item in callbacks] == ["tool_call", "tool_result"]
-        assert callbacks[0]["tool_use_id"] == "tool-1"
-        assert callbacks[1]["result"] == "contents"
+        events = [item for item in streamed if isinstance(item, dict)]
+        assert [item["event"] for item in events] == ["tool_call", "tool_result"]
+        assert events[0]["tool_use_id"] == "tool-1"
+        assert events[1]["result"] == "contents"
         assert len(backend.get_last_stream_result().tool_calls) == 1
 
     def test_agent_bridge_retains_terminal_usage_in_result(self, monkeypatch):

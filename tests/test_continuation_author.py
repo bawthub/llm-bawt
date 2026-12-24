@@ -28,7 +28,7 @@ HARNESS = AuthorReference("system", "approval-continuation:harness")
 
 
 def _writer_author(service, request, user_id="operator"):
-    """The exact expression both chat writers evaluate (chat_streaming/chat_nonstream)."""
+    """The exact expression the chat writer evaluates (chat_streaming)."""
     inter_bot_author = validate_inter_bot_claim(service, request)
     return inter_bot_author or continuation_author(request) or AuthorReference.user(user_id)
 
@@ -128,8 +128,7 @@ def test_inter_bot_author_still_wins():
     assert _writer_author(FakeService(), request) == AuthorReference.bot("bot_a")
 
 
-@pytest.mark.parametrize("module", ["chat_streaming.py", "chat_nonstream.py"])
-def test_both_chat_writers_use_the_continuation_author(module):
-    source = (SRC / module).read_text()
+def test_the_chat_writer_uses_the_continuation_author():
+    source = (SRC / "chat_streaming.py").read_text()
     assert ("user_author = inter_bot_author or continuation_author(request) "
             "or AuthorReference.user(user_id)") in source

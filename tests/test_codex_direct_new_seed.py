@@ -5,25 +5,11 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 from llm_bawt.utils.history import Message
 
 
-def test_nonstream_direct_reset_forwards_empty_seed_to_agent_client():
-    client = SimpleNamespace(model_definition={"type": "agent_backend"}, query=Mock(return_value="ok"))
-    service = SimpleNamespace(client=client, tool_format="none", bot=SimpleNamespace(uses_tools=False))
-    reply, _, _ = ServiceLLMBawt.execute_llm_query(
-        service, [Message(role="user", content="/new")],
-        inject_messages=[], bridge_reset_action="reset_only",
-        thread_binding={"thread_session_id": "new-thread"},
-    )
-    assert reply == "ok"
-    assert client.query.call_args.kwargs["inject_messages"] == []
-    assert client.query.call_args.kwargs["bridge_reset_action"] == "reset_only"
-
-
-def test_stream_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
+def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
     captured = {}
 
     def stream_raw(_messages, **kwargs):

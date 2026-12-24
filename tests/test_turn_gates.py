@@ -208,7 +208,7 @@ def test_direct_stream_start_is_refused_in_band(monkeypatch):
     events = asyncio.run(collect())
     assert any("request_failed: system_held" in event for event in events)
     assert events[-1] == "data: [DONE]\n\n"
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()
 
 
 def test_durable_stream_start_reraises_for_the_producer_to_defer(monkeypatch):

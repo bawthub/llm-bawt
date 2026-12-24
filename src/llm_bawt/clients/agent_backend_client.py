@@ -137,8 +137,6 @@ class AgentBackendClient(LLMClient):
         # TASK-252: request-local per-thread SDK binding (explicit-thread turn).
         thread_binding = kwargs.pop("thread_binding", None)
         bridge_request_id = kwargs.pop("bridge_request_id", None)
-        bridge_timeout_seconds = kwargs.pop("bridge_timeout_seconds", None)
-        bridge_event_callback = kwargs.pop("bridge_event_callback", None)
         # TASK-1015: same request-local identity the streaming path threads.
         # Without turn_execution the bridge request id was never persisted, so
         # Stop/steer on a non-stream turn could not target it.
@@ -177,8 +175,6 @@ class AgentBackendClient(LLMClient):
                         inject_messages,
                         thread_binding,
                         bridge_request_id,
-                        bridge_timeout_seconds,
-                        bridge_event_callback,
                         request_local,
                     ),
                 ).result()
@@ -189,8 +185,6 @@ class AgentBackendClient(LLMClient):
                     inject_messages,
                     thread_binding,
                     bridge_request_id,
-                    bridge_timeout_seconds,
-                    bridge_event_callback,
                     request_local,
                 )
             )
@@ -390,8 +384,6 @@ class AgentBackendClient(LLMClient):
         inject_messages: list | None = None,
         thread_binding: dict | None = None,
         bridge_request_id: str | None = None,
-        bridge_timeout_seconds: float | None = None,
-        bridge_event_callback=None,
         request_local: dict | None = None,
     ) -> Any:
         """Call the backend's ``chat_full`` (or fall back to ``chat``)."""
@@ -405,8 +397,6 @@ class AgentBackendClient(LLMClient):
             inject_messages is not None
             or thread_binding
             or bridge_request_id
-            or bridge_timeout_seconds
-            or bridge_event_callback is not None
             or request_local
         ):
             config = {**self._bot_config, **(request_local or {})}
@@ -416,10 +406,6 @@ class AgentBackendClient(LLMClient):
                 config.update(thread_binding)
             if bridge_request_id:
                 config["request_id"] = bridge_request_id
-            if bridge_timeout_seconds:
-                config["timeout_seconds"] = max(1, int(bridge_timeout_seconds))
-            if bridge_event_callback is not None:
-                config["event_callback"] = bridge_event_callback
         config = self._with_turn_settings(config)
         if hasattr(self._backend, "chat_full"):
             return await self._backend.chat_full(prompt, config)

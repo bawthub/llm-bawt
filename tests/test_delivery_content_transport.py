@@ -33,7 +33,7 @@ def test_exposed_delivery_transport_preserves_command_or_labels(
 
     engine = create_engine(f"sqlite:///{tmp_path / 'lineage.sqlite'}")
     store = ContentProvenanceStore(engine)
-    service = _service(Mock(return_value=("reply", "", [])), model_type="openai")
+    service = _service(Mock(return_value=["reply"]), model_type="openai")
     service._content_provenance_store = store
     service._inter_bot_dispatcher = SimpleNamespace(
         store=SimpleNamespace(engine=engine, get=Mock(return_value=None)),

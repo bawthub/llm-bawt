@@ -71,7 +71,7 @@ def test_retry_of_queued_new_does_not_rotate_durable_thread_twice(monkeypatch):
             asyncio.run(attempt())
     assert service._persist_turn_log.call_count == 2
     assert service._update_turn_log.call_count == 2
-    llm.execute_llm_query.assert_not_called()
+    llm.client.stream_raw.assert_not_called()
     assert service._rotate_chat_session.call_count == 1, (
         "same durable /new delivery rotated a second time on retry"
     )

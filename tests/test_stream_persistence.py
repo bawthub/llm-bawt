@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,7 +15,7 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from tests.empty_sessions_engine import empty_sessions_engine
+from tests.test_nonstream_turn_execution import _service
 
 
 class _ClosedLoop:
@@ -48,8 +48,26 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
     monkeypatch.setattr(
         "llm_bawt.service.content_lineage.inherit_admitted_request", lambda *_: None,
     )
-    service = BackgroundService.__new__(BackgroundService)
-    service.config = SimpleNamespace(DEFAULT_BOT="nova", DEFAULT_USER="operator")
+    def stream_raw(*_args, **_kwargs):
+        yield {
+            "event": "tool_call",
+            "name": "Read",
+            "arguments": {"file_path": "x.py"},
+            "provider": "claude-code",
+            "tool_use_id": "tool-1",
+        }
+        yield {
+            "event": "tool_result",
+            "name": "Read",
+            "arguments": {"file_path": "x.py"},
+            "result": "contents",
+            "provider": "claude-code",
+            "tool_use_id": "tool-1",
+        }
+        yield "visible reply"
+
+    service = _service(stream_raw)
+    service._resolve_active_thread_binding.return_value = {"thread_session_id": "sess-visible-abc"}
     service._inter_bot_dispatcher = SimpleNamespace(
         store=SimpleNamespace(
             engine=object(),  # admission claim is constructed; persistence is mocked below
@@ -61,21 +79,6 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
             )),
         )
     )
-    subscriber = SimpleNamespace(publish_tool_event=AsyncMock())
-    service._redis_subscriber = subscriber
-    service._resolve_request_model = Mock(return_value=("test-model", []))
-    service._persist_turn_log = Mock(return_value=None)
-    service._update_turn_log = Mock()
-    service._end_generation = Mock()
-    service._bind_agent_thread = Mock(return_value=None)
-    service._resolve_active_thread_binding = Mock(
-        return_value={"thread_session_id": "sess-visible-abc"}
-    )
-    service._maybe_summarize_on_new = Mock()
-    service._maybe_rotate_agent_session = Mock()
-    service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(engine=empty_sessions_engine(), accept_session_binding=Mock())
-
     coordinated: list[dict] = []
 
     class FakeCoordinator:
@@ -91,43 +94,10 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
             return {**event, "_tool_persisted": True}
 
     monkeypatch.setattr(
-        "llm_bawt.service.tool_event_coordinator.ToolEventCoordinator",
+        "llm_bawt.service.chat_streaming.ToolEventCoordinator",
         FakeCoordinator,
     )
 
-    client = SimpleNamespace(
-        model_definition={"type": "claude-code"},
-        get_token_usage=Mock(return_value={"input_tokens": 12}),
-    )
-    def execute_llm_query(*_args, **kwargs):
-        callback = kwargs["bridge_event_callback"]
-        callback({
-            "event": "tool_call",
-            "name": "Read",
-            "arguments": {"file_path": "x.py"},
-            "provider": "claude-code",
-            "tool_use_id": "tool-1",
-        })
-        callback({
-            "event": "tool_result",
-            "name": "Read",
-            "arguments": {"file_path": "x.py"},
-            "result": "contents",
-            "provider": "claude-code",
-            "tool_use_id": "tool-1",
-        })
-        return "visible reply", "", []
-
-    llm_bawt = SimpleNamespace(
-        client=client,
-        bot=SimpleNamespace(tts_mode=False),
-        prepare_messages_for_query=Mock(return_value=[]),
-        execute_llm_query=execute_llm_query,
-    )
-    service._get_llm_bawt = Mock(return_value=llm_bawt)
-    monkeypatch.setattr(
-        "llm_bawt.service.chat_nonstream.get_bot", lambda _bot_id: None
-    )
     monkeypatch.setattr(
         "llm_bawt.service.routes.history.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
@@ -150,17 +120,19 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
         })
     request = ChatCompletionRequest(**request_kwargs)
     if sender_mode == "synchronous":
+        monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn", lambda *_a, **_k: None)
         request._internal_inter_bot_sender_id = "snark"
 
     response = asyncio.run(service.chat_completion(request))
 
     assert response.choices[0].message.content == "visible reply"
-    events = [call.args[2] for call in subscriber.publish_tool_event.await_args_list]
+    events = [call.args[2] for call in service._redis_subscriber.publish_tool_event.await_args_list]
     assert [event.get("event") or event["_type"] for event in events] == [
         "turn_start",
         "tool_start",
         "tool_end",
         "text_delta",
+        "tts_delta",
         "turn_complete",
     ]
     assert events[0]["trigger_message_id"] == "user-visible"
@@ -172,21 +144,21 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
         {key: value for key, value in events[2].items() if key != "_tool_persisted"},
     ]
     assert events[3]["delta"] == "visible reply"
-    assert events[4]["status"] == "completed"
-    assert events[4]["assistant_message_id"] == events[0]["assistant_message_id"]
+    assert events[-1]["status"] == "completed"
+    assert events[-1]["assistant_message_id"] == events[0]["assistant_message_id"]
     assert service._finalize_turn.call_args.kwargs["assistant_message_id"] == events[0]["assistant_message_id"]
 
     # TASK-709: turn_start and turn_complete carry the durable session_id so
     # a receiving BawtHub window can route lifecycle events to the correct
     # thread without a follow-up DB fetch. Value comes from the pre-emit
-    # session resolve (see chat_nonstream.chat_completion) — either
+    # session resolve (see ChatStreamingMixin._start_turn) — either
     # ``request.session_id`` (dispatcher-written target for reset deliveries;
     # explicit thread selection for chat clients) or the target bot's
     # active-thread fallback.
     assert "session_id" in events[0], "turn_start must carry session_id"
-    assert "session_id" in events[4], "turn_complete must carry session_id"
+    assert "session_id" in events[-1], "turn_complete must carry session_id"
     assert events[0]["session_id"] == "sess-visible-abc"
-    assert events[4]["session_id"] == "sess-visible-abc"
+    assert events[-1]["session_id"] == "sess-visible-abc"
 
 
 @pytest.mark.parametrize("reset_policy", ["reset_retain_history", "reset_without_history"])
@@ -205,8 +177,7 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
     monkeypatch.setattr(
         "llm_bawt.service.content_lineage.inherit_admitted_request", lambda *_: None,
     )
-    service = BackgroundService.__new__(BackgroundService)
-    service.config = SimpleNamespace(DEFAULT_BOT="nova", DEFAULT_USER="operator")
+    service = _service(Mock(return_value=["reply"]))
     service._inter_bot_dispatcher = SimpleNamespace(
         store=SimpleNamespace(
             engine=object(),  # admission claim is constructed; persistence is mocked below
@@ -219,22 +190,11 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
             )),
         )
     )
-    subscriber = SimpleNamespace(publish_tool_event=AsyncMock())
-    service._redis_subscriber = subscriber
-    service._resolve_request_model = Mock(return_value=("test-model", []))
-    service._persist_turn_log = Mock(return_value=None)
-    service._update_turn_log = Mock()
-    service._end_generation = Mock()
-    service._bind_agent_thread = Mock(return_value=None)
     # Active-thread resolver would return a fallback if request.session_id were
     # missing, but with request.session_id present it MUST NOT be consulted
     # for the pre-emit lifecycle session id.
     active_resolver = Mock(return_value={"thread_session_id": "sess-fresh-target"})
     service._resolve_active_thread_binding = active_resolver
-    service._maybe_summarize_on_new = Mock()
-    service._maybe_rotate_agent_session = Mock()
-    service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(engine=empty_sessions_engine(), accept_session_binding=Mock())
 
     class FakeCoordinator:
         def __init__(self, _engine):
@@ -247,24 +207,10 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
             return {**event, "_tool_persisted": True}
 
     monkeypatch.setattr(
-        "llm_bawt.service.tool_event_coordinator.ToolEventCoordinator",
+        "llm_bawt.service.chat_streaming.ToolEventCoordinator",
         FakeCoordinator,
     )
 
-    client = SimpleNamespace(
-        model_definition={"type": "claude-code"},
-        get_token_usage=Mock(return_value=None),
-    )
-    llm_bawt = SimpleNamespace(
-        client=client,
-        bot=SimpleNamespace(tts_mode=False),
-        prepare_messages_for_query=Mock(return_value=[]),
-        execute_llm_query=Mock(return_value=("reply", "", [])),
-    )
-    service._get_llm_bawt = Mock(return_value=llm_bawt)
-    monkeypatch.setattr(
-        "llm_bawt.service.chat_nonstream.get_bot", lambda _bot_id: None
-    )
     monkeypatch.setattr(
         "llm_bawt.service.routes.history.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
@@ -307,15 +253,15 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
             "thread_session_id": "sess-archived-source",
         }
         assert seed_source.call_args.kwargs["session_id"] == "sess-archived-source"
-        assert llm_bawt.execute_llm_query.call_args.kwargs["inject_messages"] == [
+        assert service._get_llm_bawt.return_value.client.stream_raw.call_args.kwargs["inject_messages"] == [
             {"role": "user", "content": "prior context"},
         ]
     else:
         service._maybe_summarize_on_new.assert_not_called()
         seed_source.assert_not_called()
-        assert llm_bawt.execute_llm_query.call_args.kwargs["inject_messages"] == []
+        assert service._get_llm_bawt.return_value.client.stream_raw.call_args.kwargs["inject_messages"] == []
 
-    events = [call.args[2] for call in subscriber.publish_tool_event.await_args_list]
+    events = [call.args[2] for call in service._redis_subscriber.publish_tool_event.await_args_list]
     turn_start = next(e for e in events if e["_type"] == "turn_start")
     turn_complete = next(e for e in events if e["_type"] == "turn_complete")
     # F1: request.session_id (dispatcher-written target) wins.

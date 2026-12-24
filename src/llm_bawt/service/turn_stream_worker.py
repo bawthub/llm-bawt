@@ -368,6 +368,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     # Fall back to text-based streaming for non-native models (GGUF, etc.)
                     from ..core.base import mcp_tool_kwargs
                     from ..tools import stream_with_tools
+                    from ..tools.tool_round import tool_round_limit
                     log.debug(f"Using stream_with_tools for tool format: {llm_bawt.tool_format}")
 
                     adapter = getattr(llm_bawt, 'adapter', None)
@@ -388,6 +389,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         config=llm_bawt.config,
                         user_id=llm_bawt.user_id,
                         bot_id=llm_bawt.bot_id,
+                        max_iterations=tool_round_limit(llm_bawt.config, llm_bawt._ha_mode),
                         tool_format=llm_bawt.tool_format,
                         adapter=adapter,
                         tool_call_details=tool_call_details_holder,

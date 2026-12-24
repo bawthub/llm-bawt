@@ -268,9 +268,9 @@ class TestScopedContextProofs:
 # ──────────────────────────────────────────────────────────────────────────
 
 class TestDispatchSetsOverrideFresh:
-    """Both dispatch paths must set _session_id_override EVERY turn.
+    """The turn worker must set _session_id_override EVERY turn.
 
-    A cached LLMBawt instance survives across turns; if a path ever stops
+    A cached LLMBawt instance survives across turns; if it ever stops
     assigning the override, a scoped turn would leak its thread into the
     next continuous turn. Source-level guard, mirroring the TASK-284
     detection-parity pattern.
@@ -278,8 +278,7 @@ class TestDispatchSetsOverrideFresh:
 
     ASSIGN = re.compile(r"llm_bawt\._session_id_override\s*=")
     SITES = [
-        "llm_bawt/service/turn_stream_worker.py",   # streaming dispatch
-        "llm_bawt/service/chat_nonstream.py",   # non-streaming dispatch
+        "llm_bawt/service/turn_stream_worker.py",
     ]
 
     @pytest.mark.parametrize("rel", SITES)

@@ -12,7 +12,7 @@ import pytest
 from llm_bawt.bots import StreamingTTSScrubber
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.service.turn_terminal_finalize import (
-    NonstreamTerminalMetadata, commit_nonstream_terminal, prepare_terminal_content, project_execution_terminal,
+    prepare_terminal_content, project_execution_terminal,
 )
 from tests.test_turn_terminal_protocol import insert_turn, protocol, read
 from tests.test_turn_termination import finalizer_context
@@ -226,58 +226,6 @@ def test_terminal_preparation_has_no_history_side_effect_and_preserves_tool_inpu
     llm.finalize_response.assert_not_called()
 
 
-def test_nonstream_worker_commits_full_snapshot_without_mutable_history(protocol, stream_case):
-    ctx, _, _, _, _ = stream_case
-    result = commit_nonstream_terminal(
-        ctx.svc, ctx.llm_bawt, ctx.terminal_follower, status="ok", end_reason="question",
-        response_text=" answer ", tool_context="[Read]\nresult",
-        attachments=[{"asset_id": "image"}], reasoning="reasoning",
-        completion_fields={"question_id": "question", "approval_id": "approval"},
-    )
-    assert result.won
-    frozen = result.snapshot
-    assert frozen["response_text"] == "answer" and frozen["reasoning"] == "reasoning"
-    assert frozen["history_session_id"] == ctx.terminal_history_session_id
-    assert frozen["attachments"] == [{"asset_id": "image"}]
-    assert frozen["completion"]["question_id"] == "question"
-    assert frozen["completion"]["approval_id"] == "approval"
-    assert frozen["completion"]["token_usage"]["input_tokens"] == 7
-    assert frozen == snapshot(protocol, ctx)
-    ctx.svc._turn_log_store.update_turn.assert_not_called()
-    ctx.llm_bawt.finalize_response.assert_not_called()
-    ctx.terminal_follower.close.assert_called_once()
-
-
-def test_nonstream_stop_winner_does_not_prepare_a_losing_client_result(protocol, stream_case):
-    ctx, _, _, _, _ = stream_case
-    winner = protocol.interrupt(
-        ctx.turn_log_id, status="aborted", end_reason="aborted", response_text="winner partial",
-    ).snapshot
-    ctx.svc._resolve_turn_token_usage.side_effect = AssertionError("no stale usage")
-    result = commit_nonstream_terminal(
-        ctx.svc, ctx.llm_bawt, ctx.terminal_follower, status="ok", end_reason="stop",
-        response_text="losing reply",
-    )
-    assert not result.won and result.snapshot == winner
-    ctx.svc._extract_agent_backend_tool_calls.assert_not_called()
-    ctx.svc._resolve_turn_token_usage.assert_not_called()
-
-
-def test_nonstream_unbound_cancellation_never_reads_a_cached_result(protocol, stream_case):
-    ctx, _, _, _, _ = stream_case
-    turn = insert_turn(protocol.engine, unbound=True)
-    follower = Mock(protocol=protocol, lease=protocol.claim(turn))
-    ctx.svc._resolve_turn_token_usage.side_effect = AssertionError("no previous usage")
-    result = commit_nonstream_terminal(
-        ctx.svc, ctx.llm_bawt, follower, status="aborted", end_reason="aborted",
-    )
-    assert result.snapshot["history_disposition"] == "unbound"
-    assert result.snapshot["response_text"] == ""
-    assert result.snapshot["completion"]["token_usage"] is None
-    ctx.svc._extract_agent_backend_tool_calls.assert_not_called()
-    follower.close.assert_called_once()
-
-
 def test_unbound_stream_failure_never_prepares_cached_usage_or_invents_history(protocol, stream_case):
     ctx, finalizer, project, _, _ = stream_case
     turn = insert_turn(protocol.engine, unbound=True)
@@ -293,38 +241,6 @@ def test_unbound_stream_failure_never_prepares_cached_usage_or_invents_history(p
     assert frozen["completion"]["error_text"] == "session bind failed"
     project.assert_called_once()
     ctx.svc._resolve_turn_token_usage.assert_not_called()
-
-
-def test_normal_nonstream_metadata_reuses_deduplicated_approval_and_question_effects():
-    svc = SimpleNamespace(
-        _tool_approval_policy_store=Mock(),
-        _pending_question_store=Mock(**{"supersede_awaiting_for_scope.return_value": []}),
-    )
-    metadata = NonstreamTerminalMetadata(
-        svc, SimpleNamespace(session_id="old"), turn_id="turn", trigger_message_id="user",
-        bot_id="bot", user_id="owner", loop=None,
-    )
-    metadata._publish_event_direct = Mock()
-    approval = {
-        "event": "approval_required", "tool_use_id": "approval", "tool_name": "Bash",
-        "arguments": {"command": "test"}, "provider": "claude-code",
-    }
-    question = {
-        "event": "await_tool_result", "tool_use_id": "question", "tool_name": "AskUserQuestion",
-        "arguments": {}, "provider": "claude-code",
-    }
-    for item in [approval, approval, question, question]:
-        metadata.observe(item, session_id="final-bound-session")
-    svc._tool_approval_policy_store.record_request.assert_called_once()
-    assert svc._tool_approval_policy_store.record_request.call_args.kwargs["session_id"] == "final-bound-session"
-    svc._pending_question_store.upsert_awaiting.assert_called_once()
-    assert metadata._publish_event_direct.call_count == 2
-    svc._pending_question_store.get.return_value = None
-    assert metadata.frozen_fields() == {
-        "question_id": "question", "approval_id": "approval", "approval_persist_failed": None,
-    }
-    svc._pending_question_store.get.return_value = SimpleNamespace(live_deadline=1, status="answered")
-    assert metadata.frozen_fields()["question_id"] is None
 
 
 def test_acknowledged_projection_waits_behind_prior_live_events(monkeypatch):
@@ -393,22 +309,13 @@ def test_the_ending_records_which_tools_the_turn_was_offered(protocol, stream_ca
     assert payload["advertised_tools"] == {"tools": ["search"], "tool_search_lists": []}
 
 
-@pytest.mark.parametrize("stream", [True, False])
-def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case, stream):
+def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case):
     """Delivery retry reads this to resend a turn a bridge restart cut off."""
     from agent_bridge.abort_contract import HOST_SHUTDOWN
     from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
 
     ctx, finalizer, _, _, _ = stream_case
-    if stream:
-        ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN
-        finalizer.finalize(prepared_messages=[])
-    else:
-        metadata = NonstreamTerminalMetadata(
-            ctx.svc, None, turn_id=ctx.turn_log_id, trigger_message_id=None, bot_id="b", user_id="u", loop=None)
-        metadata.observe({"event": "turn_cancelled", "abort_cause": HOST_SHUTDOWN}, session_id=None)
-        commit_nonstream_terminal(
-            ctx.svc, ctx.llm_bawt, ctx.terminal_follower, status="aborted", end_reason="aborted",
-            response_text="partial", abort_cause=metadata.abort_cause)
+    ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN
+    finalizer.finalize(prepared_messages=[])
     row = read(protocol.engine, ctx.turn_log_id)
     assert row.status == "aborted" and restart_abort_cause(row) == HOST_SHUTDOWN

@@ -56,23 +56,6 @@ def test_tool_loop_details_flag_failed_and_successful_calls():
     assert [d["is_error"] for d in details] == [True, False]
 
 
-def test_record_completed_passes_failure_flag_to_end():
-    coordinator = ToolEventCoordinator.__new__(ToolEventCoordinator)
-    coordinator.start = Mock()
-    coordinator.end = Mock()
-    coordinator.record_completed(
-        [
-            {"tool": "time", "parameters": {}, "result": ERROR, "is_error": True},
-            {"tool": "time", "parameters": {}, "result": OK, "is_error": False},
-            # Details from older producers carry no flag: stay unknown.
-            {"tool": "time", "parameters": {}, "result": OK},
-        ],
-        turn_id="t", trigger_message_id="m", bot_id="b", user_id="u",
-    )
-    flags = [call.args[0]["is_error"] for call in coordinator.end.call_args_list]
-    assert flags == [True, False, None]
-
-
 def test_end_persists_failure_flag():
     coordinator = ToolEventCoordinator.__new__(ToolEventCoordinator)
     coordinator.store = Mock()

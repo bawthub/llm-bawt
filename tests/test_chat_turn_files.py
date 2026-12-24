@@ -64,7 +64,7 @@ def _note(*ids, bot=None, **kwargs):
 
 def _prepared(monkeypatch, message, *, stream, bot="helper"):
     """The arguments a chat bot's turn hands to prepare_messages_for_query."""
-    service = _service(Mock(return_value=("ok", "", [])), model_type="openai")
+    service = _service(Mock(return_value=["ok"]), model_type="openai")
     llm = service._get_llm_bawt.return_value
     request = _request().model_copy(update={"messages": [message], "bot_id": bot, "stream": stream})
     if not stream:

@@ -115,7 +115,7 @@ def test_agent_nonstream_initial_and_final_history_http_owner_provenance(world, 
             backend = client.get_short_term_manager()
             history = HistoryManager(SimpleNamespace(), config, db_backend=backend,
                                      bot_id="fixture_owner", user_id="fixture_user")
-            service = _service(Mock(return_value=("reset answer", "", [])))
+            service = _service(Mock(return_value=["reset answer"]))
             llm = service._get_llm_bawt.return_value
             llm.history_manager = history
             llm.bot.slug, llm.user_id = "fixture_owner", "fixture_user"

@@ -22,7 +22,7 @@ __all__ = ["_isolate"]
     ("  /new\nKeep this task  ", "task answer"),
 ])
 def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answer):
-    query = Mock(return_value=("task answer", "", []))
+    query = Mock(return_value=["task answer"])
     service = _service(query, model_type="openai")
     llm = service._get_llm_bawt.return_value
     llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
@@ -61,7 +61,7 @@ def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answe
 
 
 def test_explicit_chat_thread_treats_new_as_literal_prompt():
-    query = Mock(return_value=("literal answer", "", []))
+    query = Mock(return_value=["literal answer"])
     service = _service(query, model_type="openai")
     llm = service._get_llm_bawt.return_value
     service._rotate_chat_session = Mock(side_effect=AssertionError("rotated unrelated active thread"))

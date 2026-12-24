@@ -27,7 +27,6 @@ from llm_bawt.mcp_server.task_association import (
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service import (
     bridge_down_alert,
-    chat_nonstream,
     chat_response_adapter,
     chat_streaming,
     scheduler,
@@ -285,8 +284,7 @@ def _chat_request(user, **extra):
 
 
 @pytest.mark.parametrize(("named", "expected"), REQUEST_USER)
-@pytest.mark.parametrize("stream", [False, True])
-def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, stream, named, expected):
+def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, named, expected):
     authors = []
 
     def author(user):
@@ -294,20 +292,13 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
         raise _Seen
 
     monkeypatch.setattr(AuthorReference, "user", author)
-    for module in (chat_nonstream, chat_streaming):
-        monkeypatch.setattr(module, "validate_inter_bot_claim", lambda *_a: None)
-        monkeypatch.setattr(module, "continuation_author", lambda _request: None)
+    monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_a: None)
+    monkeypatch.setattr(chat_streaming, "continuation_author", lambda _request: None)
     service = SimpleNamespace(config=UNSET, _default_bot="helper")
 
-    async def run():
-        request = _chat_request(named, stream=stream)
-        if stream:
-            await chat_streaming.ChatStreamingMixin._start_turn(service, request, terminal_scope=None)
-        else:
-            await chat_nonstream.ChatNonStreamMixin._chat_completion(service, request, terminal_scope=None)
-
     with pytest.raises(_Seen):
-        asyncio.run(run())
+        asyncio.run(chat_streaming.ChatStreamingMixin._start_turn(
+            service, _chat_request(named), terminal_scope=None))
     assert authors == [expected]
 
 

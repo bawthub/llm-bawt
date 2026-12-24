@@ -132,38 +132,7 @@ def test_stream_disconnect_during_persist_settles_the_late_lease(monkeypatch):
 
     asyncio.run(main())
     assert order == [("admitted", lease), "abandoned", "closed"]
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
-
-
-def test_nonstream_cancel_during_persist_settles_the_late_lease(monkeypatch):
-    service, _ = _stream(monkeypatch, claim=None)
-    monkeypatch.setattr("llm_bawt.service.chat_nonstream.admit_ordinary_agent_turn",
-                        lambda *a, **k: None)
-    monkeypatch.setattr("llm_bawt.service.chat_nonstream.turn_admission_claim", lambda *_: None)
-    lease = SimpleNamespace(assistant_message_id=None)
-    gate = Gate(result=lease)
-    service._persist_turn_log = gate
-    order: list = []
-    _record_scope(monkeypatch, order)
-    request = ChatCompletionRequest(
-        bot_id="caid", user="fixture-user", model="test-model", stream=False,
-        messages=[ChatMessage(role="user", content="hi")],
-        user_message_id="00000000-0000-4000-8000-000000000002",
-    )
-
-    async def main():
-        task = asyncio.create_task(service.chat_completion(request))
-        await gate.wait_entered()
-        task.cancel()
-        await _spin()
-        assert not task.done() and order == []
-        gate.release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(main())
-    assert order == [("admitted", lease), "abandoned", "closed"]
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()
 
 
 def test_anyio_level_cancellation_drains_without_spinning(monkeypatch):
@@ -224,7 +193,7 @@ def test_stream_disconnect_during_legacy_persist_closes_the_open_row(monkeypatch
     close = service._turn_log_store.abandon_open_legacy_turn
     close.assert_called_once()
     assert close.call_args.args[0].startswith("turn-")
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()
 
 
 def test_nonstream_fresh_session_prep_leaves_the_loop_free(monkeypatch):
@@ -233,9 +202,9 @@ def test_nonstream_fresh_session_prep_leaves_the_loop_free(monkeypatch):
     # a caller that leaves meanwhile must not orphan the admitted row.
     service, _ = _stream(monkeypatch, claim=None)
     service._get_llm_bawt.return_value.client.model_definition = {"type": "fixture-chat"}
-    monkeypatch.setattr("llm_bawt.service.chat_nonstream.admit_ordinary_agent_turn",
+    monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn",
                         lambda *a, **k: None)
-    monkeypatch.setattr("llm_bawt.service.chat_nonstream.turn_admission_claim", lambda *_: None)
+    monkeypatch.setattr("llm_bawt.service.chat_streaming.turn_admission_claim", lambda *_: None)
     lease = SimpleNamespace(assistant_message_id=None)
     service._persist_turn_log = lambda **_k: lease
     gate = Gate(result=None)
@@ -271,7 +240,7 @@ def test_nonstream_fresh_session_prep_leaves_the_loop_free(monkeypatch):
     asyncio.run(main())
     assert seen == ["fixture-caller"]
     assert order == [("admitted", lease), "abandoned", "closed"]
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()
 
 
 def test_anyio_disconnect_during_new_prep_settles_the_admitted_row(monkeypatch):
@@ -311,4 +280,4 @@ def test_anyio_disconnect_during_new_prep_settles_the_admitted_row(monkeypatch):
 
     anyio.run(main)
     assert order == [("admitted", lease), "abandoned", "closed"]
-    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()

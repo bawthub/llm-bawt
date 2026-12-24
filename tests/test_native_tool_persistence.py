@@ -161,19 +161,3 @@ def test_end_storage_failure_keeps_exact_continuation_and_bounded_unavailable_ev
     assert end["result_meta"]["record_id"] is None
     assert "tool_result_payload" not in end
     assert rig.ctx.tool_start_persist_failures == 0
-
-
-def test_nonstream_replay_uses_the_same_lossless_store(durable_rig):
-    rig = durable_rig
-    output = "\t" + "unicode Ω 雪\n" * 400 + " tail \n"
-    rig.coordinator.record_completed(
-        [{"tool": "GetLiveContext", "call_id": "replayed", "result": output}],
-        turn_id=rig.ctx.turn_log_id, trigger_message_id=rig.ctx.trigger_message_id,
-        bot_id=rig.ctx.bot_id, user_id=rig.ctx.user_id,
-    )
-    (row,) = _rows(rig)
-    assert row.result_text == output[:2_000]
-    page = rig.coordinator.store.page(
-        row.id, bot_id=rig.ctx.bot_id, user_id=rig.ctx.user_id, offset=0, limit=len(output),
-    )
-    assert page is not None and page.content == output

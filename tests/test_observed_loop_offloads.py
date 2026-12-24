@@ -9,7 +9,6 @@ from fastapi import FastAPI
 
 from llm_bawt.service import (
     api,
-    chat_nonstream,
     chat_streaming,
     stream_execution_selection,
 )
@@ -46,7 +45,7 @@ async def _while_blocked(start, *, complete=lambda: None):
 
 @pytest.mark.parametrize("stream", [True, False])
 def test_chat_lazy_history_initialization_keeps_loop_runnable(monkeypatch, stream):
-    class Chat(chat_streaming.ChatStreamingMixin, chat_nonstream.ChatNonStreamMixin):
+    class Chat(chat_streaming.ChatStreamingMixin):
         config = SimpleNamespace(DEFAULT_USER="fixture-user")
         _default_bot = "fixture-bot"
         _turn_log_store = None
@@ -54,7 +53,6 @@ def test_chat_lazy_history_initialization_keeps_loop_runnable(monkeypatch, strea
         def _resolve_request_model(self, *_):
             return "fixture-model", []
 
-    monkeypatch.setattr(chat_nonstream, "validate_inter_bot_claim", lambda *_: None)
     monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_: None)
     monkeypatch.setattr(stream_execution_selection, "select_stream_execution",
                         lambda *_: ("fixture-model", [], None, None))
@@ -76,23 +74,18 @@ def test_chat_lazy_history_initialization_keeps_loop_runnable(monkeypatch, strea
     asyncio.run(_while_blocked(start, complete=stop_after_lookup))
 
 
-@pytest.mark.parametrize("stream", [True, False])
-def test_inter_bot_claim_validation_keeps_loop_runnable(monkeypatch, stream):
+def test_inter_bot_claim_validation_keeps_loop_runnable(monkeypatch):
     """TASK-2802: claim validation (sync MCP get_session, DB reads) runs off the loop."""
-    class Chat(chat_streaming.ChatStreamingMixin, chat_nonstream.ChatNonStreamMixin):
+    class Chat(chat_streaming.ChatStreamingMixin):
         config = SimpleNamespace(DEFAULT_USER="fixture-user")
         _default_bot = "fixture-bot"
         _turn_log_store = None
 
     async def start(blocking):
-        monkeypatch.setattr(chat_nonstream, "validate_inter_bot_claim", lambda *_: blocking())
         monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_: blocking())
         req = ChatCompletionRequest(model="fixture-model", messages=[{"role": "user", "content": "hello"}])
         with pytest.raises(_Done):
-            if stream:
-                await Chat()._start_turn(req, terminal_scope=None)
-            else:
-                await Chat()._chat_completion(req, terminal_scope=None)
+            await Chat()._start_turn(req, terminal_scope=None)
 
     def stop_after_claim():
         raise _Done

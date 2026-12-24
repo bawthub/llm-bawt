@@ -23,7 +23,7 @@ __all__ = ["_isolate"]
 ])
 def test_nonstream_follow_up_transport_preserves_task_and_visible_command(monkeypatch, provider, command):
     task = command.lstrip()[len("/new"):].strip()
-    execute = Mock(return_value=("unchanged task answer", "", []))
+    execute = Mock(return_value=["unchanged task answer"])
     service = _service(execute)
     bawt = service._get_llm_bawt.return_value
     bawt.bot.agent_backend = provider

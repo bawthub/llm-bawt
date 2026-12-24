@@ -4,7 +4,6 @@ Core orchestrator that composes focused mixins:
 - InstanceManagerMixin  — model/bot instance management
 - TurnLifecycleMixin    — turn persistence + generation cancellation
 - ChatStreamingMixin    — streaming chat completions + bridge
-- ChatNonStreamMixin    — non-streaming (stream=false) chat completions
 - BackgroundTasksMixin  — background task processing
 """
 
@@ -19,7 +18,6 @@ from urllib.parse import urlparse
 from ..utils.bot_identity import configured_default_bot_id, optional_default_bot_id
 from ..utils.config import Config
 from .background_tasks import BackgroundTasksMixin
-from .chat_nonstream import ChatNonStreamMixin
 from .chat_streaming import ChatStreamingMixin
 from .instance_manager import InstanceManagerMixin
 from .logging import get_service_logger
@@ -99,7 +97,6 @@ class BackgroundService(
     InstanceManagerMixin,
     TurnLifecycleMixin,
     ChatStreamingMixin,
-    ChatNonStreamMixin,
     BackgroundTasksMixin,
 ):
     """

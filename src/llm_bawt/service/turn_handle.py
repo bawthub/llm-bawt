@@ -31,7 +31,8 @@ class TurnHandle:
     async def next(self) -> Any:
         """The next item: text, an event dict, an Exception, or None at the end.
 
-        An Exception is the last item. Safe to cancel, so callers may time out.
+        Nothing but the end follows an Exception. Safe to cancel, so callers
+        may time out.
         """
         return None if self.context is None else await self.context.chunk_queue.get()
 
@@ -42,10 +43,17 @@ class TurnHandle:
             if isinstance(item, Exception):
                 return
 
-    async def wait(self) -> None:
-        """Return once the turn has produced its last item."""
-        async for _ in self.items():
-            pass
+    async def wait(self) -> Exception | None:
+        """Return once the turn has ended and its row says how; its failure, if any.
+
+        Unlike :meth:`items`, this reads past a failure to the end marker, which
+        the worker queues only after it has recorded the outcome.
+        """
+        failure = None
+        while (item := await self.next()) is not None:
+            if isinstance(item, Exception):
+                failure = item
+        return failure
 
 
 def is_execution_item(item: Any) -> bool:

@@ -126,7 +126,7 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
             backend = client.get_short_term_manager()
             history = HistoryManager(SimpleNamespace(), config, db_backend=backend,
                                      bot_id="fixture_owner", user_id="fixture_user")
-            service = _service(Mock(return_value=("task answer", "", [])), model_type="openai")
+            service = _service(Mock(return_value=["task answer"]), model_type="openai")
             llm = service._get_llm_bawt.return_value
             llm.history_manager = history
             llm.bot.slug, llm.user_id = "fixture_owner", "fixture_user"

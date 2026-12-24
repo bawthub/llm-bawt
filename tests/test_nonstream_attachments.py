@@ -9,7 +9,7 @@ import pytest
 
 from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.models.message import Message
-from llm_bawt.service import stream_request_attachments, turn_attachments
+from llm_bawt.service import chat_streaming, stream_request_attachments, turn_attachments
 from llm_bawt.service.schemas import ChatMessage
 from tests.test_nonstream_turn_execution import _isolate, _request, _service  # noqa: F401
 
@@ -46,7 +46,7 @@ def store(monkeypatch):
 
 
 def _run(message, *, model_type="openai", bot="caid", backend=None):
-    execute = Mock(return_value=("a robot", "", []))
+    execute = Mock(return_value=["a robot"])
     service = _service(execute, model_type=model_type)
     llm = service._get_llm_bawt.return_value
     llm.client._backend_name = backend
@@ -64,7 +64,7 @@ def test_chat_bot_sees_and_keeps_the_image(store, message, asset):
     prepared, executed = _run(message)
     assert [(i["mimeType"], i["content"]) for i in prepared.kwargs["user_attachments"]] == [("image/png", PNG)]
     assert prepared.kwargs["attachments"] == [{"asset_id": asset, "kind": "image"}]
-    assert executed.kwargs["attachments"] is None  # agent bridges only
+    assert "attachments" not in executed.kwargs  # agent bridges only
 
 
 def test_private_bot_image_is_never_stored(store):
@@ -86,9 +86,7 @@ def test_text_turn_touches_neither_store_nor_tags(monkeypatch):
 
 
 def test_agent_bot_gets_the_image_and_the_original_file(store, monkeypatch):
-    from llm_bawt.service import chat_nonstream
-
-    monkeypatch.setattr(chat_nonstream, "admit_ordinary_agent_turn", lambda *_a, **_k: None)
+    monkeypatch.setattr(chat_streaming, "admit_ordinary_agent_turn", lambda *_a, **_k: None)
     _, executed = _run(
         ChatMessage(role="user", content="what is this?", attachment_ids=["ma_1"]),
         model_type="claude-code", backend="claude-code")

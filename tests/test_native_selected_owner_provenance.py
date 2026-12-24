@@ -10,7 +10,6 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -375,66 +374,6 @@ def test_concurrent_history_contexts_are_isolated_and_restore_parent(signer):
         two = pool.submit(run, OTHER_SID, "turn-" + "b" * 32)
         assert one.result(timeout=15) == [SID, SID]
         assert two.result(timeout=15) == [OTHER_SID, OTHER_SID]
-    assert service_codec._runtime_turn.get() is None
-
-
-@pytest.mark.parametrize("failure", [None, "initial", "execute", "final"])
-def test_native_nonstream_scopes_inside_executor_only(signer, monkeypatch, failure):
-    # Existing harness is constructor-free and uses only request-local mocks;
-    # no imported autouse fixture or production admission contract is replaced.
-    from tests.test_nonstream_turn_execution import _service
-    from llm_bawt.service import chat_nonstream
-
-    monkeypatch.setattr(chat_nonstream, "get_bot", lambda _bot: None)
-    service = _service(Mock(return_value=("answer", "", [])), model_type="openai")
-    llm = service._get_llm_bawt.return_value
-    owner_llm = _llm()
-    llm.bot_id, llm.user_id, llm.history_manager = BOT, USER, owner_llm.history_manager
-    caller_thread = threading.get_ident()
-    observed, exits = [], []
-    bind = service_codec.bind_service_turn
-
-    @contextmanager
-    def track(capability, **kwargs):
-        try:
-            with bind(capability, **kwargs):
-                yield
-        finally:
-            exits.append((threading.get_ident(), service_codec._runtime_turn.get()))
-
-    monkeypatch.setattr(service_codec, "bind_service_turn", track)
-
-    def record(phase):
-        assert threading.get_ident() != caller_thread
-        observed.append((phase, service_codec._runtime_turn.get()))
-        if failure == phase:
-            raise RuntimeError("fixture failure")
-
-    def prepare(*args, **kwargs):
-        record("initial")
-        return [Message(role="user", content="hello")]
-
-    def execute(*args, **kwargs):
-        record("execute")
-        assert kwargs["task_turn_capability"] is None  # never a native inference kwarg
-        return "answer", "", []
-
-    llm.prepare_messages_for_query.side_effect = prepare
-    llm.execute_llm_query = execute
-    service._finalize_turn.side_effect = lambda **kwargs: record("final")
-    request = _proven_request()
-    if failure:
-        with pytest.raises(Exception, match="fixture failure"):
-            asyncio.run(service.chat_completion(request))
-    else:
-        asyncio.run(service.chat_completion(request))
-    assert observed[0][0] == "initial" and observed[0][1] is not None
-    if any(phase == "execute" for phase, _ in observed):
-        assert dict(observed)["execute"] is None
-    if any(phase == "final" for phase, _ in observed):
-        assert dict(observed)["final"] == observed[0][1]
-    assert request._http_selected_session_owner is None
-    assert exits and all(thread_id != caller_thread and restored is None for thread_id, restored in exits)
     assert service_codec._runtime_turn.get() is None
 
 

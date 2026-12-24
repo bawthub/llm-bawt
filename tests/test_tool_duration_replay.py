@@ -1,4 +1,4 @@
-"""Replayed non-stream tool calls have no measured duration (TASK-2292)."""
+"""A tool call keeps the duration measured from its start (TASK-2292)."""
 from __future__ import annotations
 
 from sqlalchemy.pool import StaticPool
@@ -20,16 +20,6 @@ def _engine():
 def _rows(engine):
     with Session(engine) as session:
         return {r.call_id: r for r in session.exec(select(ToolCallRecord)).all()}
-
-
-def test_replayed_call_stores_null_duration_not_zero():
-    engine = _engine()
-    ToolEventCoordinator(engine).record_completed(
-        [{"tool": "time", "call_id": "replayed", "parameters": {}, "result": "ok"}],
-        turn_id="turn-1", trigger_message_id="m", bot_id="b", user_id="u",
-    )
-    row = _rows(engine)["replayed"]
-    assert row.ended_at is not None and row.duration_ms is None
 
 
 def test_measured_call_keeps_its_duration():

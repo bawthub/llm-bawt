@@ -580,7 +580,7 @@ def test_heartbeat_renews_live_claim(monkeypatch):
     assert renewals == [("delivery-1", "claim-1")]
 
 
-def test_agent_client_threads_stable_request_and_timeout_into_config(monkeypatch):
+def test_agent_client_threads_the_stable_request_id_into_config(monkeypatch):
     from llm_bawt.clients.agent_backend_client import AgentBackendClient
 
     captured = {}
@@ -597,44 +597,11 @@ def test_agent_client_threads_stable_request_and_timeout_into_config(monkeypatch
     result = _run(client._chat_full(
         "hello",
         bridge_request_id="req_delivery_abc",
-        bridge_timeout_seconds=7200,
     ))
 
     assert result.text == "ok"
     assert captured["request_id"] == "req_delivery_abc"
-    assert captured["timeout_seconds"] == 7200
-    assert client._bot_config["timeout_seconds"] == 600
-
-
-def test_agent_client_query_threads_bridge_event_callback_without_running_loop():
-    from llm_bawt.clients.agent_backend_client import AgentBackendClient
-    from llm_bawt.models.message import Message
-
-    captured = {}
-    callback_events = []
-    callback = callback_events.append
-
-    class Backend:
-        async def chat_full(self, prompt, config):
-            captured.update(config)
-            config["event_callback"]({"event": "tool_call", "name": "Read"})
-            return SimpleNamespace(text="ok")
-
-    client = AgentBackendClient.__new__(AgentBackendClient)
-    client._bot_config = {"bot_id": "loopy"}
-    client._backend = Backend()
-    client.last_result = None
-
-    response = client.query(
-        [Message(role="user", content="inspect")],
-        bridge_request_id="req_delivery_callback",
-        bridge_event_callback=callback,
-    )
-
-    assert response == "ok"
-    assert captured["request_id"] == "req_delivery_callback"
-    assert captured["event_callback"] is callback
-    assert callback_events == [{"event": "tool_call", "name": "Read"}]
+    assert "request_id" not in client._bot_config  # shared config untouched
 
 
 def test_failed_delivery_response_is_non_2xx_with_stable_id():

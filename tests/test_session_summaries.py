@@ -400,14 +400,13 @@ class TestMaybeSummarizeOnNew:
 
 class TestCallSiteGuards:
     def test_summarize_before_seed_in_shared_reset_execution(self):
-        """Both dispatch paths invoke one summarize-before-seed executor."""
+        """The dispatch path invokes the summarize-before-seed executor."""
         executor = (SRC / "llm_bawt/service/session_lifecycle/execution.py").read_text()
         assert executor.index("service._maybe_summarize_on_new(") < executor.index(
             "seed = maybe_build_session_seed("
         )
-        for path in ("chat_streaming.py", "chat_nonstream.py"):
-            text = (SRC / "llm_bawt/service" / path).read_text()
-            assert "NewSessionExecution.prepare_agent(" in text
+        text = (SRC / "llm_bawt/service/chat_streaming.py").read_text()
+        assert "NewSessionExecution.prepare_agent(" in text
 
     def test_chat_new_summarizes_before_rotation(self):
         text = (SRC / "llm_bawt/service/session_lifecycle/execution.py").read_text()
@@ -415,11 +414,10 @@ class TestCallSiteGuards:
         assert branch.index("_maybe_summarize_on_new") < branch.index(
             "_rotate_chat_session"
         )
-        # Both paths offload the call to a worker thread (TASK-2541, TASK-3761)
+        # The call is offloaded to a worker thread (TASK-2541, TASK-3761)
         # so the event loop never blocks on the summary.
-        for path in ("chat_streaming.py", "chat_nonstream.py"):
-            text = (SRC / "llm_bawt/service" / path).read_text()
-            assert re.search(r"await run_in_thread\(\s*NewSessionExecution\.prepare_chat,", text), path
+        text = (SRC / "llm_bawt/service/chat_streaming.py").read_text()
+        assert re.search(r"await run_in_thread\(\s*NewSessionExecution\.prepare_chat,", text)
 
     def test_job_routes_thread_windows_through_common_unit(self):
         """summarize_eligible_sessions must call summarize_thread for

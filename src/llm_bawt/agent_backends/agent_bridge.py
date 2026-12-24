@@ -394,15 +394,6 @@ class AgentBridgeBackend(AgentBackend):
         upstream_model: str = ""
         token_usage: dict[str, Any] = {}
         termination_reason = "completed"
-        event_callback = config.get("event_callback")
-
-        def _notify_event(item: dict[str, Any]) -> None:
-            if not callable(event_callback):
-                return
-            try:
-                event_callback(item)
-            except Exception:
-                logger.debug("agent event callback failed", exc_info=True)
 
         import queue as queue_mod
 
@@ -815,7 +806,6 @@ class AgentBridgeBackend(AgentBackend):
                                 }
                                 if resume is not None:
                                     tool_item["ts"] = event.timestamp.timestamp()
-                                _notify_event(tool_item)
                                 result_queue.put(tool_item)
 
                             elif event.kind == AgentEventKind.TOOL_END:
@@ -862,7 +852,6 @@ class AgentBridgeBackend(AgentBackend):
                                     }
                                     if resume is not None:
                                         tool_item["ts"] = event.timestamp.timestamp()
-                                    _notify_event(tool_item)
                                     result_queue.put(tool_item)
 
                             elif event.kind == AgentEventKind.LLM_RESPONSE:
@@ -870,7 +859,6 @@ class AgentBridgeBackend(AgentBackend):
                                 meta = event.raw if isinstance(event.raw, dict) else {}
                                 if meta.get("response_id"):
                                     response_item = {"event": "llm_response", **meta}
-                                    _notify_event(response_item)
                                     result_queue.put(response_item)
 
                             elif event.kind == AgentEventKind.TOOL_EXECUTING:

@@ -477,29 +477,6 @@ def test_balance_update_for_turn_id_reads_nothing_without_a_database():
 
 
 @pytest.mark.asyncio
-async def test_nonstream_turn_complete_carries_the_committed_balance(monkeypatch):
-    from types import SimpleNamespace
-
-    from llm_bawt.service.chat_nonstream import ChatNonStreamMixin
-    from llm_bawt.service.usage import balance as balance_module
-
-    published = []
-
-    class Subscriber:
-        async def publish_tool_event(self, _bot, _user, event):
-            published.append(event)
-
-    monkeypatch.setattr(balance_module, "balance_update_for_turn_id",
-                        lambda engine, turn_id: {"engine": engine, "turn": turn_id})
-    service = SimpleNamespace(_redis_subscriber=Subscriber(), _turn_log_store=SimpleNamespace(engine="db"))
-    for kind in ("text_delta", "turn_complete"):
-        await ChatNonStreamMixin._publish_nonstream_turn_event(
-            service, bot_id="b", user_id="u", event={"_type": kind, "turn_id": "T"})
-    assert "balance_update" not in published[0]
-    assert published[1]["balance_update"] == {"engine": "db", "turn": "T"}
-
-
-@pytest.mark.asyncio
 async def test_abort_snapshot_turn_complete_carries_the_committed_balance(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

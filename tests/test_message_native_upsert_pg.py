@@ -233,7 +233,7 @@ def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, ri
     runtime = http_runtime
     agent = kind.startswith("agent")
     command = "/help" if agent else "/new task" if kind.endswith("-task") else "/new"
-    service = _service(Mock(return_value=("answer", "", [])), model_type="claude-code" if agent else "openai")
+    service = _service(Mock(return_value=["answer"]), model_type="claude-code" if agent else "openai")
     llm = service._get_llm_bawt.return_value
     llm.history_manager = runtime.history
     llm.bot.slug, llm.user_id = rig.bot, rig.user
@@ -387,10 +387,10 @@ def test_agent_error_cancel_scope_cleanup_with_real_initial_write(http_runtime, 
         if end == "error":
             raise RuntimeError("inference failed")
         _kwargs["turn_execution"].cancel_event.set()
-        return "cancelled answer", "", []
+        return ["cancelled answer"]
 
     llm.prepare_messages_for_query.side_effect = prepare
-    llm.execute_llm_query.side_effect = execute
+    llm.client.stream_raw = execute
     request = _claimed(_request()).model_copy(update={
         "bot_id": rig.bot, "user": rig.user, "session_id": rig.session_id,
         "user_message_id": str(uuid.uuid4()), "inter_bot_turn_id": "turn-delivery-" + uuid.uuid4().hex,
@@ -404,7 +404,8 @@ def test_agent_error_cancel_scope_cleanup_with_real_initial_write(http_runtime, 
         assert response.choices[0].finish_reason == "cancelled"
     assert len(measured) == 1
     one_upsert(measured[0])
-    service._finalize_turn.assert_not_called()
+    finalized = [call.kwargs["status"] for call in service._finalize_turn.call_args_list]
+    assert finalized == ([] if end == "error" else ["aborted"])
     with capture_sql(rig.engine) as sql:
         runtime.client.add_message("assistant", "after failure", session_id=rig.session_id)
     assert len(sql) == 9 and sum(s.startswith("SET ") for s in sql) == 6, sql

@@ -157,7 +157,6 @@ class TerminalFollowerScope:
         self.store = store
         self.follower: TerminalFollower | None = None
         self._launched = False
-        self._inference_started = False
         self._closed = False
         self._on_close = None
         self._turn_id: str | None = None
@@ -191,17 +190,9 @@ class TerminalFollowerScope:
                 turn_id=follower.execution.turn_id, follower_lease=follower.lease,
             )
 
-    def begin_inference(self):
-        if self.follower is not None:
-            self.follower.check()
-        self.record_in_process_start()
-        self._inference_started = True
-
-    def fail_setup(self, error_text: str, *, from_worker: bool = False):
+    def fail_setup(self, error_text: str):
         """Fence an actual pre-launch failure; a prior Stop/owner still wins."""
-        if self.follower is None or (
-            self._launched and (not from_worker or self._inference_started)
-        ):
+        if self.follower is None or self._launched:
             return
         try:
             self.follower.protocol.commit(
@@ -223,7 +214,7 @@ class TerminalFollowerScope:
         turns close only while still open. Either way a prior Stop or another
         owner's outcome wins, and nothing launched is touched.
         """
-        if self._launched or self._inference_started or self._turn_id is None:
+        if self._launched or self._turn_id is None:
             return
         if self.follower is None:
             try:

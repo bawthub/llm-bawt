@@ -1,4 +1,4 @@
-"""TASK-3772: a provider error fails the chat turn, and non-streaming chat uses the bot's settings."""
+"""TASK-3772: a provider error fails the chat turn, and chat uses the bot's settings."""
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +26,6 @@ from tests.test_nonstream_turn_execution import (
 __all__ = ["_isolate"]
 
 HELLO = [Message(role="user", content="hi")]
-SETTINGS = {"temperature": 0.11, "top_p": 0.22}
 
 
 def _rate_limited(*_args, **_kwargs):
@@ -47,45 +46,13 @@ def _client(cls):
     return client
 
 
-def _bot(client, uses_tools=False):
-    bot = ServiceLLMBawt.__new__(ServiceLLMBawt)
-    bot.client, bot.bot_id, bot.user_id = client, "fern", "sample-user"
-    bot.bot = SimpleNamespace(uses_tools=uses_tools)
-    bot.tool_format, bot._ha_mode = ("native" if uses_tools else "none"), False
-    for name in ("search_client", "ha_native_client", "news_client", "web_fetch_client",
-                 "model_lifecycle", "adapter"):
-        setattr(bot, name, None)
-    bot.config = SimpleNamespace(TEMPERATURE=0.9, TOP_P=0.9, get_model_max_tokens=lambda _alias: 333)
-    bot._resolve_setting = lambda key, default: SETTINGS.get(key, default)
-    bot._get_tool_definitions = lambda: [object()]
-    return bot
-
-
-@pytest.fixture
-def tool_loop(monkeypatch):
-    core = "llm_bawt.service.core."
-    monkeypatch.setattr(core + "uses_tool_loop", lambda *_a, **_k: True)
-    monkeypatch.setattr(core + "warm_mcp_catalog", lambda *_a: None)
-    monkeypatch.setattr(core + "mcp_tool_kwargs", lambda *_a: {})
-    monkeypatch.setattr("llm_bawt.task_turn_context.mint_mcp_turn_identity", lambda *_a, **_k: None)
-    return monkeypatch
-
-
 @pytest.mark.parametrize("cls", [ResponsesClient, OpenAIClient])
 def test_jobs_still_get_error_text_and_chat_gets_a_failure(cls):
     client = _client(cls)
     text = client.query(HELLO, plaintext_output=True, stream=False)
     assert isinstance(text, ProviderErrorText) and text.startswith("ERROR: ") and "429" in text
-    with pytest.raises(FailedModelReply, match="slow down") as caught:
-        _bot(client).execute_llm_query(HELLO, plaintext_output=True, stream=False)
-    assert isinstance(caught.value.__cause__, openai.RateLimitError)
-    assert not str(caught.value).startswith("ERROR")
-
-
-def test_a_bot_may_say_error_itself():
-    client = _client(ResponsesClient)
-    client.query = lambda *_a, **_k: "ERROR: that is what the log line said."
-    assert _bot(client).execute_llm_query(HELLO)[0].startswith("ERROR: that")
+    with pytest.raises(openai.RateLimitError, match="slow down"):
+        list(client.stream_raw(HELLO))
 
 
 def test_text_format_tool_loop_fails_instead_of_answering_with_the_error():
@@ -94,21 +61,6 @@ def test_text_format_tool_loop_fails_instead_of_answering_with_the_error():
     handler = SimpleNamespace(get_stop_sequences=lambda: [])
     with pytest.raises(FailedModelReply, match="slow down"):
         loop._query_llm(_client(OpenAIClient), HELLO, handler, use_native=False)
-
-
-def test_native_tool_loop_sdk_error_is_the_same_failure(tool_loop):
-    tool_loop.setattr("llm_bawt.service.core.query_with_tools", lambda **_kw: _rate_limited())
-    with pytest.raises(FailedModelReply, match="slow down"):
-        _bot(_client(ResponsesClient), uses_tools=True).execute_llm_query(HELLO)
-
-
-def test_our_own_bugs_are_not_blamed_on_the_provider(tool_loop):
-    def bug(**_kw):
-        raise KeyError("ours")
-
-    tool_loop.setattr("llm_bawt.service.core.query_with_tools", bug)
-    with pytest.raises(KeyError):
-        _bot(_client(ResponsesClient), uses_tools=True).execute_llm_query(HELLO)
 
 
 def test_stream_that_breaks_midway_raises_instead_of_adding_error_text():
@@ -126,33 +78,26 @@ def test_stream_that_breaks_midway_raises_instead_of_adding_error_text():
     assert got == ["Hel"]
 
 
-def test_plain_chat_sends_the_bots_settings():
-    client = _client(ResponsesClient)
-    client.query = Mock(return_value="Hello!")
-    _bot(client).execute_llm_query(HELLO)
-    sent = client.query.call_args.kwargs
+def test_chat_sends_the_bots_settings():
+    bot = ServiceLLMBawt.__new__(ServiceLLMBawt)
+    bot.client, bot.bot_id, bot.user_id = _client(ResponsesClient), "fern", "sample-user"
+    bot.config = SimpleNamespace(TEMPERATURE=0.9, TOP_P=0.9, get_model_max_tokens=lambda _alias: 333)
+    settings = {"temperature": 0.11, "top_p": 0.22}
+    bot._resolve_setting = lambda key, default: settings.get(key, default)
+    sent = bot._get_generation_kwargs()
     assert (sent["temperature"], sent["top_p"], sent["max_tokens"]) == (0.11, 0.22, 333)
     assert sent["cache_routing_key"]
-
-
-def test_tool_chat_sends_the_bots_settings(tool_loop):
-    seen = {}
-    tool_loop.setattr("llm_bawt.service.core.query_with_tools", lambda **kw: seen.update(kw) or ("ok", "", []))
-    _bot(_client(ResponsesClient), uses_tools=True).execute_llm_query(HELLO)
-    sent = seen["generation_kwargs"]
-    assert (sent["temperature"], sent["top_p"], sent["max_tokens"]) == (0.11, 0.22, 333)
 
 
 FAILURE = FailedModelReply("Responses API Error - Error code: 429 - slow down")
 
 
-def test_failed_turn_is_logged_as_an_error_and_stores_no_reply(_isolate):
+def test_failed_turn_is_logged_as_an_error(_isolate):
     service = _service(Mock(side_effect=FAILURE), model_type="openai")
     with pytest.raises(FailedModelReply):
         asyncio.run(service.chat_completion(_claimed(_request())))
-    logged = service._update_turn_log.call_args.kwargs
-    assert (logged["status"], logged["end_reason"], logged["error_text"]) == ("error", "upstream_error", str(FAILURE))
-    service._finalize_turn.assert_not_called()
+    logged = [call.kwargs for call in service._update_turn_log.call_args_list if call.kwargs.get("status") == "error"]
+    assert [entry["error_text"] for entry in logged] == [str(FAILURE)]
 
 
 def test_protocol_turn_commits_the_provider_error(_isolate, monkeypatch):

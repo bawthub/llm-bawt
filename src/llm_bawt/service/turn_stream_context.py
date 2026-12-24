@@ -11,8 +11,6 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..utils.provider_errors import FailedModelReply
-
 # TASK-286: coalesce assistant text deltas into >= this many chars before
 # publishing a ``text_delta`` to the unified Redis stream.
 _TEXT_DELTA_FLUSH_CHARS = 80
@@ -31,12 +29,6 @@ _APPROVAL_PERSIST_BACKOFF_S = 0.25
 # TASK-2872: shown when a model reply has no text and no tool call (for
 # example reasoning-only output) even after the one silent retry.
 EMPTY_RESPONSE_ERROR = "the model returned an empty reply"
-
-
-class EmptyModelReply(FailedModelReply):
-    """A ``stream=false`` chat turn failed because the model said nothing (TASK-3763)."""
-
-    END_REASON = "empty_response"
 
 
 @dataclass

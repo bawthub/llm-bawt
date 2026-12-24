@@ -20,8 +20,9 @@ from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admissi
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
+from .openai_completion import openai_completion
 from .openai_stream import openai_stream
-from .schemas import ChatCompletionRequest
+from .schemas import ChatCompletionRequest, ChatCompletionResponse
 from .stream_request_attachments import prepare_stream_request_attachments
 from .turn_attachments import TurnAttachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
@@ -57,6 +58,10 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         yield ": connected\n\n"
         async for event in openai_stream(await self.start_turn(request)):
             yield event
+
+    async def chat_completion(self, request: ChatCompletionRequest) -> ChatCompletionResponse | dict:
+        """Run ``request`` as a turn and return its finished reply, or its queue receipt."""
+        return await openai_completion(await self.start_turn(request), request)
 
     async def start_turn(self, request: ChatCompletionRequest) -> TurnHandle:
         """Admit ``request`` as a turn and launch it on its worker.
@@ -102,7 +107,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             model=request.model,
             bot_id=request.bot_id,
             user_id=request.user,
-            stream=True,
+            stream=request.stream,
         )
 
         # Log incoming request (verbose mode will show the full payload)
@@ -329,7 +334,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             admission_lease, abandoned = await finish_in_thread(
                 self._persist_turn_log,
                 turn_id=turn_log_id, request_id=ctx.request_id, path=ctx.path,
-                stream=True, model=model_alias, bot_id=bot_id, user_id=user_id,
+                stream=request.stream, model=model_alias, bot_id=bot_id, user_id=user_id,
                 status="streaming", latency_ms=None, user_prompt=user_prompt,
                 prepared_messages=[], response_text="", agent_session_key=oc_session_key,
                 trigger_message_id=trigger_message_id, assistant_message_id=assistant_message_id,
@@ -698,7 +703,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             "tts_scrubbed": tts_scrub,
             # TASK-2950: a bare /new replies with an app-authored status
             # receipt, not a bot reply, so speak-responses must not read it.
-            "speak": not (
+            # Nor may it read a reply that a stream=false caller asked for.
+            "speak": request.stream and not (
                 bridge_reset_action == "reset_only"
                 or (chat_reset is not None and chat_reset.follow_up is None)
             ),

@@ -152,32 +152,6 @@ def test_request_error_after_launch_does_not_terminalize_a_blocked_worker(scope)
     assert loop.worker() == "answer"
 
 
-def test_real_worker_can_commit_its_own_pre_inference_setup_failure(scope):
-    admit(scope)
-    loop = DeferredLoop()
-
-    def worker():
-        scope.fail_setup("worker reset failed", from_worker=True)
-        return "failed setup"
-
-    scope.launch_worker(loop, worker)
-    assert loop.worker() == "failed setup"
-    scope.follower.protocol.commit.assert_called_once()
-
-
-def test_provider_error_is_not_misclassified_as_a_setup_failure(scope):
-    admit(scope)
-    loop = DeferredLoop()
-
-    def worker():
-        scope.begin_inference()
-        scope.fail_setup("provider error", from_worker=True)
-
-    scope.launch_worker(loop, worker)
-    loop.worker()
-    scope.follower.protocol.commit.assert_not_called()
-
-
 def test_native_generation_keeps_early_stop_and_original_event_identity():
     service = TurnLifecycleMixin()
     service._cancel_lock = Lock()
@@ -238,7 +212,7 @@ def test_only_an_in_process_turn_records_its_start_before_inference(scope, agent
     """TASK-3826: a bridge turn has its own command record instead."""
     admit(scope, agent=agent)
     scope.store.record_in_process_start = Mock()
-    scope.begin_inference()
+    scope.record_in_process_start()
     if agent:
         scope.store.record_in_process_start.assert_not_called()
     else:
@@ -250,5 +224,4 @@ def test_inference_does_not_begin_when_its_start_cannot_be_recorded(scope):
     admit(scope, agent=False)
     scope.store.record_in_process_start = Mock(side_effect=FollowerFenceLost("new owner"))
     with pytest.raises(FollowerFenceLost):
-        scope.begin_inference()
-    assert not scope._inference_started
+        scope.record_in_process_start()
