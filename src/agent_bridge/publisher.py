@@ -40,7 +40,6 @@ def _bridge_commands_stream(mansion: str) -> str:
     return f"{mansion}:house:{house}"
 
 # Stream names
-HISTORY_STREAM = "agent:history"
 # TASK-2077: a bridge process started with BAWT_HOUSE=<H> reads, acks and
 # claims only its house stream, so every bridge reader site follows this one
 # name. The app never sets BAWT_HOUSE; its publishers route explicitly through

@@ -23,8 +23,8 @@ def test_completed_task_cannot_clear_newer_active_task() -> None:
         await first
         await asyncio.sleep(0)
 
-        assert queue.has_active_task("codex:operator")
-        assert queue.cancel_active("codex:operator") is True
+        assert queue._active_tasks["codex:operator"] is second
+        second.cancel()
         try:
             await second
         except asyncio.CancelledError:
@@ -41,12 +41,12 @@ def test_queued_task_never_replaces_lock_holder_as_active() -> None:
         second_entered = asyncio.Event()
 
         async def first_send() -> None:
-            async with queue.active("codex:operator"):
+            async with queue.active("codex:operator", request_id="first"):
                 first_entered.set()
                 await release_first.wait()
 
         async def second_send() -> None:
-            async with queue.active("codex:operator"):
+            async with queue.active("codex:operator", request_id="second"):
                 second_entered.set()
 
         first = asyncio.create_task(first_send())
@@ -55,7 +55,9 @@ def test_queued_task_never_replaces_lock_holder_as_active() -> None:
         await asyncio.sleep(0)
 
         assert not second_entered.is_set()
-        assert queue.cancel_active("codex:operator") is True
+        assert queue.cancel_request("codex:operator", "first")
+        # Only the lock holder's Stop raises the cooperative flag.
+        assert queue.cancel_event("codex:operator").is_set()
         try:
             await first
         except asyncio.CancelledError:
@@ -63,7 +65,7 @@ def test_queued_task_never_replaces_lock_holder_as_active() -> None:
 
         await second
         assert second_entered.is_set()
-        assert not queue.has_active_task("codex:operator")
+        assert not queue.is_busy("codex:operator")
 
     asyncio.run(run())
 
@@ -96,14 +98,14 @@ def test_queued_task_emits_heartbeats_without_losing_queue_position() -> None:
 
         assert len(heartbeats) >= 2
         assert not second_entered.is_set()
-        assert queue.has_active_task("snark:operator")
+        assert queue.is_busy("snark:operator")
 
         release_first.set()
         await first
         await second
 
         assert second_entered.is_set()
-        assert not queue.has_active_task("snark:operator")
+        assert not queue.is_busy("snark:operator")
 
     asyncio.run(run())
 
@@ -118,7 +120,7 @@ def test_uncontended_task_does_not_emit_queue_heartbeat() -> None:
             on_wait=lambda: heartbeats.append("queued"),
             wait_interval=0.01,
         ):
-            assert queue.has_active_task("loopy:operator")
+            assert queue.is_busy("loopy:operator")
 
         assert heartbeats == []
 

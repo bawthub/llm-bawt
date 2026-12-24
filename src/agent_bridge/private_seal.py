@@ -1,7 +1,7 @@
 """Sealed command fields for private sessions (TASK-3002).
 
-Redis persists its streams to disk, so a private turn's content never enters
-the command stream in plaintext. The app seals every field except routing
+Every bridge can read the shared command stream, and an installation may turn
+Redis persistence on, so a private turn's content never enters it in plaintext. The app seals every field except routing
 metadata with AES-GCM under a key both sides derive from the bridge's API key
 file (exported by the app, mounted read-only in the bridge, never in Redis).
 The bridge unseals in memory right after reading. Without the key the app

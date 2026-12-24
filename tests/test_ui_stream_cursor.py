@@ -824,8 +824,7 @@ def test_route_fails_closed_without_hello_when_the_claim_fails(monkeypatch):
 def test_no_source_creates_a_group_on_a_ui_event_stream():
     """The legacy ``ui:*`` set is closed and finite (TASK-1582).
 
-    Groups are created directly only on the bridge command streams and the
-    history stream. Event streams get groups solely through
+    Groups are created directly only on the bridge command streams. Event streams get groups solely through
     ``consumer_group.ensure_group``, which refuses ``ui:*`` names. A
     new ``xgroup_create`` anywhere in ``src`` has to be added here on purpose,
     so nothing quietly brings per-window groups back.
@@ -833,7 +832,7 @@ def test_no_source_creates_a_group_on_a_ui_event_stream():
     import ast
     from pathlib import Path
 
-    allowed_streams = {"COMMANDS_STREAM", "HISTORY_STREAM"}
+    allowed_streams = {"COMMANDS_STREAM"}
     guarded_helpers = {
         ("consumer_group.py", "ensure_group"),  # refuses ui:*
     }

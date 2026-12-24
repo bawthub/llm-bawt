@@ -12,7 +12,7 @@ Environment:
     CODEX_BACKEND_NAME              — backend filter on commands stream (default 'codex')
     CODEX_BRIDGE_HEALTH_PORT        — HTTP port for /health + /models (default 8682)
     CODEX_BRIDGE_LOG_LEVEL          — log level (default INFO)
-    CODEX_BRIDGE_REQUEST_TIMEOUT    — per-call SDK timeout, seconds (default 300)
+    CODEX_BRIDGE_REQUEST_TIMEOUT    — per-call SDK timeout, seconds (default 900)
     CODEX_BRIDGE_CWD                — codex thread cwd (default /home/bridge/dev)
     CODEX_BIN                       — explicit codex binary path (default bundled)
     CODEX_LOCAL_PLUGINS_ENABLED     — stage repo-managed local plugins into ~/.agents + ~/plugins

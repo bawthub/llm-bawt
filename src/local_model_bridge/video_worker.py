@@ -6,7 +6,6 @@ can handle consecutive renders, then exit to release its CUDA/CPU allocations.
 
 from __future__ import annotations
 
-import argparse
 import base64
 import io
 import json
@@ -214,11 +213,6 @@ class WanPipelineRunner:
             raise
 
 
-def run_job(job: dict, destination: Path) -> dict:
-    """Legacy one-shot invocation until the coordinator owns worker lifetime."""
-    return WanPipelineRunner().render(job, destination)
-
-
 def serve_commands(*, reader=None, writer=None, runner: WanPipelineRunner | None = None) -> None:
     """One command at a time, JSON lines on private stdio; EOF unloads Wan.
 
@@ -263,23 +257,5 @@ def serve_commands(*, reader=None, writer=None, runner: WanPipelineRunner | None
         runner.unload()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run local Wan video generation")
-    parser.add_argument("job", type=Path, nargs="?")
-    parser.add_argument("output", type=Path, nargs="?")
-    parser.add_argument("--resident", action="store_true")
-    args = parser.parse_args()
-    if args.resident:
-        if args.job or args.output:
-            parser.error("Resident mode accepts no job arguments")
-        serve_commands()
-    else:
-        if args.job is None or args.output is None:
-            parser.error("One-shot mode requires job and output paths")
-        job = json.loads(args.job.read_text(encoding="utf-8"))
-        info = run_job(job, args.output)
-        args.output.with_suffix(".json").write_text(json.dumps(info), encoding="utf-8")
-
-
 if __name__ == "__main__":
-    main()
+    serve_commands()

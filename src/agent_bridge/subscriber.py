@@ -31,7 +31,6 @@ from .steer_contract import (
 )
 from .ui_stream import UiStreamReader, unified_stream_keys
 from .publisher import (
-    HISTORY_STREAM,
     INBOX_WAKE_CHANNEL,
     RUN_STREAM_PREFIX,
     UNIFIED_EVENTS_PREFIX,
@@ -871,47 +870,6 @@ class RedisSubscriber(CommandPublisherMixin):
         except Exception:
             logger.exception("Failed to list unified streams")
             return []
-
-    async def drain_history(
-        self,
-        callback,
-        *,
-        consumer_group: str = "llm-bawt",
-        consumer_name: str = "main",
-    ) -> None:
-        """Continuously drain the agent:history stream and call callback(bot_id, role, content).
-
-        Uses consumer groups so multiple main-app instances can share the load.
-        """
-        reader = GroupReader(
-            self._redis, consumer_group, consumer_name, [HISTORY_STREAM], initial_id="0",
-        )
-        await reader.ensure()
-
-        while True:
-            try:
-                results = await reader.read(count=10, block=5000)
-                if not results:
-                    continue
-
-                for _stream, messages in results:
-                    for msg_id, fields in messages:
-                        bot_id = fields.get("bot_id", "")
-                        role = fields.get("role", "")
-                        content = fields.get("content", "")
-                        if bot_id and role and content:
-                            try:
-                                callback(bot_id, role, content)
-                            except Exception:
-                                logger.exception("History callback failed for bot=%s", bot_id)
-                        # ACK the message
-                        await self._redis.xack(HISTORY_STREAM, consumer_group, msg_id)
-
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("History drain error")
-                await asyncio.sleep(2)
 
     async def close(self) -> None:
         try:

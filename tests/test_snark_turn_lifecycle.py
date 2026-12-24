@@ -95,7 +95,6 @@ def test_request_cancel_rpc_never_uses_session_wide_abort():
         "params": {"sessionKey": "snark:operator", "requestId": "doomed"},
     }, "entry", redis))
     owner._session_queue.stop_request.assert_called_once_with("snark:operator", "doomed")
-    owner._session_queue.cancel_active.assert_not_called()
     owner._session_queue.signal_cancel.assert_not_called()
     owner._publisher.publish_rpc_result.assert_called_once_with("rpc-1", {
         "ok": True, "cancelled": True, "request_id": "doomed",

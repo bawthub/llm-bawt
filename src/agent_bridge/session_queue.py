@@ -57,16 +57,12 @@ class SessionQueue:
 
         queue = SessionQueue()
 
-        # In _command_listener, when dispatching a chat.send:
-        task = asyncio.create_task(self._handle_send(fields, ...))
-        queue.set_active_task(session_key, task)
-
         # Inside _handle_send, wrap the actual work:
-        async with queue.lock(session_key):
+        async with queue.active(session_key, request_id=request_id):
             # ... do the send ...
 
-        # For abort / chat.abort RPC:
-        queue.cancel_active(session_key)
+        # To stop exactly that send:
+        queue.stop_request(session_key, request_id)
     """
 
     def __init__(self) -> None:
@@ -356,23 +352,6 @@ class SessionQueue:
     def cancel_cause(self, session_key: str, request_id: str) -> str | None:
         """Return the recorded cause for this request's cancellation, if any."""
         return self._cancel_causes.get((session_key, request_id))
-
-    def cancel_active(self, session_key: str) -> bool:
-        """Cancel the active task for *session_key*.
-
-        Returns True if a running task was found and cancelled.
-        """
-        task = self._active_tasks.get(session_key)
-        if task and not task.done():
-            task.cancel()
-            logger.info("Cancelled active task for session: %s", session_key)
-            return True
-        return False
-
-    def has_active_task(self, session_key: str) -> bool:
-        """Return True if *session_key* has a running (non-done) task."""
-        task = self._active_tasks.get(session_key)
-        return task is not None and not task.done()
 
     # -- Cooperative cancel events ---------------------------------------
 

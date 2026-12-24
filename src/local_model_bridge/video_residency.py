@@ -51,7 +51,7 @@ class ResidentVideoWorker:
             # a bounded worker error is returned on stdout instead.
             try:
                 self._process = await self._startup(
-                    sys.executable, "-m", "local_model_bridge.video_worker", "--resident",
+                    sys.executable, "-m", "local_model_bridge.video_worker",
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                 )

@@ -15,7 +15,6 @@ from agent_bridge.consumer_group import (
     ensure_group,
     is_missing_group,
 )
-from agent_bridge.publisher import HISTORY_STREAM
 from agent_bridge.subscriber import RedisSubscriber
 
 
@@ -201,39 +200,6 @@ def test_other_response_errors_still_raise():
     reader = GroupReader(Wrong(), "bridge", "worker-0", ["cmd"], initial_id="0")
     with pytest.raises(ResponseError):
         asyncio.run(reader.read(count=1, block=1))
-
-
-def test_history_drain_survives_group_deleted_mid_loop():
-    """The production listener loop keeps delivering after NOGROUP, no error spin."""
-
-    async def run():
-        redis = FakeStreams()
-        sub = RedisSubscriber.__new__(RedisSubscriber)
-        sub._redis = redis
-        got: list[str] = []
-        task = asyncio.create_task(
-            sub.drain_history(lambda bot, role, content: got.append(content))
-        )
-        try:
-            redis.add(HISTORY_STREAM, {"bot_id": "b", "role": "user", "content": "before"})
-            for _ in range(50):
-                await asyncio.sleep(0)
-            assert got == ["before"]
-
-            redis.delete_group(HISTORY_STREAM, "llm-bawt")
-            redis.add(HISTORY_STREAM, {"bot_id": "b", "role": "user", "content": "after"})
-            for _ in range(200):
-                await asyncio.sleep(0)
-                if got == ["before", "after"]:
-                    break
-            assert got == ["before", "after"]
-            assert redis.read_errors == 1  # recovered on the first NOGROUP, no 2 s retry loop
-        finally:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-
-    asyncio.run(run())
 
 
 def test_event_drain_scans_once_per_interval_and_reads_a_new_bot_from_its_start(monkeypatch):

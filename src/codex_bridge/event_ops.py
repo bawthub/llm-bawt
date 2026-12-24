@@ -339,10 +339,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             if item_type == "agent_message":
                 full = getattr(item, "text", "") or ""
                 prev = item_text.get(item_id, "")
-                if len(full) > len(prev) and full.startswith(prev):
-                    delta = full[len(prev):]
-                else:
-                    delta = full[len(prev):] if len(full) > len(prev) else ""
+                delta = full[len(prev):]
                 if delta:
                     item_text[item_id] = full
                     text_parts.append(delta)
@@ -748,22 +745,6 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         turn = item_buffers.setdefault(TURN_IMAGES_KEY, [])
         known = {ref.get("asset_id") for ref in turn}
         turn.extend(ref for ref in refs if ref.get("asset_id") not in known)
-
-    @staticmethod
-    def _note_method(note: Any) -> str:
-        if hasattr(note, "method"):
-            return getattr(note, "method") or ""
-        if isinstance(note, dict):
-            return note.get("method", "") or ""
-        return ""
-
-    @staticmethod
-    def _note_payload(note: Any) -> Any:
-        if hasattr(note, "payload"):
-            return getattr(note, "payload")
-        if isinstance(note, dict):
-            return note.get("payload") or note.get("params") or note
-        return note
 
     @staticmethod
     def _dig(obj: Any, *keys: str) -> Any:
