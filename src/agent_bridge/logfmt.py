@@ -10,7 +10,8 @@ Layout (the only place it is defined; ``LOG_FORMAT=json`` switches to JSON):
 * Correlation fields come from :func:`log_context` (a contextvar) and from
   ``extra={"req": …}``; they are never truncated. Other ``key=value``
   values longer than ``VALUE_CAP`` are cut with a ``<key>_len=`` marker.
-* A redaction filter masks bearer tokens and API keys as a backstop.
+* A redaction filter masks tokens, keys and passwords as a backstop
+  (patterns: ``agent_bridge.secret_scrub``).
 
 Readers are bots grepping ``docker logs``: grep ``req=<id>`` to follow a
 turn, `` ERROR `` or `` WARN `` for problems, or an event name.
@@ -30,6 +31,8 @@ import sys
 import time
 from logging.handlers import QueueHandler, QueueListener
 from typing import Any, Iterator, TextIO
+
+from .secret_scrub import scrub_log
 
 CORRELATION_KEYS: tuple[str, ...] = ("req", "bot", "task", "session", "tool_use")
 VALUE_CAP = 200
@@ -151,30 +154,16 @@ def cap_message(msg: str) -> str:
     return " ".join([f"{head}… len={len(msg)}", *kept])
 
 
-_REDACTIONS = (
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1***"),
-    (re.compile(r"\b(sk-(?:ant-)?[A-Za-z0-9_-]{6})[A-Za-z0-9_-]{10,}"), r"\1***"),
-    (re.compile(r"(?i)\b((?:access_|refresh_|api_)?(?:token|key|secret|password))=(\"[^\"]{6,}\"|'[^']{6,}'|[^\s&\"']{6,})"), r"\1=***"),
-    (re.compile(r"(?i)([\"']?(?:access_token|refresh_token|api_key|apikey|secret|password|authorization)[\"']?\s*:\s*)([\"'])[^\"']{6,}\2"), r"\1\2***\2"),
-)
-
-
-def redact(text: str) -> str:
-    for pat, rep in _REDACTIONS:
-        text = pat.sub(rep, text)
-    return text
-
-
 class RedactFilter(logging.Filter):
-    """Backstop on the message; the formatter also redacts the final line
-    (including exception text), so this only keeps other handlers clean."""
+    """Backstop on the message; the formatter also redacts the message,
+    correlation values and exception text, so this only keeps other handlers clean."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             msg = record.getMessage()
         except Exception:
             return True
-        red = redact(msg)
+        red = scrub_log(msg)
         if red != msg:
             record.msg, record.args = red, ()
         return True
@@ -211,16 +200,18 @@ class LogfmtFormatter(logging.Formatter):
         elif record.exc_info:
             e = record.exc_info[1]
             f["corr"]["exc"] = f"{type(e).__name__}: {e}" if e else "unknown"
-        # Redact raw strings before quoting/JSON escaping hides their shape.
-        f["corr"] = {k: redact(v) for k, v in f["corr"].items()}
+        # Redact raw strings: quoting/JSON escaping hides their shape, and
+        # masking an already quoted line could swallow a closing quote.
+        f["msg"] = scrub_log(f["msg"])
+        f["corr"] = {k: scrub_log(v) for k, v in f["corr"].items()}
         if exc:
-            exc = redact(exc)
+            exc = scrub_log(exc)
         if self.json_mode:
             out: dict[str, Any] = {"ts": f["ts"], "level": f["level"], "component": f["component"], "msg": f["msg"]}
             out.update(f["corr"])
             if exc:
                 out["traceback"] = exc
-            return redact(json.dumps(out, ensure_ascii=False, default=str))
+            return json.dumps(out, ensure_ascii=False, default=str)
         msg = cap_message(cap_values(f["msg"]).replace("\r", "").replace("\n", "\\n"))
         present = [k for k in CORRELATION_KEYS if k in f["corr"] and f"{k}=" not in msg]
         extras = [k for k in f["corr"] if k not in CORRELATION_KEYS]
@@ -230,7 +221,6 @@ class LogfmtFormatter(logging.Formatter):
             line = f"{line} {tail}"
         if exc:
             line = f"{line}\n{exc}"
-        line = redact(line)
         return line
 
 

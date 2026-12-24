@@ -3,7 +3,7 @@
 import asyncio
 import sys
 
-from agent_bridge.publisher import _redact_url
+from agent_bridge.secret_scrub import MASK, scrub_log
 from claude_code_bridge import codex_sidecar
 from claude_code_bridge.codex_sidecar import CodexSidecar, child_env, enabled
 
@@ -123,6 +123,6 @@ def test_sessions_left_alone_without_a_persisted_home(tmp_path):
 
 
 def test_redis_url_password_is_redacted():
-    assert _redact_url("redis://:secret@redis:6379/0") == "redis://:***@redis:6379/0"
-    assert _redact_url("redis://user:secret@redis/0") == "redis://user:***@redis/0"
-    assert _redact_url("redis://redis:6379/0") == "redis://redis:6379/0"
+    assert scrub_log("redis://:secret@redis:6379/0") == f"redis://{MASK}@redis:6379/0"
+    assert scrub_log("redis://user:secret@redis/0") == f"redis://{MASK}@redis/0"
+    assert scrub_log("redis://redis:6379/0") == "redis://redis:6379/0"

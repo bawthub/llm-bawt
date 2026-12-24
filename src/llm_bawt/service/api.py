@@ -259,6 +259,7 @@ async def lifespan(app):
     redis_subscriber = None
     if config.REDIS_URL:
         try:
+            from agent_bridge.secret_scrub import scrub_log
             from agent_bridge.subscriber import RedisSubscriber
             from ..agent_backends.agent_bridge import set_agent_subscriber
 
@@ -403,7 +404,7 @@ async def lifespan(app):
             )
 
             log.info(
-                "Shared agent Redis subscriber started (redis=%s)", config.REDIS_URL,
+                "Shared agent Redis subscriber started (redis=%s)", scrub_log(config.REDIS_URL),
             )
         except Exception:
             log.exception("Failed to start shared agent Redis transport")

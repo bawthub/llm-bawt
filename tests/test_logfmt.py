@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 
 import pytest
 
@@ -77,6 +78,34 @@ def test_redaction(capture):
     logging.getLogger("llm_bawt.x").info("call Authorization: Bearer abcdefghijklmnop token=supersecret123")
     (line,) = lines(capture)
     assert "abcdefghijklmnop" not in line and "supersecret123" not in line
+
+
+@pytest.mark.parametrize("text", [
+    "redis://:SYNTHETIC1234@redis:6379/0", "postgresql://u:SYNTHETIC1234@db/x",
+    "DB_PASSWORD=SYNTHETIC1234", "PRIVATE_KEY=SYNTHETIC1234", "X-LLM-Bawt-Key=SYNTHETIC1234",
+    '{"client_secret": "SYNTHETIC1234"}', "Authorization: Basic SYNTHETIC1234",
+    "gho_SYNTHETIC1234", "xoxb-SYNTHETIC1234", "curl -u me:SYNTHETIC1234 host",
+    "-----BEGIN PRIVATE KEY-----\nSYNTHETIC1234\n-----END PRIVATE KEY-----",
+])
+def test_redaction_covers_common_secret_shapes(capture, text):
+    logging.getLogger("llm_bawt.x").info("seen %s", text)
+    assert "SYNTHETIC1234" not in capture.getvalue()
+
+
+def test_redaction_keeps_diagnostics_readable(capture):
+    text = ("prompt_tokens=81234567 token_source=broker-cache session_key=nova:main:thread "
+            "credential: refresh failed token: missing entirely")
+    logging.getLogger("llm_bawt.x").info(text)
+    assert text in capture.getvalue()
+
+
+def test_redaction_is_fast_on_long_lines():
+    from agent_bridge.secret_scrub import scrub_log
+
+    started = time.perf_counter()
+    for text in ("a" * 200_000, "token" * 40_000, "a.b-" * 50_000, "x=" * 100_000):
+        scrub_log(text)
+    assert time.perf_counter() - started < 5
 
 
 def test_access_filter_drops_polling_and_keeps_errors(capture):

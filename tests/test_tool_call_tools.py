@@ -24,6 +24,10 @@ def test_nested_secret_keys(key):
 @pytest.mark.parametrize("value", [
     "Bearer synthetic-token", "sk-syntheticabcdefgh", "ghp_syntheticabcdef",
     "github_pat_synthetic", "xoxb-synthetic123", "eyJabc.eyJdef.signature",
+    "gho_syntheticabcdef", "ghs_syntheticabcdef", "xai-syntheticabcdefghijklmn",
+    "hf_syntheticabcdefghijklm", "AIzasyntheticabcdefghijklmnopqrstuvw",
+    "PRIVATE_KEY=synthetic", "ENCRYPTION_KEY=synthetic", "AWS_SECRET_ACCESS_KEY=synthetic",
+    "X-LLM-Bawt-Key: synthetic",
     "TOKEN=synthetic", "password='some secret'", '"api_key": "synthetic"',
 ])
 def test_free_text_patterns(value):
@@ -75,6 +79,12 @@ def test_review_scrubbing_preserves_nonsecret_context():
     assert scrub_text("postgres://user:hunter2@host/db") == f"postgres://{MASK}@host/db"
     assert scrub_text("curl -u user:hunter2 host") == f"curl -u user:{MASK} host"
     assert scrub_text("sudo -u user env") == "sudo -u user env"
+
+
+def test_aws_key_ids_are_scrubbed_and_ordinary_key_names_kept():
+    assert "AKIA" not in scrub_text("id AKIAABCDEFGHIJKLMNOP here")
+    text = "session_key=abc:main idempotency_key=job-1 cache_key=v2 xai-oauth"
+    assert scrub_text(text) == text
 
 
 def test_structure_and_per_field_clipping():
