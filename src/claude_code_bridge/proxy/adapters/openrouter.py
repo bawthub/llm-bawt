@@ -36,7 +36,7 @@ import httpx
 from agent_bridge import bridge_token
 from claude_code_bridge.broker_http import broker_get
 
-from ..openrouter_routing import normalize_openrouter_provider
+from agent_bridge.openrouter_routing import normalize_openrouter_provider
 from ..request_context import ProxyRequestContext
 from .anthropic_passthrough import AnthropicPassthroughAdapter
 from claude_code_bridge.settings_locations import MODELS_SETTINGS

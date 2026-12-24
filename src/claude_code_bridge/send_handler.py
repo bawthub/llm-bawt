@@ -25,7 +25,7 @@ from agent_bridge.maintenance import is_compact_command
 from agent_bridge.run_contract import UNATTEMPTED
 from agent_bridge.user_scope import session_user
 from agent_bridge.bridge_prompts import bridge_prompt, refresh_bridge_prompts
-from claude_code_bridge.tool_policy import effective_disallowed_tools
+from agent_bridge.tool_policy import effective_disallowed_tools
 import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import (

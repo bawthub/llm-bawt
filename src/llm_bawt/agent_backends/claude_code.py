@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from claude_code_bridge.tool_policy import (
+from agent_bridge.tool_policy import (
     CLAUDE_CODE_DISALLOWED_TOOLS_KEY,
     configured_disallowed_tools,
 )

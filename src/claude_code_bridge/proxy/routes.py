@@ -49,11 +49,11 @@ from .request_context import (
     valid_conversation_identity,
     valid_skill_names,
 )
-from .openrouter_routing import parse_openrouter_provider
+from agent_bridge.openrouter_routing import parse_openrouter_provider
 from .skill_catalog import SKILL_SCOPE_HEADER, callable_skill_names, parse_skill_scope
 from .strict_tools import STRICT_TOOLS_HEADER, parse_strict_tools
 from .apply_patch import APPLY_PATCH_HEADER, parse_mode as parse_apply_patch_mode
-from .transport_policy import normalize_responses_transport
+from agent_bridge.transport_policy import normalize_responses_transport
 from .repetition_breaker import RepetitionBreaker, RepetitionLoopError
 from .tool_guard import ToolCallGuard, UnsafeToolCallError
 

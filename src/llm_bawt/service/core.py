@@ -159,7 +159,7 @@ class ServiceLLMBawt(BaseLLMBawt):
                     )
                 # TASK-1915: catalog OpenRouter provider routing, re-validated
                 # by the shared normalizer (rows may predate API validation).
-                from claude_code_bridge.proxy.openrouter_routing import (
+                from agent_bridge.openrouter_routing import (
                     normalize_openrouter_provider,
                 )
 

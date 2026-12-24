@@ -24,11 +24,11 @@ from agent_bridge.room_freeze import ROOM_FREEZE_FIELD
 from agent_bridge.skill_selection import INJECTED_FIELD, SELECTION_FIELD
 from agent_bridge.user_scope import session_bot
 
-from .proxy.openrouter_routing import parse_openrouter_provider
+from agent_bridge.openrouter_routing import parse_openrouter_provider
 from .proxy.request_context import normalize_local_base_url
 from .proxy.strict_tools import parse_strict_tools
 from .proxy.apply_patch import parse_mode as parse_apply_patch_mode
-from .proxy.transport_policy import normalize_responses_transport
+from agent_bridge.transport_policy import normalize_responses_transport
 
 # Keep the original logger name so log lines are byte-identical to the
 # pre-split monolith (which logged under ``claude_code_bridge.bridge``).

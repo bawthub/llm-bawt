@@ -3,9 +3,8 @@
 Shared by the app-side ChatGPT discovery provider
 (``llm_bawt.service.model_discovery``) and the Codex bridge's ``/models``
 endpoint (``codex_bridge.__main__``), so both describe the same backend call
-and shape its rows identically (TASK-1296). It lives in ``agent_bridge``
-because the bridge venv cannot import ``llm_bawt``; this package is the only
-one both processes share. Pure functions: no I/O and no credential handling.
+and shape its rows identically (TASK-1296). Pure functions: no I/O and no
+credential handling.
 """
 
 from __future__ import annotations

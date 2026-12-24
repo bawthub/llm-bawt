@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .openrouter_routing import serialize_openrouter_provider
+from agent_bridge.openrouter_routing import serialize_openrouter_provider
 from .skill_catalog import AMBIENT_SCOPE, SKILL_SCOPE_HEADER
 from .strict_tools import STRICT_TOOLS_HEADER
 from .apply_patch import APPLY_PATCH_HEADER

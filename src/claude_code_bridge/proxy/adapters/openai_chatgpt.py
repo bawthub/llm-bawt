@@ -29,7 +29,7 @@ from claude_code_bridge.broker_http import broker_get
 from .base import ProviderAdapter
 from .. import retry as retry_mod
 from ..request_context import ProxyRequestContext
-from ..transport_policy import (
+from agent_bridge.transport_policy import (
     DEFAULT_RESPONSES_TRANSPORT,
     RESPONSES_TRANSPORT_LITE_WS,
     normalize_responses_transport,

@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-from claude_code_bridge.proxy.openrouter_routing import (
+from agent_bridge.openrouter_routing import (
     MAX_PROVIDER_NAMES,
     normalize_openrouter_provider,
     parse_openrouter_provider,

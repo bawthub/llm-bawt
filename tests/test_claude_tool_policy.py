@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from claude_code_bridge.tool_policy import (
+from agent_bridge.tool_policy import (
     CLAUDE_CODE_DISALLOWED_TOOLS_KEY,
     DEFAULT_DISALLOWED_TOOLS,
     effective_disallowed_tools,

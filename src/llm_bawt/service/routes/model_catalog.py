@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import text
 
-from claude_code_bridge.proxy.openrouter_routing import (
+from agent_bridge.openrouter_routing import (
     MAX_PROVIDER_NAME_CHARS,
     MAX_PROVIDER_NAMES,
     OPENROUTER_PROVIDER_KEYS,
     normalize_openrouter_provider,
 )
-from claude_code_bridge.proxy.transport_policy import (
+from agent_bridge.transport_policy import (
     VALID_RESPONSES_TRANSPORTS,
     normalize_responses_transport,
 )
