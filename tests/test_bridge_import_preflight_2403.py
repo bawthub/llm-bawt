@@ -7,7 +7,7 @@ import struct
 import pytest
 
 from llm_bawt.ops import import_preflight
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.import_preflight import ImportPreflightError
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI

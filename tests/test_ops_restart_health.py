@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.restart_health import HEALTH_KEYS, RestartUnhealthy
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI, run

@@ -16,10 +16,12 @@ from llm_bawt.ops.dev_config_reconcile import (
     approval_text,
     dev_config_binding, memory_text, valid_dev_binding,
 )
-from llm_bawt.ops.executor import ConfigCheckError, validate_spec
+from llm_bawt.ops import actions
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError
 from llm_bawt.ops.image_deploy import DeployFailed
 from tests.ops_install_rows import SEEDS
-from llm_bawt.ops.service import APPROVAL_ONLY_ACTIONS, OpsDispatchError, _valid_config_snapshot
+from llm_bawt.ops.service import OpsDispatchError
 from llm_bawt.ops.tagged_config_reconcile import valid_tagged_binding
 from llm_bawt.ops.worker import run as worker_run
 from tests.test_ops_app_config_reconcile import (  # noqa: F401  (source: autouse stub of the sealed git check)
@@ -186,7 +188,7 @@ def test_no_drift_binds_the_running_image_and_verifies_only(tmp_path):
     bound = snap["config"]
     assert bound["drift"] == [] and bound["image_id"] == DEV_ID and bound["image_ref"] == TAG
     assert bound["memory"] == f"{GIB4} bytes, swap {GIB4} bytes" and bound["source"]["compose_files"] == FILES
-    assert valid_dev_binding(snap) and _valid_config_snapshot(snap)
+    assert valid_dev_binding(snap) and actions.for_snapshot(snap).valid_config(snap)
     result = run(api, tmp_path, snap)
     assert result["schema"] == SCHEMA and not api.create_bodies
 
@@ -265,9 +267,9 @@ def test_moved_tag_is_shown_and_the_running_image_still_runs(tmp_path):
 ])
 def test_binding_shape_is_validated(tamper):
     snap = snapshot(DevDocker())
-    assert valid_dev_binding(snap) and _valid_config_snapshot(snap)
+    assert valid_dev_binding(snap) and actions.for_snapshot(snap).valid_config(snap)
     tamper(snap)
-    assert not valid_dev_binding(snap) and not _valid_config_snapshot(snap)
+    assert not valid_dev_binding(snap) and not actions.for_snapshot(snap).valid_config(snap)
 
 
 def test_other_kinds_never_accept_a_dev_binding():
@@ -317,7 +319,7 @@ def test_a_production_target_repointed_at_the_dev_action_refuses():
 
 
 def test_the_dev_action_is_approval_only():
-    assert ACTION in APPROVAL_ONLY_ACTIONS
+    assert actions.find(ACTION).approval_only
     service, store, _executor_ = _service(PublishedVerifier(HEAD))
     store.create_operation({**SEED, "enabled": True})
     with pytest.raises(OpsDispatchError) as caught:

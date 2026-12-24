@@ -19,7 +19,8 @@ from llm_bawt.ops.app_config_reconcile import (
 from llm_bawt.ops.compose_config import BUILT_PROFILE, PINNED_PROFILE, translate
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
 from llm_bawt.ops.config_reconcile import valid_config_binding
-from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor
 from llm_bawt.ops.image_deploy import DeployFailed
 from llm_bawt.ops.release import ReleaseVerificationError
 from tests.ops_install_rows import SEEDS
@@ -634,10 +635,10 @@ def test_approval_snapshot_is_bound_and_rejects_smuggling():
     executor.config_approval = lambda spec: binding(api, spec)
     approved = service.prepare_invocation(SEED["slug"], {})
     assert approved["config"] == binding(api)
-    assert service._verify_snapshot(approved, SEED["slug"], {}) == approved
+    assert service.verify_snapshot(approved, SEED["slug"], {}) == approved
     approved["config"]["env"] = {"XAI_API_KEY": SECRET}
     with pytest.raises(OpsDispatchError, match="config binding mismatch"):
-        service._verify_snapshot(_rehash(approved), SEED["slug"], {})
+        service.verify_snapshot(_rehash(approved), SEED["slug"], {})
     with pytest.raises(OpsDispatchError, match="unknown property 'x'"):
         service.prepare_invocation(SEED["slug"], {"x": 1})
 
@@ -979,7 +980,7 @@ def test_the_next_card_compares_with_the_last_successful_run():
     api.compose = _with_env(app_compose(), NEW="1", XAI_API_KEY=SECRET)
     third = service.prepare_invocation(SEED["slug"], {})
     assert third["newly_trusted"] == {"source_mounts": [], "data_mounts": [], "opaque_env": ["XAI_API_KEY"]}
-    assert service._verify_snapshot(third, SEED["slug"], {}) == third
+    assert service.verify_snapshot(third, SEED["slug"], {}) == third
     assert "NEWLY TRUSTED since the last successful run: opaque env XAI_API_KEY" in snapshot_approval_text(third, "?")
 
 

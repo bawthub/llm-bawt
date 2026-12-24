@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from llm_bawt.ops import JOB_FAILED, OpsDispatchError, OpsService
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.house_guard import HouseOccupancyUnverifiable, house_targets, read_occupancy
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.validation import validate_args

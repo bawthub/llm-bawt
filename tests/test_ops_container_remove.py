@@ -13,7 +13,8 @@ from llm_bawt.ops.container_remove import (
     removal_binding, valid_remove_binding, validate_remove_schema,
 )
 from llm_bawt.ops.compose_render import RENDER_LABEL, ComposeRenderer
-from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor
 from llm_bawt.ops.gpu_guard import gpu_voice_target
 from llm_bawt.ops.worker import run as worker_run
 from tests.test_ops_image_deploy import RENDERER, FakeDocker, _worker_request
@@ -320,15 +321,15 @@ def test_approval_snapshot_is_bound_and_rejects_smuggling():
     executor.remove_approval = lambda spec, args: binding(api, spec)
     approved = service.prepare_invocation(ROW["slug"], ARGS)
     assert approved["remove"] == binding(api) and approved["gpu_target"] is None
-    assert service._verify_snapshot(approved, ROW["slug"], ARGS) == approved
+    assert service.verify_snapshot(approved, ROW["slug"], ARGS) == approved
     approved["remove"]["container_id"] = "b2" * 32
     approved["remove"]["name"] = "llm-bawt-app"
     with pytest.raises(OpsDispatchError, match="removal binding mismatch"):
-        service._verify_snapshot(_rehash(approved), ROW["slug"], ARGS)
+        service.verify_snapshot(_rehash(approved), ROW["slug"], ARGS)
     deploy = service.prepare_invocation("bawthub.deploy-prod-image", DEPLOY_ARGS)
     deploy["remove"] = binding(api)
-    with pytest.raises(OpsDispatchError, match="removal binding mismatch"):
-        service._verify_snapshot(_rehash(deploy), "bawthub.deploy-prod-image", DEPLOY_ARGS)
+    with pytest.raises(OpsDispatchError, match="remove binding on another operation"):
+        service.verify_snapshot(_rehash(deploy), "bawthub.deploy-prod-image", DEPLOY_ARGS)
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation(ROW["slug"], {"container": "llm-bawt-app"})
     assert caught.value.code == "args_invalid"

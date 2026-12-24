@@ -12,7 +12,8 @@ import json
 
 from ..approval_models import KIND_ORCHESTRATION, REQ_APPROVED, RESOLVED_VIA_USER
 from .gpu_guard import snapshot_handoff_only
-from .service import APPROVAL_ONLY_ACTIONS, APPROVAL_REQUIRED, OpsDispatchError, _spec_action
+from .actions import for_operation
+from .service import APPROVAL_REQUIRED, OpsDispatchError
 from .validation import canonical_json
 
 OPERATOR_BACKEND = "bawthub-operator"
@@ -44,7 +45,7 @@ def dispatch_operator_run(ops, approvals, *, user_id: str, operation: str,
         # Preserve the separate approval-card-only source-reconcile fence. A
         # manual Run cannot prepare its sealed source check or supply its MCP
         # creation fence; do not produce a doomed approved record for it.
-        if _spec_action(ops.store.get_operation_by_slug(operation)) in APPROVAL_ONLY_ACTIONS:
+        if for_operation(ops.store.get_operation_by_slug(operation)).approval_only:
             raise OpsDispatchError("approval_required", APPROVAL_REQUIRED)
         snapshot = ops.prepare_invocation(operation, args)
         if (service := snapshot_handoff_only(snapshot)) is not None:
@@ -68,7 +69,7 @@ def dispatch_operator_run(ops, approvals, *, user_id: str, operation: str,
             raise ValueError("operator intent belongs to different arguments or identity")
         snapshot = json.loads(row.operations_snapshot_json)
         # Validate the saved authority on every replay, never re-prepare it.
-        ops._verify_snapshot(snapshot, operation, args)
+        ops.verify_snapshot(snapshot, operation, args)
     except (ValueError, TypeError, KeyError) as exc:
         raise OpsDispatchError("idempotency_conflict", str(exc)) from exc
     if row.status != REQ_APPROVED:

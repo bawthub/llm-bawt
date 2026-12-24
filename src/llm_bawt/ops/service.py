@@ -10,18 +10,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from .app_config_reconcile import (ACTION as APP_CONFIG_ACTION, IMAGE_ID_RE, IMAGE_SWAP_ARGS, IMAGE_SWAP_DEPLOY,
-                                   JOB_ID_RE, image_swap_mode, newly_trusted, valid_app_binding)
-from .config_reconcile import ACTION as CONFIG_ACTION, valid_config_binding
-from .dev_config_reconcile import ACTION as DEV_CONFIG_ACTION, valid_dev_binding
-from .tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, valid_tagged_binding
 from .restart_announce import is_restart, redis_announcer
-from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # TASK-1439 T2c
-from .runtime_source import valid_runtime_binding
-from . import compose_secrets, host_key, sequence
-from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, WorkerOutdated,
-                       ReleaseImagePulling,
-                       validate_spec)
+from . import actions, host_key
+from .executor import DockerExecutor, Executor
+from .executor_types import (ConfigCheckError, ExecutorError, OpsDispatchError, ReleaseImagePulling,
+                             WorkerOutdated)
 from .operation_revision import OperationChanged, changed_reason
 from .gpu_guard import (GPU_VOICE_SERVICES, STOP_ACTION, GpuGuardUnverifiable, gpu_voice_stop_target,
                         gpu_voice_target, handoff_only_service)
@@ -29,41 +22,21 @@ from .gpu_reconcile import is_gpu_reconcile, nested_gpu_reconcile
 from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, occupancy_reader, override_requested,
                           recreate_houses, release_houses, reservations, reserve_houses)
 from .self_target import SelfTargetError
-from .image_deploy import DEPLOY_ACTION, IMAGE_ACTIONS
-from .release_spec import is_release_spec
 from .release_store import ReleaseStore
-from .release import (BINDING_CI_PUBLISH, GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
-                      bind_image_invocation, binding_matches_args)
+from .release import GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier
 from .models import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsOperation)
 from .quiesce import cancel_quiesce_job
 from .quiesce_settings import quiesce_binding
 from .quiesce_status import attach_members
 from .store import IdempotencyConflict, OpsStore
-from .test_run import ACTION as TEST_RUN_ACTION, REUSE_KEY as TEST_RUN_REUSE_KEY, normalize_test_args
 from ..utils.error_text import is_bad_input
 from .validation import ArgValidationError, canonical_json, validate_args
 
 logger = logging.getLogger(__name__)
 
-# TASK-1474 C: the app reconcile recreates the process serving every chat turn
-# from bind-mounted source, so it runs only from an approved ops_run request:
-# the card shows exactly what the snapshot trusts. A policy that allows
-# ops_run outright, the operator Run button and other internal callers are
-# refused.
 APPROVAL_REQUIRED = ("this operation runs only through an approval card: ask an agent to run it with ops_run "
                      "and approve the card. The Run button and direct dispatch cannot start it")
-# TASK-1649: the dev kind runs no source check, so it never runs uncarded.
-APPROVAL_ONLY_ACTIONS = frozenset({APP_CONFIG_ACTION, DEV_CONFIG_ACTION, sequence.ACTION})
-
-
-
-def _spec_action(operation) -> str | None:
-    try:
-        spec = json.loads(operation.command_script) if operation is not None else None
-    except (TypeError, ValueError):
-        return None
-    return spec.get("action") if isinstance(spec, dict) else None
 
 
 def _handoff_only(operation) -> bool:
@@ -75,24 +48,6 @@ def _handoff_only(operation) -> bool:
     if not isinstance(spec, dict) or not isinstance(defaults, dict):
         return False
     return handoff_only_service(spec, defaults) is not None
-
-
-def _valid_config_snapshot(snapshot: dict) -> bool:
-    """The config binding of a detached snapshot, by the kind that executes it."""
-    action = snapshot["spec"].get("action")
-    if action == APP_CONFIG_ACTION:
-        return valid_app_binding(snapshot)
-    if action == TAGGED_CONFIG_ACTION:
-        return valid_tagged_binding(snapshot)
-    if action == DEV_CONFIG_ACTION:
-        return valid_dev_binding(snapshot)
-    return valid_config_binding(snapshot)
-
-
-class OpsDispatchError(RuntimeError):
-    def __init__(self, code: str, message: str):
-        self.code = code
-        super().__init__(message)
 
 
 PREFLIGHT_DEADLINE_ENV = "LLM_BAWT_OPS_PREFLIGHT_DEADLINE_SECONDS"
@@ -109,41 +64,8 @@ def preflight_deadline_seconds() -> int:
     return value if value > 0 else DEFAULT_PREFLIGHT_DEADLINE_SECONDS
 
 
-def display_args(args, schema_json):
-    """``args`` with every ``x-sensitive`` value (per ``schema_json``) masked."""
-    def redact(value, schema):
-        if schema.get("x-sensitive"):
-            return "***"
-        if isinstance(value, dict):
-            return {k: redact(v, schema.get("properties", {}).get(k, {})) for k, v in value.items()}
-        if isinstance(value, list):
-            # prefixItems carries per-position schemas (sequence steps' child schemas).
-            prefix = schema.get("prefixItems", [])
-            return [redact(v, prefix[i] if i < len(prefix) else schema.get("items", {}))
-                    for i, v in enumerate(value)]
-        return value
-    return redact(args, json.loads(schema_json))
-
-
 def _timestamp(raw):
     return datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else None
-
-
-def _sequence_target_specs(snapshot) -> list[dict] | None:
-    """A bound sequence's step target specs, for the GPU voice guard."""
-    if snapshot.get("spec", {}).get("action") == sequence.ACTION:
-        # Resolve selector args once in this projection; never discard the step's
-        # real args when the shared guard walks the targets.
-        targets = []
-        for item in snapshot["sequence"]["steps"]:
-            child = item["snapshot"]
-            spec = dict(child["spec"])
-            spec.pop("container_name_from_arg", None)
-            spec.pop("compose_service_from_arg", None)
-            spec["container_name"] = item["target"]["name"]
-            targets.append(spec)
-        return targets
-    return None
 
 
 class _NoTargetReads:
@@ -172,7 +94,7 @@ class OpsService:
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
         self.releases = release_store or ReleaseStore(None, engine=store.engine)
-        self._release_verifier = release_verifier or GitHubReleaseVerifier()
+        self.release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
         # TASK-2100: ``house -> occupancy reasons``; tests inject one.
         self._house_occupancy = house_occupancy
@@ -252,17 +174,17 @@ class OpsService:
     def get_operation(self, slug):
         return self.store.get_operation_by_slug(slug)
 
-    def _check_source_published(self, commit: dict, *, contains=False, allow_unpublished=False) -> bool:
+    def check_source_published(self, commit: dict, *, contains=False, allow_unpublished=False) -> bool:
         """TASK-1474: the app's checkout is clean at HEAD (the executor's sealed
         check); that HEAD must also be the published branch head, so a
         reconcile never runs code that exists only on this host."""
         try:
             if contains:
-                published = self._release_verifier.branch_contains(
+                published = self.release_verifier.branch_contains(
                     commit["repository"], commit["branch"], commit["head"])
                 matches = published
             else:
-                published = self._release_verifier.branch_head(commit["repository"], commit["branch"])
+                published = self.release_verifier.branch_head(commit["repository"], commit["branch"])
                 matches = published == commit["head"]
         except ReleaseVerificationError as exc:
             raise OpsDispatchError("source_unverifiable", f"source_unverifiable: {exc}") from exc
@@ -272,65 +194,6 @@ class OpsService:
                 f"{'on' if contains else 'the tip of'} {commit['repository']} {commit['branch']}; "
                 "publish that commit first"))
         return bool(matches)
-
-    def _bind_image_swap(self, spec: dict, args: dict, config: dict, executor) -> dict:
-        """TASK-2299: the local image a GPU image swap recreates onto. Deploy
-        names it by ID and it must carry the service's Compose image name;
-        rollback restores the previous image a succeeded deploy recorded, and
-        only while the target still runs the image that deploy installed."""
-        mode, current = spec["image_swap"], config["image_id"]
-        if mode == IMAGE_SWAP_DEPLOY:
-            target = args["image_id"]
-            if not isinstance(target, str) or not IMAGE_ID_RE.fullmatch(target):
-                raise ValueError("image_id must be a full sha256:<64 hex> local image ID")
-            attrs = executor.local_image(target)
-            repo = config["image_tag"].rsplit(":", 1)[0]
-            if not any(tag.rsplit(":", 1)[0] == repo for tag in attrs.get("RepoTags") or []):
-                raise ValueError(f"image_not_this_service: the image carries no {repo} tag")
-            job_id = None
-        else:
-            job_id = args["deploy_job_id"]
-            if not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
-                raise ValueError("deploy_job_id must be a 32-hex ops job ID")
-            target = self._recorded_previous_image(spec, job_id, current)
-            executor.local_image(target)
-        if target == current:
-            raise ValueError("image_unchanged: the target already runs this image; use the config reconcile")
-        return {"mode": mode, "target_image_id": target, "from_image_id": current, "deploy_job_id": job_id}
-
-    def _recorded_previous_image(self, spec: dict, job_id: str, current: str) -> str:
-        job = self.store.get_job(job_id)
-        if job is None or job.state != JOB_SUCCEEDED or not job.invocation_snapshot_json:
-            raise ValueError("rollback requires a SUCCEEDED image deploy job")
-        snapshot = json.loads(job.invocation_snapshot_json)
-        deployed = snapshot.get("spec") or {}
-        if (deployed.get("action") != APP_CONFIG_ACTION or deployed.get("image_swap") != IMAGE_SWAP_DEPLOY
-                or deployed.get("container_name") != spec["container_name"]):
-            raise ValueError("job is not an image deploy of this target")
-        try:
-            record = json.loads(job.output_tail or "")
-        except ValueError:
-            record = None
-        if not isinstance(record, dict) or record.get("phase") != "done":
-            raise ValueError("deploy job has no complete deployment record")
-        previous = (record.get("previous") or {}).get("image_id")
-        installed = (record.get("deployed") or {}).get("image_id")
-        if not all(isinstance(v, str) and IMAGE_ID_RE.fullmatch(v) for v in (previous, installed)):
-            raise ValueError("deployment record lacks image identities")
-        if installed != current:
-            raise ValueError("target no longer runs the image that deploy installed; refusing rollback")
-        return previous
-
-    def _last_classification(self, operation_slug: str):
-        """The trust classification the last successful run executed, or
-        ``None`` (first run, or a run from before classification existed)."""
-        for job in self.store.list_jobs(operation_slug=operation_slug, state=JOB_SUCCEEDED, limit=1):
-            try:
-                previous = json.loads(job.invocation_snapshot_json or "null")["config"]["classification"]
-            except (ValueError, TypeError, KeyError):
-                return None
-            return previous if isinstance(previous, dict) else None
-        return None
 
     def request_invocation(self, envelope: dict) -> dict:
         """The ops process creates cards; admission-only callers never fall back."""
@@ -371,10 +234,9 @@ class OpsService:
         if not op.enabled or op.soft_deleted_at is not None:
             raise OpsDispatchError("operation_disabled", f"operation {operation_slug!r} is disabled")
         try:
-            spec = validate_spec(op.command_script)
-            inputs = {} if args is None else args
-            if spec.get("action") == TEST_RUN_ACTION:
-                inputs = normalize_test_args(inputs)
+            spec = actions.validate_spec(op.command_script)
+            action = actions.find(spec["action"])
+            inputs = action.normalize_args({} if args is None else args)
             merged = validate_args(inputs, op.args_schema_json, op.args_defaults_json)
             for field in ("container_name_from_arg", "compose_service_from_arg"):
                 if field in spec and not merged.get(spec[field]):
@@ -391,101 +253,12 @@ class OpsService:
         snapshot = {"snapshot_version": 1, "operation": op.to_api(), "spec": spec,
                     "schema": json.loads(op.args_schema_json), "defaults": json.loads(op.args_defaults_json),
                     "input_args": {} if args is None else args, "resolved_args": merged, "execution": execution}
-        if spec["action"] == sequence.ACTION:
-            from .sequence_approval import bind
-
-            try:
-                snapshot["sequence"] = bind(self, snapshot, display_args)
-            except (ValueError, ExecutorError) as exc:
-                raise OpsDispatchError("sequence_invalid", str(exc)) from exc
-        elif spec["action"] in (CONFIG_ACTION, APP_CONFIG_ACTION, TAGGED_CONFIG_ACTION, DEV_CONFIG_ACTION):
-            # TASK-1518: the approver sees drift NAMES, mounts and closed-enum
-            # values; the worker re-renders and compares under the target lock.
-            # TASK-1474: the same for the Compose-built app; TASK-1476: and for
-            # a tagged public image; TASK-1649: and for a Compose-built dev service.
-            swap_mode = image_swap_mode(spec) if spec["action"] == APP_CONFIG_ACTION else None
-            if swap_mode is None and merged:
-                raise OpsDispatchError("args_invalid", "config reconciliation accepts no arguments")
-            if swap_mode is not None and set(merged) != {IMAGE_SWAP_ARGS[swap_mode]}:
-                raise OpsDispatchError("args_invalid", f"this operation takes exactly {IMAGE_SWAP_ARGS[swap_mode]}")
-            try:
-                snapshot["config"] = executor.config_approval(spec)
-                if swap_mode is not None:
-                    snapshot["image_swap"] = self._bind_image_swap(spec, merged, snapshot["config"], executor)
-            except ConfigCheckError as exc:
-                raise OpsDispatchError(exc.code, str(exc)) from exc
-            except (ValueError, ExecutorError) as exc:
-                raise OpsDispatchError("target_unavailable", str(exc)) from exc
-            if snapshot["config"].get("source_commit") is not None:
-                # TASK-1474 app source; TASK-1831 a guarded tagged row's Compose source.
-                self._check_source_published(snapshot["config"]["source_commit"])
-            if spec["action"] == APP_CONFIG_ACTION:
-                snapshot["newly_trusted"] = newly_trusted(snapshot["config"]["classification"],
-                                                          self._last_classification(operation_slug))
-        elif spec["action"] == compose_secrets.ACTION and compose_secrets.needs_master_key_check(spec):
-            # TASK-2890: bind one stored ciphertext; the sealed helper refuses
-            # to publish a master key that doesn't open it.
-            from ..service.providers.crypto import sample_record
-            try:
-                snapshot["master_key_check"] = sample_record(self.store.engine)
-            except Exception as exc:  # noqa: BLE001 - can't tell which key opens the store
-                raise OpsDispatchError("target_unavailable",
-                                       f"could not read a stored record to check the master key: {exc}") from exc
-        elif spec["action"] == host_key.ACTION:
-            # TASK-2430: pin the host record and the bot key fingerprint now;
-            # dispatch re-resolves the record and the worker rechecks the key.
-            from . import host_access
-            try:
-                executor.check_target(spec, merged)
-                snapshot["host_key"] = host_access.pin(self.store.engine, merged.get("host_id"),
-                                                       executor.host_key_fingerprint(spec), spec["op"])
-            except (ValueError, ExecutorError) as exc:
-                raise OpsDispatchError("target_unavailable", str(exc)) from exc
-        elif spec["action"] == REMOVE_ACTION:
-            # TASK-1439 T2c: the approver sees the one stopped container and the
-            # project render proving no service claims it; the worker re-checks.
-            try:
-                snapshot["remove"] = executor.remove_approval(spec, merged)
-            except ConfigCheckError as exc:
-                raise OpsDispatchError(exc.code, str(exc)) from exc
-            except (ValueError, ExecutorError) as exc:
-                raise OpsDispatchError("target_unavailable", str(exc)) from exc
-        elif spec["action"] in IMAGE_ACTIONS:
-            # TASK-997: the approver sees and the worker executes ONE verified
-            # release (or recorded last-known-good) plus an image CAS.
-            try:
-                snapshot.update(bind_image_invocation(spec=spec, args=merged, store=self.store,
-                                                      releases=self.releases, executor=executor,
-                                                      verifier=self._release_verifier))
-            except (ReleaseVerificationError, ExecutorError) as exc:
-                raise OpsDispatchError("release_unverified", str(exc)) from exc
-            if spec["action"] == DEPLOY_ACTION:
-                # TASK-1518: never ask a human to approve a deploy that would
-                # clone a stale configuration; the worker re-checks under lock.
-                try:
-                    executor.config_check(spec, snapshot["release"]["image_ref"])
-                except ConfigCheckError as exc:
-                    raise OpsDispatchError(exc.code, str(exc)) from exc
-                except ExecutorError as exc:
-                    raise OpsDispatchError("target_unavailable", str(exc)) from exc
-        else:
-            # TASK-1002: never ask a human to approve a container this
-            # executor's Docker daemon does not have.
-            try:
-                executor.check_target(spec, merged)
-                if "runtime_source" in spec:
-                    snapshot["runtime_source"] = executor.runtime_source_approval(spec, merged)
-                    runtime = snapshot["runtime_source"]
-                    if runtime and "source_commit" in runtime:
-                        published = self._check_source_published(
-                            runtime["source_commit"], contains=True, allow_unpublished=runtime["allow_dirty"])
-                        runtime["publication"] = "published" if published else "unpublished"
-                if is_release_spec(spec):
-                    snapshot["release_source"] = executor.approval_source(spec, merged)
-            except ConfigCheckError as exc:  # TASK-1518: the release's deploy would refuse
-                raise OpsDispatchError(exc.code, str(exc)) from exc
-            except ExecutorError as exc:
-                raise OpsDispatchError("target_unavailable", str(exc)) from exc
+        try:
+            action.bind(self, executor, snapshot)
+        except ConfigCheckError as exc:
+            raise OpsDispatchError(exc.code, str(exc)) from exc
+        except (ValueError, ExecutorError) as exc:
+            raise OpsDispatchError("target_unavailable", str(exc)) from exc
         try:
             binding = quiesce_binding(snapshot["operation"], merged)
         except ValueError as exc:
@@ -496,12 +269,7 @@ class OpsService:
             if not executor.enforces_quiesce:
                 raise OpsDispatchError("quiesce_unavailable",
                                        f"{executor.kind()} executor cannot enforce the quiesce start fence")
-        if spec["action"] == sequence.ACTION:
-            try:
-                sequence.validate_binding(snapshot)
-                sequence.read_ledger(sequence.initial_ledger(snapshot))
-            except ValueError as exc:
-                raise OpsDispatchError("sequence_invalid", str(exc)) from exc
+        action.check_prepared(snapshot)
         # TASK-1169 S3b: the GPU voice guard's creation check reads this, so the
         # process that creates the job needs no Docker read of its own.
         try:
@@ -509,7 +277,7 @@ class OpsService:
                 # TASK-1707: likewise for a stop, so a named stop is admitted Docker-free.
                 snapshot["gpu_stop_target"] = gpu_voice_stop_target(spec, merged, executor)
             snapshot["gpu_target"] = gpu_voice_target(spec, merged, executor, live=False,
-                                                      step_targets=_sequence_target_specs(snapshot))
+                                                      step_targets=actions.for_snapshot(snapshot).step_targets(snapshot))
         except GpuGuardUnverifiable as exc:
             raise OpsDispatchError("gpu_guard_unverifiable", str(exc)) from exc
         # TASK-2100: never put an occupied house before an approver unless the
@@ -529,7 +297,7 @@ class OpsService:
         snapshot["snapshot_hash"] = hashlib.sha256(canonical_json(snapshot).encode()).hexdigest()
         return json.loads(canonical_json(snapshot))
 
-    def _verify_snapshot(self, snapshot, operation_slug, args):
+    def verify_snapshot(self, snapshot, operation_slug, args):
         try:
             detached = json.loads(canonical_json(snapshot))
             digest = detached.pop("snapshot_hash")
@@ -541,9 +309,9 @@ class OpsService:
                 raise ValueError("snapshot does not match requested operation/args")
             if detached["schema"] != json.loads(op["args_schema_json"]) or detached["defaults"] != json.loads(op["args_defaults_json"]):
                 raise ValueError("snapshot schema/defaults mismatch")
-            if detached["spec"] != validate_spec(op["command_script"]):
+            if detached["spec"] != actions.validate_spec(op["command_script"]):
                 raise ValueError("snapshot spec mismatch")
-            inputs = normalize_test_args(args) if detached["spec"].get("action") == TEST_RUN_ACTION else args
+            inputs = actions.for_snapshot(detached).normalize_args(args)
             if detached["resolved_args"] != validate_args(inputs, op["args_schema_json"], op["args_defaults_json"]):
                 raise ValueError("snapshot resolved args mismatch")
             for key in ("executor_kind", "target_host", "run_as_user", "working_directory", "timeout_seconds",
@@ -552,69 +320,7 @@ class OpsService:
                     raise ValueError(f"snapshot execution {key} mismatch")
             if detached.get("quiesce") != quiesce_binding(op, detached["resolved_args"]):
                 raise ValueError("snapshot quiesce binding mismatch")
-            if detached["spec"]["action"] == sequence.ACTION:
-                sequence.validate_binding(detached)
-                for item in detached["sequence"]["steps"]:
-                    child = item["snapshot"]
-                    self._verify_snapshot(child, child["operation"]["slug"], child["input_args"])
-                    if item["display_args"] != display_args(child["resolved_args"], child["operation"]["args_schema_json"]):
-                        raise ValueError("sequence display arguments do not match redacted child arguments")
-            elif "sequence" in detached:
-                raise ValueError("sequence binding on a non-sequence operation")
-            if detached["spec"].get("action") == host_key.ACTION:
-                from . import host_access
-                host_access.check_pin(self.store.engine, detached.get("host_key"))
-            elif "host_key" in detached:
-                raise ValueError("host_key binding on another operation")
-            if (detached["spec"].get("action") == compose_secrets.ACTION
-                    and compose_secrets.needs_master_key_check(detached["spec"])):
-                if ("master_key_check" not in detached
-                        or not compose_secrets.valid_master_key_check(detached["master_key_check"])):
-                    raise ValueError("snapshot master key check missing")
-            elif "master_key_check" in detached:
-                raise ValueError("master_key_check binding on another operation")
-            if not valid_remove_binding(detached):
-                raise ValueError("snapshot removal binding mismatch")
-            if not valid_runtime_binding(detached):
-                raise ValueError("snapshot runtime source binding mismatch")
-            if not _valid_config_snapshot(detached):
-                raise ValueError("snapshot config binding mismatch")
-            if not binding_matches_args(detached):
-                raise ValueError("snapshot release/rollback binding mismatch")
-            if is_release_spec(detached["spec"]):
-                source = detached.get("release_source") or {}
-                legacy = set(source) == {"expected_sha"}
-                end_to_end = set(source) == {"expected_sha", "deploy_authorization", "expected_current_image_id",
-                                             "deploy_operation_id", "deploy_operation_version", "deploy_operation_script_hash"}
-                if (not (legacy or end_to_end)
-                        or not isinstance(source["expected_sha"], str)
-                        or len(source["expected_sha"]) != 40
-                        or any(char not in "0123456789abcdef" for char in source["expected_sha"])):
-                    raise ValueError("snapshot approved release source is invalid")
-                if end_to_end and (source["deploy_authorization"] != "after_verified_build"
-                                   or not isinstance(source["expected_current_image_id"], str)
-                                   or len(source["expected_current_image_id"]) != 71
-                                   or not source["expected_current_image_id"].startswith("sha256:")
-                                   or any(char not in "0123456789abcdef" for char in source["expected_current_image_id"][7:])
-                                   or not isinstance(source["deploy_operation_id"], str)
-                                   or not source["deploy_operation_id"]
-                                   or not isinstance(source["deploy_operation_version"], int)
-                                   or source["deploy_operation_version"] < 1
-                                   or not isinstance(source["deploy_operation_script_hash"], str)
-                                   or len(source["deploy_operation_script_hash"]) != 64
-                                   or any(char not in "0123456789abcdef" for char in source["deploy_operation_script_hash"])):
-                    raise ValueError("snapshot production baseline is invalid")
-            # TASK-1801: a ci_publish deploy has no release row; binding_matches_args
-            # above already bound its release to the args, and the worker
-            # re-verifies RepoDigest and image labels.
-            if (detached["spec"].get("action") == DEPLOY_ACTION
-                    and detached["spec"].get("binding") != BINDING_CI_PUBLISH):
-                binding = self.releases.verified_binding(detached["resolved_args"]["release_run_id"])
-                release = detached.get("release") or {}
-                for key in ("workflow_run_id", "workflow_run_attempt", "source_sha", "version",
-                            "tag", "digest", "image_repository", "trigger_sha"):
-                    if str(release.get(key)) != str(binding.get(key)):
-                        raise ValueError(f"snapshot release binding changed: {key}")
+            actions.check_binding(self, detached)
             return detached
         except (ValueError, TypeError, KeyError) as exc:
             raise OpsDispatchError("snapshot_invalid", str(exc)) from exc
@@ -636,7 +342,7 @@ class OpsService:
         key = idempotency_key.strip() if idempotency_key else uuid.uuid4().hex
         if not 1 <= len(key) <= 128:
             raise OpsDispatchError("args_invalid", "idempotency_key must be 1..128 characters")
-        snapshot = self._verify_snapshot(approved_snapshot, operation_slug, supplied) if approved_snapshot is not None else None
+        snapshot = self.verify_snapshot(approved_snapshot, operation_slug, supplied) if approved_snapshot is not None else None
         existing = self.store.get_job_by_key(key)
         if existing is not None:
             try:
@@ -649,7 +355,7 @@ class OpsService:
                 release = self.releases.get_by_parent_job(existing.id)
                 result["release_id"] = release.id if release else None
             return result
-        if snapshot is None and _spec_action(self.store.get_operation_by_slug(operation_slug)) in APPROVAL_ONLY_ACTIONS:
+        if snapshot is None and actions.for_operation(self.store.get_operation_by_slug(operation_slug)).approval_only:
             # Refused before prepare_invocation, which would start the sealed
             # source check for a caller that can never run it.
             raise OpsDispatchError("approval_required", APPROVAL_REQUIRED)
@@ -658,8 +364,9 @@ class OpsService:
             raise OpsDispatchError("approval_required", "This catalog operation requires an approval card")
         # TASK-2100: a house container action is card-only too, so its
         # occupancy override is always an approver's explicit choice.
+        action = actions.for_snapshot(snapshot)
         house_only = bool(house_targets(snapshot["spec"], snapshot["resolved_args"]))
-        if (snapshot["spec"].get("action") in APPROVAL_ONLY_ACTIONS or house_only) and (
+        if (action.approval_only or house_only) and (
                 approved_snapshot is None or create_fence is None or not approval_request_id):
             # Keyed on what would EXECUTE, so a catalog edit between the check
             # above and the snapshot cannot slip past it (TASK-1474 C-b).
@@ -681,22 +388,12 @@ class OpsService:
         callback = (self._receipt_callback(snapshot, bot_id=caller_bot_id, user_id=caller_user_id,
                                            session_id=caller_session_id)
                     if quiesce and not approval_request_id else None)
-        if snapshot["spec"].get("action") == TEST_RUN_ACTION:
-            # TASK-2699: the requester submits and ends its turn; the terminal
-            # receipt is what wakes it, so every direct test run carries one.
-            if caller_bot_id and not approval_request_id:
-                callback = canonical_json({"bot_id": caller_bot_id, "user_id": caller_user_id,
-                                           "session_id": caller_session_id})
-            # Image pinning and reuse happen on the reconciler (it has Docker);
-            # the app records the request only.
-        shown_args = display_args(snapshot["resolved_args"], op.args_schema_json)
-        if snapshot["spec"]["action"] == sequence.ACTION:
-            shown_args = {"steps": [{"operation": item["snapshot"]["operation"]["slug"],
-                                     "args": item["display_args"]}
-                                    for item in snapshot["sequence"]["steps"]]}
+        if action.wakes_caller and caller_bot_id and not approval_request_id:
+            callback = canonical_json({"bot_id": caller_bot_id, "user_id": caller_user_id,
+                                       "session_id": caller_session_id})
         try:
             job = self.store.create_job(operation=op, args_json=canonical_json(snapshot["resolved_args"]),
-                display_args_json=canonical_json(shown_args),
+                display_args_json=canonical_json(action.shown_args(snapshot)),
                 idempotency_key=key, invocation_snapshot_json=canonical_json(snapshot), request_payload_json=payload,
                 caller_actor=caller_actor, caller_bot_id=caller_bot_id, caller_user_id=caller_user_id,
                 caller_turn_id=caller_turn_id, caller_session_key=caller_session_key, caller_backend=caller_backend,
@@ -724,7 +421,7 @@ class OpsService:
     def _gpu_voice_target(self, snapshot, *, live):
         executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
         return gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], executor, live=live,
-                                step_targets=_sequence_target_specs(snapshot))
+                                step_targets=actions.for_snapshot(snapshot).step_targets(snapshot))
 
     def _creation_gpu_target(self, snapshot):
         """The GPU voice service a job would start or recreate, for the creation
@@ -734,7 +431,7 @@ class OpsService:
         refuses in a process without Docker, and reads it in the ops service."""
         try:
             from_spec = gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], _NoTargetReads(),
-                                         live=False, step_targets=_sequence_target_specs(snapshot))
+                                         live=False, step_targets=actions.for_snapshot(snapshot).step_targets(snapshot))
             proven = True
         except GpuGuardUnverifiable:
             from_spec, proven = None, False
@@ -846,45 +543,6 @@ class OpsService:
                 job.idempotency_key, job.operation_slug):
             raise ExecutorError(f"gpu_handoff_required: no GPU handoff admits this {service!r} job")
 
-    def _test_run_pin(self, job, snapshot: dict) -> str:
-        """TASK-2699, reconciler only: resolve the toolchain image's immutable
-        ID on the Docker host and look up a PASSED run to reuse, keyed on
-        operation + catalog version + resolved args + that image ID (a keyed
-        query, not a history scan). Written once to the job before dispatch;
-        a retry reuses the stored pin. Only succeeded jobs count."""
-        from .test_run import toolchain_image_id
-
-        image_id = toolchain_image_id(self._test_run_docker_api(), snapshot["spec"]["toolchain_image"])
-        reuse = None
-        # A prefix can become ambiguous between requests. Only the export
-        # container sees the Git object store, so prefixes always run fresh.
-        if image_id is not None and len(snapshot["resolved_args"]["commit"]) == 40:
-            prior = self.store.find_succeeded_job(
-                operation_slug=job.operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
-                operation_version=snapshot["operation"].get("version"), image_id=image_id)
-            if prior is not None:
-                reuse = {"job_id": prior.id, "finished_at": str(prior.finished_at),
-                         "summary": (prior.output_tail or "")[-4096:]}
-        return canonical_json({"image_id": image_id, "reuse": reuse})
-
-    @staticmethod
-    def _pinned_snapshot(job, snapshot: dict) -> dict:
-        """The snapshot the worker runs: the stored one plus the test_run pin."""
-        from .test_run import IMAGE_ID_KEY
-
-        pin = json.loads(job.test_run_pin_json) if getattr(job, "test_run_pin_json", None) else None
-        if not pin:
-            return snapshot
-        if pin.get("image_id"):
-            snapshot = {**snapshot, IMAGE_ID_KEY: pin["image_id"]}
-        if pin.get("reuse"):
-            snapshot = {**snapshot, TEST_RUN_REUSE_KEY: pin["reuse"]}
-        return snapshot
-
-    def _test_run_docker_api(self):
-        from .executor import DockerAPI
-        return DockerAPI(10)
-
     def _receipt_callback(self, snapshot, *, bot_id, user_id, session_id) -> str | None:
         """The receipt callback of a direct quiesce job whose scope covers its
         caller (TASK-1233 e). That caller is told to end its turn, so nothing
@@ -906,7 +564,8 @@ class OpsService:
             self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy job has no immutable execution snapshot; not replayed")
             return
         snapshot = json.loads(job.invocation_snapshot_json)
-        if (snapshot.get("spec") or {}).get("action") in APPROVAL_ONLY_ACTIONS and not job.approval_request_id:
+        action = actions.for_snapshot(snapshot)
+        if action.approval_only and not job.approval_request_id:
             # Defense in depth (TASK-1474 C-c): only an approved request creates one.
             self.store.mark_terminal(job.id, state=JOB_FAILED,
                 error_text=f"approval_required: {APPROVAL_REQUIRED}; no action submitted")
@@ -934,10 +593,9 @@ class OpsService:
                 executor.preflight(snapshot)
                 self._check_gpu_handoff(job, snapshot)
                 occupied = self._house_occupied_now(snapshot)
-                if (snapshot.get("spec") or {}).get("action") == TEST_RUN_ACTION:
-                    if current.test_run_pin_json is None:
-                        current = self.store.pin_test_run(job.id, self._test_run_pin(current, snapshot))
-                    snapshot = self._pinned_snapshot(current, snapshot)
+                if current.test_run_pin_json is None and (pin := action.pin(self, current, snapshot)):
+                    current = self.store.pin_test_run(job.id, pin)  # Written once; a retry reuses it.
+                snapshot = action.pinned_snapshot(current, snapshot)
             except ReleaseImagePulling as exc:
                 # Progress, not a failure: shown, and never expires the job.
                 self.store.note_queued_error(job.id, str(exc))
@@ -1134,7 +792,8 @@ class OpsService:
             elif not job.invocation_snapshot_json:
                 self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy active job has no immutable snapshot; side effects unknown")
             else:
-                snapshot = self._pinned_snapshot(job, json.loads(job.invocation_snapshot_json))
+                snapshot = json.loads(job.invocation_snapshot_json)
+                snapshot = actions.for_snapshot(snapshot).pinned_snapshot(job, snapshot)
                 executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
                 # A dispatcher may be between claim and Docker create. A grace
                 # interval prevents a concurrent status read declaring it lost.
@@ -1213,25 +872,22 @@ class OpsService:
         job = self.store.get_job(job_id)
         return outcome, attach_members(self.store.engine, [job.to_api(include_output=False)])[0]
 
-    def cancel_test_run(self, job_id: str, *, bot_id: str | None, reason: str | None = None):
-        """The submitting bot cancels its own test run (TASK-2905).
+    def cancel_own_job(self, job_id: str, *, bot_id: str | None, reason: str | None = None):
+        """The submitting bot cancels its own job (TASK-2905), where its kind
+        allows it (test runs).
 
         Returns ``(outcome, job_api)``. Outcomes: ``cancelled`` (never
         dispatched; terminal now), ``stopping`` (its worker stops at its next
         check, removes every container and unit it holds, and its receipt ends
-        the job), ``already`` (terminal), ``missing``, ``not_test_run`` and
+        the job), ``already`` (terminal), ``missing``, ``not_cancellable`` and
         ``not_yours`` (another caller submitted it)."""
-        from pathlib import Path
-
-        from .test_run import CANCEL_MARKER
-        from .worker import atomic_json
-
         job = self.store.get_job(job_id)
         if job is None:
             return "missing", None
         snapshot = json.loads(job.invocation_snapshot_json or "{}")
-        if (snapshot.get("spec") or {}).get("action") != TEST_RUN_ACTION:
-            return "not_test_run", None
+        action = actions.for_snapshot(snapshot)
+        if not action.cancellable:
+            return "not_cancellable", None
         if not bot_id or job.caller_bot_id != bot_id:
             return "not_yours", None
         note = f"cancelled by {bot_id}" + (f": {reason}" if reason else "")
@@ -1240,11 +896,7 @@ class OpsService:
         elif self.store.cancel_undispatched(job_id, error_text=f"{note}; never dispatched"):
             outcome = "cancelled"
         else:
-            # Claimed or running: the worker owns its containers and ledger units.
-            directory = Path(snapshot["execution"]["receipt_root"]) / job_id
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            atomic_json(directory / CANCEL_MARKER, {"by": bot_id, "reason": reason,
-                                                    "at": datetime.now(timezone.utc).isoformat()})
+            action.stop(job, snapshot, bot_id=bot_id, reason=reason)
             outcome = "stopping"
         return outcome, self.store.get_job(job_id).to_api(include_output=False)
 

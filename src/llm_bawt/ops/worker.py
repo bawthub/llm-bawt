@@ -291,39 +291,46 @@ def target_lock(root: Path, name: str):
         yield
 
 
-def action_handler(action):
-    return {
-        CONFIG_ACTION: ConfigReconciler, APP_CONFIG_ACTION: AppConfigReconciler,
-        TAGGED_CONFIG_ACTION: TaggedConfigReconciler, DEV_CONFIG_ACTION: DevConfigReconciler,
-        REMOVE_ACTION: ContainerRemover,
-    }.get(action) or (ImageDeployer if action in IMAGE_ACTIONS else None)
+def _run_host_key(api, snapshot, job_id, *, receipt, lock_root, checkpoint):
+    # TASK-2430: serialize writes per host record across jobs.
+    target = host_key.validate_target(snapshot.get("host_key"))
+    # A fresh receipt volume has no lock directory yet (TASK-2520).
+    Path(lock_root).mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(Path(lock_root) / f"host-key-{target['host_id']}.lock", "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise host_key.HostKeyFailed("another host-key job holds this host") from None
+        return host_key.run_worker(api, snapshot, job_id, receipt)
+
+
+#: How this image runs each kind in actions.py: one container command
+#: (:meth:`DockerAPI.execute`), a recreating handler class, or its own helper.
+CONTAINER_ACTIONS = frozenset({"restart", "start", "stop", "pull"})
+HANDLERS = {
+    CONFIG_ACTION: ConfigReconciler, APP_CONFIG_ACTION: AppConfigReconciler,
+    TAGGED_CONFIG_ACTION: TaggedConfigReconciler, DEV_CONFIG_ACTION: DevConfigReconciler,
+    REMOVE_ACTION: ContainerRemover, **{action: ImageDeployer for action in IMAGE_ACTIONS},
+}
+HELPERS = {
+    wake_on_lan.ACTION: lambda api, snapshot, job_id, *, receipt, **_: wake_on_lan.run_worker(
+        api, snapshot, job_id, receipt),
+    compose_secrets.ACTION: lambda api, snapshot, job_id, *, receipt, **_: compose_secrets.run_worker(
+        api, snapshot, job_id, receipt),
+    test_run.ACTION: lambda api, snapshot, job_id, *, receipt, lock_root, checkpoint: test_run.run_worker(
+        api, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint),
+    host_key.ACTION: _run_host_key,
+}
 
 
 def execute_action(api, snapshot, job_id, *, lock_root, receipt, before_submit=None,
                    expected_target=None, prelocked=False, checkpoint=None):
     """The single source of execution semantics for singles and sequence steps."""
     action = snapshot["spec"]["action"]
-    if action == wake_on_lan.ACTION:
-        return wake_on_lan.run_worker(api, snapshot, job_id, receipt)
-    if action == test_run.ACTION:
-        return test_run.run_worker(api, snapshot, job_id, receipt, lock_root=lock_root,
-                                   checkpoint=checkpoint)
-    if action == compose_secrets.ACTION:
-        return compose_secrets.run_worker(api, snapshot, job_id, receipt)
-    if action == host_key.ACTION:
-        # TASK-2430: serialize writes per host record across jobs.
-        target = host_key.validate_target(snapshot.get("host_key"))
-        # A fresh receipt volume has no lock directory yet (TASK-2520).
-        Path(lock_root).mkdir(mode=0o700, parents=True, exist_ok=True)
-        with open(Path(lock_root) / f"host-key-{target['host_id']}.lock", "a+") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise host_key.HostKeyFailed("another host-key job holds this host") from None
-            return host_key.run_worker(api, snapshot, job_id, receipt)
-    cls = action_handler(action)
-    if cls is not None:
-        handler = cls(api, snapshot, job_id, lock_root=lock_root)
+    if action in HELPERS:
+        return HELPERS[action](api, snapshot, job_id, receipt=receipt, lock_root=lock_root, checkpoint=checkpoint)
+    if action in HANDLERS:
+        handler = HANDLERS[action](api, snapshot, job_id, lock_root=lock_root)
         handler.prelocked = prelocked
         return handler.run()
     kwargs = {}
@@ -355,7 +362,7 @@ def execute_sequence(api, snapshot, job_id, *, lock_root, receipt, checkpoint, s
                 verify_runtime_source(api, child, container,
                                       tag="sq" + hashlib.sha256((job_id + target["id"]).encode()).hexdigest()[:20])
         else:
-            handler = action_handler(action)(api, child, job_id, lock_root=lock_root)
+            handler = HANDLERS[action](api, child, job_id, lock_root=lock_root)
             old, _image = handler._prepare()
             if old["Id"] != target["id"]:
                 raise RuntimeError("sequence target changed since approval")

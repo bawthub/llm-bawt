@@ -33,6 +33,14 @@ class ConfigCheckError(ExecutorError):
         super().__init__(message)
 
 
+class OpsDispatchError(RuntimeError):
+    """An operation the service refuses to prepare, approve or start."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        super().__init__(message)
+
+
 @dataclass
 class DispatchResult:
     host_unit_name: str

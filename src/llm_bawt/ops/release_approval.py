@@ -51,7 +51,7 @@ def validate_release_approval(row, *, ops, session: Session | None = None, lock:
 
     A decision passes its transaction's session, locking the release and parent
     until the audited decision commits. The normal GET is a read-only check.
-    ``_verify_snapshot`` checks content hashes, schema/spec/args and the verified
+    ``verify_snapshot`` checks content hashes, schema/spec/args and the verified
     release binding; unlike ``prepare_invocation`` it performs no target reads.
     """
     if session is None:
@@ -110,7 +110,7 @@ def validate_release_approval(row, *, ops, session: Session | None = None, lock:
                 or parent_snapshot["resolved_args"]["release_task"] != release.release_task
                 or parent_snapshot["resolved_args"].get("bump", "patch") != release.bump):
             raise InvalidReleaseApproval("parent release snapshot differs")
-        ops._verify_snapshot(parent_snapshot, parent.operation_slug, parent_snapshot["input_args"])
+        ops.verify_snapshot(parent_snapshot, parent.operation_slug, parent_snapshot["input_args"])
         plan = _object(release.release_plan_json)
         slug = parent_spec["deploy_operation"]
         if (plan["deploy_operation"] != slug or plan["image_repository"] != release.image_repository
@@ -127,7 +127,7 @@ def validate_release_approval(row, *, ops, session: Session | None = None, lock:
             raise InvalidReleaseApproval("not a verified release-run deploy snapshot")
         # Also checks the active, durable receipt through ReleaseStore. Do not
         # re-prepare: the existing snapshot is exactly what the approver decides.
-        snapshot = ops._verify_snapshot(snapshot, slug, args)
+        snapshot = ops.verify_snapshot(snapshot, slug, args)
         binding = ops.releases.verified_binding(release.id)
         if binding["trigger_sha"] != plan["expected_sha"]:
             raise InvalidReleaseApproval("verified receipt differs from the approved source")

@@ -39,13 +39,13 @@ from ..service.providers.github_deploy import GitHubReleaseAdapter
 from ..utils.config import Config
 from .github_client import GitHubClient, GitHubWorkflowError
 from .image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION, parse_deployment
+from .image_spec import BINDING_CI_PUBLISH
 
 RECEIPT_SCHEMA = "bawthub.release-receipt/v1"
 RECEIPT_ARTIFACT = "release-receipt"
 RECEIPT_FILE = "release.json"
 PUBLISH_RECEIPT_SCHEMA = "bawthub.image-publish-receipt/v1"
 PUBLISH_RECEIPT_FILE = "publish-receipt.json"
-BINDING_CI_PUBLISH = "ci_publish"
 DEPLOYABLE_RECEIPT_STATUSES = ("complete",)
 # Public deploy input is a durable release ID. The four identity fields below
 # are derived from the verified release row, never accepted from the caller.
@@ -355,7 +355,7 @@ def bind_image_invocation(*, spec: dict, args: dict, store, releases, executor,
 
 
 def binding_matches_args(snapshot: dict) -> bool:
-    """Cheap consistency check for _verify_snapshot (no network)."""
+    """Cheap consistency check for verify_snapshot (no network)."""
     action, args = snapshot["spec"].get("action"), snapshot["resolved_args"]
     if action == DEPLOY_ACTION and snapshot["spec"].get("binding") == BINDING_CI_PUBLISH:
         release = snapshot.get("release") or {}

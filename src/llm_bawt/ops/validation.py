@@ -29,6 +29,22 @@ def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def display_args(args, schema_json):
+    """``args`` with every ``x-sensitive`` value (per ``schema_json``) masked."""
+    def redact(value, schema):
+        if schema.get("x-sensitive"):
+            return "***"
+        if isinstance(value, dict):
+            return {k: redact(v, schema.get("properties", {}).get(k, {})) for k, v in value.items()}
+        if isinstance(value, list):
+            # prefixItems carries per-position schemas (sequence steps' child schemas).
+            prefix = schema.get("prefixItems", [])
+            return [redact(v, prefix[i] if i < len(prefix) else schema.get("items", {}))
+                    for i, v in enumerate(value)]
+        return value
+    return redact(args, json.loads(schema_json))
+
+
 def _object_json(raw: str | dict, label: str) -> dict:
     try:
         value = json.loads(raw) if isinstance(raw, str) else raw

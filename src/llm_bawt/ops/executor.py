@@ -20,51 +20,31 @@ from threading import Thread
 
 from ..service.providers.github_deploy import GhcrPullAdapter
 from ..utils.config import Config
-from .app_config_reconcile import (ACTION as APP_CONFIG_ACTION, app_config_binding, validate_app_spec)
 from .compose_config import (evaluate, selected_profile)
 # TASK-1169 S4: the error/result types live in executor_types; re-exported here.
 from .executor_types import (ConfigCheckError, DispatchResult, ExecutorError,  # noqa: F401
                              WorkerOutdated, ReconcileResult, ReleaseImagePulling)
-from .dev_config_reconcile import (ACTION as DEV_CONFIG_ACTION, dev_config_binding, validate_dev_spec)
 from .compose_render import ComposeError, ComposeRenderer
 from .container_remove import (
-    ACTION as REMOVE_ACTION, RemoveRefused, removal_binding, target_name, validate_remove_spec,
+    RemoveRefused, removal_binding, target_name,
 )
-from .config_reconcile import (ACTION as CONFIG_ACTION, config_binding, validate_compose_config, validate_config_spec)
-from .health_probe import validate_health_probe
-from .image_deploy import CUTOVER_STOP_FIRST, CUTOVERS, DEPLOY_ACTION, IMAGE_ACTIONS
-from .release_spec import is_release_spec, validate_release_spec
-from .freeze_spec import is_freeze_spec, validate_freeze_spec
-from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, validate_health as validate_restart_health)
-from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
 from .sealed_container import OPS_HELPER_LABEL
 from .source_state import SourceChecker
 from .runtime_source import (bind_runtime_source,
-                             MIGRATIONS, dirty_migrations, reconciler_migration_lag, selected_runtime_spec,
-                             validate_runtime_source)
-from .tagged_config_reconcile import (
-    ACTION as TAGGED_CONFIG_ACTION, source_guarded, tagged_config_binding, validate_tagged_spec,
-)
+                             MIGRATIONS, dirty_migrations, reconciler_migration_lag, selected_runtime_spec)
 from .validation import canonical_json
 from . import sequence
-from . import wake_on_lan
-from . import test_run
 from . import host_key
-from . import compose_secrets
-from . import import_preflight
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
+from . import actions
 from .worker import (OPS_JOB_LABEL, DockerAPI, atomic_json, is_ops_worker,
                      target_selector, utcnow)
 
 logger = logging.getLogger(__name__)
 
 HELPER_MIN_AGE_SECONDS = 3600.0
-SUPPORTED_ACTIONS = frozenset({"restart", "start", "stop", "pull"})
-# Ops whose target configuration is compared with its Compose service (TASK-1518).
-CONFIG_CHECKED_ACTIONS = frozenset({CONFIG_ACTION, DEPLOY_ACTION, APP_CONFIG_ACTION, TAGGED_CONFIG_ACTION,
-                                    DEV_CONFIG_ACTION})
 #: The commit this image was built from (Dockerfile.app-cpu).
 SOURCE_SHA_FILE = Path("/app/.image-source-sha")
 REVISION_LABEL = "org.opencontainers.image.revision"
@@ -158,65 +138,6 @@ class Executor(ABC):
         raise ExecutorError(f"{self.kind()} executor cannot inspect a target's Compose identity")
 
 
-_IMAGE_SPEC_PATTERNS = {
-    "container_name": r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}",
-    **COMPOSE_SPEC_PATTERNS,
-    "image_repository": r"ghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*",
-    "github_repository": r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*",
-    "workflow_path": r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml",
-    "canonical_branch": r"[A-Za-z0-9][A-Za-z0-9_./-]{0,99}",
-}
-
-
-def validate_image_spec(spec: dict) -> dict:
-    """Fixed digest deploy/rollback target (TASK-997). No selector arguments:
-    every identity is pinned in the operator-reviewed spec, never in job args.
-    ``compose_config`` (TASK-1518) is required for deploy and optional for
-    rollback, which never checks it: a rollback must stay possible."""
-    allowed = {"action", "stop_grace_seconds", "health_timeout_seconds", "compose_config", "health_probe",
-               "binding", "cutover", "trigger_workflow_path", *_IMAGE_SPEC_PATTERNS}
-    if set(spec) - allowed or set(_IMAGE_SPEC_PATTERNS) - set(spec):
-        raise ValueError(f"image spec requires exactly {sorted(allowed)} "
-                         "(stop_grace_seconds and binding optional, compose_config required for deploy)")
-    # TASK-1811: the row's probe is the only post-swap verification.
-    if "health_probe" not in spec:
-        raise ValueError("image spec requires health_probe")
-    # TASK-1801: what a deploy binds to: a release-run row (default) or a CI
-    # publish run whose receipt names the digest.
-    if spec.get("binding", BINDING_RELEASE_RUN) not in IMAGE_BINDINGS:
-        raise ValueError("image spec binding must be one of " + ", ".join(sorted(IMAGE_BINDINGS)))
-    # A ci_publish run is a workflow_run: its source SHA is proven on the
-    # triggering CI push run, whose workflow file is pinned here too.
-    if (spec.get("binding") == BINDING_CI_PUBLISH) != ("trigger_workflow_path" in spec):
-        raise ValueError("trigger_workflow_path is required for, and only for, binding ci_publish")
-    if "trigger_workflow_path" in spec and not (
-            isinstance(spec["trigger_workflow_path"], str)
-            and re.fullmatch(_IMAGE_SPEC_PATTERNS["workflow_path"], spec["trigger_workflow_path"])):
-        raise ValueError("image spec trigger_workflow_path is invalid")
-    validate_health_probe(spec["health_probe"])
-    if spec["action"] == DEPLOY_ACTION and "compose_config" not in spec:
-        raise ValueError("deploy image spec requires compose_config (TASK-1518 drift guard)")
-    if "compose_config" in spec:
-        validate_compose_config(spec["compose_config"])
-    for key, pattern in _IMAGE_SPEC_PATTERNS.items():
-        if not isinstance(spec[key], str) or not re.fullmatch(pattern, spec[key]):
-            raise ValueError(f"image spec {key} is invalid")
-    if spec.get("cutover", CUTOVER_STOP_FIRST) not in CUTOVERS:
-        raise ValueError("image spec cutover must be one of " + ", ".join(sorted(CUTOVERS)))
-    grace = spec.get("stop_grace_seconds", 10)
-    if type(grace) is not int or not 0 <= grace <= 300:
-        raise ValueError("stop_grace_seconds must be an integer in 0..300")
-    health = spec.get("health_timeout_seconds")
-    if type(health) is not int or not 10 <= health <= 900:
-        raise ValueError("health_timeout_seconds must be an integer in 10..900")
-    return spec
-
-
-BINDING_RELEASE_RUN = "release_run"
-BINDING_CI_PUBLISH = "ci_publish"
-IMAGE_BINDINGS = frozenset({BINDING_RELEASE_RUN, BINDING_CI_PUBLISH})
-
-
 def worker_request(job_id: str, snapshot: dict, fence: dict | None = None) -> dict:
     """The immutable worker request. ``fence`` (TASK-1233 quiesce:
     ``{generation, start_not_after}``) is present only for a quiesced job, so
@@ -225,66 +146,6 @@ def worker_request(job_id: str, snapshot: dict, fence: dict | None = None) -> di
     if fence is not None:
         request["fence"] = fence
     return request
-
-
-def validate_spec(command_script: str) -> dict:
-    try:
-        spec = json.loads(command_script)
-    except (ValueError, TypeError) as exc:
-        raise ValueError("command_script must be a Docker JSON spec") from exc
-    if isinstance(spec, dict) and spec.get("action") == wake_on_lan.ACTION:
-        return wake_on_lan.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == host_key.ACTION:
-        return host_key.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == test_run.ACTION:
-        return test_run.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == compose_secrets.ACTION:
-        return compose_secrets.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == CONFIG_ACTION:
-        return validate_config_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == APP_CONFIG_ACTION:
-        return validate_app_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == TAGGED_CONFIG_ACTION:
-        return validate_tagged_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == DEV_CONFIG_ACTION:
-        return validate_dev_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == sequence.ACTION:
-        return sequence.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") in IMAGE_ACTIONS:
-        return validate_image_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == REMOVE_ACTION:
-        return validate_remove_spec(spec)
-    if is_release_spec(spec):
-        return validate_release_spec(spec)
-    if is_freeze_spec(spec):
-        return validate_freeze_spec(spec)
-    allowed = {"action", "container_name", "container_name_from_arg", "compose_project",
-               "compose_service", "compose_service_from_arg", "stop_grace_seconds", "runtime_source",
-               "import_preflight", *RESTART_HEALTH_KEYS}
-    if not isinstance(spec, dict) or set(spec) - allowed:
-        raise ValueError("Docker spec must be an object with supported fields only")
-    if not isinstance(spec.get("action"), str) or spec["action"] not in SUPPORTED_ACTIONS:
-        raise ValueError("unsupported Docker action")
-    validate_restart_health(spec)  # TASK-1697: optional post-action health probe
-    validate_runtime_source(spec)
-    if "import_preflight" in spec:
-        if spec["action"] != "restart":
-            raise ValueError("import_preflight applies to restart only")
-        import_preflight.validate(spec["import_preflight"])
-    for k, v in spec.items():
-        if k in RESTART_HEALTH_KEYS or k in ("runtime_source", "import_preflight"):
-            continue
-        if k != "stop_grace_seconds" and (not isinstance(v, str) or not v.strip()):
-            raise ValueError(f"Docker spec {k} must be a nonempty string")
-    names = sum(k in spec for k in ("container_name", "container_name_from_arg"))
-    services = sum(k in spec for k in ("compose_service", "compose_service_from_arg"))
-    if not ((names == 1 and not services and "compose_project" not in spec) or
-            (names == 0 and services == 1 and "compose_project" in spec)):
-        raise ValueError("Docker spec requires exactly one name or project+service selector")
-    grace = spec.get("stop_grace_seconds", 10)
-    if type(grace) is not int or not 0 <= grace <= 3600:
-        raise ValueError("stop_grace_seconds must be an integer in 0..3600")
-    return spec
 
 
 def _stored_pull_auth() -> dict | None:
@@ -421,23 +282,14 @@ class DockerExecutor(Executor):
 
     def config_approval(self, spec):
         renderer, container, image = self._config_inputs(spec)
+        def checker():
+            return SourceChecker(self._render_api_factory(), spec["compose_config"]["renderer_image"],
+                                 tag="src" + os.urandom(4).hex())
+
         try:
-            if spec["action"] == APP_CONFIG_ACTION:
-                checker = SourceChecker(self._render_api_factory(), spec["compose_config"]["renderer_image"],
-                                        tag="src" + os.urandom(4).hex())
-                binding, desired = app_config_binding(spec, container, image, renderer, source_checker=checker,
-                                                      tag_moved=lambda tag: self._image_tag_moved(tag, image))
-            elif spec["action"] == TAGGED_CONFIG_ACTION:
-                checker = (SourceChecker(self._render_api_factory(), spec["compose_config"]["renderer_image"],
-                                         tag="src" + os.urandom(4).hex()) if source_guarded(spec) else None)
-                binding, desired = tagged_config_binding(spec, container, image, renderer, source_checker=checker,
-                                                         tag_moved=lambda tag: self._image_tag_moved(tag, image))
-            elif spec["action"] == DEV_CONFIG_ACTION:
-                binding, desired = dev_config_binding(spec, container, image, renderer,
-                                                      tag_moved=lambda tag: self._image_tag_moved(tag, image))
-            else:
-                binding, desired = config_binding(spec, container, image, renderer)
-            return binding
+            return actions.find(spec["action"]).bound_config(
+                spec, container, image, renderer, checker=checker,
+                tag_moved=lambda tag: self._image_tag_moved(tag, image))
         except ComposeError as exc:  # fixed code and names only
             raise ConfigCheckError(exc.code, f"config target cannot be bound: {exc}") from exc
         except (ValueError, KeyError) as exc:
@@ -501,26 +353,12 @@ class DockerExecutor(Executor):
         return f"{kind} {blob}"
 
     def check_target(self, spec, args):
-        if spec.get("action") == host_key.ACTION:
-            host_key.validate_spec(spec)
-            if set(args or {}) != {"host_id"}:
-                raise ExecutorError("host_key takes exactly host_id")
-            return
-        if spec.get("action") == wake_on_lan.ACTION:
-            wake_on_lan.validate_spec(spec)
-            if args:
-                raise ExecutorError("wake_on_lan accepts no caller arguments")
-            return
-        if spec.get("action") == test_run.ACTION:
-            try:
-                test_run.validate_args(test_run.validate_spec(spec), args or {})
-            except ValueError as exc:
-                raise ExecutorError(str(exc)) from exc
-            return
-        if spec.get("action") == compose_secrets.ACTION:
-            compose_secrets.validate_spec(spec)
-            if args:
-                raise ExecutorError("compose_secrets_write accepts no caller arguments")
+        action = actions.find(spec["action"])
+        try:
+            action.check_args(spec, args or {})
+        except ValueError as exc:
+            raise ExecutorError(str(exc)) from exc
+        if not action.touches_container:
             return
         # TASK-1002: this executor only reaches its own Docker daemon. A target
         # that lives on another host (e.g. Unraid) must fail HERE, before an
@@ -654,38 +492,18 @@ class DockerExecutor(Executor):
             return str(exc)
 
     def preflight(self, snapshot):
-        if is_release_spec(snapshot.get("spec")):
-            raise ExecutorError("release orchestration specs run only on the release executor")
+        action = actions.for_snapshot(snapshot)
+        if action.executor_kind != self.kind():
+            raise ExecutorError(f"{action.kind} runs only on the {action.executor_kind} executor")
         self._check_prerequisites(snapshot["execution"])
-        action = snapshot["spec"].get("action")
-        if action == wake_on_lan.ACTION:
-            try:
-                wake_on_lan.validate_budget(snapshot["spec"], snapshot["execution"]["timeout_seconds"])
-            except ValueError as exc:
-                raise ExecutorError(str(exc)) from exc
-        if action == host_key.ACTION:
-            try:
-                host_key.validate_budget(snapshot["execution"]["timeout_seconds"])
-                host_key.validate_target(snapshot.get("host_key"))
-            except ValueError as exc:
-                raise ExecutorError(str(exc)) from exc
-        if action == sequence.ACTION:
-            sequence.validate_binding(snapshot)
-            for child in sequence.snapshots(snapshot):
-                self.preflight(child)
+        try:
+            action.preflight(self, snapshot)
+        except ValueError as exc:
+            raise ExecutorError(str(exc)) from exc
         # TASK-1169 S4c: a self-target the job cannot survive, after the cheap
         # capability refusals and before any image pull, slot or spawn.
         self.self_target(snapshot)
-        if action == REMOVE_ACTION:
-            # The worker re-renders and re-checks every refusal under the lock.
-            self.require_renderer_image(snapshot["spec"])
-        if action in CONFIG_CHECKED_ACTIONS:
-            # Cheap prerequisites only. The worker re-renders and compares under
-            # the target lock; rendering here would churn renderer containers on
-            # every reconcile tick of a job queued behind a prerequisite.
-            self.ensure_renderer_image(snapshot["spec"])
-        if action == DEPLOY_ACTION:
-            self.ensure_release_image(snapshot["release"]["image_ref"])
+        action.fetch_images(self, snapshot)
 
     def ensure_release_image(self, ref):
         """Have the approved ``repo@digest`` locally. Idempotent and touches no

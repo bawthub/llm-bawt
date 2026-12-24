@@ -537,7 +537,7 @@ TERMINAL_RECEIPT_STATES = ("succeeded", "failed", "timed_out", "lost")
 #: The reconciler's fence for a worker that went missing (worker_launch.ABANDONED).
 ABANDONED_MARKER = "abandoned.json"
 #: Written into a dispatched job's receipt directory by the submitter's cancel
-#: (OpsService.cancel_test_run); the worker stops at its next check.
+#: (OpsService.cancel_own_job); the worker stops at its next check.
 CANCEL_MARKER = "cancel.json"
 
 

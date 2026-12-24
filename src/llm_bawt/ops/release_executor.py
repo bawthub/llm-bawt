@@ -13,7 +13,8 @@ from typing import Any
 import redis
 from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX, UNIFIED_STREAM_MAXLEN
 
-from .executor import DispatchResult, Executor, ExecutorError, ReconcileResult, validate_spec
+from . import actions
+from .executor import DispatchResult, Executor, ExecutorError, ReconcileResult
 from .freeze_executor import FreezeExecutor
 from .github_workflow import GitHubWorkflowError, HttpGitHubWorkflowGateway
 from .release_coordinator import ReleaseCoordinator
@@ -49,7 +50,7 @@ class ReleaseExecutor(Executor):
             operation = self.coordinator.ops.store.get_operation_by_slug(spec["deploy_operation"])
             if operation is None or not operation.enabled or operation.soft_deleted_at is not None:
                 raise ExecutorError("production deploy operation is unavailable")
-            target = validate_spec(operation.command_script)
+            target = actions.validate_spec(operation.command_script)
             if target.get("action") != "deploy_image":
                 raise ExecutorError("release deploy operation does not target an image deploy")
             executor = self.coordinator.ops._resolve_executor(operation.executor_kind)

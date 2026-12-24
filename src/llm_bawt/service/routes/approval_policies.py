@@ -170,7 +170,7 @@ def preview_policy(body: PolicyPreview):
     if _tool_tail(body.tool_name) == "ops_run":
         from ...ops.approval_prompt import DEFAULT_PROMPT
         from ...ops.approved_admission import ops_run_arguments_valid
-        from ...ops.service import display_args
+        from ...ops.validation import display_args
         from .ops import _service
 
         if not ops_run_arguments_valid(body.tool_input):

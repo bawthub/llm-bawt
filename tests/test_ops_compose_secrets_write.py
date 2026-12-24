@@ -309,7 +309,7 @@ def test_approval_binds_one_stored_ciphertext_and_dispatch_requires_it():
         conn.execute(text("INSERT INTO runtime_settings VALUES ('p', :v)"), {"v": json.dumps("enc:v1:" + token)})
     approved = service.prepare_invocation(row["slug"], {})
     assert approved["master_key_check"] == token
-    assert service._verify_snapshot(approved, row["slug"], {}) == approved
+    assert service.verify_snapshot(approved, row["slug"], {}) == approved
     del approved["master_key_check"]
     with pytest.raises(OpsDispatchError, match="master key check missing"):
-        service._verify_snapshot(_rehash(approved), row["slug"], {})
+        service.verify_snapshot(_rehash(approved), row["slug"], {})

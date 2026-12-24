@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.ops import wake_on_lan as wol
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.gpu_guard import gpu_voice_target
 from llm_bawt.ops.models import OpsOperation
 from llm_bawt.ops.self_target import self_target

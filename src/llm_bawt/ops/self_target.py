@@ -31,26 +31,12 @@ from __future__ import annotations
 import re
 from typing import Callable, Mapping, NamedTuple
 
-from .container_remove import ACTION as REMOVE_ACTION
 from .executor_types import ExecutorError
-from . import sequence
+from . import actions, sequence
 from .worker import target_selector
-from .wake_on_lan import ACTION as WAKE_ACTION
-from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
-from .host_key import ACTION as HOST_KEY_ACTION
-from .test_run import ACTION as TEST_RUN_ACTION
 
 COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
 COMPOSE_SERVICE_LABEL = "com.docker.compose.service"
-#: ``pull`` fetches an image and touches no container.
-#: ``compose_secrets_write`` (TASK-2386) only writes two volumes.
-#: ``host_key`` (TASK-2520) talks SSH to a user host and execs in the fixed key container,
-#: but never starts, stops or recreates a container (lifecycle-free).
-#: ``test_run`` (TASK-2699) only creates and removes its own disposable containers.
-NO_CONTAINER_ACTIONS = frozenset({"pull", WAKE_ACTION, COMPOSE_SECRETS_ACTION, HOST_KEY_ACTION,
-                                  TEST_RUN_ACTION})
-#: Actions whose end state leaves their target stopped or removed.
-STOPPING_ACTIONS = frozenset({"stop", REMOVE_ACTION})
 
 SELF_IDENTITY_UNKNOWN = "self_identity_unknown"
 SELF_TARGET_UNVERIFIABLE = "self_target_unverifiable"
@@ -141,14 +127,15 @@ def self_target(snapshot: Mapping, *, own: Callable[[], ContainerIdentity],
         return None
     identity = own()
     spec, args = snapshot["spec"], snapshot.get("resolved_args") or {}
-    if spec.get("action") in NO_CONTAINER_ACTIONS:
+    action = actions.for_snapshot(snapshot)
+    if not action.touches_container:
         return None
     targets = _targets(spec, args, inspect)
     matched = next((target for target in targets if is_self(identity, target)), None)
     if matched is None:
         return None
     described = matched.describe()
-    if spec.get("action") in STOPPING_ACTIONS:
+    if action.leaves_stopped:
         raise SelfTargetError(SELF_STOP_UNRECOVERABLE, (
             f"{spec.get('action')!r} would leave the ops service itself ({described}) stopped or removed, "
             "with nothing left to import the receipt"))

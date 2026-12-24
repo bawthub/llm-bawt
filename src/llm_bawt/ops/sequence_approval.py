@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import json
 
-from . import sequence
-from .executor import validate_spec
+from . import actions, sequence
 from .house_guard import house_targets
 from .restart_health import has_health
 
 
-def bind(service, snapshot: dict, display_args) -> dict:
+def bind(service, snapshot: dict) -> dict:
     if snapshot["operation"]["risk_level"] != "critical":
         raise ValueError("initial service sequences require critical risk")
     steps = []
@@ -17,7 +16,7 @@ def bind(service, snapshot: dict, display_args) -> dict:
         op = service.store.get_operation_by_slug(request["operation"])
         if op is None or not op.enabled or op.soft_deleted_at is not None:
             raise ValueError("sequence target operation unavailable")
-        spec = validate_spec(op.command_script)
+        spec = actions.validate_spec(op.command_script)
         if spec["action"] not in sequence.SUPPORTED:
             raise ValueError("unsupported sequence operation kind")
         if spec["action"] in ("restart", "start") and not has_health(spec):
@@ -36,7 +35,7 @@ def bind(service, snapshot: dict, display_args) -> dict:
         executor.preflight(child)
         target = executor.sequence_target(child)
         steps.append({"snapshot": child, "target": target,
-                      "display_args": display_args(child["resolved_args"], child["operation"]["args_schema_json"])})
+                      "display_args": actions.for_snapshot(child).shown_args(child)})
     return {"steps": steps}
 
 
@@ -55,13 +54,7 @@ def approval_text(snapshot: dict, prefix: str | None) -> str:
         lines.append(f"[{index}] {child['operation']['slug']} args={json.dumps(item['display_args'], sort_keys=True)}"
                      f" -> {target['name']} ({target['id']}); health budget"
                      f" {child['spec']['health_timeout_seconds']}s")
-        if child["spec"]["action"] == "reconcile_app_config":
-            from .app_config_reconcile import snapshot_approval_text
-
-            lines.append(snapshot_approval_text(child, None))
-        elif child["spec"]["action"] == "reconcile_tagged_config":
-            from .tagged_config_reconcile import approval_text as tagged_text
-
-            lines.append(tagged_text(child["spec"], child["config"], None))
+        if card := actions.for_snapshot(child).approval_text(child, None):
+            lines.append(card)
         lines.extend(f"    {line}" for line in runtime_card_lines(child.get("runtime_source")))
     return "\n".join(lines)

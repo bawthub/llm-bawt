@@ -8,13 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from llm_bawt.ops import actions
 from llm_bawt.ops.app_config_reconcile import (
     approval_text, valid_app_binding, valid_image_swap, validate_app_spec,
 )
-from llm_bawt.ops.executor import ExecutorError, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ExecutorError
 from llm_bawt.ops.gpu_reconcile import is_gpu_reconcile
 from llm_bawt.ops.image_deploy import DeployFailed
-from llm_bawt.ops.service import OpsService
 from llm_bawt.ops.validation import ArgValidationError, validate_args
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.app_config_reconcile import AppConfigReconciler, app_config_binding
@@ -214,7 +215,7 @@ def test_rollback_restores_the_recorded_image(tmp_path):
     assert [image for image, _ref in api.tagged] == [APP_ID]
 
 
-# ── approval-time binding (OpsService) ─────────────────────────────────────
+# ── approval-time binding ─────────────────────────────────────
 
 class _Executor:
     def __init__(self, images):
@@ -226,11 +227,9 @@ class _Executor:
         return self.images[image_id]
 
 
-def _service(jobs=()):
-    service = object.__new__(OpsService)
-    by_id = {j.id: j for j in jobs}
-    service.store = SimpleNamespace(get_job=by_id.get)
-    return service
+def _bind_swap(jobs, *args):
+    store = SimpleNamespace(get_job={j.id: j for j in jobs}.get)
+    return actions.find("reconcile_app_config").bind_image_swap(store, *args)
 
 
 CONFIG = {"image_id": APP_ID, "image_tag": f"{TAG}:latest"}
@@ -245,19 +244,19 @@ def _deploy_job(*, state="succeeded", previous=APP_ID, installed=NEW_ID, spec=DE
 def test_deploy_binds_a_local_image_of_this_service_only():
     ex = _Executor({NEW_ID: {"Id": NEW_ID, "RepoTags": [f"{TAG}:task-1270-e48e57d4"]},
                     OTHER_ID: {"Id": OTHER_ID, "RepoTags": ["somebody-else:latest"]}})
-    bound = _service()._bind_image_swap(DEPLOY_SPEC, {"image_id": NEW_ID}, CONFIG, ex)
+    bound = _bind_swap((), DEPLOY_SPEC, {"image_id": NEW_ID}, CONFIG, ex)
     assert bound == {"mode": "deploy", "target_image_id": NEW_ID, "from_image_id": APP_ID, "deploy_job_id": None}
     for target, text in ((OTHER_ID, "image_not_this_service"), ("sha256:" + "8" * 64, "image_not_local"),
                          (APP_ID, "image_unchanged"), ("abc", "full sha256")):
         ex.images.setdefault(APP_ID, {"Id": APP_ID, "RepoTags": [f"{TAG}:latest"]})
         with pytest.raises((ValueError, ExecutorError), match=text):
-            _service()._bind_image_swap(DEPLOY_SPEC, {"image_id": target}, CONFIG, ex)
+            _bind_swap((), DEPLOY_SPEC, {"image_id": target}, CONFIG, ex)
 
 
 def test_rollback_binds_the_recorded_previous_image_only_while_the_deploy_is_live():
     ex = _Executor({APP_ID: {"Id": APP_ID, "RepoTags": []}})
     live = {**CONFIG, "image_id": NEW_ID}
-    bound = _service([_deploy_job()])._bind_image_swap(ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, live, ex)
+    bound = _bind_swap([_deploy_job()], ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, live, ex)
     assert bound == {"mode": "rollback", "target_image_id": APP_ID, "from_image_id": NEW_ID,
                      "deploy_job_id": DEPLOY_JOB}
     for job, config, text in (
@@ -267,9 +266,9 @@ def test_rollback_binds_the_recorded_previous_image_only_while_the_deploy_is_liv
             (_deploy_job(spec=SPEC), live, "not an image deploy"),
             (_deploy_job(spec={**DEPLOY_SPEC, "container_name": "other"}), live, "not an image deploy")):
         with pytest.raises(ValueError, match=text):
-            _service([job])._bind_image_swap(ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, config, ex)
+            _bind_swap([job], ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, config, ex)
     with pytest.raises(ValueError, match="SUCCEEDED"):
-        _service()._bind_image_swap(ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, live, ex)
+        _bind_swap((), ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, live, ex)
 
 
 # ── embedding probe before commit ──────────────────────────────────────────

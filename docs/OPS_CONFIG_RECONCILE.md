@@ -203,7 +203,7 @@ pulls, and it binds the image by ID, never by tag.
   re-binds before create. The marker lives in the reviewed Compose files, so a
   catalog edit that repoints a production row at this action cannot bind it.
   A marker that exists only on the running container is not enough. The action
-  is approval-only (`APPROVAL_ONLY_ACTIONS`): there is no Run button and no
+  is approval-only (`approval_only` in `ops/actions.py`): there is no Run button and no
   direct dispatch.
 - **Profile** (`DEV_PROFILE`, `ops/compose_config.py`): the built profile plus
   the memory cap. `mem_limit` and `memswap_limit` are both declared or both

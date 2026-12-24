@@ -8,7 +8,7 @@ import struct
 import pytest
 
 from llm_bawt.ops.app_config_reconcile import AppConfigReconciler, validate_app_spec
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.gpu_reconcile import is_gpu_reconcile
 from llm_bawt.ops.image_deploy import DeployFailed
 from llm_bawt.ops.quiesce_settings import quiesce_binding

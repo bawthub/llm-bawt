@@ -29,10 +29,7 @@ from .schema_revision import OPS_SCHEMA_REVISION
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .bell import OpsBellOutbox
 from .events import append_job_transition, append_job_transition_by_id
-from .container_remove import ACTION as REMOVE_ACTION, validate_remove_schema  # TASK-1439 T2c
-from .executor import validate_spec
-from .release_spec import is_release_spec
-from .freeze_spec import is_freeze_spec
+from . import actions
 from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
                      JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_READ_INDEXES, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
@@ -41,9 +38,6 @@ from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
 from .sequence import initial_ledger, interrupted, read_ledger
 from .validation import canonical_json, validate_catalog
-from .wake_on_lan import ACTION as WAKE_ACTION, validate_budget as validate_wake_budget
-from .host_key import ACTION as HOST_KEY_ACTION, validate_budget as validate_host_key_budget
-from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
 
 logger = logging.getLogger(__name__)
 
@@ -334,42 +328,19 @@ class OpsStore(DatabaseStore):
                 continue
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{field} must be an integer in {low}..{high}")
-        schema, _ = validate_catalog(op.args_schema_json, op.args_defaults_json)
+        schema, defaults = validate_catalog(op.args_schema_json, op.args_defaults_json)
         if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE):
             raise ValueError("executor_kind must be 'docker', 'release' or 'freeze'")
         if op.target_host or op.run_as_user or op.working_directory:
             raise ValueError("Operations do not support target_host/run_as_user/working_directory; no SSH or shell runner")
-        spec = validate_spec(op.command_script)
-        if spec["action"] == WAKE_ACTION:
-            if schema.get("properties") or json.loads(op.args_defaults_json):
-                raise ValueError("wake_on_lan accepts no caller arguments")
-            validate_wake_budget(spec, op.timeout_seconds)
-        if spec["action"] == HOST_KEY_ACTION:
-            # TASK-2430: the one SSH relaxation. Callers name a host record by
-            # id; host, user and key are resolved and pinned at approval.
-            props = schema.get("properties") or {}
-            if (set(props) != {"host_id"} or props["host_id"].get("type") != "integer"
-                    or schema.get("required") != ["host_id"] or json.loads(op.args_defaults_json)):
-                raise ValueError("host_key takes exactly one required integer host_id and no defaults")
-            validate_host_key_budget(op.timeout_seconds)
-        if spec["action"] == COMPOSE_SECRETS_ACTION and (
-                schema.get("properties") or json.loads(op.args_defaults_json)):
-            raise ValueError("compose_secrets_write accepts no caller arguments")
-        # TASK-1030: the release coordinator runs ONLY the pinned release spec,
-        # and that spec never reaches the Docker executor.
-        if (op.executor_kind == EXECUTOR_RELEASE) != is_release_spec(spec):
-            raise ValueError("release_orchestrate specs require executor_kind 'release' and vice versa")
-        # TASK-1489: likewise the operator freeze and its executor.
-        if (op.executor_kind == EXECUTOR_FREEZE) != is_freeze_spec(spec):
-            raise ValueError("operator_freeze specs require executor_kind 'freeze' and vice versa")
+        spec = actions.validate_spec(op.command_script)
+        action = actions.find(spec["action"])
+        if op.executor_kind != action.executor_kind:
+            raise ValueError(f"{action.kind} requires executor_kind {action.executor_kind!r}")
+        action.validate_catalog(spec, schema, defaults, op.timeout_seconds)
         for key in ("container_name_from_arg", "compose_service_from_arg"):
             if key in spec and schema.get("properties", {}).get(spec[key], {}).get("type") != "string":
                 raise ValueError(f"{key} must reference a declared string argument")
-        from .runtime_source import validate_runtime_args
-        validate_runtime_args(spec, schema)
-        if spec["action"] == REMOVE_ACTION:
-            # TASK-1439 T2c: the row's args enum is the removal allowlist.
-            validate_remove_schema(spec, schema)
         for field in ("title", "description", "risk_level"):
             if not isinstance(getattr(op, field), str):
                 raise ValueError(f"{field} must be a string")
@@ -732,23 +703,18 @@ class OpsStore(DatabaseStore):
                     ledger, error_text or state, unknown=state in ("lost", "timed_out")))
         job = self._transition(job_id, JOB_OPEN_STATES, values)
         self.settle_gpu_reconcile(job)
-        self._settle_host_key(job)
+        self._on_finished(job)
         return job
 
-    def _settle_host_key(self, job):
-        """TASK-2430: fold a terminal host_key job back into its host record."""
+    def _on_finished(self, job):
+        """What the job's kind does once it is terminal."""
         if job is None or job.state not in JOB_TERMINAL_STATES or not job.invocation_snapshot_json:
             return
         snapshot = json.loads(job.invocation_snapshot_json)
-        if (snapshot.get("spec") or {}).get("action") != HOST_KEY_ACTION:
-            return
-        from .host_access import settle
-
         try:
-            settle(self.engine, job, snapshot)
-        except Exception:
-            # The job outcome is already recorded; the record can be re-verified.
-            logger.exception("host access record not updated for job %s", job.id)
+            actions.for_snapshot(snapshot).on_finished(self.engine, job, snapshot)
+        except Exception:  # The job outcome is already recorded.
+            logger.exception("the result of job %s was not applied", job.id)
 
     def settle_gpu_reconcile(self, job):
         """TASK-1844: a terminal GPU-service reconcile releases its GPU handoff

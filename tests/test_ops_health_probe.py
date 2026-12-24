@@ -18,7 +18,7 @@ from llm_bawt.ops.compose_config import (
     HARDENED_PROFILE, apply_desired, drift, normalized, running, selected_profile, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError, compose_source
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.health_probe import http_exec_argv, validate_health_probe
 from llm_bawt.ops.image_deploy import DeployFailed, ImageDeployer, StepError
 from llm_bawt.ops.release import (BINDING_CI_PUBLISH, GitHubReleaseVerifier, ReleaseVerificationError,

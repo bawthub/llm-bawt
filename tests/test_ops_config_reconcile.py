@@ -13,7 +13,8 @@ from llm_bawt.ops.compose_render import ComposeRenderer
 from llm_bawt.ops.config_reconcile import (
     SCHEMA, ConfigReconciler, approval_text, config_binding, valid_config_binding,
 )
-from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor
 from llm_bawt.ops.image_deploy import DeployFailed
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.worker import run as worker_run
@@ -255,14 +256,14 @@ def test_approval_snapshot_is_bound_and_rejects_smuggling():
     executor.config_approval = lambda spec: binding(api, spec)
     approved = service.prepare_invocation(SEED["slug"], {})
     assert approved["config"] == binding(api)
-    assert service._verify_snapshot(approved, SEED["slug"], {}) == approved
+    assert service.verify_snapshot(approved, SEED["slug"], {}) == approved
     approved["config"]["env"] = {"XAI_API_KEY": SECRET}
     with pytest.raises(OpsDispatchError, match="config binding mismatch"):
-        service._verify_snapshot(_rehash(approved), SEED["slug"], {})
+        service.verify_snapshot(_rehash(approved), SEED["slug"], {})
     deploy = service.prepare_invocation("bawthub.deploy-prod-image", ARGS)
     deploy["config"] = binding(api)
-    with pytest.raises(OpsDispatchError, match="config binding mismatch"):
-        service._verify_snapshot(_rehash(deploy), "bawthub.deploy-prod-image", ARGS)
+    with pytest.raises(OpsDispatchError, match="config binding on another operation"):
+        service.verify_snapshot(_rehash(deploy), "bawthub.deploy-prod-image", ARGS)
 
 
 def test_approval_refusal_codes_reach_the_caller():

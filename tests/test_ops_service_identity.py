@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_bawt.ops import executor
+from llm_bawt.ops import image_spec
 from llm_bawt.ops.service_identity import (PROJECT_PATTERN, SERVICE_PATTERN, SPEC_PATTERNS,
                                            ComposeServiceRef)
 from llm_bawt.ops.worker import target_selector
@@ -64,8 +64,8 @@ def test_matches_requires_both_labels():
 
 
 def test_image_spec_validation_uses_the_shared_grammar():
-    assert executor._IMAGE_SPEC_PATTERNS["compose_project"] is PROJECT_PATTERN
-    assert executor._IMAGE_SPEC_PATTERNS["compose_service"] is SERVICE_PATTERN
+    assert image_spec.IMAGE_SPEC_PATTERNS["compose_project"] is PROJECT_PATTERN
+    assert image_spec.IMAGE_SPEC_PATTERNS["compose_service"] is SERVICE_PATTERN
     assert set(SPEC_PATTERNS) == {"compose_project", "compose_service"}
 
 

@@ -219,8 +219,8 @@ def test_missing_operator_marker_is_refused(client, rig):
 
 
 def test_manual_run_preserves_approval_card_only_preparation_fence(rig, monkeypatch):
-    from llm_bawt.ops import operator_run
-    monkeypatch.setattr(operator_run, "_spec_action", lambda _op: next(iter(operator_run.APPROVAL_ONLY_ACTIONS)))
+    from llm_bawt.ops import actions, operator_run
+    monkeypatch.setattr(operator_run, "for_operation", lambda _op: actions.find("operation_sequence"))
     monkeypatch.setattr(rig.ops, "prepare_invocation", lambda *_args: pytest.fail("must refuse before source check"))
     with pytest.raises(OpsDispatchError) as error:
         rig.run()

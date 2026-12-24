@@ -726,7 +726,6 @@ class HouseFollower(ImageDeployer):
 
 __all__ = ["HouseFollower", "house_containers", "ACTION", "HEALTH_PATTERNS", "IMAGE_SWAP_ARGS", "IMAGE_SWAP_DEPLOY",
            "IMAGE_SWAP_MODES", "IMAGE_SWAP_ROLLBACK", "SCHEMA",
-           
            "AppConfigReconciler", "ServiceConfigReconciler", "SourceGuardedReconciler",
            "app_config_binding", "app_profile",
            "approval_text", "image_refs", "image_swap_mode", "image_tag", "newly_trusted", "snapshot_approval_text", "trust_text",

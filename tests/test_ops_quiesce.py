@@ -202,7 +202,7 @@ def test_tampered_quiesce_binding_fails_verification(tamper):
     snapshot = service.prepare_invocation("test.restart-thing", {"target": "a"})
     tamper(snapshot)
     with pytest.raises(OpsDispatchError) as exc:
-        service._verify_snapshot(_rehash(snapshot), "test.restart-thing", {"target": "a"})
+        service.verify_snapshot(_rehash(snapshot), "test.restart-thing", {"target": "a"})
     assert exc.value.code == "snapshot_invalid"
 
 

@@ -11,9 +11,10 @@ import pytest
 from llm_bawt.ops.compose_config import BUILT_PROFILE, PINNED_PROCESS_PROFILE, PINNED_PROFILE, translate
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
 from llm_bawt.ops.config_reconcile import valid_config_binding
-from llm_bawt.ops.executor import ConfigCheckError, validate_spec
+from llm_bawt.ops import actions
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError
 from llm_bawt.ops.image_deploy import DeployFailed
-from llm_bawt.ops.service import _valid_config_snapshot
 from llm_bawt.ops.tagged_config_reconcile import (
     ACTION, SCHEMA, TaggedConfigReconciler, approval_text, tagged_config_binding, valid_tagged_binding,
 )
@@ -370,15 +371,15 @@ def test_card_shows_names_ports_tmpfs_and_no_values():
 ])
 def test_binding_shape_is_validated(tamper):
     snap = snapshot(CrawlDocker())
-    assert valid_tagged_binding(snap) and _valid_config_snapshot(snap)
+    assert valid_tagged_binding(snap) and actions.for_snapshot(snap).valid_config(snap)
     tamper(snap)
-    assert not valid_tagged_binding(snap) and not _valid_config_snapshot(snap)
+    assert not valid_tagged_binding(snap) and not actions.for_snapshot(snap).valid_config(snap)
 
 
 def test_other_kinds_never_accept_a_tagged_binding():
     snap = snapshot(CrawlDocker())
     assert not valid_config_binding(snap)
-    assert not _valid_config_snapshot({**snap, "spec": APP_SPEC})
+    assert not actions.find(APP_SPEC["action"]).valid_config({**snap, "spec": APP_SPEC})
 
 
 def test_change_since_approval_refuses_before_create(tmp_path):
@@ -535,7 +536,7 @@ def test_guarded_binding_names_the_commit_and_checks_only_the_compose_files(sour
                                             source_checker=source)[0]}
     assert snap["config"]["source_commit"] == {"repository": "bawthub/llm-bawt", "branch": "master", "head": HEAD}
     assert source.calls == [(APP_DIR, {"paths": [], "compose_files": ["docker-compose.yml"], "bytecode_ok": True})]
-    assert valid_tagged_binding(snap) and _valid_config_snapshot(snap)
+    assert valid_tagged_binding(snap) and actions.for_snapshot(snap).valid_config(snap)
     assert f"Compose source commit: {HEAD[:12]}" in approval_text(GSPEC, snap["config"], None)
     for tamper in (None, {**snap["config"]["source_commit"], "branch": "main"}):
         assert not valid_tagged_binding({**snap, "config": {**snap["config"], "source_commit": tamper}})

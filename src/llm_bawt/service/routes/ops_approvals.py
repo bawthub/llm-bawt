@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...approval_models import BOT_RESOLVER_PREFIX, REQ_APPROVED, REQ_DENIED, REQ_PENDING, RESOLVED_VIA_BOT_GRANT, RESOLVED_VIA_REQUESTER
 from ...bot_tags.catalog import lock_bot
 from ...ops.release_approval import InvalidReleaseApproval, is_release_deploy_card, validate_release_approval
-from ...ops.service import display_args
+from ...ops.validation import display_args
 from ..dependencies import get_ops_service, get_service
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,

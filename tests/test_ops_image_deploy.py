@@ -26,8 +26,9 @@ from llm_bawt.ops.release_models import RELEASE_AWAITING_DEPLOY_APPROVAL, Releas
 
 from llm_bawt.ops import OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, RENDER_PATH
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.executor import (ConfigCheckError, DispatchResult, DockerExecutor, Executor, ExecutorError,
-                                   ReconcileResult, ReleaseImagePulling, validate_spec)
+                                   ReconcileResult, ReleaseImagePulling)
 from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeployer,
                                        clone_create_body, parse_deployment)
 from llm_bawt.ops.release import (GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,

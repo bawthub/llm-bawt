@@ -10,7 +10,8 @@ import pytest
 
 from llm_bawt.ops import OpsDispatchError, OpsService
 from llm_bawt.ops import sequence
-from llm_bawt.ops.executor import DockerExecutor, ExecutorError, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import DockerExecutor, ExecutorError
 from llm_bawt.ops.restart_health import has_health
 from tests.ops_install_rows import SEEDS, seed_all
 from llm_bawt.ops.sequence_approval import approval_text
@@ -205,8 +206,8 @@ def test_prepare_binds_order_targets_and_individually_verifiable_children(action
     assert r.executor.preflighted == ["test.second", "test.first"]
     for item in bound:
         s = item["snapshot"]
-        assert r.service._verify_snapshot(s, s["operation"]["slug"], s["input_args"]) == s
-    assert r.service._verify_snapshot(snapshot, r.parent.slug, {"steps": requests}) == snapshot
+        assert r.service.verify_snapshot(s, s["operation"]["slug"], s["input_args"]) == s
+    assert r.service.verify_snapshot(snapshot, r.parent.slug, {"steps": requests}) == snapshot
     text = approval_text(snapshot, "Approve the window?")
     assert text.startswith("Approve the window?")
     assert text.index("[1] test.second") < text.index("[2] test.first")
@@ -395,7 +396,7 @@ def test_config_children_keep_their_real_approval_bindings_and_subcards(kind):
     nested = snapshot["sequence"]["steps"][0]["snapshot"]
     assert nested["config"] == config
     assert nested == r.service.prepare_invocation(row["slug"], {})
-    assert r.service._verify_snapshot(snapshot, r.parent.slug, {"steps": requests}) == snapshot
+    assert r.service.verify_snapshot(snapshot, r.parent.slug, {"steps": requests}) == snapshot
     subcard = (snapshot_approval_text(nested, None) if kind == "app"
                else tagged_text(spec, config, None))
     assert subcard in approval_text(snapshot, None)
@@ -404,7 +405,7 @@ def test_config_children_keep_their_real_approval_bindings_and_subcards(kind):
     nested["config"]["env"] = {"LEAK": SECRET}
     _rehash(nested)
     with pytest.raises(OpsDispatchError) as caught:
-        r.service._verify_snapshot(_rehash(snapshot), r.parent.slug, {"steps": requests})
+        r.service.verify_snapshot(_rehash(snapshot), r.parent.slug, {"steps": requests})
     assert caught.value.code == "snapshot_invalid"
     assert r.executor.dispatch_calls == [] and r.store.list_jobs() == []
 
@@ -435,7 +436,7 @@ def test_approval_verification_rejects_rehashed_order_child_and_quiesce_tamperin
     for nested in sequence.snapshots(snapshot):
         _rehash(nested)
     with pytest.raises(OpsDispatchError) as caught:
-        r.service._verify_snapshot(_rehash(snapshot), r.parent.slug, {"steps": requests})
+        r.service.verify_snapshot(_rehash(snapshot), r.parent.slug, {"steps": requests})
     assert caught.value.code == "snapshot_invalid"
     assert r.executor.dispatch_calls == [] and r.store.list_jobs() == []
 

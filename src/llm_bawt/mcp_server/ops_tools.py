@@ -274,10 +274,10 @@ async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
     note = (reason or "").strip()[:200] or None
     ops = await asyncio.to_thread(_get_ops_service)
     job_id = await asyncio.to_thread(_resolve_job_id, ops, job_id)
-    outcome, job = await asyncio.to_thread(ops.cancel_test_run, job_id, bot_id=bot_id, reason=note)
+    outcome, job = await asyncio.to_thread(ops.cancel_own_job, job_id, bot_id=bot_id, reason=note)
     if outcome == "missing":
         raise LookupError(f"no job with id {job_id!r}")
-    if outcome == "not_test_run":
+    if outcome == "not_cancellable":
         raise PermissionError("only test-run jobs can be cancelled with ops_job_cancel")
     if outcome == "not_yours":
         raise PermissionError("only the bot that submitted this test run can cancel it")

@@ -11,7 +11,8 @@ import pytest
 
 from llm_bawt.ops import OpsDispatchError, OpsService
 from llm_bawt.ops.card_lines import with_card_lines
-from llm_bawt.ops.executor import ConfigCheckError, validate_spec
+from llm_bawt.ops.actions import validate_spec
+from llm_bawt.ops.executor import ConfigCheckError
 from llm_bawt.ops.runtime_source import (
     bind_runtime_source, valid_runtime_binding,
     validate_runtime_args, validate_runtime_source, verify_runtime_source,
@@ -257,7 +258,7 @@ def test_service_freezes_runtime_binding_and_rejects_missing_argument(repo, tmp_
     service = OpsService(store, executor=RuntimeExecutor())
     frozen = service.prepare_invocation(op.slug, snapshot["resolved_args"])
     assert frozen["runtime_source"] == snapshot["runtime_source"]
-    assert service._verify_snapshot(frozen, op.slug, snapshot["resolved_args"]) == frozen
+    assert service.verify_snapshot(frozen, op.slug, snapshot["resolved_args"]) == frozen
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation(op.slug, {})
     assert caught.value.code == "args_invalid"
@@ -330,7 +331,7 @@ def test_extended_clean_uses_published_tested_commit_not_mutable_head(repo, tmp_
     assert snapshot["runtime_source"]["observed_head"] == head
     assert snapshot["runtime_source"]["publication"] == "published"
     assert valid_runtime_binding(snapshot)
-    assert service._verify_snapshot(snapshot, op.slug, {"expected_runtime_sha": revision}) == snapshot
+    assert service.verify_snapshot(snapshot, op.slug, {"expected_runtime_sha": revision}) == snapshot
     (repo / "test_only.py").write_text("assert 1\n")
     commit(repo)
     result = worker_run(tmp_path, snapshot, api)

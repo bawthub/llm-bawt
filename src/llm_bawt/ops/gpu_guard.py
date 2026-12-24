@@ -5,37 +5,21 @@ would put both models on one card. Only the GPU handoff controller may
 dispatch such a job, with a :class:`GpuHandoffFence` it built, and the job
 dispatches only while the handoff row still admits its idempotency key.
 
-The predicate is deny-by-default on action: every action except those in
-UNGATED_ACTIONS below is gated, so an action added later is gated until it is
-classified.
+The predicate is deny-by-default on action: every action is gated unless its
+:mod:`.actions` entry says it starts no container, so an action added later is
+gated until it is classified.
 """
 from __future__ import annotations
 
-from .container_remove import ACTION as REMOVE_ACTION
-from .executor import ExecutorError
+from . import actions
+from .executor_types import ExecutorError
 from .sequence import ACTION as SEQUENCE_ACTION
-from .release_spec import RELEASE_ACTION
 from .worker import target_selector
-from .wake_on_lan import ACTION as WAKE_ACTION
-from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
-from .freeze_spec import FREEZE_ACTION
-from .host_key import ACTION as HOST_KEY_ACTION
-from .test_run import ACTION as TEST_RUN_ACTION
 
 #: The product's own GPU voice services, by Compose identity.
 GPU_VOICE_PROJECT = "bawthub"
 GPU_VOICE_SERVICES = frozenset({"stt", "tts"})
 STOP_ACTION = "stop"
-#: ``stop`` frees VRAM (its own handoff guard is :func:`gpu_voice_stop_target`)
-#: and ``pull`` touches no container. A release spec runs
-#: on the release executor, which dispatches a workflow and no container; its
-#: image deploy is a separate ``deploy_image`` job, gated on its own.
-#: ``remove`` (TASK-1439 T2c) deletes one stopped container and starts nothing.
-#: ``operator_freeze`` (TASK-1489) writes an admission gate row and no container.
-#: ``host_key`` (TASK-2520) talks SSH to a user host and starts no container.
-UNGATED_ACTIONS = frozenset({STOP_ACTION, "pull", RELEASE_ACTION, REMOVE_ACTION, WAKE_ACTION,
-                             COMPOSE_SECRETS_ACTION, FREEZE_ACTION, HOST_KEY_ACTION,
-                             TEST_RUN_ACTION})
 #: Actions the worker resolves with :func:`target_selector`; every other
 #: action names its target by literal Compose identity plus container_name.
 SELECTOR_ACTIONS = frozenset({"start", "restart"})
@@ -81,7 +65,7 @@ def gpu_voice_target(spec: dict, resolved_args: dict, executor, *, live: bool = 
     them refuses.
     """
     action = spec.get("action")
-    if action in UNGATED_ACTIONS:
+    if not actions.find(action).starts_container:
         return None
     if action == SEQUENCE_ACTION:
         if not step_targets:

@@ -7,7 +7,7 @@ import urllib.parse
 
 import pytest
 
-from llm_bawt.ops import executor, seeds, test_run
+from llm_bawt.ops import actions, seeds, test_run
 
 SHA = "a" * 40
 
@@ -22,7 +22,7 @@ def _spec(**over):
 
 
 def test_validate_spec_accepts_and_routes_through_executor():
-    assert executor.validate_spec(json.dumps(_spec()))["repo"] == "sample"
+    assert actions.validate_spec(json.dumps(_spec()))["repo"] == "sample"
 
 
 @pytest.mark.parametrize("bad", [
@@ -354,7 +354,7 @@ def test_reused_receipt_returns_without_any_container():
     assert api.created == {} and api.calls == []
 
 
-def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id():
+def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id(monkeypatch):
     import json as _json
     from datetime import datetime, timezone
     from types import SimpleNamespace
@@ -362,7 +362,6 @@ def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id():
     from sqlalchemy.pool import StaticPool
     from sqlmodel import Session
     from llm_bawt.ops.models import OpsJob
-    from llm_bawt.ops.service import OpsService
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.validation import canonical_json
 
@@ -391,31 +390,31 @@ def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id():
         session.commit()
 
     images = {"img": img_a}
-    svc = SimpleNamespace(store=store, _test_run_docker_api=lambda: SimpleNamespace(
+    action, svc = actions.find("test_run"), SimpleNamespace(store=store)
+    monkeypatch.setattr(action, "docker_api", lambda: SimpleNamespace(
         request=lambda method, path, **kw: {"Id": images["img"]}))
     snap = {"spec": _spec(), "resolved_args": args, "operation": {"version": 2}}
     new = store.get_job("new")
-    pin = OpsService._test_run_pin(svc, new, snap)
+    pin = action.pin(svc, new, snap)
     assert _json.loads(pin)["reuse"]["job_id"] == "match"
     images["img"] = "sha256:" + "c" * 64  # tag moved to a new build: no reuse, new pin
-    moved = OpsService._test_run_pin(svc, new, snap)
+    moved = action.pin(svc, new, snap)
     assert _json.loads(moved) == {"image_id": images["img"], "reuse": None}
-    assert _json.loads(OpsService._test_run_pin(svc, new, {**snap, "operation": {"version": 3}}))["reuse"] is None
+    assert _json.loads(action.pin(svc, new, {**snap, "operation": {"version": 3}}))["reuse"] is None
     # Written once: a later pass never replaces the pin the worker request used.
     pinned = store.pin_test_run("new", pin)
     assert store.pin_test_run("new", moved).test_run_pin_json == pin
-    out = OpsService._pinned_snapshot(pinned, snap)
+    out = action.pinned_snapshot(pinned, snap)
     assert out[test_run.IMAGE_ID_KEY] == img_a and out[test_run.REUSE_KEY]["job_id"] == "match"
-    assert OpsService._pinned_snapshot(new, snap) == snap
+    assert action.pinned_snapshot(new, snap) == snap
 
 
 def test_app_never_resolves_toolchain_images():
     import inspect
     from llm_bawt.ops.service import OpsService
 
-    admit = inspect.getsource(OpsService.dispatch_job)
-    assert "_test_run_pin" not in admit and "_test_run_docker_api" not in admit
-    assert "_test_run_pin" in inspect.getsource(OpsService._dispatch_queued)
+    assert ".pin(" not in inspect.getsource(OpsService.dispatch_job)
+    assert ".pin(" in inspect.getsource(OpsService._dispatch_queued)
 
 
 def test_worker_runs_the_pinned_image_id_not_the_tag():
@@ -1147,22 +1146,22 @@ def _service(store):
 
 def test_service_cancel_routes_by_state_and_submitter(tmp_path):
     running = _service(_CancelStore(_cancel_job(tmp_path)))
-    outcome, job = running.cancel_test_run("job-9", bot_id="integrator", reason="superseded")
+    outcome, job = running.cancel_own_job("job-9", bot_id="integrator", reason="superseded")
     assert (outcome, job["state"]) == ("stopping", "running")
     marker = json.loads((tmp_path / "job-9" / test_run.CANCEL_MARKER).read_text())
     assert marker["by"] == "integrator" and marker["reason"] == "superseded"
 
     queued = _CancelStore(_cancel_job(tmp_path / "q", state="queued"), undispatched=True)
-    assert _service(queued).cancel_test_run("job-9", bot_id="integrator")[0] == "cancelled"
+    assert _service(queued).cancel_own_job("job-9", bot_id="integrator")[0] == "cancelled"
     assert queued.cas == ["cancelled by integrator; never dispatched"]
     assert not (tmp_path / "q" / "job-9").exists()
 
     for job, bot, expected in ((_cancel_job(tmp_path, caller="someone-else"), "integrator", "not_yours"),
                                (_cancel_job(tmp_path), None, "not_yours"),
-                               (_cancel_job(tmp_path, action="image_deploy"), "integrator", "not_test_run"),
+                               (_cancel_job(tmp_path, action="image_deploy"), "integrator", "not_cancellable"),
                                (_cancel_job(tmp_path, state="failed"), "integrator", "already"),
                                (None, "integrator", "missing")):
-        assert _service(_CancelStore(job)).cancel_test_run("job-9", bot_id=bot)[0] == expected
+        assert _service(_CancelStore(job)).cancel_own_job("job-9", bot_id=bot)[0] == expected
 
 
 def _park(ledger, unit, job, mb, *, free, now=None):

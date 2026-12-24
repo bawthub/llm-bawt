@@ -945,7 +945,7 @@ Before an approval snapshot exists, `prepare_invocation` binds (module
 * **rollback** arg `deploy_job_id`: a SUCCEEDED deploy of the same target with
   a complete deployment record; its `previous` image becomes the target.
 * both: a compare-and-swap on the image the target runs now
-  (`expected_current_image_id` / `from_image_id`). `_verify_snapshot` rejects a
+  (`expected_current_image_id` / `from_image_id`). `verify_snapshot` rejects a
   release/rollback binding that disagrees with the args or appears on an
   ordinary operation.
 

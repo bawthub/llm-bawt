@@ -21,15 +21,12 @@ from llm_bawt.media.gpu_handoff_store import (
     START_OPERATIONS, STOP_OPERATIONS, TTS_RESTART_OPERATION, GpuHandoffFence, HandoffConflict, _state,
 )
 from llm_bawt.ops import JOB_QUEUED, OpsDispatchError, OpsService, OpsStore
-from llm_bawt.ops.executor import (
-    CONFIG_CHECKED_ACTIONS, SUPPORTED_ACTIONS, DispatchResult, Executor, ExecutorError,
-    ReconcileResult,
-)
+from llm_bawt.ops.actions import ACTIONS
+from llm_bawt.ops.executor import DispatchResult, Executor, ExecutorError, ReconcileResult
 from llm_bawt.ops.gpu_guard import (
-    UNGATED_ACTIONS, GpuGuardUnverifiable, gpu_voice_stop_target, gpu_voice_target, handoff_only_service,
+    GpuGuardUnverifiable, gpu_voice_stop_target, gpu_voice_target, handoff_only_service,
     snapshot_handoff_only,
 )
-from llm_bawt.ops.image_deploy import IMAGE_ACTIONS
 from llm_bawt.ops.models import OpsJob
 from llm_bawt.ops.sequence import ACTION as SEQUENCE_ACTION
 from llm_bawt.service.routes import media_handoff
@@ -56,22 +53,23 @@ class Inspector:
 
 # ── The guard predicate ─────────────────────────────────────────────────────
 
-EVERY_ACTION = sorted(SUPPORTED_ACTIONS | IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS)
+#: Kinds that start no container. A new kind is gated unless it is added here on purpose.
+UNGATED = {"stop", "pull", "remove", "wake_on_lan", "compose_secrets_write", "host_key", "test_run",
+           "release_orchestrate", "operator_freeze"}
+EVERY_ACTION = sorted(set(ACTIONS) - {SEQUENCE_ACTION})
 
 
 @pytest.mark.parametrize("action", EVERY_ACTION)
-def test_every_action_but_stop_and_pull_is_gated_for_tts(action):
+def test_every_action_that_starts_a_container_is_gated_for_tts(action):
     spec = {"action": action, "compose_project": "bawthub", "compose_service": "tts",
             **({} if action in ("start", "restart", "stop", "pull") else {"container_name": "bawthub-tts-1"})}
     gated = gpu_voice_target(spec, {}, Inspector(("bawthub", "tts")))
-    assert gated == (None if action in ("stop", "pull") else "tts")
+    assert gated == (None if action in UNGATED else "tts")
 
 
 def test_a_new_action_is_gated_until_classified():
     spec = {"action": "some_future_action", "compose_project": "bawthub", "compose_service": "stt"}
     assert gpu_voice_target(spec, {}, Inspector()) == "stt"
-    assert UNGATED_ACTIONS >= {"stop", "pull"}
-    assert not UNGATED_ACTIONS & (IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS | {"start", "restart"})
 
 
 def test_host_key_names_no_container_and_is_ungated():

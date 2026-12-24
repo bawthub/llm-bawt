@@ -50,7 +50,7 @@ def test_restart_app_child_uses_its_own_schema_and_guarded_sha(repo, tmp_path):
     assert nested["runtime_source"]["publication"] == "published"
     assert valid_runtime_binding(nested)
     assert nested == r.service.prepare_invocation("llm-bawt.restart-app", args)
-    assert r.service._verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
+    assert r.service.verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
     assert r.executor.dispatch_calls == [] and r.store.list_jobs() == []
 
 
@@ -75,7 +75,7 @@ def test_explicit_null_target_runs_in_sequence(repo, tmp_path, monkeypatch):
     nested = snapshot["sequence"]["steps"][0]["snapshot"]
     assert nested["runtime_source"] is None
     assert valid_runtime_binding(nested)
-    assert r.service._verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
+    assert r.service.verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
     path, digest = request_file(tmp_path, snapshot)
     api = Docker(snapshot, path)
     monkeypatch.setattr(worker, "wait_healthy", lambda *a, **k: "healthy")
@@ -106,7 +106,7 @@ def test_sequence_card_discloses_dirty_source(repo, tmp_path):
     nested = snapshot["sequence"]["steps"][0]["snapshot"]
     assert nested["runtime_source"]["dirty_paths"] == ["src/pkg/module.py"]
     assert valid_runtime_binding(nested)
-    assert r.service._verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
+    assert r.service.verify_snapshot(snapshot, r.parent.slug, snapshot["input_args"]) == snapshot
     text = with_card_lines(approval_text(snapshot, None), snapshot)
     assert "BREAK-GLASS / UNTESTED" in text, text
     assert "src/pkg/module.py" in text, text

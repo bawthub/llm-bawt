@@ -23,7 +23,7 @@ to dev targets (review r1 Blocker), at approval and again in the worker:
   :data:`DEV_TARGET_LABEL` (``"1"``). The marker lives in the reviewed Compose
   files, which a catalog edit cannot change; a production service never
   carries it, so repointing a row's spec at this action refuses;
-* the action is approval-only (``OpsService.APPROVAL_ONLY_ACTIONS``): no
+* the action is approval-only (``actions.DevConfigReconcileAction``): no
   direct dispatch, and the card says ``DEV target`` and names the marker.
 """
 from __future__ import annotations

@@ -11,7 +11,7 @@ def scrub(value: Any, *, field_chars: int, schema_json: str | None = None,
           _truncated: list[bool] | None = None) -> Any:
     """Scrub before clipping. Schema masking supplements the heuristic patterns."""
     if schema_json is not None:
-        from llm_bawt.ops.service import display_args
+        from llm_bawt.ops.validation import display_args
         value = display_args(value, schema_json)
     remaining = 100
     truncated = _truncated if _truncated is not None else [False]

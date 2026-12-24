@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.health_collector import catalog_targets
 from tests.ops_install_rows import SEEDS
 

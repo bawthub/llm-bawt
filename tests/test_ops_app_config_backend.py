@@ -18,7 +18,7 @@ from llm_bawt.ops.compose_config import (
     BUILT_PROFILE, PINNED_PROFILE, apply_desired, built_image_tag, canonical_hash, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
-from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.image_deploy import DeployFailed
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.source_state import SourceStateError, SourceStateRefusals, reserved_env_name, source_plan
