@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import Session as SqlSession, SQLModel, create_engine
 
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.approval_ops import ClaudeApprovalMixin
@@ -80,6 +80,7 @@ def app(monkeypatch, store):
 
     async def send_tool_result(session_key, question_id, result, **kwargs):
         subscriber.sent.append((session_key, question_id, result))
+        subscriber.private = kwargs.get("private")
         if subscriber.bridge:
             fields = {"session_key": session_key, "tool_use_id": question_id,
                       "result": result, "backend": "claude-code"}
@@ -95,7 +96,21 @@ def app(monkeypatch, store):
         "llm_bawt.agent_backends.agent_bridge.get_agent_subscriber",
         lambda: subscriber,
     )
+    # The store here is SQLite with no turn log to look the session up in.
+    monkeypatch.setattr("llm_bawt.sessions.private_prompts.turn_is_private",
+                        lambda engine, turn_id: turn_id == "private-turn")
     return subscriber
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_an_answer_says_whether_its_conversation_is_private(store, app, private):
+    add(store)
+    with SqlSession(store.engine) as session:
+        session.get(PendingQuestion, "t1").turn_id = "private-turn" if private else "turn"
+        session.commit()
+    asyncio.run(chat.answer_question("t1", chat.QuestionAnswerRequest(
+        bot_id="loopy", user_id="operator", result="yes")))
+    assert app.sent and app.private is private
 
 
 def test_question_answered_preserves_exact_payload(store, app, monkeypatch):

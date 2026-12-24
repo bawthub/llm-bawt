@@ -8,7 +8,8 @@ now:
 * it holds the ``approve_ops`` grant;
 * the tag snapshot is available (fail closed when it isn't);
 * the card is a first-party ``ops_run`` card of the same user;
-* the requester is not a private bot;
+* the requester is not a private bot, and did not ask from a private session
+  (TASK-4030: the notice would save its words in the approver's chat);
 * the requester is not the approver itself.
 
 Exact-ID recovery additionally accepts a fully validated coordinator-owned
@@ -26,6 +27,8 @@ import json
 from ..approval_models import KIND_MCP, OPS_RUN_TOOL
 from ..bot_tags import BehaviorTag, grants
 from ..bot_tags.facade import BotTags
+from ..sessions.persistence import is_private_session
+from .approval_continuation_session import approval_origin_session
 
 
 def is_ops_card(row) -> bool:
@@ -48,6 +51,7 @@ def card_visible(row, *, user_id: str, tags, operator_request: bool = False) -> 
     operator parent. It never exempts a known private bot named ``ops``.
     """
     return (row is not None and row.user_id == user_id and tags.available
+            and not is_private_session(approval_origin_session(row))
             and (not tags.has(row.bot_id, BehaviorTag.PRIVATE)
                  or (operator_request and _release_card(row) and row.bot_id == "ops"
                      and row.bot_id not in tags.known_bots)))

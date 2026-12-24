@@ -18,7 +18,7 @@ from .abort_contract import AbortState
 from .abort_rpc import answer_abort, cancel_request_handler
 from .consumer_group import GroupReader, ack_command
 from .consumer_liveness import BACKEND_GROUPS
-from .houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
+from .houses import HouseSlot, gate_send, house_from_env, is_recycle, open_private, start_recycle
 from .ping import PING_METHOD, answer_ping
 from .private_home import end_from_command, reset_all, sweep_forever
 from .publisher import COMMANDS_STREAM, READ_TIMEOUT_S
@@ -207,6 +207,10 @@ class BridgeShell:
             slot, fields, msg_id, async_redis,
             group=self._command_group, publisher=self._publisher,
         ):
+            return
+        # TASK-4030: the answer to a private session's question.
+        if action == "chat.tool_result" and not await open_private(slot, fields, msg_id, async_redis):
+            await self._ack(async_redis, msg_id)
             return
         # Its own task, never under the session lock: a steer or an answer has
         # to reach the send that is holding that lock.

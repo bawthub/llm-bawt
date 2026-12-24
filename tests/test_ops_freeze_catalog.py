@@ -27,7 +27,7 @@ class _Tags:
 def _card(slug, *, via="snapshot"):
     snapshot = json.dumps({"operation": {"slug": slug}}) if via == "snapshot" else None
     return SimpleNamespace(request_kind=KIND_MCP, tool_name=OPS_RUN_TOOL, user_id=USER,
-                           bot_id="fixture-requester", operations_snapshot_json=snapshot,
+                           bot_id="fixture-requester", caller_context_json=None, operations_snapshot_json=snapshot,
                            tool_arguments_json=json.dumps({"operation": slug}))
 
 

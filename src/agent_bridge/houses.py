@@ -537,6 +537,23 @@ def start_recycle(slot: "HouseSlot", fields: dict, msg_id: str, redis: Any, *,
     return task
 
 
+async def open_private(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: Any) -> bool:
+    """A private command leaves the persisted stream once read (TASK-3002) and
+    is unsealed in memory. False when it can't be opened; an ordinary command
+    passes unchanged."""
+    from .private_home import forget_command
+    from .private_seal import unseal_in_place
+    from .publisher import COMMANDS_STREAM
+
+    await forget_command(redis, slot.stream if slot is not None else COMMANDS_STREAM, fields, msg_id)
+    try:
+        unseal_in_place(fields)
+    except Exception:  # noqa: BLE001
+        logger.warning("private %s %s could not be unsealed; refused", fields.get("action"), fields.get("request_id"))
+        return False
+    return True
+
+
 async def gate_send(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: Any, *,
                     group: str, publisher: Any) -> bool:
     """Admit a ``chat.send`` read by this bridge; refuse a fenced one.
@@ -544,20 +561,12 @@ async def gate_send(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: 
     A refused send gets the run's ``done`` sentinel (``disconnect=refused``,
     nothing ran) and is acked, so the app's wait ends and it never runs.
     """
-    from .private_home import forget_command
     from .publisher import COMMANDS_STREAM
 
-    # TASK-3002: a private prompt leaves the persisted stream once read.
     stream = slot.stream if slot is not None else COMMANDS_STREAM
-    await forget_command(redis, stream, fields, msg_id)
-    from .private_seal import unseal_in_place
-
-    try:
-        unseal_in_place(fields)
-    except Exception:  # noqa: BLE001 - a sealed send we can't open never runs
+    if not await open_private(slot, fields, msg_id, redis):  # a sealed send we can't open never runs
         from .run_contract import REFUSED
 
-        logger.warning("private send %s could not be unsealed; refused", fields.get("request_id"))
         if fields.get("request_id"):
             publisher.publish_run_done(fields["request_id"], teardown=REFUSED)
         await redis.xack(stream, group, msg_id)

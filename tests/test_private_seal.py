@@ -55,3 +55,47 @@ def test_each_bridge_gets_a_key_it_can_open(tmp_path, monkeypatch):
         monkeypatch.setattr(ps, "BRIDGE_KEY_FILE", str(mounted))
         ps.unseal_in_place(sealed)
         assert sealed["message"] == "x"
+
+
+def test_a_private_answer_reaches_the_bridge_and_never_the_stream(keyfile, monkeypatch):
+    """TASK-4030: sealed on the shared stream, deleted once read, opened for the handler."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import fakeredis
+
+    from agent_bridge.bridge_shell import BridgeShell
+    from agent_bridge.publisher import COMMANDS_STREAM
+    from agent_bridge.subscriber import RedisSubscriber
+
+    async def answer(*, private, key_ok=True):
+        redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+        sub = RedisSubscriber.__new__(RedisSubscriber)
+        sub._pub_redis = redis
+        await sub.send_tool_result("bot:user", "tu_1", "my secret", backend="claude-code",
+                                   answers={"which": "my secret"}, private=private)
+        (msg_id, fields), = await redis.xrange(COMMANDS_STREAM)
+        assert ("my secret" in str(fields)) is not private
+        if not key_ok:
+            keyfile.write_text("another-key")
+        got, acked = [], []
+
+        async def handle(fields, msg_id, redis):
+            got.append(fields)
+
+        async def ack(redis, msg_id):
+            acked.append(msg_id)
+
+        bridge = SimpleNamespace(PRIVATE_HOME=None, _house_slot=None, _backend_name="claude-code", _ack=ack,
+                                 _command_handlers=lambda: {"chat.tool_result": handle})
+        await BridgeShell._dispatch_command(bridge, dict(fields), msg_id, redis)
+        await asyncio.sleep(0)
+        return got, acked, await redis.xlen(COMMANDS_STREAM)
+
+    for private in (True, False):
+        (fields,), acked, left = asyncio.run(answer(private=private))
+        assert fields["result"] == "my secret" and fields["tool_use_id"] == "tu_1"
+        assert "my secret" in fields["answers_json"] and acked == []
+        assert left == (0 if private else 1)
+    got, acked, left = asyncio.run(answer(private=True, key_ok=False))
+    assert got == [] and len(acked) == 1 and left == 0

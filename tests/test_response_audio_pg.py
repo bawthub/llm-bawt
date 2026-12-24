@@ -14,6 +14,7 @@ from llm_bawt.media import response_audio as ra
 from llm_bawt.service.routes import response_audio as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.service.routes.service_auth import TokenCheck
+from llm_bawt.sessions import persistence, private_prompts
 from llm_bawt.utils import alembic_state
 from llm_bawt.utils.bot_partition import sanitize_table_name, storage_id_sql
 from tests.private_postgres import private_url
@@ -328,6 +329,8 @@ def client(store, monkeypatch):
     monkeypatch.setattr(route, "_publish", lambda row: events.append(ra.public_view(row) | {"turn": row["turn_id"]}))
     monkeypatch.setattr(service_auth, "service_token_source",
                         lambda: SimpleNamespace(check=lambda h: TokenCheck.OK if h == "Bearer ok" else TokenCheck.INVALID))
+    monkeypatch.setattr(persistence, "is_private_session", lambda sid: sid == "priv")
+    monkeypatch.setattr(private_prompts, "turn_is_private", lambda engine, turn: turn == "t-priv")
     app = FastAPI()
     app.include_router(route.router)
     c = TestClient(app)
@@ -342,6 +345,15 @@ def test_producer_routes_require_service_token(client):
     assert client.post("/v1/media/response-audio/reservations", content=b"{bad").status_code == 401
     assert client.put("/v1/media/response-audio/reservations/t/audio?lease_token=x&duration_ms=1&owner_user_id=u",
                       content=_wav()).status_code == 401
+
+
+@pytest.mark.parametrize("private", [{"session_id": "priv"}, {"turn_id": "t-priv"}])
+def test_a_private_replys_audio_is_refused(client, store, private):
+    body = {"turn_id": "t1", "bot_id": "bot", "owner_user_id": OWNER, "session_id": "s", **private}
+    assert client.post("/v1/media/response-audio/reservations", json=body, headers=SVC).status_code == 409
+    assert client.events == []
+    with store.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM response_audio")).scalar() == 0
 
 
 def test_full_flow_with_ranges(client, engine):

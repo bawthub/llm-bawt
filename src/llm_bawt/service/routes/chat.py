@@ -821,8 +821,10 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         sub = get_agent_subscriber()
         if sub is None or not row.session_key:
             raise HTTPException(status_code=503, detail="Question bridge unavailable")
+        from ...sessions.private_prompts import turn_is_private
         await sub.send_tool_result(
             row.session_key, question_id, result, backend="claude-code", answers=answers,
+            private=await asyncio.to_thread(turn_is_private, pq_store.engine, row.turn_id),
         )
 
     try:

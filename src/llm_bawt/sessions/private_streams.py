@@ -211,11 +211,22 @@ def _is_bare_completion(event: dict) -> bool:
     )
 
 
-def sweep_quietly() -> None:
+def sweep_all() -> None:
+    """Remove what ended private sessions left in Redis and in the database.
+    One failing does not keep the other from running."""
+    from . import private_records
+
     try:
         sweep()
+    finally:
+        private_records.sweep()
+
+
+def sweep_quietly() -> None:
+    try:
+        sweep_all()
     except Exception:  # noqa: BLE001 - the next sweep tries again
-        logger.warning("private stream sweep failed; it will be tried again", exc_info=True)
+        logger.warning("private session sweep failed; it will be tried again", exc_info=True)
 
 
 async def run_private_stream_sweep() -> None:
@@ -226,7 +237,7 @@ async def run_private_stream_sweep() -> None:
     health = this_loop()
     while True:
         try:
-            await asyncio.to_thread(sweep)
+            await asyncio.to_thread(sweep_all)
             health.succeeded()
         except Exception as exc:  # noqa: BLE001 - the next sweep tries again
             health.failed(exc)

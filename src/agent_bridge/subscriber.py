@@ -272,8 +272,13 @@ class RedisSubscriber(CommandPublisherMixin):
         backend: str | None = None,
         request_id: str | None = None,
         answers: dict[str, str] | None = None,
+        private: bool = False,
     ) -> None:
         """Publish a chat.tool_result command for a deferred SDK tool call.
+
+        ``private`` seals an answer given in a private session like that
+        session's prompts; the bridge deletes the entry once read. Without the
+        key it raises ``SealUnavailable``.
 
         ``answers`` (question text -> answer) is the tool's native input: the
         bridge allows the call with it. Without it, ``result`` is deny text.
@@ -295,6 +300,10 @@ class RedisSubscriber(CommandPublisherMixin):
             fields["request_id"] = request_id
         if answers:
             fields["answers_json"] = json.dumps(answers, ensure_ascii=False)
+        if private:
+            from .private_seal import app_key, seal
+
+            fields = seal(fields, app_key(backend))
         await self._pub_redis.xadd(
             await follow_up_stream(self._pub_redis, request_id=request_id,
                                    backend=backend, session_key=session_key),

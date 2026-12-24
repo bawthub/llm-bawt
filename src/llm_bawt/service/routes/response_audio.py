@@ -110,9 +110,19 @@ class FailBody(BaseModel):
     error: str = Field(default="audio not saved", max_length=500)
 
 
+def _is_private(body: ReserveBody) -> bool:
+    from ...sessions.persistence import is_private_session
+    from ...sessions.private_prompts import turn_is_private
+
+    return is_private_session(body.session_id) or turn_is_private(_audio_store().engine, body.turn_id)
+
+
 @router.post("/v1/media/response-audio/reservations", dependencies=_PRODUCER)
 async def reserve(request: Request):
     body = await read_body(request, ReserveBody)
+    if await run_in_threadpool(_is_private, body):
+        # TASK-4030: a private reply may be read aloud, but its audio is not kept.
+        raise HTTPException(status_code=409, detail="A private conversation's audio is not saved")
     try:
         res = await run_in_threadpool(_audio_store().reserve, **body.model_dump())
     except ResponseAudioConflict as e:

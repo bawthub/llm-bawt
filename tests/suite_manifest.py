@@ -166,6 +166,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_bot_reference_sweep_schema_pg.py::",
     "test_recovery_sweep_pg.py::",
     "test_private_prompts_pg.py::",
+    "test_private_records_pg.py::",
     "test_private_terminal_pg.py::",
     "test_session_reset_lineage_pg.py::",
     "test_session_summaries.py::TestSummarizeThreadLive::",

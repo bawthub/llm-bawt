@@ -1,8 +1,9 @@
 """The ``approval_resolved`` event clients finalize an approval card from.
 
-One publisher for every writer that resolves a request: the decide route
-(``routes/approval_policies.py``) and the operator purge
-(``recovery/purge_ops.py``).
+One event for every writer that resolves a request: the decide route
+(``routes/approval_policies.py``), the operator purge
+(``recovery/purge_ops.py``) and the end of a private session
+(``sessions/private_records.py``).
 """
 
 from __future__ import annotations
@@ -14,8 +15,7 @@ import time
 log = logging.getLogger(__name__)
 
 
-async def publish_approval_resolved(
-    subscriber,
+def approval_resolved_event(
     bot_id,
     user_id,
     request_id,
@@ -28,8 +28,8 @@ async def publish_approval_resolved(
     execution_state=None,
     has_result=True,
     resolver=None,
-) -> None:
-    """Fan out resolution and, for MCP, its terminal original-call result.
+) -> dict:
+    """The resolution and, for MCP, its terminal original-call result.
 
     ``has_result=False`` (an approved ops_run awaiting admission) omits the
     ``result`` key entirely: a client that sees ``result: null`` would
@@ -38,8 +38,6 @@ async def publish_approval_resolved(
     ``resolver`` is the persisted row (TASK-1609): who resolved it, how, and
     the reason travel with the event, read from the winner, never the body.
     """
-    if subscriber is None:
-        return
     event = {
         "_type": "approval_resolved",
         "bot_id": bot_id,
@@ -62,6 +60,14 @@ async def publish_approval_resolved(
             resolved_by_bot=resolver.resolved_by_bot,
             resolution_message=resolver.resolution_message,
         )
+    return event
+
+
+async def publish_approval_resolved(subscriber, bot_id, user_id, request_id, turn_id, status, **fields) -> None:
+    """Fan out :func:`approval_resolved_event` to the user's open windows."""
+    if subscriber is None:
+        return
+    event = approval_resolved_event(bot_id, user_id, request_id, turn_id, status, **fields)
     try:
         await subscriber.publish_user_event(
             bot_id, user_id, json.dumps(event, ensure_ascii=False, default=str),
