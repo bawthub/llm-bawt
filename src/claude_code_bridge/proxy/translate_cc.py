@@ -62,6 +62,18 @@ logger = logging.getLogger(__name__)
 # There is deliberately no "medium": the API tolerates it silently, but an
 # advertised value is the correct behavior.
 _KIMI_EFFORT = {"low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max"}
+# The Responses scale stops at "high" for token budgets; Kimi's goes on to "max".
+_KIMI_MAX_ABOVE_BUDGET = 32768
+
+
+def _kimi_effort(body: dict[str, Any]) -> str | None:
+    effort = requested_effort(body)
+    if effort is None:
+        return None
+    thinking = body["thinking"]
+    if thinking["type"] == "enabled" and int(thinking["budget_tokens"]) > _KIMI_MAX_ABOVE_BUDGET:
+        return "max"
+    return _KIMI_EFFORT[effort]
 
 
 def _tool_result_content_to_str(raw: Any) -> tuple[str, list[str]]:
@@ -336,9 +348,9 @@ def anthropic_to_chat_completions(
     # turn. (Note this differs from Moonshot's OpenPlatform, which instead
     # silently rescales temperature by 0.6.)
 
-    effort = requested_effort(body)
+    effort = _kimi_effort(body)
     if effort:
-        payload_out["reasoning_effort"] = _KIMI_EFFORT[effort]
+        payload_out["reasoning_effort"] = effort
 
     if body.get("stream"):
         payload_out["stream"] = True

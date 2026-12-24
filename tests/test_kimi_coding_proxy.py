@@ -148,6 +148,17 @@ def test_adaptive_thinking_forwards_the_bots_effort(effort, kimi):
     assert out["tool_choice"] == "auto"
 
 
+@pytest.mark.parametrize(("budget", "kimi"), [
+    (4096, "low"), (4097, "high"), (32768, "high"), (32769, "max"), (0, None), ("bad", None),
+])
+def test_a_thinking_budget_maps_to_kimis_scale(budget, kimi):
+    out = anthropic_to_chat_completions({
+        "messages": [{"role": "user", "content": "hi"}],
+        "thinking": {"type": "enabled", "budget_tokens": budget},
+    }, "k3")
+    assert out.get("reasoning_effort") == kimi
+
+
 def test_adaptive_thinking_without_effort_keeps_kimis_default():
     out = anthropic_to_chat_completions({
         "messages": [{"role": "user", "content": "hi"}],
