@@ -26,10 +26,12 @@ os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
 
 try:
     from vllm import LLM, SamplingParams
+    from vllm.sampling_params import RequestOutputKind
     _vllm_available = True
 except ImportError:
     LLM = None
     SamplingParams = None
+    RequestOutputKind = None
     _vllm_available = False
 
 logger = logging.getLogger(__name__)
@@ -252,41 +254,48 @@ class VLLMClient(LLMClient):
         
         return SamplingParams(**params)
 
+    def _stream_chat(
+        self,
+        vllm_messages: list[dict[str, str]],
+        sampling_params: "SamplingParams",
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Iterator[str]:
+        """Yield the reply as the engine produces it.
+
+        Closing the iterator aborts the request, so a stop or a time limit
+        frees the GPU at the next token instead of after the full answer.
+        """
+        assert self.llm_engine is not None
+
+        [request_id] = self.llm_engine.enqueue_chat(
+            messages=vllm_messages,
+            sampling_params=sampling_params,
+            use_tqdm=False,
+            **({"tools": tools} if tools else {}),
+        )
+        engine = self.llm_engine.llm_engine
+        done = False
+        try:
+            # enqueue_chat always asks for the finished text alone (vLLM 0.32);
+            # ask for each new piece instead.
+            engine.output_processor.request_states[request_id].output_kind = RequestOutputKind.DELTA
+            while engine.has_unfinished_requests():
+                for output in engine.step():
+                    if output.outputs[0].text:
+                        yield output.outputs[0].text
+            done = True
+        finally:
+            if not done:
+                engine.abort_request([request_id], internal=True)
+
     def _generate_chat(
         self,
         vllm_messages: list[dict[str, str]],
         sampling_params: "SamplingParams",
         tools: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Generate a complete response via LLM.chat().
-
-        Uses the standard vLLM offline API which handles the full engine
-        lifecycle correctly (request submission, stepping, cleanup).
-
-        Args:
-            vllm_messages: Chat messages in vLLM dict format.
-            sampling_params: Sampling parameters.
-            tools: Optional tool schemas for chat template.
-
-        Returns:
-            The generated response text.
-        """
-        assert self.llm_engine is not None
-
-        chat_kwargs: dict[str, Any] = {"use_tqdm": False}
-        if tools:
-            chat_kwargs["tools"] = tools
-
-        outputs = self.llm_engine.chat(
-            messages=vllm_messages,
-            sampling_params=sampling_params,
-            **chat_kwargs,
-        )
-
-        if not outputs:
-            raise RuntimeError("No response from vLLM model.")
-
-        return outputs[0].outputs[0].text
+        """The complete reply, for callers that need it whole."""
+        return "".join(self._stream_chat(vllm_messages, sampling_params, tools))
 
     def _stream_chunks(self, text: str) -> Iterator[str]:
         """Break a complete response into word-sized chunks for streaming.
@@ -400,22 +409,14 @@ class VLLMClient(LLMClient):
         stop: list[str] | str | None = None,
         **kwargs: Any,
     ) -> Iterator[str]:
-        """Stream text chunks from vLLM.
-
-        Generates full response via LLM.chat() then yields word-sized
-        chunks. vLLM V1's offline engine doesn't support true per-token
-        streaming, but chunks arrive rapidly after generation completes.
-        """
+        """Stream text from vLLM as it is generated; closing the iterator stops it."""
         if not self.llm_engine:
             raise RuntimeError("vLLM model not properly initialized.")
 
         vllm_messages = self._prepare_messages_for_vllm(messages)
         sampling_params = self._create_sampling_params(stop=stop)
 
-        logger.debug("stream_raw: generating response")
-
-        full_text = self._generate_chat(vllm_messages, sampling_params)
-        yield from self._stream_chunks(full_text)
+        yield from self._stream_chat(vllm_messages, sampling_params)
 
     def supports_native_tools(self) -> bool:
         """vLLM supports native tool calling via model chat templates."""

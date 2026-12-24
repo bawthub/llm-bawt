@@ -229,6 +229,48 @@ def test_vllm_chunks_preserve_leading_whitespace():
     assert "".join(VLLMClient._stream_chunks(None, "\n\n  ")) == "\n\n  "
 
 
+class _Engine:
+    """The parts of vLLM 0.32 the client drives: one reply, one piece per step."""
+
+    def __init__(self, pieces):
+        self.pieces, self.aborted, self.llm_engine = list(pieces), [], self
+        self.output_processor = MagicMock(request_states={"r-1": MagicMock(output_kind="final")})
+
+    def enqueue_chat(self, messages, sampling_params, use_tqdm):
+        return ["r-1"]
+
+    def has_unfinished_requests(self):
+        return bool(self.pieces)
+
+    def step(self):
+        assert self.output_processor.request_states["r-1"].output_kind == "delta"
+        return [MagicMock(outputs=[MagicMock(text=self.pieces.pop(0))])]
+
+    def abort_request(self, ids, internal):
+        assert internal  # enqueue_chat returns the engine's own ids
+        self.aborted += ids
+        self.pieces.clear()
+
+
+def test_vllm_streams_each_step_and_stops_when_closed(monkeypatch):
+    from types import SimpleNamespace
+
+    from local_model_bridge import vllm_client
+    monkeypatch.setattr(vllm_client, "RequestOutputKind", SimpleNamespace(DELTA="delta"))
+    client = vllm_client.VLLMClient.__new__(vllm_client.VLLMClient)
+    monkeypatch.setattr(client, "_create_sampling_params", lambda **_: None, raising=False)
+
+    client.llm_engine = whole = _Engine(["  Once", "", " upon", " a time"])
+    assert list(client.stream_raw([])) == ["  Once", " upon", " a time"]
+    assert whole.aborted == []
+
+    client.llm_engine = stopped = _Engine(["Once", " upon", " a time"])
+    stream = client.stream_raw([])
+    assert next(stream) == "Once" and len(stopped.pieces) == 2  # nothing generated ahead
+    stream.close()
+    assert stopped.aborted == ["r-1"] and not stopped.has_unfinished_requests()
+
+
 @pytest.mark.parametrize("definition,trusted", [
     ({}, False), ({"trust_remote_code": "false"}, False), ({"trust_remote_code": True}, True)])
 def test_vllm_runs_repository_code_only_on_opt_in(monkeypatch, definition, trusted):
