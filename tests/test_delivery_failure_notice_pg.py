@@ -360,7 +360,7 @@ def test_sender_context_requires_matching_turn_trigger_and_owned_session(notices
         "foreign-trigger-session":
             "UPDATE messages SET session_id=:current WHERE bot_id=:partition AND id=:trigger",
         "sender-turn-mismatch": "UPDATE inter_bot_deliveries SET sender_turn_id=:random WHERE id=:delivery",
-        "chat-profile": "UPDATE bot_profiles SET bot_type='chat', agent_backend='' WHERE slug=:sender",
+        "chat-profile": "UPDATE bot_profiles SET bot_type='chat', harness='chat' WHERE slug=:sender",
     }
     sql = statements[broken]
     with notices.store.engine.begin() as conn:

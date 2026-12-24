@@ -175,7 +175,6 @@ def test_a_pid1_restart_after_a_sighting_drains_claude_code(sweep):
 
 
 def test_a_local_bridge_restart_never_drains(sweep):
-    sweep.sql("UPDATE bot_profiles SET agent_backend='local' WHERE slug=:b", b=sweep.bot)
     turn_id, req = sweep.turn_with("local")
     _job, gate_id = sweep.hold(turn_id)
     sweep.bridge.answer(req, "running", boot="boot-a", backend="local")

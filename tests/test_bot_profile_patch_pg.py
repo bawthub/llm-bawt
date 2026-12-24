@@ -42,6 +42,16 @@ def test_description_saves_and_reloads_without_changing_the_prompt(api, descript
     assert api.store.get(BOT).description == description
 
 
+@pytest.mark.parametrize("backend, harness", [
+    ("claude-code", "claude-code"), ("codex", "codex"), (None, "chat"),
+])
+def test_a_bot_saved_without_a_harness_gets_the_one_for_its_backend(api, backend, harness):  # noqa: F811
+    api.store.upsert({"slug": "fixture-new", "agent_backend": backend})
+    saved = api.store.upsert({"slug": "fixture-new", "harness": None, "description": "edited"})
+    assert (saved.harness, saved.description) == (harness, "edited")
+    assert api.store.get("fixture-new").agent_backend == backend
+
+
 def _changes(api, slug=BOT):  # noqa: F811
     with api.rig.engine.connect() as conn:
         return [dict(row) for row in conn.execute(text(

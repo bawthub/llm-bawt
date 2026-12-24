@@ -238,7 +238,7 @@ def _voice_queue(rig):
             agent_backend='claude-code',agent_steer_caps='next',
             agent_session_key=:key,agent_request_id='req-active' WHERE id=:id"""),
                      {"id": rig.turn_id, "key": f"{rig.bot}:{rig.user}"})
-        conn.execute(sa_text("""UPDATE bot_profiles SET bot_type='agent',agent_backend='claude-code'
+        conn.execute(sa_text("""UPDATE bot_profiles SET bot_type='agent',harness='claude-code'
             WHERE slug=:bot"""), {"bot": rig.bot})
     return turns, deliveries, OrdinaryTurnQueue(turns, deliveries)
 

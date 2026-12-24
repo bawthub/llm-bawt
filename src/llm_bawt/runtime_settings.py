@@ -99,7 +99,7 @@ class BotProfile(SQLModel, table=True):
     uses_search: bool = Field(default=False)
     uses_home_assistant: bool = Field(default=False)
     default_model: str | None = Field(default=None, sa_column=Column(String(255), nullable=True))
-    harness: str | None = Field(default=None, sa_column=Column(String(32), nullable=True))
+    harness: str = Field(default="chat", sa_column=Column(String(32), nullable=False, server_default="chat"))
     endpoint_id: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True, index=True))
     # TASK-2836: Claude endpoint used for the rest of a turn when the primary's
     # quota/usage is exhausted. NULL = no fallback.
@@ -331,7 +331,10 @@ class BotProfileStore(DatabaseStore):
                     uses_search=bool(payload.get("uses_search", False)),
                     uses_home_assistant=bool(payload.get("uses_home_assistant", False)),
                     default_model=payload.get("default_model"),
-                    harness=payload.get("harness"),
+                    # The database derives agent_backend from the harness, so a
+                    # caller that names only the backend gets its harness.
+                    harness=payload.get("harness") or (
+                        payload_agent_backend if payload_agent_backend in ("codex", "claude-code") else "chat"),
                     endpoint_id=payload.get("endpoint_id"),
                     secondary_endpoint_id=payload.get("secondary_endpoint_id"),
                     color=payload.get("color"),
@@ -370,8 +373,8 @@ class BotProfileStore(DatabaseStore):
                 row.uses_home_assistant = bool(payload.get("uses_home_assistant", row.uses_home_assistant))
                 if payload.get("default_model") is not None:
                     row.default_model = payload["default_model"]
-                if "harness" in payload:
-                    row.harness = payload.get("harness")
+                if payload.get("harness"):
+                    row.harness = payload["harness"]
                 if "endpoint_id" in payload:
                     row.endpoint_id = payload.get("endpoint_id")
                 if "secondary_endpoint_id" in payload:

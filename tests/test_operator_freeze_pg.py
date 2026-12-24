@@ -57,7 +57,7 @@ def fz(monkeypatch):
             conn.execute(sa_text("""
                 INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory,
                     voice_optimized, uses_tools, uses_search, uses_home_assistant, bot_type,
-                    agent_backend, created_at, updated_at)
+                    harness, created_at, updated_at)
                 VALUES (:slug, :slug, '', '', false, false, false, false, false, 'agent',
                     'claude-code', :now, :now)
             """), {"slug": slug, "now": now})

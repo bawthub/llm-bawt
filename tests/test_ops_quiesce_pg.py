@@ -63,7 +63,7 @@ def rig(private_app_pg):
         conn.execute(text("""
             INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory,
                 voice_optimized, uses_tools, uses_search, uses_home_assistant, bot_type,
-                agent_backend, created_at, updated_at)
+                harness, created_at, updated_at)
             VALUES (:slug, :slug, '', '', false, false, false, false, false, 'agent',
                 'claude-code', :now, :now)
         """), {"slug": bot, "now": now})
@@ -584,7 +584,7 @@ def test_ack_is_refused_once_the_job_dispatches(rig):
 
 def _agent_bot(rig, slug):
     rig.sql("INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory,"
-            " voice_optimized, uses_tools, uses_search, uses_home_assistant, bot_type, agent_backend,"
+            " voice_optimized, uses_tools, uses_search, uses_home_assistant, bot_type, harness,"
             " created_at, updated_at) VALUES (:s, :s, '', '', false, false, false, false, false,"
             " 'agent', 'claude-code', now(), now())", s=slug)
 

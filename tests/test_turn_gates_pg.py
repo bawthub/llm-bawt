@@ -67,10 +67,10 @@ def gated():
             conn.execute(sa_text("""
                 INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory,
                     voice_optimized, uses_tools, uses_search, uses_home_assistant, bot_type,
-                    agent_backend, created_at, updated_at)
+                    harness, created_at, updated_at)
                 VALUES (:slug, :slug, '', '', false, false, false, false, false, :type, :backend,
                     :now, :now)
-            """), {"slug": slug, "type": bot_type, "backend": backend, "now": now})
+            """), {"slug": slug, "type": bot_type, "backend": backend or "chat", "now": now})
         ctx.bots.append(slug)
         return slug
 
@@ -680,15 +680,15 @@ def test_rebuild_refuses_another_owners_generation(gated):
 @pytest.mark.integration
 def test_s3_backend_scope_is_resolved_at_check_time(gated):
     store, bot = gated.store, gated.bot(backend="claude-code")
-    held_backend = f"test-backend-{gated.tag}"
+    held_backend = "codex"
     _activate(store, _spec(gated.owner(), GateScope.on_backends(held_backend)))
     assert _blocks(store, bot) is None
     with store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE bot_profiles SET agent_backend=:b WHERE slug=:s"),
+        conn.execute(sa_text("UPDATE bot_profiles SET harness=:b WHERE slug=:s"),
                      {"b": held_backend, "s": bot})
     assert _blocks(store, bot) is not None  # drifted into the held backend
     with store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE bot_profiles SET agent_backend='claude-code' WHERE slug=:s"),
+        conn.execute(sa_text("UPDATE bot_profiles SET harness='claude-code' WHERE slug=:s"),
                      {"s": bot})
     assert _blocks(store, bot) is None  # drifted out
 

@@ -239,7 +239,7 @@ def test_only_the_pinned_run_is_addressed_never_the_bots_current_one(rig, monkey
     _open(rig)
     rig.sql("UPDATE turn_logs SET agent_request_id='req-new', agent_backend='codex',"
             " agent_session_key='sess-new' WHERE id=:t", t=turn_id)
-    rig.sql("UPDATE bot_profiles SET agent_backend='codex' WHERE slug=:b", b=rig.bot)
+    rig.sql("UPDATE bot_profiles SET harness='codex' WHERE slug=:b", b=rig.bot)
     other = _turn(rig, backend="codex", session="sess-other")
     assert _producer(rig).run_pass().enqueued == 1
     [control] = _controls(rig)

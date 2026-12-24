@@ -35,7 +35,7 @@ def rig(private_app_pg, monkeypatch):
     assert store.engine is not None
     ensure_gate_schema(store.engine)
     tag = uuid.uuid4().hex[:12]
-    ctx = SimpleNamespace(store=store, engine=store.engine, held=f"held-{tag}", free=f"free-{tag}",
+    ctx = SimpleNamespace(store=store, engine=store.engine, held="codex", free="claude-code",
                           owner=f"job-switch-{tag}", bots=[])
 
     service = SimpleNamespace(config=private_app_pg, _redis_subscriber=SimpleNamespace(
@@ -59,6 +59,8 @@ def rig(private_app_pg, monkeypatch):
         return slug
 
     def save(payload, *, create_only=False):
+        if "agent_backend" in payload:  # as the stubbed validation does; the backend follows the harness
+            payload = {**payload, "harness": payload["agent_backend"]}
         return asyncio.run(settings._persist_bot_profile(dict(payload), create_only=create_only))
 
     def hold():
