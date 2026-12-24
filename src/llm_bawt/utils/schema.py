@@ -98,6 +98,9 @@ class SchemaBootstrapGuard:
         commits.  Exceptions therefore leave the scope retryable.
         """
 
+        # Already done needs no lock: another store's slow bootstrap holds it.
+        if logical_scope in self._completed.get(engine, ()):
+            return False
         with _bootstrap_lock:
             completed = self._completed.setdefault(engine, set())
             if logical_scope in completed:

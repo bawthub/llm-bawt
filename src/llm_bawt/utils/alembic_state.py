@@ -31,6 +31,9 @@ VERSION_TABLE = "alembic_version"
 _cache_lock = threading.Lock()
 # Filled only after a committed startup upgrade; a pre-upgrade read is never cached.
 _upgraded: WeakKeyDictionary[Engine, str] = WeakKeyDictionary()
+# Targets ``owns`` found owned. A database never moves back while a process runs
+# on it, so a True holds; a False can still turn True and is read again.
+_owned: WeakKeyDictionary[Engine, set[str]] = WeakKeyDictionary()
 
 
 class AlembicStateError(RuntimeError):
@@ -99,11 +102,17 @@ def owns(engine: Engine | None, target: str) -> bool:
     if engine is None or engine.dialect.name != "postgresql":
         return False
     with _cache_lock:
-        cached = _upgraded.get(engine)
-    if cached is not None:
-        return is_at_or_after(cached, target)
-    with engine.connect() as conn:
-        return is_at_or_after(read_revision(conn), target)
+        if target in _owned.get(engine, ()):
+            return True
+        current = _upgraded.get(engine)
+    if current is None:
+        with engine.connect() as conn:
+            current = read_revision(conn)
+    owned = is_at_or_after(current, target)
+    if owned:
+        with _cache_lock:
+            _owned.setdefault(engine, set()).add(target)
+    return owned
 
 
 def upgrade_on_startup(engine: Engine | None) -> str | None:
@@ -139,3 +148,4 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
 def _reset_cache_for_tests() -> None:
     with _cache_lock:
         _upgraded.clear()
+        _owned.clear()

@@ -224,3 +224,46 @@ def test_turn_log_orchestration_does_not_repeat_nested_schema(monkeypatch) -> No
         ("turn_logs",),
         ("session_resumption_receipts",),
     ]
+
+
+def test_a_finished_scope_does_not_wait_for_another_stores_bootstrap() -> None:
+    engine = create_engine("sqlite://")
+    guard, slow = SchemaBootstrapGuard(), SchemaBootstrapGuard()
+    guard.run(engine, "done", lambda _conn: None)
+    started, release = threading.Event(), threading.Event()
+
+    def hold(_conn) -> None:
+        started.set()
+        release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder = pool.submit(slow.run, create_engine("sqlite://"), "slow", hold)
+        try:
+            assert started.wait(5)
+            assert pool.submit(guard.run, engine, "done", lambda _conn: None).result(timeout=2) is False
+        finally:
+            release.set()
+        assert holder.result(timeout=5) is True
+
+
+def test_an_owned_migration_target_is_worked_out_once(monkeypatch) -> None:
+    from contextlib import nullcontext
+    from weakref import WeakKeyDictionary
+
+    from llm_bawt.utils import alembic_state
+
+    class Engine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self):
+            return nullcontext()
+
+    engine, reads, revision = Engine(), [], [None]
+    monkeypatch.setattr(alembic_state, "_owned", WeakKeyDictionary())
+    monkeypatch.setattr(alembic_state, "read_revision", lambda _conn: reads.append(1) or revision[0])
+    assert not alembic_state.owns(engine, "0003_working_memory")
+    revision[0] = "0004_gates"  # a "no" can become a "yes", so it is read again
+    assert alembic_state.owns(engine, "0003_working_memory")
+    assert alembic_state.owns(engine, "0003_working_memory")
+    assert not alembic_state.owns(engine, "0006_utility_usage")
+    assert len(reads) == 3

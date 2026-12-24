@@ -24,6 +24,9 @@ class _FakeStore:
     def get_scope_settings(self, scope_type, scope_id):
         return dict(self.rows.get((scope_type, scope_id), {}))
 
+    def get_value(self, scope_type, scope_id, key):
+        return self.get_scope_settings(scope_type, scope_id).get(key)
+
 
 @pytest.fixture
 def store(monkeypatch):

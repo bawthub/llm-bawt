@@ -54,6 +54,10 @@ class WorkingMemoryError(Exception):
         return {"error": self.code, "message": self.message, **self.detail}
 
 
+class TaskServiceUnreachable(WorkingMemoryError):
+    """BawtHub didn't answer at all, so asking about another task is pointless."""
+
+
 def _invalid(message: str) -> WorkingMemoryError:
     return WorkingMemoryError("invalid_request", message)
 
@@ -244,7 +248,7 @@ def normalize_changes(changes: Mapping[str, Any]) -> dict[str, Any]:
 
 __all__ = [
     "ARCHIVED_STATUSES", "KINDS", "MAX_OPEN_ITEMS", "NULLABLE_FIELDS", "OPEN_STATUSES", "STATUSES",
-    "UPDATABLE_FIELDS", "WorkingMemoryError", "canonical_json", "create_fingerprint", "normalize_changes",
+    "TaskServiceUnreachable", "UPDATABLE_FIELDS", "WorkingMemoryError", "canonical_json", "create_fingerprint", "normalize_changes",
     "normalize_create", "normalize_idempotency_key", "normalize_identity", "normalize_item_id",
     "normalize_priority", "normalize_status",
 ]

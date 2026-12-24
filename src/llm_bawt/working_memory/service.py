@@ -8,18 +8,24 @@ bot (TASK-2985); the bot path re-checks opt-in under the namespace lock.
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ..task_turn_context import TaskTurnContext
-from .contracts import WorkingMemoryError, normalize_create
+from .contracts import TaskServiceUnreachable, WorkingMemoryError, normalize_create
 from .policy import WorkingMemoryPolicy
 from .store import Actor, WorkingMemoryStore
 from .task_links import TaskCatalog
 
 logger = logging.getLogger(__name__)
+
+# How old a prompt's linked-task details may be (seconds).
+PROMPT_REFRESH_AGE = 60.0
+# When each (bot, user) was last refreshed, on the monotonic clock.
+_refreshed: dict[tuple[str, str], float] = {}
 
 
 class WorkingMemoryService:
@@ -45,15 +51,25 @@ class WorkingMemoryService:
             context.bot_id, context.user_id, include_archived=include_archived, authorize=gate,
         )
 
-    def reconcile(self, bot_id: str, user_id: str) -> None:
-        """Bounded lazy task refresh; failure leaves the last verified snapshot unchanged."""
+    def reconcile(self, bot_id: str, user_id: str, *, max_age: float = 0) -> None:
+        """Bounded lazy task refresh; failure leaves the last verified snapshot unchanged.
+
+        A refresh, or an attempt at one, less than ``max_age`` seconds ago is recent enough.
+        """
+        key, now = (bot_id, user_id), time.monotonic()
+        if key in _refreshed and now - _refreshed[key] < max_age:
+            return
         if not self.policy.describe(bot_id).tools_allowed:
             return
+        _refreshed[key] = now
+
         def gate(conn):
             return self.policy.require_tools(bot_id, conn)
         try:
             try:
                 self.store.prepare_links(bot_id, user_id, self.catalog.get, authorize=gate)
+            except TaskServiceUnreachable:
+                raise
             except Exception as exc:
                 # Migration/admission can remain fenced while independently
                 # verified canonical links still need their normal CAS refresh.
@@ -70,6 +86,9 @@ class WorkingMemoryService:
                         info = future.result()
                         self.store.refresh_task(bot_id, user_id, row["id"], info,
                                                 expected_revision=row["revision"], authorize=gate)
+                    except TaskServiceUnreachable:  # the rest would only wait out the same timeout
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        raise
                     except Exception as exc:  # fail unchanged for one unreachable task
                         logger.warning("task link %s reconciliation skipped: %s", row["id"], exc)
         except Exception as exc:

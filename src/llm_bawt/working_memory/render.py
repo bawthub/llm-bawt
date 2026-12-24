@@ -189,9 +189,9 @@ def render_section(engine, *, bot_id: str, user_id: str, session_id: str | None,
     try:
         if session_mode(engine, session_id) == SUPPRESSED:
             return SectionRender(None, None, SUPPRESSED)
-        from .service import WorkingMemoryService
+        from .service import PROMPT_REFRESH_AGE, WorkingMemoryService
 
-        WorkingMemoryService(engine).reconcile(bot_id, user_id)
+        WorkingMemoryService(engine).reconcile(bot_id, user_id, max_age=PROMPT_REFRESH_AGE)
         snapshot = WorkingMemoryStore(engine).render_snapshot(bot_id, user_id)
     except Exception as error:  # WorkingMemoryError("unavailable") or a session-row read failure
         metrics.record_render_failure(bot_id)
@@ -212,9 +212,9 @@ def render_gap_list(engine, *, bot_id: str, user_id: str, now: datetime | None =
     if not _bot_policy_allows(engine, bot_id):
         return ""
     try:
-        from .service import WorkingMemoryService
+        from .service import PROMPT_REFRESH_AGE, WorkingMemoryService
 
-        WorkingMemoryService(engine).reconcile(bot_id, user_id)
+        WorkingMemoryService(engine).reconcile(bot_id, user_id, max_age=PROMPT_REFRESH_AGE)
         snapshot = WorkingMemoryStore(engine).render_snapshot(bot_id, user_id)
     except Exception as error:
         metrics.record_render_failure(bot_id)

@@ -63,23 +63,21 @@ class TestGlobalResolution:
         from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
         from llm_bawt.utils.config import Config
 
-        captured: dict = {}
+        asked = []
 
-        class FakeResolver:
-            def __init__(self, config, bot=None):
-                captured["bot"] = bot
+        class FakeStore:
+            def __init__(self, _config):
+                pass
 
-            def resolve(self, key, fallback=None):
-                captured["key"] = key
-                captured["fallback"] = fallback
-                return fallback
+            def get_value(self, *scope_and_key):
+                asked.append(scope_and_key)
 
-        monkeypatch.setattr(runtime_settings, "RuntimeSettingsResolver", FakeResolver)
+        monkeypatch.setattr(runtime_settings, "RuntimeSettingsStore", FakeStore)
         result = resolve_global_runtime_setting(
             Config(), CLAUDE_CODE_DISALLOWED_TOOLS_KEY
         )
 
-        assert captured["bot"] is None
+        assert asked == [("global", "*", CLAUDE_CODE_DISALLOWED_TOOLS_KEY)]
         assert result == list(DEFAULT_DISALLOWED_TOOLS)
 
 

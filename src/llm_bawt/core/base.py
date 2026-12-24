@@ -25,6 +25,7 @@ from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
 from ..utils.provider_errors import reply_or_raise
+from ..prompt_registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..utils.history import _TOOL_RESULT_PREFIXES, HistoryManager, Message, _is_tool_result_system, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
@@ -197,6 +198,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             else "chat"
         )
 
+    @prompts_read_once()
     def _walk_manifest(self, builder: "PromptBuilder", prompt: str, stage: str) -> None:
         """Render the declared PROMPT_MANIFEST sections for `stage` that apply to
         this bot's type. The single assembly driver (TASK-489) — both the stable
@@ -476,6 +478,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
         return describe_effective_config(self, prompt)
 
+    @prompts_read_once()
     def _build_context_messages(
         self, prompt: str, context_suffix: str | None = None,
         context_prefix: str | None = None,

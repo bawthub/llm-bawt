@@ -34,12 +34,12 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    and_,
     bindparam,
     func,
     inspect,
     or_,
     text as sa_text,
+    tuple_,
 )
 from sqlmodel import Field, SQLModel, Session, select
 from ..utils.bot_partition import sanitize_table_name
@@ -543,6 +543,15 @@ class ChangedFilesStore:
                 "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_commit_requested_at"
                 " ON turn_changed_files (commit_requested_at)"
             ))
+            # Who else edited this file, by captured path and by repo identity.
+            conn.execute(sa_text(
+                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_repo_path"
+                " ON turn_changed_files (repo_key, path)"
+            ))
+            conn.execute(sa_text(
+                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_workspace_path"
+                " ON turn_changed_files (workspace_repo_id, repo_relative_path)"
+            ))
 
         self._schema_guard.run(self.engine, "changed-files-store", bootstrap)
 
@@ -907,14 +916,13 @@ class ChangedFilesStore:
             "  AND message.session_id = :session_id "
             "ORDER BY changed.created_at, changed.id"
         )
-        with self.engine.connect() as conn:
-            result = conn.execute(statement, {
+        with Session(self.engine, expire_on_commit=False) as session:
+            rows = list(session.scalars(select(TurnChangedFile).from_statement(statement), {
                 "bot_id": bot_id,
                 "storage_bot": sanitize_table_name(bot_id),
                 "user_id": user_id,
                 "session_id": resolved,
-            })
-            rows = [TurnChangedFile(**dict(row)) for row in result.mappings()]
+            }))
         current_turn_id = anchor_turn_id or (rows[-1].turn_id if rows else None)
         from .changed_file_commits import pending_summary, reconcile_files
 
@@ -931,35 +939,10 @@ class ChangedFilesStore:
                     proof.get("repo_path") or file["path"],
                     worktree.group(1) if worktree else "")
 
-        def foreign_change_since(chain: list[TurnChangedFile]) -> bool:
-            # Attribution is never inferred from equal content. Include unknown
-            # owners and other users, and match captured identities only.
-            identities = []
-            for row in chain:
-                identities.append(and_(TurnChangedFile.repo_key == row.repo_key,
-                                       TurnChangedFile.path == row.path))
-                if row.workspace_repo_id and row.repo_relative_path:
-                    identities.append(and_(
-                        TurnChangedFile.workspace_repo_id == row.workspace_repo_id,
-                        TurnChangedFile.repo_relative_path == row.repo_relative_path,
-                    ))
-            # A foreign row first captured before the chain may be upserted
-            # during it; updated_at records that. Legacy rows without it may
-            # have been, so they always count as overlapping.
-            statement = select(TurnChangedFile.id).where(
-                or_(TurnChangedFile.created_at >= chain[0].created_at,
-                    TurnChangedFile.updated_at.is_(None),
-                    TurnChangedFile.updated_at >= chain[0].created_at),
-                or_(TurnChangedFile.bot_id.is_(None), TurnChangedFile.bot_id != bot_id,
-                    TurnChangedFile.user_id.is_(None), TurnChangedFile.user_id != user_id),
-                or_(*identities),
-            ).limit(1)
-            # A foreign edit after the last row's timestamp may still intervene;
-            # keep it visible conservatively rather than guessing an upper bound.
-            with Session(self.engine) as session:
-                return session.exec(statement).first() is not None
-
-        def aggregate(selected: list[TurnChangedFile]) -> dict[str, Any]:
+        def aggregate(
+            selected: list[TurnChangedFile],
+        ) -> tuple[dict[str, Any], dict[tuple[str, str, str], list[TurnChangedFile]]]:
+            """The selection's files, plus the edit chains that cancel out."""
             summary = build_uncommitted_summary(selected)
             for file in summary["files"]:
                 proof = evidence[(file["turn_id"], file["repo_key"], file["path"])]
@@ -983,22 +966,84 @@ class ChangedFilesStore:
                 # never split into a partial chain based on its own evidence.
                 key = path_keys[(row.repo_key, row.path)]
                 chains.setdefault(key, []).append(row)
-            for key, chain in chains.items():
-                snapshots = [evidence[(row.turn_id, row.repo_key, row.path)] for row in chain]
-                if _net_zero_chain(snapshots) and not foreign_change_since(chain):
-                    canonical.pop(key, None)
-            summary["files"] = list(canonical.values())
+            summary["files"] = canonical
+            return summary, {
+                key: chain for key, chain in chains.items()
+                if _net_zero_chain([evidence[(row.turn_id, row.repo_key, row.path)] for row in chain])
+            }
+
+        def finish(summary: dict[str, Any], cancelled: dict[Any, list[TurnChangedFile]]) -> dict[str, Any]:
+            summary["files"] = [
+                file for key, file in summary["files"].items()
+                if key not in cancelled or id(cancelled[key]) in kept
+            ]
             return pending_summary(summary)
 
         # History remains browsable, including covered snapshots from older turns.
         # Latest snapshot decides actionable scope; an older unverified version
         # must not resurrect a file after its newer snapshot was committed.
-        summary = aggregate(rows)
+        everything = aggregate(rows)
+        others = aggregate([row for row in rows if row.turn_id != current_turn_id])
+        # Someone else's edit in between means a cancelled-out chain still shows.
+        kept = self._chains_with_foreign_edits(
+            [*everything[1].values(), *others[1].values()], bot_id=bot_id, user_id=user_id)
+        summary = finish(*everything)
         summary["history_files"] = history
-        other_rows = [row for row in rows if row.turn_id != current_turn_id]
-        other = aggregate(other_rows)
+        other = finish(*others)
         other["history_files"] = [f for f in history if f["turn_id"] != current_turn_id]
         return resolved, summary, other
+
+    def _chains_with_foreign_edits(
+        self, chains: list[list[TurnChangedFile]], *, bot_id: str, user_id: str,
+    ) -> set[int]:
+        """``id()`` of each chain another bot or user edited since it began.
+
+        Attribution is never inferred from equal content: unknown owners and
+        other users count, and only captured identities match.
+        """
+        if not chains:
+            return set()
+
+        def identities(row: TurnChangedFile) -> list[tuple[str, str, str]]:
+            found = [("path", row.repo_key, row.path)]
+            if row.workspace_repo_id and row.repo_relative_path:
+                found.append(("repo", row.workspace_repo_id, row.repo_relative_path))
+            return found
+
+        wanted = {identity for chain in chains for row in chain for identity in identities(row)}
+        columns = {
+            "path": (TurnChangedFile.repo_key, TurnChangedFile.path),
+            "repo": (TurnChangedFile.workspace_repo_id, TurnChangedFile.repo_relative_path),
+        }
+        edits: dict[tuple[str, str, str], list[tuple[datetime, datetime | None]]] = {}
+        with Session(self.engine) as session:
+            for kind, pair in columns.items():
+                pairs = [identity[1:] for identity in wanted if identity[0] == kind]
+                if not pairs:
+                    continue
+                for first, second, created_at, updated_at in session.exec(
+                    select(*pair, TurnChangedFile.created_at, TurnChangedFile.updated_at).where(
+                        tuple_(*pair).in_(pairs),
+                        or_(TurnChangedFile.bot_id.is_(None), TurnChangedFile.bot_id != bot_id,
+                            TurnChangedFile.user_id.is_(None), TurnChangedFile.user_id != user_id),
+                    )
+                ):
+                    edits.setdefault((kind, first, second), []).append((created_at, updated_at))
+
+        def since(chain: list[TurnChangedFile]) -> bool:
+            # A foreign row first captured before the chain may be upserted
+            # during it; updated_at records that. Legacy rows without it may
+            # have been, so they always count as overlapping. A foreign edit
+            # after the last row's timestamp may still intervene; it counts too,
+            # rather than guessing an upper bound.
+            start = chain[0].created_at
+            return any(
+                updated_at is None or created_at >= start or updated_at >= start
+                for row in chain for identity in identities(row)
+                for created_at, updated_at in edits.get(identity, ())
+            )
+
+        return {id(chain) for chain in chains if since(chain)}
 
     def uncommitted_summary_for_session(
         self,

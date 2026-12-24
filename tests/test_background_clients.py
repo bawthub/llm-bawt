@@ -344,9 +344,7 @@ def test_spending_limit_falls_back_to_a_non_xai_backup_end_to_end(monkeypatch, b
                         lambda c, k: {"maintenance_model": "primary",
                                       mf.FALLBACK_SETTING: backup_ref}.get(k))
     monkeypatch.setattr(mf, "default_store", lambda config: mf.MemoryExhaustionStore())
-    resolver = MagicMock()
-    resolver.return_value.resolve.return_value = 600
-    monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", resolver)
+    monkeypatch.setattr("llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting", lambda *_: 600)
 
     owners = {"xai-chat": _adapter("xk", "xai"), "anthropic-api": _adapter("ak", "anthropic-api")}
     chat = MagicMock()

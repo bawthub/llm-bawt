@@ -264,3 +264,19 @@ def test_commit_in_one_worktree_does_not_hide_dirty_edit_in_another(store, monke
     monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
     pending, _ = summary(store)
     assert [f["turn_id"] for f in pending["files"]] == ["older"]
+
+
+def test_foreign_edits_are_looked_up_together_for_both_summaries(store):
+    from sqlalchemy import event
+
+    _conversation(store, session_id="s")
+    for number in range(6):
+        for turn, before, after in (("t1", "a", "b"), ("t2", "b", "a")):
+            save(store, f"{turn}-{number}", before, after, path=f"f{number}")
+    asked = []
+    event.listen(store.engine, "before_cursor_execute",
+                 lambda _c, _u, sql, *_: asked.append(sql) if "changed_files" in sql else None)
+    pending, other = summary(store, "t2-5")
+    assert pending["files"] == []
+    assert [file["path"] for file in other["files"]] == ["f5"]  # its revert is the current turn
+    assert len(asked) <= 3

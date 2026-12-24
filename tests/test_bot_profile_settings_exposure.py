@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import llm_bawt.bots as bots_module
+from llm_bawt import runtime_settings
 from llm_bawt.service.routes import settings
 
 # Shape only; never a real secret.
@@ -20,22 +21,29 @@ _GLOBAL = {
     "nav_favorites": ["/tasks"],
     "home_audio": {"targets": []},
     "top_p": 0.7,                   # RuntimeTunables field
-    "max_output_tokens": 4096,      # typed per-bot registry key
+    "max_output_tokens": 4096,      # global-only registry key
     "history_scope": "inline+summaries",
 }
 
 _BOT = {
-    "max_output_tokens": 2048,      # bot override wins over global
+    "max_output_tokens": 2048,      # global-only: a bot row for it is ignored
+    "history_scope": "summaries",   # bot override wins over global
     "custom_bot_key": "kept",       # explicit per-bot row stays visible
     "provider_connection:planted": _CONNECTION,
+    "top_p": None,                  # empty: the global value applies
 }
 
 
 class _Store:
     engine = object()
+    global_reads = 0
+
+    def __init__(self, _config):
+        pass
 
     def get_scope_settings(self, scope_type, scope_id):
         if scope_type == "global":
+            _Store.global_reads += 1
             return dict(_GLOBAL)
         return dict(_BOT) if scope_id == "probe" else {}
 
@@ -43,7 +51,8 @@ class _Store:
 @pytest.fixture
 def service(monkeypatch):
     svc = SimpleNamespace(config=object(), _redis_subscriber=None)
-    monkeypatch.setattr(settings, "get_runtime_settings_store", lambda _config: _Store())
+    monkeypatch.setattr(runtime_settings, "RuntimeSettingsStore", _Store)
+    monkeypatch.setattr(_Store, "global_reads", 0)
     bot = SimpleNamespace(settings={"temperature": 0.8, "integration_connection:yaml": _CONNECTION})
     monkeypatch.setattr(bots_module, "BotManager",
                         lambda _config: SimpleNamespace(get_bot=lambda _slug: bot))
@@ -63,10 +72,24 @@ def test_effective_settings_drop_connection_records_and_global_app_config(servic
 
     _assert_safe(result)
     assert result["top_p"] == 0.7
-    assert result["history_scope"] == "inline+summaries"
-    assert result["max_output_tokens"] == 2048
+    assert result["history_scope"] == "summaries"
     assert result["custom_bot_key"] == "kept"
     assert result["temperature"] == 0.8
+
+
+def test_effective_settings_show_what_the_runtime_uses(service):
+    result = settings._effective_bot_settings(service, "probe")
+    assert result["max_output_tokens"] == 4096
+    assert result["top_p"] == 0.7
+
+
+def test_a_list_of_bots_reads_the_global_settings_once(service):
+    shared = runtime_settings.RuntimeSettingsResolver(service.config)
+    first = settings._effective_bot_settings(service, "probe", shared)
+    other = settings._effective_bot_settings(service, "other", shared)
+    assert first == settings._effective_bot_settings(service, "probe")
+    assert "custom_bot_key" not in other and other["max_output_tokens"] == 4096
+    assert _Store.global_reads == 2  # one for the list, one for the single lookup
 
 
 def test_get_profile_route_returns_filtered_settings(service, monkeypatch):

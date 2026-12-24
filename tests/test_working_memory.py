@@ -324,3 +324,53 @@ def test_tool_schemas_declare_caps():
     assert "600" in str(update["properties"]["checkpoint"])
     for properties in (create["properties"], update["properties"]):
         assert "'maxLength': 600" in str(properties["next_action"])
+
+
+def _linked_service(monkeypatch, count):
+    from unittest.mock import MagicMock
+
+    from llm_bawt.working_memory import service as module
+    monkeypatch.setattr(module, "_refreshed", {})
+    service = module.WorkingMemoryService.__new__(module.WorkingMemoryService)
+    service.store, service.policy, service.catalog = MagicMock(), MagicMock(), MagicMock()
+    service.store.render_snapshot.return_value = {"items": [
+        {"kind": "initiative_link", "id": n, "canonical_task_id": f"t{n}", "revision": 1} for n in range(count)]}
+    return service
+
+
+def test_prompt_refresh_is_skipped_while_recent_but_an_explicit_read_is_fresh(monkeypatch):
+    service = _linked_service(monkeypatch, 3)
+    service.reconcile("b", "u", max_age=60)
+    service.reconcile("b", "u", max_age=60)
+    assert service.catalog.get.call_count == 3
+    service.reconcile("other", "u", max_age=60)
+    service.reconcile("b", "u")
+    assert service.catalog.get.call_count == 9
+
+
+def test_refresh_stops_when_bawthub_does_not_answer(monkeypatch):
+    import httpx
+
+    from llm_bawt.working_memory import task_links
+    from llm_bawt.working_memory.contracts import TaskServiceUnreachable
+
+    tried = []
+
+    def refuse(request):
+        tried.append(request.url.path)
+        raise httpx.ConnectError("refused")
+
+    real = httpx.Client
+    monkeypatch.setattr(task_links, "service_auth", lambda: None)
+    monkeypatch.setattr(task_links.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(refuse), base_url="http://hub"))
+    service = _linked_service(monkeypatch, 20)
+    service.store.prepare_links.side_effect = lambda _b, _u, resolve, **_kw: resolve("TASK-1")
+    service.catalog = task_links.TaskCatalog()
+    with pytest.raises(TaskServiceUnreachable) as caught:
+        service.catalog.get("TASK-1")
+    assert caught.value.code == "task_unavailable"
+    tried.clear()
+    service.reconcile("b", "u")
+    assert len(tried) == 1
+    service.store.refresh_task.assert_not_called()

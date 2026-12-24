@@ -1085,6 +1085,21 @@ class RuntimeSettingsResolver:
         )
         self._cache_loaded_at = now
 
+    def stored_values(self) -> dict[str, tuple[Any, str]]:
+        """``resolve_with_source`` for every stored setting that has a value."""
+        self._refresh_cache_if_needed()
+        found = {key: self.resolve_with_source(key) for key in {**self._global_cache, **self._bot_cache}}
+        return {key: value for key, value in found.items() if value[1] != "unset"}
+
+    def for_bot(self, bot_id: str) -> "RuntimeSettingsResolver":
+        """A resolver for another bot that reuses the global settings already read."""
+        self._refresh_cache_if_needed()
+        other = RuntimeSettingsResolver(self.config, bot_id=bot_id, cache_ttl_seconds=self.cache_ttl_seconds)
+        if self._cache_loaded_at:
+            other._global_cache, other._cache_loaded_at = self._global_cache, self._cache_loaded_at
+            other._bot_cache = other.store.get_scope_settings("bot", other.bot_id) if other.bot_id else {}
+        return other
+
     def resolve(
         self,
         key: str,
@@ -1128,8 +1143,7 @@ def resolve_job_model(config: Config, key: str) -> str | None:
     """Resolve a background-job model alias from the GLOBAL runtime setting.
 
     Background-job models (history summarization, profile maintenance) are system-wide, not per-bot (TASK-522), so this resolves at
-    **global scope only** — a fresh ``RuntimeSettingsResolver`` with no bot, so
-    a stray bot-scoped row can never shadow the global value. Falls back to the
+    **global scope only**: a stray bot-scoped row can never shadow the global value. Falls back to the
     key's declared ``SETTING_DEFINITIONS`` default when no global row exists.
 
     These keys retired the old env/config vars (SUMMARIZATION_MODEL /
@@ -1139,12 +1153,9 @@ def resolve_job_model(config: Config, key: str) -> str | None:
     Returns the alias string, or ``None`` (empty string normalized to None) so
     an unset key falls through a caller's ``or`` cascade.
     """
-    from .setting_definitions import SETTING_DEFINITIONS
+    from .runtime_setting_resolution import resolve_global_runtime_setting
 
-    definition = SETTING_DEFINITIONS.get(key)
-    default = definition.default if definition is not None else None
-    resolver = RuntimeSettingsResolver(config=config, bot=None)
-    value = resolver.resolve(key, fallback=default)
+    value = resolve_global_runtime_setting(config, key)
     if not value and key == "maintenance_model":
         # TASK-3161: an unset default job model is filled from the first bot
         # whose model background jobs can serve (API key or no auth).

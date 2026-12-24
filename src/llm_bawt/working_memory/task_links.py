@@ -12,7 +12,7 @@ import httpx
 
 from ..bawthub_auth import service_auth
 from ..mcp_server.task_api import API_PREFIX, BASE_URL
-from .contracts import WorkingMemoryError, normalize_task_ref
+from .contracts import TaskServiceUnreachable, WorkingMemoryError, normalize_task_ref
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,8 @@ class TaskCatalog:
                 response = client.get(f"{API_PREFIX}/tasks/{ref}")
                 response.raise_for_status()
                 row = response.json()
+        except httpx.TransportError as exc:
+            raise TaskServiceUnreachable("task_unavailable", "task identity could not be verified") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise WorkingMemoryError("task_unavailable", "task identity could not be verified") from exc
         if not isinstance(row, dict):

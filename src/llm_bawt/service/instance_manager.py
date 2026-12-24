@@ -639,12 +639,9 @@ class InstanceManagerMixin:
                           model=backup_alias, provider=backup_provider)
 
         def cooldown() -> float:
-            from ..runtime_settings import RuntimeSettingsResolver
-            from ..setting_definitions import SETTING_DEFINITIONS
+            from ..runtime_setting_resolution import resolve_global_runtime_setting
 
-            value = RuntimeSettingsResolver(config=self.config, bot=None).resolve(
-                COOLDOWN_SETTING, fallback=SETTING_DEFINITIONS[COOLDOWN_SETTING].default)
-            return max(0.0, float(value or 0))
+            return max(0.0, float(resolve_global_runtime_setting(self.config, COOLDOWN_SETTING) or 0))
 
         return FallbackClient(primary, job=job, model=model_alias, provider=provider,
                               open_backup=open_backup, store=default_store(self.config),

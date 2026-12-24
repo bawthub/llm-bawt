@@ -89,7 +89,7 @@ def test_edited_template_in_registry_changes_what_is_sent():
     row = MagicMock(title=None, category=None, format=None, body="CUSTOM {prompt} {duration} {aspect_ratio}",
                     required_vars_json=None, metadata_json=None, scope_type="global", scope_id="*", updated_at=None)
     resolver.store = MagicMock(engine=object())
-    resolver.store.get_exact.return_value = row
+    resolver.store.get_effective.return_value = row
     complete, calls = _completion("expanded")
     with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver):
         expand_prompt(prompt="cat", media_type="video", duration=None, aspect_ratio=None, complete=complete)

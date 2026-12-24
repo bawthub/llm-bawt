@@ -24,6 +24,7 @@ from ...runtime_settings import (
     BotAlreadyExists,
     BotProfileNotFound,
     RuntimeSetting,
+    RuntimeSettingsResolver,
     cleanup_orphaned_bot_data,
 )
 from ...bot_create_transaction import BotCreateTransaction
@@ -236,8 +237,10 @@ def _bot_profile_setting_keys() -> frozenset[str]:
     return frozenset(registry | {name.lower() for name in RuntimeTunables.model_fields})
 
 
-def _effective_bot_settings(service, slug: str) -> dict[str, object]:
-    """Return effective bot settings with the same precedence as runtime resolution.
+def _effective_bot_settings(service, slug: str, shared=None) -> dict[str, object]:
+    """Return the bot settings the runtime would use, resolved by its own resolver.
+
+    ``shared`` is a resolver whose global settings are reused, for a whole list.
 
     Global rows contribute only registry-declared settings; credential rows never
     appear, whichever scope they were written to (TASK-1415).
@@ -248,12 +251,11 @@ def _effective_bot_settings(service, slug: str) -> dict[str, object]:
     bot = BotManager(service.config).get_bot(normalized)
     effective: dict[str, object] = dict(getattr(bot, "settings", {}) or {})
 
-    store = get_runtime_settings_store(service.config)
-    if store.engine is not None:
-        allowed = _bot_profile_setting_keys()
-        effective.update({key: value for key, value in store.get_scope_settings("global", "*").items()
-                          if key in allowed})
-        effective.update(store.get_scope_settings("bot", normalized))
+    resolver = (shared.for_bot(normalized) if shared is not None
+                else RuntimeSettingsResolver(service.config, bot_id=normalized))
+    allowed = _bot_profile_setting_keys()
+    effective.update({key: value for key, (value, source) in resolver.stored_values().items()
+                      if source == "bot_override" or key in allowed})
     return {key: value for key, value in effective.items() if not is_credential_setting_key(key)}
 
 
@@ -921,10 +923,11 @@ def list_bot_profiles(
     total_count = len(filtered)
     page = filtered[offset : offset + limit]
     tags = _profile_tags(store.engine)
+    shared = RuntimeSettingsResolver(service.config)
 
     return BotProfileListResponse(
         profiles=[
-            _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
+            _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug, shared),
                                  tags=tags)
             for profile in page
         ],
