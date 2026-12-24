@@ -486,7 +486,7 @@ def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bot_access_identity, "trusted_caller",
                         lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(notify_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: SimpleNamespace(
-        available=True, known_bots=frozenset({"sample-coder"}), has=lambda bot, tag: False)))
+        available=True, known_bots=frozenset({"sample-coder"}), private_bots=frozenset())))
     monkeypatch.setattr(notify_tools, "Config", lambda: config)
     monkeypatch.setattr(notify_tools, "_store", lambda config: store)
     monkeypatch.setattr(notify_tools, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(app)))

@@ -22,11 +22,6 @@ def anyio_backend():
     return "asyncio"
 
 
-@pytest.fixture(autouse=True)
-def public_bot(monkeypatch):
-    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: False)
-
-
 def fire(rig, outcome=None, **kwargs):  # noqa: F811
     _, run = reserve(rig, once=True, creator=BOT, **{"for_user": True, **kwargs})
     record = enqueue(rig, run)
@@ -69,22 +64,6 @@ def test_a_busy_bot_delays_the_alert_only_briefly_and_never_doubles_it(rig):  # 
     end_wakeup(rig, run, record, "succeeded")
     assert occurrence(rig, run).user_alert == "sent"
     assert alerts.due(SOON + LATE_AFTER) == []
-
-
-def test_a_private_bots_words_stay_out_of_the_bell(rig, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: True)
-    fire(rig, "succeeded")
-    [alert] = ReminderAlerts(rig.engine).due(SOON)
-    assert "vet" not in alert.message and alert.link.endswith("a%201")
-
-
-def test_a_private_bots_reminder_without_a_reply_opens_the_schedule(rig, monkeypatch):  # noqa: F811
-    """The chat shows nothing then: its prompt is hidden."""
-    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: True)
-    run, _ = fire(rig, "failed")
-    [alert] = ReminderAlerts(rig.engine).due(SOON)
-    assert alert.message == "Your reminder is due. Tap to see it."
-    assert alert.link == f"/ops/schedules?id={occurrence(rig, run).job_id}"
 
 
 @pytest.mark.parametrize("reply,shown", [

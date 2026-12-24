@@ -3,8 +3,9 @@ devices they enabled in BawtHub and through Home Assistant if set up (TASK-2812)
 
 The caller must be a signed turn (or approved/service) identity for
 ``bot_id``: no credential, one that doesn't open, or one for another bot is
-refused rather than trusting the ``bot_id`` argument. Private and
-unknown bots are refused, and an unreadable tag snapshot refuses everyone.
+refused rather than trusting the ``bot_id`` argument. Unknown bots are
+refused, and an unreadable tag snapshot refuses everyone. A private bot pushes
+like any other; ``notifications_list`` keeps its entries from other bots.
 Every call, refused or not, writes one ``notify_log`` audit row. A push that
 reached a phone also gets one BawtHub bell entry (TASK-2002).
 """
@@ -18,7 +19,7 @@ from agent_bridge.shared_tls import shared_tls
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.bot_tags import BehaviorTag, BotTags
+from llm_bawt.bot_tags import BotTags
 from llm_bawt.integrations import notify as notify_module
 from llm_bawt.integrations import notify_bell
 from llm_bawt.integrations.notify import Notifier
@@ -55,8 +56,6 @@ def _check(bot_id: str):
         return "refused:policy_unavailable", None
     if bot_id not in tags.known_bots:
         return "refused:unknown_bot", None
-    if tags.has(bot_id, BehaviorTag.PRIVATE):
-        return "refused:private_bot", None
     return None, caller
 
 
@@ -173,10 +172,14 @@ async def notifications_list(
 ) -> dict:
     """Read what the user's notification bell recorded (TASK-2066). Read-only."""
     try:
-        user_id = signed_caller().user_id
+        caller = signed_caller()
     except BotAccessError as error:
         return {"error": error.code}
-    params = {"user": user_id, "limit": str(limit)}
+    tags = await asyncio.to_thread(lambda: BotTags().snapshot())
+    if not tags.available:
+        return {"error": "policy_unavailable"}
+    hidden = tags.private_bots - {caller.bot_id}
+    params = {"user": caller.user_id, "limit": str(limit), "exclude_bot": sorted(hidden)}
     for key, value in (("kind", kind), ("since", since)):
         if value:
             params[key] = value
@@ -188,4 +191,6 @@ async def notifications_list(
         except ValueError:
             detail = None
         return {"error": detail or f"HTTP {response.status_code}"}
-    return response.json()
+    body = response.json()
+    # The query already leaves these out; a BawtHub too old to know exclude_bot doesn't.
+    return {**body, "items": [item for item in body["items"] if item.get("bot") not in hidden]}

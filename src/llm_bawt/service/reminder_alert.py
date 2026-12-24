@@ -59,14 +59,6 @@ def is_reminder_turn(engine, turn_id: str) -> bool:
         """), {"turn": turn_id}).first() is not None
 
 
-def _content_is_private(bot_id: str) -> bool:
-    """Other bots can read the bell, so a private bot's words stay out of it."""
-    from ..bot_tags import BehaviorTag, BotTags
-
-    tags = BotTags().snapshot()
-    return not tags.available or tags.has(bot_id, BehaviorTag.PRIVATE)
-
-
 class ReminderAlerts:
     def __init__(self, engine):
         self.engine = engine
@@ -113,11 +105,6 @@ class ReminderAlerts:
             f"?message={quote(message_id, safe='')}" if message_id else "")
         # The bell and the phone show plain text, so the reply loses its Markdown.
         message = scrub_for_tts(reply).strip() or f"Reminder: {snapshot['name']}"
-        if _content_is_private(bot_id):
-            message = "Your reminder is ready. Open the chat to read it."
-            if not reply:
-                message = "Your reminder is due. Tap to see it."
-                link = f"/ops/schedules?id={quote(occurrence.job_id, safe='')}"
         return Alert(occurrence.run_id, bot_id, snapshot["owner_user_id"], message, link,
                      give_up=now - db_utc(occurrence.updated_at) > GIVE_UP_AFTER,
                      on_time=now - db_utc(occurrence.scheduled_for) <= ON_TIME)

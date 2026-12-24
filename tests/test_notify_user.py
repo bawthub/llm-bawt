@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.integrations import notify, notify_bell, notify_web_push
 from llm_bawt.integrations.ha_credentials import HACredentials
 from llm_bawt.service.connection_secrets import ConnectionUnavailable
@@ -318,11 +317,7 @@ async def test_dedupe_then_per_bot_rate_then_global_cap(rig, store):
 class Tags:
     def __init__(self, known=("fixture-bot", "private-bot"), private=("private-bot",),
                  available=True):
-        self.known_bots, self.private, self.available = frozenset(known), set(private), available
-
-    def has(self, bot, tag):
-        assert tag == BehaviorTag.PRIVATE
-        return bot in self.private
+        self.known_bots, self.private_bots, self.available = frozenset(known), frozenset(private), available
 
 
 @pytest.fixture
@@ -361,7 +356,7 @@ def signed(bot, user="fixture-user"):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("bot,caller,tags,expected", [
-    ("private-bot", signed("private-bot"), Tags(), "refused:private_bot"),
+    ("private-bot", signed("fixture-bot"), Tags(), "refused:caller_mismatch"),
     ("ghost-bot", signed("ghost-bot"), Tags(), "refused:unknown_bot"),
     ("fixture-bot", signed("fixture-bot"), Tags(available=False), "refused:policy_unavailable"),
     ("fixture-bot", BotAccessError("caller_unavailable"), Tags(), "refused:caller_unverified"),
@@ -378,12 +373,13 @@ async def test_tool_refusals_are_audited_and_send_nothing(tool, rig, store, bot,
 
 
 @pytest.mark.anyio
-async def test_tool_sends_for_the_signed_caller(tool, rig, store):
-    tool.caller = signed("fixture-bot")
-    receipt = await notify_tools.notify_user(bot_id="Fixture-Bot", message="Deploy failed",
+@pytest.mark.parametrize("bot", ["fixture-bot", "private-bot"])
+async def test_tool_sends_for_the_signed_caller(tool, rig, store, bot):
+    tool.caller = signed(bot)
+    receipt = await notify_tools.notify_user(bot_id=bot.title(), message="Deploy failed",
                                              urgency="high", link="/tasks")
     assert receipt["result"] == "sent" and len(rig.requests) == 1
-    assert store.get(receipt["id"])["bot_id"] == "fixture-bot"
+    assert store.get(receipt["id"])["bot_id"] == bot
 
 
 @pytest.mark.anyio
