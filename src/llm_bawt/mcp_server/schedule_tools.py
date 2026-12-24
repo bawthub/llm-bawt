@@ -24,7 +24,6 @@ import re
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
 from uuid import uuid4
 
 from pydantic import Field
@@ -32,6 +31,7 @@ from pydantic import Field
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from .registry import mcp
+from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ async def short_task_id(ref: str | None) -> str | None:
     try:
         from .task_api import api_get
 
-        found = await api_get(f"/tasks/{quote(ref, safe='')}")
+        found = await api_get(f"/tasks/{path_id(ref)}")
     except Exception:
         logger.debug("No shortId for %s", ref, exc_info=True)
         return None
@@ -111,7 +111,7 @@ async def task_owner(task: str) -> str | None:
     try:
         from .task_api import api_get
 
-        found = await api_get(f"/tasks/{quote(task, safe='')}")
+        found = await api_get(f"/tasks/{path_id(task)}")
     except Exception:
         logger.debug("No owner lookup for %s", task, exc_info=True)
         return None
@@ -238,7 +238,7 @@ async def schedule_wakeup(
     if action == "cancel":
         if not schedule_id or not schedule_id.strip():
             return _error("invalid_request", "schedule_id is required")
-        path = f"/v1/prompt-schedules/{quote(schedule_id.strip(), safe='')}"
+        path = f"/v1/prompt-schedules/{path_id(schedule_id.strip())}"
         current, error = await _call("GET", path, user, unknown="the schedule is unavailable; try again")
         if error:
             return error

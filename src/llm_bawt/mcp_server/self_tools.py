@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from .history_owner import history_caller_user
 from .server import mcp
+from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ async def _fetch_bot_profile(bot_id: str) -> dict:
 
     async with httpx.AsyncClient() as client:
         resp = await client.get(
-            f"{_APP_BASE_URL}/v1/bots/{bot_id}/profile", timeout=15.0
+            f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0
         )
         resp.raise_for_status()
         return resp.json()
@@ -265,7 +266,7 @@ async def self_system_prompt(
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.patch(
-                f"{_APP_BASE_URL}/v1/bots/{bot_id}/profile",
+                f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
                 json={"system_prompt": new_prompt},
                 timeout=30.0,
             )

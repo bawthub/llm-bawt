@@ -21,6 +21,7 @@ from ..task_turn_context import (
     open_task_turn_context,
     require_conversation_authority,
 )
+from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,7 @@ async def associate_current_task(task_ref: str) -> dict[str, Any]:
         auth=service_auth(),
     ) as client:
         response = await client.put(
-            f"/internal/tasks/{task_ref}/associations",
+            f"/internal/tasks/{path_id(task_ref)}/associations",
             json=body,
         )
         response.raise_for_status()

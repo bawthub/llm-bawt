@@ -16,11 +16,11 @@ import json
 import logging
 import os
 from typing import Any
-from urllib.parse import quote
 
 from ..task_turn_context import TASK_TURN_CONTEXT_HEADER
 from .registry import mcp
 from .task_association import current_task_turn_capability
+from .task_api import path_id
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ async def bots_grant_set(bot_id: str, tag: str, granted: bool, reason: str) -> s
     """
     if not _all_text(bot_id, tag, reason):
         return _error("invalid_request", "bot_id, tag and reason are required")
-    path = f"/v1/bot-grants/{quote(tag.strip(), safe='')}/bots/{quote(bot_id.strip().lower(), safe='')}"
+    path = f"/v1/bot-grants/{path_id(tag.strip())}/bots/{path_id(bot_id.strip().lower())}"
     return await _forward("PUT", path, {"granted": bool(granted), "reason": reason},
                           unknown="the write's outcome is unknown; check GET /v1/bot-grants")
 
@@ -118,7 +118,7 @@ async def ops_approvals_get(request_id: str) -> str:
     """
     if not _all_text(request_id):
         return _error("invalid_request", "request_id is required")
-    return await _forward("GET", f"/v1/ops-approvals/{quote(request_id.strip(), safe='')}", None,
+    return await _forward("GET", f"/v1/ops-approvals/{path_id(request_id.strip())}", None,
                           unknown="the approval is unavailable; try again")
 
 
@@ -138,7 +138,7 @@ async def ops_approval_resolve(request_id: str, decision: str, reason: str) -> s
     if not _all_text(request_id, decision, reason):
         return _error("invalid_request", "request_id, decision and reason are required")
     return await _forward(
-        "POST", f"/v1/ops-approvals/{quote(request_id.strip(), safe='')}/resolve",
+        "POST", f"/v1/ops-approvals/{path_id(request_id.strip())}/resolve",
         {"decision": decision.strip().lower(), "reason": reason},
         unknown="the decision's outcome is unknown; check ops_approvals_list")
 
@@ -153,5 +153,5 @@ async def ops_approval_withdraw(request_id: str, reason: str) -> str:
     if not _all_text(request_id, reason):
         return _error("invalid_request", "request_id and reason are required")
     return await _forward(
-        "POST", f"/v1/ops-approvals/{quote(request_id.strip(), safe='')}/withdraw",
+        "POST", f"/v1/ops-approvals/{path_id(request_id.strip())}/withdraw",
         {"reason": reason}, unknown="the withdrawal's outcome is unknown")

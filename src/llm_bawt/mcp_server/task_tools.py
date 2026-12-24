@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
 
 import httpx
 from pydantic import Field
@@ -64,6 +63,7 @@ from .task_api import (
     headers as _headers,
     http_error as _http_error,
     json_body as _json_body,
+    path_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -748,7 +748,7 @@ async def update_task(
 
     async def read_once(ref: str) -> Any:
         if ref not in reads:
-            reads[ref] = await _api_get(f"/tasks/{ref}")
+            reads[ref] = await _api_get(f"/tasks/{path_id(ref)}")
         return reads[ref]
 
     edit = None
@@ -787,7 +787,7 @@ async def update_task(
 
     try:
         updated = await _api_patch(
-            f"/tasks/{task_id}",
+            f"/tasks/{path_id(task_id)}",
             json=body,
             headers=_headers(bot_id),
         )
@@ -853,14 +853,14 @@ async def update_task(
 
 async def _planned_tags(short: str) -> list[dict]:
     """The planned (not yet shipped) releases a card is tagged with."""
-    page = await _api_get(f"/tasks/{short}/releases")
+    page = await _api_get(f"/tasks/{path_id(short)}/releases")
     rows = page.get("releases", []) if isinstance(page, dict) else []
     return [row for row in rows if row.get("status") == "PLANNED"]
 
 
 async def _untag(short: str, names: list[str]) -> None:
     for name in names:
-        await _api_delete(f"/releases/{quote(name, safe='')}/tasks/{short}")
+        await _api_delete(f"/releases/{path_id(name)}/tasks/{path_id(short)}")
 
 
 async def _tag_release(task_id: str, release: str | None, components: list[str]) -> dict:
@@ -876,7 +876,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
     try:
         short = task_id.upper()
         if not short.startswith("TASK-"):
-            row = await _api_get(f"/tasks/{task_id}")
+            row = await _api_get(f"/tasks/{path_id(task_id)}")
             short = str((row or {}).get("shortId") or "")
         if removing:
             names = [str(row["name"]) for row in await _planned_tags(short)]
@@ -889,7 +889,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
                 return {"error": "no planned release; a coordinator creates the next one"}
             ref = str(nxt["name"])
         view = await _api_post(
-            f"/releases/{quote(ref, safe='')}/tasks",
+            f"/releases/{path_id(ref)}/tasks",
             json={"tasks": [{"task": short, "components": components}]},
         )
         view = view if isinstance(view, dict) else {}
@@ -901,7 +901,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
             carried = sorted({c for row in old for c in row.get("components") or []} - set(components))
             if carried:
                 view = await _api_post(
-                    f"/releases/{quote(ref, safe='')}/tasks",
+                    f"/releases/{path_id(ref)}/tasks",
                     json={"tasks": [{"task": short, "components": carried}]},
                 )
             moved = [str(row["name"]) for row in old]
@@ -947,7 +947,7 @@ async def delete_task(
     logger.debug("MCP tool invoked: tools/delete_task id=%s", task_id)
     try:
         return await _api_delete(
-            f"/tasks/{task_id}",
+            f"/tasks/{path_id(task_id)}",
             headers=_headers(bot_id),
         )
     except httpx.HTTPStatusError as e:
@@ -958,7 +958,7 @@ async def _dependency_task_id(task_ref: str) -> str:
     """Resolve only short refs; the dependency API requires an actual task ID."""
     if not task_ref.startswith("TASK-"):
         return task_ref
-    task = await _api_get(f"/tasks/{task_ref}")
+    task = await _api_get(f"/tasks/{path_id(task_ref)}")
     task_id = task.get("id") if isinstance(task, dict) else None
     if not isinstance(task_id, str) or not task_id:
         raise ValueError(f"Task lookup for {task_ref} returned no task ID")
@@ -1018,7 +1018,7 @@ async def add_task_dependency(
         resolved_task_id = await _dependency_task_id(task_id)
         resolved_dep_id = await _dependency_task_id(depends_on_id)
         return _dependency_receipt(await _api_post(
-            f"/tasks/{resolved_task_id}/dependencies",
+            f"/tasks/{path_id(resolved_task_id)}/dependencies",
             json={"depId": resolved_dep_id},
             headers=_headers(bot_id),
         ))
@@ -1054,7 +1054,7 @@ async def remove_task_dependency(
         resolved_task_id = await _dependency_task_id(task_id)
         resolved_dep_id = await _dependency_task_id(depends_on_id)
         client = _get_client()
-        url = f"{_API_PREFIX}/tasks/{resolved_task_id}/dependencies"
+        url = f"{_API_PREFIX}/tasks/{path_id(resolved_task_id)}/dependencies"
         # Some httpx versions disallow DELETE bodies via the helper, so build
         # the request explicitly and pass depId as both body and query string.
         resp = await client.request(

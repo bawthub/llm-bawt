@@ -49,6 +49,7 @@ from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContext
 
 from .registry import mcp
 from .task_association import current_task_turn_capability, current_task_turn_context
+from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ async def _app(method: str, slug: str, body: dict[str, Any] | None = None):
         # verified caller (TASK-1610) rather than trusting the body.
         capability = current_task_turn_capability()
         headers = {TASK_TURN_CONTEXT_HEADER: capability} if capability else None
-        return await client.request(method, f"{_APP_BASE_URL}/v1/bots/{slug}/profile",
+        return await client.request(method, f"{_APP_BASE_URL}/v1/bots/{path_id(slug)}/profile",
                                     json=body, headers=headers, timeout=_TIMEOUT_S)
 
 

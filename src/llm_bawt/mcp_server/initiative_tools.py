@@ -17,6 +17,7 @@ from ..bot_tags import BotTags, TagSnapshot
 from .registry import mcp
 from ..task_turn_context import require_conversation_authority
 from .task_association import current_task_turn_context
+from .task_api import path_id
 from mcp.types import ToolAnnotations
 
 _INTERNAL_URL = os.getenv(
@@ -76,7 +77,7 @@ async def initiative_state(
     "failure", "until": ISO} or {"reason": "approval", "ref": id} parks the
     initiative and releases the lease instead of retrying. hold needs reason.
     """
-    path = f"/internal/tasks/{task_id}/initiative"
+    path = f"/internal/tasks/{path_id(task_id)}/initiative"
     run = None if action == "get" else _run(await asyncio.to_thread(BotTags().snapshot))
     try:
         async with httpx.AsyncClient(base_url=_INTERNAL_URL, timeout=10.0,

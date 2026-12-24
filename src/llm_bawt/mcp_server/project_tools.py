@@ -23,6 +23,7 @@ from .task_api import (
     get_client as _get_client,
     headers as _headers,
     http_error as _http_error,
+    path_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ async def get_project(
     """
     logger.debug("MCP tool invoked: tools/get_project id=%s", project_id)
     try:
-        return await _api_get(f"/projects/{project_id}")
+        return await _api_get(f"/projects/{path_id(project_id)}")
     except httpx.HTTPStatusError as e:
         return _http_error(e)
 
@@ -164,7 +165,7 @@ async def update_project(
 
     try:
         return await _api_patch(
-            f"/projects/{project_id}",
+            f"/projects/{path_id(project_id)}",
             json=body,
             headers=_headers(bot_id),
         )
@@ -192,7 +193,7 @@ async def get_project_context(
     """
     logger.debug("MCP tool invoked: tools/get_project_context id=%s", project_id)
     client = _get_client()
-    url = f"{_API_PREFIX}/projects/{project_id}/context"
+    url = f"{_API_PREFIX}/projects/{path_id(project_id)}/context"
     try:
         resp = await client.get(url)
         resp.raise_for_status()
@@ -221,7 +222,7 @@ async def delete_project(
     logger.debug("MCP tool invoked: tools/delete_project id=%s", project_id)
     try:
         return await _api_delete(
-            f"/projects/{project_id}",
+            f"/projects/{path_id(project_id)}",
             headers=_headers(bot_id),
         )
     except httpx.HTTPStatusError as e:

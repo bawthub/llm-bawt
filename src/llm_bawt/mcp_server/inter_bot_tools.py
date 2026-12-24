@@ -32,6 +32,7 @@ from .server import _get_storage, mcp
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
 from .turn_user import current_user_id
+from .task_api import path_id
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,7 @@ async def _waited_inbound(sender_bot_id: str) -> tuple[str, str] | None:
     delivery_id = context.turn_id.replace("turn-delivery-", "delivery-", 1)
     try:
         record = await _compat_hook("_get_json", _get_json)(
-            f"/v1/inter-bot-deliveries/{delivery_id}"
+            f"/v1/inter-bot-deliveries/{path_id(delivery_id)}"
         )
     except Exception as exc:
         logger.warning("Cannot check waited callback origin %s: %s", delivery_id, exc)
@@ -174,7 +175,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
             }
         await asyncio.sleep(min(delay, remaining))
         delay = min(delay * 2, 3.0)
-        fetched = await get_json(f"/v1/inter-bot-deliveries/{delivery_id}")
+        fetched = await get_json(f"/v1/inter-bot-deliveries/{path_id(delivery_id)}")
         if fetched is None:
             return {**current, "success": False, "dispatched": True,
                     "error": "delivery disappeared", "content": ""}
@@ -185,7 +186,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
         return {**current, "success": False, "dispatched": True,
                 "error": current.get("last_error") or f"delivery {status.lower()}",
                 "content": ""}
-    turn = await get_json(f"/v1/turn-logs/{current.get('turn_id')}") or {}
+    turn = await get_json(f"/v1/turn-logs/{path_id(current.get('turn_id'))}") or {}
     if (current.get("metadata") or {}).get("stopped_after_start") is True:
         partial = turn.get("response") or ""
         return {
@@ -211,7 +212,7 @@ async def _check_bot_in_turn(target_bot_id: str) -> dict | None:
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                f"{_APP_BASE_URL}/v1/bots/{target_bot_id}/in-turn", timeout=5.0
+                f"{_APP_BASE_URL}/v1/bots/{path_id(target_bot_id)}/in-turn", timeout=5.0
             )
             response.raise_for_status()
             data = response.json()
@@ -702,7 +703,7 @@ async def get_delivery(delivery_id: str) -> dict:
         return await ScopedDeliveryReader(access).get(delivery_id)
     async with httpx.AsyncClient() as client:
         response = await client.get(
-            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{delivery_id}", timeout=10.0
+            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}", timeout=10.0
         )
         if response.status_code == 404:
             return {"delivery_id": delivery_id, "error": "not found"}
@@ -766,7 +767,7 @@ async def cancel_delivery(delivery_id: str) -> dict:
     """Cancel a durable delivery while it is still QUEUED."""
     async with httpx.AsyncClient() as client:
         response = await client.post(
-            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{delivery_id}/cancel",
+            f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}/cancel",
             timeout=10.0,
         )
         if response.status_code in (404, 409):

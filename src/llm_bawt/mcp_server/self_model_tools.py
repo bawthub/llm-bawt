@@ -40,6 +40,7 @@ import httpx
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
 from .server import mcp
+from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ async def _continuation_scope_error(bot_id: str, context: TaskTurnContext | None
 
 async def _get_profile(bot_id: str) -> dict:
     async with httpx.AsyncClient() as client:
-        resp = await client.get(f"{_APP_BASE_URL}/v1/bots/{bot_id}/profile", timeout=15.0)
+        resp = await client.get(f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0)
         resp.raise_for_status()
         return resp.json()
 
@@ -111,7 +112,7 @@ async def _get_profile(bot_id: str) -> dict:
 async def _patch_endpoint(bot_id: str, endpoint_id: int) -> dict:
     async with httpx.AsyncClient() as client:
         resp = await client.patch(
-            f"{_APP_BASE_URL}/v1/bots/{bot_id}/profile",
+            f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
             json={"endpoint_id": endpoint_id},
             timeout=30.0,
         )

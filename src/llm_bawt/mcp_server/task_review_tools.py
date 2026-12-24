@@ -16,7 +16,6 @@ import logging
 import os
 import re
 from typing import Any, Literal, NotRequired, TypedDict
-from urllib.parse import quote
 
 import httpx
 
@@ -33,6 +32,7 @@ from .task_api import (
     headers as _headers,
     http_error as _http_error,
     json_body as _json_body,
+    path_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def _internal_error(error: httpx.HTTPStatusError) -> dict:
 
 
 def _internal_path(task_id: str, *parts: str) -> str:
-    segments = [quote(part, safe="") for part in (task_id, "reviews", *parts)]
+    segments = [path_id(part) for part in (task_id, "reviews", *parts)]
     return "/internal/tasks/" + "/".join(segments)
 
 
@@ -113,7 +113,7 @@ async def list_task_reviews(
     if cursor is not None:
         params["cursor"] = cursor
     try:
-        return await _api_get(f"/tasks/{task_id}/reviews", params=params)
+        return await _api_get(f"/tasks/{path_id(task_id)}/reviews", params=params)
     except httpx.HTTPStatusError as error:
         return _http_error(error)
 
@@ -121,7 +121,7 @@ async def list_task_reviews(
 async def _review_task_refs(task_id: str) -> list[str]:
     """The reviewed task's cuid and shortId, so either form matches a delivery."""
     try:
-        task = await _api_get(f"/tasks/{task_id}")
+        task = await _api_get(f"/tasks/{path_id(task_id)}")
     except Exception:
         logger.warning("review provenance: task %s unavailable", task_id, exc_info=True)
         return []
@@ -280,7 +280,7 @@ async def notify_review_owner(task_id: str, reviewer: str, review: dict) -> dict
     if not review_id:
         return None
     try:
-        task = await _api_get(f"/tasks/{quote(task_id, safe='')}")
+        task = await _api_get(f"/tasks/{path_id(task_id)}")
         owner = str((task or {}).get("agentBotId") or "").strip().lower()
         if not owner or owner == reviewer.strip().lower():
             return None
@@ -354,7 +354,7 @@ async def _record_review(
     if turn is None:
         try:
             return await _api_post(
-                f"/tasks/{task_id}/reviews", json=payload, headers=_headers(bot_id)
+                f"/tasks/{path_id(task_id)}/reviews", json=payload, headers=_headers(bot_id)
             )
         except httpx.HTTPStatusError as error:
             return _http_error(error)
@@ -377,7 +377,7 @@ async def _record_review(
         logger.info("internal review route missing; using the public route for %s", task_id)
         try:
             return await _api_post(
-                f"/tasks/{task_id}/reviews", json=payload, headers=_headers(bot_id)
+                f"/tasks/{path_id(task_id)}/reviews", json=payload, headers=_headers(bot_id)
             )
         except httpx.HTTPStatusError as error:
             return _http_error(error)

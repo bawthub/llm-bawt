@@ -26,7 +26,7 @@ from mcp.server.mcpserver import Image
 
 from .media_generation_tools import _sniff_image_format
 from .server import mcp
-from .task_api import api_get
+from .task_api import api_get, path_id
 from .task_images import ImageRefError, parse_image_ref
 from mcp.types import ToolAnnotations
 
@@ -88,7 +88,7 @@ async def _load(ref: str) -> bytes:
 
 
 async def _task_image_refs(task_ref: str) -> list[str]:
-    task = await api_get(f"/tasks/{task_ref.upper()}")
+    task = await api_get(f"/tasks/{path_id(task_ref.upper())}")
     urls = task.get("imageUrls") if isinstance(task, dict) else None
     if not isinstance(urls, list):
         raise ImageRefError(f"{task_ref.upper()} returned no image list")

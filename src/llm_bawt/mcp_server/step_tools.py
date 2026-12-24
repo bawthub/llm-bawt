@@ -28,6 +28,7 @@ from .task_api import (
     count_by_status,
     headers as _headers,
     http_error as _http_error,
+    path_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ def _receipt(task_id: str, touched: list, counts: dict[str, int] | None) -> dict
 async def _fetched_counts(task_id: str) -> dict[str, int] | None:
     """The task's step status counts, or None if the read fails (the write already succeeded)."""
     try:
-        task = await _api_get(f"/tasks/{task_id}")
+        task = await _api_get(f"/tasks/{path_id(task_id)}")
     except httpx.HTTPError:
         logger.debug("step receipt: status count read failed for %s", task_id, exc_info=True)
         return None
@@ -126,7 +127,7 @@ async def update_step(
             norm.append(entry)
         try:
             result = await _api_patch(
-                f"/tasks/{task_id}/steps",
+                f"/tasks/{path_id(task_id)}/steps",
                 json={"updates": norm},
                 headers=_headers(bot_id),
             )
@@ -156,7 +157,7 @@ async def update_step(
 
     try:
         result = await _api_patch(
-            f"/tasks/{task_id}/steps/{step_id}",
+            f"/tasks/{path_id(task_id)}/steps/{path_id(step_id)}",
             json=body,
             headers=_headers(bot_id),
         )
@@ -198,7 +199,7 @@ async def delete_step(
         logger.debug("MCP tool invoked: tools/delete_step task=%s batch=%d", task_id, len(step_ids))
         try:
             return await _api_delete(
-                f"/tasks/{task_id}/steps",
+                f"/tasks/{path_id(task_id)}/steps",
                 json={"stepIds": step_ids},
                 headers=_headers(bot_id),
             )
@@ -215,7 +216,7 @@ async def delete_step(
     )
     try:
         return await _api_delete(
-            f"/tasks/{task_id}/steps/{step_id}",
+            f"/tasks/{path_id(task_id)}/steps/{path_id(step_id)}",
             headers=_headers(bot_id),
         )
     except httpx.HTTPStatusError as e:
@@ -254,7 +255,7 @@ async def add_steps(
         return {"error": validation_error}
     try:
         result = await _api_post(
-            f"/tasks/{task_id}/steps",
+            f"/tasks/{path_id(task_id)}/steps",
             json=normalize_step_inputs(steps),
             headers=_headers(bot_id),
         )
@@ -305,7 +306,7 @@ async def set_steps(
         return {"error": validation_error}
     try:
         result = await _api_put(
-            f"/tasks/{task_id}/steps",
+            f"/tasks/{path_id(task_id)}/steps",
             json=normalize_step_inputs(steps),
             headers=_headers(bot_id),
         )
@@ -349,7 +350,7 @@ async def reorder_steps(
     logger.debug("MCP tool invoked: tools/reorder_steps task=%s count=%d", task_id, len(step_ids))
     try:
         result = await _api_post(
-            f"/tasks/{task_id}/steps/reorder",
+            f"/tasks/{path_id(task_id)}/steps/reorder",
             json={"stepIds": step_ids},
             headers=_headers(bot_id),
         )

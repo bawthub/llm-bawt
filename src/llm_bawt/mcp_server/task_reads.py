@@ -8,12 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Annotated, Any, Awaitable, Callable
-from urllib.parse import quote
 
 import httpx
 from pydantic import Field
 
-from .task_api import NotJsonResponse
+from .task_api import NotJsonResponse, path_id
 
 DEFAULT_BUDGET = 8000
 MIN_BUDGET = 2000
@@ -212,7 +211,7 @@ async def read_task(api_get: ApiGet, task_id: str, *, tool: str, path: str | Non
         return {"error": "path must start with /task, /reviews or /project"}
     if cursor is not None and parts[0] != "reviews":
         return {"error": "cursor is only valid for /reviews paths"}
-    ref = quote(task_id, safe="")
+    ref = path_id(task_id)
     try:
         task = await api_get(f"/tasks/{ref}")
         if not isinstance(task, dict) or "error" in task:
@@ -238,7 +237,7 @@ async def read_task(api_get: ApiGet, task_id: str, *, tool: str, path: str | Non
                     raise
         if (include_project and path is None or parts and parts[0] == "project") and project:
             try:
-                project = await api_get(f"/projects/{quote(str(project['id']), safe='')}")
+                project = await api_get(f"/projects/{path_id(str(project['id']))}")
             except (httpx.HTTPError, NotJsonResponse):
                 if path is not None:
                     raise

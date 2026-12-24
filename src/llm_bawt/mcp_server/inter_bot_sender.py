@@ -99,7 +99,7 @@ def _external_default_from(tags) -> str:
     )
 
 
-def _resolve(claimed: str | None) -> tuple[str | None, bool]:
+def _resolve(claimed: str | None, field: str = "sender_bot_id") -> tuple[str | None, bool]:
     """``(sender, may_default)``: the sender, or None with whether the
     outside-agent default may stand in. Raises on a spoofed sender."""
     explicit = _normalize(claimed)
@@ -107,8 +107,8 @@ def _resolve(claimed: str | None) -> tuple[str | None, bool]:
     if caller.bot_id:
         if explicit not in _UNATTRIBUTED and explicit != caller.bot_id:
             raise SenderIdentityError(
-                f"sender_bot_id {explicit!r} does not match the signed caller "
-                f"{caller.bot_id!r}; omit sender_bot_id and it is filled in for you"
+                f"{field} {explicit!r} does not match the signed caller "
+                f"{caller.bot_id!r}; omit {field} and it is filled in for you"
             )
         return caller.bot_id, False
     if explicit not in _UNATTRIBUTED:
@@ -116,6 +116,11 @@ def _resolve(claimed: str | None) -> tuple[str | None, bool]:
     # A header that arrived but did not open means the caller had a turn and
     # lost it; never guess an identity for it.
     return None, not caller.capability_rejected
+
+
+def signed_actor(claimed: str | None) -> str | None:
+    """The bot a BawtHub write is recorded under: the signed caller, else the claim, else None."""
+    return _resolve(claimed, "bot_id")[0]
 
 
 def resolve_sender_bot_id(claimed: str | None) -> str:

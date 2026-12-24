@@ -9,11 +9,14 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from llm_bawt.bawthub_auth import service_auth
 from llm_bawt.utils.config import DEFAULT_TASK_API_URL
+
+from .inter_bot_sender import signed_actor
 
 logger = logging.getLogger(__name__)
 
@@ -180,24 +183,25 @@ def get_client() -> httpx.AsyncClient:
     return _client
 
 
-def _turn_bot_id() -> str | None:
-    """The calling bot from the signed current-turn capability, if this call carries one."""
-    from .task_association import current_task_turn_capability, open_task_turn_context
+def path_id(value: Any) -> str:
+    """A caller-supplied id as exactly one URL path segment.
 
-    try:
-        raw = current_task_turn_capability()
-        return open_task_turn_context(raw).bot_id or None if raw else None
-    except Exception:
-        return None
+    Requests here carry the service credential, and the HTTP client collapses
+    ``..``, so a raw id could reach a route the tool never meant to call.
+    """
+    text = str(value if value is not None else "").strip()
+    if text in ("", ".", ".."):
+        raise ValueError(f"{text!r} is not a valid id")
+    return quote(text, safe="")
 
 
 def headers(bot_id: str | None = None) -> dict[str, str]:
     # TASK-3170: a bot that omits bot_id is still the actor. Without this its
     # writes were attributed to an anonymous user, so the board treated a bot
     # moving its own card back to IN_PROGRESS as a handoff and re-sent it the
-    # "assigned to you" notice.
-    bot_id = bot_id or _turn_bot_id()
-    return {"X-Agent-Bot-Id": bot_id} if bot_id else {}
+    # "assigned to you" notice. Naming another bot is refused.
+    actor = signed_actor(bot_id)
+    return {"X-Agent-Bot-Id": actor} if actor else {}
 
 
 class NotJsonResponse(ValueError):
