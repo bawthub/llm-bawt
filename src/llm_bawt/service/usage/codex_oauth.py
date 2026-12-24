@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 import httpx
 
 from . import credential_events
+from .failed_refresh import FailedRefreshes
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ _refresh_lock = threading.Lock()
 # DB row still holds the refresh token it replaced (a reconnect or disconnect
 # meanwhile drops it). Process memory only; not crash-proof.
 _pending: tuple[str, dict] | None = None  # (DB refresh token, rotated bundle)
+_failed = FailedRefreshes()
 
 
 def _refresh_token_of(bundle: dict | None) -> str | None:
@@ -324,9 +326,15 @@ def _refresh_serialized(*, buffer_s: float, force: bool = False) -> dict | None:
             return bundle
         # Captured first: _refresh_upstream rotates the bundle in place.
         db_token = _pending[0] if is_pending and _pending is not None else _refresh_token_of(bundle)
+        sent = _refresh_token_of(bundle)
+        known = _failed.still_failing("codex", sent)
+        if known:
+            credential_events.record("codex", credential_events.REFRESH_FAILED)
+            raise RuntimeError(known)
         try:
             refreshed = _refresh_upstream(dict(bundle, tokens=dict(bundle.get("tokens") or {})))
         except Exception as e:  # noqa: BLE001
+            _failed.remember("codex", sent, str(e))
             _record_refresh_outcome(str(e))
             credential_events.record("codex", credential_events.REFRESH_FAILED)
             raise

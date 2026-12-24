@@ -307,10 +307,14 @@ def no_credential_event_delivery(monkeypatch):
     background delivery would open the configured database and notifier.
     ``tests/test_credential_events.py`` patches delivery back in explicitly.
     """
-    from llm_bawt.service.usage import credential_events
+    from llm_bawt.service.usage import claude_oauth, codex_oauth, credential_events
+    from llm_bawt.service.usage.failed_refresh import FailedRefreshes
 
     monkeypatch.setattr(credential_events, "_dispatch", lambda *_a, **_k: None)
     monkeypatch.setattr(credential_events, "_alerted", set())
+    monkeypatch.setattr(credential_events, "_written", {})
+    for module in (claude_oauth, codex_oauth):
+        monkeypatch.setattr(module, "_failed", FailedRefreshes())
 
 
 @pytest.fixture(autouse=True)

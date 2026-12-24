@@ -12,7 +12,7 @@ def _capture(monkeypatch):
     monkeypatch.setattr(credential_events, "_alert", lambda provider, change: alerts.append((provider, change)))
     # Run the background delivery inline so the test sees it.
     monkeypatch.setattr(credential_events, "_dispatch",
-                        lambda p, c, alert, actor: credential_events._deliver(p, c, alert, actor))
+                        lambda p, c, write, alert, actor: credential_events._deliver(p, c, write, alert, actor))
     monkeypatch.setattr(credential_events, "_alerted", set())
     return events, alerts
 
@@ -23,13 +23,14 @@ def test_failure_alerts_once_until_credential_works_again(monkeypatch):
     credential_events.record("openai_chatgpt", credential_events.EXPIRED, actor_type="bot", actor_id="b")
     credential_events.record("codex", credential_events.EXPIRED)
     credential_events.record("codex", credential_events.REFRESH_FAILED)
+    credential_events.record("codex", credential_events.REFRESH_FAILED)  # the next request's
     assert alerts == [("codex", "expired")]
 
     credential_events.record("codex", credential_events.CONNECTED, actor_type="user", actor_id=None)
     credential_events.record("codex", credential_events.EXPIRED)
     assert alerts == [("codex", "expired"), ("codex", "expired")]
-    assert [e[:2] for e in events] == [("codex", "expired")] * 2 + [
-        ("codex", "refresh_failed"), ("codex", "connected"), ("codex", "expired")]
+    assert [e[:2] for e in events] == [
+        ("codex", "expired"), ("codex", "refresh_failed"), ("codex", "connected"), ("codex", "expired")]
 
 
 def test_providers_alert_independently(monkeypatch):

@@ -188,3 +188,35 @@ def test_broker_route_serves_the_fallback_uncached(login, monkeypatch):
 def test_setup_token_probe_rejects_a_non_setup_token():
     account, detail = claude_setup_token.ClaudeSetupTokenAdapter._probe("sk-ant-api03-not-oauth")
     assert account is None and "setup-token" in detail
+
+
+def test_a_dead_refresh_token_is_tried_once_until_the_login_changes(login):
+    state, calls, outcome, _ = login
+    state["expiresAt"] = 1
+    outcome["refresh"] = refused
+    for _ in range(3):
+        assert oauth.get_inference_token().state == "fallback"
+    assert calls == ["refresh-a"]
+    # A reconnect stores a new refresh token.
+    state["refreshToken"] = "refresh-new"
+    outcome["refresh"] = lambda bundle: {**bundle, "accessToken": "login-b", "expiresAt": hour_from_now()}
+    assert oauth.get_inference_token().token == "login-b"
+    assert calls == ["refresh-a", "refresh-new"]
+
+
+def test_a_passing_refresh_error_is_retried_after_a_short_wait(login, monkeypatch):
+    state, calls, outcome, _ = login
+    state["expiresAt"] = 1
+
+    def down(_bundle):
+        raise RuntimeError("Claude OAuth refresh failed (503): unavailable")
+
+    outcome["refresh"] = down
+    oauth.get_inference_token()
+    oauth.get_inference_token()
+    assert calls == ["refresh-a"]
+    monkeypatch.setattr("llm_bawt.service.usage.failed_refresh.RETRY_SECONDS", 0)
+    monkeypatch.setattr(oauth, "_failed", oauth.FailedRefreshes())
+    oauth.get_inference_token()
+    oauth.get_inference_token()
+    assert calls == ["refresh-a"] * 3

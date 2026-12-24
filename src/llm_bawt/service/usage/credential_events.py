@@ -37,6 +37,8 @@ _SUMMARIES = {
 }
 
 _alerted: set[str] = set()
+#: Failures already written since each provider last worked.
+_written: dict[str, set[str]] = {}
 _alert_lock = threading.Lock()
 
 
@@ -48,6 +50,9 @@ def record(provider: str, change: str, *, actor_type: str = "system",
            actor_id: str | None = "app", bot_id: str | None = None) -> None:
     """Write the audit event and, for a new failure, alert the user once.
 
+    A failure repeated before the credential works again writes nothing more;
+    it only retries an alert that never got through.
+
     Only the alert decision runs inline; the database write and the push run
     on a background thread, so a slow or unreachable database or notifier can
     never stall the credential path (or its caller's locks) that called it.
@@ -56,26 +61,35 @@ def record(provider: str, change: str, *, actor_type: str = "system",
     with _alert_lock:
         if change not in FAILING:
             _alerted.discard(provider)
+            _written.pop(provider, None)
             alert = False
         elif provider in _alerted:
             alert = False
         else:
             _alerted.add(provider)
             alert = True
-    _dispatch(provider, change, alert,
+        seen = _written.setdefault(provider, set()) if change in FAILING else set()
+        write = change not in seen
+        seen.add(change)
+    if not (write or alert):
+        return
+    _dispatch(provider, change, write, alert,
               {"actor_type": actor_type, "actor_id": actor_id, "bot_id": bot_id})
 
 
-def _dispatch(provider: str, change: str, alert: bool, actor: dict) -> None:
-    threading.Thread(target=_deliver, args=(provider, change, alert, actor), daemon=True,
+def _dispatch(provider: str, change: str, write: bool, alert: bool, actor: dict) -> None:
+    threading.Thread(target=_deliver, args=(provider, change, write, alert, actor), daemon=True,
                      name=f"credential-event-{provider}").start()
 
 
-def _deliver(provider: str, change: str, alert: bool, actor: dict) -> None:
+def _deliver(provider: str, change: str, write: bool, alert: bool, actor: dict) -> None:
     try:
-        _write_event(provider, change, **actor)
+        if write:
+            _write_event(provider, change, **actor)
     except Exception:  # noqa: BLE001 - audit never blocks a credential path
         logger.warning("provider credential event not written (%s %s)", provider, change)
+        with _alert_lock:
+            _written.get(provider, set()).discard(change)
     if alert:
         _alert(provider, change)
 

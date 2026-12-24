@@ -39,6 +39,7 @@ from dataclasses import dataclass
 import httpx
 
 from . import credential_events
+from .failed_refresh import FailedRefreshes
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,8 @@ _OUTCOMES: dict[str, dict] = {}
 # meanwhile drops it). Process memory only; not crash-proof.
 # provider -> (consumed refresh token, rotated bundle)
 _pending: dict[str, tuple[str, dict]] = {}
+
+_failed = FailedRefreshes()
 
 
 def _lock(provider: str) -> threading.Lock:
@@ -334,9 +337,15 @@ def _refresh_serialized(
             return bundle  # someone else refreshed while we waited
         pending = _pending.get(provider)
         consumed = pending[0] if pending is not None and bundle is pending[1] else bundle.get("refreshToken")
+        sent = bundle.get("refreshToken")
+        known = _failed.still_failing(provider, sent)
+        if known:
+            credential_events.record(provider, credential_events.REFRESH_FAILED)
+            raise RuntimeError(known)
         try:
             refreshed = _refresh_upstream(bundle)
         except Exception as e:  # noqa: BLE001 — record then re-raise for callers
+            _failed.remember(provider, sent, str(e))
             _record_refresh_outcome(str(e), provider=provider)
             credential_events.record(provider, credential_events.REFRESH_FAILED)
             raise
