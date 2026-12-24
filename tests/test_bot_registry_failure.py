@@ -6,6 +6,7 @@ sent an installed system to first-run setup.
 """
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -65,6 +66,31 @@ def test_cold_failure_is_an_error_not_zero_bots_and_retries_after_backoff(monkey
     assert [b.slug for b in bots_module.BotManager().list_bots()] == ["alpha"]
     assert bots_module.bot_registry_error() is None
     assert len(calls) == 2
+
+
+def test_a_slow_reload_never_replaces_a_newer_one(monkeypatch, registry) -> None:
+    saved = {"alpha": PROFILE}
+    reading, go = threading.Event(), threading.Event()
+
+    def load():
+        snapshot = dict(saved)
+        if not reading.is_set():
+            reading.set()
+            assert go.wait(5)
+        return snapshot
+
+    monkeypatch.setattr(bots_module, "_load_db_bot_profiles", load)
+    first = threading.Thread(target=bots_module._load_bots_config)
+    first.start()
+    assert reading.wait(5)
+    saved["beta"] = PROFILE
+    second = threading.Thread(target=bots_module._load_bots_config)
+    second.start()
+    second.join(0.2)
+    go.set()
+    first.join(5)
+    second.join(5)
+    assert set(bots_module.BUILTIN_BOTS) == {"alpha", "beta"}
 
 
 def test_failed_reload_keeps_the_last_good_registry(monkeypatch, registry) -> None:

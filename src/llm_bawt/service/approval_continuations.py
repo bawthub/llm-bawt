@@ -21,7 +21,7 @@ from ..sessions.persistence import is_private_session
 from ..mcp_result_envelope import (
     MCP_RESULT_ENVELOPE_PREFIX, append_reset_guidance, format_mcp_result_envelope,
 )
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any
 
 from .dependencies import get_ops_service, get_service
@@ -300,9 +300,12 @@ async def _report_undelivered(service, row, identity) -> None:
 
 
 async def dispatch_mcp_result_continuation(
-    service, store, row, *, result_override: Any = None,
+    service, store, row, *, result_override: Any = None, on_admitted: Callable[[], None] | None = None,
 ) -> None:
-    """Deliver MCP results or harness decisions with a fenced, renewable claim."""
+    """Deliver MCP results or harness decisions with a fenced, renewable claim.
+
+    ``on_admitted`` is called once this delivery holds the bot's idle slot.
+    """
     token = row.continuation_claim_token
     turn_store = getattr(service, "_turn_log_store", None)
     row = await _renew_unsent_identity(store, turn_store, row)
@@ -412,6 +415,8 @@ async def dispatch_mcp_result_continuation(
             assistant_message_id=identity["assistant_message_id"],
         ):
             raise RuntimeError("Turn admission unavailable; refusing unfenced continuation")
+        if on_admitted is not None:
+            on_admitted()
         from ..content_provenance import ContentTurn
         from .content_lineage import inherit_approval
 
@@ -511,22 +516,27 @@ async def recover_approval_requests(store):
         await asyncio.to_thread(store.prepare_harness_continuation, row.id)
 
 
-async def _deliver_claimed(service, store, claimed, *, result_override, wake) -> None:
+async def _deliver_claimed(service, store, claimed, *, result_override, wake, admitting: dict[str, str]) -> None:
     """Deliver one claimed continuation; its failure is recorded on its own row."""
-    try:
-        await dispatch_mcp_result_continuation(
-            service, store, claimed, result_override=result_override)
-    except Exception:
-        log.exception("Approval continuation failed id=%s", claimed.id)
-    finally:
-        # The loop went back to sleep when this started: let it see the retry
-        # time this delivery may just have written.
+    def settle() -> None:
+        """Let the bot's next result go, and let the loop see it or a new retry time."""
+        if admitting.get(claimed.bot_id) == claimed.id:
+            del admitting[claimed.bot_id]
         if wake is not None:
             wake.set()
 
+    try:
+        await dispatch_mcp_result_continuation(
+            service, store, claimed, result_override=result_override, on_admitted=settle)
+    except Exception:
+        log.exception("Approval continuation failed id=%s", claimed.id)
+    finally:
+        settle()
+
 
 async def dispatch_due_continuations_once(
-    service, store, *, deliveries: asyncio.TaskGroup, wake: asyncio.Event | None = None,
+    service, store, *, deliveries: asyncio.TaskGroup, admitting: dict[str, str],
+    wake: asyncio.Event | None = None,
     limit: int = 20, exclude_ids: Collection[str] = (),
 ) -> dict[str, Any]:
     """Run one recover/dispatch pass for the durable continuation outbox.
@@ -536,7 +546,11 @@ async def dispatch_due_continuations_once(
     not hold back another bot's approval. A second result for the same bot
     finds it busy and is offered to the running turn as a steer.
 
-    Returns every inspected id with the retry stamp it had. Rows still due
+    ``admitting`` maps each bot to the row now trying for its idle slot. The
+    bot's later rows stay unclaimed until that is decided, so its results
+    arrive in order. They aren't returned, so the loop comes straight back.
+
+    Returns every other inspected id with the retry stamp it had. Rows still due
     afterwards with that stamp unchanged wait on
     something that wakes the loop itself (an ops job still active, a failed
     status lookup); the loop schedules only other due rows for an immediate
@@ -548,7 +562,11 @@ async def dispatch_due_continuations_once(
     due = await asyncio.to_thread(store.find_pending_continuations, limit=limit,
                                   exclude_ids=exclude_ids)
     parked: dict[str, Any] = {}
+    behind: set[str] = set()  # bots with a row skipped here: their later rows wait too
     for pending in due:
+        if pending.bot_id in admitting or pending.bot_id in behind:
+            behind.add(pending.bot_id)
+            continue
         # Every inspected row counts: one that stays due (a failed dispatch
         # that wrote no backoff) must not spin the drain either.
         parked[pending.id] = pending.continuation_next_attempt_at
@@ -581,8 +599,10 @@ async def dispatch_due_continuations_once(
         )
         if claimed is None:
             continue
+        admitting[claimed.bot_id] = claimed.id
         deliveries.create_task(_deliver_claimed(
-            service, store, claimed, result_override=terminal_ops_result or None, wake=wake))
+            service, store, claimed, result_override=terminal_ops_result or None, wake=wake,
+            admitting=admitting))
     return parked
 
 
@@ -599,6 +619,7 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
     health = this_loop()
     wake = subscribe(service)
     held: dict[str, Any] = {}  # id -> stamp inspected this drain; rechecked once it ends
+    admitting: dict[str, str] = {}
     # Cancelling the loop (shutdown) also cancels and awaits running deliveries.
     async with asyncio.TaskGroup() as deliveries:
         while True:
@@ -606,7 +627,7 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
             draining = False
             try:
                 held.update(await dispatch_due_continuations_once(
-                    service, store, deliveries=deliveries, wake=wake, exclude_ids=held))
+                    service, store, deliveries=deliveries, admitting=admitting, wake=wake, exclude_ids=held))
                 if wake is not None:
                     delay = backstop(service, idle_seconds)
                     due = await asyncio.to_thread(store.seconds_until_next_continuation, exclude_ids=held)

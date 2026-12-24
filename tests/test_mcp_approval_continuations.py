@@ -26,7 +26,7 @@ from tests.turn_fakes import finished_turn
 async def dispatch_pass(service, store):
     """One outbox pass, returning once the deliveries it started have ended."""
     async with asyncio.TaskGroup() as deliveries:
-        return await dispatch_due_continuations_once(service, store, deliveries=deliveries)
+        return await dispatch_due_continuations_once(service, store, deliveries=deliveries, admitting={})
 
 
 def _store():
@@ -714,7 +714,7 @@ def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
         def resolve_approval_result(self, **kwargs):
             written.append(kwargs)
 
-    async def continue_turn(service, store, claimed, *, result_override=None):
+    async def continue_turn(service, store, claimed, *, result_override=None, on_admitted=None):
         continued.append((claimed.id, result_override))
 
     monkeypatch.setattr(module, "ToolCallStore", FakeToolCallStore)

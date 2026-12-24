@@ -125,10 +125,11 @@ class InstanceManagerMixin:
            (stored separately — does NOT mutate bot objects)
         """
         models = self.config.defined_models.get("models", {})
-        self._available_models = list(models.keys())
+        # Built here and assigned below: running turns read both during a reload.
+        available = list(models.keys())
 
         # Agent-backend bot → virtual model mapping (no bot mutation)
-        self._agent_backend_models: dict[str, str] = {}
+        agent_backend_models: dict[str, str] = {}
 
         bot_manager = BotManager(self.config)
         for bot in bot_manager.list_bots():
@@ -144,15 +145,17 @@ class InstanceManagerMixin:
                     "bot_config": backend_config,
                     "tool_support": "none",
                 }
-                if backend_name not in self._available_models:
-                    self._available_models.append(backend_name)
+                if backend_name not in available:
+                    available.append(backend_name)
                 log.info(
                     "Registered virtual model '%s' for agent backend (bot=%s)",
                     backend_name,
                     bot.slug,
                 )
             # Track the mapping without mutating the bot object
-            self._agent_backend_models[bot.slug] = backend_name
+            agent_backend_models[bot.slug] = backend_name
+        self._available_models = available
+        self._agent_backend_models: dict[str, str] = agent_backend_models
 
         # Resolve default model: bot default → config default → first available
         # TASK-2404: a botless install (before first-run setup) has no default.

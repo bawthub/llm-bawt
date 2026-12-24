@@ -150,9 +150,12 @@ def test_home_audio_worker_claims_the_next_clip_without_waiting():
 
 
 class _ContinuationStore:
-    """Rows ``r00..r20`` all due; ``parked`` ids wait on an active ops job."""
+    """Rows ``r00..r20`` all due; ``parked`` ids wait on an active ops job.
 
-    def __init__(self, n, parked):
+    Each row is for its own bot unless ``bots`` names one."""
+
+    def __init__(self, n, parked, bots=()):
+        self.bots = dict(bots)
         self.rows = {f"r{i:02d}": "pending" for i in range(n)}
         self.parked = set(parked)
         self.finds = 0
@@ -161,11 +164,11 @@ class _ContinuationStore:
     def find_pending_continuations(self, *, limit, exclude_ids=()):
         self.finds += 1
         due = [rid for rid, state in sorted(self.rows.items()) if state == "pending" and rid not in exclude_ids]
-        return [SimpleNamespace(id=rid, continuation_next_attempt_at=None) for rid in due[:limit]]
+        return [SimpleNamespace(id=rid, bot_id=self.bots.get(rid, rid), continuation_next_attempt_at=None) for rid in due[:limit]]
 
     def claim_continuation(self, rid, lease_seconds):
         self.rows[rid] = "dispatching"
-        return SimpleNamespace(id=rid)
+        return SimpleNamespace(id=rid, bot_id=self.bots.get(rid, rid))
 
     def seconds_until_next_continuation(self, *, exclude_ids=()):
         due = [rid for rid, state in self.rows.items() if state == "pending" and rid not in exclude_ids]
@@ -178,7 +181,7 @@ def _continuation_loop(monkeypatch, store, seconds, dispatch=None):
     async def no_recovery(_store):
         return None
 
-    async def deliver(service, store_, claimed, result_override=None):
+    async def deliver(service, store_, claimed, result_override=None, on_admitted=None):
         store_.dispatched.append(claimed.id)
         store_.rows[claimed.id] = "delivered"
 
@@ -216,7 +219,7 @@ def test_one_bots_long_turn_does_not_hold_back_another_approval(monkeypatch):
     store = _ContinuationStore(2, parked=[])
     stopped = []
 
-    async def dispatch(service, store_, claimed, result_override=None):
+    async def dispatch(service, store_, claimed, result_override=None, on_admitted=None):
         if claimed.id == "r00":
             try:
                 await asyncio.Event().wait()
@@ -229,12 +232,33 @@ def test_one_bots_long_turn_does_not_hold_back_another_approval(monkeypatch):
     assert stopped == ["r00"]
 
 
+def test_one_bots_results_go_in_order_while_other_bots_go_ahead(monkeypatch):
+    """r00 is slow to take the bot's slot, then its turn never ends; r01 fails."""
+    store = _ContinuationStore(4, parked=[], bots={"r00": "a", "r01": "a", "r02": "a"})
+    started = []
+
+    async def dispatch(service, store_, claimed, result_override=None, on_admitted=None):
+        started.append(claimed.id)
+        if claimed.id == "r00":
+            await asyncio.sleep(0.2)
+            # Still unclaimed, so no lease runs down while they wait.
+            assert [store_.rows[rid] for rid in ("r01", "r02")] == ["pending", "pending"]
+            started.append("r00 admitted")
+            on_admitted()
+            await asyncio.Event().wait()
+        if claimed.id == "r01":
+            raise RuntimeError("not admitted")
+
+    _continuation_loop(monkeypatch, store, 0.8, dispatch)
+    assert started == ["r00", "r03", "r00 admitted", "r01", "r02"]
+
+
 def test_a_finished_delivery_wakes_the_loop_to_see_its_retry(monkeypatch):
     """The loop sleeps while a delivery runs, so a retry it writes must wake it."""
     store = _ContinuationStore(1, parked=[])
     attempts = []
 
-    async def dispatch(service, store_, claimed, result_override=None):
+    async def dispatch(service, store_, claimed, result_override=None, on_admitted=None):
         attempts.append(claimed.id)
         await asyncio.sleep(0.05)
         if len(attempts) == 1:

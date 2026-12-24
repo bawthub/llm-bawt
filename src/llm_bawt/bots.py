@@ -6,6 +6,7 @@ Bot definitions are loaded exclusively from the database (bot_profiles table).
 
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -76,6 +77,9 @@ _LOADED: bool = False
 _LOAD_ERROR: str | None = None
 _RETRY_AFTER: float = 0.0
 _LOAD_RETRY_SECONDS = 15.0
+# Held from the DB read to the swap: worker threads reload too, and a slower
+# earlier read must not replace what a later one installed.
+_LOAD_LOCK = threading.RLock()
 
 
 class BotRegistryUnavailable(RuntimeError):
@@ -290,6 +294,11 @@ def _load_bots_config() -> None:
 
     This is the sole source of bot data — no YAML fallback.
     """
+    with _LOAD_LOCK:
+        _load_bots_config_locked()
+
+
+def _load_bots_config_locked() -> None:
     global BUILTIN_BOTS, _RAW_BOT_DATA, _LOADED
     global _LOAD_ERROR, _RETRY_AFTER, _FORCE_RELOAD
 
