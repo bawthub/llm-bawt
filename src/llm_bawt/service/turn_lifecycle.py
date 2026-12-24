@@ -592,12 +592,11 @@ class TurnLifecycleMixin:
             tool_call_details=tool_call_details,
             response_text=response_text,
         ) and not _turn_has_reset_ack(self.config, turn_id):
-            stripped = response_text.strip()
             log.warning(
                 "TURN-INTEGRITY: bridge turn %s (bot=%s) finalized with "
                 "non-trivial narration (%d chars) but ZERO tool_use — possible "
-                "fabricated work claim. response_head=%r",
-                turn_id, bot_id, len(stripped), stripped[:160],
+                "fabricated work claim.",
+                turn_id, bot_id, len(response_text.strip()),
             )
 
         self._maybe_compact_history(

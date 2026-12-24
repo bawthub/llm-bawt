@@ -294,7 +294,7 @@ def stream_with_tools(
                     current_messages, full_response, iteration=iteration)
                 continue
             if "action:" in full_response.lower():
-                log.warning(f"Model attempted invalid tool call: {repr(full_response)}")
+                log.warning(f"Model attempted invalid tool call ({len(full_response)} chars)")
                 yield f"[Model tried to use a tool but the format was invalid. Raw output: {full_response}]"
                 return
             notice = blank_reply.give_up(full_response, iteration=iteration)
@@ -313,7 +313,7 @@ def stream_with_tools(
         response_id = f"resp_{run_token}_{iteration}"
         batch = []
         for index, tc in enumerate(tool_calls):
-            log.info(f"🔧 Calling tool: {tc.name} with args: {tc.arguments}")
+            log.info(f"🔧 Calling tool: {tc.name}({', '.join(tc.arguments)})")
             # ReAct text has no provider call id; this one is unique within
             # the turn and is what the BawtHub MCP call is signed with.
             batch.append(text_call(tc, getattr(tc, "tool_call_id", None) or (

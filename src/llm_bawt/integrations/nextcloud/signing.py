@@ -180,7 +180,7 @@ class SigningStore(IntegrationStore):
         raw = conn.execute(select(RuntimeSetting.value_json).where(
             RuntimeSetting.scope_type == "global", RuntimeSetting.scope_id == "*",
             RuntimeSetting.key == self._key(ACTIVE + bot_id))).scalar()
-        secret = None
+        secret = None if raw else config.get("secret")  # legacy plaintext binding
         if raw:
             try:
                 data = json.loads(raw)
@@ -189,7 +189,6 @@ class SigningStore(IntegrationStore):
                 rec = None
             if rec and rec.status == "connected":
                 secret = rec.secret.get("signing_secret")
-        secret = secret or config.get("secret")  # legacy plaintext binding
         return binding_ref(config.get("conversation_token"), secret if isinstance(secret, str) else None)
 
     def note(self, bot_id: str, *, binding: str | None = None, pending_raw: str | None = None, **fields) -> bool:
@@ -283,13 +282,21 @@ def match_pending(room_token: str, signature: str, random: str, body: bytes) -> 
 
 
 def resolve_secret(bot_id: str, legacy: str) -> str:
-    """Signing secret for webhook/outbox readers: encrypted record, else legacy."""
+    """Signing secret for webhook/outbox readers, or "" when there is no usable one.
+
+    The legacy plaintext counts only while no encrypted record exists. A record
+    that can't be read (changed key, damaged row, database error) gives "", which
+    signature checks refuse.
+    """
     try:
         store = default_store()
-        found = store.active_secret(bot_id) if store.available else None
-    except Exception:  # noqa: BLE001 - never echo; legacy fallback stays usable
-        found = None
-    return found or legacy or ""
+        if not store.available:
+            return ""
+        if store.snapshot(ACTIVE + bot_id).exists:
+            return store.active_secret(bot_id) or ""
+    except Exception:  # noqa: BLE001 - never echo secret material
+        return ""
+    return legacy or ""
 
 
 def verify_outbound(client, instance: str, room_token: str, secret: str) -> None:

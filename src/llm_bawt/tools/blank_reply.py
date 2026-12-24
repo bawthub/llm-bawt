@@ -32,8 +32,8 @@ def retry_messages(messages: list["Message"], raw: str, *, iteration: int) -> li
     from ..models.message import Message
 
     logger.warning(
-        "Blank model reply on tool-loop iteration %d (%d raw chars: %r); retrying once",
-        iteration, len(raw or ""), (raw or "")[:500],
+        "Blank model reply on tool-loop iteration %d (%d raw chars); retrying once",
+        iteration, len(raw or ""),
     )
     retry = list(messages)
     if raw and raw.strip():
@@ -45,7 +45,7 @@ def retry_messages(messages: list["Message"], raw: str, *, iteration: int) -> li
 def give_up(raw: str, *, iteration: int) -> str:
     """Log the second blank reply and return the visible notice."""
     logger.warning(
-        "Model reply blank again after retry on iteration %d (%d raw chars: %r)",
-        iteration, len(raw or ""), (raw or "")[:500],
+        "Model reply blank again after retry on iteration %d (%d raw chars)",
+        iteration, len(raw or ""),
     )
     return BLANK_REPLY_NOTICE

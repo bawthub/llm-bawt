@@ -26,13 +26,18 @@ def verify_nextcloud_signature(
     body: bytes,
     secret: str
 ) -> bool:
-    """Verify HMAC-SHA256 signature from Nextcloud Talk."""
+    """Verify HMAC-SHA256 signature from Nextcloud Talk.
+
+    An empty secret never verifies: anyone can compute that signature.
+    """
+    if not (secret and signature and random):
+        return False
     expected = hmac.new(
         secret.encode('utf-8'),
         random.encode('utf-8') + body,
         hashlib.sha256
     ).hexdigest()
-    return hmac.compare_digest(expected, signature.lower())
+    return hmac.compare_digest(expected.encode(), signature.lower().encode())
 
 
 async def send_nextcloud_message(
@@ -118,10 +123,8 @@ async def _send_outcome(
         'X-Nextcloud-Talk-Bot-Signature': signature,
     }
 
-    # Log outgoing message (truncated preview)
-    preview = message[:100] + "..." if len(message) > 100 else message
-    log.info(f"📤 Sending ({len(message)} chars): {preview!r}")
-    
+    log.info(f"📤 Sending ({len(message)} chars)")
+
     try:
         async with httpx.AsyncClient() as client:
             response = await client.post(url, headers=headers, content=body)
@@ -130,8 +133,7 @@ async def _send_outcome(
                 log.info(f"✓ Message sent to {conversation_token} ({len(message)} chars)")
                 return "sent"
             else:
-                log.error(f"Failed to send message: {response.status_code} {response.text}")
-                log.error(f"Message was ({len(message)} chars): {message[:200]}...")
+                log.error(f"Failed to send message: {response.status_code} (message was {len(message)} chars)")
                 return "failed"
     except (httpx.ConnectError, httpx.ConnectTimeout) as e:
         log.error(f"Error sending message (not delivered): {e}")
@@ -237,8 +239,7 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
     except json.JSONDecodeError:
         message = payload.get('object', {}).get('name', '')
 
-    short_msg = message[:80] + "..." if len(message) > 80 else message
-    log.info(f"📨 {actor_name}: \"{short_msg}\"")
+    log.info(f"📨 {actor_name}: {len(message)} chars")
 
     # Process message with appropriate bot
     if message and msg_type == "Create":
@@ -337,8 +338,7 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
                 raise RuntimeError("No assistant response or queued delivery receipt")
 
             if llm_response:
-                resp_preview = llm_response[:100] + "..." if len(llm_response) > 100 else llm_response
-                log.info(f"🤖 Response ({len(llm_response)} chars): {resp_preview!r}")
+                log.info(f"🤖 Response ({len(llm_response)} chars)")
                 sending_reply = True
                 outcome = await send_nextcloud_message_outcome(
                     nextcloud_url=backend.rstrip('/'),

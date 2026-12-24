@@ -266,7 +266,7 @@ class ToolLoop:
             
             # Log before execution so we see what's being attempted
             for tc in tool_calls:
-                logger.info(f"🔧 {tc.name}({tc.arguments})")
+                logger.info(f"🔧 {tc.name}({', '.join(tc.arguments)})")
             
             # Execute tools
             # Text formats carry no provider call id; give each call one that

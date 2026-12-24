@@ -19,9 +19,10 @@ from llm_bawt.integrations.nextcloud.config import NextcloudBotConfig
 from llm_bawt.integrations.nextcloud.setup import SetupError
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from llm_bawt.integrations.nextcloud.signing import ACTIVE, CANDIDATE, SigningStore
+from llm_bawt.integrations.nextcloud.webhook import verify_nextcloud_signature
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import CredentialStore
+from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 
 INSTANCE = "https://cloud.example.test"
 OLD = "synthetic-old-secret"
@@ -193,3 +194,31 @@ def test_route_validation_never_echoes_the_pasted_secret(env, monkeypatch):
     ok = client.post("/v1/integrations/nextcloud-talk/bindings/test-bot/reconnect",
                      json={"room_token": "room123", "nextcloud_bot_id": 12, "user_id": "test-user", "actor_id": "operator", "secret": NEW})
     assert ok.status_code == 200 and NEW not in ok.text and ok.headers["cache-control"] == "no-store"
+
+
+def test_an_unreadable_signing_secret_never_falls_back(env, monkeypatch):
+    store = env.store
+    monkeypatch.setattr(signing, "default_store", lambda: store)
+    assert signing.resolve_secret("test-bot", OLD) == OLD  # no encrypted record yet
+    store.save(ConnectionRecord(provider=ACTIVE + "test-bot", status="connected", secret={"signing_secret": NEW}))
+    assert signing.resolve_secret("test-bot", OLD) == NEW
+
+    def wrong_key(_value):
+        raise ValueError("wrong key")
+
+    monkeypatch.setattr(crypto, "decrypt", wrong_key)
+    assert signing.resolve_secret("test-bot", OLD) == ""
+    monkeypatch.setattr(store, "snapshot", wrong_key)
+    assert signing.resolve_secret("test-bot", OLD) == ""
+
+
+@pytest.mark.parametrize("part", ["secret", "random", "signature"])
+def test_an_empty_or_odd_signature_part_never_verifies(part):
+    good = {"secret": NEW, "random": "nonce", "body": b"{}"}
+    good["signature"] = hmac.new(NEW.encode(), b"nonce{}", hashlib.sha256).hexdigest()
+    assert verify_nextcloud_signature(**good)
+    parts = {**good, part: ""}
+    if part != "signature":
+        parts["signature"] = hmac.new(parts["secret"].encode(), parts["random"].encode() + b"{}", hashlib.sha256).hexdigest()
+    assert not verify_nextcloud_signature(**parts)
+    assert not verify_nextcloud_signature(**{**good, "signature": "é"})
