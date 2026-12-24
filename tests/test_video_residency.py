@@ -1,6 +1,7 @@
 """Resident worker supervisor serializes commands and fails closed on ambiguity."""
 import asyncio
 import json
+import sys
 
 import pytest
 
@@ -143,5 +144,20 @@ def test_cancelled_spawn_is_not_retried(tmp_path):
         with pytest.raises(WorkerOutcomeUnknown):
             await worker.render(tmp_path / "two.json", tmp_path / "two.mp4")
         assert len(calls) == 1
+
+    asyncio.run(exercise())
+
+
+def test_a_native_crash_leaves_its_last_words_in_the_failure(tmp_path):
+    async def startup(*args, stdin, stdout, stderr):
+        script = "import faulthandler, os; faulthandler.enable(); input(); os.abort()"
+        return await asyncio.create_subprocess_exec(
+            sys.executable, "-c", script, stdin=stdin, stdout=stdout, stderr=stderr)
+
+    async def exercise():
+        worker = ResidentVideoWorker(startup=startup)
+        with pytest.raises(RuntimeError, match="Aborted"):
+            await worker.render(tmp_path / "one.json", tmp_path / "one.mp4")
+        assert worker.uncertain
 
     asyncio.run(exercise())

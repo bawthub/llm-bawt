@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -28,6 +30,13 @@ class ResidentVideoWorker:
         self._process = None
         self._resident = False
         self._uncertain = False
+        # The child's stderr for the command in hand: the only trace a native
+        # crash leaves. A file, so a chatty child never blocks on a full pipe.
+        self._stderr = tempfile.TemporaryFile()
+
+    def _last_words(self) -> str:
+        size = os.fstat(self._stderr.fileno()).st_size
+        return os.pread(self._stderr.fileno(), 600, max(0, size - 600)).decode("utf-8", "replace").strip()
 
     @property
     def resident(self) -> bool:
@@ -47,13 +56,11 @@ class ResidentVideoWorker:
             self._resident = False
             raise WorkerOutcomeUnknown("Wan worker outcome requires reconciliation")
         if self._process is None:
-            # stderr never pipes into the protocol stream or blocks a full pipe;
-            # a bounded worker error is returned on stdout instead.
             try:
                 self._process = await self._startup(
-                    sys.executable, "-m", "local_model_bridge.video_worker",
+                    sys.executable, "-X", "faulthandler", "-m", "local_model_bridge.video_worker",
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
+                    stderr=self._stderr,
                 )
             except BaseException:
                 # A cancelled spawn could have created a GPU-owning child.
@@ -66,11 +73,14 @@ class ResidentVideoWorker:
         try:
             if process.stdin is None or process.stdout is None:
                 raise RuntimeError("Wan worker has no control pipes")
+            # The child writes at the same offset, so this empties the file for it too.
+            self._stderr.seek(0)
+            self._stderr.truncate()
             process.stdin.write((json.dumps({"action": action, **payload}) + "\n").encode())
             await asyncio.wait_for(process.stdin.drain(), timeout=5)
             reply = await asyncio.wait_for(process.stdout.readline(), timeout=self._timeout)
             if not reply or len(reply) > 8192:
-                raise RuntimeError("Wan worker returned no bounded response")
+                raise RuntimeError(f"Wan worker returned no bounded response: {self._last_words() or 'no output'}")
             result = json.loads(reply)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool or type(result.get("resident")) is not bool:
                 raise RuntimeError("Wan worker returned an invalid response")

@@ -19,6 +19,8 @@ Environment:
 from __future__ import annotations
 
 import asyncio
+import faulthandler
+import json
 import logging
 import os
 import signal
@@ -29,20 +31,22 @@ from agent_bridge.publisher import RedisPublisher
 from .bridge import LocalModelBridge
 
 
-async def _health_server(publisher: RedisPublisher, port: int) -> None:
+async def _health_server(publisher: RedisPublisher, port: int, bridge: LocalModelBridge | None = None) -> None:
     """Minimal TCP health check.
 
-    Returns 200 when Redis is connected, 503 otherwise. Mirrors the shape of
-    the other bridges' health servers so docker compose healthchecks across
-    bridges look identical.
+    Returns 200 when Redis is connected and ``bridge`` (absent in embed-only
+    mode) reads its commands, 503 otherwise. Mirrors the shape of the other
+    bridges' health servers so docker compose healthchecks look identical.
     """
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             await reader.readline()
-            redis_ok = publisher.connected
-            # Report embed readiness alongside Redis for observability. This port
-            # (8683) stays gated on Redis only — the embed server has its own
+            required = {"redis": bool(publisher.connected)}
+            if bridge is not None:
+                required["command_consumer"] = bridge.command_consumer_ready
+            # Report embed readiness alongside for observability. This port
+            # (8683) is not gated on it — the embed server has its own
             # authoritative healthcheck on :8684 — but surfacing embed here lets
             # an operator see both from one probe.
             try:
@@ -51,11 +55,8 @@ async def _health_server(publisher: RedisPublisher, port: int) -> None:
                 embed_ok = embed_ready()
             except Exception:
                 embed_ok = False
-            status = "200 OK" if redis_ok else "503 Service Unavailable"
-            body = (
-                f'{{"redis": {str(redis_ok).lower()}, '
-                f'"embed": {str(embed_ok).lower()}}}'
-            )
+            status = "200 OK" if all(required.values()) else "503 Service Unavailable"
+            body = json.dumps({**required, "embed": embed_ok})
             resp = (
                 f"HTTP/1.1 {status}\r\n"
                 f"Content-Type: application/json\r\n"
@@ -77,37 +78,6 @@ async def _health_server(publisher: RedisPublisher, port: int) -> None:
         await server.serve_forever()
 
 
-def _install_crash_handler() -> None:
-    """Install a SIGABRT handler so CUDA abort() leaves a log trace.
-
-    llama.cpp's CUDA backend calls ``GGML_CUDA_CHECK()`` which invokes
-    ``abort()`` on any CUDA error.  The default SIGABRT handler just kills
-    the process with zero diagnostics — Docker logs show only the CUDA
-    restart banner.  This handler flushes one line of context before dying.
-    """
-    import traceback
-
-    def _on_abort(signum, frame):
-        # Force-write to fd 2 (real stderr) since Python's sys.stderr
-        # might be in an inconsistent state after a C-level abort().
-        try:
-            msg = (
-                f"\n!!! SIGABRT received (likely CUDA abort) !!!\n"
-                f"Stack at abort:\n"
-                f"{''.join(traceback.format_stack(frame))}\n"
-            )
-            os.write(2, msg.encode("utf-8", errors="replace"))
-        except Exception:
-            os.write(2, b"\n!!! SIGABRT -- could not format stack !!!\n")
-        finally:
-            # Re-raise with default handler so the container exits with
-            # the right signal code (Docker restart policy sees it).
-            signal.signal(signal.SIGABRT, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGABRT)
-
-    signal.signal(signal.SIGABRT, _on_abort)
-
-
 def main() -> None:
     # TASK-2842: secrets arrive as NAME_FILE mounts.
     import llm_bawt.secret_files as secret_files
@@ -116,7 +86,8 @@ def main() -> None:
     from llm_bawt.api_auth.outbound import install as _install_api_key  # TASK-2380
 
     _install_api_key()
-    _install_crash_handler()
+    # A CUDA failure aborts the process natively; this prints every thread's stack first.
+    faulthandler.enable()
 
     log_level = os.getenv("LOCAL_MODEL_BRIDGE_LOG_LEVEL", "INFO")
     from agent_bridge.logfmt import configure_logging
@@ -198,7 +169,7 @@ def main() -> None:
 
             return _cb
 
-        health_task = asyncio.create_task(_health_server(publisher, health_port))
+        health_task = asyncio.create_task(_health_server(publisher, health_port, None if embed_only else bridge))
         health_task.add_done_callback(_supervise("health"))
         bridge_task = (
             None if embed_only else asyncio.create_task(bridge.run_forever())
