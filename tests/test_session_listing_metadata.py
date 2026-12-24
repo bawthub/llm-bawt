@@ -35,6 +35,9 @@ def _session_row(**overrides):
 def test_session_row_exposes_picker_metadata():
     row = PostgreSQLShortTermManager._row_to_session_dict(_session_row())
 
+    # Stored without an offset, which a browser would read as local time.
+    assert row["started_at"] == "2026-08-04T20:00:00+00:00"
+    assert row["ended_at"] is None and row["archived_at"] is None
     assert row["message_count"] == 7
     assert row["turn_count"] == 4
     assert row["first_user_message"] == "please improve this"

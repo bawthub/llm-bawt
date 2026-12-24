@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: History notes that carry a past turn's tool results as text
-#: (utils/history.py _TOOL_RESULT_PREFIXES).
+#: (utils/context_selection.py TOOL_RESULT_PREFIXES).
 _TOOL_RESULT_NOTE_PREFIXES = ("[Tool Results]", "[Tool Results @ ", "[Tools used:")
 
 # Local tools that only look things up (TASK-3483): calls to these may run

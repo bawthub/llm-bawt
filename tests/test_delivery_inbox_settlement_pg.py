@@ -15,6 +15,7 @@ from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 from llm_bawt.inter_bot_delivery_steer_fence import SteerLifecycleFence
 from llm_bawt.inter_bot_inbox_claim import INBOX, prepare_inbox_write
 from llm_bawt.inter_bot_inbox_settlement import InboxSettlement, InboxWriteProof
+from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
 from llm_bawt.service.inbox_persistence import repair_inbox_history
 from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
 from llm_bawt.service.inter_bot_steer_lifecycle import apply_bot_steer_lifecycle
@@ -44,7 +45,9 @@ class HistoryClient:
         self.rig, self.fail, self.calls, self.on_saved = rig, False, [], None
 
     def get_short_term_manager(self):
-        return SimpleNamespace(_backend=None)
+        backend = PostgreSQLMessageMixin()
+        backend.engine, backend._messages_table_name = self.rig.engine, "messages"
+        return SimpleNamespace(_backend=backend)
 
     def add_message(self, role, message, session_id, _unused, message_id, _attachments, _reasoning,
                     author_type, author_id):

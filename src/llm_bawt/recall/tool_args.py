@@ -19,6 +19,8 @@ import math
 import re
 from itertools import combinations, islice
 
+from llm_bawt.memory.read_scope import PUBLIC_HISTORY_AUTHORITY
+from llm_bawt.retrieval.query import topic_terms
 from llm_bawt.retrieval.tool_call_scrub import scrub_text
 from llm_bawt.service.tool_call_store import (
     FILE_PATH_SQL, FILE_PATH_TOOLS_SQL, SEARCH_INDEX, SEARCH_TOOLS_SQL, SEARCH_VECTOR_SQL,
@@ -26,9 +28,9 @@ from llm_bawt.service.tool_call_store import (
 
 from .budgets import DATABASE_WORKER
 from .contracts import MAX_SOURCE_RECORDS, Evidence, EvidenceBatch, RecallError, RecallScope, SourceProvider
-from .excerpts import WINDOW_LEAD_CHARS, query_terms, word_start
+from .excerpts import WINDOW_LEAD_CHARS, word_start
 from .postgres import (
-    PUBLIC_HISTORY_AUTHORITY, UNBOUNDED_WINDOW, RecallDatabase, delivery_authors, partition_id, utc_iso,
+    UNBOUNDED_WINDOW, RecallDatabase, delivery_authors, partition_id, utc_iso,
 )
 
 # Longer arguments (whole files written through a heredoc) are skipped: cut
@@ -210,7 +212,7 @@ class ToolArgSource(SourceProvider):
             raise RecallError("source_unavailable") from error
 
     async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:
-        asked = [term for term in query_terms(query) if term not in NOISE_TERMS]
+        asked = [term for term in topic_terms(query) if term not in NOISE_TERMS]
         terms = await self._read(TERMS_SQL, {"terms": asked}) if asked else []
         # Lexemes go into a tsquery by name, so only plain words may.
         terms = [row for row in terms if re.fullmatch(r"[a-z0-9]+", row["lexeme"])]

@@ -8,6 +8,8 @@ source is reported unavailable instead of defaulting to idle.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from sqlalchemy import create_engine, event, text as sa_text
 from sqlalchemy.pool import StaticPool
@@ -106,7 +108,7 @@ def test_turn_state_comes_from_the_admission_classifier(engine, sources, monkeyp
         seen.append(sorted(bot_ids))
         return {
             "fixture-busy": TargetState(({"id": "turn-1", "status": "streaming",
-                                          "created_at": "2026-10-24T10:00:00"},)),
+                                          "created_at": datetime(2026, 10, 24, 10, tzinfo=timezone.utc)},)),
             "fixture-idle": TargetState(()),
         }
 
@@ -116,7 +118,7 @@ def test_turn_state_comes_from_the_admission_classifier(engine, sources, monkeyp
 
     assert seen == [sorted(BOTS)]
     assert states["fixture-busy"]["turn"] == {
-        "kind": "executing", "turn_id": "turn-1", "started_at": "2026-10-24T10:00:00",
+        "kind": "executing", "turn_id": "turn-1", "started_at": "2026-10-24T10:00:00+00:00",
         "task": None}
     assert states["fixture-idle"]["turn"] == {
         "kind": "idle", "turn_id": None, "started_at": None, "task": None}
@@ -144,7 +146,7 @@ def test_last_turn_portable_query_picks_the_newest_ended_row(engine, sources):
     states = _read(engine)
 
     assert states["fixture-idle"]["last_turn"] == {
-        "turn_id": "t-2", "ended_at": "2026-10-24T09:00:00", "status": "ok",
+        "turn_id": "t-2", "ended_at": "2026-10-24T09:00:00+00:00", "status": "ok",
         "end_reason": "complete", "task": None}
     assert states["fixture-busy"]["last_turn"] is None
 
@@ -175,7 +177,8 @@ def test_a_failed_gate_source_reports_gated_unknown(engine, sources, monkeypatch
 
 def test_a_covering_gate_is_reported(engine, sources, monkeypatch):
     block = GateBlock(id=7, mode="hold", owner_kind="job", owner_id="job-1",
-                      reason="restart", expires_at="2026-10-24T12:00:00")
+                      reason="restart",
+                      expires_at=datetime(2026, 10, 24, 12, tzinfo=timezone.utc))
     monkeypatch.setattr(turn_gates, "covering_gates", lambda conn, profiles: {"fixture-busy": block})
 
     states = _read(engine)
@@ -183,7 +186,7 @@ def test_a_covering_gate_is_reported(engine, sources, monkeypatch):
     assert states["fixture-busy"]["gated"] is True
     assert states["fixture-busy"]["gate"] == {"id": 7, "mode": "hold", "owner_kind": "job",
                                               "reason": "restart",
-                                              "expires_at": "2026-10-24T12:00:00"}
+                                              "expires_at": "2026-10-24T12:00:00+00:00"}
     assert states["fixture-idle"]["gated"] is False
 
 

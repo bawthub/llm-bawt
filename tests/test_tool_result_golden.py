@@ -96,7 +96,7 @@ def _seed_bots(monkeypatch: pytest.MonkeyPatch) -> None:
 
     route = {"endpoint_id": 7, "model": "sample-model@sample-path", "provider": "vendor-a",
              "quota": "unknown", "quota_checked_at": None}
-    monkeypatch.setattr(inter_bot_tools, "_discovery_caller", lambda args: (None, None))
+    monkeypatch.setattr(inter_bot_tools, "_discovery_caller", lambda: (None, None))
     monkeypatch.setattr(inter_bot_tools, "_policy_resolver", _Resolver)
     monkeypatch.setattr(inter_bot_tools, "_role_capabilities",
                         lambda: {"coder": ("implement",), "reviewer": ("review",)})
@@ -281,7 +281,8 @@ def _message_row(i: int, role: str) -> dict[str, Any]:
 class _MessageBackend:
     """The per-bot SQL backend; MemoryStorage's hydration above it is real."""
 
-    def get_message_by_id(self, message_id: str, before: int = 0, after: int = 0) -> dict:
+    def get_message_by_id(self, message_id: str, before: int = 0, after: int = 0, *,
+                          user_id: str | None = None) -> dict:
         return {"message": _message_row(2, "assistant"), "before": [_message_row(1, "user")][:before],
                 "after": [_message_row(3, "user")][:after]}
 
@@ -330,7 +331,7 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(EntityPresentationResolver, "_bots", lambda self, ids: {
         "sample-coder": {"name": "Sample Coder", "color": "#996633", "avatar": None, "avatar_render": None}})
     monkeypatch.setattr(server, "_get_storage", lambda: storage)
-    monkeypatch.setattr(server, "_forget_owner", lambda bot_id: "sample-user")
+    monkeypatch.setattr(server, "history_caller_user", lambda bot_id, user_id: "sample-user")
 
 
 def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
@@ -380,7 +381,7 @@ def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(schedule_tools, "_request", fake_request)
     monkeypatch.setattr(schedule_tools, "_caller",
-                        lambda arguments: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
+                        lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda target, caller: None)
     monkeypatch.setattr(schedule_tools, "task_owner", task_owner)
     monkeypatch.setattr(schedule_tools, "short_task_id", short_task_id)
@@ -474,7 +475,7 @@ def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(notify, "sender_name", lambda bot_id: bot_id)
     monkeypatch.setattr(notify_web_push, "send_web_push", web_push)
     monkeypatch.setattr(bot_access_identity, "trusted_caller",
-                        lambda name, arguments: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
+                        lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(notify_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: SimpleNamespace(
         available=True, known_bots=frozenset({"sample-coder"}), has=lambda bot, tag: False)))
     monkeypatch.setattr(notify_tools, "Config", lambda: config)
@@ -858,7 +859,7 @@ def _seed_look_at(monkeypatch: pytest.MonkeyPatch) -> None:
             assert path == _look_at_tools.LOOK_AT_PATH
             return SimpleNamespace(is_success=True, json=lambda: body)
 
-    monkeypatch.setattr(_look_at_tools, "_caller", lambda bot_id, arguments: ("operator", None))
+    monkeypatch.setattr(_look_at_tools, "_caller", lambda bot_id: ("operator", None))
     monkeypatch.setattr(_look_at_tools, "_http", lambda: _Http())
 
 
@@ -939,8 +940,8 @@ def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
             return scope
 
     class Handles(recall_service.HandleStore):
-        def put(self, request: Any, scope: Any, queries: tuple[str, ...]) -> str:
-            super().put(request, scope, queries)
+        @staticmethod
+        def new_key() -> str:
             return "sample-handle"
 
     clock = SimpleNamespace(monotonic=lambda: 1000.0)  # elapsed_ms pinned to 0
@@ -953,7 +954,7 @@ def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # (tool name, real tool function, arguments, seeder)
 def _seed_secret_show(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_secret_tools, "trusted_caller", lambda tool, args: SimpleNamespace(kind="turn"))
+    monkeypatch.setattr(_secret_tools, "trusted_caller", lambda: SimpleNamespace(kind="turn"))
     monkeypatch.setattr(_secret_tools, "_stored", lambda name: (True, "2026-01-01T11:00:00+00:00"))
 
 

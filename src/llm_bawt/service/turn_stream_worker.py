@@ -41,29 +41,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
         self.ctx = ctx
 
     def _stream_to_queue(self):
-        # The app already minted this exact conversation proof after reset and
-        # binding. Keep it thread/request-local through the turn;
-        # never attach it to the cached MemoryClient or forward agent headers.
-        from ..bot_access.service import bind_service_turn
         from ..clients.direct_usage import direct_turn_usage_scope
 
-        ctx = self.ctx
-        binding = ctx.thread_binding or {}
-        # Only a row ALREADY fetched and owner-checked by SDK binding proves
-        # ownership. A turn token minted around an arbitrary request.session_id
-        # or a missing row is not enough. This marker is internal, not a field
-        # copied from the chat request or stored on a cached client.
-        owner = (binding.get("thread_session_id"), ctx.bot_id, ctx.user_id)
-        capability = ctx.task_turn_capability if binding.get("_service_owner") == owner else None
-        chat_reset = getattr(ctx, "chat_reset", None)
-        if chat_reset is not None:
-            # Native /new has no agent proof or SDK binding. Its owner-bound
-            # rotation already committed; sign only that exact successor.
-            capability = chat_reset.service_turn_capability(
-                bot_id=ctx.bot_id, user_id=ctx.user_id, turn_id=ctx.turn_log_id,
-                trigger_message_id=ctx.trigger_message_id,
-            )
-        with bind_service_turn(capability), direct_turn_usage_scope():
+        with direct_turn_usage_scope():
             return self._stream_to_queue_with_context()
 
     def _stream_to_queue_with_context(self):
@@ -119,17 +99,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 return current_turn is not None and current_turn.status in ("aborted", "cancelled", "cancelling")
             except Exception:
                 return False
-
-        def selected_history_context():
-            from contextlib import nullcontext
-
-            selected = getattr(ctx, "selected_history", None)
-            if selected is None:
-                return nullcontext()  # existing agent/reset scope unchanged
-            return selected.history_context(
-                request, llm_bawt, bot_id=bot_id, user_id=user_id,
-                turn_id=turn_log_id, trigger_message_id=trigger_message_id,
-            )
 
         try:
             begin_usage = getattr(llm_bawt.client, "begin_turn_usage", None)
@@ -239,18 +208,17 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     llm_bawt, refs=attachments_to_persist, images=user_attachments,
                     unavailable=getattr(ctx, "private_files", None), media_store=media_store)
                 agent_context_suffix = "\n\n".join(filter(None, [file_note, agent_context_suffix])) or None
-            with selected_history_context():
-                messages = llm_bawt.prepare_messages_for_query(
-                    user_prompt,
-                    user_attachments=user_attachments or None,
-                    message_id=trigger_message_id,
-                    attachments=attachments_to_persist or None,
-                    context_suffix=agent_context_suffix,
-                    context_prefix=getattr(ctx, "content_note", None),
-                    author=user_author,
-                    orientation_session_id=(ctx.thread_binding or {}).get("thread_session_id"),
-                    history_write_session_id=ctx.terminal_history_session_id,
-                )
+            messages = llm_bawt.prepare_messages_for_query(
+                user_prompt,
+                user_attachments=user_attachments or None,
+                message_id=trigger_message_id,
+                attachments=attachments_to_persist or None,
+                context_suffix=agent_context_suffix,
+                context_prefix=getattr(ctx, "content_note", None),
+                author=user_author,
+                orientation_session_id=(ctx.thread_binding or {}).get("thread_session_id"),
+                history_write_session_id=ctx.terminal_history_session_id,
+            )
             outbound_task = (
                 ctx.bridge_prompt if ctx.bridge_prompt is not None else
                 ctx.chat_reset.follow_up if ctx.chat_reset is not None else None

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 
+from llm_bawt.retrieval.query import topic_terms
+
 from .contracts import MAX_RECORD_CHARS
 
-
-MAX_QUERY_TERMS = 16
 # A window opens this many characters before the hit, for leading context.
 WINDOW_LEAD_CHARS = 80
 # The opening is moved back to the start of the word it lands in, so neither the
@@ -22,31 +22,8 @@ def word_start(content: str, raw: int) -> int:
     return raw if lead == raw - floor and floor > 0 else raw - lead
 
 
-def query_terms(query: str) -> list[str]:
-    """Meaningful lowercase alphanumeric terms, in query order.
-
-    Unlike :class:`llm_bawt.retrieval.FtsQuery`, identifiers are decomposed: the
-    `maintenance_model`, `query_bounded` and `TASK-1210` in a question yield
-    maintenance/model, query/bounded and task/1210, matching how PostgreSQL's
-    english parser splits those same identifiers in stored text.
-    """
-    from llm_bawt.retrieval.fts_query import FTS_STOP_WORDS
-    words = re.findall(r"[a-z0-9]+", query.lower())
-    meaningful = [word for word in words if word not in FTS_STOP_WORDS
-                  and (len(word) > 2 or (word.isdigit() and len(word) > 1))]
-    if not meaningful:
-        meaningful = [word for word in words if len(word) > 2][:3]
-    return list(dict.fromkeys(meaningful))[:MAX_QUERY_TERMS]
-
-
-def fts_query(query: str) -> str | None:
-    """OR tsquery of alphanumeric terms only; safe for to_tsquery('english', …)."""
-    terms = query_terms(query)
-    return " | ".join(terms) if terms else None
-
-
 def terms_for(query: str) -> list[str]:
-    return sorted(query_terms(query), key=lambda word: (-len(word), word))
+    return sorted(topic_terms(query), key=lambda word: (-len(word), word))
 
 
 def excerpt_window(content: str, query: str) -> tuple[str, int, bool, str]:
@@ -67,7 +44,7 @@ def excerpt_window(content: str, query: str) -> tuple[str, int, bool, str]:
 def term_coverage(content: str, query: str) -> int:
     """Distinct meaningful query terms present in ``content`` (case-insensitive)."""
     folded = content.lower()
-    return sum(term in folded for term in query_terms(query))
+    return sum(term in folded for term in topic_terms(query))
 
 
 def focused_window(content: str, query: str, width: int) -> tuple[str, int, bool, str]:

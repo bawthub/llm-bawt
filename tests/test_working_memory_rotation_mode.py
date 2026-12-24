@@ -187,24 +187,6 @@ def test_sessions_rotate_tool_maps_the_flag(monkeypatch, flag, mode):
     assert seen["working_memory_mode"] == mode
 
 
-@pytest.mark.parametrize(("mode", "flag"), [("pinned", True), ("suppressed", False)])
-def test_server_client_sends_the_flag_explicitly(mode, flag):
-    from llm_bawt.mcp_server.client import MemoryClient
-
-    client = MemoryClient(SimpleNamespace(), bot_id="test-bot", user_id="test-user",
-                          server_url="http://testserver")
-    calls = []
-    client._call_server = lambda tool, args: calls.append((tool, args)) or "next"
-    assert client.rotate_session("delivery-1", working_memory_mode=mode) == "next"
-    assert calls == [("sessions_rotate", {
-        "bot_id": "test-bot", "user_id": "test-user", "accept_pointer": False,
-        "include_working_memory": flag, "key": "delivery-1",
-    })]
-    with pytest.raises(ValueError, match="working_memory_mode"):
-        client.rotate_session(working_memory_mode="off")
-    assert len(calls) == 1
-
-
 def _route(monkeypatch):
     from llm_bawt.service.routes import sessions
 

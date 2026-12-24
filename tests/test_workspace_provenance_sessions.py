@@ -19,7 +19,8 @@ def test_resolves_session_through_trigger_message_per_bot() -> None:
         conn.execute(text("CREATE TABLE messages (bot_id TEXT, id TEXT, session_id TEXT)"))
         conn.execute(text(
             "INSERT INTO messages VALUES "
-            "('snark', 'm1', 's-snark'), ('loopy', 'm1', 's-loopy'), ('snark', 'm2', NULL)"
+            "('snark', 'm1', 's-snark'), ('loopy', 'm1', 's-loopy'), ('snark', 'm2', NULL), "
+            "('testdummy', 'm3', 's-hyphen')"
         ))
         result = _session_ids_by_turn(session, [
             _row("t1", "snark", "m1"),
@@ -27,8 +28,9 @@ def test_resolves_session_through_trigger_message_per_bot() -> None:
             _row("t3", "snark", "m2"),   # no session recorded
             _row("t4", None, "m1"),      # no bot → not resolvable
             _row("t5", "snark", None),   # no trigger message
+            _row("t6", "test-dummy", "m3"),  # stored under the partition name
         ])
-    assert result == {"t1": "s-snark", "t2": "s-loopy"}
+    assert result == {"t1": "s-snark", "t2": "s-loopy", "t6": "s-hyphen"}
 
 
 def test_no_resolvable_rows_skips_query() -> None:

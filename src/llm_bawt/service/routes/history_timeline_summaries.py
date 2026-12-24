@@ -11,7 +11,7 @@ import json
 
 from sqlalchemy import text
 
-from .history_scope import owned_message_scope
+from ...memory.read_scope import owned_message_scope
 
 MAX_SUMMARY_SOURCES = 2000
 MAX_SUMMARY_EXCERPTS = 8

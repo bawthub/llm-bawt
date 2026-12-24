@@ -27,7 +27,8 @@ from ..utils.paths import resolve_log_dir
 from ..utils.provider_errors import reply_or_raise
 from ..prompt_registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
-from ..utils.history import _TOOL_RESULT_PREFIXES, HistoryManager, Message, _is_tool_result_system, scope_flags
+from ..utils.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
+from ..utils.history import HistoryManager, Message, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -81,7 +82,7 @@ def is_operator_turn(message) -> bool:
     content = str(message.content or "")
     # TASK-3001: summaries and tool evidence also ride as user-role copies.
     return message.role == "user" and not content.startswith(
-        (PERSONA_MARKER_PREFIX, "[Previous conversation", *_TOOL_RESULT_PREFIXES)
+        (PERSONA_MARKER_PREFIX, "[Previous conversation", *TOOL_RESULT_PREFIXES)
     )
 
 
@@ -245,7 +246,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         """Load conversation history.
 
         With budget-driven summarization, all messages are loaded by default.
-        The token budget in get_context_messages() handles windowing.
+        The token budget in build_context_payload() handles windowing.
         """
         self.history_manager.load_history(since_minutes=since_minutes)
         return [msg.to_dict() for msg in self.history_manager.messages]
@@ -718,14 +719,14 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         if self._ha_mode:
             # HA-mode: drop summaries, keep only last 6 user/assistant/tool-result msgs.
             # Device commands are stateless — long history causes hallucinated tool calls.
-            history = self.history_manager.get_context_messages(
+            history = self.history_manager.build_context_payload(
                 max_tokens=max_context_tokens
-            )
+            ).inline_history
             ha_msgs = []
             for i, msg in enumerate(history):
                 if msg.role in ("user", "assistant"):
                     ha_msgs.append(msg)
-                elif _is_tool_result_system(msg):
+                elif is_tool_result_system(msg):
                     # TASK-3480: a user-role note at its place, never hoisted
                     # into the system prompt.
                     ha_msgs.append(Message(
@@ -755,12 +756,12 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         include_history, include_summaries = scope_flags(scope)
         include_history = include_history and continuity
         include_summaries = include_summaries and continuity and self._include_summaries
-        self.history_manager.compaction = self._compaction_window(max_context_tokens)
         payload = self.history_manager.build_context_payload(
             include_history=include_history,
             include_summaries=include_summaries,
             delivery="inline",
             max_tokens=max_context_tokens,
+            compaction=self._compaction_window(max_context_tokens),
         )
         # TASK-2733: every client hoists role=system rows into the system
         # prompt, which would bury a persona switch again. Send the marker
@@ -778,9 +779,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 # TASK-3480: a native tool loop swaps this note for the
                 # recorded calls of the reply that follows it.
                 replay_assistant_id=_following_assistant_id(history, i)
-                if _is_tool_result_system(msg) else None,
+                if is_tool_result_system(msg) else None,
             )
-            if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
+            if is_persona_marker(msg) or msg.role == "summary" or is_tool_result_system(msg)
             else msg
             for i, msg in enumerate(history)
         ]

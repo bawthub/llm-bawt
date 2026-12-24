@@ -73,137 +73,11 @@ class PreparedChatSession:
 
     session_id: str
     follow_up: str | None
-    # Set only after the owner-bound backend has COMMITTED this keyed rotation.
-    # Neither request.session_id nor a guessed deterministic successor is proof.
-    _service_owner: tuple[str, str, str] | None = None
     # TASK-3394: the automatic fresh-session decision this turn executed.
     auto_new: Any = None
     # TASK-3395: the app-authored reply to a bare /new, from the seed recorded
     # on the successor (the durable receipt checks the same text).
     confirmation: str = RESET_CONFIRMATION
-
-    def service_turn_capability(
-        self, *, bot_id: str, user_id: str, turn_id: str, trigger_message_id: str,
-    ) -> str | None:
-        """Reuse the existing signed format for this committed native reset only.
-
-        This remains inside runtime SERVICE envelopes, never agent/task headers.
-        A signing failure preserves the authoritative ownership-query fallback.
-        """
-        if self._service_owner != (self.session_id, bot_id, user_id):
-            return None
-        from ...task_turn_context import mint_task_turn_context
-
-        try:
-            return mint_task_turn_context(
-                session_id=self.session_id, bot_id=bot_id, user_id=user_id,
-                turn_id=turn_id, trigger_message_id=trigger_message_id,
-            )
-        except Exception:
-            from ..logging import get_service_logger
-
-            get_service_logger(__name__).warning("Could not sign committed chat reset context")
-            return None
-
-
-@dataclass
-class NativeSelectedHistory:
-    """One HTTP admission row and ONE capability for the native history window.
-
-    Never attached to a cached LLMBawt/MemoryClient, forwarded to inference, or
-    renewed from a stale row. An expired supplied token reaches the existing
-    service-envelope validation unchanged (and therefore fails closed).
-    """
-
-    owner: tuple[str, str, str]
-    capability: str | None
-    turn_id: str
-    trigger_message_id: str
-    _used: bool = False
-
-    @staticmethod
-    def _matches(request: Any, llm_bawt: Any, owner: tuple, *,
-                 bot_id: str, user_id: str, check_override: bool) -> bool:
-        # No normalization here: disagreement with routing/principals disables
-        # only the shortcut, never changes the destination or admission rules.
-        if (not isinstance(owner, tuple) or len(owner) != 3
-                or not all(isinstance(value, str) and value and value == value.strip() for value in owner)
-                or owner != (getattr(request, "session_id", None), bot_id, user_id)
-                or getattr(request, "bot_id", None) not in (None, bot_id)
-                or getattr(request, "user", None) not in (None, user_id)):
-            return False
-        if any(getattr(request, name, None) for name in (
-            "_internal_inter_bot_sender_id", "_internal_approval_claim",
-            "inter_bot_delivery_id", "inter_bot_turn_id", "inter_bot_bridge_request_id",
-            "inter_bot_claim_token", "inter_bot_timeout_seconds", "inter_bot_session_policy",
-            "inter_bot_seed_session_id", "inter_bot_reset_only", "inter_bot_typed_follow_up",
-            "parent_turn_id", "answered_question_id", "continuation_payload",
-        )):
-            return False
-        model_type = llm_bawt.client.model_definition.get("type")
-        if not model_type or model_type in ("agent_backend", "claude-code"):
-            return False
-        if check_override and getattr(llm_bawt, "_session_id_override", None) != owner[0]:
-            return False
-        history = getattr(llm_bawt, "history_manager", None)
-        backend = getattr(history, "_db_backend", None)
-        # Unknown adapters have no captured owner; a request alone cannot attest
-        # one. The MCP adapter exposes its immutable ServicePrincipal here.
-        if (getattr(backend, "bot_id", None), getattr(backend, "user_id", None)) != owner[1:]:
-            return False
-        for target in (llm_bawt, history):
-            if (getattr(target, "bot_id", bot_id), getattr(target, "user_id", user_id)) != owner[1:]:
-                return False
-        memory_client = getattr(backend, "_memory_client", None)
-        if memory_client is not None:
-            from ...bot_access.service import ServicePrincipal
-
-            principal = getattr(memory_client, "_service_principal", None)
-            if (not isinstance(principal, ServicePrincipal)
-                    or (principal.bot_id, principal.user_id) != owner[1:]
-                    or (memory_client.bot_id, memory_client.user_id) != owner[1:]):
-                return False
-        return True
-
-    @classmethod
-    def take(cls, request: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
-             turn_id: str, trigger_message_id: str, is_agent_backend: bool,
-             admission_claim: Any) -> NativeSelectedHistory | None:
-        """Consume after effective model/tuple and ordinary admission resolve."""
-        owner = getattr(request, "_http_selected_session_owner", None)
-        request._http_selected_session_owner = None
-        if (is_agent_backend or admission_claim is not None
-                or not cls._matches(request, llm_bawt, owner,
-                                    bot_id=bot_id, user_id=user_id, check_override=False)):
-            return None
-        from ...task_turn_context import mint_task_turn_context
-
-        try:
-            capability = mint_task_turn_context(
-                session_id=owner[0], bot_id=bot_id, user_id=user_id,
-                turn_id=turn_id, trigger_message_id=trigger_message_id,
-            )
-        except Exception:
-            from ..logging import get_service_logger
-
-            get_service_logger(__name__).warning("Could not sign HTTP selected history context")
-            capability = None  # never retried
-        return cls(owner, capability, turn_id, trigger_message_id)
-
-    def history_context(self, request: Any, llm_bawt: Any, *,
-                        bot_id: str, user_id: str, turn_id: str, trigger_message_id: str):
-        """Validate the actual destination as the one history window opens."""
-        from ...bot_access.service import bind_service_turn
-
-        valid = (
-            not self._used
-            and (turn_id, trigger_message_id) == (self.turn_id, self.trigger_message_id)
-            and self._matches(request, llm_bawt, self.owner,
-                              bot_id=bot_id, user_id=user_id, check_override=True)
-        )
-        self._used = True
-        return bind_service_turn(self.capability if valid else None,
-                                 _native_selected=valid and self.capability is not None)
 
 
 class NewSessionExecution:
@@ -268,18 +142,9 @@ class NewSessionExecution:
                 bot_id=bot_id, user_id=user_id, seed_size=seed["stats"].get("seed_size"),
                 delivered=True,
             )
-        # Rotation parameters come from the backend's captured owner, not the
-        # request. Only that exact owner can attest the committed successor.
-        # Unknown adapters retain the secure per-write ownership lookup.
-        owner = (
-            (successor, bot_id, user_id)
-            if (getattr(backend, "bot_id", None), getattr(backend, "user_id", None))
-            == (bot_id, user_id) else None
-        )
         return PreparedChatSession(
             session_id=successor,
             follow_up=NewSessionExecution.typed_follow_up(user_prompt),
-            _service_owner=owner,
             confirmation=NewSessionExecution._chat_confirmation(backend, successor),
         )
 
@@ -383,13 +248,8 @@ class NewSessionExecution:
                 "idle-gap new session for chat bot=%s after %ss -> %s",
                 bot_id, int(decision.idle_seconds or 0), successor,
             )
-        owner = (
-            (successor, bot_id, user_id)
-            if (getattr(backend, "bot_id", None), getattr(backend, "user_id", None))
-            == (bot_id, user_id) else None
-        )
         return PreparedChatSession(
-            session_id=successor, follow_up=user_prompt, _service_owner=owner,
+            session_id=successor, follow_up=user_prompt,
             auto_new=decision,
         )
 

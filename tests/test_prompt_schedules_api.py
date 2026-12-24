@@ -281,7 +281,7 @@ async def test_real_tool_http_transport_sets_creator_and_lists_renames(client, m
 
     monkeypatch.setattr(httpx, "AsyncClient",
                         lambda **kwargs: original_client(transport=httpx.MockTransport(transport), **kwargs))
-    monkeypatch.setattr(schedule_tools, "_caller", lambda args: SimpleNamespace(bot_id="al", user_id="test"))
+    monkeypatch.setattr(schedule_tools, "_caller", lambda: SimpleNamespace(bot_id="al", user_id="test"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda *args: None)
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: None)
     created = json.loads(await schedule_tools.schedule_wakeup(message="Offline callback", in_minutes=60))

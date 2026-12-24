@@ -50,6 +50,7 @@ def test_summary_compaction_preserves_source_identity():
     manager = object.__new__(HistoryManager)
     manager.messages = [Message("summary", "Earlier discussion", timestamp=1.0, db_id="original-id")]
     manager.config = SimpleNamespace(SYSTEM_MESSAGE="System")
+    manager.bot_id, manager._db_backend = "fixture", None
     manager._setting = lambda key, default: default
     summaries = manager.build_context_payload(delivery="seed").summary_messages
     assert summaries[0].db_id == "original-id"
@@ -112,7 +113,7 @@ def client(database, monkeypatch):
     async def get_session(session_id, **_):
         with database.connect() as conn:
             row = conn.execute(text("SELECT * FROM sessions WHERE id=:id"), {"id": session_id}).mappings().first()
-        return {**row, "started_at": "2026-10-01 01:00:00", "session_metadata": json.loads(row["session_metadata"])} if row else None
+        return {**row, "started_at": "2026-10-01T01:00:00+00:00", "session_metadata": json.loads(row["session_metadata"])} if row else None
     storage = SimpleNamespace(engine=database, get_session=get_session)
     monkeypatch.setattr(routes, "get_storage", lambda: storage)
     monkeypatch.setattr(sessions, "get_storage", lambda: storage)

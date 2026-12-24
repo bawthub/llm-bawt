@@ -23,37 +23,11 @@ read_router = APIRouter()
 mutation_router = APIRouter(dependencies=[Depends(require_mutation_service_token)])
 log = get_service_logger(__name__)
 
-def _fetch_attachments_via_shared_engine(
-    config,
-    bot_id: str,
-    message_ids: list[str],
-) -> dict[str, list[dict]]:
-    """Direct-SQL read of the bot's messages-partition ``attachments`` column.
 
-    The route normally calls into ``PostgreSQLMemoryBackend.get_attachments_for_message_ids``
-    via the embedded short-term manager, but MCP-server-mode deployments
-    have no backend handle. This helper bypasses MCP and reads through
-    the process-wide shared engine instead — same data, one round-trip,
-    no new RPC. Returns the same ``{message_id: [refs]}`` shape.
-    """
-    from sqlalchemy import text
-    from ...media.assets import _build_engine
-    from ...memory.postgresql import MESSAGES_PARENT, partition_name
-
-    engine = _build_engine(config)
-    if engine is None:
-        return {mid: [] for mid in message_ids}
-
-    table = partition_name(MESSAGES_PARENT, bot_id)
-    sql = text(f"SELECT id, attachments FROM {table} WHERE id = ANY(:ids)")
-    result: dict[str, list[dict]] = {mid: [] for mid in message_ids}
-    with engine.connect() as conn:
-        rows = conn.execute(sql, {"ids": list(message_ids)}).mappings().all()
-        for row in rows:
-            refs = row.get("attachments") or []
-            if isinstance(refs, list):
-                result[row["id"]] = list(refs)
-    return result
+def _history_backend(service, bot_id: str):
+    """The bot's message store, or None when there is no database."""
+    client = service.get_memory_client(bot_id)
+    return client.get_short_term_manager()._backend if client else None
 
 
 def _hydrate_attachments_for_page(
@@ -78,26 +52,11 @@ def _hydrate_attachments_for_page(
     if not message_ids:
         return {}
 
-    # In embedded mode the short-term manager wraps a
-    # PostgreSQLMemoryBackend we can call directly. In MCP-server mode
-    # the manager has no ``_backend`` handle, so we fall back to a thin
-    # direct SQL read against ``{bot}_messages.attachments`` using the
-    # process-wide shared engine — same DB, just bypassing the MCP RPC
-    # layer for this one read-only lookup. Both paths return the same
-    # ``{message_id: [refs]}`` shape so downstream enrichment is unchanged.
     try:
-        client = service.get_memory_client(bot_id)
-        if not client:
+        backend = _history_backend(service, bot_id)
+        if backend is None:
             return {mid: [] for mid in message_ids}
-        manager = client.get_short_term_manager()
-        backend = getattr(manager, "_backend", None)
-
-        if backend is not None:
-            raw_refs_by_msg = backend.get_attachments_for_message_ids(message_ids)
-        else:
-            raw_refs_by_msg = _fetch_attachments_via_shared_engine(
-                service.config, bot_id, message_ids
-            )
+        raw_refs_by_msg = backend.get_attachments_for_message_ids(message_ids)
     except Exception as e:
         log.warning("Failed to load attachment refs for history page: %s", e)
         return {mid: [] for mid in message_ids}
@@ -120,35 +79,6 @@ def _hydrate_attachments_for_page(
         return {mid: [] for mid in message_ids}
 
     return {s["_mid"]: s.get("attachments") or [] for s in shells}
-
-
-def _fetch_reasoning_via_shared_engine(
-    config,
-    bot_id: str,
-    message_ids: list[str],
-) -> dict[str, str | None]:
-    """Direct-SQL read of the bot's messages-partition ``reasoning`` column (TASK-301).
-
-    Mirror of ``_fetch_attachments_via_shared_engine`` for the reasoning column —
-    used when the short-term manager has no embedded backend handle. Returns
-    ``{message_id: reasoning_or_None}``.
-    """
-    from sqlalchemy import text
-    from ...media.assets import _build_engine
-    from ...memory.postgresql import MESSAGES_PARENT, partition_name
-
-    engine = _build_engine(config)
-    if engine is None:
-        return {mid: None for mid in message_ids}
-
-    table = partition_name(MESSAGES_PARENT, bot_id)
-    sql = text(f"SELECT id, reasoning FROM {table} WHERE id = ANY(:ids)")
-    result: dict[str, str | None] = {mid: None for mid in message_ids}
-    with engine.connect() as conn:
-        rows = conn.execute(sql, {"ids": list(message_ids)}).mappings().all()
-        for row in rows:
-            result[row["id"]] = row.get("reasoning")
-    return result
 
 
 def _hydrate_turn_meta_for_page(
@@ -253,37 +183,10 @@ def _hydrate_interrupt_anchors_for_page(
         return {}
 
     try:
-        client = service.get_memory_client(bot_id)
-        if not client:
+        backend = _history_backend(service, bot_id)
+        if backend is None:
             return {mid: None for mid in message_ids}
-        manager = client.get_short_term_manager()
-        backend = getattr(manager, "_backend", None)
-        if backend is not None:
-            return backend.get_interrupt_anchors_for_message_ids(message_ids)
-
-        from sqlalchemy import text
-        from ...media.assets import _build_engine
-        from ...memory.postgresql import MESSAGES_PARENT, partition_name
-
-        engine = _build_engine(service.config)
-        if engine is None:
-            return {mid: None for mid in message_ids}
-        table = partition_name(MESSAGES_PARENT, bot_id)
-        result: dict[str, tuple[str, int | None] | None] = {mid: None for mid in message_ids}
-        with engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    f"SELECT id, interrupt_source_message_id, interrupt_content_offset "
-                    f"FROM {table} WHERE id = ANY(:ids)"
-                ),
-                {"ids": message_ids},
-            ).mappings().all()
-        for row in rows:
-            source_id = row.get("interrupt_source_message_id")
-            offset = row.get("interrupt_content_offset")
-            if source_id:
-                result[str(row["id"])] = (str(source_id), offset if isinstance(offset, int) and offset >= 0 else None)
-        return result
+        return backend.get_interrupt_anchors_for_message_ids(message_ids)
     except Exception as exc:
         log.warning("Failed to load interrupt anchors for history page: %s", exc)
         return {mid: None for mid in message_ids}
@@ -299,22 +202,17 @@ def _hydrate_reasoning_for_page(
     Returns ``{message_id: reasoning_or_None}``. One focused read of a column
     the canonical ``get_messages`` path drops so reasoning never re-enters LLM
     context; the chat UI uses it to restore the collapsed "Thought process" lane
-    on reload. Embedded mode reads via the backend; server mode falls back to the
-    shared engine — same shape either way.
+    on reload.
     """
     message_ids = [str(m.get("id")) for m in page_messages if m.get("id")]
     if not message_ids:
         return {}
 
     try:
-        client = service.get_memory_client(bot_id)
-        if not client:
+        backend = _history_backend(service, bot_id)
+        if backend is None:
             return {mid: None for mid in message_ids}
-        manager = client.get_short_term_manager()
-        backend = getattr(manager, "_backend", None)
-        if backend is not None:
-            return backend.get_reasoning_for_message_ids(message_ids)
-        return _fetch_reasoning_via_shared_engine(service.config, bot_id, message_ids)
+        return backend.get_reasoning_for_message_ids(message_ids)
     except Exception as e:
         log.warning("Failed to load reasoning for history page: %s", e)
         return {mid: None for mid in message_ids}
@@ -403,12 +301,7 @@ def _load_sorted_visible_messages(
     if not client:
         raise HTTPException(status_code=503, detail="Memory service unavailable")
 
-    # TASK-251: forward the thread filter ONLY when set, so client doubles /
-    # adapters without the parameter keep working on the continuous path.
-    if session_id:
-        messages = client.get_messages(since_seconds=None, session_id=session_id)
-    else:
-        messages = client.get_messages(since_seconds=None)
+    messages = client.get_messages(session_id=session_id or None)
     from ...message_authorship import is_visible_message
 
     visible = [m for m in messages if is_visible_message(m)]
@@ -484,8 +377,8 @@ def _load_window_via_sql(
     if engine is None:
         return None
 
-    from ...memory.ownership import not_private_sql
-    from .history_scope import owned_message_scope
+    from ...memory.read_scope import not_private_sql
+    from ...memory.read_scope import owned_message_scope
 
     table = partition_name(MESSAGES_PARENT, bot_id)
     columns = (
@@ -883,7 +776,7 @@ def clear_history(
 def _clear_user_history(service, bot_id: str, user_id: str) -> HistoryClearResponse:
     """Clear one user's threads (messages and rolling summaries) of a bot.
 
-    Matches the user-bound ``messages_clear`` contract (TASK-2279).
+    Only the threads this user owns; other users' threads stay (TASK-2279).
     """
     owner = user_id.strip()
     if not owner:

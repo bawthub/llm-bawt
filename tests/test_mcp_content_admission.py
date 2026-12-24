@@ -14,7 +14,6 @@ from sqlalchemy.pool import StaticPool
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt import task_turn_context as codec
 from llm_bawt.bot_access import BotPolicyResolver
-from llm_bawt.bot_access import service as service_codec
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn, _writes
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP, label_external_result
@@ -34,7 +33,6 @@ class Resolver:
 def setup(monkeypatch):
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(codec, "_get_fernet", lambda: signer)
-    monkeypatch.setattr(service_codec, "_get_fernet", lambda: signer)
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False},
     )

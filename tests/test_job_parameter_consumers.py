@@ -43,8 +43,6 @@ def test_history_worker_forwards_controls_and_keeps_model_provenance(monkeypatch
     )
     service._get_background_client = Mock(return_value=(object(), "served-model"))
     service._llm_bawt_cache = {}
-    monkeypatch.setattr("llm_bawt.memory.summarization_limits.resolve_summarization_limits",
-                        lambda *a: (8000, 4000))
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda *a: SimpleNamespace(
         get_bot=lambda bot: None, get_default_bot=lambda: None,
     ))
@@ -78,11 +76,11 @@ def test_history_activity_probe_uses_the_same_local_controls_as_worker(monkeypat
         "model": "shared-model", "session_gap_seconds": 3600, "min_messages_per_session": 2,
         "protected_recent_turns": 3, "trigger_tokens": 12000,
     })
-    processor = SimpleNamespace(config=config, _resolve_request_model=lambda *a, **kw: ("resolved-model", None))
+    processor = SimpleNamespace(config=config)
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda *a: SimpleNamespace(
         get_bot=lambda bot: None, get_default_bot=lambda: None,
     ))
-    monkeypatch.setattr("llm_bawt.service.scheduler.RuntimeSettingsResolver",
+    monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver",
                         lambda **kw: SimpleNamespace(resolve=lambda key, fallback: fallback))
     captured = {}
 

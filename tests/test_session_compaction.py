@@ -15,6 +15,7 @@ from llm_bawt.service.tasks import TaskType
 from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from llm_bawt.utils.history import HistoryManager
 from llm_bawt.utils.token_estimate import estimate_message_tokens
+from tests.context_rows import context_rows
 
 
 class _Client:
@@ -60,11 +61,11 @@ def test_compaction_lets_raw_grow_past_history_tokens_unchanged():
     hm = _history({"history_tokens": 200})
     hm.messages = list(pool)
 
-    sliding = hm.get_context_messages(max_tokens=100_000)
+    sliding = context_rows(hm, max_tokens=100_000)
     assert sliding[1].content != pool[0].content  # fixed window drops the start
 
-    hm.compaction = CompactionWindow(threshold=raw_tokens + 100, target=raw_tokens // 2)
-    grown = hm.get_context_messages(max_tokens=100_000)
+    window = CompactionWindow(threshold=raw_tokens + 100, target=raw_tokens // 2)
+    grown = context_rows(hm, max_tokens=100_000, compaction=window)
     raw = [m for m in grown if m.role in ("user", "assistant")]
     assert raw[0].content == pool[0].content and len(raw) == len(pool)
     assert hm.last_assembly["compact_threshold"] == raw_tokens + 100
@@ -110,11 +111,11 @@ def test_current_thread_summaries_are_not_capped_by_count():
     hm = _history({"history_tokens": 100_000, "summary_count": 2})
     hm.messages = summaries + _turns(3)
 
-    capped = [m for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+    capped = [m for m in context_rows(hm, max_tokens=100_000) if m.role == "summary"]
     assert len(capped) == 2
 
-    hm.compaction = CompactionWindow(threshold=50_000, target=20_000)
-    kept = [m.content for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+    window = CompactionWindow(threshold=50_000, target=20_000)
+    kept = [m.content for m in context_rows(hm, max_tokens=100_000, compaction=window) if m.role == "summary"]
     assert sum("current" in c for c in kept) == 4
     assert sum("old" in c for c in kept) == 0  # older threads keep the count cap
 
@@ -166,18 +167,6 @@ def test_turn_end_pins_the_thread_the_turn_wrote_to():
     assert service.submitted[0].payload["session_id"] == "written-thread"
 
 
-def test_server_mode_adapter_records_the_thread_it_wrote_to():
-    from llm_bawt.mcp_server.client_short_term import _MCPShortTermManager
-
-    client = SimpleNamespace(
-        add_message=lambda **kw: SimpleNamespace(id="m1", session_id="server-thread"),
-        _service_principal=SimpleNamespace(bot_id="sample", user_id="person"),
-    )
-    adapter = _MCPShortTermManager(client)
-    assert adapter.add_message("assistant", "hi") == "m1"
-    assert adapter.last_write_session_id == "server-thread"
-
-
 def test_turn_end_skips_a_pool_under_the_threshold():
     service = _Service()
     service._maybe_compact_history(_turn(CompactionWindow(10**9, 10)), bot_id="sample",
@@ -196,9 +185,9 @@ def test_raw_cap_is_the_threshold_even_when_history_tokens_is_larger():
     raw_tokens = raw_conversation_tokens(pool)
     hm = _history({"history_tokens": raw_tokens * 10})
     hm.messages = list(pool)
-    hm.compaction = CompactionWindow(threshold=raw_tokens // 2, target=raw_tokens // 4)
+    window = CompactionWindow(threshold=raw_tokens // 2, target=raw_tokens // 4)
 
-    raw = [m for m in hm.get_context_messages(max_tokens=100_000)
+    raw = [m for m in context_rows(hm, max_tokens=100_000, compaction=window)
            if m.role in ("user", "assistant")]
 
     assert sum(estimate_message_tokens(m.content) for m in raw) <= raw_tokens // 2
@@ -209,8 +198,8 @@ def test_newest_turn_survives_a_tiny_threshold():
     pool = _turns(3, words=400)
     hm = _history({})
     hm.messages = list(pool)
-    hm.compaction = CompactionWindow(threshold=5, target=2)
-    raw = [m.content for m in hm.get_context_messages(max_tokens=100_000)
+    window = CompactionWindow(threshold=5, target=2)
+    raw = [m.content for m in context_rows(hm, max_tokens=100_000, compaction=window)
            if m.role in ("user", "assistant")]
     assert pool[-1].content in raw
 
@@ -241,9 +230,9 @@ def test_a_new_session_starts_at_the_history_tokens_window():
         m.db_id = f"n{m.db_id}"
     hm = _history({"history_tokens": 300})
     hm.messages = earlier + later
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = [m for m in hm.get_context_messages(max_tokens=10**6)
+    raw = [m for m in context_rows(hm, max_tokens=10**6, compaction=window)
            if m.role in ("user", "assistant")]
 
     assert sum(estimate_message_tokens(m.content) for m in raw) <= 300
@@ -256,9 +245,9 @@ def test_the_current_session_still_grows_past_history_tokens():
     current = _turns(20, session="t2", start=1_000.0 + 12 * 3600)
     hm = _history({"history_tokens": 200})
     hm.messages = earlier + current
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+    raw = [m.content for m in context_rows(hm, max_tokens=10**6, compaction=window)
            if m.role in ("user", "assistant")]
 
     assert raw == [m.content for m in current]
@@ -277,9 +266,9 @@ def test_a_typed_new_session_starts_at_the_window_and_hides_its_bookkeeping():
         m.db_id = f"n{m.db_id}"
     hm = _history({"history_tokens": 300})
     hm.messages = grown + reset + after
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = [m for m in hm.get_context_messages(max_tokens=10**6)
+    raw = [m for m in context_rows(hm, max_tokens=10**6, compaction=window)
            if m.role in ("user", "assistant")]
 
     assert hm.last_assembly["raw_cap"] == 300
@@ -295,7 +284,7 @@ def test_a_past_new_with_a_message_reads_as_the_message():
         Message("user", "and the budget?", timestamp=3.0, db_id="u", session_id="t2"),
     ]
 
-    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+    raw = [m.content for m in context_rows(hm, max_tokens=10**6)
            if m.role in ("user", "assistant")]
 
     assert raw == ["plan the trip", "Sure.", "and the budget?"]
@@ -307,7 +296,7 @@ def test_the_in_flight_new_reaches_its_turn_as_typed():
     hm = _history({"history_tokens": 10_000})
     hm.messages = [Message("user", "/new hello", timestamp=1.0, db_id="n", session_id="t2")]
 
-    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6) if m.role == "user"]
+    raw = [m.content for m in context_rows(hm, max_tokens=10**6) if m.role == "user"]
 
     assert raw == ["/new hello"]
 
@@ -319,9 +308,9 @@ def test_the_current_session_comes_from_the_active_session_when_unpinned():
     hm = _history({"history_tokens": 200})
     hm._db_backend = SimpleNamespace(get_active_session=lambda: {"id": "t2"})
     hm.messages = earlier + current + [in_flight]
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+    raw = [m.content for m in context_rows(hm, max_tokens=10**6, compaction=window)
            if m.role in ("user", "assistant")]
 
     assert raw == [m.content for m in current] + ["next"]
@@ -335,8 +324,8 @@ def test_an_earlier_conversations_summaries_keep_the_count_cap():
     ]
     hm = _history({"history_tokens": 100_000, "summary_count": 1})
     hm.messages = earlier + _turns(3, session="t2", start=10 + 12 * 3600)
-    hm.compaction = CompactionWindow(threshold=50_000, target=20_000)
+    window = CompactionWindow(threshold=50_000, target=20_000)
 
-    kept = [m for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+    kept = [m for m in context_rows(hm, max_tokens=100_000, compaction=window) if m.role == "summary"]
 
     assert len(kept) == 1

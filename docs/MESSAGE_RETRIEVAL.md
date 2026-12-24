@@ -6,7 +6,7 @@ partition it may read. `messages_find` returns compact cards, not transcripts.
 read-only and budgeted, and they answer the same way for "denied" as for
 "does not exist".
 
-Code: `src/llm_bawt/retrieval/{find,find_query,context,handles}.py`, tool
+Code: `src/llm_bawt/retrieval/{query,ranked,find,context,handles}.py`, tool
 adapters in `src/llm_bawt/mcp_server/find_tools.py`. Tests:
 `tests/test_messages_find_pg.py`, `tests/test_messages_context_pg.py`.
 
@@ -67,8 +67,10 @@ Arguments: `query`, `bot`, `speaker` (`user` | `bot` | `delivery`), `since`,
   page (up to 4 pages).
 
 **Query ladder.** The query is parsed into identifier tokens (task ids, SHAs,
-paths, snake_case, versions, camelCase) and words. Identifiers match as
-case-insensitive substrings, words by stem. Rungs are tried in order
+paths, snake_case, versions, camelCase, email addresses, quoted text) and
+words. Identifiers match as case-insensitive substrings, words by stem; an id
+or version never matches a longer number (`TASK-1281` is not `TASK-12810`).
+Every message search reads a query this way (`retrieval/query.py`). Rungs are tried in order
 (`exact_all`, `exact_any`, `parts`, `parts_loose`, `words`, `words_loose`);
 the first rung with matches is the primary, and it alone defines `total` and
 the facets. Later rungs only fill spare space with labelled cards.

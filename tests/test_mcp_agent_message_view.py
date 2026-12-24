@@ -1,8 +1,8 @@
 """TASK-1320: agent-facing message tools drop ``avatar_render``; messages_find takes Nh/Nd.
 
 The MCP message tools return storage rows with an ``author`` display envelope.
-Agents get it without the base64 ``avatar_render``; the app's verified service
-client (REST ``/v1/history``, ``/v1/memory/message`` → UI) keeps it.
+Agents get it without the base64 ``avatar_render``; the app reads the rows
+themselves (REST ``/v1/history``, ``/v1/memory/message`` → UI) and keeps it.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _row(message_id: str = "m1") -> dict:
 
 
 def _access(kind: str):
-    caller = TrustedCaller("fixture_bot", None if kind == "service" else "fixture_user", kind)
+    caller = TrustedCaller("fixture_bot", "fixture_user", kind)
     return BotPolicyResolver._compile(
         [{"slug": "fixture_bot", "include_in_global_search": True}], caller)
 
@@ -49,6 +49,7 @@ def storage(monkeypatch):
         return [_row("m1"), _row("m2")]
 
     async def get_message_by_id(**kwargs):
+        history_calls.append(kwargs)
         return {"message": _row("m2"), "before": [_row("m1")], "after": [_row("m3")]}
 
     fake = SimpleNamespace(search_all_messages=search_all_messages, get_messages=get_messages,
@@ -64,10 +65,12 @@ def _call_all(kind: str | None) -> list:
             # Ordinary history reads now require an owned caller even on public bots.
             with pytest.raises(BotAccessError, match="caller_unavailable"):
                 await tools.get_messages(bot_id="fixture_bot")
+            with pytest.raises(BotAccessError, match="caller_unavailable"):
+                await tools.get_message_by_id(bot_id="fixture_bot", message_id="m2")
         else:
             results.append(await tools.get_messages(bot_id="fixture_bot"))
-        results.append(await tools.get_message_by_id(
-            bot_id="fixture_bot", message_id="m2", before=1, after=1))
+            results.append(await tools.get_message_by_id(
+                bot_id="fixture_bot", message_id="m2", before=1, after=1))
         return results
     if kind is None:
         return asyncio.run(run())
@@ -93,22 +96,14 @@ def _authors(value) -> list[dict]:
 def test_agent_callers_get_no_avatar_render_but_keep_display_fields(storage, kind):
     results = _call_all(kind)
     authors = [a for result in results for a in _authors(result)]
-    assert len(authors) == (1 + 3 if kind is None else 1 + 2 + 3)
+    assert len(authors) == (1 if kind is None else 1 + 2 + 3)
     assert [call["user_id"] for call in storage.history_calls] == (
-        [] if kind is None else ["fixture_user"])
+        [] if kind is None else ["fixture_user"] * 2)
     for author in authors:
         assert "avatar_render" not in author
         assert (author["display_name"], author["color"], author["avatar"]) == (
             "Fixture", "#123456", "https://example.test/a.png")
     assert RENDER not in json.dumps(results)
-
-
-def test_service_caller_keeps_avatar_render_for_rest_and_ui(storage):
-    results = _call_all("service")
-    authors = [a for result in results for a in _authors(result)]
-    assert len(authors) == 6
-    assert [call["user_id"] for call in storage.history_calls] == [None]
-    assert all(author["avatar_render"] == RENDER for author in authors)
 
 
 def test_for_agent_never_mutates_storage_rows():
@@ -149,8 +144,8 @@ def test_find_time_rejects_out_of_range_and_unknown(value):
 @pytest.mark.parametrize("field", ["since", "until"])
 @pytest.mark.parametrize("bad", ["yesterday", "", "  ", "nan", float("inf"), "0h"])
 def test_bad_time_answer_names_the_field_and_accepted_formats(monkeypatch, field, bad):
-    monkeypatch.setattr(find_tools, "trusted_caller",
-                        lambda name, arguments: SimpleNamespace(kind="service", bot_id="b", user_id=None))
+    caller = TrustedCaller("b", "u", "turn")
+    monkeypatch.setattr(find_tools, "_caller", lambda: (caller, None))
 
     def no_search():
         raise AssertionError("a bad time must answer before any search runs")

@@ -16,7 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from llm_bawt.service.http_errors import internal_error
 from llm_bawt.service.routes import history_search
@@ -153,20 +154,20 @@ def test_internal_error_hides_text_and_logs_it(caplog):
     assert record.exc_info and record.exc_info[1] is exc
 
 
-@pytest.mark.parametrize("route", [history_search.search_history, history_search.search_history_get])
-def test_history_search_delegated_failure_hides_db_details(route, monkeypatch, caplog):
-    """Both methods hand their catch-all to a shared helper (Codex, TASK-1565 review)."""
-    def fail(**_kwargs):
+def test_history_search_failure_hides_db_details(monkeypatch):
+    async def fail(*_args, **_kwargs):
         raise RuntimeError(LEAK)
 
-    monkeypatch.setattr(history_search, "_run_history_search_route", fail)
-    with caplog.at_level(logging.ERROR, logger="llm_bawt.service.http_errors"):
-        with pytest.raises(HTTPException) as caught:
-            route(query="needle", bot_id="example", limit=5, before=None, since=None, until=None)
+    monkeypatch.setattr("llm_bawt.mcp_server.storage.get_storage",
+                        lambda: SimpleNamespace(search_messages_operator=fail))
+    app = FastAPI()
+    app.include_router(history_search.router)
+    with TestClient(app) as client:
+        response = client.post("/v1/history/search_all", params={"query": "needle"})
 
-    assert caught.value.status_code == 500
-    assert re.fullmatch(r"Internal error \(RuntimeError, ref [0-9a-f]{8}\); see the app log", caught.value.detail)
-    assert "needle" in caplog.records[-1].getMessage() and LEAK in caplog.records[-1].getMessage()
+    assert response.status_code == 500
+    assert re.fullmatch(r"Internal error \(RuntimeError, ref [0-9a-f]{8}\); see the app log",
+                        response.json()["detail"])
 
 
 def test_memory_stats_db_failure_keeps_500_without_db_details(monkeypatch):

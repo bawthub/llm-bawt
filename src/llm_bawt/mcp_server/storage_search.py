@@ -103,19 +103,18 @@ class StorageSearchMixin:
         A failed search raises ``source_unavailable``; ``[]`` always means
         no match.
         """
-        from llm_bawt.mcp_server.message_search import CrossBotMessageSearcher
+        from llm_bawt.retrieval.ranked import CallerMessageScope, CrossBotMessageSearcher
 
         scope = (await self._aggregate_access()).aggregate_scope(bot_id or None)
-        names = {p.partition: p.bot_id for p in scope.partitions}
         try:
             searcher = CrossBotMessageSearcher(
                 self._require_engine(),
                 lambda rows, source: self.hydrate_message_authors(rows, bot_id=source),
             )
-            rows = await asyncio.to_thread(
-                searcher.search_fts,
+            return await asyncio.to_thread(
+                searcher.search,
                 query,
-                partitions=frozenset(names),
+                CallerMessageScope(scope.partitions),
                 n_results=n_results,
                 role_filter=role_filter,
                 sort_by=sort_by,
@@ -125,9 +124,6 @@ class StorageSearchMixin:
         except Exception as e:
             logger.error("search_all_messages failed: %s", e)
             raise BotAccessError("source_unavailable") from None
-        for row in rows:
-            row["source"] = names[row["source"]]
-        return rows
 
     async def search_messages_operator(
         self,
@@ -148,16 +144,16 @@ class StorageSearchMixin:
         backend failure raises :class:`BotAccessError` instead of returning an
         empty or unrestricted result. Rows carry ``author_class``.
 
-        ``mode="fts"`` uses Postgres FTS through :class:`FtsQuery`: words
-        match by stem with stop-words dropped; identifiers (``TASK-241``,
-        ``snake_case``, paths) and quoted text match as phrases, hex runs as
-        commit-SHA prefixes. ``mode="trgm"`` treats content as a flat
+        ``mode="fts"`` matches as every message search does
+        (:mod:`llm_bawt.retrieval.query`): words by stem with stop-words
+        dropped; identifiers (``TASK-241``, ``snake_case``, paths, SHAs) and
+        quoted text as substrings. ``mode="trgm"`` treats content as a flat
         character sequence: ``ILIKE`` substring match ranked by trigram
         similarity, backed by the per-partition ``gin_trgm_ops`` indexes, so
         the query matches literally or not.
         """
         from llm_bawt.bot_access import BotPolicyResolver
-        from llm_bawt.mcp_server.message_search import (
+        from llm_bawt.retrieval.ranked import (
             CrossBotMessageSearcher,
             OperatorMessageScope,
         )
@@ -168,10 +164,10 @@ class StorageSearchMixin:
             scope = OperatorMessageScope.from_access(access, author=author, in_bot=in_bot)
             searcher = CrossBotMessageSearcher(engine, self._hydrate_operator_authors)
             return await asyncio.to_thread(
-                searcher.search_operator,
-                "trgm" if mode == "trgm" else "fts",
+                searcher.search,
                 query,
                 scope,
+                mode="trgm" if mode == "trgm" else "fts",
                 n_results=n_results,
                 role_filter=role_filter,
                 sort_by=sort_by,

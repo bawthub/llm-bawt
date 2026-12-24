@@ -26,10 +26,10 @@ _RESULTS = {
 }
 
 
-def _caller(bot_id: str, arguments: dict):
+def _caller(bot_id: str):
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("ui_navigate", arguments)
+        caller = trusted_caller()
     except BotAccessError:
         return "caller_unverified", None
     if caller is None or not getattr(caller, "user_id", None):
@@ -58,8 +58,6 @@ async def _publish(event: dict) -> str:
 async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None = None,
                       task: str | None = None) -> dict:
     """Move the user's app view to an in-app page beside your chat, or open a task card's popup in place."""
-    # The signed caller check binds the call exactly as made, before cleanup.
-    arguments = {"bot_id": bot_id, "path": path, "reason": reason, "task": task}
     bot_id = (bot_id or "").strip().lower()
     reason = (reason or "").strip() or None
     if not bot_id or len(bot_id) > 64:
@@ -78,7 +76,7 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
             return {"error": "give task=TASK-N for a card, or path as an in-app path such as /tasks?view=board"}
     if reason and len(reason) > nav.MAX_REASON:
         return {"error": f"reason must be at most {nav.MAX_REASON} characters"}
-    refusal, caller = await asyncio.to_thread(_caller, bot_id, arguments)
+    refusal, caller = await asyncio.to_thread(_caller, bot_id)
     if refusal:
         return {"error": refusal}
     event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref)

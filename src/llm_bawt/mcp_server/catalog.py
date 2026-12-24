@@ -17,18 +17,14 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent, Tool
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
 from .catalog_contracts import TOOL_SUMMARIES, tool_description
-from .bot_access import ToolBotAccess, invocation_context
-from .bot_access_identity import service_request, trusted_caller
-from .bot_access_manifest import APP_INTERNAL_TOOLS
+from .bot_access import ToolBotAccess
+from .bot_access_identity import trusted_caller
 from .content_provenance import ToolContentProvenance
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 
-APP_INTERNAL_ERROR = "Unknown tool: {name}"
 logger = logging.getLogger(__name__)
 
 # TASK-2970/2972: Claude Code defers every MCP tool behind ToolSearch unless
@@ -113,8 +109,8 @@ PRELOAD_RESOLVE_TIMEOUT = 2.0  # seconds; a slow DB keeps the last good list
 
 def _caller_bot() -> str | None:
     try:
-        caller = trusted_caller("tools/list", {})
-        if caller is not None and caller.kind != "service":
+        caller = trusted_caller()
+        if caller is not None:
             return caller.bot_id or None
     except Exception:
         pass  # bad/expired header: unknown caller
@@ -152,21 +148,6 @@ async def resolve_always_loaded() -> frozenset[str]:
         return _last_resolved.get(bot_id or "", always_loaded_tools(_code_default()))
     _last_resolved[bot_id or ""] = result
     return result
-
-
-def _app_service_call(name: str, arguments: dict) -> bool:
-    """Whether this call carries the app's own signed service principal."""
-    try:
-        caller = trusted_caller(name, arguments)
-    except Exception:
-        return False
-    return caller is not None and caller.kind == "service"
-
-# TASK-2873: app-internal tools. Bots never see or call them: messages_add
-# writes a history row, which a bot used as fake memory. The app's own writes
-# arrive over the signed service transport and still go through.
-SERVICE_ONLY_TOOLS = frozenset({"messages_add"})
-SERVICE_ONLY_ERROR = "Unknown tool"
 
 
 def _image_generation_ready() -> bool:
@@ -314,30 +295,19 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
     async def call_tool(self, name, arguments, context=None):
         public = dict(arguments or {})
         public.pop(MCP_CALL_CONTEXT_KEY, None)
-        if name in SERVICE_ONLY_TOOLS and not service_request():
-            raise ToolError(f"{SERVICE_ONLY_ERROR}: {name}")
-        if name in APP_INTERNAL_TOOLS and not _app_service_call(name, public):
-            raise ToolError(APP_INTERNAL_ERROR.format(name=name))
-        with invocation_context(name, public):
-            # Avoid doomed ASK cards. The registered callable checks again at
-            # execution, including approved execution's bypass of call_tool.
-            await self.bot_access.preflight(name, public)
-            await self.content_provenance.check(name, public, preflight=True)
-            result = compact_call_result(await super().call_tool(name, arguments, context))
-            return label_external_result(result, external_source(name))
+        # Avoid doomed ASK cards. The registered callable checks again at
+        # execution, including approved execution's bypass of call_tool.
+        await self.bot_access.preflight(name, public)
+        await self.content_provenance.check(name, public, preflight=True)
+        result = compact_call_result(await super().call_tool(name, arguments, context))
+        return label_external_result(result, external_source(name))
 
     async def call_approved_tool(self, name, arguments, **kwargs):
-        if name in APP_INTERNAL_TOOLS:  # never a bot's to request (TASK-2874)
-            raise ToolError(APP_INTERNAL_ERROR.format(name=name))
-        with invocation_context(name, arguments):
-            result = compact_call_result(await super().call_approved_tool(name, arguments, **kwargs))
-            return label_external_result(result, external_source(name))
+        result = compact_call_result(await super().call_approved_tool(name, arguments, **kwargs))
+        return label_external_result(result, external_source(name))
 
     async def list_tools(self) -> list[Tool]:
-        tools = [tool for tool in await super().list_tools()
-                 if tool.name not in APP_INTERNAL_TOOLS]
-        if not service_request():
-            tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
+        tools = await super().list_tools()
         unset = await unavailable_setup_tools()
         if unset:
             tools = [tool for tool in tools if tool.name not in unset]

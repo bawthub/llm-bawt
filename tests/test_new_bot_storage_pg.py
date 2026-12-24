@@ -10,10 +10,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
+from llm_bawt.mcp_server.client import MemoryClient
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, PARENT_TABLES, PostgreSQLMemoryBackend, partition_name
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.routes import settings as settings_routes
-from llm_bawt.service.routes.history_pages import _fetch_attachments_via_shared_engine
 from llm_bawt.service.routes.history_timeline_store import timeline_rows
 from llm_bawt.utils.db import get_shared_engine
 from tests.pg_isolation import require_test_db_config
@@ -38,6 +38,12 @@ def new_bot(private_app_pg):
             conn.execute(text("DELETE FROM bot_profiles WHERE slug=:bot"), {"bot": bot})
 
 
+def _attachments(rig, message_ids):
+    """The history page's own read: a client whose reads never create tables."""
+    manager = MemoryClient(rig.config, rig.bot).get_short_term_manager()
+    return manager._backend.get_attachments_for_message_ids(message_ids)
+
+
 def _timeline(rig):
     now = time.time()
     return timeline_rows(rig.engine, rig.table, rig.bot, "owner", None, "UTC",
@@ -53,7 +59,7 @@ def test_profile_row_alone_leaves_history_reads_failing(new_bot):
     with new_bot.engine.connect() as conn:
         assert conn.execute(text("SELECT to_regclass(:p)"), {"p": new_bot.table}).scalar() is None
     with pytest.raises(ProgrammingError, match="does not exist"):
-        _fetch_attachments_via_shared_engine(new_bot.config, new_bot.bot, ["m1"])
+        _attachments(new_bot, ["m1"])
     assert _timeline(new_bot) is not None
 
 
@@ -61,7 +67,7 @@ def test_created_bot_reads_empty_then_accepts_first_write(new_bot):
     asyncio.run(settings_routes._provision_bot_storage(SimpleNamespace(config=new_bot.config), new_bot.bot))
 
     assert _timeline(new_bot) is not None
-    assert _fetch_attachments_via_shared_engine(new_bot.config, new_bot.bot, ["m1"]) == {"m1": []}
+    assert _attachments(new_bot, ["m1"]) == {"m1": []}
     with new_bot.engine.connect() as conn:
         assert conn.execute(text(f"SELECT count(*) FROM {new_bot.table}")).scalar() == 0
         sessions = conn.execute(text("SELECT count(*) FROM sessions WHERE bot_id=:b"),

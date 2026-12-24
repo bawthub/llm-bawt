@@ -290,15 +290,13 @@ def test_default_timeline_is_exact_seven_local_days(monkeypatch):
 
 
 def test_scoped_timeline_dst_and_range_bounds():
-    from llm_bawt.service.routes.history_scope import local_day_bounds, owned_message_scope
+    from llm_bawt.service.routes.history_scope import local_day_bounds
 
     spring = local_day_bounds(date(2026, 3, 8), date(2026, 3, 8), "America/New_York")
     autumn = local_day_bounds(date(2026, 11, 1), date(2026, 11, 1), "America/New_York")
     assert spring[1] - spring[0] == 23 * 3600
     assert autumn[1] - autumn[0] == 25 * 3600
     assert spring[0] == _et_epoch(2026, 3, 8)
-    assert "owner.user_id = :user_id" in owned_message_scope()
-    assert "owner.bot_id = :bot_id" in owned_message_scope()
     with pytest.raises(HTTPException):
         local_day_bounds(date(2026, 1, 1), date(2026, 4, 1), "America/New_York")
 

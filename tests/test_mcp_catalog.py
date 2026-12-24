@@ -9,10 +9,9 @@ import tiktoken
 from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
-from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
 from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
-    ALWAYS_LOAD_META, PUBLISHED_FIELDS, SERVICE_ONLY_TOOLS, CatalogFastMCP,
+    ALWAYS_LOAD_META, PUBLISHED_FIELDS, CatalogFastMCP,
     always_loaded_tools, compact_schema, published_schema,
 )
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
@@ -31,14 +30,9 @@ def anyio_backend():
 async def test_catalog_covers_every_registered_tool_without_changing_validation():
     registered = await FastMCP.list_tools(mcp)
     assert set(TOOL_SUMMARIES) == {tool.name for tool in registered} | OPTIONAL_TOOLS
-    # TASK-2874: app-internal tools stay registered for the app but are never listed.
-    assert APP_INTERNAL_TOOLS <= {tool.name for tool in registered}
-    original = [tool for tool in registered if tool.name not in APP_INTERNAL_TOOLS]
     compact = await mcp.list_tools()
-    hidden = SERVICE_ONLY_TOOLS | APP_INTERNAL_TOOLS
-    visible = [tool for tool in original if tool.name not in hidden]
-    assert [tool.name for tool in visible] == [tool.name for tool in compact]
-    for before, after in zip(visible, compact, strict=True):
+    assert [tool.name for tool in registered] == [tool.name for tool in compact]
+    for before, after in zip(registered, compact, strict=True):
         assert after.input_schema == published_schema(after.name, compact_schema(before.input_schema))
         # Everything outside the presentation fields stays identical; _meta
         # carries only the core always-load flag (TASK-2970).
@@ -171,7 +165,7 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     import threading
     import llm_bawt.runtime_setting_resolution as rsr
 
-    def bad_caller(*_):
+    def bad_caller():
         raise RuntimeError("expired header")
     monkeypatch.setattr(catalog, "trusted_caller", bad_caller)
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting",
@@ -507,9 +501,7 @@ async def test_catalog_token_budgets():
     ("steps_set", ("ENTIRE", "deleting", "[]")),
     ("tasks_delete", ("Permanently", "CANCELLED")),
     ("projects_delete", ("Permanently", "unassigned")),
-    ("messages_clear", ("ALL", "Destructive")),
     ("messages_restore_ignored", ("ALL",)),
-    ("messages_remove_last_partial", ("does NOT verify partial",)),
     ("sessions_rotate", ("active thread",)),
     ("self_system_prompt", ("fully replace", "own")),
     ("self_model", ("persistently", "next turn", "when_idle")),
@@ -635,26 +627,6 @@ async def test_blocked_definition_reaches_task_write_tools():
 
 
 @pytest.mark.anyio
-async def test_messages_add_is_service_only(monkeypatch):
-    """TASK-2873: bots neither see nor call messages_add; the app's service path does."""
-    from mcp.server.mcpserver.exceptions import ToolError
-
-    from llm_bawt.mcp_server import bot_access_identity as identity
-    from llm_bawt.mcp_server import catalog as catalog_module
-
-    assert "messages_add" in SERVICE_ONLY_TOOLS
-    assert "messages_add" not in {tool.name for tool in await mcp.list_tools()}
-    with pytest.raises(ToolError, match="Unknown tool"):
-        await mcp.call_tool("messages_add", {"role": "assistant", "content": "x"})
-    token = identity._service_capability.set("signed-service-proof")
-    try:
-        assert catalog_module.service_request()
-        assert "messages_add" in {tool.name for tool in await mcp.list_tools()}
-    finally:
-        identity._service_capability.reset(token)
-
-
-@pytest.mark.anyio
 async def test_unknown_tools_remain_discoverable_and_callables_unchanged():
     server = CatalogFastMCP("test-catalog")
 
@@ -748,8 +720,7 @@ async def test_mcp_protocol_advertises_compact_catalog(monkeypatch):
         result = await session.list_tools()
     engine_factory.assert_called_once()
     listed = {tool.name for tool in result.tools}
-    assert not listed & APP_INTERNAL_TOOLS
-    assert listed | OPTIONAL_TOOLS | SERVICE_ONLY_TOOLS | APP_INTERNAL_TOOLS == set(TOOL_SUMMARIES)
+    assert listed | OPTIONAL_TOOLS == set(TOOL_SUMMARIES)
     task = next(t for t in result.tools if t.name == "tasks_create")
     assert "Details: bawthub-mcp/" in task.description
     assert "title" in task.input_schema["properties"]

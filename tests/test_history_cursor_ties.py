@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.service.routes import history_pages, history_search
+from llm_bawt.service.routes import history_pages
 
 
 @pytest.fixture
@@ -24,15 +24,11 @@ def history_client(monkeypatch):
 
     client = SimpleNamespace(get_messages=get_messages)
     service = SimpleNamespace(_default_bot="sample", get_memory_client=lambda bot: client)
-    for module in (history_pages, history_search):
-        monkeypatch.setattr(module, "get_service", lambda: service)
-        for name in (
-            "_hydrate_attachments_for_page",
-            "_hydrate_reasoning_for_page",
-            "_hydrate_turn_meta_for_page",
-        ):
-            monkeypatch.setattr(module, name, lambda *args: {})
+    monkeypatch.setattr(history_pages, "get_service", lambda: service)
     for name in (
+        "_hydrate_attachments_for_page",
+        "_hydrate_reasoning_for_page",
+        "_hydrate_turn_meta_for_page",
         "_hydrate_interrupt_anchors_for_page",
         "hydrate_scheduler_for_page",
         "hydrate_approver_notices_for_page",
@@ -41,24 +37,8 @@ def history_client(monkeypatch):
         monkeypatch.setattr(history_pages, name, lambda *args: {})
     app = FastAPI()
     app.include_router(history_pages.read_router)
-    app.include_router(history_search.router)
     with TestClient(app) as transport:
         yield transport, rows
-
-
-def test_orientation_cue_stays_in_history_but_not_in_search(history_client):
-    client, rows = history_client
-    content = "orientation cue"
-    rows.extend([
-        {"id": "setup", "role": "user", "timestamp": 98.0, "content": content,
-         "author": {"entity_type": "system", "entity_id": "setup-orientation"}},
-        {"id": "human", "role": "user", "timestamp": 99.0, "content": content,
-         "author": {"entity_type": "user", "entity_id": "setup-orientation"}},
-    ])
-    history = client.get("/v1/history").json()["messages"]
-    assert {"setup", "human"} <= {row["id"] for row in history}
-    matches = client.get("/v1/history/search", params={"query": content}).json()["messages"]
-    assert [row["id"] for row in matches] == ["human"]
 
 
 @pytest.mark.parametrize("direction", ["before", "after"])
@@ -86,29 +66,6 @@ def test_history_id_cursor_visits_timestamp_peers_once(history_client, direction
     assert flags == [True, True, False]
 
 
-@pytest.mark.parametrize("method", ["GET", "POST"])
-def test_search_id_cursor_visits_timestamp_peers_once(history_client, method):
-    client, _ = history_client
-    params = {"query": "match", "limit": 1}
-    visited = []
-    for expected_more in (True, True, False):
-        response = client.request(method, "/v1/history/search", params=params)
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["total_count"] == 3
-        assert len(body["messages"]) == 1
-        assert body["has_older"] == body["has_more"] == expected_more
-        mid = body["messages"][0]["id"]
-        visited.append(mid)
-        params["before"] = mid
-    assert visited == ["c", "b", "a"]
-
-
-@pytest.mark.parametrize("method,path", [
-    ("GET", "/v1/history"),
-    ("GET", "/v1/history/search"),
-    ("POST", "/v1/history/search"),
-])
 @pytest.mark.parametrize("before,expected", [
     ("100", []),
     ("1970-01-01T00:01:40Z", []),
@@ -117,9 +74,9 @@ def test_search_id_cursor_visits_timestamp_peers_once(history_client, method):
     ("a", []),
     ("b", ["a"]),
 ])
-def test_backward_boundaries_preserve_legacy_timestamps(history_client, method, path, before, expected):
+def test_backward_boundaries_preserve_legacy_timestamps(history_client, before, expected):
     client, _ = history_client
-    response = client.request(method, path, params={"query": "match", "limit": 0, "before": before})
+    response = client.get("/v1/history", params={"limit": 0, "before": before})
     assert response.status_code == 200, response.text
     body = response.json()
     assert [row["id"] for row in body["messages"]] == expected
@@ -142,39 +99,29 @@ def test_forward_boundaries_preserve_legacy_timestamps(history_client, after, ex
     assert not body["has_newer"] and not body["has_older"]
 
 
-@pytest.mark.parametrize("method,path", [
-    ("GET", "/v1/history"),
-    ("GET", "/v1/history/search"),
-    ("POST", "/v1/history/search"),
-])
 @pytest.mark.parametrize("before", ["hidden", "missing"])
-def test_hidden_or_unknown_id_cursor_still_rejected(history_client, method, path, before):
+def test_hidden_or_unknown_id_cursor_still_rejected(history_client, before):
     client, _ = history_client
-    response = client.request(method, path, params={"query": "match", "before": before})
+    response = client.get("/v1/history", params={"before": before})
     assert response.status_code == 400
     assert response.json()["detail"] == "Invalid cursor"
 
 
-@pytest.mark.parametrize("method,path,direction", [
-    ("GET", "/v1/history", "before"),
-    ("GET", "/v1/history", "after"),
-    ("GET", "/v1/history/search", "before"),
-    ("POST", "/v1/history/search", "before"),
-])
+@pytest.mark.parametrize("direction", ["before", "after"])
 @pytest.mark.parametrize("limit", [1, 2, 4])
-def test_entire_timestamp_group_can_span_multiple_pages(history_client, method, path, direction, limit):
+def test_entire_timestamp_group_can_span_multiple_pages(history_client, direction, limit):
     client, rows = history_client
     rows[:] = [
         {"id": f"msg-{index:02}", "role": "user", "content": "match", "timestamp": 100.0}
         for index in reversed(range(9))
     ]
     expected = sorted(row["id"] for row in rows)
-    params = {"query": "match", "limit": limit}
+    params = {"limit": limit}
     if direction == "after":
         params["after"] = "99"
     visited = []
     for _ in range(10):
-        response = client.request(method, path, params=params)
+        response = client.get("/v1/history", params=params)
         assert response.status_code == 200, response.text
         body = response.json()
         ids = [row["id"] for row in body["messages"]]
@@ -198,18 +145,3 @@ def test_message_id_resolution_stays_within_session_scope(history_client):
     assert [row["id"] for row in response.json()["messages"]] == ["a"]
     response = client.get("/v1/history", params={"session_id": "own", "before": "c"})
     assert response.status_code == 400
-
-
-@pytest.mark.parametrize("method", ["GET", "POST"])
-def test_search_cursor_stays_within_query_and_time_bounds(history_client, method):
-    client, _ = history_client
-    response = client.request(method, "/v1/history/search",
-                              params={"query": "match", "until": 100, "before": "b"})
-    assert response.status_code == 200
-    assert [row["id"] for row in response.json()["messages"]] == ["a"]
-    for params in (
-        {"query": "match", "until": 100, "before": "c"},
-        {"query": "match a", "before": "b"},
-    ):
-        response = client.request(method, "/v1/history/search", params=params)
-        assert response.status_code == 400

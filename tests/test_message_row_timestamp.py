@@ -44,9 +44,11 @@ def _timeline(store: MessageRowStore) -> list[tuple[str, float, str]]:
 
 
 def test_retried_user_row_keeps_original_timestamp_and_order(rows):
-    rows.upsert(message_id="a67418db", role="user", content="do the thing", timestamp=ORIGINAL)
+    rows.upsert(message_id="a67418db", role="user", content="do the thing", timestamp=ORIGINAL,
+                session_id="thread")
     rows.upsert(message_id="819d8f89", role="assistant", content="al reply", timestamp=AL_REPLY)
-    rows.upsert(message_id="a67418db", role="user", content="do the thing (edited)", timestamp=RETRY)
+    rows.upsert(message_id="a67418db", role="user", content="do the thing (edited)", timestamp=RETRY,
+                session_id="thread")
 
     assert _timeline(rows) == [
         ("a67418db", ORIGINAL, "do the thing (edited)"),
@@ -55,9 +57,11 @@ def test_retried_user_row_keeps_original_timestamp_and_order(rows):
 
 
 def test_assistant_partial_to_final_still_refreshes_timestamp(rows):
-    rows.upsert(message_id="asst-1", role="assistant", content="partial", timestamp=ORIGINAL)
+    rows.upsert(message_id="asst-1", role="assistant", content="partial", timestamp=ORIGINAL,
+                session_id="thread")
     rows.upsert(message_id="other", role="user", content="next", timestamp=AL_REPLY)
-    rows.upsert(message_id="asst-1", role="assistant", content="final answer", timestamp=RETRY)
+    rows.upsert(message_id="asst-1", role="assistant", content="final answer", timestamp=RETRY,
+                session_id="thread")
 
     assert _timeline(rows) == [
         ("other", AL_REPLY, "next"),

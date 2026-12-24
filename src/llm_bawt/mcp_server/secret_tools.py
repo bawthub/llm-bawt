@@ -66,7 +66,7 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
     lets the user replace it. purpose: one line shown on the form.
     """
     try:
-        caller = trusted_caller("secret_request", {"name": name})
+        caller = trusted_caller()
     except BotAccessError:
         caller = None
     if caller is None or caller.kind != "turn":
@@ -121,7 +121,7 @@ async def secret_show(name: str, label: str, username: str = "") -> SecretShowRe
     optional login name, shown as plain text; never put a secret here.
     """
     try:
-        caller = trusted_caller("secret_show", {"name": name})
+        caller = trusted_caller()
     except BotAccessError:
         caller = None
     if caller is None or caller.kind != "turn":

@@ -27,7 +27,7 @@ def bind_terminal_session(
         if not callable(resolve):
             raise ValueError("terminal history has no canonical session resolver")
         # This operation is after admission. Its errors must escape: do not
-        # consult _current_session_id, retry via a cache, or invent a session.
+        # retry via a cache or invent a session.
         session_id = resolve(bot_id=bot_id, user_id=user_id)
     if (not isinstance(session_id, str) or not session_id
             or session_id != session_id.strip() or len(session_id) > 36):

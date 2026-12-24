@@ -14,20 +14,14 @@ import asyncio
 import logging
 import threading
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
-from llm_bawt.memory.ownership import MemoryAuthority, not_private_sql
-from llm_bawt.memory.message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
-from llm_bawt.bot_access import BotAccessError
-from llm_bawt.memory.short_term_message_reads import history_owner_clause, newest_summaries_sql
-from llm_bawt.message_authorship import (
-    AuthorReference,
-    normalize_author,
-    require_system_author,
-)
+from llm_bawt.memory.ownership import MemoryAuthority
+from llm_bawt.memory.read_scope import history_owner_clause, not_private_sql
+from llm_bawt.memory.short_term_message_reads import newest_summaries_sql
+from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
 from llm_bawt.utils.off_loop import off_loop
@@ -200,120 +194,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
     # =========================================================================
 
     @off_loop
-    def add_message(
-        self,
-        role: str,
-        content: str,
-        bot_id: str = "default",
-        session_id: str | None = None,
-        timestamp: float | None = None,
-        message_id: str | None = None,
-        attachments: list[dict] | None = None,
-        reasoning: str | None = None,
-        user_id: str | None = None,
-        author_entity_type: str | None = None,
-        author_entity_id: str | None = None,
-        *,
-        trusted_author: AuthorReference | None = None,
-        _native_selected_owner: _NativeSelectedOwnerConstraint | None = None,
-    ) -> Message:
-        """Add a message to conversation history.
-
-        ``trusted_author`` (TASK-1807) carries an allowlisted first-party
-        system author from in-process app code (the embedded MemoryClient or
-        the service-fenced ``messages_add`` tool). It is an object, never a
-        caller string, and excludes ``author_entity_*``.
-
-        ``message_id`` allows the client to supply a stable UUID (e.g. the
-        frontend-generated user-message UUID) so downstream joins on
-        ``trigger_message_id`` work without remapping.
-
-        ``attachments`` (TASK-222) is the tiny JSONB ref list persisted on the
-        message row's ``attachments`` column. ``None`` leaves the column at
-        its default ``[]``.
-
-        ``session_id`` / ``user_id`` (TASK-284): this is the single live write
-        chokepoint for both embedded and server mode, so it owns thread
-        attribution. When the caller doesn't supply ``session_id`` (the normal
-        case), the active thread for ``(bot_id, user_id)`` is resolved from the
-        DB and stamped on the row. Resolution is best-effort: a failure logs and
-        leaves ``session_id`` NULL rather than dropping the message.
-        """
-        if _native_selected_owner is not None:
-            try:
-                if type(_native_selected_owner) is not _NativeSelectedOwnerConstraint:
-                    raise NativeSelectedOwnerDenied()
-                _native_selected_owner.validate(session_id, bot_id)
-            except NativeSelectedOwnerDenied:
-                raise BotAccessError("access_denied") from None
-        provided = (str(message_id).strip() if message_id else "") or None
-        message_id_final = provided or str(uuid.uuid4())
-        ts = timestamp if timestamp is not None else time.time()
-        if trusted_author is not None:
-            # TASK-1807: in-process app writes only; never caller strings.
-            if author_entity_type is not None or author_entity_id is not None:
-                raise ValueError("trusted_author excludes caller author fields")
-            author = require_system_author(trusted_author)
-        else:
-            author = normalize_author(author_entity_type, author_entity_id)
-
-        # TASK-284: stamp the live thread's session_id on every insert. Resolve
-        # from the sessions table (DB-derived source of truth) so all workers /
-        # cached instances converge on the same active thread per (bot, user).
-        if session_id is None:
-            try:
-                manager = self.get_short_term_manager(bot_id, provision_schema=True)
-                session_id = manager.get_or_create_active_session(
-                    bot_id=bot_id, user_id=user_id
-                )
-            except Exception as e:
-                logger.warning(
-                    "TASK-284 session resolution failed for bot=%s user=%s: %s",
-                    bot_id, user_id, e,
-                )
-
-        backend = self._get_backend(bot_id, provision_schema=True)
-        try:
-            backend.add_message(
-                message_id=message_id_final,
-                role=role,
-                content=content,
-                timestamp=ts,
-                session_id=session_id,
-                attachments=attachments,
-                reasoning=reasoning,
-                author=author,
-                **({"_native_selected_owner": _native_selected_owner}
-                   if _native_selected_owner is not None else {}),
-            )
-        except NativeSelectedOwnerDenied:
-            # Precise no-source/no-DML outcome, never fabricated Message success
-            # or raw DB details in the MCP authorization error.
-            raise BotAccessError("access_denied") from None
-
-        # TASK-2064: a generated title from the first user message, in the
-        # background. Cosmetic: it never raises or slows this write.
-        if role == "user" and session_id:
-            try:
-                from ..sessions.generated_title import schedule_session_title
-
-                schedule_session_title(
-                    backend.engine, session_id=session_id, bot_id=bot_id,
-                    user_id=user_id, message_id=message_id_final, content=content,
-                )
-            except Exception as e:
-                logger.warning("session title hook failed (%s)", type(e).__name__)
-
-        return Message(
-            id=message_id_final,
-            role=role,
-            content=content,
-            timestamp=ts,
-            session_id=session_id,
-            author=author,
-        )
-
-    @off_loop
     def get_recent_messages(
         self,
         bot_id: str = "default",
@@ -371,15 +251,9 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         summaries_only: bool = False,
         exclude_summarized: bool = False,
         user_id: str | None = None,
-        context_budget_tokens: int | None = None,
-        context_summary_limit: int | None = None,
         roles: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         """Get messages for building a context window.
-
-        TASK-2395: ``context_budget_tokens`` (> 0, default path only) returns the
-        newest budget-sized slice of the default read instead of all of it; see
-        ``get_context_window``. ``context_summary_limit`` caps the summaries.
 
         Default path (``raw=False``) uses the short-term manager's
         summary-aware retrieval, so older session summaries stand in for raw
@@ -441,26 +315,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
 
         try:
             def load_and_hydrate() -> list[dict[str, Any]]:
-                if (
-                    context_budget_tokens and context_budget_tokens > 0
-                    and since_seconds is None
-                ):
-                    try:
-                        messages = manager.get_context_window(
-                            token_budget=int(context_budget_tokens),
-                            summary_limit=max(0, int(context_summary_limit or 0)),
-                            user_id=user_id,
-                        )
-                    except Exception as e:  # noqa: BLE001 - optimization only
-                        logger.warning(
-                            "Bounded context read failed for bot=%s; "
-                            "using the full read: %s", bot_id, e,
-                        )
-                        messages = manager.get_messages(user_id=user_id)
-                else:
-                    messages = manager.get_messages(
-                        since_minutes=since_seconds, user_id=user_id,
-                    )
+                messages = manager.get_messages(since_minutes=since_seconds, user_id=user_id)
                 if limit is not None and limit >= 0:
                     # [-0:] is the whole list; zero means none.
                     messages = messages[-limit:] if limit else []
@@ -644,15 +499,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             logger.error("Failed to clear messages: %s", e)
             raise
 
-    @off_loop
-    def remove_last_message_if_partial(
-        self, bot_id: str = "default", role: str = "assistant", user_id: str | None = None,
-    ) -> bool:
-        """Remove the user's newest message only if its role matches."""
-        if not isinstance(user_id, str) or not user_id.strip():
-            raise ValueError("History mutation requires user_id")
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
-        return manager.remove_last_message_if_partial(role, user_id=user_id)
 
 # Singleton instance
 _storage: MemoryStorage | None = None

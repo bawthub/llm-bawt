@@ -38,11 +38,11 @@ def _holds_coordinate(bot_id: str) -> bool:
         return grants.holds_capability(conn, bot_id, COORDINATE)
 
 
-def _caller(bot_id: str, arguments: dict) -> tuple[str | None, str | None]:
+def _caller(bot_id: str) -> tuple[str | None, str | None]:
     """``(user_id, refusal)`` for a signed coordinator acting as ``bot_id``."""
     from . import bot_access_identity
     try:
-        caller = bot_access_identity.trusted_caller("home_look_at", arguments)
+        caller = bot_access_identity.trusted_caller()
     except BotAccessError:
         return None, "refused:caller_unverified"
     if caller is None or not getattr(caller, "user_id", None):
@@ -70,8 +70,7 @@ async def home_look_at(
     """User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). link: app path. REVIEW cards with a Playground check_link show automatically (read returns them as review); don't add those."""
     bot_id = bot_id.strip().lower()
     payload = None if items is None else [item.model_dump() for item in items]
-    arguments = {"bot_id": bot_id, "items": payload}
-    user_id, refusal = await asyncio.to_thread(_caller, bot_id, arguments)
+    user_id, refusal = await asyncio.to_thread(_caller, bot_id)
     if refusal:
         return {"error": refusal}
     async with _http() as http:

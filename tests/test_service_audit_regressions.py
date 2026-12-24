@@ -187,9 +187,10 @@ def test_finished_summary_worker_reports_success_not_just_completion(monkeypatch
     else:
         worker.summarize_thread.return_value = result
     monkeypatch.setattr("llm_bawt.memory.summarization.HistorySummarizer", lambda *a, **k: worker)
-    monkeypatch.setattr("llm_bawt.memory.summarization_limits.resolve_summarization_limits", lambda *a: (1000, 100))
     llm = SimpleNamespace(config_resolver=resolver("summaries"), history_manager=SimpleNamespace(_db_backend=object()))
-    svc = SimpleNamespace(config=None, _get_background_client=lambda **k: (None, None))
+    svc = SimpleNamespace(
+        config=SimpleNamespace(resolve_summarization_job=lambda: {"model": "job-model"}),
+        _get_background_client=lambda **k: (None, None))
     assert BridgeSessionResetMixin._maybe_summarize_on_new(
         svc, llm, "fixture", "/new", thread_binding={"thread_session_id": "old"}, history_scope="summaries",
     ) is expected

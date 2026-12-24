@@ -18,7 +18,8 @@ from llm_bawt.memory.postgresql import (
     PostgreSQLShortTermManager,
     partition_name,
 )
-from llm_bawt.utils.history import HistoryManager, raw_history_cap
+from llm_bawt.utils.context_selection import raw_history_cap
+from llm_bawt.utils.history import HistoryManager
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = pytest.mark.integration

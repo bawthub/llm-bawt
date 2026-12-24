@@ -280,6 +280,8 @@ def test_manual_history_respects_heuristic_opt_in(monkeypatch, unconfigured_jobs
     monkeypatch.setattr("llm_bawt.memory.summarization.HistorySummarizer", lambda *_a, **_k: summarizer)
     # Prompt construction is irrelevant when no client can render or send one.
     monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", MagicMock())
+    monkeypatch.setattr("llm_bawt.bots.BotManager", MagicMock())
+    monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", MagicMock())
     monkeypatch.setattr(history_summaries, "get_service", lambda: svc)
     app = FastAPI()
     app.post("/summary")(getattr(history_summaries, route))

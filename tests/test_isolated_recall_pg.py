@@ -22,11 +22,11 @@ from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.recall.contracts import (
     MAX_FOLLOW_ONS_PER_HIT, MAX_SOURCE_RECORDS, RECENCY_HALF_WEIGHT_DAYS, RecallScope,
 )
-from llm_bawt.recall.excerpts import fts_query
+from llm_bawt.retrieval.query import any_of, topic_terms
 from llm_bawt.recall.postgres import MessageSource, RecallDatabase
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
-from tests.test_fts_query_pg import assert_no_stored_vector, result_columns
+from tests.test_ranked_search_pg import assert_no_stored_vector, result_columns
 from tests.test_isolated_recall_sources import AL_REPLY, NICK_ASK
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -173,7 +173,7 @@ def test_recency_lifts_the_terse_newer_statement_over_an_older_dense_one(rig):
         raw = dict(conn.execute(text("""
             SELECT id, ts_rank(to_tsvector('english', content), to_tsquery('english', :q))
             FROM messages WHERE bot_id = :bot
-        """), {"q": fts_query("continuity setting"), "bot": rig.bot}).all())
+        """), {"q": any_of(topic_terms("continuity setting")), "bot": rig.bot}).all())
     assert raw[old] > raw[new]  # without recency the stale dense row wins
     assert [row.id for row in rig.recall("continuity setting")] == [new, old]
 

@@ -32,9 +32,8 @@ def test_off_loop_runs_off_the_loop_thread_and_keeps_context():
 def test_storage_session_and_message_methods_run_off_the_loop():
     from llm_bawt.mcp_server.storage import MemoryStorage
 
-    for name in ("add_message", "get_session", "get_active_session", "get_or_create_active_session",
-                 "rotate_session", "update_session_metadata", "get_message_by_id",
-                 "truncate_message_to_heard", "get_messages_for_summary"):
+    for name in ("get_session", "get_active_session", "rotate_session",
+                 "update_session_metadata", "get_message_by_id"):
         fn = getattr(MemoryStorage, name)
         assert asyncio.iscoroutinefunction(fn), name
         assert getattr(fn, "__wrapped__", None) is not None, f"{name} is not @off_loop"

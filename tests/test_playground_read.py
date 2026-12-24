@@ -35,7 +35,7 @@ def pg(tmp_path, monkeypatch):
 
 def _as(monkeypatch, bot, user=USER):
     monkeypatch.setattr(bot_access_identity, "trusted_caller",
-                        lambda name, arguments: SimpleNamespace(bot_id=bot, user_id=user))
+                        lambda: SimpleNamespace(bot_id=bot, user_id=user))
 
 
 def _read(**kwargs):
@@ -197,10 +197,10 @@ def test_other_kinds_return_title_and_note(pg, kind, mime):
 
 def test_unverified_caller_reads_nothing(pg, monkeypatch):
     _send(pg)
-    monkeypatch.setattr(bot_access_identity, "trusted_caller", lambda name, arguments: None)
+    monkeypatch.setattr(bot_access_identity, "trusted_caller", lambda: None)
     assert _read() == {"error": "caller_unverified"}
 
-    def refuse(name, arguments):
+    def refuse():
         raise BotAccessError("caller_unavailable")
     monkeypatch.setattr(bot_access_identity, "trusted_caller", refuse)
     assert _read() == {"error": "caller_unavailable"}

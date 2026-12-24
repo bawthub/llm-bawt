@@ -325,7 +325,6 @@ class InstanceManagerMixin:
                     config=self.config,
                     bot_id=bot_id,
                     user_id=user_id,
-                    server_url=self.config.MCP_SERVER_URL,
                 )
                 log.memory_operation("client_init", bot_id, details="MemoryClient created")
             except Exception as e:

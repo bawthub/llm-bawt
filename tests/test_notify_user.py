@@ -327,8 +327,7 @@ class Tags:
 def tool(monkeypatch, rig, store):
     state = SimpleNamespace(caller=None, tags=Tags())
 
-    def trusted_caller(name, arguments):
-        assert name == "notify_user"
+    def trusted_caller():
         if isinstance(state.caller, Exception):
             raise state.caller
         return state.caller

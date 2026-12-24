@@ -80,15 +80,3 @@ def test_chunking_boundary_at_200k():
     assert chunk_below > 0
     assert chunk_at == 0
     assert below > 0
-
-
-def test_route_adapter_delegates_to_the_shared_resolver():
-    """The route keeps its service-shaped signature but shares the rules."""
-    from llm_bawt.service.routes.history_summaries import (
-        _resolve_summarization_limits,
-    )
-
-    service = SimpleNamespace(config=_config(1_000_000))
-    assert _resolve_summarization_limits(service, "grok-4.3") == (
-        resolve_summarization_limits(_config(1_000_000), "grok-4.3")
-    )

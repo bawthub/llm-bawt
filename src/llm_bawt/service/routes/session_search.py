@@ -1,9 +1,9 @@
 """Bounded read-only session search, registered before the session-id route."""
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel
 
 from ...mcp_server.storage import get_storage
 from ...memory.session_search import SessionSearch
@@ -35,13 +35,6 @@ class SessionSearchItem(BaseModel):
     provider: str = ""
     has_predecessor: bool = False
     rank: int = 0
-
-    @field_validator("started_at", "ended_at")
-    @classmethod
-    def utc_timestamps(cls, value: datetime | None) -> datetime | None:
-        # The registry stores naive UTC; never let the browser interpret it
-        # as its own timezone (which can change the displayed calendar date).
-        return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
 class SessionSearchResponse(BaseModel):

@@ -2,8 +2,8 @@
 
 Split out of ``postgresql_short_term.py`` (monolith gate, TASK-1774) so the
 message-read queries live in one place. ``PostgreSQLShortTermManager`` mixes
-this in; the mixin relies on its ``_backend``, ``bot_id``, ``user_id``,
-``_current_session_id`` and ``get_active_session``.
+this in; the mixin relies on its ``_backend``, ``bot_id``, ``user_id``
+and ``get_active_session``.
 """
 
 from __future__ import annotations
@@ -11,29 +11,8 @@ from __future__ import annotations
 import time
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
 
-from .ownership import not_private_sql
-
-
-def history_owner_clause(params: dict, *, bot_id: str, user_id: str,
-                         include_private: bool = False) -> str:
-    """SQL predicate limiting a ``messages_p_<bot>`` read to one user (TASK-1774).
-
-    A bot's partition holds every user's conversations; only the durable
-    ``sessions`` row records whose thread a message belongs to. Context reads
-    for a request must carry this predicate, or one user's history (raw turns
-    and rolling summaries) is served to another. Adds its bind parameters to
-    ``params`` and returns the clause. Private sessions are never history
-    (TASK-3968); only a delete covers them.
-    """
-    params["owner_bot"] = bot_id
-    params["owner_user"] = user_id
-    return (
-        "session_id IN (SELECT id FROM sessions"
-        " WHERE bot_id = :owner_bot AND user_id = :owner_user"
-        + (")" if include_private else " AND NOT COALESCE(is_private, FALSE))")
-    )
+from .read_scope import history_owner_clause, not_private_sql
 
 
 def newest_summaries_sql(
@@ -153,9 +132,7 @@ class ShortTermMessageReadsMixin:
         user_id: str | None = None,
         summary_limit: int | None = None,
     ) -> list | None:
-        """Session-scoped history read (TASK-251) — direct-manager twin of the
-        MCP adapter's ``load_session_scoped`` so embedded mode (no MCP server)
-        supports explicit-thread context too.
+        """Session-scoped history read (TASK-251).
 
         One thread's raw bubbles (role <> 'summary', not yet summarized)
         composed with the bot's rolling summary husks, chronological. When
@@ -244,26 +221,6 @@ class ShortTermMessageReadsMixin:
         merged.sort(key=lambda m: m.timestamp or 0.0)
         return self._with_captions(merged)
 
-    def get_recent_messages(self, limit: int = 20) -> list[dict]:
-        """Get recent messages regardless of session (for context building)."""
-        with Session(self._backend.engine) as session:
-            stmt = (
-                select(self._backend.messages_table)
-                .order_by(self._backend.messages_table.c.timestamp.desc())
-                .limit(limit)
-            )
-            rows = session.execute(stmt).fetchall()
-            
-            return [
-                {
-                    "id": row.id,
-                    "role": row.role,
-                    "content": row.content,
-                    "timestamp": row.timestamp,
-                    "session_id": row.session_id,
-                }
-                for row in reversed(rows)
-            ]
     def get_context_window(
         self,
         *,
@@ -398,17 +355,6 @@ class ShortTermMessageReadsMixin:
             )
             for row in sorted(rows, key=order)
         ])
-
-    def count(self) -> int:
-        """Count messages in current session."""
-        with Session(self._backend.engine) as session:
-            from sqlalchemy import func
-            stmt = (
-                select(func.count())
-                .select_from(self._backend.messages_table)
-                .where(self._backend.messages_table.c.session_id == self._current_session_id)
-            )
-            return session.execute(stmt).scalar() or 0
 
     def get_messages(
         self,

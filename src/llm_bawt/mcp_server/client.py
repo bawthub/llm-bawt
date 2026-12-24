@@ -1,312 +1,77 @@
-"""MCP Memory Client - unified interface to memory operations.
+"""The app's own client for one bot's stored history.
 
-This client provides a unified interface for memory operations that can work in two modes:
-1. Embedded mode (default): Direct calls to storage layer (in-process, no IPC overhead)
-2. Server mode: JSON-RPC calls to a running llm-bawt MCP server
-
-The embedded mode is preferred for single-process usage as it avoids IPC overhead
-while maintaining the same API surface.
+Reads and writes PostgreSQL in this process. It is app code: it carries the
+user it was built for (or none, for the operator's bot-wide routes) and every
+query it runs is limited to that owner. Bots reach history through the MCP
+tools in ``server.py`` instead.
 """
 
 from __future__ import annotations
 
-import logging
-import weakref
+import asyncio
+import threading
 from typing import Any, TYPE_CHECKING
 
-from llm_bawt.utils.config import Config
 from llm_bawt.memory.ownership import MemoryAuthority
-from llm_bawt.bot_access.service import ServicePrincipal
-from llm_bawt.message_authorship import AuthorReference, require_system_author
-
-# Responsibility split (TASK-1222): the facade composes these mixins. The
-# result types, ``_run_async`` and ``_MCPShortTermManager`` are re-exported so
-# existing ``from llm_bawt.mcp_server.client import ...`` callers are unchanged.
-from .client_admin import MemoryClientAdminMixin
-from .client_crossbot import MemoryClientCrossBotMixin
-from .client_results import MessageResult
-from .client_runtime import _run_async
-from .client_short_term import _MCPShortTermManager
-from .client_transport import MemoryClientTransportMixin
+from llm_bawt.message_authorship import normalize_author
+from llm_bawt.utils.bot_identity import require_bot_id
+from llm_bawt.utils.config import Config
 
 if TYPE_CHECKING:
     from llm_bawt.mcp_server.storage import MemoryStorage
+    from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
 
-logger = logging.getLogger(__name__)
-
-__all__ = [
-    "MemoryClient",
-    "MessageResult",
-    "_MCPShortTermManager",
-    "_run_async",
-    "get_memory_client",
-]
+__all__ = ["MemoryClient", "get_memory_client"]
 
 
-class MemoryClient(
-    MemoryClientAdminMixin,
-    MemoryClientCrossBotMixin,
-    MemoryClientTransportMixin,
-):
-    """Unified memory client supporting embedded and server modes.
-    
-    Usage:
-        # Embedded mode (default, in-process)
-        client = MemoryClient(config, bot_id="helper")
-        
-        # Server mode (connects to running MCP server)
-        client = MemoryClient(config, bot_id="helper", server_url="http://localhost:8001")
-    """
-    
-    def __init__(
-        self,
-        config: Config,
-        bot_id: str = "",  # Required - must be passed explicitly
-        user_id: str | None = None,
-        server_url: str | None = None,
-    ):
-        """Initialize memory client.
-        
-        Args:
-            config: Application config.
-            bot_id: Bot namespace for memory isolation (required).
-            user_id: Owning user for history reads and writes (optional).
-            server_url: If provided, use server mode; otherwise use embedded mode.
-        """
-        if not bot_id:
-            raise ValueError("bot_id is required for MemoryClient")
+def _run_async(coro):
+    """Run an async coroutine from sync context."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    # In an async context: run it on a loop of its own, in another thread.
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+class MemoryClient:
+    """One bot's messages and sessions, for one user or for the operator."""
+
+    def __init__(self, config: Config, bot_id: str = "", user_id: str | None = None):
         self.config = config
-        self.bot_id = bot_id
+        self.bot_id = require_bot_id(bot_id, "MemoryClient")
         self.user_id = user_id
-        self._service_principal = ServicePrincipal(bot_id.strip().lower(), user_id)
-        self.server_url = server_url
-        self._storage: MemoryStorage | None = None
-        self._initialized = False
-        self._policy_finalizer = None
-        if not self.server_url:
-            # Standalone embedded clients have no FastAPI/FastMCP lifespan.
-            # Acquire/warm at construction, never on a cross-bot cache miss or
-            # inside a message-write method. References share one process owner.
-            from llm_bawt.bot_access.refresh import policy_refresh_lifecycle
-            from llm_bawt.utils.db import get_shared_engine
+        self._manager: PostgreSQLShortTermManager | None = None
+        self._manager_lock = threading.Lock()
 
-            engine = get_shared_engine(config)
-            if engine is not None:
-                context = policy_refresh_lifecycle(engine)
-                owner = context.__enter__()
-                self._policy_finalizer = weakref.finalize(
-                    self, context.__exit__, None, None, None)
-                if owner is not None:
-                    owner.ready.wait(3)
+    def get_short_term_manager(self) -> "PostgreSQLShortTermManager":
+        """This owner's history manager, the ``HistoryManager`` backend.
 
-    def close(self) -> None:
-        """Release this client's policy owner, not the shared storage/DB pool."""
-        finalizer = self._policy_finalizer
-        if finalizer is not None and finalizer.alive:
-            finalizer()
+        Built without provisioning, so a read never takes DDL locks; its
+        writes provision the bot's tables themselves.
+        """
+        with self._manager_lock:
+            if self._manager is None:
+                from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
 
-    def __enter__(self):
-        return self
+                self._manager = PostgreSQLShortTermManager(
+                    self.config, self.bot_id, self.user_id, provision_schema=False,
+                )
+            return self._manager
 
-    def __exit__(self, *_exc):
-        self.close()
-
-    def _ensure_initialized(self) -> None:
-        """Lazy initialization of storage layer."""
-        if self._initialized:
-            return
-            
-        if self.server_url:
-            # Server mode - will use HTTP/JSON-RPC
-            logger.debug(f"Memory client using server mode: {self.server_url}")
-            self._initialized = True
-        else:
-            # Embedded mode - direct storage access
-            from llm_bawt.mcp_server.storage import get_storage
-            self._storage = get_storage()
-            logger.debug("Memory client using embedded mode")
-            self._initialized = True
-    
     def _get_storage(self) -> "MemoryStorage":
-        """Get storage with type narrowing."""
-        self._ensure_initialized()
-        if self._storage is None:
-            raise RuntimeError("Storage not initialized - are you in server mode?")
-        return self._storage
+        from llm_bawt.mcp_server.storage import get_storage
 
-    @property
-    def _memory_authority(self) -> MemoryAuthority:
-        # This facade is an app service principal, not an unbound MCP caller.
-        return MemoryAuthority(user_id=self.user_id, operator=self.user_id is None)
+        return get_storage()
 
-    def get_short_term_manager(self) -> Any:
-        """Get the short-term memory manager for conversation history.
-        
-        Used by HistoryManager for session message persistence.
-        Returns a PostgreSQLShortTermManager in embedded mode.
-        """
-        if self.server_url:
-            return _MCPShortTermManager(self)
-        return self._get_storage().get_short_term_manager(self.bot_id)
-    
-    # Admin / UX operations live in client_admin.MemoryClientAdminMixin.
-
-    # -------------------------------------------------------------------------
-    # History Operations (MCP-backed)
-    # -------------------------------------------------------------------------
-
-    def get_messages(
-        self,
-        since_seconds: int | None = None,
-        limit: int | None = None,
-        since: float | None = None,
-        until: float | None = None,
-        session_id: str | None = None,
-        summaries_only: bool = False,
-        exclude_summarized: bool = False,
-        user_id: str | None = None,
-        context_budget_tokens: int | None = None,
-        context_summary_limit: int | None = None,
-    ) -> list[dict[str, Any]]:
-        """Get conversation messages with optional filtering.
-
-        Args:
-            since_seconds: Only messages from last N seconds (legacy param).
-            limit: Maximum messages to return.
-            since: Unix timestamp - only include messages after this time.
-            until: Unix timestamp - only include messages before this time.
-            session_id: TASK-284 — scope the read to one durable thread's
-                transcript. When None, existing behaviour is unchanged.
-            summaries_only: TASK-284 step 12 — return only the rolling summary
-                husks (continuity), no raw bubbles.
-            user_id: Limit to this user's sessions; defaults to the client's
-                bound owner. Only user-less internal/operator clients may
-                choose an arbitrary filter or leave it bot-wide.
-
-        Returns:
-            List of message dicts with role, content, timestamp, session_id.
-        """
-        user_id = self._history_user(user_id)
-        self._ensure_initialized()
-        if self.server_url:
-            result = self._call_server(
-                "messages_get",
-                {
-                    "bot_id": self.bot_id, "since_seconds": since_seconds,
-                    "limit": limit, "session_id": session_id,
-                    "summaries_only": summaries_only,
-                    "exclude_summarized": exclude_summarized,
-                    "user_id": user_id,
-                    **({
-                        "context_budget_tokens": context_budget_tokens,
-                        "context_summary_limit": context_summary_limit,
-                    } if context_budget_tokens else {}),
-                },
-            )
-            # Apply timestamp filtering (server doesn't support since/until yet)
-            if since is not None or until is not None:
-                filtered = []
-                for msg in result:
-                    ts = msg.get("timestamp", 0)
-                    if since is not None and ts < since:
-                        continue
-                    if until is not None and ts > until:
-                        continue
-                    filtered.append(msg)
-                return filtered
-            return result
-        storage = self._get_storage()
-        # Use storage API directly (async) via helper
-        messages = _run_async(storage.get_messages(bot_id=self.bot_id, since_seconds=since_seconds, limit=limit, session_id=session_id, summaries_only=summaries_only, exclude_summarized=exclude_summarized, user_id=user_id, context_budget_tokens=context_budget_tokens, context_summary_limit=context_summary_limit))
-
-        # Apply timestamp filtering if specified (post-filter for now)
-        if since is not None or until is not None:
-            filtered = []
-            for msg in messages:
-                ts = msg.get("timestamp", 0)
-                if since is not None and ts < since:
-                    continue
-                if until is not None and ts > until:
-                    continue
-                filtered.append(msg)
-            return filtered
-
-        return messages
-
-    def get_active_session(self) -> dict[str, Any] | None:
-        """Return this (bot, user)'s active durable session, or None.
-
-        TASK-284 step 12: the read-path resolver for session-scoped history.
-        Scopes by ``self.user_id`` so it targets the same thread the write path
-        attributes messages to. Returns None when no active thread exists yet
-        (callers fall back to the legacy whole-history load).
-        """
-        self._ensure_initialized()
-        if self.server_url:
-            return self._call_server(
-                "sessions_get_active",
-                {"bot_id": self.bot_id, "user_id": self.user_id},
-            )
-        storage = self._get_storage()
-        return _run_async(
-            storage.get_active_session(bot_id=self.bot_id, user_id=self.user_id)
-        )
-
-    def get_session(self, session_id: str) -> dict[str, Any] | None:
-        """Return one session row by id (TASK-252), or None.
-
-        Backs the per-thread SDK-key resolution at agent dispatch: the app
-        reads the target thread's ``session_metadata`` synchronously through
-        the same client chain the rotate/activate helpers use.
-        """
-        self._ensure_initialized()
-        if self.server_url:
-            return self._call_server(
-                "sessions_get",
-                {"bot_id": self.bot_id, "session_id": session_id},
-            )
-        storage = self._get_storage()
-        return _run_async(storage.get_session(session_id, bot_id=self.bot_id))
-
-    def get_or_create_active_session(self) -> str:
-        """Return this (bot, user)'s active thread id, creating one if absent."""
-        self._ensure_initialized()
-        if self.server_url:
-            return str(self._call_server(
-                "sessions_get_or_create_active",
-                {"bot_id": self.bot_id, "user_id": self.user_id},
-            ))
-        storage = self._get_storage()
-        return str(_run_async(storage.get_or_create_active_session(
-            bot_id=self.bot_id, user_id=self.user_id,
-        )))
-
-    def rotate_session(
-        self, idempotency_key: str | None = None, *, working_memory_mode: str,
-        accept_pointer: bool = False,
-    ) -> str | None:
-        """Rotate the thread; an accepted /new stamps its pointer atomically."""
-        from ..working_memory.session_state import SUPPRESSED, require_mode
-
-        require_mode(working_memory_mode)
-        self._ensure_initialized()
-        key_args = {"idempotency_key": idempotency_key} if idempotency_key else {}
-        if self.server_url:
-            # The tool takes the public flag; send it explicitly either way.
-            return self._call_server(
-                "sessions_rotate", {"bot_id": self.bot_id, "user_id": self.user_id,
-                                    "accept_pointer": accept_pointer,
-                                    "include_working_memory": working_memory_mode != SUPPRESSED,
-                                    **({"key": idempotency_key} if idempotency_key else {})}
-            )
-        storage = self._get_storage()
-        return _run_async(
-            storage.rotate_session(bot_id=self.bot_id, user_id=self.user_id,
-                                   accept_pointer=accept_pointer,
-                                   working_memory_mode=working_memory_mode, **key_args)
-        )
+    def _backend(self, *, provision: bool = False):
+        return self._get_storage().get_backend(self.bot_id, provision_schema=provision)
 
     def _history_user(self, user_id: str | None) -> str | None:
+        """The owner a call acts for; a bound client never acts for another."""
         if self.user_id is not None:
             if user_id is not None and user_id != self.user_id:
                 raise ValueError("History user does not match client owner")
@@ -315,65 +80,43 @@ class MemoryClient(
             raise ValueError("History requires a nonblank user_id")
         return user_id
 
-    def clear_messages(self, *, user_id: str | None = None) -> int:
-        user_id = self._history_user(user_id)
-        self._ensure_initialized()
-        if self.server_url:
-            return int(self._call_server("messages_clear", {"bot_id": self.bot_id, "user_id": user_id}))
-        storage = self._get_storage()
-        # The user-less service client is the existing operator clear-all path;
-        # request-bound clients never enter it. No public admin flag is accepted.
-        if user_id is None:
-            return int(_run_async(storage.clear_all_messages(bot_id=self.bot_id)))
-        return int(_run_async(storage.clear_messages(bot_id=self.bot_id, user_id=user_id)))
+    def _forget_scope(self, session_id: str | None = None) -> dict[str, Any]:
+        """Owner and optional thread for count/time selection (TASK-2279).
 
-    def remove_last_message_if_partial(self, role: str, *, user_id: str | None = None) -> bool:
-        user_id = self._history_user(user_id)
-        if user_id is None:
-            raise ValueError("History mutation requires user_id")
-        self._ensure_initialized()
-        if self.server_url:
-            return bool(self._call_server("messages_remove_last_partial", {"bot_id": self.bot_id, "role": role, "user_id": user_id}))
-        storage = self._get_storage()
-        return bool(_run_async(storage.remove_last_message_if_partial(bot_id=self.bot_id, role=role, user_id=user_id)))
+        A bot partition holds every user's threads, so a user-less client
+        cannot select by count or time.
+        """
+        if not self.user_id:
+            raise ValueError("a user-bound memory client is required to select messages by count or time")
+        return {"user_id": self.user_id, **({"session_id": session_id} if session_id else {})}
 
-    def get_messages_for_summary(self, summary_id: str) -> list[dict[str, Any]]:
-        """Get raw messages referenced by a summary row."""
-        user_id = self._history_user(None)
-        self._ensure_initialized()
-        if self.server_url:
-            result = self._call_server(
-                "messages_get_for_summary",
-                {"bot_id": self.bot_id, "summary_id": summary_id},
-            )
-            return result if isinstance(result, list) else []
+    # ---------- Messages ----------
 
-        storage = self._get_storage()
-        return _run_async(storage.get_messages_for_summary(
-            bot_id=self.bot_id, summary_id=summary_id, user_id=user_id))
+    def get_messages(
+        self,
+        since_seconds: int | None = None,
+        limit: int | None = None,
+        session_id: str | None = None,
+        user_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Stored messages with their author envelopes, oldest first.
 
-    def mark_messages_recalled(self, message_ids: list[str]) -> int:
-        """Mark summary-recalled messages in storage."""
-        self._ensure_initialized()
-        if self.server_url:
-            return int(
-                self._call_server(
-                    "messages_mark_recalled",
-                    {"bot_id": self.bot_id, "message_ids": message_ids},
-                )
-            )
+        ``session_id`` reads one thread's transcript. ``user_id`` limits the
+        read to that user's sessions and defaults to the client's own owner.
+        """
+        return _run_async(self._get_storage().get_messages(
+            bot_id=self.bot_id, since_seconds=since_seconds, limit=limit,
+            session_id=session_id, user_id=self._history_user(user_id),
+        ))
 
-        storage = self._get_storage()
-        return int(
-            _run_async(
-                storage.mark_messages_recalled(bot_id=self.bot_id, message_ids=message_ids)
-            )
-        )
-    
-    # -------------------------------------------------------------------------
-    # Message Operations
-    # -------------------------------------------------------------------------
-    
+    def get_message_by_id(self, message_id: str) -> dict | None:
+        """One message, by id or a prefix of it, with its author envelope.
+
+        A client bound to a user finds only that user's messages.
+        """
+        return _run_async(self._get_storage().get_message_by_id(
+            bot_id=self.bot_id, message_id=message_id, user_id=self.user_id))
+
     def add_message(
         self,
         role: str,
@@ -385,162 +128,69 @@ class MemoryClient(
         reasoning: str | None = None,
         author_entity_type: str | None = None,
         author_entity_id: str | None = None,
-        *,
-        trusted_author: AuthorReference | None = None,
-    ) -> MessageResult:
-        """Add a message to conversation history.
-
-        ``trusted_author`` (TASK-1807): an allowlisted system author from app
-        code. Embedded mode hands the object to storage; server mode sends it
-        over this client's signed service transport, where ``messages_add``
-        accepts a system author only from that service principal.
-
-        Args:
-            role: Message role (user/assistant/system).
-            content: Message content.
-            session_id: Optional session ID.
-            message_id: Optional client-supplied message UUID.  When set, used
-                as the persistent ID so frontend/backend share the same key.
-            attachments: TASK-222 — optional tiny JSONB ref list to persist on
-                the message row's ``attachments`` column, e.g.
-                ``[{"asset_id": "ma_xxx", "kind": "image"}]``. ``None`` leaves
-                the column at its default ``[]``.
-
-        Returns:
-            MessageResult with the stored message.
-        """
-        self._ensure_initialized()
-        if trusted_author is not None:
-            if author_entity_type is not None or author_entity_id is not None:
-                raise ValueError("trusted_author excludes caller author fields")
-            trusted_author = require_system_author(trusted_author)
-            if self.server_url:
-                author_entity_type = trusted_author.entity_type
-                author_entity_id = trusted_author.entity_id
-
-        if self.server_url:
-            result = self._call_server("messages_add", {
-                "role": role,
-                "content": content,
-                "bot_id": self.bot_id,
-                "session_id": session_id,
-                "timestamp": timestamp,
-                "message_id": message_id,
-                "attachments": attachments,
-                "reasoning": reasoning,
-                "author_entity_type": author_entity_type,
-                "author_entity_id": author_entity_id,
-                # TASK-284: carry the user dimension so the server resolves the
-                # active thread per (bot_id, user_id) when session_id is None.
-                "user_id": self.user_id,
-            })
-            return MessageResult.from_dict(result)
-
-        # Embedded mode
-        storage = self._get_storage()
-        result = _run_async(
-            storage.add_message(
-                role=role,
-                content=content,
-                bot_id=self.bot_id,
-                session_id=session_id,
-                timestamp=timestamp,
-                message_id=message_id,
-                attachments=attachments,
-                reasoning=reasoning,
-                user_id=self.user_id,
-                author_entity_type=author_entity_type,
-                author_entity_id=author_entity_id,
-                trusted_author=trusted_author,
-            )
+    ) -> str:
+        """Store one user- or bot-authored message; returns its id."""
+        return self.get_short_term_manager().add_message(
+            role, content, timestamp=timestamp, message_id=message_id,
+            attachments=attachments, reasoning=reasoning, session_id=session_id,
+            author=normalize_author(author_entity_type, author_entity_id),
         )
-        return MessageResult.from_dict(result.to_dict())
-    
-    def search_messages(
-        self,
-        query: str,
-        n_results: int = 10,
-        role_filter: str | None = None,
-        since: float | None = None,
-        until: float | None = None,
-    ) -> list[MessageResult]:
-        """Search ALL conversation history using full-text search.
 
-        Uses PostgreSQL full-text search for efficient keyword matching
-        across the entire message history.
+    def clear_messages(self, *, user_id: str | None = None) -> int:
+        """Delete one user's messages, or the whole bot's for the operator."""
+        user_id = self._history_user(user_id)
+        storage = self._get_storage()
+        if user_id is None:
+            return int(_run_async(storage.clear_all_messages(bot_id=self.bot_id)))
+        return int(_run_async(storage.clear_messages(bot_id=self.bot_id, user_id=user_id)))
 
-        Args:
-            query: Search query (keywords, phrases).
-            n_results: Maximum results to return.
-            role_filter: Only include messages with this role (user/assistant/None for all).
-            since: Unix timestamp - only include messages after this time.
-            until: Unix timestamp - only include messages before this time.
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        """One of this owner's session rows, or None."""
+        return self.get_short_term_manager().get_session(session_id)
 
-        Returns:
-            List of MessageResult sorted by relevance.
-        """
-        self._ensure_initialized()
+    # ---------- Counts, previews, forget and restore ----------
 
-        if self.server_url:
-            # TASK-2238: server mode has no local database contract; search
-            # this bot's history through the server, never a local backend.
-            results = self._call_server("messages_search_all", {
-                "query": query,
-                "n_results": n_results,
-                "role_filter": role_filter,
-                "since": since,
-                "until": until,
-                "bot_id": self.bot_id,
-            }) or []
-        else:
-            from ..memory.postgresql import PostgreSQLMemoryBackend
+    def stats(self) -> dict[str, Any]:
+        return self._backend().stats(
+            authority=MemoryAuthority(user_id=self.user_id, operator=self.user_id is None))
 
-            backend = PostgreSQLMemoryBackend(
-                self.config,
-                bot_id=self.bot_id,
-                provision_schema=False,
-            )
-            results = backend.search_messages_by_text(
-                query=query,
-                n_results=n_results,
-                exclude_recent_seconds=0,  # Don't exclude recent for explicit searches
-                role_filter=role_filter,
-                since=since,
-                until=until,
-            )
+    def preview_recent_messages(self, count: int = 10) -> list[dict[str, Any]]:
+        scope = self._forget_scope()
+        return self._backend().preview_recent_messages(count=count, **scope)
 
-        return [
-            MessageResult(
-                id=r.get("id", ""),
-                role=r.get("role", ""),
-                content=r.get("content", ""),
-                bot_id=self.bot_id,
-                session_id=r.get("session_id"),
-                created_at=str(r.get("timestamp", "")),
-            )
-            for r in results
-        ]
+    def preview_messages_since_minutes(self, minutes: int) -> list[dict[str, Any]]:
+        scope = self._forget_scope()
+        return self._backend().preview_messages_since_minutes(minutes=minutes, **scope)
 
-    # Cross-bot search lives in client_crossbot.MemoryClientCrossBotMixin.
-    # Server-mode transport (_call_server / _log_response_debug) lives in
-    # client_transport.MemoryClientTransportMixin.
+    def preview_ignored_messages(self) -> list[dict[str, Any]]:
+        return self._backend().preview_ignored_messages(**self._forget_scope())
+
+    def forget_recent_messages(self, count: int, *, session_id: str | None = None) -> dict[str, Any]:
+        scope = self._forget_scope(session_id)
+        return self._backend(provision=True).forget_owned_messages(count=int(count), **scope)
+
+    def forget_messages_since_minutes(self, minutes: int, *, session_id: str | None = None) -> dict[str, Any]:
+        scope = self._forget_scope(session_id)
+        return self._backend(provision=True).forget_owned_messages(minutes=int(minutes), **scope)
+
+    def ignore_message_by_id(self, message_id: str, *, user_id: str | None = None) -> bool:
+        """Move a specific message to the forgotten table."""
+        user_id = self._history_user(user_id)
+        return bool(self._backend(provision=True).ignore_message_by_id(message_id, user_id=user_id))
+
+    def restore_ignored_messages(self, *, user_id: str | None = None) -> int:
+        user_id = self._history_user(user_id)
+        return int(self._backend(provision=True).restore_ignored_messages(user_id=user_id))
+
+    def truncate_message_to_heard(
+        self, message_id: str, char_offset: int, *, user_id: str | None = None,
+    ) -> str | None:
+        """TASK-2992: cut a stored reply to the part the user heard; None if no such message."""
+        user_id = self._history_user(user_id)
+        return self._backend(provision=True).truncate_message_to_heard(
+            message_id, char_offset, user_id=user_id)
 
 
-def get_memory_client(
-    config: Config,
-    bot_id: str = "",  # Required - must be passed explicitly
-    user_id: str | None = None,
-    server_url: str | None = None,
-) -> MemoryClient:
-    """Factory function to create a memory client.
-    
-    Args:
-        config: Application config.
-        bot_id: Bot namespace (required).
-        user_id: Owning user for history reads and writes (optional).
-        server_url: Optional MCP server URL for server mode.
-        
-    Returns:
-        Configured MemoryClient instance.
-    """
-    return MemoryClient(config=config, bot_id=bot_id, user_id=user_id, server_url=server_url)
+def get_memory_client(config: Config, bot_id: str = "", user_id: str | None = None) -> MemoryClient:
+    """Build the client for one bot, and one user when given."""
+    return MemoryClient(config=config, bot_id=bot_id, user_id=user_id)

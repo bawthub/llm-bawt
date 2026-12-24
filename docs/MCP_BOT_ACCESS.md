@@ -11,11 +11,7 @@ current in-memory policy again; approval is not a private-data grant.
 immutable process-local snapshot; **neither authorization stage reads policy
 from the database or fills a cold cache** (TASK-1907). App and MCP lifespans own
 one background refresher per process/engine, including approved execution,
-HTTP and stdio. A standalone embedded `MemoryClient(server_url=None)` acquires
-and warms the same lifecycle at construction, before any operations; use it as
-a context manager or call `close()` to release its reference (a GC finalizer
-also releases it). The last owner stops the worker and invalidates its view;
-closing one client does not dispose shared storage/pools or stop other owners.
+HTTP and stdio. The last owner stops the worker and invalidates its view.
 No cross-bot request starts a worker or performs a lazy policy read.
 The background read uses `bot_tags.TagSnapshot` (TASK-1329:
 every profile with its tags and catalog in one read-only statement).
@@ -57,34 +53,18 @@ return `access_denied`. The resolver does not provision partitions.
 caller is outside that set. An explicit bot filter only narrows this set.
 `PartitionScope` retains canonical bot slug separately from its SQL partition.
 
-Trusted identity comes from verified task-turn capability, server-owned approved
-caller context, or the purpose-separated service envelope. All supplied
-credentials are checked; conflicting bot/user identities, blank/duplicate/bad
-headers, and expired credentials are errors rather than anonymous fallback.
-No tool argument establishes caller identity.
+Trusted identity comes from verified task-turn capability or server-owned
+approved caller context. All supplied credentials are checked; conflicting
+bot/user identities, blank/duplicate/bad headers, and expired credentials are
+errors rather than anonymous fallback. No tool argument establishes caller
+identity.
 
-The HTTP `MemoryClient` signs each exact tool/argument invocation with its
-construction-bound bot/user principal (purpose `mcp-service`, version 1, TTL
-120 seconds). This cannot bypass ASK/DENY policy or mint task-turn authority.
-Embedded cross-bot client methods resolve and bind the same principal inside
-the async adapter. Ordinary bot-bound embedded persistence remains an internal
-service API. Request-local bindings are always reset.
-
-A verified **user-less service principal**, unlike a turn or approved caller,
-retains operator read/close filters only for its own bot. The shared
-`is_service_self(access, target)` predicate validates the caller, then requires
-`kind == "service"`, `user_id is None`, and `target == caller.bot_id`.
-`SERVICE_SELF_TOOLS` explicitly permits only `messages_get`, `sessions_get`,
-`sessions_close`, `sessions_list`, and `sessions_get_active`;
-`SERVICE_SELF_STORAGE_OPS` lists the corresponding storage operations. This
-exception does not authorize another bot, bypass session bot ownership, accept
-or accept another bot's pointer. An explicit user is a filter here, never an authorship claim. All
-non-allowlisted operations keep their existing user pins (including message
-and session-creation writes); user-bound service callers stay pinned.
+The app itself is not a caller of this server. It reads and writes its own
+history in process through `mcp_server/client.py`'s `MemoryClient`, which is
+bound to one bot and, except for the operator's bot-wide routes, one user.
 
 All six `sessions_*` MCP tools require an explicit `bot_id`; the nonexistent
-`default` namespace is no longer advertised as an optional scope. The app's
-MemoryClient supplies its constructor-bound bot for every session invocation.
+`default` namespace is no longer advertised as an optional scope.
 
 ## Scope and SQL
 
@@ -93,54 +73,13 @@ test requires every tool to have a classification. Per-bot message,
 profile, context and session tools authorize before executing their handler.
 Session IDs are checked against the explicit
 bot; session get/close also bind ownership in SQL. Private-bot session operations
-pin the trusted user except for the allowlisted service-self filters above.
+pin the trusted user.
 For the exact durable conversation in an existing verified turn capability,
 its matching bot/user tuple supplies session ownership in memory at both
-stages. This is not an SDK `session_key`, and service-signed arbitrary arguments
-do not establish ownership.
+stages. This is not an SDK `session_key`.
 
-Runtime streaming history (including an internally supplied `/new` successor)
-uses service identity, not agent tool headers. SDK binding already fetches the
-session row. Only when that existing row's **id, bot and user** match the runtime
-binding does it mark the request-local binding as verified. The worker scopes
-the existing signed turn proof to its history writes; `MemoryClient` includes
-it inside the exact-invocation service envelope only for matching `messages_add`
-arguments. Both authorization stages revalidate both signatures, expiry and
-exact session/bot/user. Caller kind remains `service`, without supplying task or
-approval headers or bypassing approval policy. The context is cleared on success
-and failure, and never retained on a cached client. No owner query or new query
-was added to SDK binding. A token minted around an arbitrary selected session,
-a missing/mismatched row, or a raw owner tuple is **not** sufficient provenance.
-
-Native-chat `/new` (including durable stream execution of a nonstream request)
-can instead attest its exact **committed keyed successor**. Only when the
-rotation backend's captured bot/user match the runtime caller does the prepared
-reset carry private owner provenance. The MCP history adapter exposes that
-identity from its immutable service principal, not mutable request arguments.
-After rotation succeeds, the worker signs the existing turn-context format for
-that successor and scopes it inside the existing service envelope. Native
-stream and nonstream executor history writes therefore use the same two-stage
-in-memory ownership checks. This token is not passed as an agent/task header or
-to the native model. An uncommitted/failed rotation, arbitrary selected session,
-unknown/mismatched backend owner, or signing failure retains the secure lookup.
-
-Agent nonstream persistence uses the same already fetched exact SDK-owner
-provenance before its initial history write. It signs an early history-only
-proof without moving reset preparation or rotation. That scope ends before
-seed/reset/model execution. Final history separately uses the **final** binding
-and existing final agent proof, so initial ownership never carries across a
-rotation. Both scopes live inside the executor thread and clear on errors;
-they never mutate the cached MemoryClient. An arbitrary selected id or a later
-task token without a verified binding still requires authoritative lookup.
-
-Other explicit-session callers retain the existing `sessions(bot_id,user_id)`
-lookup: this remains unapproved and is **not** a zero-database-reads-all-writes
-claim. These include standalone/archive/service callers without a verified
-runtime binding and approved replay. Approved execution
-reauthorizes with its server-owned caller and does not inherit runtime-service
-ownership proof. Lifecycle/SDK reads and storage's own work are separate from
-zero policy/ownership authorization SELECTs during a proven history write. Seed
-transcript construction is distinct from conversation history persistence.
+Other explicit sessions are checked with one `sessions(bot_id,user_id)` lookup,
+including approved replay, which reauthorizes with its server-owned caller.
 
 Session and source discovery lists use positive SQL
 filters before LIMIT/counts. Receipt get/list constrain BOTH sender and target

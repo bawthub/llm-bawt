@@ -599,9 +599,8 @@ def test_accepted_agent_new_seeds_outgoing_then_routes_to_fresh_thread(monkeypat
 
 
 @pytest.mark.parametrize("row_kind", ["owned", "other_user", "missing"])
-def test_original_runtime_stream_passes_only_row_verified_service_context(monkeypatch, _isolate, row_kind):
-    """Actual chat coordinator + original worker, not an agent-tool assumption."""
-    from llm_bawt.bot_access.service import _runtime_turn
+def test_stream_pins_history_to_the_selected_thread(monkeypatch, _isolate, row_kind):
+    """The write checks the thread's owner; the worker passes the thread it was given."""
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
     from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
@@ -620,7 +619,7 @@ def test_original_runtime_stream_passes_only_row_verified_service_context(monkey
     seen = []
 
     def prepare(*_a, **_kw):
-        seen.append((_runtime_turn.get(), llm._session_id_override))
+        seen.append(llm._session_id_override)
         raise RuntimeError("fixture stop after runtime history boundary")
 
     llm.prepare_messages_for_query = prepare
@@ -637,7 +636,7 @@ def test_original_runtime_stream_passes_only_row_verified_service_context(monkey
         return [chunk async for chunk in service.chat_completion_stream(request)]
 
     asyncio.run(run())
-    assert seen == [("cap-token" if row_kind == "owned" else None, "successor")]
+    assert seen == ["successor"]
     assert _isolate[0]["session_id"] == "successor"
     service._maybe_rotate_agent_session.assert_not_called()
 

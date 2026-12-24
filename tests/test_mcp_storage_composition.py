@@ -61,7 +61,7 @@ def test_admin_hydration_keeps_neighbor_boundaries():
 
     result = asyncio.run(storage.get_message_by_id("public_fixture", "hit", before=1, after=1))
     storage._get_backend.assert_called_once_with("public_fixture")
-    backend.get_message_by_id.assert_called_once_with("hit", before=1, after=1)
+    backend.get_message_by_id.assert_called_once_with("hit", before=1, after=1, user_id=None)
     storage.hydrate_message_authors.assert_called_once_with(
         [{"id": "before"}, {"id": "hit"}, {"id": "after"}], bot_id="public_fixture"
     )

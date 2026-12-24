@@ -18,8 +18,6 @@ from .history_pages import (
 from .history_search import (
     router as search_router,
     search_all_history,
-    search_history,
-    search_history_get,
 )
 from .history_timeline import (
     get_history_timeline,
@@ -63,8 +61,6 @@ __all__ = [
     "get_history_around",
     "get_history_timeline",
     "get_history_timeline_prompts",
-    "search_history",
-    "search_history_get",
     "search_all_history",
     "clear_history",
     "delete_message",

@@ -3,7 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from .history_scope import owned_message_scope
+from ...memory.read_scope import owned_message_scope
 
 
 def load_history_page(
@@ -19,7 +19,7 @@ def load_history_page(
     if limit <= 0:
         return None  # Preserve the legacy unlimited-read contract.
     from ...media.assets import _build_engine
-    from ...memory.ownership import not_private_sql
+    from ...memory.read_scope import not_private_sql
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
     from .history_pages import _resolve_cursor, _hydrate_window_authors, log
 

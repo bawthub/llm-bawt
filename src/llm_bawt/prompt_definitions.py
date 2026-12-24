@@ -78,11 +78,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="History Summarization Batch System",
         category="summarization",
     ),
-    "history.summarization.revision.system": PromptDefinition(
-        key="history.summarization.revision.system",
-        title="History Summarization Revision System",
-        category="summarization",
-    ),
     "profile.consolidation": PromptDefinition(
         key="profile.consolidation",
         title="Profile Consolidation",

@@ -96,7 +96,6 @@ def test_session_list_empty_access_scope_does_not_construct_manager(monkeypatch)
         aggregate_scope=lambda bot: SimpleNamespace(partitions=[]),
     )
     monkeypatch.setattr(storage_sessions, "current_bot_access", lambda: access)
-    monkeypatch.setattr(storage_sessions, "is_service_self", lambda access, bot: False)
     storage = StorageSessionsMixin()
     storage.get_short_term_manager = Mock(side_effect=AssertionError("must not run"))
     assert asyncio.run(storage.list_sessions(bot_id="public_fixture")) == []
@@ -112,7 +111,6 @@ def test_session_list_preserves_scoped_owner_and_partitions_in_worker(monkeypatc
         ),
     )
     monkeypatch.setattr(storage_sessions, "current_bot_access", lambda: access)
-    monkeypatch.setattr(storage_sessions, "is_service_self", lambda access, bot: False)
     manager = SimpleNamespace(list_sessions=Mock(return_value=[{"id": "owned_session"}]))
     storage = StorageSessionsMixin()
     storage.get_short_term_manager = Mock(return_value=manager)

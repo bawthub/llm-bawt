@@ -98,7 +98,7 @@ def test_structure_and_per_field_clipping():
 
 @pytest.mark.anyio
 async def test_adapter_requires_trusted_caller(monkeypatch):
-    def deny(*args):
+    def deny():
         raise BotAccessError("caller_unavailable")
     monkeypatch.setattr(tools, "_caller", deny)
     monkeypatch.setattr(tools, "_runtime", lambda: pytest.fail("caller precedes source"))
@@ -109,7 +109,7 @@ async def test_adapter_requires_trusted_caller(monkeypatch):
 async def test_fresh_resolve_and_forward(monkeypatch):
     resolved, looked_up = [], []
     caller = object()
-    monkeypatch.setattr(tools, "_caller", lambda *args: (caller, "trigger"))
+    monkeypatch.setattr(tools, "_caller", lambda: (caller, "trigger"))
     async def resolve(value):
         resolved.append(value)
         return "fresh access"
@@ -127,7 +127,7 @@ async def test_fresh_resolve_and_forward(monkeypatch):
 
 @pytest.mark.anyio
 async def test_sanitized_failure_and_bad_time(monkeypatch):
-    monkeypatch.setattr(tools, "_caller", lambda *args: ("caller", None))
+    monkeypatch.setattr(tools, "_caller", lambda: ("caller", None))
     monkeypatch.setattr(tools, "_runtime", lambda: (_ for _ in ()).throw(RuntimeError("secret detail")))
     assert json.loads(await tools.tool_calls())["reason"] == "source_unavailable"
     assert json.loads(await tools.tool_calls(since="bad"))["reason"] == "invalid_request"
@@ -147,7 +147,7 @@ def test_invalid_combinations_fail_before_io(values):
 @pytest.mark.anyio
 async def test_guessed_or_filtered_id_gets_hint(monkeypatch):
     """TASK-3579: models guessed ids or mixed id with filters; the reply says how to list."""
-    monkeypatch.setattr(tools, "_caller", lambda *args: ("caller", None))
+    monkeypatch.setattr(tools, "_caller", lambda: ("caller", None))
     async def resolve(value):
         return "access"
     monkeypatch.setattr(tools, "_runtime", lambda: (
@@ -179,7 +179,7 @@ async def test_statement_timeout_is_reported_as_timeout(monkeypatch, pgcode, rea
     def lookup(*args, **kwargs):
         raise OperationalError("SELECT 1", {}, _Pg("canceled"))
 
-    monkeypatch.setattr(tools, "_caller", lambda *args: ("caller", None))
+    monkeypatch.setattr(tools, "_caller", lambda: ("caller", None))
     monkeypatch.setattr(tools, "_runtime", lambda: (
         SimpleNamespace(resolve=resolve), SimpleNamespace(lookup=lookup)))
     assert json.loads(await tools.tool_calls(since="4d"))["reason"] == reason

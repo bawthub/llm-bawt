@@ -23,7 +23,6 @@ from sqlalchemy import (
     String,
     Table,
     Text,
-    and_,
     case,
     column,
     literal,
@@ -253,8 +252,11 @@ def get_forgotten_message_table(
     return table
 
 
-class NativeSelectedOwnerDenied(Exception):
+class SessionOwnerDenied(Exception):
     """No authorized INSERT source row; no DML or successful write occurred."""
+
+    def __init__(self) -> None:
+        super().__init__("The session or message id is not available to this writer; the message was not saved")
 
 
 class TerminalMessageConflict(RuntimeError):
@@ -262,8 +264,8 @@ class TerminalMessageConflict(RuntimeError):
 
 
 @dataclass(frozen=True)
-class _NativeSelectedOwnerConstraint:
-    """Internal authenticated write predicate, not a caller-supplied identity."""
+class SessionOwnerConstraint:
+    """Who must own the session a row is written to; checked by the write itself."""
 
     session_id: str
     bot_id: str
@@ -271,14 +273,14 @@ class _NativeSelectedOwnerConstraint:
     require_user: bool
 
     def validate(self, session_id: str | None, bot_id: str | None = None) -> None:
-        if (type(self) is not _NativeSelectedOwnerConstraint
+        if (type(self) is not SessionOwnerConstraint
                 or not isinstance(self.session_id, str) or not self.session_id
                 or not isinstance(self.bot_id, str) or not self.bot_id
                 or type(self.require_user) is not bool
                 or (self.user_id is not None and not isinstance(self.user_id, str))
                 or self.session_id != session_id
                 or (bot_id is not None and self.bot_id != bot_id)):
-            raise NativeSelectedOwnerDenied()
+            raise SessionOwnerDenied()
 
 
 def _without_nul(value):
@@ -367,23 +369,23 @@ class MessageRowStore:
         attachments: list[dict] | None = None,
         reasoning: str | None = None,
         author: AuthorReference | None = None,
-        _native_selected_owner: _NativeSelectedOwnerConstraint | None = None,
+        session_owner: SessionOwnerConstraint | None = None,
     ) -> None:
         """Insert or refresh mutable fields atomically, without a separate SELECT.
 
-        Native-selected writes retain one sessions read inside INSERT...SELECT.
+        ``session_owner`` limits the write to that owner's session: the check is
+        part of the INSERT...SELECT, not a separate query. An existing id is
+        refreshed only by a write to the session its row is already in, so a
+        write without a session never updates a stored row. Anything else
+        raises ``SessionOwnerDenied`` and changes nothing.
         Conflict updates preserve role/session/created_at. The incoming INSERT
         candidate must still satisfy DB column constraints, including on retry;
         unlike the former UPDATE branch, malformed immutable inputs can fail.
         """
-        if _native_selected_owner is not None:
-            if type(_native_selected_owner) is not _NativeSelectedOwnerConstraint:
-                raise NativeSelectedOwnerDenied()
-            _native_selected_owner.validate(session_id)
-            if not content or content.isspace():
-                # A constrained write must not silently skip its fresh predicate.
-                # Native blank service invocations instead use guard DB fallback.
-                raise NativeSelectedOwnerDenied()
+        if session_owner is not None:
+            if type(session_owner) is not SessionOwnerConstraint:
+                raise SessionOwnerDenied()
+            session_owner.validate(session_id)
         if (not content or content.isspace()) and not (role == "user" and attachments):
             # TASK-3212: an image-only user message is real conversation. It is
             # the turn's trigger row, which session ownership (steer readiness,
@@ -428,38 +430,35 @@ class MessageRowStore:
             created_at=datetime.now(timezone.utc),
         )
         statement = insert(self.table)
-        if _native_selected_owner is not None:
-            owner = _native_selected_owner
+        if session_owner is not None:
+            owner = session_owner
             # One necessary sessions relation read at the WRITE statement's
             # snapshot. No lock/fence: a purge after that snapshot retains the
             # baseline race. A stale source cannot reach even the conflict arm.
             sessions = Table("sessions", MetaData(),
                              Column("id", String(36)), Column("bot_id", String(64)),
                              Column("user_id", String(100)))
-            predicate = and_(sessions.c.id == owner.session_id,
-                             sessions.c.bot_id == owner.bot_id)
+
+            owned = [sessions.c.id == owner.session_id, sessions.c.bot_id == owner.bot_id]
             if owner.require_user:
-                predicate = and_(predicate, sessions.c.user_id == owner.user_id)
+                owned.append(sessions.c.user_id == owner.user_id)
             source = select(*[
                 literal(value, type_=self.table.c[key].type).label(key)
                 for key, value in incoming.items()
-            ]).select_from(sessions).where(predicate)
+            ]).select_from(sessions).where(*owned)
             statement = statement.from_select(list(incoming), source)
         else:
             statement = statement.values(**incoming)
-        statement = statement.on_conflict_do_update(index_elements=conflict, set_=values)
+        statement = statement.on_conflict_do_update(
+            index_elements=conflict, set_=values,
+            # NULL equals nothing: an unthreaded write only ever inserts.
+            where=self.table.c.session_id == literal(session_id, type_=self.table.c.session_id.type))
         with Session(self.engine) as session:
             try:
-                if _native_selected_owner is not None:
-                    # RETURNING belongs to this ONE DML statement: no row
-                    # means the owner predicate refused the write.
-                    row = session.execute(
-                        statement.returning(self.table.c.id)
-                    ).first()
-                    if row is None:
-                        raise NativeSelectedOwnerDenied()
-                else:
-                    session.execute(statement)
+                # RETURNING belongs to this ONE DML statement: no row means the
+                # insert's owner check or the update's session check refused it.
+                if session.execute(statement.returning(self.table.c.id)).first() is None:
+                    raise SessionOwnerDenied()
                 session.commit()
                 logger.debug("Added message %s to %s", message_id, self.table_name)
             except Exception:

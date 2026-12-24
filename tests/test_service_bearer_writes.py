@@ -219,7 +219,6 @@ OPEN_WRITES = {
     # history_timeline
     "POST /v1/history/timeline/anchors",
     # history_search
-    "POST /v1/history/search",
     "POST /v1/history/search_all",
     # prompts
     "POST /v1/prompts/seed-defaults",

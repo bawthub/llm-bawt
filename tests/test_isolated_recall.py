@@ -11,9 +11,9 @@ from llm_bawt.recall.budgets import BoundedWorker, compact_json, tokens
 from llm_bawt.recall.contracts import (
     Evidence, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
 )
-from llm_bawt.recall.handles import HandleStore
 from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
+from llm_bawt.retrieval.handles import HandleStore
 
 DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
 
@@ -664,12 +664,14 @@ async def test_research_concurrency_rejects_without_queueing():
     await asyncio.gather(*pending)
 
 
-def test_handle_ttl_cannot_outlive_capability(monkeypatch):
-    import llm_bawt.recall.handles as module
-    monkeypatch.setattr(module.time, "time", lambda: 1000.0)
-    store = HandleStore(ttl=900, clock=lambda: 50.0)
-    key = store.put(request(), replace(SCOPE, capability_expires_at=1010), ("relay",))
-    assert store._entries[key].expires_at == 60.0
+@pytest.mark.asyncio
+async def test_handle_ttl_cannot_outlive_capability():
+    store = HandleStore(ttl=900, clock=lambda: 50.0, wall=lambda: 1000.0)
+    service = RecallService([Source()], Model(), store)
+    first = await service.recall(request(), replace(SCOPE, capability_expires_at=1010))
+    assert store._entries[first["handle"]].expires_at == 60.0
+    expired = await service.recall(request(), replace(SCOPE, capability_expires_at=1000))
+    assert expired["error_code"] == "unauthorized"
 
 
 @pytest.mark.asyncio

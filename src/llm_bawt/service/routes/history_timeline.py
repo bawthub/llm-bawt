@@ -26,7 +26,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .history_scope import local_clock_bounds, local_day_bounds, owned_message_scope
+from ...memory.read_scope import owned_message_scope
+from .history_scope import local_clock_bounds, local_day_bounds
 from .history_timeline_store import SEGMENT_LIMIT, anchor_rows, session_detail_row, timeline_rows
 from .history_timeline_summaries import MAX_SUMMARY_EXCERPTS, stored_summary_rows
 

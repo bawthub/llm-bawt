@@ -1,21 +1,9 @@
 """Real boundary contracts missed by the original outbox service doubles."""
-import io
-import json
 from types import SimpleNamespace
-from unittest.mock import patch
 from uuid import UUID
 
-import pytest
-from cryptography.fernet import Fernet
-from llm_bawt.bot_access import service as service_codec
 
 
-@pytest.fixture(autouse=True)
-def service_signer(monkeypatch):
-    signer = Fernet(Fernet.generate_key())
-    monkeypatch.setattr(service_codec, "_get_fernet", lambda: signer)
-
-from llm_bawt.mcp_server.client import MemoryClient
 from llm_bawt.service.approval_continuations import _continuation_identity
 
 
@@ -55,30 +43,3 @@ def test_streaming_client_preserves_grant_bound_request_without_leaking():
     list(agent.stream_raw(messages))
     assert "request_id" not in captured[1]
     assert "request_id" not in agent._bot_config
-
-
-def client():
-    result = MemoryClient(SimpleNamespace(), server_url="http://unused.test",
-                          bot_id="loopy", user_id="operator")
-    result._ensure_initialized = lambda: None
-    return result
-
-
-def response(payload):
-    return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": "test", "result": payload}).encode())
-
-
-def test_mcp_tool_failure_surfaces_original_error_not_string_get():
-    with patch("urllib.request.urlopen", return_value=response({
-        "isError": True, "content": [{"type": "text", "text": "message persistence failed"}],
-    })):
-        with pytest.raises(RuntimeError, match="MCP tool messages_add failed: message persistence failed"):
-            client().add_message("user", "test")
-
-
-def test_successful_mcp_message_still_decodes():
-    with patch("urllib.request.urlopen", return_value=response({
-        "isError": False,
-        "structuredContent": {"result": {"id": "message", "role": "user", "content": "test", "bot_id": "loopy"}},
-    })):
-        assert client().add_message("user", "test").id == "message"

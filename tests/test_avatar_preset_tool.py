@@ -25,8 +25,7 @@ def hub(monkeypatch):
     state = SimpleNamespace(caller=SimpleNamespace(bot_id="sample", user_id="fixture-user"),
                             requests=[], status=200, body={"presets": [], "active": None})
 
-    def trusted_caller(name, arguments):
-        assert name == "avatar_preset"
+    def trusted_caller():
         if isinstance(state.caller, Exception):
             raise state.caller
         return state.caller

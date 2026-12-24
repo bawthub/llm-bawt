@@ -12,7 +12,6 @@ from llm_bawt.mcp_server import self_tools, server
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
-from tests.test_bot_access_service_self import service_call
 
 pytestmark = pytest.mark.usefixtures("signer")
 
@@ -33,9 +32,7 @@ async def _invoke(catalog, name, args, *, user="user_a", kind="turn"):
             caller_context=ApprovedCallerContext(bot_id="public_fixture", user_id=user),
         )
         return json.loads(blocks.content[0].text)
-    context = (service_call(name, args, bot="public_fixture", user=user)
-               if kind == "service" else identity(turn(bot="public_fixture", user=user)))
-    with context:
+    with identity(turn(bot="public_fixture", user=user)):
         return await catalog._tool_manager.call_tool(name, args, None)
 
 
@@ -129,7 +126,7 @@ def _args(name, count=2):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["self_tail"])
-@pytest.mark.parametrize("kind", ["turn", "approved", "service"])
+@pytest.mark.parametrize("kind", ["turn", "approved"])
 @pytest.mark.parametrize("user,prefix,other", [("user_a", "A", "B"), ("user_b", "B", "A")])
 async def test_self_history_isolates_interleaved_users(history_catalog, interleaved_history, name, kind, user, prefix, other):
     read, send = interleaved_history
@@ -160,15 +157,13 @@ async def test_self_history_isolates_interleaved_users(history_catalog, interlea
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["self_tail"])
-@pytest.mark.parametrize("kind", ["unsigned", "direct", "userless_service"])
+@pytest.mark.parametrize("kind", ["unsigned", "direct"])
 async def test_self_history_requires_user_before_read_or_forward(history_catalog, interleaved_history, name, kind):
     read, send = interleaved_history
     args = _args(name)
     with pytest.raises(Exception, match="caller_unavailable"):
         if kind == "direct":
             await getattr(self_tools, name)(**args)
-        elif kind == "userless_service":
-            await _invoke(history_catalog, name, args, user=None, kind="service")
         else:
             await history_catalog._tool_manager.call_tool(name, args, None)
     read.assert_not_awaited()

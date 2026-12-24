@@ -7,12 +7,14 @@ import logging
 import re
 import time
 
-from llm_bawt.retrieval.find_query import parse as parse_find_query
-from llm_bawt.retrieval.find import like_pattern
+from llm_bawt.retrieval.query import (
+    MAX_QUERY_CHARS, any_of, literal_param, literal_regex, literal_sql, parse, topic_terms,
+)
 
 from sqlalchemy import text
 
 from llm_bawt.bot_tags import SNAPSHOT_SQL, TagPolicyUnavailable, TagSnapshot
+from llm_bawt.memory.read_scope import MESSAGE_AUTHORITY, PUBLIC_HISTORY_AUTHORITY
 
 from .budgets import DATABASE_WORKER, compact_json
 from .db_errors import db_sqlstate, is_transient_db_error
@@ -21,47 +23,10 @@ from .contracts import (
     RECENCY_HALF_WEIGHT_DAYS, Evidence, RecallError, RecallScope, SourceProvider, WindowedEvidence,
 )
 
-from .excerpts import fts_query, query_terms, sql_window, terms_for
+from .excerpts import sql_window, terms_for
 from .temporal import time_window
 
 logger = logging.getLogger(__name__)
-
-# Unknown authors, legacy NULL user sessions, summaries and deleted sessions do
-# not establish provenance. An imported bot message is not caller-owned evidence.
-MESSAGE_AUTHORITY = """
-    m.bot_id = :partition AND s.bot_id = :bot AND s.user_id = :user
-    AND s.status IN ('active', 'archived') AND NOT COALESCE(s.is_private, FALSE)
-    AND m.role IN ('user', 'assistant')
-    AND ((m.author_entity_type = 'user' AND m.author_entity_id = :user)
-      OR (m.author_entity_type = 'bot' AND m.author_entity_id = :bot))
-"""
-
-
-# History rows additionally admit deliveries the caller actually received: a
-# role=user row authored by another bot, inside the caller's own partition and
-# session (both already pinned above), whose author is in the CURRENT allowed
-# search policy. Excluded/protected bots are never in :delivery_authors, so
-# their deliveries stay unreachable by construction. Tool evidence keeps the
-# strict MESSAGE_AUTHORITY.
-HISTORY_AUTHORITY = MESSAGE_AUTHORITY.rstrip().removesuffix(")") + """
-      OR (m.role = 'user' AND m.author_entity_type = 'bot'
-          AND m.author_entity_id = ANY(CAST(:delivery_authors AS text[]))))
-"""
-
-
-# Message recall searches a positive public partition map, not an exclusion
-# filter. Each message still needs the trusted user/session and canonical author.
-# The caller's own history uses the same rule; tools stay caller-only.
-PUBLIC_HISTORY_AUTHORITY = """
-    m.bot_id = p.partition AND s.bot_id = p.source_bot AND s.user_id = :user
-    AND s.status IN ('active', 'archived') AND NOT COALESCE(s.is_private, FALSE)
-    AND ((m.role = 'user' AND m.author_entity_type = 'user'
-          AND m.author_entity_id = :user)
-      OR (m.role = 'assistant' AND m.author_entity_type = 'bot'
-          AND m.author_entity_id = p.source_bot)
-      OR (m.role = 'user' AND m.author_entity_type = 'bot'
-          AND m.author_entity_id = ANY(CAST(:delivery_authors AS text[]))))
-"""
 
 # Direct message hits stay inside the question's time window (TASK-1558); an
 # unwindowed search binds the full epoch range. Follow-ons are exempt: they are
@@ -111,12 +76,6 @@ def utc_iso(value) -> str | None:
     # Fixed-width microseconds: the service sorts these strings oldest-first, so
     # same-second turns (a correction 0.8 s after the hit) must still order.
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def regex_literal(token: str) -> str:
-    """``token`` as a literal PostgreSQL regex: a backslash before any
-    non-alphanumeric character always means that character itself."""
-    return "".join(char if char.isalnum() else "\\" + char for char in token)
 
 
 def partition_id(bot_id: str) -> str:
@@ -217,7 +176,7 @@ class PostgresSource(SourceProvider):
 
     async def _search(self, query: str, scope: RecallScope, bound: dict,
                       statement: str | None = None) -> list[Evidence]:
-        tsquery = fts_query(query)
+        tsquery = any_of(topic_terms(query))
         if not tsquery:
             return []
         params = {"query": tsquery, "bot": scope.bot_id, "partition": partition_id(scope.bot_id),
@@ -262,7 +221,7 @@ class MessageSource(PostgresSource):
         window = time_window(query, self.clock())
         if window is None:
             return await self._search(query, scope, {})
-        if fts_query(window.residual):
+        if topic_terms(window.residual):
             rows = await self._search(window.residual, scope, {
                 "since": window.since, "until": window.until, "rank_at": window.until},
                 self.statement_for(window.residual, windowed=True))
@@ -421,7 +380,7 @@ class MessageSource(PostgresSource):
     def exact_literals(query: str) -> tuple[str, ...]:
         # messages_find treats abbreviations and clock times as literals for
         # browsing; recall must not promote them above topical evidence.
-        return tuple(token for token in parse_find_query(query[:512]).exact
+        return tuple(token for token in parse(query[:MAX_QUERY_CHARS]).exact
                      if not re.fullmatch(
                          r"(?:[A-Za-z]\.)+[A-Za-z]?|\d{1,2}:\d{2}(?::\d{2})?|B[1-9]\d*-B[1-9]\d*",
                          token, re.IGNORECASE))
@@ -453,7 +412,7 @@ class MessageSource(PostgresSource):
 
     def statement_for(self, query: str, *, windowed: bool = False) -> str:
         exact = self.exact_literals(query)
-        clauses = [f"m.content ILIKE :exact_{i}" for i in range(len(exact))]
+        clauses = [literal_sql(f"exact_{i}", token) for i, token in enumerate(exact)]
         # A focused review cannot suppress exact search for a different task.
         # Require every explicit identity in the query before its candidate cap.
         return (self.statement.replace("__FOCUS_EXACT__", "(" + " AND ".join(clauses) + ")" if clauses else "TRUE")
@@ -465,7 +424,7 @@ class MessageSource(PostgresSource):
                 .replace("__LEXICAL_ORDER__", _WINDOW_LEXICAL_ORDER if windowed else ""))
 
     def extra_params(self, scope: RecallScope, query: str) -> dict:
-        parsed = parse_find_query(query[:512])
+        parsed = parse(query[:MAX_QUERY_CHARS])
         exact = self.exact_literals(query)
         allowed = sorted(scope.allowed_bot_ids - scope.excluded_bot_ids)
         review = self.review_terms(query)
@@ -475,14 +434,14 @@ class MessageSource(PostgresSource):
         named = [bot for bot in allowed if re.search(
             rf"(?<![A-Za-z0-9_]){re.escape(bot)}(?![A-Za-z0-9_])", query, re.IGNORECASE)]
         terms = list(dict.fromkeys([*terms_for(query), *review]))
-        search = " | ".join(terms)
+        search = any_of(terms)
         # A numbered review uses an indexed conjunction first; if no labeled
         # answer exists, the existing bounded exact/lexical tiers still run.
         strong = list(dict.fromkeys([*review, *terms_for(query)]))[:5]
         # Recent mentions of a task ID can crowd out its earlier decision.
         # The question's last three substantive words form an indexed topical
         # tier; an absent topic falls back to the ranked exact-ID tier.
-        topical = query_terms(query)
+        topical = topic_terms(query)
         topic = topical[-3:] if len(exact) == 1 and len(topical) >= 5 else []
         return {"bots": allowed, "parts": [partition_id(bot) for bot in allowed],
                 "delivery_authors": delivery_authors(scope), "named_bots": named,
@@ -491,8 +450,8 @@ class MessageSource(PostgresSource):
                 "strong": " ".join(strong), "query": search, "terms": terms,
                 "allow_lexical": not exact or bool(parsed.parts),
                 "exact_count": len(exact), "candidate_limit": 96, **UNBOUNDED_WINDOW,
-                "exact_any": "|".join(regex_literal(token) for token in exact),
-                **{f"exact_{i}": like_pattern(token) for i, token in enumerate(exact)}}
+                "exact_any": "|".join(literal_regex(token) for token in exact),
+                **{f"exact_{i}": literal_param(token) for i, token in enumerate(exact)}}
 
 
 class ToolEvidenceSource(PostgresSource):

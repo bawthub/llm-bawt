@@ -19,8 +19,6 @@ def test_history_facade_preserves_route_order_and_names() -> None:
             ("GET",),
             "get_history_timeline_prompts",
         ),
-        ("/v1/history/search", ("POST",), "search_history"),
-        ("/v1/history/search", ("GET",), "search_history_get"),
         ("/v1/history/search_all", ("POST",), "search_all_history"),
         ("/v1/history", ("DELETE",), "clear_history"),
         ("/v1/history/{message_id}/heard", ("POST",), "cut_to_heard"),

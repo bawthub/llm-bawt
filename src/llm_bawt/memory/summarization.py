@@ -21,9 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, TYPE_CHECKING
 
-import httpx
-
-from .ownership import not_private_sql
+from .read_scope import not_private_sql
 from .speaker_attribution import speaker_of, summary_label
 from .summarization_limits import SUMMARY_MAX_OUTPUT_TOKENS
 
@@ -34,6 +32,10 @@ from llm_bawt.utils.error_text import safe_error_text
 from llm_bawt.utils.token_estimate import estimate_message_tokens, estimate_tokens
 
 logger = logging.getLogger(__name__)
+
+# Sessions per call and calls at once when a caller supplies a batch function.
+_BATCH_SIZE = 5
+_BATCH_CONCURRENCY = 3
 
 
 def _extract_json_object(text: str) -> dict[str, Any] | None:
@@ -663,74 +665,6 @@ def split_session_into_chunks(
     return chunks
 
 
-def summarize_session_with_llm(
-    session: Session,
-    service_url: str = "http://127.0.0.1:8642",
-    timeout: float = 120.0,  # Increased from 30s - small models need more time
-    config: Any | None = None,
-    *,
-    bot_id: str | None = None,
-) -> str | None:
-    """Summarize a session using the LLM service.
-
-    Calls /v1/llm/complete which uses the already-loaded model in the service.
-
-    Args:
-        session: The session to summarize
-        service_url: Base URL of the llm-service
-        timeout: Request timeout in seconds
-
-    Returns:
-        Summary text if successful, None on failure
-    """
-    conversation_text = format_session_for_summarization(session)
-    from ..prompt_registry import PromptResolver
-
-    prompt = PromptResolver(config).render(
-        key="history.summarization.single",
-        variables={"messages": conversation_text},
-        scope_type="bot" if bot_id else "global",
-        scope_id=bot_id,
-    )
-    
-    # Log the prompt size for debugging
-    logger.debug(f"Summarization prompt: {len(prompt)} chars for {session.message_count} messages")
-
-    try:
-        response = httpx.post(
-            f"{service_url}/v1/llm/complete",
-            json={
-                "prompt": prompt,
-                "system": summary_system_prompt(config, bot_id=bot_id),
-                "max_tokens": SUMMARY_MAX_OUTPUT_TOKENS,
-                "temperature": 0.3,
-                "caller": "summarization",
-            },
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        data = response.json()
-        content = data.get("content", "").strip()
-        
-        if _summary_is_error(content):
-            logger.error(f"LLM returned error in content: {content[:100]}...")
-            return None
-        
-        return content
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code == 503:
-            logger.warning("LLM service has no model loaded")
-        else:
-            logger.error(f"LLM service error: {e.response.status_code} - {e.response.text}")
-        return None
-    except httpx.TimeoutException:
-        logger.error(f"LLM service timed out after {timeout}s - model may be slow or overloaded")
-        return None
-    except httpx.RequestError as e:
-        logger.error(f"LLM service connection error: {e}")
-        return None
-
-
 def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = None) -> str:
     """System instruction for a summarization call, resolved from the registry."""
     from ..prompt_registry import PromptResolver
@@ -907,23 +841,15 @@ class HistorySummarizer:
         self,
         config: Any,
         bot_id: str = "",
-        service_url: str | None = None,
         summarize_fn: "Callable[[Session], str | None] | None" = None,
         summarize_batch_fn: "Callable[[list[Session]], dict[int, str] | None] | None" = None,
-        settings_getter: "Callable[[str, Any], Any] | None" = None,
         max_context_tokens: int = 0,
         job_parameters: dict | None = None,
     ):
         self.config = config
         self.bot_id = require_bot_id(bot_id, "HistorySummarizer")
-        self._settings_getter = settings_getter
 
-        # Get service URL from config or use default
-        host = getattr(config, "SERVICE_HOST", "127.0.0.1")
-        port = getattr(config, "SERVICE_PORT", 8642)
-        self.service_url = service_url or f"http://{host}:{port}"
-
-        # Custom summarization function (provided by API to avoid HTTP self-call)
+        # Without one, summaries are heuristic.
         self._summarize_fn = summarize_fn
         self._summarize_batch_fn = summarize_batch_fn
         # TASK-3189: live threads a compacting chat bot folds at turn end.
@@ -950,12 +876,6 @@ class HistorySummarizer:
         # Initialize the PostgreSQL backend
         from .postgresql import PostgreSQLMemoryBackend
         self._backend = PostgreSQLMemoryBackend(config, bot_id)
-
-    def _setting(self, key: str, fallback: Any) -> Any:
-        """Resolve a setting through the runtime settings getter if available."""
-        if self._settings_getter:
-            return self._settings_getter(key, fallback)
-        return fallback
 
     def _get_all_messages(self, *, unsummarized_turns_only: bool = False) -> list[dict]:
         """Fetch messages from the database, oldest first.
@@ -1169,19 +1089,11 @@ class HistorySummarizer:
         """
         if summary_text_override is None:
             self._append_image_captions(session)
-        # Try LLM first - use custom function if provided, otherwise HTTP
         if summary_text_override is not None:
             summary_text = summary_text_override
             method = method_override or "llm"
         else:
-            if self._summarize_fn:
-                # Use provided function (avoids HTTP self-call when run in API)
-                summary_text = self._summarize_fn(session)
-            else:
-                # Use HTTP endpoint (for CLI usage)
-                summary_text = summarize_session_with_llm(
-                    session, self.service_url, config=self.config, bot_id=self.bot_id,
-                )
+            summary_text = self._summarize_fn(session) if self._summarize_fn else None
             method = method_override or "llm"
 
         if not summary_text and use_heuristic_fallback:
@@ -1476,8 +1388,7 @@ class HistorySummarizer:
         if not sessions or not self._summarize_batch_fn:
             return ([], [], 0, 0, 0)
 
-        batch_size = int(self._setting("summarization_batch_size", 5) or 5)
-        batch_size = max(1, batch_size)
+        batch_size = _BATCH_SIZE
 
         # Build micro-batch chunks.
         micro_batches: list[tuple[int, list[Session]]] = []
@@ -1485,8 +1396,7 @@ class HistorySummarizer:
             micro_batches.append((start, sessions[start : start + batch_size]))
 
         # Run micro-batches concurrently — each is an independent API call.
-        concurrency = int(self._setting("summarization_batch_concurrency", 3) or 3)
-        concurrency = max(1, min(concurrency, len(micro_batches)))
+        concurrency = min(_BATCH_CONCURRENCY, len(micro_batches))
 
         full_summary_map: dict[int, str] = {}
 

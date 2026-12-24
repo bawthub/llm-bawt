@@ -80,11 +80,11 @@ def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_ap
     monkeypatch.setattr(find_tools, "_runtime", lambda: (resolver, world.finder))
     monkeypatch.setattr(find_tools, "_context_runtime", lambda: MessageContext(world.engine, world.handles))
     monkeypatch.setattr(find_tools, "_caller",
-                        lambda tool, args: (TrustedCaller("pub", "operator", "approved"), None))
+                        lambda: (TrustedCaller("pub", "operator", "approved"), None))
 
     monkeypatch.setattr(tool_call_tools, "_runtime", lambda: (resolver, calls.lookup))
     monkeypatch.setattr(tool_call_tools, "_caller",
-                        lambda tool, args: (TrustedCaller("pub", "operator", "approved"), None))
+                        lambda: (TrustedCaller("pub", "operator", "approved"), None))
     add_call(calls, args={"command": "git status"}, result="On branch main\nnothing to commit")
     failed = add_call(calls, tool="Read", args={"file_path": "/srv/sample/missing.txt"},
                       result="File does not exist.", error=True, age=30)

@@ -18,7 +18,6 @@ Coverage:
 - Mixed page (some rows have media, some don't) keeps shape consistent.
 - Pagination (``before=``) hydrates per-page only — older rows that
   fall outside the window don't contribute id lookups.
-- ``/v1/history/search`` returns the same shape (acceptance criterion).
 """
 
 from __future__ import annotations
@@ -76,7 +75,7 @@ class FakeMemoryClient:
         self._messages = messages
         self._stm = FakeShortTermManager(backend)
 
-    def get_messages(self, since_seconds: int | None = None) -> list[dict]:
+    def get_messages(self, session_id: str | None = None) -> list[dict]:
         return list(self._messages)
 
     def get_short_term_manager(self) -> FakeShortTermManager:
@@ -213,9 +212,6 @@ def test_system_authored_user_role_keeps_history_visible_and_provenance(app_fact
         "avatar": None, "avatar_render": None,
     }
 
-    search = client.post("/v1/history/search?query=continuation")
-    assert search.status_code == 200, search.text
-    assert search.json()["messages"][0]["author"]["entity_type"] == "system"
 
 
 def test_history_returns_persisted_interrupt_anchor(app_factory):
@@ -343,29 +339,6 @@ def test_pagination_hydrates_only_the_returned_page(app_factory):
     page2 = resp2.json()
     assert [m["id"] for m in page2["messages"]] == ["m3", "m4"]
     assert sorted(backend.last_ids) == ["m3", "m4"]
-
-
-def test_search_route_carries_same_attachment_shape(app_factory):
-    msgs = [
-        _msg("m1", content="hello world", ts=1.0),
-        _msg("m2", content="see this image", ts=2.0),
-    ]
-    refs = {
-        "m1": [],
-        "m2": [{"asset_id": "ma_S", "kind": "image"}],
-    }
-    rows = {"ma_S": _row("ma_S")}
-    client, _, _ = app_factory(msgs, attachments_by_msg=refs, asset_rows=rows)
-
-    resp = client.post("/v1/history/search?query=image")
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert len(data["messages"]) == 1
-    assert data["messages"][0]["id"] == "m2"
-    atts = data["messages"][0]["attachments"]
-    assert len(atts) == 1
-    assert atts[0]["asset_id"] == "ma_S"
-    assert atts[0]["urls"]["original"] == "/v1/uploads/ma_S"
 
 
 def test_attachment_lookup_failure_drops_to_empty_safely(app_factory, monkeypatch):

@@ -29,9 +29,10 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bot_access import BotAccess, BotAccessError
+from llm_bawt.memory.read_scope import FIND_FROM
 
 from .find import (
-    _SCOPE_FROM, FIND_HANDLES, TOKEN_MAX, FindContinuation, FindError, FindScope,
+    FIND_HANDLES, TOKEN_MAX, FindContinuation, FindError, FindScope,
     ServedCard, _ReadSnapshot, _SPACE, failure, serialize, snippet,
 )
 from .handles import HandleExpired, HandleStore, Owner
@@ -247,7 +248,7 @@ class MessageContext:
             p["trigger_id"] = scope.trigger_id
         row = conn.execute(text(f"""
             SELECT m.id, p.bot_id AS bot, m.session_id, m.timestamp, c.speaker, m.content
-            {_SCOPE_FROM}
+            {FIND_FROM}
             WHERE {" AND ".join(clauses)}
             ORDER BY m.timestamp, m.id LIMIT 1
         """), p).mappings().first()
@@ -272,7 +273,7 @@ class MessageContext:
             p["trigger_id"] = scope.trigger_id
         rows = conn.execute(text(f"""
             SELECT m.id, m.timestamp, c.speaker, m.content
-            {_SCOPE_FROM}
+            {FIND_FROM}
             WHERE {" AND ".join(clauses)}
             ORDER BY m.timestamp {order}, m.id {order} LIMIT :limit
         """), p).mappings().all()

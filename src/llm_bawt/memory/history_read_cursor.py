@@ -27,6 +27,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from .history_classification import _partitions, classify, report
+from .read_scope import not_private_session
 
 CURSOR_TABLE = "history_read_cursors"
 
@@ -53,7 +54,7 @@ def ensure_schema(conn) -> None:
 
 # The LIMIT applies to owned message rows before the delivery join, so a
 # message with several deliveries cannot push owned rows off the page.
-_PAGE = text("""
+_PAGE = text(f"""
     SELECT m.id, m.bot_id, m.content, m.timestamp,
            m.author_entity_type, m.author_entity_id,
            d.id AS delivery_id, d.sender_bot_id, d.target_bot_id,
@@ -64,7 +65,7 @@ _PAGE = text("""
         FROM messages m
         JOIN sessions s ON s.id = m.session_id
          AND s.bot_id = :slug AND s.user_id = :user_id
-         AND NOT COALESCE(s.is_private, FALSE)
+         AND {not_private_session()}
         WHERE m.role = 'user' AND m.bot_id = :part
           AND (m.timestamp, m.id) > (:after_ts, :after_id)
           AND m.timestamp < :until

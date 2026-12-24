@@ -409,12 +409,12 @@ async def test_caller_cancellation_does_not_release_running_slot(monkeypatch):
         runner._worker._pool.shutdown(wait=True)
 
 
-def test_query_terms_keep_identifier_parts():
-    from llm_bawt.recall.excerpts import fts_query, query_terms
-    terms = query_terms("What did Caid say about the maintenance_model and query_bounded for TASK-1210?")
+def test_topic_terms_keep_identifier_parts():
+    from llm_bawt.retrieval.query import any_of, topic_terms
+    terms = topic_terms("What did Caid say about the maintenance_model and query_bounded for TASK-1210?")
     assert {"maintenance", "model", "query", "bounded", "task", "1210", "caid"} <= set(terms)
-    assert fts_query("'; DROP TABLE x --") == "drop | table"
-    assert fts_query("?? !!") is None
+    assert any_of(topic_terms("'; DROP TABLE x --")) == "drop | table"
+    assert any_of(topic_terms("?? !!")) is None
 
 
 def test_synthesis_prompt_carries_server_time_speaker_and_supersession_rule():

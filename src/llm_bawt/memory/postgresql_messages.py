@@ -10,13 +10,11 @@ import logging
 import time
 from typing import Any
 
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from ..message_authorship import AuthorReference
-from ..retrieval.fts_query import FtsQuery
-from .ownership import not_private_sql
-from .message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
+from .read_scope import not_private_sql
+from .message_store import SessionOwnerConstraint, SessionOwnerDenied
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +33,13 @@ class PostgreSQLMessageMixin:
         reasoning: str | None = None,
         author: AuthorReference | None = None,
         *,
-        _native_selected_owner: _NativeSelectedOwnerConstraint | None = None,
+        session_owner: SessionOwnerConstraint | None = None,
     ) -> None:
         """Add a message through the extracted permanent-row store."""
-        if _native_selected_owner is not None:
-            if type(_native_selected_owner) is not _NativeSelectedOwnerConstraint:
-                raise NativeSelectedOwnerDenied()
-            _native_selected_owner.validate(session_id, self.bot_id)
+        if session_owner is not None:
+            if type(session_owner) is not SessionOwnerConstraint:
+                raise SessionOwnerDenied()
+            session_owner.validate(session_id, self.bot_id)
         self._message_rows.upsert(
             message_id=message_id,
             role=role,
@@ -51,35 +49,9 @@ class PostgreSQLMessageMixin:
             attachments=attachments,
             reasoning=reasoning,
             author=author,
-            **({"_native_selected_owner": _native_selected_owner}
-               if _native_selected_owner is not None else {}),
+            **({"session_owner": session_owner}
+               if session_owner is not None else {}),
         )
-
-    def get_messages_by_ids(self, message_ids: list[str]) -> list[dict]:
-        """Retrieve messages by their IDs (for context retrieval)."""
-        if not message_ids:
-            return []
-
-        with Session(self.engine) as session:
-            stmt = (
-                select(self.messages_table)
-                .where(self.messages_table.c.id.in_(message_ids))
-                .order_by(self.messages_table.c.timestamp.asc())
-            )
-            rows = session.execute(stmt).fetchall()
-
-            return [
-                {
-                    "id": row.id,
-                    "role": row.role,
-                    "content": row.content,
-                    "timestamp": row.timestamp,
-                    "session_id": row.session_id,
-                    "author_entity_type": row.author_entity_type,
-                    "author_entity_id": row.author_entity_id,
-                }
-                for row in rows
-            ]
 
     def get_attachments_for_message_ids(self, message_ids: list[str]) -> dict[str, list[dict]]:
         """Return ``{message_id: attachments_list}`` for the given ids.
@@ -195,94 +167,6 @@ class PostgreSQLMessageMixin:
         """
         self.add_message(message_id, role, content, timestamp)
 
-    def search_messages_by_text(
-        self,
-        query: str,
-        n_results: int = 5,
-        exclude_recent_seconds: float = 5.0,
-        role_filter: str | None = "user",
-        since: float | None = None,
-        until: float | None = None,
-        *, authority=None,
-    ) -> list[dict]:
-        """Search raw messages using PostgreSQL full-text search.
-
-        Uses OR logic so any matching word, identifier or quoted phrase
-        returns results (:class:`llm_bawt.retrieval.FtsQuery`).
-
-        Args:
-            query: Search query
-            n_results: Max number of results
-            exclude_recent_seconds: Exclude messages from the last N seconds to avoid
-                                   finding the query message itself
-            role_filter: Only include messages with this role (default: "user" to avoid
-                        retrieving assistant hallucinations as facts). Set to None to
-                        include all roles.
-            since: Unix timestamp - only include messages after this time.
-            until: Unix timestamp - only include messages before this time.
-        """
-        if not query or query.isspace():
-            return []
-
-        fts = FtsQuery.parse(query)
-        if fts is None:
-            return []
-        tsquery = fts.tsquery_sql()
-
-        cutoff_time = time.time() - exclude_recent_seconds
-        ownership = authority.scope(self.bot_id) if authority is not None else None
-
-        with self.engine.connect() as conn:
-            try:
-                # Build filter clauses
-                role_clause = "AND role = :role" if role_filter else ""
-                since_clause = "AND timestamp >= :since" if since is not None else ""
-                until_clause = "AND timestamp <= :until" if until is not None else ""
-
-                sql = text(f"""
-                    SELECT id, role, content, timestamp,
-                           ts_rank(content_tsv, {tsquery}) AS rank
-                    FROM {self._messages_table_name}
-                    WHERE content_tsv @@ {tsquery}
-                    AND timestamp < :cutoff
-                    AND {ownership.message_read_predicate if ownership else not_private_sql()}
-                    {role_clause}
-                    {since_clause}
-                    {until_clause}
-                    ORDER BY rank DESC, timestamp DESC
-                    LIMIT :limit
-                """)
-
-                params: dict[str, Any] = {
-                    **fts.params,
-                    **(ownership.params if ownership else {}),
-                    "limit": n_results,
-                    "cutoff": cutoff_time,
-                }
-                if role_filter:
-                    params["role"] = role_filter
-                if since is not None:
-                    params["since"] = since
-                if until is not None:
-                    params["until"] = until
-
-                rows = conn.execute(sql, params).fetchall()
-
-                return [
-                    {
-                        "id": row.id,
-                        "content": row.content,
-                        "role": row.role,
-                        "timestamp": row.timestamp,
-                        "relevance": row.rank,
-                    }
-                    for row in rows
-                ]
-
-            except Exception as e:
-                logger.error(f"Failed to search messages: {e}")
-                return []
-
     def _owned_selection(
         self,
         *,
@@ -301,7 +185,7 @@ class PostgreSQLMessageMixin:
             raise ValueError("user_id is required to forget messages")
         if (count is None) == (minutes is None):
             raise ValueError("pass exactly one of count or minutes")
-        from .short_term_message_reads import history_owner_clause
+        from .read_scope import history_owner_clause
 
         params: dict[str, Any] = {}
         where = [history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)]
@@ -408,98 +292,55 @@ class PostgreSQLMessageMixin:
         message_id: str,
         before: int = 0,
         after: int = 0,
+        *,
+        user_id: str | None = None,
     ) -> dict | None:
-        """Get a specific message by its ID, optionally with surrounding context.
+        """One message by full UUID or prefix (min 8 chars), or None.
 
-        Supports both full UUID and prefix matching (first 8 chars).
+        With ``user_id`` the message and its neighbours come only from that
+        user's sessions; without it, from the whole partition. Neither returns
+        a private session (``read_scope``).
 
-        Args:
-            message_id: Full UUID or prefix (min 8 chars).
-            before: Number of messages to include before the match (by timestamp).
-            after: Number of messages to include after the match (by timestamp).
-
-        Returns:
-            If before/after are both 0: a single message dict or None.
-            If either is > 0: a dict with ``message`` (the matched row),
-            ``before`` (list, oldest-first), and ``after`` (list, oldest-first),
-            or None if the target ID wasn't found.
+        With ``before``/``after`` the result is ``{message, before, after}``,
+        neighbours oldest first.
         """
+        owner, scope = self._owner_predicate(user_id)
+        visible = owner or f" AND {not_private_sql()}"
+        select_sql = f"""
+            SELECT id, role, content, timestamp, session_id, created_at,
+                   author_entity_type, author_entity_id, summary_metadata
+            FROM {self._messages_table_name}
+            WHERE """
+
+        def to_dict(row) -> dict:
+            found = dict(row)
+            found["created_at"] = str(found["created_at"]) if found["created_at"] else None
+            return found
+
+        def neighbours(conn, target, *, count: int, op: str, order: str) -> list[dict]:
+            if count <= 0:
+                return []
+            rows = conn.execute(text(
+                f"{select_sql}(timestamp {op} :ts OR (timestamp = :ts AND id {op} :tid))"
+                f" AND role != 'system'{visible}"
+                f" ORDER BY timestamp {order}, id {order} LIMIT :n"
+            ), {**scope, "ts": target["timestamp"], "tid": target["id"], "n": count}).mappings()
+            return [to_dict(row) for row in rows]
+
+        match, wanted = (("id LIKE :id", f"{message_id}%") if len(message_id) < 36
+                         else ("id = :id", message_id))
         with self.engine.connect() as conn:
             try:
-                # Find the message (support prefix matching)
-                if len(message_id) < 36:
-                    select_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, created_at,
-                           author_entity_type, author_entity_id, summary_metadata
-                        FROM {self._messages_table_name}
-                        WHERE id LIKE :id_pattern
-                        LIMIT 1
-                    """)
-                    row = conn.execute(select_sql, {"id_pattern": f"{message_id}%"}).fetchone()
-                else:
-                    select_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, created_at,
-                           author_entity_type, author_entity_id, summary_metadata
-                        FROM {self._messages_table_name}
-                        WHERE id = :id
-                    """)
-                    row = conn.execute(select_sql, {"id": message_id}).fetchone()
-
-                if not row:
+                target = conn.execute(text(f"{select_sql}{match}{visible} LIMIT 1"),
+                                      {**scope, "id": wanted}).mappings().first()
+                if target is None:
                     return None
-
-                def _row_to_dict(r):
-                    return {
-                        "id": r.id,
-                        "role": r.role,
-                        "content": r.content,
-                        "timestamp": r.timestamp,
-                        "session_id": r.session_id,
-                        "created_at": str(r.created_at) if r.created_at else None,
-                        "author_entity_type": r.author_entity_type,
-                        "author_entity_id": r.author_entity_id,
-                        "summary_metadata": r.summary_metadata,
-                    }
-
-                # No surrounding context requested — return single dict (back-compat).
                 if before == 0 and after == 0:
-                    return _row_to_dict(row)
-
-                target_ts = row.timestamp
-                target_id = row.id
-                result_before: list[dict] = []
-                result_after: list[dict] = []
-
-                if before > 0:
-                    before_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, created_at,
-                           author_entity_type, author_entity_id, summary_metadata
-                        FROM {self._messages_table_name}
-                        WHERE (timestamp < :ts OR (timestamp = :ts AND id < :tid))
-                          AND role != 'system' AND {not_private_sql()}
-                        ORDER BY timestamp DESC, id DESC
-                        LIMIT :n
-                    """)
-                    before_rows = conn.execute(before_sql, {"ts": target_ts, "tid": target_id, "n": before}).fetchall()
-                    result_before = [_row_to_dict(r) for r in reversed(before_rows)]
-
-                if after > 0:
-                    after_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, created_at,
-                           author_entity_type, author_entity_id, summary_metadata
-                        FROM {self._messages_table_name}
-                        WHERE (timestamp > :ts OR (timestamp = :ts AND id > :tid))
-                          AND role != 'system' AND {not_private_sql()}
-                        ORDER BY timestamp ASC, id ASC
-                        LIMIT :n
-                    """)
-                    after_rows = conn.execute(after_sql, {"ts": target_ts, "tid": target_id, "n": after}).fetchall()
-                    result_after = [_row_to_dict(r) for r in after_rows]
-
+                    return to_dict(target)
                 return {
-                    "before": result_before,
-                    "message": _row_to_dict(row),
-                    "after": result_after,
+                    "before": neighbours(conn, target, count=before, op="<", order="DESC")[::-1],
+                    "message": to_dict(target),
+                    "after": neighbours(conn, target, count=after, op=">", order="ASC"),
                 }
             except Exception as e:
                 logger.error(f"Failed to get message {message_id}: {e}")
@@ -577,7 +418,7 @@ class PostgreSQLMessageMixin:
             return "", params
         if not str(user_id).strip():
             raise ValueError("user_id must be nonblank")
-        from .short_term_message_reads import history_owner_clause
+        from .read_scope import history_owner_clause
 
         return " AND " + history_owner_clause(params, bot_id=self.bot_id, user_id=user_id), params
 

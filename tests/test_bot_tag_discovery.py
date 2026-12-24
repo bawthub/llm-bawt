@@ -66,8 +66,7 @@ def policy(monkeypatch):
         state["order"].append("capabilities")
         return state["capabilities"]
 
-    def discovery_caller(arguments):
-        state["caller_args"] = arguments
+    def discovery_caller():
         if isinstance(state["caller"], Exception):
             raise state["caller"]
         return state["caller"]
@@ -114,8 +113,6 @@ def test_discovery_lists_only_public_and_quiet_bots_with_their_tags(policy):
     assert listed[1]["capabilities"] == []
     assert policy["order"] == ["policy", "capabilities", "profiles", "routes"]
     assert policy["state_reads"] == []
-    assert policy["caller_args"] == {"tag": None, "capability": None, "include_state": False,
-                                     "location": None, "detail": "full", "recent_work": 0}
 
 
 def test_full_discovery_preserves_the_existing_description_reader(policy):
@@ -446,11 +443,8 @@ def test_discovery_caller_maps_signed_and_unsigned_callers(monkeypatch):
     import llm_bawt.mcp_server.task_association as association
     from llm_bawt.bot_access import TrustedCaller
 
-    seen = {}
-
     def caller_for(value):
-        def trusted(name, arguments):
-            seen["name"] = name
+        def trusted():
             if isinstance(value, Exception):
                 raise value
             return value
@@ -460,25 +454,24 @@ def test_discovery_caller_maps_signed_and_unsigned_callers(monkeypatch):
     monkeypatch.setattr(association, "current_task_turn_context", lambda: turn)
 
     monkeypatch.setattr(identity, "trusted_caller", caller_for(None))
-    assert tools._discovery_caller({}) == (None, None)
-    assert seen["name"] == "bots_list_available"
+    assert tools._discovery_caller() == (None, None)
 
     monkeypatch.setattr(identity, "trusted_caller",
                         caller_for(TrustedCaller("fixture-me", None, "service")))
-    assert tools._discovery_caller({}) == ("fixture-me", None)
+    assert tools._discovery_caller() == ("fixture-me", None)
 
     monkeypatch.setattr(identity, "trusted_caller",
                         caller_for(TrustedCaller("fixture-me", "fixture-user", "turn")))
-    assert tools._discovery_caller({}) == ("fixture-me", "turn-1")
+    assert tools._discovery_caller() == ("fixture-me", "turn-1")
 
     monkeypatch.setattr(identity, "trusted_caller",
                         caller_for(TrustedCaller("fixture-other", "fixture-user", "turn")))
     with pytest.raises(BotAccessError, match="caller_unavailable"):
-        tools._discovery_caller({})
+        tools._discovery_caller()
 
     monkeypatch.setattr(identity, "trusted_caller", caller_for(BotAccessError("caller_unavailable")))
     with pytest.raises(BotAccessError, match="caller_unavailable"):
-        tools._discovery_caller({})
+        tools._discovery_caller()
 
 
 def _sends(monkeypatch) -> list[dict]:

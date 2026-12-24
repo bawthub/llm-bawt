@@ -9,17 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from llm_bawt.memory.ownership_migration import ACTIVATIONS
+from llm_bawt.memory.read_scope import not_private_sql, owner_sql
 from llm_bawt.utils.bot_partition import sanitize_table_name
-
-
-def not_private_sql(session_column: str = "session_id") -> str:
-    """Message predicate leaving out private sessions (TASK-3968).
-
-    They save nothing now; earlier versions stored some of their text, which
-    must never show up as ordinary history.
-    """
-    return (f"NOT EXISTS (SELECT 1 FROM sessions private_session"
-            f" WHERE private_session.id = {session_column} AND private_session.is_private)")
 
 
 @dataclass(frozen=True)
@@ -68,6 +59,5 @@ class MemoryOwnership:
         """Keep message search/stat reads in the caller's user scope."""
         if self.authority.operator:
             return not_private_sql()
-        return f"""{not_private_sql()} AND (NOT ({self.active}) OR session_id IN (
-            SELECT s.id FROM sessions s
-            WHERE s.bot_id=:memory_owner_bot AND s.user_id=:memory_owner_user))"""
+        return f"""{not_private_sql()} AND (NOT ({self.active}) OR {
+            owner_sql("session_id", bot="memory_owner_bot", user="memory_owner_user")})"""

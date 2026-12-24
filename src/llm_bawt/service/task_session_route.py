@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from sqlalchemy import text
+from ..memory.read_scope import not_private_session
 from ..prompt_text import prompt_text
 
 from ..utils.bot_partition import sanitize_table_name
@@ -65,7 +66,7 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
     ``resident`` its latest context gauge, ``after_new`` whether a ``/new``
     started the bot's active session after the card was last worked there.
     """
-    return conn.execute(text("""
+    return conn.execute(text(f"""
         WITH last AS (
           SELECT s.id, s.status, s.session_metadata->>'model' AS model,
                  t.created_at AS worked_at
@@ -73,7 +74,7 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
             ON m.bot_id = :storage_bot AND m.id = t.trigger_message_id
           JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
           WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
-            AND NOT COALESCE(s.is_private, FALSE)
+            AND {not_private_session()}
             AND t.lane = 'main'
             AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
             AND COALESCE(t.task_attribution_source, '') <> 'active_assignment'

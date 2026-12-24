@@ -3,14 +3,13 @@
 Exposes message history, companion memory, inter-bot, and agent task tools
 via Model Context Protocol (FastMCP). The server identity is now ``bawthub``
 to reflect that it serves the broader llm-bawt/BawtHub platform, not just
-memory. Also provides MemoryClient for unified in-process or remote
-(HTTP JSON-RPC) access.
+memory. Also provides MemoryClient, the app's own direct history client.
 """
 
 from typing import TYPE_CHECKING
 
 # Client imports are always available (no mcp dependency)
-from .client import MemoryClient, MessageResult, get_memory_client
+from .client import MemoryClient, get_memory_client
 
 # Server imports require mcp package - lazy load
 if TYPE_CHECKING:
@@ -20,7 +19,6 @@ __all__ = [
     "mcp",
     "run_server",
     "MemoryClient",
-    "MessageResult",
     "get_memory_client",
 ]
 

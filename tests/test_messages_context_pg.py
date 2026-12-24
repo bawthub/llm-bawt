@@ -394,7 +394,7 @@ async def test_mcp_retrieval_counters_reach_separate_app_exporter(ctx, tmp_path,
     store = tmp_path / "counters.sqlite3"
     monkeypatch.setenv("LLM_BAWT_PROMETHEUS_METRICS", "1")
     monkeypatch.setenv("LLM_BAWT_RETRIEVAL_METRICS_DB", str(store))
-    monkeypatch.setattr(tools, "_caller", lambda *_: (TrustedCaller("pub", "operator", "turn"), None))
+    monkeypatch.setattr(tools, "_caller", lambda: (TrustedCaller("pub", "operator", "turn"), None))
     resolver = warm_policy_resolver(ctx.engine)
     monkeypatch.setattr(tools, "_runtime", lambda: (resolver, ctx.finder))
     monkeypatch.setattr(tools, "_context_runtime", lambda: ctx.context)

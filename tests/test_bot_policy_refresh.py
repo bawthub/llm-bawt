@@ -1,7 +1,6 @@
 """Bounded snapshot refresh and real MCP authorization stages; fixture identities."""
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from types import SimpleNamespace
@@ -13,10 +12,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.refresh import PolicyRefresher, failure_reason
 from llm_bawt.bot_access.snapshot import SnapshotUnavailable, elapsed_clock
-from llm_bawt.bot_access.service import ServicePrincipal
 from llm_bawt.bot_policy_events import POLICY_CHANNEL
-from llm_bawt.mcp_server.bot_access import ToolBotAccess, invocation_context
-from llm_bawt.mcp_server.bot_access_identity import _service_capability
+from llm_bawt.mcp_server.bot_access import ToolBotAccess
 from tests.test_bot_access_mcp import identity, signer  # noqa: F401 - fixture
 from llm_bawt.task_turn_context import mint_task_turn_context
 
@@ -65,39 +62,13 @@ async def test_exact_verified_conversation_zero_owner_reads_at_both_stages(monke
     async def write(bot_id, session_id=None, user_id=None):
         received.append((bot_id, session_id, user_id))
 
-    guarded = guard.register("messages_add", write)
+    guarded = guard.register("sessions_rotate", write)
     session = str(uuid.uuid4())
     args = {"bot_id": "fixture_owner", "session_id": session}
     with identity(token(session)):
-        await guard.preflight("messages_add", args)
+        await guard.preflight("sessions_rotate", args)
         await guarded(**args)
     assert received == [("fixture_owner", session, "user_a")]
-    lookup.assert_not_called()
-    assert owner.engine.mock_calls == []
-
-
-@pytest.mark.asyncio
-async def test_original_runtime_service_caller_without_explicit_session_uses_memory(monkeypatch):
-    owner, resolver = loaded(monkeypatch)
-    guard = ToolBotAccess(resolver)
-    lookup = Mock(side_effect=AssertionError("unexpected ownership SELECT"))
-    monkeypatch.setattr(guard, "_session_owner", lookup)
-    writes = []
-
-    async def write(bot_id, session_id=None, user_id=None):
-        writes.append((bot_id, session_id, user_id))
-
-    guarded = guard.register("messages_add", write)
-    args = {"bot_id": "fixture_owner", "user_id": "user_a"}
-    envelope = ServicePrincipal("fixture_owner", "user_a").mint("messages_add", args)
-    binding = _service_capability.set(envelope)
-    try:
-        with invocation_context("messages_add", args):
-            await asyncio.gather(*(guard.preflight("messages_add", args) for _ in range(64)))
-            await asyncio.gather(*(guarded(**args) for _ in range(64)))
-    finally:
-        _service_capability.reset(binding)
-    assert writes == [("fixture_owner", None, "user_a")] * 64
     lookup.assert_not_called()
     assert owner.engine.mock_calls == []
 
@@ -112,12 +83,12 @@ async def test_same_bot_other_user_session_still_denied_not_claimed_zero_read(mo
     async def write(bot_id, session_id=None, user_id=None):
         pytest.fail("spoof reached writer")
 
-    guarded = guard.register("messages_add", write)
+    guarded = guard.register("sessions_rotate", write)
     own, other = str(uuid.uuid4()), str(uuid.uuid4())
     args = {"bot_id": "fixture_owner", "session_id": other}
     with identity(token(own)):
         with pytest.raises(BotAccessError, match="access_denied"):
-            await guard.preflight("messages_add", args)
+            await guard.preflight("sessions_rotate", args)
         with pytest.raises(BotAccessError, match="access_denied"):
             await guarded(**args)
     assert lookup.call_count == 2  # unchanged/unapproved fallback, disclosed
@@ -147,17 +118,12 @@ async def test_sessions_get_survives_unchanged_refresh_during_owner_lookup(monke
 
     guarded = guard.register("sessions_get", read)
     args = {"session_id": "fixture-session", "bot_id": "fixture_owner"}
-    envelope = ServicePrincipal("fixture_owner", "user_a").mint("sessions_get", args)
-    binding = _service_capability.set(envelope)
-    try:
-        with invocation_context("sessions_get", args):
-            if stage == "preflight":
-                await guard.preflight("sessions_get", args)
-                assert calls == []
-            else:
-                assert await guarded(**args) == {"id": "fixture-session", "bot_id": "fixture_owner"}
-    finally:
-        _service_capability.reset(binding)
+    with identity(token(str(uuid.uuid4()))):  # a turn bound to another thread: the owner is read
+        if stage == "preflight":
+            await guard.preflight("sessions_get", args)
+            assert calls == []
+        else:
+            assert await guarded(**args) == {"id": "fixture-session", "bot_id": "fixture_owner"}
 
 
 @pytest.mark.asyncio
@@ -177,7 +143,7 @@ async def test_expiry_after_async_ownership_work_refuses_admission(monkeypatch):
     async def write(bot_id, session_id=None):
         pytest.fail("invalidated authority reached writer")
 
-    guarded = guard.register("messages_add", write)
+    guarded = guard.register("sessions_rotate", write)
     with pytest.raises(BotAccessError, match="policy_unavailable"):
         await guarded(bot_id="fixture_peer", session_id="fixture-session")
 
@@ -262,19 +228,19 @@ async def test_approved_retry_reauthorizes_against_real_memory_snapshot(monkeypa
         writes.append(bot_id)
         return {"ok": True}
 
-    server.add_tool(write, name="messages_add")
+    server.add_tool(write, name="sessions_rotate")
     server.mark_tools_registered()
     args = {"bot_id": "fixture_peer"}
     context = ApprovedCallerContext(bot_id="fixture_owner", user_id="user_a")
-    options = {"expected_invocation_hash": canonical_invocation_hash("messages_add", args),
+    options = {"expected_invocation_hash": canonical_invocation_hash("sessions_rotate", args),
                "caller_context": context}
-    await server.call_approved_tool("messages_add", args, **options)
+    await server.call_approved_tool("sessions_rotate", args, **options)
     rows = [dict(row, include_in_global_search=False) for row in ROWS]
     owner.snapshot.invalidate("snapshot_revoked")
     owner.snapshot.install(BotPolicyResolver._compile(rows, None), 2,
                            elapsed_clock() + 5, owner.snapshot.generation())
     with pytest.raises(Exception, match="access_denied"):
-        await server.call_approved_tool("messages_add", args, **options)
+        await server.call_approved_tool("sessions_rotate", args, **options)
     assert writes == ["fixture_peer"]
     assert owner.engine.mock_calls == []
 

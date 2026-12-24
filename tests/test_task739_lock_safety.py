@@ -54,7 +54,8 @@ def _message(message_id: str, source: str):
 
 
 def test_cross_bot_search_closes_select_before_author_hydration() -> None:
-    from llm_bawt.mcp_server.message_search import CrossBotMessageSearcher
+    from llm_bawt.bot_access import PartitionScope
+    from llm_bawt.retrieval.ranked import CallerMessageScope, CrossBotMessageSearcher
 
     engine = _SearchEngine([_message("one", "snark"), _message("two", "al")])
     hydrated_sources: list[str] = []
@@ -65,14 +66,14 @@ def test_cross_bot_search_closes_select_before_author_hydration() -> None:
         return [{**row, "author": {"entity_id": source}} for row in rows]
 
     searcher = CrossBotMessageSearcher(engine, hydrate)
-    results = searcher.search_fts(
+    results = searcher.search(
         "locking regression",
+        CallerMessageScope(tuple(PartitionScope(bot, bot, "global") for bot in ("snark", "al"))),
         n_results=10,
         role_filter=None,
         sort_by="relevance",
         since=None,
         until=None,
-        partitions=frozenset({"snark", "al"}),
     )
 
     assert [row["id"] for row in results] == ["one", "two"]
@@ -110,7 +111,8 @@ def test_cold_history_read_constructs_manager_without_schema_ddl(monkeypatch) ->
 def test_async_cross_bot_search_offloads_synchronous_database_work(monkeypatch) -> None:
     from llm_bawt.bot_access import BotPolicyResolver
     from llm_bawt.bot_access.context import bind_bot_access
-    from llm_bawt.mcp_server import message_search, storage as storage_module
+    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.retrieval import ranked
 
     worker_threads: list[int] = []
 
@@ -118,12 +120,12 @@ def test_async_cross_bot_search_offloads_synchronous_database_work(monkeypatch) 
         def __init__(self, _engine, _hydrator):
             pass
 
-        def search_fts(self, _query, **_kwargs):
+        def search(self, _query, _scope, **_kwargs):
             worker_threads.append(threading.get_ident())
             return []
 
     monkeypatch.setattr(storage_module, "get_shared_engine", lambda _config: object())
-    monkeypatch.setattr(message_search, "CrossBotMessageSearcher", Searcher)
+    monkeypatch.setattr(ranked, "CrossBotMessageSearcher", Searcher)
     storage = storage_module.MemoryStorage(config=SimpleNamespace())
 
     access = BotPolicyResolver._compile([{"slug": "snark", "include_in_global_search": True}], None)

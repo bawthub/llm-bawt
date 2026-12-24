@@ -4,7 +4,7 @@ Ported from the benchmarked r3 prototype (``find_proto3.find3``) onto the
 TASK-1222 access layer. One call:
 
 1. builds a :class:`FindScope` from a fresh :class:`BotAccess` (narrowing only);
-2. parses the query into a fill-only rung ladder (:mod:`.find_query`);
+2. parses the query into a fill-only rung ladder (:mod:`.query`);
 3. in one REPEATABLE READ, READ ONLY transaction, runs the first rung with
    matches (the *primary*: it alone defines ``total`` and the facets), builds
    the response as served, fits it into :data:`BUDGET` and freezes it;
@@ -32,9 +32,9 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
-from llm_bawt.message_authorship import EffectiveAuthorRule
+from llm_bawt.memory.read_scope import FIND_FROM
 
-from .find_query import InvalidQuery, Rung, ladder, parse
+from .query import InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
 from .handles import HandleExpired, HandleStore, Owner
 
 logger = logging.getLogger(__name__)
@@ -67,39 +67,6 @@ class FindError(RuntimeError):
         super().__init__(code)
 
 
-# CallerScope (a protected caller's own partition, §5.0 self-access): no
-# blank-author exception, and each class is tied to its role, so the speaker
-# label is never a guess. This is narrower than HISTORY_AUTHORITY, which also
-# admits author/role mismatches (an assistant row authored by the user); a
-# narrower predicate can only omit rows.
-_CALLER_CASE = """
-    CASE
-      WHEN m.role = 'assistant' AND m.author_entity_type = 'bot'
-        AND m.author_entity_id = p.bot_id THEN 'bot'
-      WHEN m.role = 'user' AND m.author_entity_type = 'user'
-        AND m.author_entity_id = :authority_user THEN 'user'
-      WHEN m.role = 'user' AND m.author_entity_type = 'bot'
-        AND m.author_entity_id = ANY(CAST(:authority_authors AS text[])) THEN 'delivery'
-    END
-"""
-
-# One row per (partition, message) in scope: positive partition map, canonical
-# session join with the user pin and live status, then the effective-author
-# class. c.speaker IS NULL means out of scope.
-_SCOPE_FROM = f"""
-    FROM messages m
-    JOIN unnest(CAST(:f_bots AS text[]), CAST(:f_parts AS text[]), CAST(:f_auth AS text[]))
-         AS p(bot_id, partition, authority) ON m.bot_id = p.partition
-    JOIN sessions s ON s.id = m.session_id AND s.bot_id = p.bot_id
-         AND s.user_id = :authority_user AND s.status IN ('active', 'archived')
-         AND NOT COALESCE(s.is_private, FALSE)
-    CROSS JOIN LATERAL (
-        SELECT CASE WHEN p.authority = 'global'
-                    THEN ({EffectiveAuthorRule.aggregate_case()})
-                    ELSE ({_CALLER_CASE}) END AS speaker
-    ) c
-"""
-
 _COVERAGE = ("cardinality(ARRAY(SELECT unnest(CAST(:lex AS text[])) "
              "INTERSECT SELECT unnest(tsvector_to_array(m.content_tsv))))")
 _RANK = "ts_rank(m.content_tsv, to_tsquery('simple', :orq))"
@@ -111,11 +78,6 @@ def serialize(value: Any) -> str:
 
 def failure(code: str) -> str:
     return serialize({"status": "unavailable", "reason": code})
-
-
-def like_pattern(token: str) -> str:
-    """A case-insensitive substring pattern; ``\\`` is ILIKE's default escape."""
-    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 @dataclass(frozen=True)
@@ -234,11 +196,12 @@ def _match(rung: Rung, p: dict[str, Any]) -> tuple[str, str, str, str]:
         p["orq"] = " | ".join(f"'{lexeme}'" for lexeme in rung.lexemes)
         coverage, rank = _COVERAGE, _RANK
     if rung.exact:
-        names = [f"e{i}" for i in range(len(rung.exact))]
-        p.update({name: like_pattern(token) for name, token in zip(names, rung.exact)})
+        tokens = {f"e{i}": token for i, token in enumerate(rung.exact)}
+        p.update({name: literal_param(token) for name, token in tokens.items()})
+        literals = [literal_sql(name, token) for name, token in tokens.items()]
         joiner = " AND " if rung.joiner == "all" else " OR "
-        condition = "(" + joiner.join(f"m.content ILIKE :{n}" for n in names) + ")"
-        hits = " + ".join(f"(m.content ILIKE :{n})::int" for n in names)
+        condition = "(" + joiner.join(literals) + ")"
+        hits = " + ".join(f"({literal})::int" for literal in literals)
         return condition, hits, coverage, rank
     if rung.lexemes:
         p["need"] = rung.need
@@ -373,7 +336,8 @@ class MessageFinder:
             if not query:
                 plan, terms = (BROWSE,), ()
             else:
-                word_lex, part_lex = self._lexemes(conn, parsed.words, parsed.parts + parsed.words)
+                words = parsed.words or (() if parsed.exact else parsed.short)
+                word_lex, part_lex = self._lexemes(conn, words, parsed.parts + parsed.words)
                 plan, terms = ladder(parsed, word_lex, part_lex if parsed.exact else ()), parsed.terms
                 if not plan:
                     return serialize({"status": "no_match", "reason": "no_searchable_terms"})
@@ -444,7 +408,7 @@ class MessageFinder:
         condition, _, _, _ = _match(rung, p)
         where = self._where(scope, filters, p, drop)
         return int(conn.execute(text(
-            f"SELECT count(*) {_SCOPE_FROM} WHERE {where} AND {condition}"), p).scalar())
+            f"SELECT count(*) {FIND_FROM} WHERE {where} AND {condition}"), p).scalar())
 
     def _run(self, conn: Connection, scope: FindScope, filters: FindFilters,
              as_of: float, rung: Rung, exclude: Iterable[tuple[str, str]] = ()) -> dict:
@@ -462,7 +426,7 @@ class MessageFinder:
             WITH mm AS MATERIALIZED (
               SELECT m.id, p.bot_id AS bot, m.session_id, m.timestamp, c.speaker,
                      {hits} AS eh, {coverage} AS wc, {rank} AS r
-              {_SCOPE_FROM}
+              {FIND_FROM}
               WHERE {where} AND {condition}
             ), lbl AS (
               SELECT *, CASE WHEN :at - timestamp <= 86400 THEN '24h'

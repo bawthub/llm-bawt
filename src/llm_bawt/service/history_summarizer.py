@@ -1,0 +1,111 @@
+"""The one place that sets up a ``HistorySummarizer``.
+
+The scheduled job, the scheduler's "anything to do?" check, the preview and
+manual routes, turn-end compaction and the ``/new`` pre-seed all build theirs
+here, so they agree on the model, the trigger and which threads to leave alone.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from ..memory.summarization_limits import resolve_summarization_limits
+
+if TYPE_CHECKING:
+    from ..memory.summarization import HistorySummarizer
+    from ..runtime_settings import RuntimeSettingsResolver
+
+# Job settings one scheduled job may set for itself over the global ones.
+_JOB_KEYS = ("session_gap_seconds", "min_messages_per_session",
+             "protected_recent_turns", "trigger_tokens")
+
+
+@dataclass(frozen=True)
+class SummarizerSetup:
+    summarizer: HistorySummarizer
+    client: Any = None
+    model_alias: str | None = None
+    # What the model can take in one pass; 0 means sessions need no splitting.
+    max_chunk_tokens: int = 0
+    # The bot's settings; None when the caller picks the rows itself.
+    settings: RuntimeSettingsResolver | None = None
+
+
+def build_history_summarizer(
+    service: Any,
+    bot_id: str,
+    *,
+    job: str = "history_summarization",
+    model: str | None = None,
+    overrides: dict | None = None,
+    heuristic_fallback: bool = False,
+    writes: bool = True,
+    batch: bool = False,
+    selects_sessions: bool = True,
+) -> SummarizerSetup:
+    """Build a summarizer for ``bot_id`` from the global summarization job settings.
+
+    ``job`` names the health row model failures are recorded under. ``model`` is
+    a caller-named model, which never switches to the backup. ``overrides`` is a
+    scheduled job's own settings. ``writes=False`` is a dry run: no model is
+    resolved unless the trigger depends on it. ``selects_sessions=False`` is for
+    callers that name the thread to summarize, so no trigger or live-thread
+    exclusion applies.
+    """
+    from ..memory.session_compaction import job_skipped_threads
+    from ..memory.summarization import HistorySummarizer, summarize_session_with_client
+    from ..memory.summarization_batch import summarize_sessions_with_client
+    from ..runtime_settings import RuntimeSettingsResolver, resolve_job_model
+
+    config = service.config
+    params = {**config.resolve_summarization_job(),
+              **{k: v for k, v in (overrides or {}).items() if k in _JOB_KEYS}}
+    # The trigger is how much recent raw conversation stays verbatim, not the
+    # model's window; 0 opts out and uses the window.
+    trigger_tokens = int(params.get("trigger_tokens") or 0) if selects_sessions else 0
+    model_sets_trigger = selects_sessions and trigger_tokens <= 0
+
+    client = model_alias = None
+    if writes or model_sets_trigger:
+        client, model_alias = service._get_background_client(
+            model_override=(model or params.get("model")
+                            or resolve_job_model(config, "maintenance_model")),
+            job=job, allow_fallback=not model, heuristic_fallback=heuristic_fallback,
+        )
+    if model_sets_trigger and model_alias:
+        trigger_tokens = config.resolve_context_budget(model_alias)[2]
+
+    options: dict[str, Any] = {}
+    max_chunk_tokens = 0
+    if writes:
+        max_prompt_tokens, max_chunk_tokens = resolve_summarization_limits(config, model_alias)
+        options["summarize_fn"] = lambda session: summarize_session_with_client(
+            session, client, config, bot_id=bot_id, max_prompt_tokens=max_prompt_tokens)
+        if batch:
+            options["summarize_batch_fn"] = lambda sessions: summarize_sessions_with_client(
+                sessions, client, config, bot_id=bot_id, model_alias=model_alias,
+                max_prompt_tokens=max_prompt_tokens)
+
+    summarizer = HistorySummarizer(
+        config, bot_id=bot_id, max_context_tokens=trigger_tokens, job_parameters=params, **options)
+
+    settings = None
+    if selects_sessions:
+        from ..bots import BotManager
+
+        bots = BotManager(config)
+        bot = bots.get_bot(bot_id) or bots.get_default_bot()
+        settings = RuntimeSettingsResolver(config=config, bot=bot, bot_id=bot_id)
+        # A compacting chat bot's live threads are folded at turn end instead.
+        summarizer.skip_session_ids = job_skipped_threads(config, bot, settings.resolve, summarizer)
+    return SummarizerSetup(summarizer, client, model_alias, max_chunk_tokens, settings)
+
+
+def invalidate_bot_history(service: Any, bot_id: str) -> None:
+    """Drop the bot's cached history after summary writes, so the next turn reloads it."""
+    # Snapshot: a job thread runs this while the event loop may add cache entries.
+    for key, llm_bawt in list(service._llm_bawt_cache.items()):
+        invalidate = getattr(llm_bawt, "invalidate_history_cache", None)
+        if key[1] == bot_id and callable(invalidate):
+            invalidate()

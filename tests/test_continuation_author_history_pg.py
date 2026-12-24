@@ -1,9 +1,8 @@
-"""TASK-1807 phase 2 on disposable PostgreSQL: the real embedded history path.
+"""TASK-1807 phase 2 on disposable PostgreSQL: the real history path.
 
-The chat writers hand ``user_author`` to ``HistoryManager.add_message``; in
-embedded mode that is MemoryClient -> MemoryStorage -> PostgreSQLShortTermManager
--> message store. This proves a continuation author survives that whole path
-and reads back as system (TOOL), while ordinary turns stay user.
+The chat writers hand ``user_author`` to ``HistoryManager.add_message``; on
+PostgreSQL that is MemoryClient -> PostgreSQLShortTermManager -> message store.
+This proves a continuation author survives that whole path and reads back as system (TOOL), while ordinary turns stay user.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.mcp_server.client import MemoryClient
-from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
 from llm_bawt.memory.speaker_attribution import TOOL, USER, speaker_of
 from llm_bawt.message_authorship import AuthorReference
@@ -41,12 +39,10 @@ def _request(*, claim: bool, mcp: bool) -> ChatCompletionRequest:
 
 @pytest.fixture
 def history(private_app_pg):
-    """A HistoryManager wired exactly as service/core.py wires it in embedded mode."""
+    """A HistoryManager wired exactly as service/core.py wires it."""
     config = private_app_pg
     bot = f"cont{uuid.uuid4().hex[:10]}"
-    client = MemoryClient(config, bot_id=bot, user_id=USER_ID)  # no server_url: embedded
-    storage = MemoryStorage(config)
-    client._storage, client._initialized = storage, True
+    client = MemoryClient(config, bot_id=bot, user_id=USER_ID)
     manager = client.get_short_term_manager()
     manager.ensure_schema()
     hm = HistoryManager(client=SimpleNamespace(), config=config, db_backend=manager,
@@ -54,7 +50,7 @@ def history(private_app_pg):
     # The request path supplies an owned session explicitly; constructing the
     # history manager alone does not assign an owner to its legacy fallback.
     session = manager.get_or_create_active_session(bot_id=bot, user_id=USER_ID)
-    return SimpleNamespace(hm=hm, storage=storage, bot=bot, session=session)
+    return SimpleNamespace(hm=hm, engine=manager._backend.engine, bot=bot, session=session)
 
 
 def _write(history, request, content):
@@ -65,7 +61,7 @@ def _write(history, request, content):
 
 def _stored(history, message_id):
     table = partition_name(MESSAGES_PARENT, history.bot)
-    with history.storage.engine.connect() as conn:
+    with history.engine.connect() as conn:
         return conn.execute(text(
             f'SELECT author_entity_type, author_entity_id FROM "{table}" WHERE id = :id'
         ), {"id": message_id}).one()

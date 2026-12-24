@@ -16,7 +16,9 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..message_authorship import AuthorReference
+from ..message_authorship import AuthorReference, require_system_author
+from ..utils.temporal import iso_utc
+from .message_store import SessionOwnerConstraint
 from .short_term_message_reads import ShortTermMessageReadsMixin
 from .short_term_message_mutations import ShortTermMessageMutationsMixin
 
@@ -47,48 +49,21 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
 
         self._backend = PostgreSQLMemoryBackend(
             config,
-            bot_id,
+            self.bot_id,
             provision_schema=provision_schema,
         )
         # TASK-284: do NOT mint+insert a session row per construction. That was
         # the leak — these managers are cached/evicted per (model, bot, user),
         # so eager per-construction insertion accumulated hundreds of
-        # never-closed "active" rows. The active thread is resolved lazily from
-        # the sessions table (the DB-derived single source of truth) on first
-        # use, so every instance/worker for a (bot, user) converges on one row.
-        self._session_id_cache: str | None = None
+        # never-closed "active" rows. Each write resolves the active thread from
+        # the sessions table and nothing here remembers it: another worker, or
+        # the sessions page, can switch it between two turns.
         # TASK-3189: the thread the last add_message wrote to.
         self.last_write_session_id: str | None = None
 
     def ensure_schema(self) -> None:
         """Promote a read-only manager before a mutating operation."""
         self._backend.ensure_schema()
-
-    @property
-    def _current_session_id(self) -> str:
-        """The live thread's session id, resolved lazily from the DB.
-
-        Resolving on first access (rather than at construction) is what stops
-        the leak: a manager that is built but never writes no longer creates a
-        session row.
-        """
-        if self._session_id_cache is None:
-            try:
-                self._session_id_cache = self.get_or_create_active_session(
-                    bot_id=self.bot_id, user_id=self.user_id
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Failed to resolve active session for bot {self.bot_id}: {e}"
-                )
-                # Fall back to an ephemeral id so writes still get *some*
-                # attribution; it just won't be registry-backed this turn.
-                self._session_id_cache = str(uuid.uuid4())
-        return self._session_id_cache
-
-    @_current_session_id.setter
-    def _current_session_id(self, value: str) -> None:
-        self._session_id_cache = value
 
     def _insert_session_row(
         self,
@@ -122,19 +97,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             })
             conn.commit()
 
-    def _close_session_row(self, session_id: str) -> None:
-        """Mark a session row as archived (sets ended_at/archived_at + status)."""
-        with self._backend.engine.connect() as conn:
-            stmt = text("""
-                UPDATE sessions
-                SET ended_at = CURRENT_TIMESTAMP,
-                    archived_at = CURRENT_TIMESTAMP,
-                    status = 'archived'
-                WHERE id = :id AND ended_at IS NULL
-            """)
-            conn.execute(stmt, {"id": session_id})
-            conn.commit()
-
     @staticmethod
     def _row_to_session_dict(row: Any) -> dict:
         """Coerce a `sessions` row into a JSON-friendly dict."""
@@ -143,7 +105,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         # still carry 'completed' — normalize on read so no consumer ever sees
         # the retired value.
         status = "archived" if row.status == "completed" else row.status
-        archived_at = getattr(row, "archived_at", None)
 
         def iso_epoch(value: float | None) -> str | None:
             if value is None:
@@ -154,9 +115,9 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             "id": row.id,
             "bot_id": row.bot_id,
             "user_id": getattr(row, "user_id", None),
-            "started_at": row.started_at.isoformat() if row.started_at else None,
-            "ended_at": row.ended_at.isoformat() if row.ended_at else None,
-            "archived_at": archived_at.isoformat() if archived_at else None,
+            "started_at": iso_utc(row.started_at),
+            "ended_at": iso_utc(row.ended_at),
+            "archived_at": iso_utc(getattr(row, "archived_at", None)),
             "status": status,
             # TASK-284 step 15 fix: key must match the column name — every
             # consumer (routes/sessions.py, the provider↔thread coordinator)
@@ -180,18 +141,18 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
     # so query methods default `bot_id` to `self.bot_id` for ergonomic in-process
     # calls while still accepting an override for cross-bot lookups.
 
-    def close_session(self, session_id: str | None = None, *, bot_id: str | None = None, user_id: str | None = None) -> bool:
+    def _owner_params(self, bot_id: str | None, user_id: str | None) -> dict:
+        """Whose session: this manager's bot and user unless the call names one."""
+        return {"owner_bot": self.bot_id if bot_id is None else bot_id,
+                "owner_user": self.user_id if user_id is None else user_id}
+
+    def close_session(self, session_id: str, *, bot_id: str | None = None, user_id: str | None = None) -> bool:
         """Close a session: set `ended_at=now()` and `status='archived'`.
 
-        If `session_id` is None, closes this manager's current session and
-        keeps `_current_session_id` pointing at it (no rotation). Use
-        `new_session()` if you also want to open a fresh session.
-
-        Returns True if a row was updated, False otherwise (already closed
-        or not found).
+        Returns True if a row was updated, False otherwise (already closed,
+        not found, or another owner's).
         """
-        target = session_id or self._current_session_id
-        if not target:
+        if not session_id:
             return False
         try:
             with self._backend.engine.connect() as conn:
@@ -201,19 +162,19 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                         archived_at = CURRENT_TIMESTAMP,
                         status = 'archived'
                     WHERE id = :id AND ended_at IS NULL
-                      AND (:owner_bot IS NULL OR bot_id = :owner_bot)
+                      AND bot_id = :owner_bot
                       AND (:owner_user IS NULL OR user_id = :owner_user)
                     RETURNING id
                 """)
-                result = conn.execute(stmt, {"id": target, "owner_bot": bot_id, "owner_user": user_id}).fetchone()
+                result = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
                 conn.commit()
                 return result is not None
         except Exception as e:
-            logger.warning(f"close_session({target}) failed: {e}")
+            logger.warning(f"close_session({session_id}) failed: {e}")
             return False
 
     def get_session(self, session_id: str, *, bot_id: str | None = None, user_id: str | None = None) -> dict | None:
-        """Return a session row as a dict, or None if not found."""
+        """Return a session row as a dict, or None if absent or another owner's."""
         if not session_id:
             return None
         try:
@@ -223,10 +184,10 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                            status, session_metadata
                     FROM sessions
                     WHERE id = :id
-                      AND (:owner_bot IS NULL OR bot_id = :owner_bot)
+                      AND bot_id = :owner_bot
                       AND (:owner_user IS NULL OR user_id = :owner_user)
                 """)
-                row = conn.execute(stmt, {"id": session_id, "owner_bot": bot_id, "owner_user": user_id}).fetchone()
+                row = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
                 return self._row_to_session_dict(row) if row else None
         except Exception as e:
             logger.warning(f"get_session({session_id}) failed: {e}")
@@ -298,6 +259,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 params["since"] = since
             clauses.append("started_at >= :since")
         from ..message_authorship import not_setup_orientation_sql
+        from ..retrieval.query import like_pattern
         from ..utils.bot_partition import storage_id_sql
 
         messages_table = self._backend._messages_table_name if target_bot else "messages"
@@ -305,8 +267,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         if needle:
             from ..sessions.first_message import first_message_params, given_title_sql
 
-            escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params.update({"query": needle, "query_like": f"%{escaped}%", **first_message_params()})
+            params.update({"query": needle, "query_like": like_pattern(needle), **first_message_params()})
             clauses.append(f"""(
                 strpos(LOWER({given_title_sql('s')}), :query) > 0
                 OR EXISTS (
@@ -391,12 +352,12 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         If multiple are active (shouldn't happen but possible after a
         crashed close), returns the most recently started.
 
-        ``user_id`` (TASK-284): when provided, scopes to that user's threads
-        (legacy rows with NULL user_id won't match — that's intentional; they
-        are reconciled by the migration). When ``None``, the user dimension is
-        left unfiltered (legacy bot-only behavior).
+        ``user_id`` (TASK-284) defaults to this manager's user and scopes to
+        that user's threads (legacy rows with NULL user_id won't match). Only a
+        manager built without a user leaves the user dimension unfiltered.
         """
         target_bot = self.bot_id if bot_id is None else bot_id
+        user_id = self.user_id if user_id is None else user_id
         if not target_bot:
             return None
         clauses = ["bot_id = :bot_id", "status = 'active'", "ended_at IS NULL"]
@@ -426,13 +387,8 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         """Return the live thread's session id for (bot, user), creating one if none.
 
         TASK-284: this is the single, DB-derived source of truth for "where does
-        the active thread begin" — deliberately NOT held in instance memory. The
-        legacy per-construction ``_current_session_id`` minted a fresh session on
-        every cached-instance build (instances are keyed (model, bot, user) and
-        evicted on profile/settings changes), which is how the sessions table
-        accumulated hundreds of never-closed "active" rows. Resolving from the DB
-        instead means every instance/worker for a (bot, user) converges on the
-        same active thread.
+        the active thread begin" — deliberately NOT held in instance memory, so
+        every instance/worker for a (bot, user) converges on the same thread.
 
         Returns the active session id; inserts a new active row if none exists.
         """
@@ -485,8 +441,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             idempotency_key=idempotency_key, accept_pointer=accept_pointer,
             working_memory_mode=working_memory_mode,
         )
-        # Point this manager at the freshly opened thread.
-        self._session_id_cache = new_id
         return new_id
 
     def create_inactive_session(
@@ -605,7 +559,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 """),
                 {"id": session_id},
             )
-        self._session_id_cache = session_id
         return True
 
     def set_session_status(self, session_id: str, status: str) -> bool:
@@ -668,38 +621,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             logger.warning(f"update_session_metadata({session_id}) failed: {e}")
             return False
 
-    @property
-    def session_id(self) -> str:
-        """Get the current session ID."""
-        return self._current_session_id
-
-    def new_session(self) -> str:
-        """Start a new session and return its ID.
-
-        Closes the previous session (sets ended_at, status='archived'),
-        then opens a new one with a fresh UUID. Both operations are
-        best-effort: failures are logged but don't block returning the
-        new ID since callers depend on it for message attribution.
-        """
-        previous_session_id = self._current_session_id
-        self._current_session_id = str(uuid.uuid4())
-
-        try:
-            self._close_session_row(previous_session_id)
-        except Exception as e:
-            logger.warning(
-                f"Failed to close session {previous_session_id}: {e}"
-            )
-
-        try:
-            self._insert_session_row(self._current_session_id)
-        except Exception as e:
-            logger.warning(
-                f"Failed to record new session {self._current_session_id}: {e}"
-            )
-
-        return self._current_session_id
-    
     def add_message(
         self,
         role: str,
@@ -711,18 +632,22 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         session_id: str | None = None,
         author: AuthorReference | None = None,
     ) -> str:
-        """Add a message to the current session.
-
-        Returns the message ID.
-
-        ``message_id``, ``attachments`` and ``reasoning`` are passed through to
-        the backend so this adapter matches the MCP adapter signature used by
-        ``HistoryManager`` (TASK-222 / TASK-301 plumbing).
+        """Store one message on its thread and return the message ID.
 
         ``session_id`` (TASK-251): explicit thread override for
         continue-old-thread turns — when set, the row lands on THAT thread
-        instead of the active one. None = active thread (unchanged default).
+        instead of the active one. None = the active thread. Either way the
+        write itself checks that the thread is this manager's bot's, and its
+        user's when it has one, and that a reused ``message_id`` is already on
+        that thread; it raises ``SessionOwnerDenied`` otherwise.
+        A failed lookup of the active thread stores a new row without a thread
+        rather than losing it; it never updates a stored one.
+
+        A ``system`` author must be one of the app's own (TASK-1807).
         """
+        if author is not None and author.entity_type == "system":
+            author = require_system_author(author)
+        self.ensure_schema()
         mid = (str(message_id).strip() if message_id else "") or str(uuid.uuid4())
         ts = timestamp or datetime.now(timezone.utc).timestamp()
 
@@ -732,7 +657,21 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         # ONLY when the row actually committed. Previously this returned `mid`
         # unconditionally, handing the caller a valid-looking id for a row that
         # never persisted (the silent-swallow / orphan-turn_logs bug).
-        target_session = session_id or self._current_session_id
+        owner = None
+        target_session = session_id or None
+        if target_session is None:
+            try:
+                target_session = self.get_or_create_active_session()
+            except Exception as e:
+                logger.warning(
+                    "active session lookup failed for bot=%s user=%s: %s",
+                    self.bot_id, self.user_id, e,
+                )
+        if target_session is not None:
+            owner = SessionOwnerConstraint(
+                session_id=target_session, bot_id=self.bot_id, user_id=self.user_id,
+                require_user=self.user_id is not None,
+            )
         self._backend.add_message(
             message_id=mid,
             role=role,
@@ -742,12 +681,12 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             attachments=attachments,
             reasoning=reasoning,
             author=author,
+            session_owner=owner,
         )
         self.last_write_session_id = target_session
 
-        # TASK-2064: chat turns write here, not through the MCP storage path,
-        # so the generated-title hook must run here too. Cosmetic: never
-        # raises or slows the write.
+        # TASK-2064: a generated title from the first user message, in the
+        # background. Cosmetic: never raises or slows the write.
         if role == "user" and target_session:
             try:
                 from ..sessions.generated_title import schedule_session_title
@@ -847,26 +786,3 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                         author_entity_id=r.author_entity_id)
                 for r in rows
             ]
-
-    def mark_messages_recalled(self, message_ids: list[str]) -> int:
-        """Mark messages as recalled (re-inserted from summary expansion).
-
-        Args:
-            message_ids: List of database IDs to mark.
-
-        Returns:
-            Number of rows updated.
-        """
-        if not message_ids:
-            return 0
-
-        with self._backend.engine.connect() as conn:
-            sql = text(f"""
-                UPDATE {self._backend._messages_table_name}
-                SET recalled_history = TRUE
-                WHERE id = ANY(:ids)
-            """)
-            result = conn.execute(sql, {"ids": message_ids})
-            conn.commit()
-            return result.rowcount
-

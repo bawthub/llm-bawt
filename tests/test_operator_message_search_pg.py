@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
-from llm_bawt.mcp_server.message_search import CrossBotMessageSearcher, OperatorMessageScope
+from llm_bawt.retrieval.ranked import CrossBotMessageSearcher, OperatorMessageScope
 from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.memory.message_tsv import ensure_message_tsv
 from llm_bawt.message_authorship import AuthorReference
@@ -72,7 +72,8 @@ def engine(private_app_pg):
         # reattribute rows the SQL rule already classified (a_blank → bot) or left
         # Unknown (u_blank). Display must follow author_class, not these.
         conn.execute(text("INSERT INTO inter_bot_deliveries VALUES ('a_blank', 'peer'), ('u_blank', 'peer')"))
-        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text)"))
+        conn.execute(text("CREATE TABLE sessions (id text, bot_id text, user_id text, status text, "
+                          "is_private boolean DEFAULT false)"))
         conn.execute(text("""INSERT INTO sessions VALUES
             ('pub', 'public-fixture', 'user_a', 'active'),
             ('pub_b', 'public-fixture', 'user_b', 'archived'),
@@ -106,8 +107,8 @@ def search(engine, *, mode="trgm", query="needle", author=None, in_bot=None,
     access = warm_policy_resolver(engine).resolve_sync(None)
     scope = OperatorMessageScope.from_access(access, author=author, in_bot=in_bot)
     searcher = CrossBotMessageSearcher(engine, lambda rows, source: rows)
-    return searcher.search_operator(mode, query, scope, n_results=limit, role_filter=None,
-                                    sort_by=sort_by, since=None, until=None)
+    return searcher.search(query, scope, mode=mode, n_results=limit, role_filter=None,
+                           sort_by=sort_by, since=None, until=None)
 
 
 @pytest.mark.parametrize("mode", ["fts", "trgm"])

@@ -57,7 +57,8 @@ def test_chat_write_path_schedules_title_for_user_messages(monkeypatch):
     monkeypatch.setattr(gt, "schedule_session_title", lambda engine, **kw: calls.append((engine, kw)))
     manager = object.__new__(PostgreSQLShortTermManager)
     manager.bot_id, manager.user_id = "bot-a", "operator"
-    manager._backend = type("B", (), {"engine": "ENG", "add_message": lambda self, **kw: rows.append(kw)})()
+    manager._backend = type("B", (), {"engine": "ENG", "ensure_schema": lambda self: None,
+                                      "add_message": lambda self, **kw: rows.append(kw)})()
 
     mid = manager.add_message("user", "How do I rebase?", session_id="s1")
     manager.add_message("assistant", "Like this", session_id="s1")
@@ -75,7 +76,8 @@ def test_chat_write_survives_title_hook_failure(monkeypatch):
     monkeypatch.setattr(gt, "schedule_session_title", boom)
     manager = object.__new__(PostgreSQLShortTermManager)
     manager.bot_id, manager.user_id = "bot-a", "operator"
-    manager._backend = type("B", (), {"engine": None, "add_message": lambda self, **kw: None})()
+    manager._backend = type("B", (), {"engine": None, "ensure_schema": lambda self: None,
+                                      "add_message": lambda self, **kw: None})()
     assert manager.add_message("user", "hi", session_id="s1")
 
 
@@ -108,23 +110,6 @@ def test_schedule_resolves_session_from_message_when_unknown(monkeypatch):
     gt.schedule_session_title(engine, session_id=None, bot_id="b", user_id="u", message_id="m1", content="hi")
     assert workers == [(engine, "sess-9", "b", "u")]
     assert gt._triggers == {"sess-9": {"m1"}}
-
-
-def test_mcp_client_write_schedules_title_for_user_messages(monkeypatch):
-    from llm_bawt.mcp_server.client_short_term import _MCPShortTermManager
-
-    calls = []
-    monkeypatch.setattr(gt, "schedule_session_title", lambda engine, **kw: calls.append((engine, kw)))
-    principal = type("P", (), {"bot_id": "codex", "user_id": "operator"})()
-    msgs = iter(["m-user", "m-bot"])
-    client = type("C", (), {"_service_principal": principal,
-                            "add_message": lambda self, **kw: type("M", (), {"id": next(msgs), "session_id": None})()})()
-    manager = _MCPShortTermManager(client)
-
-    assert manager.add_message("user", "How do I rebase?") == "m-user"
-    manager.add_message("assistant", "Like this")
-    assert calls == [(None, {"session_id": None, "bot_id": "codex", "user_id": "operator",
-                             "message_id": "m-user", "content": "How do I rebase?"})]
 
 
 def test_unresolved_writes_claim_in_write_order(monkeypatch):

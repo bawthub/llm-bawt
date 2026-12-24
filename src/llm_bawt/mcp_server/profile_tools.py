@@ -22,7 +22,7 @@ def _viewer() -> str | None:
     """The calling bot, whose private traits it may read; None reads shared only (TASK-2723)."""
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("profile", {})
+        caller = trusted_caller()
     except Exception:
         return None
     return (caller.bot_id or None) if caller else None
@@ -31,7 +31,7 @@ def _viewer() -> str | None:
 def _turn_message_id() -> str | None:
     from .bot_access_identity import current_turn_trigger_message_id, trusted_caller
     try:
-        caller = trusted_caller("profile", {})
+        caller = trusted_caller()
         if not caller or not caller.bot_id:
             return None
         return current_turn_trigger_message_id(caller.bot_id, getattr(caller, "user_id", None))

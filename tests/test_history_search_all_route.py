@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import storage as storage_module
-from llm_bawt.message_authorship import AuthorReference, EffectiveAuthorRule
+from llm_bawt.memory.read_scope import EffectiveAuthorRule
+from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.routes.history_search import router
 
 
@@ -78,10 +79,9 @@ def test_unavailable_policy_or_source_is_503_not_empty(client_with, code):
     assert response.json()["detail"] == code
 
 
-def test_operator_case_is_the_same_template_without_bound_singletons():
+def test_operator_case_is_the_aggregate_case_without_the_user_pin():
     operator = EffectiveAuthorRule.operator_case()
-    assert ":authority_bot" not in operator and ":authority_user" not in operator
+    assert ":authority_user" not in operator
     assert "m.author_entity_id = p.bot_id" in operator
-    assert operator.replace("p.bot_id", ":authority_bot").replace(
-        "s.user_id THEN", "s.user_id\n            AND m.author_entity_id = :authority_user THEN",
-    ) == EffectiveAuthorRule.sql_case
+    assert EffectiveAuthorRule.aggregate_case().replace(
+        " AND m.author_entity_id = :authority_user", "") == operator

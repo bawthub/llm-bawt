@@ -131,17 +131,6 @@ class HistoryResponse(BaseModel):
     newest_timestamp: float | None = None
     anchor_id: str | None = None
 
-class HistorySearchResponse(BaseModel):
-    """Response for per-bot history search."""
-    bot_id: str
-    query: str
-    messages: list[HistoryMessage]
-    total_count: int
-    has_more: bool = False
-    has_older: bool = False
-    oldest_timestamp: float | None = None
-    newest_timestamp: float | None = None
-
 class HistorySearchAllMessage(BaseModel):
     """A single hit from a cross-bot full-text message search.
 

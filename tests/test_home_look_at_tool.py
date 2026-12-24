@@ -22,8 +22,7 @@ def hub(monkeypatch):
     state = SimpleNamespace(caller=SimpleNamespace(bot_id="coord", user_id="fixture-user"),
                             coordinator=True, requests=[], status=200, body={"items": [], "dismissed": []})
 
-    def trusted_caller(name, arguments):
-        assert name == "home_look_at"
+    def trusted_caller():
         if isinstance(state.caller, Exception):
             raise state.caller
         return state.caller

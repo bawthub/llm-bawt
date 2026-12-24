@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from llm_bawt.models.message import Message
 from llm_bawt.service.routes.history_seed import binding_limit
 from llm_bawt.utils.history import HistoryManager
+from tests.context_rows import context_rows
 
 
 class _Client:
@@ -55,7 +56,7 @@ def test_room_under_raw_cap_swaps_newest_summaries_for_their_messages():
     hm = _history({"history_tokens": 60, "summary_count": 5}, backend)
     hm.messages = pool
 
-    context = hm.get_context_messages(max_tokens=10_000, charge_system=False)
+    context = context_rows(hm, max_tokens=10_000, delivery="seed")
 
     summaries = [m.content for m in context if m.role == "summary"]
     raw = [m.content for m in context if m.role in ("user", "assistant")]
@@ -76,7 +77,7 @@ def test_no_room_keeps_summaries_and_reads_nothing():
     hm = _history({"history_tokens": 5, "summary_count": 5}, backend)
     hm.messages = pool
 
-    context = hm.get_context_messages(max_tokens=10_000, charge_system=False)
+    context = context_rows(hm, max_tokens=10_000, delivery="seed")
 
     assert len([m for m in context if m.role == "summary"]) == 3
     assert backend.reads == []
@@ -88,7 +89,7 @@ def test_everything_fits_reports_history():
     hm = _history({"history_tokens": 100_000, "summary_count": 5}, _Backend(sources))
     hm.messages = pool
 
-    context = hm.get_context_messages(max_tokens=200_000, charge_system=False)
+    context = context_rows(hm, max_tokens=200_000, delivery="seed")
 
     assert not [m for m in context if m.role == "summary"]
     assert len([m for m in context if m.role in ("user", "assistant")]) == 16
@@ -101,7 +102,7 @@ def test_summary_only_scope_never_expands():
     hm = _history({"history_tokens": 100_000, "summary_count": 5}, backend)
     hm.messages = pool
 
-    hm.get_context_messages(max_tokens=200_000, charge_system=False, want_history=False)
+    context_rows(hm, max_tokens=200_000, delivery="seed", include_history=False)
 
     assert backend.reads == []
 

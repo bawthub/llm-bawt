@@ -137,90 +137,16 @@ class BackgroundTasksMixin:
 
     def _process_history_summarization(self, task: Task) -> dict:
         """Process proactive history summarization for a bot."""
-        from ..memory.summarization import (
-            HistorySummarizer,
-            summarize_session_with_client,
-        )
-        from ..runtime_settings import resolve_job_model
+        from .history_summarizer import build_history_summarizer, invalidate_bot_history
 
         bot_id = task.bot_id or self._default_bot
-        # TASK-610: Tier-1 job params from the ONE global dict (model + trigger
-        # below). model=None => inherit maintenance_model, as before.
-        job = {**self.config.resolve_summarization_job(), **{
-            key: task.payload[key] for key in (
-                "session_gap_seconds", "min_messages_per_session",
-                "protected_recent_turns", "trigger_tokens",
-            ) if key in task.payload
-        }}
-        requested_model = (
-            task.payload.get("model")
-            or job.get("model")
-            or resolve_job_model(self.config, "maintenance_model")
-        )
         use_heuristic_fallback = bool(task.payload.get("use_heuristic_fallback", True))
         max_tokens_per_chunk = int(task.payload.get("max_tokens_per_chunk", 4000))
-
-        # Use isolated background client — never interferes with main chat model
-        client, model_alias = self._get_background_client(
-            model_override=requested_model, job="history_summarization",
-            allow_fallback=not task.payload.get("model"),
+        setup = build_history_summarizer(
+            self, bot_id, model=task.payload.get("model"), overrides=task.payload,
             heuristic_fallback=use_heuristic_fallback,
         )
-
-        # TASK-858: size the prompt off the job model's REAL context window.
-        # This used to inherit summarize_session_with_client's conservative
-        # 6000-token default, so a 1M-context job model still refused any
-        # session over ~6.3k tokens and left it heuristic forever.
-        from ..memory.summarization_limits import resolve_summarization_limits
-        job_max_prompt_tokens, _job_max_chunk_tokens = resolve_summarization_limits(
-            self.config, model_alias,
-        )
-
-        def summarize_with_loaded_client(session) -> str | None:
-            # TASK-857: the shared unit — same function the /new pre-seed uses.
-            return summarize_session_with_client(
-                session, client, self.config,
-                bot_id=bot_id,
-                max_prompt_tokens=job_max_prompt_tokens,
-            )
-
-        # Create a settings resolver for per-bot summarization tunables
-        from ..runtime_settings import RuntimeSettingsResolver
-        from ..bots import BotManager
-        bot_manager = BotManager(self.config)
-        bot_obj = bot_manager.get_bot(bot_id) or bot_manager.get_default_bot()
-        resolver = RuntimeSettingsResolver(config=self.config, bot=bot_obj, bot_id=bot_id)
-
-        # Trigger budget: how much recent raw conversation to keep verbatim
-        # before older sessions get folded into summaries.  This is the
-        # summarization *trigger*, NOT the chat model's full context window.
-        # Tying it to the model window (128K for grok) pushed the threshold so
-        # high that summaries effectively stopped being generated.
-        # TASK-610: sourced from the global Tier-1 job dict (was a per-bot
-        # runtime setting — trigger is a global job param, not bot-aware).
-        trigger_tokens = int(job.get("trigger_tokens") or 0)
-        if trigger_tokens > 0:
-            max_context_tokens = trigger_tokens
-        else:
-            # Legacy opt-out: derive the budget from the model context window.
-            max_context_tokens = 0
-            if model_alias:
-                # TASK-609: single Tier-2 budget authority
-                _, _, max_context_tokens = self.config.resolve_context_budget(model_alias)
-        summarizer = HistorySummarizer(
-            self.config,
-            bot_id=bot_id,
-            summarize_fn=summarize_with_loaded_client,
-            settings_getter=resolver.resolve,
-            max_context_tokens=max_context_tokens,
-            **({"job_parameters": job} if any(key in task.payload for key in (
-                "session_gap_seconds", "min_messages_per_session",
-                "protected_recent_turns", "trigger_tokens",
-            )) else {}),
-        )
-        # TASK-3189: a compacting chat bot's live threads compact at turn end.
-        from ..memory.session_compaction import job_skipped_threads
-        summarizer.skip_session_ids = job_skipped_threads(self.config, bot_obj, resolver.resolve, summarizer)
+        summarizer, client = setup.summarizer, setup.client
 
         # Remote API call — already on the bounded bg pool via process_task
         # (TASK-283), kept off the default interactive pool (TASK-274).
@@ -229,56 +155,33 @@ class BackgroundTasksMixin:
             max_tokens_per_chunk=max_tokens_per_chunk,
         )
 
-        if model_alias:
+        if setup.model_alias:
             from .maintenance_fallback import served_model
-            result["model"] = served_model(client, model_alias)
+            result["model"] = served_model(client, setup.model_alias)
         result["used_heuristic_fallback"] = use_heuristic_fallback
 
         # TASK-2725 step 3: a companion's summaries that left the prompt window
         # fold into weekly and monthly digests instead of vanishing.
-        if client is not None and resolver.resolve("companion_memory", False) is True:
+        if client is not None and setup.settings.resolve("companion_memory", False) is True:
             result["companion_digests"] = self._roll_up_companion_digests(
-                summarizer, client, bot_id, resolver)
+                summarizer, client, bot_id, setup.settings)
             result["companion_moments"] = self._extract_companion_moments(summarizer, client, bot_id)
 
-        # Summary writes change context composition; invalidate cached history views
-        # for this bot so next request reloads from DB immediately.
-        # Snapshot: this runs on a job thread while the event loop may add
-        # cache entries.
-        for key, llm_bawt in list(self._llm_bawt_cache.items()):
-            if key[1] != bot_id:
-                continue
-            invalidate = getattr(llm_bawt, "invalidate_history_cache", None)
-            if callable(invalidate):
-                invalidate()
-
+        invalidate_bot_history(self, bot_id)
         return result
 
     def _process_history_compaction(self, task: Task) -> dict:
         """Summarize a chat bot's oldest raw turns at turn end (TASK-3189)."""
         from ..memory.session_compaction import CompactionWindow, compact_thread
-        from ..memory.summarization import HistorySummarizer, summarize_session_with_client
-        from ..memory.summarization_limits import resolve_summarization_limits
-        from ..runtime_settings import resolve_job_model
+        from .history_summarizer import build_history_summarizer, invalidate_bot_history
 
         bot_id, user_id = task.bot_id, task.user_id
         try:
-            requested = self.config.resolve_summarization_job().get("model") or resolve_job_model(
-                self.config, "maintenance_model")
-            client, model_alias = self._get_background_client(
-                model_override=requested, job="history_summarization", allow_fallback=True,
-            )
-            if client is None:
+            setup = build_history_summarizer(self, bot_id, selects_sessions=False)
+            if setup.client is None:
                 log.info("Compaction skipped for %s: no usable maintenance model", bot_id)
                 return {"skipped": "no maintenance model"}
-            max_prompt_tokens, _ = resolve_summarization_limits(self.config, model_alias)
-            summarizer = HistorySummarizer(
-                self.config, bot_id=bot_id,
-                summarize_fn=lambda session: summarize_session_with_client(
-                    session, client, self.config, bot_id=bot_id,
-                    max_prompt_tokens=max_prompt_tokens,
-                ),
-            )
+            summarizer = setup.summarizer
             payload = task.payload
             result = compact_thread(
                 summarizer, user_id, payload.get("session_id"),
@@ -293,10 +196,7 @@ class BackgroundTasksMixin:
                     f" ({len(result['errors'])} errors)" if result["errors"] else "",
                 )
             if result["summaries_created"]:
-                for key, llm_bawt in list(self._llm_bawt_cache.items()):
-                    invalidate = getattr(llm_bawt, "invalidate_history_cache", None)
-                    if key[1] == bot_id and callable(invalidate):
-                        invalidate()
+                invalidate_bot_history(self, bot_id)
             return result
         finally:
             pending = getattr(self, "_compaction_pending", None)

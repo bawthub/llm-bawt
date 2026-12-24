@@ -68,7 +68,7 @@ def test_a_turn_without_a_reply_raises(items, context, message):
 
 
 def test_a_failure_before_the_model_was_asked_is_not_a_model_failure():
-    failure = RuntimeError("messages_add failed: access_denied")
+    failure = RuntimeError("history write failed: access_denied")
     with pytest.raises(RuntimeError) as raised:
         _complete(_turn(failure, timing_holder=[0.0, 0.0]))
     assert raised.value is failure  # the route answers with its generic error text

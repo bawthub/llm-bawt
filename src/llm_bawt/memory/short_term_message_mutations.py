@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-from .short_term_message_reads import history_owner_clause
+from .read_scope import history_owner_clause
 
 
 class ShortTermMessageMutationsMixin:
@@ -18,6 +18,7 @@ class ShortTermMessageMutationsMixin:
         owner = self._message_mutation_owner(user_id)
         params: dict = {}
         clause = history_owner_clause(params, bot_id=self.bot_id, user_id=owner, include_private=True)
+        self.ensure_schema()
         with self._backend.engine.begin() as conn:
             result = conn.execute(text(
                 f"DELETE FROM {self._backend._messages_table_name} WHERE {clause}"
@@ -38,6 +39,7 @@ class ShortTermMessageMutationsMixin:
         owner = self._message_mutation_owner(user_id)
         params: dict = {"role": role}
         clause = history_owner_clause(params, bot_id=self.bot_id, user_id=owner)
+        self.ensure_schema()
         table = self._backend._messages_table_name
         with self._backend.engine.begin() as conn:
             row = conn.execute(text(f"""

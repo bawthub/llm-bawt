@@ -48,7 +48,7 @@ def _bawt(kind="claude-code"):
     bawt._resolve_setting = lambda key, fallback=None: SETTINGS.get(key, fallback)
     bawt.resolved_model_alias = "m"
     bawt.config_resolver = SimpleNamespace(
-        resolve_config_setting=lambda key: (_ for _ in ()).throw(KeyError(key)),
+        resolve_config_setting=lambda key: SimpleNamespace(value=SETTINGS.get(key)),
     )
     bawt.history_manager = HistoryManager(
         client=None, config=SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="sys"),
@@ -114,6 +114,17 @@ def test_new_reads_history_once_and_the_turn_sees_the_same_rows():
     assert backend.calls == [("window", BUDGET, 3, "user_a")]
     assert [m.db_id for m in bawt.history_manager.messages] == ["s1", "u1", "a1", "u2"]
     assert [m["source_id"] for m in seed["messages"]] == ["s1", "u1", "a1", "u2"]
+
+
+def test_an_unreadable_history_scope_seeds_nothing():
+    """The bot may be set to "none"; guessing the default would leak old context."""
+    bawt, _ = _bawt()
+
+    def unreadable(_key):
+        raise RuntimeError("settings unavailable")
+
+    bawt.config_resolver = SimpleNamespace(resolve_config_setting=unreadable)
+    assert build_context_seed("bot", None, _service(), llm_bawt=bawt)["messages"] == []
 
 
 def test_seed_read_is_reused_only_once():

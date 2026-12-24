@@ -125,25 +125,6 @@ def test_default_depth_bound_admits_no_summary_of_an_omitted_ancestor():
     assert not any("discarded" in m.content for m in pool)
 
 
-def test_mcp_client_loader_follows_the_chain():
-    from llm_bawt.mcp_server.client_short_term import _MCPShortTermManager
-
-    def rows(sid):
-        return [{"id": m.db_id, "role": m.role, "content": m.content,
-                 "timestamp": m.timestamp, "session_id": sid}
-                for m in {"grand": GRAND, "mid": MID, "child": CHILD}.get(sid, [])]
-
-    client = SimpleNamespace(
-        get_messages=lambda session_id=None, summaries_only=False, user_id=None:
-            [] if summaries_only else rows(session_id),
-        get_session=lambda sid: {"id": sid, "session_metadata": {"forked_from": LINKS.get(sid)}},
-    )
-    manager = SimpleNamespace(_memory_client=client)
-    pool = _MCPShortTermManager.load_fork_scoped(
-        manager, session_id="child", parent_session_id="mid", at_message_id="m1", user_id="u")
-    assert [m.db_id for m in pool] == ["g1", "g2", "m1", "c1"]
-
-
 def _seed(binding, monkeypatch, scope="none"):
     built = Mock(return_value={"messages": [{"role": "user", "content": "x"}]})
     monkeypatch.setattr(history_seed, "build_context_seed", built)

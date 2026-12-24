@@ -1,13 +1,12 @@
-"""Real PG partitions + complete production HTTP/storage write SQL receipts.
+"""Real PG partitions + complete production history-write SQL receipts.
 
-No fake add_message/rotation/storage implementation: only inference, transport,
+No fake add_message/rotation/storage implementation: only inference
 and unrelated turn-log/event infrastructure are isolated. Schema provisioning is
 explicitly warmed before measuring normal writes, not silently filtered out.
 """
 from __future__ import annotations
 
 import asyncio
-import io
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -15,19 +14,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from starlette.testclient import TestClient
 
-from llm_bawt import task_turn_context
-from llm_bawt.bot_access import BotPolicyResolver
-from llm_bawt.bot_access import service as service_codec
-from llm_bawt.bot_access.refresh import PolicyRefresher
+from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
-from llm_bawt.task_turn_context import mint_for_agent_turn as real_mint
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.test_message_native_upsert import (
     FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, check_metadata_contract,
@@ -66,7 +59,7 @@ def test_partition_retry_contract(real_storage, rig, stored_role):
 
 @pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + OBJECT_METADATA)
 def test_partition_retry_preserves_stored_summary_metadata(real_storage, rig, metadata):
-    check_metadata_contract(real_storage.get_backend(rig.bot)._message_rows, metadata)
+    check_metadata_contract(real_storage.get_backend(rig.bot)._message_rows, metadata, rig.session_id)
 
 
 def test_partition_concurrent_same_id_is_one_row_with_first_user_timestamp(real_storage, rig):
@@ -93,19 +86,21 @@ def test_partition_concurrent_same_id_is_one_row_with_first_user_timestamp(real_
 @pytest.mark.parametrize("invalid", [{"role": "x" * 21}, {"session_id": "x" * 37}])
 def test_partition_constraint_failure_rolls_back_and_connection_remains_usable(real_storage, rig, invalid):
     store = real_storage.get_backend(rig.bot)._message_rows
-    store.upsert(message_id="stable", role="assistant", content="first", timestamp=10)
+    store.upsert(message_id="stable", role="assistant", content="first", timestamp=10,
+                 session_id=rig.session_id)
     first = row(store)
     # An INSERT candidate is validated before conflict handling. Invalid immutable
     # fields formerly ignored by UPDATE can now fail; do not hide that distinction.
     values = {"message_id": "stable", "role": "assistant", "content": "invalid", "timestamp": 20,
-              **invalid}
+              "session_id": rig.session_id, **invalid}
     with capture_sql(rig.engine) as sql, pytest.raises(DBAPIError) as failure:
         store.upsert(**values)
     assert failure.value.orig.pgcode == "22001"  # string_data_right_truncation, never coercion
     one_upsert(sql)
     assert row(store) == first
     with capture_sql(rig.engine) as sql:
-        store.upsert(message_id="stable", role="assistant", content="recovered", timestamp=30)
+        store.upsert(message_id="stable", role="assistant", content="recovered", timestamp=30,
+                     session_id=rig.session_id)
     one_upsert(sql)
     assert row(store)["content"] == "recovered"
 
@@ -119,7 +114,8 @@ def test_same_id_is_partition_scoped(real_storage, rig):
     try:
         for store, content in [(first, "first bot"), (second, "second bot"), (first, "first retry")]:
             with capture_sql(rig.engine) as sql:
-                store.upsert(message_id="stable", role="assistant", content=content, timestamp=10)
+                store.upsert(message_id="stable", role="assistant", content=content, timestamp=10,
+                             session_id=rig.session_id)
             one_upsert(sql)
         assert row(first)["content"] == "first retry"
         assert row(second)["content"] == "second bot"
@@ -138,7 +134,8 @@ def test_precommit_error_or_cancellation_rolls_back_native_dml(real_storage, rig
     from sqlalchemy.orm import Session
 
     store = real_storage.get_backend(rig.bot)._message_rows
-    store.upsert(message_id="stable", role="assistant", content="original", timestamp=10)
+    store.upsert(message_id="stable", role="assistant", content="original", timestamp=10,
+                 session_id=rig.session_id)
     first = row(store)
 
     def fail(_session):
@@ -147,89 +144,70 @@ def test_precommit_error_or_cancellation_rolls_back_native_dml(real_storage, rig
     event.listen(Session, "before_commit", fail)
     try:
         with capture_sql(rig.engine) as sql, pytest.raises(failure, match="precommit failure"):
-            store.upsert(message_id="stable", role="assistant", content="must rollback", timestamp=20)
+            store.upsert(message_id="stable", role="assistant", content="must rollback", timestamp=20,
+                         session_id=rig.session_id)
         one_upsert(sql)
     finally:
         event.remove(Session, "before_commit", fail)
     assert row(store) == first
-    store.upsert(message_id="stable", role="assistant", content="recovered", timestamp=30)
+    store.upsert(message_id="stable", role="assistant", content="recovered", timestamp=30,
+                     session_id=rig.session_id)
     assert row(store)["content"] == "recovered"
 
 
 @pytest.fixture
-def http_runtime(real_storage, rig, monkeypatch):
-    from llm_bawt.mcp_server import server as tools, session_tools
-    from llm_bawt.mcp_server.bot_access_identity import BotAccessMiddleware
-    from llm_bawt.mcp_server.catalog import CatalogFastMCP
+def history_runtime(real_storage, rig, monkeypatch):
+    """The app's own history client and manager on this bot's real partition."""
+    from llm_bawt.bots import invalidate_bots_cache
     from llm_bawt.mcp_server.client import MemoryClient
-    from llm_bawt.mcp_server.task_association import TaskTurnCapabilityMiddleware
     from llm_bawt.runtime_settings import BotProfileStore
     from llm_bawt.utils.history import HistoryManager
-    from tests.test_mcp_approval_interceptor import FakeStore
 
-    signer = Fernet(Fernet.generate_key())
-    monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: signer)
-    monkeypatch.setattr(service_codec, "_get_fernet", lambda: signer)
-    monkeypatch.setattr(task_turn_context, "mint_for_agent_turn", real_mint)
-    profiles = BotProfileStore(rig.config)
-    profiles.upsert({"slug": rig.bot, "include_in_global_search": False})
+    # TASK-2064: these suites count the exact SQL of each append. The generated-title
+    # worker (covered by test_generated_title_pg) runs on the same engine and would
+    # add its own statements to the capture.
+    monkeypatch.setattr("llm_bawt.sessions.generated_title.schedule_session_title",
+                        lambda *args, **kwargs: None)
     other_bot = rig.bot + "x"
-    profiles.upsert({"slug": other_bot, "include_in_global_search": False})
-    assert PolicyRefresher(rig.engine).refresh()
-    server = CatalogFastMCP("full-storage-write-pg", bot_policy_resolver=BotPolicyResolver(rig.engine),
-        approval_store_provider=lambda: FakeStore(None, []))
-    for function, name in ((session_tools.get_session, "sessions_get"),
-                           (session_tools.get_active_session, "sessions_get_active"),
-                           (session_tools.rotate_session, "sessions_rotate"),
-                           (tools.add_message, "messages_add")):
-        server.add_tool(function, name=name)
-    server.mark_tools_registered()
-    stages = []
-    authorize = server.bot_access.authorize
+    BotProfileStore(rig.config).upsert({"slug": other_bot, "include_in_global_search": False})
+    invalidate_bots_cache()
 
-    async def track(name, arguments, **kwargs):
-        if name == "messages_add":
-            stages.append("execution" if kwargs.get("bound") is not None else "preflight")
-        return await authorize(name, arguments, **kwargs)
+    def client_for(bot=None, user=None):
+        client = MemoryClient(rig.config, bot_id=bot or rig.bot, user_id=user or rig.user)
+        # Provisioning is warmed here, outside every measured write.
+        client.get_short_term_manager().ensure_schema()
+        return client
 
-    monkeypatch.setattr(server.bot_access, "authorize", track)
-    app = BotAccessMiddleware(TaskTurnCapabilityMiddleware(server.streamable_http_app(stateless_http=True, json_response=True)))
-    with TestClient(app, base_url="http://localhost:8000") as http:
-        def urlopen(request, **kwargs):
-            response = http.post("/mcp", content=request.data, headers=dict(request.header_items()))
-            response.raise_for_status()
-            return io.BytesIO(response.content)
+    client = client_for()
+    assert client.get_short_term_manager()._backend.engine is rig.engine
+    history = HistoryManager(SimpleNamespace(), SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="fixture"),
+                             db_backend=client.get_short_term_manager(),
+                             bot_id=rig.bot, user_id=rig.user)
+    yield SimpleNamespace(client=client, client_for=client_for, history=history, other_bot=other_bot)
+    from llm_bawt.memory.postgresql import PARENT_TABLES, partition_name
 
-        monkeypatch.setattr("urllib.request.urlopen", urlopen)
-        config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="fixture")
-
-        def client_for(bot=None, user=None):
-            return MemoryClient(config, bot_id=bot or rig.bot, user_id=user or rig.user,
-                                server_url="http://localhost:8000")
-
-        client = client_for()
-        history = HistoryManager(SimpleNamespace(), config, db_backend=client.get_short_term_manager(),
-                                 bot_id=rig.bot, user_id=rig.user)
-        yield SimpleNamespace(client=client, client_for=client_for, history=history, stages=stages,
-                              other_bot=other_bot)
     with rig.engine.begin() as conn:
+        for parent in PARENT_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {partition_name(parent, other_bot)}"))
         conn.execute(text("DELETE FROM bot_profiles WHERE slug=:bot"), {"bot": other_bot})
+    invalidate_bots_cache()
 
 
-def proof_for(rig):
-    return real_mint(backend="claude-code", session_id=rig.session_id, turn_id="turn-" + uuid.uuid4().hex,
-                     trigger_message_id=rig.message_id, bot_id=rig.bot, user_id=rig.user)
+def owned_insert(sql):
+    """The write is one INSERT that itself checks who owns the session."""
+    one_upsert(sql)
+    assert "FROM sessions" in sql[0] and "ON CONFLICT (bot_id, id)" in sql[0]
 
 
 @pytest.mark.parametrize("kind", ["agent", "agent-stream", "native-nonstream", "native-stream",
                                   "native-nonstream-task", "native-stream-task"])
-def test_coordinator_user_write_full_store_sql(http_runtime, real_storage, rig, monkeypatch, kind):
+def test_coordinator_user_write_full_store_sql(history_runtime, real_storage, rig, monkeypatch, kind):
     from llm_bawt.service import chat_streaming
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
     from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 
-    runtime = http_runtime
+    runtime = history_runtime
     agent = kind.startswith("agent")
     command = "/help" if agent else "/new task" if kind.endswith("-task") else "/new"
     service = _service(Mock(return_value=["answer"]), model_type="claude-code" if agent else "openai")
@@ -244,8 +222,8 @@ def test_coordinator_user_write_full_store_sql(http_runtime, real_storage, rig, 
     written = []
 
     def persist(role, content, message_id=None):
-        # Capture the WHOLE HistoryManager call, including HTTP authorization,
-        # real MemoryStorage, provisioning guards, actual MessageRowStore, title.
+        # Capture the WHOLE HistoryManager call: provisioning guard, owner check
+        # and the actual MessageRowStore write.
         with capture_sql(rig.engine) as sql:
             runtime.history.add_message(role, content, message_id=message_id,
                                         session_id=llm._session_id_override)
@@ -289,25 +267,20 @@ def test_coordinator_user_write_full_store_sql(http_runtime, real_storage, rig, 
     expected_session = rig.session_id if agent else SessionResetLineage.delivery_successor_id("delivery-test")
     assert all(sid == expected_session for _, _, sid in written)
     assert len(measured) == 1
-    one_upsert(measured[0])
-    assert "ON CONFLICT (bot_id, id)" in measured[0][0]
-    assert runtime.stages == ["preflight", "execution"]
-    # No capability survives the coordinator/executor scope. Ordinary fallback
-    # ownership checks remain (two guards); no auto-title read for assistant.
+    owned_insert(measured[0])
+    # A later write outside the coordinator costs the same: nothing it set up
+    # is needed to reach the session.
     with capture_sql(rig.engine) as sql:
         runtime.client.add_message("assistant", "after coordinator", session_id=expected_session)
-    assert sum("SELECT bot_id, user_id FROM sessions" in s for s in sql) == 2
-    assert len(sql) == 9 and sum(s.startswith("SET ") for s in sql) == 6, sql
-    assert sql.pool_ping_sql == ["SELECT 1"] * 3
-    assert len(sql.all_statements) == 12
+    owned_insert(sql)
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id=:bot AND session_id=:sid"),
                             {"bot": rig.bot, "sid": expected_session}).scalar_one() == (3 if agent else 2)
 
 
 @pytest.mark.parametrize("negative", ["cross-bot", "wrong-session", "wrong-user"])
-def test_proof_cannot_authorize_other_owner_full_store(http_runtime, real_storage, rig, negative):
-    runtime = http_runtime
+def test_a_write_to_another_owners_session_is_refused_by_the_insert(history_runtime, real_storage, rig, negative):
+    runtime = history_runtime
     client, sid = runtime.client, rig.session_id
     if negative == "cross-bot":
         client = runtime.client_for(bot=runtime.other_bot)
@@ -319,50 +292,80 @@ def test_proof_cannot_authorize_other_owner_full_store(http_runtime, real_storag
             conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status) "
                               "VALUES (:id, :bot, 'fixture_other_user', 'archived')"),
                          {"id": sid, "bot": rig.bot})
-    with service_codec.bind_service_turn(proof_for(rig)), capture_sql(rig.engine) as sql:
-        with pytest.raises(RuntimeError, match="access_denied"):
-            client.add_message("assistant", "forbidden", session_id=sid)
-    assert not any(s.lstrip().startswith(("INSERT", "UPDATE")) for s in sql), sql
-    assert not any("bot_profiles" in s or "bot_tags" in s for s in sql), sql
+    with capture_sql(rig.engine) as sql, pytest.raises(SessionOwnerDenied) as refused:
+        client.add_message("assistant", "forbidden", session_id=sid)
+    owned_insert(sql)  # one statement, no separate owner lookup
+    assert "INSERT" not in str(refused.value) and sid not in str(refused.value)
+    with rig.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM messages WHERE content='forbidden' "
+                                 "AND bot_id = ANY(:bots)"),
+                            {"bots": [rig.bot, runtime.other_bot]}).scalar_one() == 0
 
 
-def test_real_http_duplicate_and_retry_preserve_row(http_runtime, real_storage, rig):
-    runtime = http_runtime
+@pytest.mark.parametrize("named", [True, False], ids=["named-session", "active-session"])
+def test_a_reused_id_never_updates_another_users_row(history_runtime, real_storage, rig, named):
+    runtime = history_runtime
     message_id = str(uuid.uuid4())
-    with service_codec.bind_service_turn(proof_for(rig)):
-        for content, ts in [("/help", 10), ("/help", 10), ("/help edited", 20)]:
-            with capture_sql(rig.engine) as sql:
-                runtime.client.add_message("user", content, timestamp=ts, message_id=message_id,
-                                           session_id=rig.session_id)
-            one_upsert(sql)
+    runtime.client.add_message("user", "theirs", message_id=message_id, session_id=rig.session_id)
+    store = real_storage.get_backend(rig.bot)._message_rows
+    first = row(store, message_id)
+    other = runtime.client_for(user="fixture_other_user")
+    sid = other.get_short_term_manager().get_or_create_active_session()
+    with pytest.raises(SessionOwnerDenied):
+        other.add_message("user", "overwritten", message_id=message_id, session_id=sid if named else None)
+    assert row(store, message_id) == first
+    assert other.add_message("user", "own row", session_id=sid if named else None)
+
+
+def test_a_reused_id_never_updates_the_same_users_other_thread(history_runtime, real_storage, rig):
+    client = history_runtime.client
+    message_id = str(uuid.uuid4())
+    client.add_message("user", "in the first thread", message_id=message_id, session_id=rig.session_id)
+    store = real_storage.get_backend(rig.bot)._message_rows
+    first = row(store, message_id)
+    manager = client.get_short_term_manager()
+    second = manager.create_inactive_session(bot_id=rig.bot, user_id=rig.user)
+    with pytest.raises(SessionOwnerDenied):
+        client.add_message("user", "meant for the second", message_id=message_id, session_id=second)
+    assert row(store, message_id) == first
+    assert manager.last_write_session_id == rig.session_id
+
+
+def test_duplicate_and_retry_preserve_row(history_runtime, real_storage, rig):
+    runtime = history_runtime
+    message_id = str(uuid.uuid4())
+    for content, ts in [("/help", 10), ("/help", 10), ("/help edited", 20)]:
+        with capture_sql(rig.engine) as sql:
+            assert runtime.client.add_message("user", content, timestamp=ts, message_id=message_id,
+                                              session_id=rig.session_id) == message_id
+        owned_insert(sql)
     actual = row(real_storage.get_backend(rig.bot)._message_rows, message_id)
     assert (actual["content"], actual["timestamp"], actual["session_id"]) == ("/help edited", 10, rig.session_id)
 
 
-def test_real_http_constraint_failure_does_not_mutate_existing_row(http_runtime, real_storage, rig):
-    runtime = http_runtime
+def test_constraint_failure_does_not_mutate_existing_row(history_runtime, real_storage, rig):
+    runtime = history_runtime
     message_id = str(uuid.uuid4())
     store = real_storage.get_backend(rig.bot)._message_rows
-    with service_codec.bind_service_turn(proof_for(rig)):
-        runtime.client.add_message("assistant", "original", message_id=message_id, session_id=rig.session_id)
-        first = row(store, message_id)
-        with capture_sql(rig.engine) as sql, pytest.raises(RuntimeError):
-            runtime.client.add_message("x" * 21, "must rollback", message_id=message_id,
-                                       session_id=rig.session_id)
-        one_upsert(sql)
-        assert row(store, message_id) == first
-        with capture_sql(rig.engine) as sql:
-            runtime.client.add_message("assistant", "recovered", message_id=message_id,
-                                       session_id=rig.session_id)
-        one_upsert(sql)
+    runtime.client.add_message("assistant", "original", message_id=message_id, session_id=rig.session_id)
+    first = row(store, message_id)
+    with capture_sql(rig.engine) as sql, pytest.raises(DBAPIError):
+        runtime.client.add_message("x" * 21, "must rollback", message_id=message_id,
+                                   session_id=rig.session_id)
+    owned_insert(sql)
+    assert row(store, message_id) == first
+    with capture_sql(rig.engine) as sql:
+        runtime.client.add_message("assistant", "recovered", message_id=message_id,
+                                   session_id=rig.session_id)
+    owned_insert(sql)
     assert row(store, message_id)["content"] == "recovered"
 
 
 @pytest.mark.parametrize("end", ["error", "cancel"])
-def test_agent_error_cancel_scope_cleanup_with_real_initial_write(http_runtime, real_storage, rig, end):
+def test_agent_error_and_cancel_with_real_initial_write(history_runtime, real_storage, rig, end):
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 
-    runtime = http_runtime
+    runtime = history_runtime
     service = _service(Mock())
     llm = service._get_llm_bawt.return_value
     llm.history_manager = runtime.history
@@ -397,35 +400,28 @@ def test_agent_error_cancel_scope_cleanup_with_real_initial_write(http_runtime, 
         response = asyncio.run(service.chat_completion(request))
         assert response.choices[0].finish_reason == "cancelled"
     assert len(measured) == 1
-    one_upsert(measured[0])
+    owned_insert(measured[0])
     assert [ended["status"] for ended in service._turn_log_store.ended] == [
         "error" if end == "error" else "aborted"]
     with capture_sql(rig.engine) as sql:
         runtime.client.add_message("assistant", "after failure", session_id=rig.session_id)
-    assert len(sql) == 9 and sum(s.startswith("SET ") for s in sql) == 6, sql
-    assert sql.pool_ping_sql == ["SELECT 1"] * 3
-    assert len(sql.all_statements) == 12
-    assert sum("SELECT bot_id, user_id FROM sessions" in s for s in sql) == 2, sql
+    owned_insert(sql)
 
 
-def test_real_http_title_and_omitted_session_reads_are_not_hidden(http_runtime, real_storage, rig):
-    runtime = http_runtime
-    with service_codec.bind_service_turn(proof_for(rig)), capture_sql(rig.engine) as title_sql:
+def test_named_and_omitted_session_writes_count_every_statement(history_runtime, real_storage, rig):
+    runtime = history_runtime
+    with capture_sql(rig.engine) as named:
         runtime.history.add_message("user", "A plain untitled message", session_id=rig.session_id)
     # TASK-2061: a user message no longer writes a stored auto title.
-    assert len(title_sql) == 1, title_sql
-    assert title_sql.pool_ping_sql == ["SELECT 1"]
-    assert len(title_sql.all_statements) == 2
-    assert sum(s.lstrip().startswith("SELECT") for s in title_sql) == 0, title_sql
-    assert sum(s.lstrip().startswith("INSERT") for s in title_sql) == 1, title_sql
-    assert not any("sessions" in s for s in title_sql), title_sql
-    assert not any("SELECT bot_id, user_id FROM sessions" in s for s in title_sql), title_sql
-    with service_codec.bind_service_turn(proof_for(rig)), capture_sql(rig.engine) as omitted_sql:
+    owned_insert(named)
+    with capture_sql(rig.engine) as omitted:
         runtime.client.add_message("assistant", "omitted session")
-    assert len(omitted_sql) == 2, omitted_sql
-    assert omitted_sql.pool_ping_sql == ["SELECT 1"] * 2
-    assert len(omitted_sql.all_statements) == 4
-    assert sum(s.lstrip().startswith("SELECT") for s in omitted_sql) == 1, omitted_sql
-    assert sum(s.lstrip().startswith("INSERT") for s in omitted_sql) == 1, omitted_sql
-    assert any(s.lstrip().startswith("SELECT") and "sessions" in s for s in omitted_sql), omitted_sql
-    assert not any("bot_profiles" in s or "bot_tags" in s for s in title_sql + omitted_sql)
+    # The active session is looked up on every such write, never remembered.
+    assert [s.lstrip().split()[0] for s in omitted] == ["SELECT", "INSERT"], omitted
+    assert "FROM sessions" in omitted[0]
+    assert "FROM sessions" in omitted[1] and "ON CONFLICT (bot_id, id)" in omitted[1]
+    assert omitted.pool_ping_sql == ["SELECT 1"] * 2
+    assert len(omitted.all_statements) == 4
+    with rig.engine.connect() as conn:
+        assert conn.execute(text("SELECT session_id FROM messages WHERE bot_id=:bot "
+                                 "AND content='omitted session'"), {"bot": rig.bot}).scalar_one() == rig.session_id

@@ -21,8 +21,7 @@ def bell(monkeypatch):
                             requests=[], status=200,
                             body={"items": [{"kind": "alert", "title": "Swap firing"}]})
 
-    def trusted_caller(name, arguments):
-        assert name == "notifications_list"
+    def trusted_caller():
         if isinstance(state.caller, Exception):
             raise state.caller
         return state.caller

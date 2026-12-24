@@ -57,10 +57,10 @@ _REVISE_REFUSALS = {
 }
 
 
-def _caller(bot_id: str, arguments: dict):
+def _caller(bot_id: str):
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("playground_send", arguments)
+        caller = trusted_caller()
     except BotAccessError:
         return "caller_unverified", None
     if caller is None or not getattr(caller, "user_id", None):
@@ -153,13 +153,6 @@ async def playground_send(
     Don't open or screenshot an artifact you sent: opening marks it read for
     the user, and the chat card is the delivery. ``bh-playground pull`` doesn't.
     """
-    # The signed caller check binds the call exactly as made, before cleanup.
-    arguments = {"bot_id": bot_id, "title": title, "note": note, "asset_id": asset_id,
-                 "content": content, "format": format}
-    if replaces is not None:
-        arguments["replaces"] = replaces
-    if task_id is not None:
-        arguments["task_id"] = task_id
     bot_id = (bot_id or "").strip().lower()
     title = (title or "").strip()
     note = (note or "").strip() or None
@@ -178,7 +171,7 @@ async def playground_send(
         return {"error": "format is required with content"}
     if replaces and len(replaces) > MAX_ID:
         return {"error": _REVISE_REFUSALS["not_found"]}
-    refusal, caller = await asyncio.to_thread(_caller, bot_id, arguments)
+    refusal, caller = await asyncio.to_thread(_caller, bot_id)
     if refusal:
         return {"error": refusal}
     task, task_error = await _task(task_id, revising=bool(replaces))
@@ -309,11 +302,9 @@ async def playground_read(
     ``next_offset`` continues a long text. Read-only: nothing is marked read
     or changed.
     """
-    from .bot_access import current_arguments
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("playground_read", current_arguments(
-            "playground_read", {"id": id, "query": query, "offset": offset}))
+        caller = trusted_caller()
         if caller is None or not caller.user_id:
             return {"error": "caller_unverified"}
         return await asyncio.to_thread(_read, caller, (id or "").strip() or None,

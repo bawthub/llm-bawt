@@ -633,95 +633,17 @@ class JobScheduler:
 
         This guards against backlog starvation where no *new* activity happened
         since the previous check, but old sessions are still eligible and
-        unsummarized.
+        unsummarized. A failed check raises, and the caller runs the job.
         """
-        try:
-            from ..bots import BotManager
-            from ..memory.summarization import HistorySummarizer
+        from .history_summarizer import build_history_summarizer
 
-            config = self.task_processor.config
-            job_config = job_config or {}
-
-            # Match _process_history_summarization exactly.  The old probe used
-            # global settings and the default model while execution used the
-            # bot's runtime settings and resolved background model.  That made
-            # the probe say "pending" and execution immediately return zero.
-            from ..runtime_settings import resolve_job_model
-
-            # TASK-610: Tier-1 job params from the ONE global dict (model +
-            # trigger below). model=None => inherit maintenance_model, as before.
-            sum_job = {**config.resolve_summarization_job(), **{
-                key: job_config[key] for key in (
-                    "session_gap_seconds", "min_messages_per_session",
-                    "protected_recent_turns", "trigger_tokens",
-                ) if key in job_config
-            }}
-            requested_model = (
-                job_config.get("model")
-                or sum_job.get("model")
-                or resolve_job_model(config, "maintenance_model")
-            )
-            preferred_model = (
-                requested_model
-                or resolve_job_model(config, "extraction_model")
-                or resolve_job_model(config, "maintenance_model")
-            )
-            model_alias = None
-            resolve_model = getattr(self.task_processor, "_resolve_request_model", None)
-            if callable(resolve_model):
-                model_alias, _ = resolve_model(
-                    preferred_model,
-                    bot_id=bot_id,
-                    local_mode=False,
-                )
-
-            bot_manager = BotManager(config)
-            bot_obj = bot_manager.get_bot(bot_id) or bot_manager.get_default_bot()
-            resolver = RuntimeSettingsResolver(
-                config=config,
-                bot=bot_obj,
-                bot_id=bot_id,
-            )
-
-            # Budget MUST mirror _process_history_summarization exactly: the
-            # summarization TRIGGER budget (default 12000), NOT the model context
-            # window.  Deriving it from the model window made this probe ~10x more
-            # lenient than execution, so any bot whose unsummarized backlog sat
-            # between the trigger and the model window reported "0 pending" and was
-            # skipped every cycle (backlog starvation).
-            # TASK-610: trigger from the global Tier-1 job dict (was a per-bot
-            # runtime setting — trigger is a global job param, not bot-aware).
-            trigger_tokens = int(sum_job.get("trigger_tokens") or 0)
-            if trigger_tokens > 0:
-                max_context_tokens = trigger_tokens
-            else:
-                max_context_tokens = 0
-                if model_alias:
-                    # TASK-609: single Tier-2 budget authority
-                    _, _, max_context_tokens = config.resolve_context_budget(model_alias)
-            summarizer = HistorySummarizer(
-                config,
-                bot_id=bot_id,
-                settings_getter=resolver.resolve,
-                max_context_tokens=max_context_tokens,
-                **({"job_parameters": sum_job} if any(key in job_config for key in (
-                    "session_gap_seconds", "min_messages_per_session",
-                    "protected_recent_turns", "trigger_tokens",
-                )) else {}),
-            )
-            # TASK-3189: same live-thread exclusion as _process_history_summarization.
-            from ..memory.session_compaction import job_skipped_threads
-            summarizer.skip_session_ids = job_skipped_threads(config, bot_obj, resolver.resolve, summarizer)
-            eligible_sessions = summarizer.preview_summarizable_sessions()
-            count = len(eligible_sessions)
-            return count > 0, count
-        except Exception as e:
-            logger.debug(
-                "Pending-summary probe failed for bot %s: %s",
-                bot_id,
-                e,
-            )
-            return False, 0
+        job_config = job_config or {}
+        summarizer = build_history_summarizer(
+            self.task_processor, bot_id, model=job_config.get("model"),
+            overrides=job_config, writes=False,
+        ).summarizer
+        count = len(summarizer.preview_summarizable_sessions())
+        return count > 0, count
 
     def _companion_moments_unread(self, bot_id: str) -> bool:
         """Whether the companion moment pass still has turns to read (TASK-2935)."""
@@ -800,7 +722,7 @@ class JobScheduler:
                 # Always-on for the same reason as MEDIA_GC — a cheap sweep.
                 return True, None
         except Exception as e:
-            logger.debug(
+            logger.warning(
                 "Activity-gate check failed for job %s (%s); falling back to run: %s",
                 job.id,
                 job.job_type,

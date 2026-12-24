@@ -116,9 +116,6 @@ class ChatCompletionRequest(BaseModel):
     _internal_inter_bot_delivery_ids: list[str] | None = PrivateAttr(default=None)
     # Python-only authority: never accepted from public request JSON.
     _internal_approval_claim: tuple[str, str] | None = PrivateAttr(default=None)
-    # Exact row returned by HTTP selected-thread admission, not a caller's id.
-    # Consumed once by native execution; serialization cannot carry authority.
-    _http_selected_session_owner: tuple[str, str, str] | None = PrivateAttr(default=None)
     # Only the verified first-party web chat ingress stamps this proof.
     _inspection_web_admission: WebInspectionAdmission | None = PrivateAttr(default=None)
     inter_bot_turn_id: str | None = Field(default=None, description="Deterministic reserved turn id for a durable delivery.")
@@ -181,8 +178,6 @@ class ChatCompletionRequest(BaseModel):
         # A copy is a new ingress/execution object, not another admission read.
         # In particular, update= must never promote proof to a changed tuple.
         copied = super().model_copy(update=update, deep=deep)
-        copied.__dict__.pop("_http_selected_session_owner", None)
-        copied._http_selected_session_owner = None
         copied.__dict__.pop("_inspection_web_admission", None)
         copied._inspection_web_admission = None
         return copied
@@ -938,7 +933,6 @@ from .schemas_models import (  # noqa: E402,F401
 from .schemas_history_memory import (  # noqa: E402,F401
     HistoryMessage,
     HistoryResponse,
-    HistorySearchResponse,
     HistorySearchAllMessage,
     HistorySearchAllResponse,
     HistoryClearResponse,

@@ -1,6 +1,5 @@
 """Read-only session viewer and internal bridge restoration receipts (TASK-1117)."""
 import asyncio
-from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -17,12 +16,6 @@ router = APIRouter()
 async def session_details(session_id: str, bot_id: str, user_id: str, offset: int, limit: int):
     row = await _owned_session_or_404(session_id, bot_id, user_id)
     info = _to_info(row, (await _first_messages([row])).get(row["id"]))
-    # Registry timestamps are naive UTC; never let browsers interpret them as local time.
-    for field in ("started_at", "ended_at", "archived_at"):
-        value = getattr(info, field)
-        if value:
-            parsed = datetime.fromisoformat(value)
-            setattr(info, field, (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).isoformat())
     metadata = info.session_metadata or {}
     continuity = metadata.get("continuity")
     continuity = continuity if isinstance(continuity, dict) else None

@@ -15,6 +15,7 @@ from llm_bawt.memory.session_continuity import seed_empty_reason
 from llm_bawt.models.message import Message
 from llm_bawt.utils.history import HistoryManager
 from llm_bawt.utils.token_estimate import estimate_message_tokens
+from tests.context_rows import context_rows
 
 
 class _Client:
@@ -107,9 +108,9 @@ def test_a_token_size_replaces_history_tokens_for_the_seed():
     hm = _history({"history_tokens": 300})
     hm.messages = list(pool)
 
-    default = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
-    hm.seed_size, hm.seed_anchor = SeedSize(tokens=3_000), 10_000.0
-    sized = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    default = _raw(context_rows(hm, max_tokens=100_000, delivery="seed"))
+    size = {"seed_size": SeedSize(tokens=3_000), "seed_anchor": 10_000.0}
+    sized = _raw(context_rows(hm, max_tokens=100_000, delivery="seed", **size))
 
     assert _tokens(default) <= 300 < _tokens(sized) <= 3_000
     assert sized[-1].content == pool[-1].content
@@ -121,9 +122,9 @@ def test_a_token_size_is_not_exceeded_to_keep_a_whole_prior_turn():
     # history past an explicit /new size; only an in-flight turn may.
     hm = _history({"history_tokens": 300})
     hm.messages = _turns(1, start=1_000.0, words=600)
-    hm.seed_size, hm.seed_anchor = SeedSize(tokens=1_000), 10_000.0
+    size = {"seed_size": SeedSize(tokens=1_000), "seed_anchor": 10_000.0}
 
-    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    raw = _raw(context_rows(hm, max_tokens=100_000, delivery="seed", **size))
 
     assert _tokens(raw) <= 1_000
     assert hm.last_assembly["seed_size"]["clamped"] is False
@@ -132,12 +133,12 @@ def test_a_token_size_is_not_exceeded_to_keep_a_whole_prior_turn():
     # built between turns: the cap holds.
     hm.messages.append(Message("user", " ".join(["word"] * 1_500), timestamp=1_200.0,
                                db_id="u-live", session_id="t1"))
-    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    raw = _raw(context_rows(hm, max_tokens=100_000, delivery="seed", **size))
     assert _tokens(raw) <= 1_000
     assert all(m.db_id != "u-live" for m in raw)
 
     # On a live inline turn that row is the in-flight message: kept whole.
-    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=True))
+    raw = _raw(context_rows(hm, max_tokens=100_000, **size))
     assert raw[-1].db_id == "u-live"
 
 
@@ -147,17 +148,17 @@ def test_a_time_window_seeds_exactly_the_rows_inside_it_and_ignores_max_age():
     recent = _turns(10, start=now - 50 * 60, step=60, tag="r")  # the last 50 minutes
     hm = _history({"history_tokens": 100, "history_max_age_hours": 0})
     hm.messages = old + recent
-    hm.seed_size, hm.seed_anchor = SeedSize(minutes=60), now
+    size = {"seed_size": SeedSize(minutes=60), "seed_anchor": now}
 
-    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    raw = _raw(context_rows(hm, max_tokens=100_000, delivery="seed", **size))
 
     assert [m.content for m in raw] == [m.content for m in recent]
 
     # history_max_age_hours is a raw limit too: the size replaces it.
     hm2 = _history({"history_tokens": 100, "history_max_age_hours": 1})
     hm2.messages = old + recent
-    hm2.seed_size, hm2.seed_anchor = SeedSize(minutes=6 * 60), now
-    assert len(_raw(hm2.get_context_messages(max_tokens=100_000, charge_system=False))) == 40
+    size2 = {"seed_size": SeedSize(minutes=6 * 60), "seed_anchor": now}
+    assert len(_raw(context_rows(hm2, max_tokens=100_000, delivery="seed", **size2))) == 40
 
 
 def test_a_large_size_is_capped_at_the_compaction_target_and_says_so():
@@ -165,9 +166,9 @@ def test_a_large_size_is_capped_at_the_compaction_target_and_says_so():
     hm = _history({"history_tokens": 300, "session_compact_threshold_pct": 70,
                    "session_compact_target_pct": 40})
     hm.messages = list(pool)
-    hm.seed_size, hm.seed_anchor = SeedSize(tokens=100_000), 10**6
+    size = {"seed_size": SeedSize(tokens=100_000), "seed_anchor": 10**6}
 
-    raw = _raw(hm.get_context_messages(max_tokens=10_000, charge_system=False))
+    raw = _raw(context_rows(hm, max_tokens=10_000, delivery="seed", **size))
 
     assert _tokens(raw) <= 4_000  # 40% of the 10k prompt budget
     assert hm.last_assembly["seed_size"] == {"label": "100k", "cap_tokens": 4_000, "clamped": True}
@@ -180,9 +181,9 @@ def test_summaries_and_their_count_still_apply_outside_the_window():
     recent = _turns(3, start=now - 600, tag="r")
     hm = _history({"history_tokens": 100, "summary_count": 2})
     hm.messages = summaries + recent
-    hm.seed_size, hm.seed_anchor = SeedSize(minutes=60), now
+    size = {"seed_size": SeedSize(minutes=60), "seed_anchor": now}
 
-    out = hm.get_context_messages(max_tokens=100_000, charge_system=False)
+    out = context_rows(hm, max_tokens=100_000, delivery="seed", **size)
 
     assert [m.db_id for m in out if m.role == "summary"] == ["s2", "s3"]
     assert len(_raw(out)) == 6
@@ -211,9 +212,9 @@ def test_a_time_window_reaches_back_into_summarized_sessions():
     hm = _history({"history_tokens": 100})
     hm._db_backend = _SummaryReader({"sum-in": inside, "sum-st": straddling})
     hm.messages = summaries + current
-    hm.seed_size, hm.seed_anchor = SeedSize(minutes=60), now
+    size = {"seed_size": SeedSize(minutes=60), "seed_anchor": now}
 
-    out = hm.get_context_messages(max_tokens=100_000, charge_system=False)
+    out = context_rows(hm, max_tokens=100_000, delivery="seed", **size)
 
     # Both summaries are replaced; only the straddling session's in-window rows come back.
     assert not [m for m in out if m.role == "summary"]
@@ -239,9 +240,9 @@ def test_a_chat_session_reads_its_size_from_its_continuity_record():
         }},
     })
     hm.messages = old + recent + current
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = _raw(hm.get_context_messages(max_tokens=10**6))
+    raw = _raw(context_rows(hm, max_tokens=10**6, compaction=window))
 
     # The window does not slide as the session goes on: it counts from the reset.
     assert [m.db_id for m in raw] == [m.db_id for m in recent + current]
@@ -255,9 +256,9 @@ def test_a_chat_session_without_a_size_keeps_the_history_tokens_window():
         "id": "t2", "session_metadata": {"continuity": {"captured_at": 1.0, "settings": {}}},
     })
     hm.messages = earlier + current
-    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+    window = CompactionWindow(threshold=10**6, target=10**5)
 
-    raw = _raw(hm.get_context_messages(max_tokens=10**6))
+    raw = _raw(context_rows(hm, max_tokens=10**6, compaction=window))
 
     assert hm.last_assembly["raw_cap"] == 300 and hm.last_assembly["seed_size"] is None
     assert _tokens(raw) <= 300
@@ -293,44 +294,62 @@ def test_an_empty_window_says_which_window():
 def test_time_is_counted_from_now_when_the_seed_builder_sets_no_anchor():
     hm = _history({"history_tokens": 100})
     hm.messages = _turns(3, start=time.time() - 600)
-    hm.seed_size = SeedSize(minutes=60)
-    assert len(_raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))) == 6
+    assert len(_raw(context_rows(
+        hm, max_tokens=100_000, delivery="seed", seed_size=SeedSize(minutes=60),
+    ))) == 6
+
+
+def _warm(settings: dict, messages: list) -> HistoryManager:
+    """A chat manager whose last turn compacted, in a session with a size of its own."""
+    hm = _history(settings)
+    hm._db_backend = SimpleNamespace(get_active_session=lambda: {
+        "id": "t1",
+        "session_metadata": {"continuity": {
+            "captured_at": 2_000.0, "settings": {"seed_size": {"minutes": 600, "label": "10h"}},
+        }},
+    })
+    hm.messages = messages
+    context_rows(hm, max_tokens=100_000, compaction=CompactionWindow(threshold=300, target=100))
+    return hm
 
 
 def test_a_time_window_seed_with_nothing_inside_it_is_empty_cold_or_warm():
     # Review finding: the last row and a warm manager's "current session"
     # rows are live-turn exemptions only; a seed built between turns from a
     # pool wholly outside the window carries no raw rows.
-    seed = SeedSize(minutes=60)
-    for warm in (False, True):
-        hm = _history({"history_tokens": 12_000})
-        hm.messages = _turns(1, start=1_000.0)
-        hm.seed_size, hm.seed_anchor = seed, 50_000.0
-        if warm:
-            hm.compaction = CompactionWindow(threshold=70_000, target=40_000)
-            hm._session_seed = lambda *, lookup: ("t1", seed, 50_000.0)
-
+    pool = _turns(1, start=1_000.0)
+    cold = _history({"history_tokens": 12_000})
+    cold.messages = pool
+    for hm in (cold, _warm({"history_tokens": 12_000}, pool)):
         payload = hm.build_context_payload(
-            include_history=True, include_summaries=True, delivery="seed", max_tokens=100_000,
+            delivery="seed", max_tokens=100_000,
+            seed_size=SeedSize(minutes=60), seed_anchor=50_000.0,
         )
 
-        assert payload.regular_messages == [], f"warm={warm}"
+        assert payload.conversation_messages == []
 
 
 def test_a_warm_seed_keeps_the_summary_count():
     # Same class: a warm manager must not lift summary_count for a sized seed.
-    seed = SeedSize(tokens=1_000)
-    hm = _history({"history_tokens": 12_000, "summary_count": 2})
-    hm.messages = [
+    hm = _warm({"history_tokens": 12_000, "summary_count": 2}, [
         Message("summary", f"summary {i}", timestamp=100.0 + i, db_id=f"s{i}", session_id="t1")
         for i in range(5)
-    ]
-    hm.compaction = CompactionWindow(threshold=70_000, target=40_000)
-    hm.seed_size, hm.seed_anchor = seed, 50_000.0
-    hm._session_seed = lambda *, lookup: ("t1", seed, 50_000.0)
+    ])
 
     payload = hm.build_context_payload(
-        include_history=True, include_summaries=True, delivery="seed", max_tokens=100_000,
+        delivery="seed", max_tokens=100_000,
+        seed_size=SeedSize(tokens=1_000), seed_anchor=50_000.0,
     )
 
     assert len(payload.summary_messages) == 2
+
+
+def test_a_seed_ignores_the_last_turns_compaction_window():
+    # The window a chat turn leaves on its manager is that turn's, not the seed's.
+    hm = _warm({"history_tokens": 12_000}, _turns(30, start=1_000.0))
+
+    seeded = context_rows(hm, max_tokens=100_000, delivery="seed")
+
+    assert len(_raw(seeded)) == 60
+    assert hm.last_assembly["compact_threshold"] is None
+    assert hm.compaction == CompactionWindow(threshold=300, target=100)  # turn end still reads it

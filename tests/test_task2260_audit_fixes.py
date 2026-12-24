@@ -258,11 +258,11 @@ def test_any_param_schema_accepts_scalars_lists_and_objects():
 # --- tool-result classifier (item 22) --------------------------------------
 
 def test_timestamped_tool_results_are_evidence():
-    from llm_bawt.utils.history import _is_tool_result_system
+    from llm_bawt.utils.context_selection import is_tool_result_system
 
     msg = SimpleNamespace(role="system", content="[Tool Results @ 2026-11-14 13:00]\nok")
-    assert _is_tool_result_system(msg)
-    assert not _is_tool_result_system(SimpleNamespace(role="system", content="You are a bot"))
+    assert is_tool_result_system(msg)
+    assert not is_tool_result_system(SimpleNamespace(role="system", content="You are a bot"))
 
 
 # --- model switch scoping (items 23, 24) -----------------------------------

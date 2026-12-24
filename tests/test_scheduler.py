@@ -115,6 +115,7 @@ class TestJobActivityGates:
 
     def test_history_job_skips_when_no_new_messages(self):
         scheduler = JobScheduler(engine=None, task_processor=None)
+        scheduler._has_pending_history_summaries = lambda _bot_id, _config: (False, 0)  # type: ignore[method-assign]
         job = ScheduledJob(
             job_type=JobType.HISTORY_SUMMARIZATION,
             bot_id="nova",
@@ -129,6 +130,7 @@ class TestJobActivityGates:
 
     def test_history_job_runs_when_messages_are_newer_than_last_run(self):
         scheduler = JobScheduler(engine=None, task_processor=None)
+        scheduler._has_pending_history_summaries = lambda _bot_id, _config: (False, 0)  # type: ignore[method-assign]
         last_run = datetime.utcnow()
         job = ScheduledJob(
             job_type=JobType.HISTORY_SUMMARIZATION,
@@ -145,6 +147,7 @@ class TestJobActivityGates:
     def test_history_job_runs_when_companion_moments_lag(self):
         """TASK-2935: a kept companion window reruns the job without new messages."""
         scheduler = JobScheduler(engine=None, task_processor=None)
+        scheduler._has_pending_history_summaries = lambda _bot_id, _config: (False, 0)  # type: ignore[method-assign]
         last_run = datetime.utcnow()
         job = ScheduledJob(
             job_type=JobType.HISTORY_SUMMARIZATION,
@@ -173,7 +176,6 @@ class TestJobActivityGates:
         """
         import llm_bawt.bots as bots_mod
         import llm_bawt.memory.summarization as summ_mod
-        from llm_bawt.service import scheduler as sched_mod
 
         captured: dict = {}
 
@@ -202,9 +204,6 @@ class TestJobActivityGates:
         class _TaskProc:
             config = _Config()
 
-            def _resolve_request_model(self, _preferred, bot_id=None, local_mode=False):
-                return ("grok-4-fast", None)
-
         class _Bot:
             pass
 
@@ -226,7 +225,7 @@ class TestJobActivityGates:
                 return fallback  # summarization_trigger_tokens -> 12000
 
         class _Summarizer:
-            def __init__(self, _config, bot_id=None, settings_getter=None, max_context_tokens=0):
+            def __init__(self, _config, bot_id=None, max_context_tokens=0, **_kwargs):
                 captured["max_context_tokens"] = max_context_tokens
                 captured["bot_id"] = bot_id
 
@@ -235,7 +234,7 @@ class TestJobActivityGates:
 
         monkeypatch.setattr(bots_mod, "BotManager", _BotManager)
         monkeypatch.setattr(summ_mod, "HistorySummarizer", _Summarizer)
-        monkeypatch.setattr(sched_mod, "RuntimeSettingsResolver", _Resolver)
+        monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", _Resolver)
 
         scheduler = JobScheduler(engine=None, task_processor=_TaskProc())
         has_pending, count = scheduler._has_pending_history_summaries("loopy", {})

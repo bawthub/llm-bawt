@@ -13,7 +13,8 @@ from sqlalchemy import text
 
 from ...message_authorship import visible_message_sql
 from ...sessions.first_message import fetch_first_messages, first_message_params, given_title_sql
-from .history_scope import MAX_TIMELINE_ANCHORS, owned_message_scope
+from ...memory.read_scope import owned_message_scope
+from .history_scope import MAX_TIMELINE_ANCHORS
 from .history_timeline_summaries import summary_availability
 
 MAX_GROUPS = 2000

@@ -58,7 +58,7 @@ async def tool_calls(
                      before=before, include_result=include_result, max_chars=max_chars)
     try:
         async with asyncio.timeout(TOOL_SECONDS):
-            caller, trigger_id = _caller("tool_calls", arguments)
+            caller, trigger_id = _caller()
             request = CallRequest(**{**arguments, "since": parse_find_time("since", since),
                                      "until": parse_find_time("until", until)})
             resolver, lookup = _runtime()

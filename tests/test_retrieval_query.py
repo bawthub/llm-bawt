@@ -1,10 +1,10 @@
-"""TASK-1323 §5.1: the ``messages_find`` parser and fill-only rung ladder."""
+"""TASK-1323 §5.1: the message-search parser and fill-only rung ladder."""
 from __future__ import annotations
 
 import pytest
 
-from llm_bawt.retrieval.find_query import (
-    MAX_EXACT, MAX_QUERY_CHARS, InvalidQuery, ladder, parse,
+from llm_bawt.retrieval.query import (
+    MAX_EXACT, MAX_QUERY_CHARS, InvalidQuery, ladder, literal_param, literal_sql, parse,
 )
 
 
@@ -20,6 +20,7 @@ from llm_bawt.retrieval.find_query import (
     ("v0.1.83", ("v0.1.83",)),
     ("2026-10-24", ("2026-10-24",)),
     ('"press the stop"', ("press the stop",)),
+    ("mail ops@example.com", ("ops@example.com",)),
     ("stop button", ()),
     ("fix 12 bugs", ()),
 ])
@@ -38,6 +39,22 @@ def test_exact_tokens_dedupe_case_insensitively_and_cap():
     many = " ".join(f"TASK-{i}" for i in range(MAX_EXACT + 3))
     assert len(parse(many).exact) == MAX_EXACT
     assert len(parse("a_" + "b" * 100).exact[0]) == 64
+
+
+@pytest.mark.parametrize(("token", "operator", "param"), [
+    ("TASK-1281", "~*", r"TASK\-1281(?!\d)"),
+    ("v0.1.83", "~*", r"v0\.1\.83(?!\d)"),
+    ("54386cc0", "ILIKE", "%54386cc0%"),  # a SHA may be typed as a prefix
+    ("a_b%c\\", "ILIKE", r"%a\_b\%c\\%"),
+])
+def test_an_exact_token_matches_as_itself(token, operator, param):
+    assert literal_sql("e0", token) == f"m.content {operator} :e0"
+    assert literal_param(token) == param
+
+
+def test_short_numbers_are_kept_apart():
+    assert parse("fix 12 bugs in PR #7").short == ("12",)
+    assert parse("#42").terms == ("42",)
 
 
 def test_short_quoted_phrases_are_ignored():

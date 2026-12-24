@@ -42,11 +42,11 @@ def _bell_http() -> httpx.AsyncClient:
     return notify_bell.bell_http()
 
 
-def _check(bot_id: str, arguments: dict):
+def _check(bot_id: str):
     """``(refusal, caller)``: why this caller may not notify as ``bot_id``, or None."""
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("notify_user", arguments)
+        caller = trusted_caller()
     except BotAccessError:
         return "refused:caller_unverified", None
     if caller is None:
@@ -117,11 +117,9 @@ async def notify_user(
     if not message.strip():
         raise ValueError("message must not be blank")
     bot_id = bot_id.strip().lower()
-    arguments = {"bot_id": bot_id, "message": message, "title": title, "urgency": urgency,
-                 "link": link, "dedupe_key": dedupe_key}
     config = Config()
     store = await asyncio.to_thread(_store, config)
-    refusal, caller = await asyncio.to_thread(_check, bot_id, arguments)
+    refusal, caller = await asyncio.to_thread(_check, bot_id)
     if not refusal:
         link, refusal = await asyncio.to_thread(_resolve_link, link, bot_id, caller)
     if refusal:
@@ -139,11 +137,11 @@ async def notify_user(
 NotificationKind = Literal["bot_reply", "push", "approval", "agent_task", "alert", "other"]
 
 
-def _caller_user(arguments: dict) -> str | None:
+def _caller_user() -> str | None:
     """The signed caller's user: whose bell this reads. None when unverified."""
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("notifications_list", arguments)
+        caller = trusted_caller()
     except BotAccessError:
         return None
     return getattr(caller, "user_id", None) if caller is not None else None
@@ -157,8 +155,7 @@ async def notifications_list(
     limit: Annotated[int, Field(ge=1, le=100)] = 20,
 ) -> dict:
     """Read what the user's notification bell recorded (TASK-2066). Read-only."""
-    arguments = {"bot_id": bot_id, "kind": kind, "since": since, "limit": limit}
-    user_id = await asyncio.to_thread(_caller_user, arguments)
+    user_id = await asyncio.to_thread(_caller_user)
     if not user_id:
         return {"error": "caller_unverified"}
     params = {"user": user_id, "limit": str(limit)}

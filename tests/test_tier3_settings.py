@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from llm_bawt.models.message import Message
 from llm_bawt.utils.history import HistoryManager
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS, setting_default
+from tests.context_rows import context_rows
 
 
 class _DummyConsole:
@@ -69,7 +70,7 @@ def test_summary_count_read_by_canonical_key():
 
     history = _history(getter)
     history.messages = _mixed_messages(n_summaries=5, n_regular=2)
-    ctx = history.get_context_messages(max_tokens=10_000)
+    ctx = context_rows(history, max_tokens=10_000)
     summaries = [m for m in ctx if m.role == "summary"]
     assert len(summaries) == 2
 
@@ -81,7 +82,7 @@ def test_summary_count_zero_carries_no_summaries():
 
     history = _history(getter)
     history.messages = _mixed_messages(n_summaries=5, n_regular=2)
-    ctx = history.get_context_messages(max_tokens=10_000)
+    ctx = context_rows(history, max_tokens=10_000)
     assert [m for m in ctx if m.role == "summary"] == []
     # Regular history still flows.
     assert [m for m in ctx if m.role in ("user", "assistant")]
@@ -96,7 +97,7 @@ def test_compact_context_read_by_canonical_key():
 
     history = _history(getter)
     history.messages = [Message("summary", "line one\nline two", timestamp=1.0)]
-    history.get_context_messages(max_tokens=10_000)
+    context_rows(history, max_tokens=10_000)
     # The compaction path consulted the canonical key, never the retired one.
     assert "compact_context" in seen
     assert "summarization_compact_context" not in seen
@@ -106,6 +107,6 @@ def test_assembler_survives_config_without_retired_attrs():
     # No SUMMARIZATION_* attrs on config, no settings_getter -> registry defaults.
     history = _history(settings_getter=None)
     history.messages = _mixed_messages(n_summaries=3, n_regular=2)
-    ctx = history.get_context_messages(max_tokens=10_000)
+    ctx = context_rows(history, max_tokens=10_000)
     # Default summary_count=5 >= 3 available -> all three summaries carried.
     assert len([m for m in ctx if m.role == "summary"]) == 3

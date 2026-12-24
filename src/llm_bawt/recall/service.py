@@ -8,11 +8,13 @@ import re
 import threading
 from collections import Counter
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from llm_bawt.retrieval.handles import HandleExpired, HandleStore
 
 from .budgets import clip, compact_json, tokens
 from .completion import CALLING_BOT, input_tokens
@@ -24,7 +26,6 @@ from .contracts import (
     RecallRequest, RecallScope, Source, SourceProvider, Synthesizer,
 )
 from .grounding import cap_span, ground_quote
-from .handles import HandleStore
 from .ledger import LEDGER_WORKER, LEDGER_WRITE_SECONDS, MAX_LEDGER_ENTRIES, LedgerSink, ledger_entry
 
 
@@ -251,12 +252,25 @@ def failure(code: str) -> dict:
             "findings": [], "handle": None}
 
 
+MAX_QUESTIONS = 4  # the first question and its follow-ups under one handle
+
+
+@dataclass(frozen=True)
+class RecallContinuation:
+    """What a follow-up repeats: the questions so far and where they looked."""
+
+    sources: tuple[Source, ...]
+    task_ids: tuple[str, ...]
+    queries: tuple[str, ...]
+
+
 class RecallService:
     def __init__(self, providers: list[SourceProvider], synthesizer: Synthesizer,
-                 handles: HandleStore | None = None, ledger: LedgerSink | None = None):
+                 handles: HandleStore[RecallContinuation] | None = None,
+                 ledger: LedgerSink | None = None):
         self.providers = {provider.source: provider for provider in providers}
         self.synthesizer = synthesizer
-        self.handles = handles if handles is not None else HandleStore()
+        self.handles: HandleStore[RecallContinuation] = handles if handles is not None else HandleStore()
         self.ledger = ledger
         self._slots = threading.BoundedSemaphore(4)
         self._ledger_writes: set[asyncio.Task] = set()
@@ -347,10 +361,34 @@ class RecallService:
         if self._ledger_writes:
             await asyncio.gather(*self._ledger_writes, return_exceptions=True)
 
+    def _questions(self, request: RecallRequest, scope: RecallScope) -> tuple[str, ...]:
+        """This question, after the earlier ones its handle carries."""
+        if request.handle is None:
+            return (request.query,)
+        try:
+            kept = self.handles.get(request.handle, scope.owner)
+        except HandleExpired:
+            raise RecallError("invalid_handle") from None
+        if kept.sources != request.sources or kept.task_ids != request.task_ids:
+            raise RecallError("handle_scope_mismatch")
+        if len(kept.queries) >= MAX_QUESTIONS:
+            raise RecallError("followup_limit")
+        return (*kept.queries, request.query)
+
+    def _keep(self, request: RecallRequest, scope: RecallScope, queries: tuple[str, ...]) -> str:
+        """A new handle for the questions so far; each answer gets its own."""
+        key = self.handles.new_key()
+        try:
+            self.handles.put(key, scope.owner, RecallContinuation(request.sources, request.task_ids, queries),
+                             capability_expires_at=scope.capability_expires_at)
+        except HandleExpired:
+            raise RecallError("unauthorized") from None
+        return key
+
     async def _research(self, request: RecallRequest, scope: RecallScope, start: float,
                         coverage: dict, read: list[dict] | None = None, *, deadline: float) -> dict:
         read = read if read is not None else []
-        queries = self.handles.resolve(request, scope)
+        queries = self._questions(request, scope)
         # Explicitly retain the initial intent AND subsequent questions. Never
         # concatenate previous answers/source bodies into the new parent turn.
         question = "\n".join(queries)
@@ -618,7 +656,7 @@ class RecallService:
         for entry in read:
             entry["admitted"] = (entry["source"], entry["id"]) in admitted_keys
         # Reserve the fixed-size handle before packing; no text retained in it.
-        packet["handle"] = self.handles.put(request, scope, queries)
+        packet["handle"] = self._keep(request, scope, queries)
         self._fit(packet, request.output_tokens, answers)
         return packet
 

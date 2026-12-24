@@ -87,8 +87,6 @@ class TurnStreamContext:
     # TASK-2502: model-only fleet-delivery lineage marker (outbound prefix).
     content_note: str | None = None
     chat_reset: Any = None
-    # HTTP selected-thread authority stays on this turn, never cached clients.
-    selected_history: Any = None
     # TASK-1750: a reset's stored ``{refs, tokens}`` skill facts, set by
     # apply_session_pin and forwarded to the bridge's /new acknowledgement.
     reset_skill_facts: dict | None = None

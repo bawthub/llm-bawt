@@ -147,8 +147,8 @@ def test_bound_projection_cannot_fall_back_from_a_missing_pinned_session(rows):
 
 
 def test_generic_upsert_keeps_its_mutable_contract(rows):
-    rows.upsert(message_id="generic", role="assistant", content="partial", timestamp=1)
-    rows.upsert(message_id="generic", role="assistant", content="final", timestamp=2)
+    rows.upsert(message_id="generic", role="assistant", content="partial", timestamp=1, session_id="thread")
+    rows.upsert(message_id="generic", role="assistant", content="final", timestamp=2, session_id="thread")
     assert all_rows(rows)[0]["content"] == "final"
 
 

@@ -184,11 +184,11 @@ def test_bounded_summarize_reports_a_slow_summary(monkeypatch):
             return {}
 
     monkeypatch.setattr(summarization, "HistorySummarizer", Slow)
-    from llm_bawt.memory import summarization_limits
-    monkeypatch.setattr(summarization_limits, "resolve_summarization_limits", lambda *a: (1000, 100))
     llm = SimpleNamespace(config_resolver=resolver("summaries"),
                           history_manager=SimpleNamespace(_db_backend=object()))
-    svc = SimpleNamespace(config=None, _get_background_client=lambda **k: (None, None))
+    svc = SimpleNamespace(
+        config=SimpleNamespace(resolve_summarization_job=lambda: {"model": "job-model"}),
+        _get_background_client=lambda **k: (None, None))
     try:
         ok = BridgeSessionResetMixin._maybe_summarize_on_new(
             svc, llm, "fixture", "/new",

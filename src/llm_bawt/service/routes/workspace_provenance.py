@@ -21,6 +21,7 @@ from ..schemas_workspace_provenance import (
     WorkspaceTurnResponse,
 )
 from ...memory.message_store import MESSAGES_PARENT
+from ...utils.bot_partition import sanitize_table_name
 from ..turn_logs import TurnLog
 from ..workspace_provenance import (
     CurrentWorkspaceFile,
@@ -52,8 +53,10 @@ def _session_ids_by_turn(session: Session, rows: list[TurnChangedFile]) -> dict[
     ``session_id`` (turn logs deliberately do not), so one batched lookup on
     ``(bot_id, trigger_message_id)`` is the canonical turn → session path.
     """
+    # Messages are stored under the partition name, which differs from a
+    # hyphenated bot's slug.
     pairs = {
-        (row.bot_id, row.trigger_message_id): row.turn_id
+        (sanitize_table_name(row.bot_id), row.trigger_message_id): row.turn_id
         for row in rows
         if row.bot_id and row.trigger_message_id
     }

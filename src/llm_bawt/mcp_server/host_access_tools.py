@@ -43,7 +43,7 @@ async def host_access_list() -> HostAccessInventory:
     # identity nor caller-provided arguments can select a scope or substitute
     # for a trusted turn. No database access before verifying the caller.
     try:
-        caller = trusted_caller("host_access_list", {})
+        caller = trusted_caller()
     except BotAccessError:
         caller = None
     if caller is None or caller.kind != "turn":

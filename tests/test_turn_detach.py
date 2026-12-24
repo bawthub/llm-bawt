@@ -302,8 +302,16 @@ def test_confirmed_stopped_needs_the_worker_returned_and_the_stream_thread_dead(
 
     async def run():
         loop = asyncio.get_running_loop()
-        future = execution.launch_worker(loop, lambda: release_worker.wait(HANG_GUARD_S))
+        started = threading.Event()
+
+        def worker():
+            started.set()
+            release_worker.wait(HANG_GUARD_S)
+
+        future = execution.launch_worker(loop, worker)
         try:
+            # A worker cancelled while still queued never runs, so never exits.
+            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
             # I1: cancelling the asyncio future makes it "done" but proves nothing.
             future.cancel()
             assert future.done() and not execution.confirmed_stopped()

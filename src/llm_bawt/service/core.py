@@ -296,7 +296,6 @@ class ServiceLLMBawt(BaseLLMBawt):
                     config=self.config,
                     bot_id=self.bot_id,
                     user_id=self.user_id,
-                    server_url=self.config.MCP_SERVER_URL,
                 )
                 db_backend = _history_client.get_short_term_manager()
                 self._db_available = True
@@ -365,7 +364,6 @@ class ServiceLLMBawt(BaseLLMBawt):
                 config=config,
                 bot_id=self.bot_id,
                 user_id=self.user_id,
-                server_url=config.MCP_SERVER_URL,
             )
             self._db_available = True
             logger.debug(f"Memory client initialized for bot: {self.bot_id}")
@@ -396,7 +394,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             return None
         try:
             from ..setting_definitions import setting_default
-            from ..utils.history import raw_history_cap
+            from ..utils.context_selection import raw_history_cap
 
             _, _, budget = self.config.resolve_context_budget(
                 getattr(self.client, "model_alias", None)

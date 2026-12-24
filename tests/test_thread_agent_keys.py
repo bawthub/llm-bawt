@@ -436,26 +436,6 @@ class TestBindAgentThread:
         assert out == {"thread_session_id": "t-1", "explicit_thread": True}
 
 
-class TestMCPShortTermSessionContract:
-    def test_active_session_methods_delegate_to_bound_memory_client(self):
-        from llm_bawt.mcp_server.client import _MCPShortTermManager
-
-        calls = []
-        memory = SimpleNamespace(
-            get_active_session=lambda: calls.append("get") or {"id": "active-1"},
-            get_or_create_active_session=lambda: calls.append("create") or "active-1",
-        )
-        manager = _MCPShortTermManager(memory)
-
-        assert manager.get_active_session(bot_id="byte", user_id="operator") == {
-            "id": "active-1",
-        }
-        assert manager.get_or_create_active_session(
-            bot_id="byte", user_id="operator",
-        ) == "active-1"
-        assert calls == ["get", "create"]
-
-
 class TestResolveActiveThreadBinding:
     def test_existing_active_thread_resumes_its_backend_key(self):
         row = {

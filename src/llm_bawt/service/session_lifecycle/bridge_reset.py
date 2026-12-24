@@ -334,7 +334,6 @@ class BridgeSessionResetMixin:
         """Populate ``thread_resume_id`` on a binding dict from the thread's
         stored ``agent_session_keys``. Shared by explicit and active paths."""
         sid = binding["thread_session_id"]
-        binding.pop("_service_owner", None)
         db_backend = getattr(llm_bawt.history_manager, "_db_backend", None)
         get_sess = getattr(db_backend, "get_session", None) if db_backend else None
         row = get_sess(sid) if callable(get_sess) else None
@@ -343,14 +342,6 @@ class BridgeSessionResetMixin:
             return binding
         from ..routes.sessions import resolve_agent_session_key
 
-        # Reuse this existing session read; NEVER infer row ownership merely
-        # from the requested id or the subsequently minted task-turn token.
-        bot_id = (getattr(llm_bawt.bot, "slug", None)
-                  or getattr(llm_bawt.bot, "name", ""))
-        user_id = getattr(llm_bawt, "user_id", None)
-        if (row.get("id") == sid and bot_id and user_id
-                and row.get("bot_id") == bot_id and row.get("user_id") == user_id):
-            binding["_service_owner"] = (sid, bot_id, user_id)
         metadata = row.get("session_metadata") or {}
         bc = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
         resume = resolve_agent_session_key(
@@ -373,6 +364,8 @@ class BridgeSessionResetMixin:
             if binding.get("fork_session"):
                 adopt_parent_pin(engine, sid)
             elif not resume:
+                bot_id = (getattr(llm_bawt.bot, "slug", None)
+                          or getattr(llm_bawt.bot, "name", ""))
                 latest = latest_message_id(engine, bot_id, parent_id)
                 if latest:
                     binding["fork_from"] = {"session_id": parent_id, "at_message_id": latest}
@@ -454,20 +447,10 @@ class BridgeSessionResetMixin:
             if backend is None:
                 log.info("/new summarize skipped: no db backend (bot=%s)", bot_id)
                 return False
-            session_id = str(
-                (thread_binding or {}).get("thread_session_id")
-                or getattr(backend, "_current_session_id", "")
-                or ""
-            )
+            session_id = str((thread_binding or {}).get("thread_session_id") or "")
             if not session_id:
-                # MCP server mode: _db_backend is the _MCPShortTermManager
-                # proxy, which keeps no local session cache — resolve the
-                # active thread through its memory client, the SAME resolver
-                # the session-scoped read path uses (load_session_scoped).
-                mc = getattr(backend, "_memory_client", None)
-                getter = getattr(mc, "get_active_session", None) if mc else None
                 try:
-                    active = getter() if callable(getter) else None
+                    active = backend.get_active_session()
                 except Exception:
                     active = None
                 session_id = str((active or {}).get("id") or "")
@@ -481,49 +464,19 @@ class BridgeSessionResetMixin:
 
             import threading
 
-            from ...memory.summarization import (
-                HistorySummarizer,
-                summarize_session_with_client,
-            )
-
-            # TASK-857: summarize with the GLOBAL background job model — the
-            # same client the HISTORY_SUMMARIZATION job uses. This used to
-            # POST /v1/llm/complete, which answers with "whatever client is
-            # first in _client_cache" under a 6s timeout — on an all-agent
-            # deployment that timed out every /new and the seed only ever got
-            # the heuristic template. Time-bounding stays with the worker
-            # thread join below.
-            bg_client, bg_alias = self._get_background_client(
-                job="session_seed_summary", allow_fallback=True, heuristic_fallback=True,
-            )
-            if bg_client is None:
-                log.warning(
-                    "/new pre-seed summarize: no background job model client — "
-                    "summary will be heuristic (bot=%s)", bot_id,
-                )
-
-            # TASK-858: same budget the route and the background job use —
-            # derived from the job model's context window, not a 6000 floor.
-            from ...memory.summarization_limits import resolve_summarization_limits
-            seed_max_prompt_tokens, _seed_chunk = resolve_summarization_limits(
-                self.config, bg_alias,
-            )
-
-            def _bounded_llm(session):
-                return summarize_session_with_client(
-                    session, bg_client, self.config,
-                    bot_id=bot_id,
-                    max_prompt_tokens=seed_max_prompt_tokens,
-                )
+            from ..history_summarizer import build_history_summarizer
 
             succeeded = False
 
             def _work():
                 nonlocal succeeded
                 try:
-                    summarizer = HistorySummarizer(
-                        self.config, bot_id=bot_id, summarize_fn=_bounded_llm,
-                    )
+                    # Resolved in the worker so a slow model lookup is
+                    # time-bounded too. No usable model means heuristic text.
+                    summarizer = build_history_summarizer(
+                        self, bot_id, job="session_seed_summary",
+                        heuristic_fallback=True, selects_sessions=False,
+                    ).summarizer
                     # Mixed raw+summary seeds preserve the configured recent
                     # tail verbatim. Summary-only seeds have no raw fallback:
                     # summarize the complete outgoing thread and lower the job

@@ -9,7 +9,6 @@ import asyncio
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access.context import current_bot_access
-from llm_bawt.bot_access.service import SERVICE_SELF_STORAGE_OPS, is_service_self
 from llm_bawt.utils.off_loop import off_loop
 
 
@@ -17,16 +16,15 @@ class StorageSessionsMixin:
     """Shared-session operations using the facade's short-term manager."""
 
     @staticmethod
-    def _session_owner_scope(bot_id: str, operation: str) -> dict:
+    def _session_owner_scope(bot_id: str) -> dict:
         access = current_bot_access()
         if access is None:
             return {}
         target = access.require_target(bot_id)
-        service_filter = operation in SERVICE_SELF_STORAGE_OPS and is_service_self(access, target)
-        if access.caller is not None and access.caller.user_id is None and not service_filter:
+        if access.caller is not None and access.caller.user_id is None:
             raise BotAccessError("access_denied")
         user = None
-        if target in access.private_bots and not service_filter:
+        if target in access.private_bots:
             user = access.caller.user_id
             if not user:
                 raise BotAccessError("caller_unavailable")
@@ -43,7 +41,7 @@ class StorageSessionsMixin:
         Returns True iff a row was updated. Idempotent: closing an already-
         closed session returns False without error.
         """
-        owner = self._session_owner_scope(bot_id, "close_session")
+        owner = self._session_owner_scope(bot_id)
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.close_session(session_id, **owner)
 
@@ -54,7 +52,7 @@ class StorageSessionsMixin:
         bot_id: str = "default",
     ) -> dict | None:
         """Read one session; guarded calls bind bot and applicable user in SQL."""
-        owner = self._session_owner_scope(bot_id, "get_session")
+        owner = self._session_owner_scope(bot_id)
         manager = self.get_short_term_manager(bot_id)
         return manager.get_session(session_id, **owner)
 
@@ -82,15 +80,14 @@ class StorageSessionsMixin:
         scoped = {}
         manager_bot = bot_id or "default"
         if access is not None:
-            service_filter = "list_sessions" in SERVICE_SELF_STORAGE_OPS and is_service_self(access, bot_id)
-            if access.caller is not None and access.caller.user_id is None and not service_filter:
+            if access.caller is not None and access.caller.user_id is None:
                 raise BotAccessError("access_denied")
             scope = access.aggregate_scope(bot_id or None)
             if not scope.partitions:
                 return []
             scoped["allowed_bot_ids"] = frozenset(p.bot_id for p in scope.partitions)
             manager_bot = scope.partitions[0].bot_id
-            if not service_filter and any(p.authority == "caller" for p in scope.partitions):
+            if any(p.authority == "caller" for p in scope.partitions):
                 if not scope.user_id:
                     raise BotAccessError("caller_unavailable")
                 if user_id is not None and user_id != scope.user_id:
@@ -188,20 +185,6 @@ class StorageSessionsMixin:
         """
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.activate_session(session_id, bot_id=bot_id, user_id=user_id)
-
-    @off_loop
-    def get_or_create_active_session(
-        self,
-        bot_id: str = "default",
-        user_id: str | None = None,
-    ) -> str:
-        """Return the active thread id for (bot, user), creating one if none.
-
-        TASK-284 step 15: used by the provider↔thread mirror so a freshly
-        minted provider session always has a durable DB thread to map onto.
-        """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
-        return manager.get_or_create_active_session(bot_id=bot_id, user_id=user_id)
 
     @off_loop
     def set_session_status(

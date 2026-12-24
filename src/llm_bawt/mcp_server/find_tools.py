@@ -107,11 +107,9 @@ async def messages_find(
     ``until`` take 24h/7d (back from now), an ISO date/datetime or Unix
     seconds. Status is ok, no_match or unavailable(reason).
     """
-    arguments = {"query": query, "bot": bot, "speaker": speaker,
-                 "since": since, "until": until, "handle": handle}
     try:
         async with asyncio.timeout(TOOL_SECONDS):
-            caller, trigger_id = _caller("messages_find", arguments)
+            caller, trigger_id = _caller()
             request = FindRequest(query, bot, speaker, parse_find_time("since", since),
                                   parse_find_time("until", until), handle)
             resolver, finder = _runtime()
@@ -129,9 +127,9 @@ async def messages_find(
     return payload
 
 
-def _caller(tool: str, arguments: dict):
+def _caller():
     """The verified caller and, for a turn, its own trigger message id."""
-    caller = trusted_caller(tool, arguments)
+    caller = trusted_caller()
     if caller is None:
         raise BotAccessError("caller_unavailable")
     if caller.kind != "turn":
@@ -174,12 +172,9 @@ async def messages_context(
     ``next_offset``. ``more_before``/``more_after`` cursors page one side.
     Status is ok, not_found or unavailable(reason).
     """
-    arguments = {"bot": bot, "id": id, "handle": handle, "card_ref": card_ref,
-                 "before": before, "after": after, "focus": focus,
-                 "max_chars": max_chars, "offset": offset, "cursor": cursor}
     try:
         async with asyncio.timeout(TOOL_SECONDS):
-            caller, trigger_id = _caller("messages_context", arguments)
+            caller, trigger_id = _caller()
             request = ContextRequest(bot, id, handle, card_ref, before, after,
                                      None if focus is None else tuple(focus),
                                      max_chars, offset, cursor)

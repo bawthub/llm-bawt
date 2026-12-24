@@ -7,10 +7,12 @@ import pytest
 
 from llm_bawt.recall.contracts import RecallError, RecallScope
 from llm_bawt.recall.http import BoundedHTTP
+from llm_bawt.memory.read_scope import MESSAGE_AUTHORITY
 from llm_bawt.recall.postgres import (
-    MESSAGE_AUTHORITY, MessageSource, RecallDatabase, ToolEvidenceSource, regex_literal,
+    MessageSource, RecallDatabase, ToolEvidenceSource,
 )
 from llm_bawt.recall.task_source import TaskSource
+from llm_bawt.retrieval.query import literal_regex
 
 SCOPE = RecallScope("reviewer", "operator", "session-a", frozenset({"excluded"}), frozenset({"reviewer", "peer"}))
 TASK_ID = "c" + "a" * 24
@@ -181,9 +183,10 @@ async def test_postgres_read_projects_bounded_excerpt_without_legacy_mutating_se
     assert "m.content_tsv @@ to_tsquery('english', :query)" in statement
     assert "LIMIT :candidate_limit" in statement
     assert params["bots"] == ["peer", "reviewer"]
-    assert "m.content ILIKE :exact_0" not in MessageSource(db).statement_for("evidence")
+    assert ":exact_0" not in MessageSource(db).statement_for("evidence")
     exact = MessageSource(db).statement_for("TASK-1144 app recreate 8ee7d89")
-    assert "m.content ILIKE :exact_0" in exact and "__EXACT_ANY__" not in exact
+    assert "m.content ~* :exact_0" in exact and "m.content ILIKE :exact_1" in exact
+    assert "__EXACT_ANY__" not in exact
     # One substring pass over history serves every exact tier (TASK-2738).
     assert exact.count("m.content ~* :exact_any") == 1
     assert db.timeouts == [4000]
@@ -192,8 +195,8 @@ async def test_postgres_read_projects_bounded_excerpt_without_legacy_mutating_se
 def test_exact_any_is_one_literal_regex():
     db = Database()
     params = MessageSource(db).extra_params(SCOPE, "Did v0.1.141 or skill/design-system (a+b)? change?")
-    assert params["exact_any"].split("|")[:2] == [r"v0\.1\.141", r"skill\/design\-system"]
-    assert regex_literal("a_b%c\\d") == r"a\_b\%c\\d"
+    assert params["exact_any"].split("|")[:2] == [r"v0\.1\.141(?!\d)", r"skill\/design\-system"]
+    assert literal_regex("a_b%c\\d") == r"a\_b\%c\\d"
 
 
 def test_tool_evidence_never_selects_or_searches_result_or_argument_bodies():

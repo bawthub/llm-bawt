@@ -24,11 +24,11 @@ def _http():
     return notify_bell.bell_http()
 
 
-def _caller(bot_id: str, arguments: dict) -> tuple[str | None, str | None]:
+def _caller(bot_id: str) -> tuple[str | None, str | None]:
     """``(user_id, refusal)`` for a signed caller acting as ``bot_id``."""
     from . import bot_access_identity
     try:
-        caller = bot_access_identity.trusted_caller("avatar_preset", arguments)
+        caller = bot_access_identity.trusted_caller()
     except BotAccessError:
         return None, "refused:caller_unverified"
     if caller is None or not getattr(caller, "user_id", None):
@@ -54,8 +54,7 @@ async def avatar_preset(
     """Your avatar's saved presets (outfits). Omit preset to list them and see the active one; preset=<name> puts it on, live."""
     bot_id = bot_id.strip().lower()
     name = preset.strip() if preset else None
-    arguments = {"bot_id": bot_id, "preset": name}
-    user_id, refusal = await asyncio.to_thread(_caller, bot_id, arguments)
+    user_id, refusal = await asyncio.to_thread(_caller, bot_id)
     if refusal:
         return {"error": refusal}
     params = {"user": user_id, "bot": bot_id}

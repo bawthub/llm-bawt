@@ -46,11 +46,7 @@ _mcp_thread: threading.Thread | None = None
 
 
 def _ensure_mcp_server(config: Config) -> None:
-    """Ensure the llm-bawt MCP server is running and configure the service to use it.
-
-    This makes history retrieval happen via MCP tool calls (e.g. tools/messages_get),
-    which can be logged distinctly from embedded DB access.
-    """
+    """Make sure the llm-bawt MCP server, which serves the bots' tools, is running."""
     global _mcp_thread
 
     # Default to local llm-bawt MCP server for llm-service if not configured.

@@ -49,7 +49,7 @@ server in `log`/`off`, or run them inside the app with its key.
 
 | Group | Examples |
 |---|---|
-| `messages_*` | `messages_get`, `messages_add`, `messages_search_all`, `messages_ignore_recent` |
+| `messages_*` | `messages_get`, `messages_find`, `messages_search_all`, `messages_ignore_recent` |
 | `context_*` | `context_get_recent` |
 | `system_*` | `system_stats`, `system_run_maintenance` |
 | `bots_*` | `bots_list_available`, `bots_send_message`, `bots_delivery_get`, `bots_deliveries_list`, `bots_delivery_cancel` |

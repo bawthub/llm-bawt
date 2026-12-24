@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
-from .find import FindScope, _ReadSnapshot, _SCOPE_FROM, serialize
+from llm_bawt.memory.read_scope import FIND_FROM
+
+from .find import FindScope, _ReadSnapshot, serialize
 from .tool_call_scrub import arguments_view, clip, scrub_text
 
 LIST_BYTES = 4000
@@ -30,7 +32,7 @@ _QUERY = """
           {record_filters}
         ORDER BY t.created_at DESC, t.id DESC OFFSET 0
     ) t CROSS JOIN LATERAL (
-        SELECT 1 """ + _SCOPE_FROM + """
+        SELECT 1 """ + FIND_FROM + """
         JOIN turn_logs turns ON turns.trigger_message_id = m.id
           AND turns.bot_id = p.bot_id AND turns.user_id = :authority_user
         WHERE turns.id = t.turn_id AND turns.bot_id = t.bot_id AND turns.user_id = t.user_id

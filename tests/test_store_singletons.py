@@ -179,7 +179,7 @@ def test_memory_client_cache_is_single_flight_and_keeps_user_dimension(
     constructed_lock = threading.Lock()
     cache_lock = _ContendedLock(threading.Lock())
 
-    def factory(*, config, bot_id, user_id, server_url):
+    def factory(*, config, bot_id, user_id):
         cache_lock.hold_until_contended()
         with constructed_lock:
             constructed.append((bot_id, user_id))
@@ -187,12 +187,11 @@ def test_memory_client_cache_is_single_flight_and_keeps_user_dimension(
             config=config,
             bot_id=bot_id,
             user_id=user_id,
-            server_url=server_url,
         )
 
     monkeypatch.setattr(client_module, "get_memory_client", factory)
     manager = InstanceManagerMixin()
-    manager.config = SimpleNamespace(MCP_SERVER_URL=None)
+    manager.config = SimpleNamespace()
     manager._memory_clients = {}
     manager._memory_clients_lock = cache_lock
 

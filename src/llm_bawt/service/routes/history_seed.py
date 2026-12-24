@@ -1,7 +1,5 @@
 """Agent-session history seed assembly and preview route."""
 
-import time
-
 from fastapi import APIRouter, Query, Request
 
 from ...utils.token_estimate import estimate_message_tokens
@@ -52,7 +50,7 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
     if not budget or budget <= 0:
         return None
     from ...setting_definitions import setting_default
-    from ...utils.history import raw_history_cap
+    from ...utils.context_selection import raw_history_cap
 
     try:
         setting = llm_bawt.history_manager._setting
@@ -101,7 +99,7 @@ def build_context_seed(
     bridge via ``inject_messages`` — no HTTP round-trip. The bridge no longer
     has to call back for it.
 
-    Reuses ``HistoryManager.get_context_messages()`` — the exact function the
+    Reuses ``HistoryManager.build_context_payload()`` — the exact function the
     chat path uses — so the seed matches what a normal chatbot sees: rolling
     summaries of older sessions PLUS the most recent turns, token-budgeted
     against the model's context window. System rows are dropped (the SDK
@@ -193,19 +191,19 @@ def build_context_seed(
         try:
             scope = effective_history_scope(llm_bawt.config_resolver)
         except Exception:
-            scope = "inline+summaries"
+            # The bot may be set to carry nothing: an unreadable setting must
+            # not hand it history it was told to leave behind.
+            log.warning("history_scope unreadable for %s; seeding nothing", effective_bot_id, exc_info=True)
+            scope = "none"
     include_history, include_summaries = scope_flags(scope)
     manager = llm_bawt.history_manager
-    manager.seed_size, manager.seed_anchor = seed_size, (time.time() if seed_size else None)
-    try:
-        payload = manager.build_context_payload(
-            include_history=include_history,
-            include_summaries=include_summaries,
-            delivery="seed",
-            max_tokens=budget,
-        )
-    finally:
-        manager.seed_size, manager.seed_anchor = None, None
+    payload = manager.build_context_payload(
+        include_history=include_history,
+        include_summaries=include_summaries,
+        delivery="seed",
+        max_tokens=budget,
+        seed_size=seed_size,
+    )
     seed_msgs = payload.seed_messages
 
     # TASK-785: cap per-message size in the seed. Inter-bot task-report

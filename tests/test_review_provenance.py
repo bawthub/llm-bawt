@@ -398,17 +398,3 @@ def test_an_unsigned_or_bad_resolution_is_refused(world, fernet, capability):
                 if capability is None else {"error": "caller_unavailable"})
     assert _signed(capability, _resolve()) == expected
     assert world["posts"] == []
-
-
-def test_the_signed_turn_check_names_the_tool_being_called(monkeypatch):
-    from llm_bawt.mcp_server import bot_access_identity
-
-    names = []
-
-    def fake_trusted_caller(name, arguments):
-        names.append(name)
-
-    monkeypatch.setattr(bot_access_identity, "trusted_caller", fake_trusted_caller)
-    assert provenance.signed_review_turn("bot", {}) is None
-    assert provenance.signed_review_turn("bot", {}, tool="tasks_reviews_resolve_finding") is None
-    assert names == ["tasks_reviews_add", "tasks_reviews_resolve_finding"]

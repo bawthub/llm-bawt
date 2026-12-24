@@ -24,10 +24,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import DateTime, bindparam, text
+
+from .utils.temporal import iso_utc
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +51,7 @@ _LAST_TURNS_PORTABLE = text("""
         WHERE t2.bot_id = t.bot_id AND t2.lane = 'main' AND t2.ended_at IS NOT NULL
         ORDER BY t2.ended_at DESC, t2.id DESC LIMIT 1
     )
-""").bindparams(bindparam("bots", expanding=True))
-
-
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if isinstance(value, datetime) else value
+""").bindparams(bindparam("bots", expanding=True)).columns(ended_at=DateTime())
 
 
 @dataclass(frozen=True)
@@ -121,7 +118,7 @@ class BotLiveStateReader:
             turns[slug] = {
                 "kind": state.kind,
                 "turn_id": state.blocking_id(),
-                "started_at": _iso(newest.get("created_at")) if newest else None,
+                "started_at": iso_utc(newest.get("created_at")) if newest else None,
             }
         return turns
 
@@ -132,7 +129,7 @@ class BotLiveStateReader:
         return {
             row["bot_id"]: {
                 "turn_id": row["id"],
-                "ended_at": _iso(row["ended_at"]),
+                "ended_at": iso_utc(row["ended_at"]),
                 "status": row["status"],
                 "end_reason": row["end_reason"],
             }
@@ -163,7 +160,7 @@ class BotLiveStateReader:
 
         queued = in_flight_by_target(conn, slugs)
         return {
-            slug: {"count": queued[slug][0], "oldest_at": _iso(queued[slug][1])}
+            slug: {"count": queued[slug][0], "oldest_at": iso_utc(queued[slug][1])}
             if slug in queued else {"count": 0, "oldest_at": None}
             for slug in slugs
         }
@@ -176,7 +173,7 @@ class BotLiveStateReader:
         return {
             slug: {
                 "id": block.id, "mode": block.mode, "owner_kind": block.owner_kind,
-                "reason": block.reason, "expires_at": _iso(block.expires_at),
+                "reason": block.reason, "expires_at": iso_utc(block.expires_at),
             }
             for slug, block in covered.items()
         }
@@ -200,7 +197,7 @@ class BotLiveStateReader:
                 continue  # unknown bot or invalid pointer: unavailable, not "none"
             row = resolved[slug]
             sessions[slug] = None if row is None else {
-                "id": row["id"], "started_at": _iso(row["started_at"]),
+                "id": row["id"], "started_at": iso_utc(row["started_at"]),
                 # TASK-1771: pinned prompt drifted from the current render.
                 "prompt_stale": public_view(
                     (row.get("session_metadata") or {}).get(STALE_KEY)

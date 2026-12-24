@@ -16,17 +16,13 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from ..retrieval.query import like_pattern
 from ..sessions.first_message import (
     eligible_sql, first_message_fields, first_message_lateral, first_message_params,
     given_title_sql, INITIATOR_KINDS, initiator_kind_sql,
 )
 from ..utils.bot_partition import storage_id_sql
-
-
-def _like_literal(query: str) -> str:
-    """``%query%`` for ILIKE with ``\\`` as the escape character."""
-    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
+from ..utils.temporal import iso_utc
 
 
 class SessionSearch:
@@ -57,7 +53,7 @@ class SessionSearch:
         needle = query.strip().lower()
         clauses = ["s.user_id = :user_id", "s.status IN ('active', 'archived', 'completed')"]
         params = {
-            "user_id": user_id, "query": needle, "like": _like_literal(needle),
+            "user_id": user_id, "query": needle, "like": like_pattern(needle),
             "limit": limit, "offset": offset, "initiator": initiated_by,
             **first_message_params(),
         }
@@ -189,4 +185,5 @@ _PUBLIC = ("id", "bot_id", "user_id", "started_at", "ended_at", "status", "title
 
 
 def _public(row) -> dict:
-    return {**{key: row[key] for key in _PUBLIC}, **first_message_fields(row)}
+    return {**{key: row[key] for key in _PUBLIC}, **first_message_fields(row),
+            "started_at": iso_utc(row["started_at"]), "ended_at": iso_utc(row["ended_at"])}

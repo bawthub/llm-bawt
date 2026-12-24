@@ -23,7 +23,7 @@ from llm_bawt.retrieval.find import BUDGET, FindRequest, MessageFinder
 from llm_bawt.retrieval.handles import HandleStore
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
-from tests.test_fts_query_pg import assert_no_stored_vector, result_columns
+from tests.test_ranked_search_pg import assert_no_stored_vector, result_columns
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

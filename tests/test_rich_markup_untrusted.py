@@ -111,13 +111,11 @@ def test_terminal_preview_prints_untrusted_text_literally(verbose_logger, token)
         {"messages": [{"role": "user", "content": token + " first"}]},
     )
     log.tool_result("tool" + CLOSING, "one\n" + token + "\nthree")
-    log._log_result_item({"role": "user", "content": token}, 0)
-    log._log_result_item({"content": token, "tags": ["t"]}, 1)
     out = console.file.getvalue()
     # Every untrusted string survives as plain characters, token included.
     assert text in out
     assert (token + " first") in out
-    assert out.count(token) >= 5
+    assert out.count(token) >= 3
 
 
 def test_structured_log_methods_never_raise(verbose_logger, monkeypatch):

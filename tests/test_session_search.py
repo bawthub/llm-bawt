@@ -39,12 +39,14 @@ def test_invalid_queries_do_not_touch_storage(client, params):
     search.assert_not_called()
 
 
-def test_registry_timestamps_are_serialized_with_explicit_utc(client):
-    http, search = client
-    search.return_value = {"sessions": [{"id": "one", "bot_id": "sample", "user_id": "alice", "title": "Test", "status": "active", "started_at": "2026-10-01T01:00:00", "ended_at": None}], "total_count": 1}
-    response = http.get("/v1/sessions/search?user=alice")
-    assert response.status_code == 200
-    assert response.json()["sessions"][0]["started_at"] == "2026-10-01T01:00:00Z"
+def test_registry_timestamps_carry_explicit_utc():
+    from datetime import datetime
+
+    from llm_bawt.memory.session_search import _PUBLIC, _public
+
+    row = _public({**dict.fromkeys(_PUBLIC), "started_at": datetime(2026, 10, 1, 1)})
+    assert row["started_at"] == "2026-10-01T01:00:00+00:00"
+    assert row["ended_at"] is None
 
 
 def test_empty_user_is_not_defaulted(client):

@@ -50,8 +50,8 @@ def scoped_env(private_app_pg):
     user = "operator"
     config = require_test_db_config()
     client = get_memory_client(config=config, bot_id=bot, user_id=user)
-    manager = client.get_short_term_manager()  # _MCPShortTermManager adapter
-    pg = client  # MemoryClient (embedded mode) — the raw write/read surface
+    manager = client.get_short_term_manager()  # as the app builds it
+    pg = client  # the message write/read surface
 
     def _pg_manager():
         # Direct PostgreSQL manager for row-level assertions/cleanup.
@@ -72,9 +72,10 @@ def scoped_env(private_app_pg):
     # partition and must never reach the first user's context.
     other_user = "_t1774_other_user"
     other_thread = direct.get_or_create_active_session(bot_id=bot, user_id=other_user)
-    pg.add_message(role="user", content="gamma secret question", session_id=other_thread)
-    pg.add_message(role="assistant", content="gamma secret answer", session_id=other_thread)
-    pg.add_message(role="summary", content="gamma secret summary", session_id=other_thread)
+    other = get_memory_client(config=config, bot_id=bot, user_id=other_user)
+    other.add_message(role="user", content="gamma secret question", session_id=other_thread)
+    other.add_message(role="assistant", content="gamma secret answer", session_id=other_thread)
+    other.add_message(role="summary", content="gamma secret summary", session_id=other_thread)
 
     env = {
         "bot": bot,
@@ -145,8 +146,16 @@ class TestScopedPersistenceProofs:
         active_rows = _rows_for(e["direct"], e["bot"], e["thread_b"])
         assert not any("proof2" in r.content for r in active_rows)
 
-    def test_manager_adapter_forwards_session_override(self, scoped_env):
-        """The direct PG manager adapter honors the explicit override too."""
+    def test_a_users_client_cannot_write_into_another_users_thread(self, scoped_env):
+        from llm_bawt.memory.message_store import SessionOwnerDenied
+        e = scoped_env
+        with pytest.raises(SessionOwnerDenied):
+            e["client"].add_message(role="user", content="intruder", session_id=e["other_thread"])
+        rows = _rows_for(e["direct"], e["bot"], e["other_thread"])
+        assert not any("intruder" in r.content for r in rows)
+
+    def test_manager_honors_session_override(self, scoped_env):
+        """The history manager honors the explicit override too."""
         e = scoped_env
         # direct manager's current session is thread_b (active) — override to a.
         e["direct"].add_message(
@@ -193,7 +202,7 @@ class TestScopedContextProofs:
     @pytest.mark.parametrize("manager_key", ["manager", "direct"])
     def test_task1774_continuous_load_is_one_users_history(self, scoped_env, manager_key):
         """Two users of one bot: each continuous pool holds only their own rows
-        (raw and summaries), through the MCP adapter and the direct manager."""
+        (raw and summaries), through the app's client and a direct manager."""
         e = scoped_env
         hm = self._history_manager(e, manager=e[manager_key])
         hm.load_history()

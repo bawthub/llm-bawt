@@ -194,7 +194,7 @@ def compact_thread(
     """
     from sqlalchemy import text
 
-    from .short_term_message_reads import history_owner_clause
+    from .read_scope import history_owner_clause
 
     engine = summarizer._backend.engine
     thread = session_id or current_thread_id(engine, summarizer.bot_id, user_id)

@@ -336,9 +336,9 @@ def _to_info(row: dict, first: dict | None = None) -> SessionInfo:
         id=row["id"],
         bot_id=row.get("bot_id", ""),
         user_id=row.get("user_id"),
-        started_at=str(row["started_at"]) if row.get("started_at") is not None else None,
-        ended_at=str(row["ended_at"]) if row.get("ended_at") is not None else None,
-        archived_at=str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        started_at=row.get("started_at"),
+        ended_at=row.get("ended_at"),
+        archived_at=row.get("archived_at"),
         last_activity_at=row.get("last_activity_at"),
         first_message_at=row.get("first_message_at"),
         message_count=int(row.get("message_count") or 0),
@@ -541,6 +541,7 @@ async def create_session(
         # know a message's thread, so the message's own thread is the parent).
         point = await storage.get_message_by_id(
             bot_id=effective_bot, message_id=body.fork_from.at_message_id,
+            user_id=user_id,
         )
         fork_parent = (point or {}).get("session_id")
         if (not fork_parent or point.get("role") not in ("user", "assistant")

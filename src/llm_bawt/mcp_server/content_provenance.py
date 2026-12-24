@@ -47,12 +47,6 @@ class ToolContentProvenance:
         if source is None and kind is None:
             return
         try:
-            if kind and self._service_write(name, arguments, preflight=preflight):
-                # The app's exact-invocation service principal is shared
-                # storage plumbing (including automatic human extraction),
-                # not a model-initiated MCP turn. Native bot tools have their
-                # own executor admission before invoking this plumbing.
-                return
             await _WORKER.run(
                 copy_context().run, self._check, name, arguments, source, kind, preflight,
             )
@@ -62,23 +56,6 @@ class ToolContentProvenance:
             raise ToolError(
                 "Held: verified content provenance is unavailable. Nothing was executed."
             ) from None
-
-    @staticmethod
-    def _service_write(name, arguments, *, preflight):
-        from ..bot_access.context import current_bot_access
-        from .bot_access_identity import trusted_caller
-
-        access = current_bot_access()
-        if not preflight and access is not None:
-            access.assert_current()
-            caller = access.caller
-        else:
-            caller = trusted_caller(name, arguments)
-        return (
-            caller is not None and caller.kind == "service"
-            and current_approved_caller_context() is None
-            and current_task_turn_capability() is None
-        )
 
     def _check(self, name, arguments, source, kind, preflight):
         store = self._store()

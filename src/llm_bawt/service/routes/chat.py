@@ -203,42 +203,12 @@ def _persist_interrupt_anchor(
     source_message_id: str,
     content_offset: int | None,
 ) -> bool:
-    """Persist a steer source and any known text offset in either memory mode."""
-    memory_client = service.get_memory_client(bot_id)
-    if memory_client is not None:
-        manager = memory_client.get_short_term_manager()
-        backend = getattr(manager, "_backend", None)
-        if backend is not None:
-            return backend.set_interrupt_anchor(
-                message_id,
-                source_message_id,
-                content_offset,
-            )
-
-    store = getattr(service, "_turn_log_store", None)
-    engine = getattr(store, "engine", None)
-    if engine is None:
+    """Persist a steer source and any known text offset."""
+    client = service.get_memory_client(bot_id)
+    if client is None:
         return False
-
-    from sqlalchemy import text
-    from ...utils.bot_partition import sanitize_table_name
-
-    with engine.begin() as conn:
-        result = conn.execute(
-            text(
-                "UPDATE messages "
-                "SET interrupt_source_message_id=:source_message_id, "
-                "interrupt_content_offset=COALESCE(:content_offset, interrupt_content_offset) "
-                "WHERE bot_id=:bot_id AND id=:message_id"
-            ),
-            {
-                "bot_id": sanitize_table_name(bot_id),
-                "message_id": message_id,
-                "source_message_id": source_message_id,
-                "content_offset": content_offset,
-            },
-        )
-    return bool(result.rowcount)
+    return client.get_short_term_manager()._backend.set_interrupt_anchor(
+        message_id, source_message_id, content_offset)
 
 
 async def _resolve_steer_attachments(
@@ -1207,13 +1177,10 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         from ..dependencies import get_effective_bot_id
         from .sessions import _owned_session_or_404, _resolve_user
 
-        row = await _owned_session_or_404(
+        await _owned_session_or_404(
             request.session_id.strip(),
             get_effective_bot_id(request.bot_id),
             await asyncio.to_thread(_resolve_user, request.user),
-        )
-        request._http_selected_session_owner = (
-            row.get("id"), row.get("bot_id"), row.get("user_id"),
         )
 
     if request.lane == "side":

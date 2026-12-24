@@ -16,8 +16,6 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "System prompt of the job that keeps each person's guidance document. Its JSON shape is checked by code."),
     "companion.moments.system": ("Companion Moments System", "memory", (),
         "System prompt of the companion moments job; companion.moments.extract is its request."),
-    "history.summarization.revision": ("History Summarization Rewrite", "summarization", ("conversation", "summary"),
-        "Asks once for a better summary when the first one was too vague."),
     "media.caption": ("Image Caption", "media", (), "Asks for the short description kept with an image."),
     "media.vision_check": ("Image Reading Check", "media", (),
         "Asks a model to read the number 7294 from a test picture; the reply must contain that number."),

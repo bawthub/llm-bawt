@@ -335,27 +335,13 @@ async def test_review_tool_discovery_types_deferrals_with_nested_ref():
     [{"finding_id": "Finding-A", "task": "TASK-9", "scope_step": "Scope-Step-X"},
      {"finding_id": "Finding-B", "task": "task-cuid", "scope_step": "scope-step-y"}],
 ])
-def test_comment_recheck_signs_exact_deferrals_and_sends_wire_case(
-    monkeypatch, internal, signed, deferrals,
-):
-    signed_calls = []
-
-    def capture(bot_id, arguments):
-        signed_calls.append((bot_id, arguments))
-        return object()
-
-    monkeypatch.setattr(task_review_tools, "signed_review_turn", capture)
+def test_comment_recheck_sends_deferrals_in_wire_case(internal, signed, deferrals):
     internal["respond"] = lambda request: httpx.Response(200, json={"id": "r2"})
     assert run(task_review_tools.add_task_review(
         "TASK-1", "IMPLEMENTATION", "COMMENT", "Scoped follow-up", "loopy",
         target_revision="abc1234", idempotency_key="TASK-1:r2",
         rechecks_review_id="r1", deferrals=deferrals,
     )) == {"id": "r2"}
-    assert signed_calls == [("loopy", {
-        "task_id": "TASK-1", "stage": "IMPLEMENTATION", "verdict": "COMMENT",
-        "body": "Scoped follow-up", "bot_id": "loopy", "target_revision": "abc1234",
-        "idempotency_key": "TASK-1:r2", "rechecks_review_id": "r1", "deferrals": deferrals,
-    })]
     [request] = internal["requests"]
     assert request.url.path == "/internal/tasks/TASK-1/reviews/r1/recheck"
     assert json.loads(request.content) == {
@@ -367,34 +353,19 @@ def test_comment_recheck_signs_exact_deferrals_and_sends_wire_case(
             for item in deferrals
         ],
     }
-    # Wire conversion must not rename or normalize the signed caller's evidence.
+    # Wire conversion must not rename or normalize the caller's own list.
     assert all(set(item) == {"finding_id", "task", "scope_step"} for item in deferrals)
 
 
 @pytest.mark.parametrize("optional", [{}, {"deferrals": None}])
 @pytest.mark.parametrize("recheck", [False, True])
-def test_omitted_deferrals_preserve_legacy_signed_arguments_and_wire(
-    monkeypatch, internal, signed, optional, recheck,
-):
-    signed_calls = []
-
-    def capture(bot_id, arguments):
-        signed_calls.append(arguments)
-        return object()
-
-    monkeypatch.setattr(task_review_tools, "signed_review_turn", capture)
+def test_omitted_deferrals_are_not_sent(internal, signed, optional, recheck):
     internal["respond"] = lambda request: httpx.Response(200, json={"id": "review-1"})
     recheck_args = {"rechecks_review_id": "r1"} if recheck else {}
     assert run(task_review_tools.add_task_review(
         "TASK-1", "IMPLEMENTATION", "COMMENT", "note", "loopy",
         idempotency_key="key", **recheck_args, **optional,
     )) == {"id": "review-1"}
-    # Exact pre-deferral arguments keep the legacy canonical invocation hash.
-    assert signed_calls == [{
-        "task_id": "TASK-1", "stage": "IMPLEMENTATION", "verdict": "COMMENT",
-        "body": "note", "bot_id": "loopy", "target_revision": None,
-        "idempotency_key": "key", **recheck_args,
-    }]
     [request] = internal["requests"]
     assert "deferrals" not in json.loads(request.content)
 

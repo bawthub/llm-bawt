@@ -19,7 +19,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from llm_bawt.ops.models import JOB_CANCELLED, JOB_DISPATCHING, JOB_QUIESCING, _iso_utc
+from llm_bawt.ops.models import JOB_CANCELLED, JOB_DISPATCHING, JOB_QUIESCING
+from llm_bawt.utils.temporal import iso_utc
 from llm_bawt.ops.quiesce import cancel_quiesce_job
 from llm_bawt.ops.quiesce_status import attach_members, live_holds
 from llm_bawt.service.turn_gates import bootstrap_gate_schema
@@ -117,7 +118,7 @@ def test_phases_and_deadlines_follow_the_driver_and_log_once_per_change(rig, cap
     first, second = rig.job(), rig.job()
     unopened = _status(rig, first)["quiesce"]
     submitted = rig.row(first)["submitted_at"]
-    assert unopened["open_deadline_at"] == _iso_utc(submitted + timedelta(seconds=300))
+    assert unopened["open_deadline_at"] == iso_utc(submitted + timedelta(seconds=300))
     assert unopened["phase"]["name"] == "opening"  # no step yet
 
     assert rig.driver.step(first).outcome == "opened"

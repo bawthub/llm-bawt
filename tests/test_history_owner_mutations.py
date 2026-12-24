@@ -1,208 +1,147 @@
-"""TASK-1778: exercise real handlers with trusted synthetic callers, never live history."""
-from contextlib import contextmanager
+"""TASK-1778: history belongs to one user, for bots' tools and the app's own client.
+
+Real handlers with trusted synthetic callers, never live history.
+"""
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.mcp_server import server as tools
+from llm_bawt.mcp_server import server as tools, storage as storage_module
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
-from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
-from llm_bawt.mcp_server.client import MemoryClient, _MCPShortTermManager
+from llm_bawt.mcp_server.client import MemoryClient, _run_async
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
-from tests.test_bot_access_service_self import service_call
 
 pytestmark = pytest.mark.usefixtures("signer")
-
-HANDLERS = {"messages_get": tools.get_messages, "messages_clear": tools.clear_messages,
-            "messages_remove_last_partial": tools.remove_last_message_if_partial,
-            "messages_get_for_summary": tools.get_messages_for_summary}
 
 
 @pytest.fixture
 def history_catalog(monkeypatch):
-    calls = []
-
-    async def get_messages(**kwargs):
-        calls.append(("read", kwargs))
-        return [{"id": "synthetic", "role": "assistant", "content": "fixture"}]
-
-    async def clear_messages(**kwargs):
-        calls.append(("clear", kwargs))
-        return 1
-
-    async def clear_all_messages(**kwargs):
-        calls.append(("operator_clear_all", kwargs))
-        return 2
-
-    async def remove_partial(**kwargs):
-        calls.append(("partial", kwargs))
-        return True
-
-    async def expand_summary(**kwargs):
-        calls.append(("summary", kwargs))
-        return []
-
-    monkeypatch.setattr(tools, "_get_storage", lambda: SimpleNamespace(
-        get_messages=get_messages, clear_messages=clear_messages,
-        clear_all_messages=clear_all_messages, remove_last_message_if_partial=remove_partial,
-        get_messages_for_summary=expand_summary))
+    read = AsyncMock(return_value=[{"id": "synthetic", "role": "assistant", "content": "fixture"}])
+    monkeypatch.setattr(tools, "_get_storage", lambda: SimpleNamespace(get_messages=read))
     server = CatalogFastMCP("history-owners", bot_policy_resolver=Resolver())
-    for name, handler in HANDLERS.items():
-        server.add_tool(handler, name=name)
+    server.add_tool(tools.get_messages, name="messages_get")
     server.mark_tools_registered()
-    return server, calls
+    return server, read
 
 
-@contextmanager
-def caller(kind, name, args, user="user_a"):
-    if kind == "turn":
-        with identity(turn(user=user)):
-            yield
-    elif kind == "service":
-        with service_call(name, args, user=user):
-            yield
-    else:
-        yield
-
-
-async def invoke(server, kind, name, args, user="user_a"):
-    with caller(kind, name, args, user):
-        if kind == "approved":
-            return await server.call_approved_tool(name, args,
-                expected_invocation_hash=canonical_invocation_hash(name, args),
-                caller_context=ApprovedCallerContext(bot_id="private_fixture", user_id=user))
-        return await server._tool_manager.call_tool(name, args, None)
+async def invoke(server, kind, args, user="user_a"):
+    if kind == "approved":
+        return await server.call_approved_tool("messages_get", args,
+            expected_invocation_hash=canonical_invocation_hash("messages_get", args),
+            caller_context=ApprovedCallerContext(bot_id="private_fixture", user_id=user))
+    with identity(turn(user=user)) if kind == "turn" else nullcontext():
+        return await server._tool_manager.call_tool("messages_get", args, None)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", HANDLERS)
 @pytest.mark.parametrize("bot", ["public_fixture", "private_fixture"])
-@pytest.mark.parametrize("kind", ["turn", "approved", "service"])
+@pytest.mark.parametrize("kind", ["turn", "approved"])
 @pytest.mark.parametrize("user", ["user_a", "user_b"])
-async def test_real_handlers_default_to_trusted_user(history_catalog, name, bot, kind, user):
-    server, calls = history_catalog
-    if kind == "approved" and name in APP_INTERNAL_TOOLS:
-        with pytest.raises(Exception, match="Unknown tool"):  # TASK-2874: app-only
-            await invoke(server, kind, name, {"bot_id": bot}, user)
-        assert not calls
-        return
-    await invoke(server, kind, name, {"bot_id": bot}, user)
-    assert len(calls) == 1
-    assert calls[0][1]["user_id"] == user
-    assert calls[0][1]["bot_id"] == bot
+async def test_reads_default_to_the_trusted_user(history_catalog, bot, kind, user):
+    server, read = history_catalog
+    await invoke(server, kind, {"bot_id": bot}, user)
+    read.assert_awaited_once()
+    assert (read.call_args.kwargs["bot_id"], read.call_args.kwargs["user_id"]) == (bot, user)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", HANDLERS)
 @pytest.mark.parametrize("bot", ["public_fixture", "private_fixture"])
-@pytest.mark.parametrize("kind", ["turn", "approved", "service"])
+@pytest.mark.parametrize("kind", ["turn", "approved"])
 @pytest.mark.parametrize("spoof", ["user_b", ""])
-async def test_supplied_user_cannot_replace_trusted_owner(history_catalog, name, bot, kind, spoof):
-    server, calls = history_catalog
-    refusal = "Unknown tool" if kind == "approved" and name in APP_INTERNAL_TOOLS else "access_denied"
-    with pytest.raises(Exception, match=refusal):
-        await invoke(server, kind, name, {"bot_id": bot, "user_id": spoof})
-    assert not calls
+async def test_supplied_user_cannot_replace_trusted_owner(history_catalog, bot, kind, spoof):
+    server, read = history_catalog
+    with pytest.raises(Exception, match="access_denied"):
+        await invoke(server, kind, {"bot_id": bot, "user_id": spoof})
+    read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", HANDLERS)
 @pytest.mark.parametrize("user", [None, "user_a"])
-async def test_public_target_still_requires_identity(history_catalog, name, user):
-    server, calls = history_catalog
+async def test_public_target_still_requires_identity(history_catalog, user):
+    server, read = history_catalog
     with pytest.raises(Exception, match="caller_unavailable"):
-        await server._tool_manager.call_tool(name, {"bot_id": "public_fixture", "user_id": user}, None)
-    assert not calls
+        await invoke(server, "anonymous", {"bot_id": "public_fixture", "user_id": user})
+    read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["messages_get", "messages_clear"])
-@pytest.mark.parametrize("user", [None, "user_b"])
-async def test_existing_signed_operator_self_read_and_clear_remain_separate(history_catalog, name, user):
-    server, calls = history_catalog
-    args = {"bot_id": "private_fixture", "user_id": user}
-    if name == "messages_clear" and user is not None:
-        # Existing service clear-all has no arbitrary-user mutation authority.
-        with service_call(name, args), pytest.raises(Exception, match="access_denied"):
-            await server._tool_manager.call_tool(name, args, None)
-        assert not calls
-        return
-    with service_call(name, args):
-        await server._tool_manager.call_tool(name, args, None)
-    if name == "messages_clear" and user is None:
-        assert calls == [("operator_clear_all", {"bot_id": "private_fixture"})]
-    else:
-        assert calls[0][1]["user_id"] == user
-
-
-@pytest.mark.asyncio
-async def test_userless_service_cannot_do_partial_cleanup(history_catalog):
-    server, calls = history_catalog
-    name, args = "messages_remove_last_partial", {"bot_id": "private_fixture"}
-    with service_call(name, args), pytest.raises(Exception, match="caller_unavailable"):
-        await server._tool_manager.call_tool(name, args, None)
-    assert not calls
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", HANDLERS)
-async def test_untrusted_direct_handler_cannot_bypass_registered_context(history_catalog, name):
-    _, calls = history_catalog
+async def test_untrusted_direct_handler_cannot_bypass_registered_context(history_catalog):
+    _, read = history_catalog
     with pytest.raises(Exception, match="caller_unavailable"):
-        await HANDLERS[name](bot_id="public_fixture", user_id="user_a")
-    assert not calls
+        await tools.get_messages(bot_id="public_fixture", user_id="user_a")
+    read.assert_not_awaited()
 
 
-@pytest.mark.parametrize("server_mode", [False, True])
+# ---------- The app's own client ----------
+
+
+@pytest.fixture
+def client_storage(monkeypatch):
+    backend = Mock()
+    fake = SimpleNamespace(
+        get_messages=AsyncMock(return_value=[]), clear_messages=AsyncMock(return_value=1),
+        clear_all_messages=AsyncMock(return_value=2), get_backend=Mock(return_value=backend), backend=backend)
+    monkeypatch.setattr(storage_module, "get_storage", lambda: fake)
+    return fake
+
+
 @pytest.mark.parametrize("user", ["user_a", "user_b"])
-def test_request_client_defaults_are_scoped_in_both_modes(server_mode, user):
-    client = MemoryClient(SimpleNamespace(), bot_id="public_fixture", user_id=user,
-                          server_url="http://mcp.invalid" if server_mode else None)
-    calls = []
-
-    async def read(**kwargs):
-        calls.append(("messages_get", kwargs))
-        return []
-
-    async def clear(**kwargs):
-        calls.append(("messages_clear", kwargs))
-        return 0
-
-    async def partial(**kwargs):
-        calls.append(("messages_remove_last_partial", kwargs))
-        return False
-
-    def wire(name, args):
-        calls.append((name, args))
-        return [] if name == "messages_get" else 0
-
-    client._initialized = True
-    client._storage = SimpleNamespace(get_messages=read, clear_messages=clear,
-                                      remove_last_message_if_partial=partial)
-    client._call_server = wire
+def test_a_bound_client_acts_only_for_its_user(client_storage, user):
+    client = MemoryClient(SimpleNamespace(), bot_id="public_fixture", user_id=user)
     client.get_messages()
-    client.clear_messages()
-    client.remove_last_message_if_partial("assistant")
-    assert len(calls) == 3
-    assert all(args["user_id"] == user for _, args in calls)
-    for method in [client.get_messages, client.clear_messages,
-                   lambda **kw: client.remove_last_message_if_partial("assistant", **kw)]:
+    assert client.clear_messages() == 1
+    assert client_storage.get_messages.call_args.kwargs["user_id"] == user
+    client_storage.clear_messages.assert_awaited_once_with(bot_id="public_fixture", user_id=user)
+    for method in (client.get_messages, client.clear_messages, client.restore_ignored_messages,
+                   lambda **kw: client.ignore_message_by_id("m", **kw),
+                   lambda **kw: client.truncate_message_to_heard("m", 1, **kw)):
         with pytest.raises(ValueError, match="client owner"):
             method(user_id="other_user")
-    assert len(calls) == 3
+    client_storage.clear_all_messages.assert_not_awaited()
+    client_storage.get_backend.assert_not_called()
 
 
-def test_userless_adapter_cannot_clear_or_cleanup():
-    client = MemoryClient(SimpleNamespace(), bot_id="public_fixture", server_url="http://mcp.invalid")
-    client._call_server = Mock(side_effect=AssertionError("must reject before transport"))
-    with pytest.raises(ValueError, match="requires user_id"):
-        _MCPShortTermManager(client).clear()
-    with pytest.raises(ValueError, match="requires user_id"):
-        client.remove_last_message_if_partial("assistant")
-    client._call_server.assert_not_called()
+def test_only_a_userless_operator_client_clears_the_whole_bot(client_storage):
+    assert MemoryClient(SimpleNamespace(), bot_id="public_fixture").clear_messages() == 2
+    client_storage.clear_all_messages.assert_awaited_once_with(bot_id="public_fixture")
+    client_storage.clear_messages.assert_not_awaited()
+
+
+def test_selecting_by_count_or_time_requires_a_user_bound_client(client_storage):
+    """TASK-2279: a user-less client must not select a bot's newest messages."""
+    client = MemoryClient(SimpleNamespace(), bot_id="public_fixture")
+    for call in (lambda: client.forget_recent_messages(3), lambda: client.preview_recent_messages(3),
+                 lambda: client.forget_messages_since_minutes(5),
+                 lambda: client.preview_messages_since_minutes(5)):
+        with pytest.raises(ValueError, match="user-bound"):
+            call()
+    client_storage.get_backend.assert_not_called()
+
+
+def test_only_writes_provision_the_bots_tables(client_storage):
+    client = MemoryClient(SimpleNamespace(), bot_id="public_fixture", user_id="user_a")
+    client.preview_recent_messages(3)
+    client_storage.get_backend.assert_called_with("public_fixture", provision_schema=False)
+    client_storage.backend.preview_recent_messages.assert_called_once_with(count=3, user_id="user_a")
+    client.forget_recent_messages(2, session_id="t1")
+    client_storage.get_backend.assert_called_with("public_fixture", provision_schema=True)
+    client_storage.backend.forget_owned_messages.assert_called_once_with(
+        count=2, user_id="user_a", session_id="t1")
+
+
+def test_run_async_still_runs_inside_a_running_loop():
+    async def value():
+        return 7
+
+    async def outer():
+        return _run_async(value())
+
+    assert _run_async(value()) == 7
+    assert _run_async(outer()) == 7
 
 
 def test_history_manager_passes_its_owner_to_a_shared_backend(tmp_path):
@@ -218,21 +157,3 @@ def test_history_manager_passes_its_owner_to_a_shared_backend(tmp_path):
     backend.remove_last_message_if_partial.assert_called_once_with("assistant", user_id="user_a")
     manager.clear_history()
     backend.clear.assert_called_once_with(user_id="user_a")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", sorted(set(HANDLERS) & APP_INTERNAL_TOOLS))
-async def test_app_internal_tools_are_hidden_from_bots_but_serve_the_app(history_catalog, name):
-    """TASK-2874: bots neither list nor call them; the app's service principal still can."""
-    server, calls = history_catalog
-    assert name not in {tool.name for tool in await server.list_tools()}
-    assert "messages_get" in {tool.name for tool in await server.list_tools()}
-    args = {"bot_id": "public_fixture"}
-    with identity(turn(user="user_a")), pytest.raises(Exception, match="Unknown tool"):
-        await server.call_tool(name, args)
-    with pytest.raises(Exception, match="Unknown tool"):
-        await server.call_tool(name, args)
-    assert not calls
-    with service_call(name, args, user="user_a"):
-        await server.call_tool(name, args)
-    assert len(calls) == 1 and calls[0][1]["user_id"] == "user_a"

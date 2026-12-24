@@ -1,4 +1,8 @@
-"""Cross-bot message search with explicit database transaction boundaries.
+"""Ranked message lists: ``messages_search_all`` and the app's own search.
+
+One statement serves both; a scope says which rows it may read. Words and exact
+tokens match as in :mod:`llm_bawt.retrieval.query`: any match counts, a message
+holding more exact tokens ranks higher.
 
 Search rows are fully materialized before author enrichment starts.  Keeping
 those phases separate is an important lock-safety invariant: enrichment may
@@ -10,17 +14,65 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
-from llm_bawt.memory.postgresql import MESSAGES_PARENT
-from llm_bawt.message_authorship import AuthorReference, EffectiveAuthorRule, not_setup_orientation_sql
-from llm_bawt.retrieval.fts_query import FtsQuery
+from llm_bawt.memory.read_scope import OPERATOR_FROM, OPERATOR_WHERE, not_private_sql
+from llm_bawt.message_authorship import AuthorReference, not_setup_orientation_sql
+
+from .query import (
+    MAX_QUERY_CHARS, STOP_WORDS, any_of, like_pattern, literal_param, literal_sql, parse,
+)
 
 AuthorHydrator = Callable[[list[dict[str, Any]], str], list[dict[str, Any]]]
+MAX_RANKED_WORDS = 32
+
+
+def match_any(query: str) -> tuple[str, str, dict[str, Any]] | None:
+    """``(condition, rank, params)`` for any word or exact token of ``query``."""
+    parsed = parse(query[:MAX_QUERY_CHARS], max_words=MAX_QUERY_CHARS)
+    literals = [literal_sql(f"exact_{i}", token) for i, token in enumerate(parsed.exact)]
+    params: dict[str, Any] = {f"exact_{i}": literal_param(token) for i, token in enumerate(parsed.exact)}
+    asked = list(dict.fromkeys(word.lower() for word in parsed.words))
+    words = [*parsed.short, *(word for word in asked if word not in STOP_WORDS)][:MAX_RANKED_WORDS]
+    if not (literals or words):
+        words = asked[:3]  # only common words: better searched than refused
+    conditions = list(literals)
+    ranks = [f"({literal})::int" for literal in literals]
+    if words:
+        params["words"] = any_of(words)
+        conditions.append("m.content_tsv @@ to_tsquery('english', :words)")
+        ranks.append("ts_rank(m.content_tsv, to_tsquery('english', :words))")
+    if not conditions:
+        return None
+    return "(" + " OR ".join(conditions) + ")", "(" + " + ".join(ranks) + ")", params
+
+
+@dataclass(frozen=True)
+class CallerMessageScope:
+    """A tool caller's search over exactly ``partitions`` (from its ``BotAccess``).
+
+    There is no unscoped form: no partitions means nothing is searched.
+    """
+
+    partitions: tuple[PartitionScope, ...]
+
+    extra: ClassVar[tuple[str, ...]] = ()
+    filtered: ClassVar[bool] = False
+    source_sql: ClassVar[str] = f"""
+        FROM messages m
+        JOIN unnest(CAST(:bots AS text[]), CAST(:partitions AS text[]))
+             AS p(bot_id, partition) ON m.bot_id = p.partition
+        WHERE m.bot_id = ANY(CAST(:partitions AS text[]))
+          AND {not_private_sql('m.session_id')}"""
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return {"bots": [p.bot_id for p in self.partitions],
+                "partitions": [p.partition for p in self.partitions]}
 
 
 @dataclass(frozen=True)
@@ -32,13 +84,16 @@ class OperatorMessageScope:
     classified by ``EffectiveAuthorRule.operator_case()``; an ``author``
     filter narrows on that same computed class in WHERE, before the window
     count and LIMIT. Unfiltered searches add no session, user or status
-    eligibility predicates; they search public partitions' displayable rows.
+    eligibility predicates; they search public partitions' displayable rows,
+    leaving out private sessions.
     """
 
     partitions: tuple[PartitionScope, ...]
     public_authors: frozenset[str]
     author: AuthorReference | None = None
     in_bot: str | None = None
+
+    extra: ClassVar[tuple[str, ...]] = ("author_class",)
 
     @property
     def filtered(self) -> bool:
@@ -78,19 +133,12 @@ class OperatorMessageScope:
         return params
 
     @property
-    def from_sql(self) -> str:
-        return f"""
-            FROM {MESSAGES_PARENT} m
-            JOIN unnest(CAST(:op_bots AS text[]), CAST(:op_partitions AS text[]))
-                 AS p(bot_id, partition) ON m.bot_id = p.partition
-            LEFT JOIN sessions s ON s.id = m.session_id AND s.bot_id = p.bot_id
-            CROSS JOIN LATERAL (
-                SELECT {EffectiveAuthorRule.operator_case()} AS author_class
-            ) c
-        """
+    def source_sql(self) -> str:
+        return f"""{OPERATOR_FROM}
+            WHERE {OPERATOR_WHERE} AND {not_setup_orientation_sql('m')} {self._author_clause}"""
 
     @property
-    def author_clause(self) -> str:
+    def _author_clause(self) -> str:
         if self.author is None:
             return ""
         if self.author.entity_type == "user":
@@ -106,132 +154,62 @@ class CrossBotMessageSearcher:
         self._engine = engine
         self._hydrate_authors = hydrate_authors
 
-    def search_fts(
+    def search(
         self,
         query: str,
+        scope: CallerMessageScope | OperatorMessageScope,
         *,
-        partitions: frozenset[str],
+        mode: Literal["fts", "trgm"] = "fts",
         n_results: int,
         role_filter: str | None,
         sort_by: str,
         since: float | None,
         until: float | None,
     ) -> list[dict[str, Any]]:
-        """Scoped FTS over exactly ``partitions`` (from a ``BotAccess`` scope).
+        """The best (or, with ``sort_by="recent"``, newest) matches in ``scope``.
 
-        There is no unscoped form: an empty set searches nothing.
-        """
-        fts = FtsQuery.parse(query)
-        if fts is None or not partitions:
-            return []
-
-        params: dict[str, Any] = {**fts.params, "limit": n_results}
-        if len(partitions) == 1:
-            bot_clause = "AND bot_id = :partition"
-            params["partition"] = next(iter(partitions))
-        else:
-            bot_clause = "AND bot_id = ANY(CAST(:partitions AS text[]))"
-            params["partitions"] = sorted(partitions)
-        tsquery = fts.tsquery_sql()
-        time_lower = "AND timestamp >= :since" if since is not None else ""
-        time_upper = "AND timestamp <= :until" if until is not None else ""
-        role_clause = "AND role = :role_filter" if role_filter else ""
-        order_clause = (
-            "ORDER BY timestamp DESC"
-            if sort_by == "recent"
-            else "ORDER BY rank DESC, timestamp DESC"
-        )
-        statement = text(f"""
-            SELECT id, role, content, timestamp, session_id,
-                   author_entity_type, author_entity_id,
-                   bot_id AS source,
-                   ts_rank(content_tsv, {tsquery}) AS rank,
-                   COUNT(*) OVER () AS total
-            FROM {MESSAGES_PARENT}
-            WHERE content_tsv @@ {tsquery}
-              AND role != 'system'
-              {bot_clause}
-              {role_clause}
-              {time_lower}
-              {time_upper}
-            {order_clause}
-            LIMIT :limit
-        """)
-        if role_filter:
-            params["role_filter"] = role_filter
-        if since is not None:
-            params["since"] = since
-        if until is not None:
-            params["until"] = until
-        return self._execute_then_hydrate(statement, params)
-
-    def search_operator(
-        self,
-        mode: Literal["fts", "trgm"],
-        query: str,
-        scope: OperatorMessageScope,
-        *,
-        n_results: int,
-        role_filter: str | None,
-        sort_by: str,
-        since: float | None,
-        until: float | None,
-    ) -> list[dict[str, Any]]:
-        """Operator search with per-row ``author_class`` and optional filters.
-
-        Empty query text is valid only with a scope filter; then rows are
-        ordered newest first with rank 0 and ``sort_by`` does not apply.
+        ``mode="trgm"`` takes the whole query as one substring. An empty query
+        is valid only with a scope filter; then rows are ordered newest first
+        with rank 0 and ``sort_by`` does not apply.
         """
         if not scope.partitions:
             return []
-        params: dict[str, Any] = {**scope.params, "limit": n_results}
-        stripped = (query or "").strip()
-        if not stripped:
+        query = (query or "").strip()
+        params: dict[str, Any] = {}
+        if not query:
             if not scope.filtered:
                 return []
-            match_clause, rank_sql, order_clause = "", "0.0", "ORDER BY m.timestamp DESC"
+            condition, rank, sort_by = "TRUE", "0.0", "recent"
+        elif mode == "trgm":
+            condition, rank = "m.content ILIKE :substring", "similarity(m.content, :query)"
+            params = {"substring": like_pattern(query), "query": query}
         else:
-            if mode == "trgm":
-                params.update(query=stripped, ilike=f"%{stripped}%")
-                match_clause = "AND m.content ILIKE :ilike"
-                rank_sql = "similarity(m.content, :query)"
-            else:
-                fts = FtsQuery.parse(query)
-                if fts is None:
-                    return []
-                params.update(fts.params)
-                tsquery = fts.tsquery_sql()
-                match_clause = f"AND m.content_tsv @@ {tsquery}"
-                rank_sql = f"ts_rank(m.content_tsv, {tsquery})"
-            order_clause = ("ORDER BY m.timestamp DESC" if sort_by == "recent"
-                            else "ORDER BY rank DESC, m.timestamp DESC")
-        role_clause = "AND m.role = :role_filter" if role_filter else ""
-        time_lower = "AND m.timestamp >= :since" if since is not None else ""
-        time_upper = "AND m.timestamp <= :until" if until is not None else ""
-        if role_filter:
-            params["role_filter"] = role_filter
-        if since is not None:
-            params["since"] = since
-        if until is not None:
-            params["until"] = until
+            matched = match_any(query)
+            if matched is None:
+                return []
+            condition, rank, params = matched
+        clauses = [condition, "m.role != 'system'"]
+        for clause, name, value in (("m.role = :role_filter", "role_filter", role_filter or None),
+                                    ("m.timestamp >= :since", "since", since),
+                                    ("m.timestamp <= :until", "until", until)):
+            if value is not None:
+                clauses.append(clause)
+                params[name] = value
+        columns = "".join(f", c.{name}" for name in scope.extra)
+        order = "m.timestamp DESC" if sort_by == "recent" else "rank DESC, m.timestamp DESC"
         statement = text(f"""
             SELECT m.id, m.role, m.content, m.timestamp, m.session_id,
                    m.author_entity_type, m.author_entity_id,
-                   p.bot_id AS source, c.author_class,
-                   {rank_sql} AS rank,
+                   p.bot_id AS source{columns},
+                   {rank} AS rank,
                    COUNT(*) OVER () AS total
-            {scope.from_sql}
-            WHERE m.role != 'system'
-              AND {not_setup_orientation_sql('m')}
-              {match_clause}
-              {scope.author_clause}
-              {role_clause}
-              {time_lower}
-              {time_upper}
-            {order_clause}
+            {scope.source_sql}
+              AND {' AND '.join(clauses)}
+            ORDER BY {order}
             LIMIT :limit
         """)
-        return self._execute_then_hydrate(statement, params, extra=("author_class",))
+        return self._execute_then_hydrate(
+            statement, {**scope.params, **params, "limit": n_results}, extra=scope.extra)
 
     def _execute_then_hydrate(
         self, statement, params: dict[str, Any], *, extra: tuple[str, ...] = (),

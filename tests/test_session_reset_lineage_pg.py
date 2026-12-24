@@ -71,6 +71,7 @@ def test_concurrent_claims_reuse_one_delivery_new_thread():
                 WHERE bot_id=:bot AND user_id=:user"""), {"bot": bot, "user": user}).scalar_one() == 3
         backend = object.__new__(PostgreSQLShortTermManager)
         backend._backend = SimpleNamespace(engine=engine)
+        backend.bot_id, backend.user_id = bot, user
         assert delivery_new_predecessor(
             SimpleNamespace(history_manager=SimpleNamespace(_db_backend=backend)),
             bot_id=bot, user_id=user, delivery_id=key,

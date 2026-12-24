@@ -5,7 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.models.message import Message
-from llm_bawt.utils.history import ContextBudgetError, HistoryManager
+from llm_bawt.utils.context_selection import (
+    ContextBudgetError,
+    estimate_messages_tokens,
+    is_tool_result_system,
+)
+from llm_bawt.utils.history import HistoryManager
+from tests.context_rows import context_rows
 
 
 def _getter(overrides: dict):
@@ -56,7 +62,7 @@ def test_raw_is_bounded_by_history_tokens_then_summaries_fill_remainder() -> Non
         + _msgs(10)
     )
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
 
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     summaries = [m for m in context if m.role == "summary"]
@@ -75,7 +81,7 @@ def test_summary_count_zero_carries_no_summaries() -> None:
         [Message("summary", "summary A", timestamp=1.0)] + _msgs(4)
     )
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
 
     assert not [m for m in context if m.role == "summary"]
     assert [m.content for m in context if m.role in ("user", "assistant")] == [
@@ -89,7 +95,7 @@ def test_newest_complete_turn_floored_when_history_tokens_tiny() -> None:
     history = _history(_getter({"history_tokens": 1, "summary_count": 5}))
     history.messages = _msgs(5)
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
 
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     assert regular == ["message 5"]
@@ -101,7 +107,7 @@ def test_system_only_overflow_is_the_hard_fail() -> None:
     history.messages = _msgs(3)
 
     with pytest.raises(ContextBudgetError):
-        history.get_context_messages(max_tokens=1)
+        context_rows(history, max_tokens=1)
 
 
 def test_newest_turn_over_physical_budget_degrades_without_raising() -> None:
@@ -110,7 +116,7 @@ def test_newest_turn_over_physical_budget_degrades_without_raising() -> None:
     history = _history(_getter({"history_tokens": 12000, "summary_count": 5}))
     history.messages = _msgs(3)
 
-    context = history.get_context_messages(max_tokens=8)
+    context = context_rows(history, max_tokens=8)
 
     assert any(m.role == "system" for m in context)
     assert not [m for m in context if m.role in ("user", "assistant")]
@@ -127,7 +133,7 @@ def test_newest_complete_turn_preserves_user_and_assistant() -> None:
         Message("assistant", "a1", timestamp=2.0),
     ]
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
 
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     assert regular == ["u1", "a1"]
@@ -136,7 +142,7 @@ def test_newest_complete_turn_preserves_user_and_assistant() -> None:
 def test_summary_only_scope_not_starved_by_raw() -> None:
     # TASK-612 finding 1: under a tight budget, a summary-only caller
     # (include_history=False) must not have its summaries starved by raw that
-    # gets allocated and then discarded. want_history=False skips raw entirely,
+    # gets allocated and then discarded. include_history=False skips raw entirely,
     # so the summary fills the whole physical budget.
     history = _history(_getter({"history_tokens": 12000, "summary_count": 5}))
     history.messages = [
@@ -171,7 +177,7 @@ def test_tool_evidence_rides_raw_and_survives_floor_with_its_turn() -> None:
         Message("assistant", "a1", timestamp=3.0),
     ]
 
-    context = history.get_context_messages(max_tokens=10_000, charge_system=True)
+    context = context_rows(history, max_tokens=10_000)
 
     contents = [m.content for m in context]
     assert "u1" in contents and "a1" in contents
@@ -194,8 +200,7 @@ def test_summary_only_excludes_tool_evidence() -> None:
     )
 
     assert len(payload.summary_messages) == 1
-    assert len(payload.tool_result_messages) == 0
-    assert len(payload.regular_messages) == 0
+    assert payload.conversation_messages == []
 
 
 def test_seed_delivery_does_not_budget_tool_evidence() -> None:
@@ -225,7 +230,7 @@ def test_oversized_tool_evidence_degrades_not_hard_fail() -> None:
         Message("assistant", "a1", timestamp=3.0),
     ]
 
-    context = history.get_context_messages(max_tokens=8, charge_system=True)
+    context = context_rows(history, max_tokens=8)
 
     # persona system prompt survives; no ContextBudgetError raised
     assert any(
@@ -246,13 +251,13 @@ def _uniform(n: int, content: str = "aaaaa"):
 
 def test_seed_delivery_does_not_reserve_system_tokens() -> None:
     # budget=15, system=5 tokens, messages=5 tokens each, history_tokens huge.
-    # charge_system=True (inline): headroom 15-5=10 -> 2 msgs.
-    # charge_system=False (seed):  headroom 15     -> 3 msgs.
+    # inline: headroom 15-5=10 -> 2 msgs.
+    # seed:   headroom 15     -> 3 msgs.
     history = _history(_getter({"history_tokens": 1000, "summary_count": 5}))
     history.messages = _uniform(20)
 
-    inline = history.get_context_messages(max_tokens=15, charge_system=True)
-    seed = history.get_context_messages(max_tokens=15, charge_system=False)
+    inline = context_rows(history, max_tokens=15)
+    seed = context_rows(history, max_tokens=15, delivery="seed")
 
     assert len([m for m in inline if m.role in ("user", "assistant")]) == 2
     assert len([m for m in seed if m.role in ("user", "assistant")]) == 3
@@ -278,10 +283,10 @@ def test_seed_over_system_budget_does_not_hard_fail() -> None:
     history.messages = _uniform(3)
 
     with pytest.raises(ContextBudgetError):
-        history.get_context_messages(max_tokens=3, charge_system=True)
+        context_rows(history, max_tokens=3)
 
     # no raise; system not delivered so it can't overflow the seed budget
-    seed = history.get_context_messages(max_tokens=3, charge_system=False)
+    seed = context_rows(history, max_tokens=3, delivery="seed")
     assert seed is not None
 
 
@@ -305,7 +310,7 @@ def test_max_age_drops_old_raw_keeps_recent_and_summaries() -> None:
         Message("assistant", "fresh answer", timestamp=now - 30),
     ]
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
 
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     assert regular == ["fresh question", "fresh answer"]
@@ -323,7 +328,7 @@ def test_max_age_zero_is_unlimited() -> None:
         Message("assistant", "reply", timestamp=now - 10 * 86400 + 5),
     ]
 
-    context = history.get_context_messages(max_tokens=10_000)
+    context = context_rows(history, max_tokens=10_000)
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     assert regular == ["ancient", "reply"]
 
@@ -338,7 +343,7 @@ def test_max_age_applies_on_no_budget_path_and_keeps_untimestamped() -> None:
     fresh = Message("user", "fresh", timestamp=now - 10)
     history.messages = [stale, no_ts, fresh]
 
-    context = history.get_context_messages(max_tokens=0)  # no-budget path
+    context = context_rows(history, max_tokens=0)  # no-budget path
     regular = [m.content for m in context if m.role in ("user", "assistant")]
     assert regular == ["no timestamp", "fresh"]
 
@@ -402,8 +407,6 @@ def test_inline_floor_budgets_current_turn_before_summaries() -> None:
     # appended after summaries fill the budget. Big summaries + a current
     # user message under a tight budget: the user message is delivered and
     # summaries shed to fit — total stays within max_tokens.
-    from llm_bawt.utils.history import estimate_messages_tokens
-
     history = _history(_getter({"history_tokens": 12000, "summary_count": 5}))
     history.messages = [
         Message("summary", "S" * 400, timestamp=0.0),   # ~104 tokens enhanced
@@ -431,8 +434,8 @@ def test_inline_floor_budgets_current_turn_before_summaries() -> None:
 
 def test_inline_floor_carries_in_flight_tool_evidence() -> None:
     # Tool loop mid-turn: user question + tool-result rows, no assistant
-    # reply yet. Evidence rides the tool_result_messages bucket (same as the
-    # include_history=True path) and the user message rides regular.
+    # reply yet. Evidence rides the conversation with the user message, same as
+    # the include_history=True path.
     history = _history(_getter({"history_tokens": 12000, "summary_count": 5}))
     history.messages = [
         Message("user", "fresh q", timestamp=1.0),
@@ -444,7 +447,7 @@ def test_inline_floor_carries_in_flight_tool_evidence() -> None:
     )
 
     assert [m.content for m in payload.regular_messages] == ["fresh q"]
-    assert [m.content for m in payload.tool_result_messages] == [
+    assert [m.content for m in payload.conversation_messages if is_tool_result_system(m)] == [
         "[Tool Results] time: 12:57"
     ]
     # inline view carries both
@@ -502,7 +505,7 @@ def test_stored_image_only_user_row_is_skipped_but_in_flight_one_kept() -> None:
         Message("user", "", timestamp=3.0),
     ]
 
-    contents = [(m.role, m.content) for m in history.get_context_messages()]
+    contents = [(m.role, m.content) for m in context_rows(history)]
 
     assert ("assistant", "nice screenshot") in contents
     assert [c for c in contents if c[0] == "user"] == [("user", "")]

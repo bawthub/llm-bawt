@@ -67,17 +67,15 @@ def test_companion_base_only_when_setting_on_and_bot_scoped():
 
 
 def test_summary_tone_kept_in_prompt():
-    from llm_bawt.utils.history import HistoryManager
+    from llm_bawt.utils.context_selection import compact_summary
 
-    manager = HistoryManager.__new__(HistoryManager)
-    manager._setting = lambda key, default=None: True
     text = ("Summary: Talked about their mom's surgery.\nKey Details: N/A\nIntent: N/A\n"
             "Tone: worried, a bit scared\nOpen Loops: surgery results Friday")
-    out = manager._compact_summary_content(text)
+    out = compact_summary(text)
     assert "Feeling: worried, a bit scared" in out
     assert "Open: surgery results Friday" in out
     flat = text.replace("worried, a bit scared", "N/A")
-    assert "Feeling" not in manager._compact_summary_content(flat)
+    assert "Feeling" not in compact_summary(flat)
 
 
 # TASK-3762: prompt text names a memory tool only on turns that have it.

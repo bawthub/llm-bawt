@@ -1,7 +1,6 @@
-"""TASK-1323 F1 on real PostgreSQL: identifier queries match exactly, in scope.
+"""Ranked message search on real PostgreSQL: words, exact tokens and scope.
 
-Private PostgreSQL, isolated schema. Exercises the FtsQuery SQL through both
-production callers: the scoped cross-bot searcher and per-bot text search.
+Private PostgreSQL, isolated schema. Runs both scopes of the one statement.
 """
 from __future__ import annotations
 
@@ -12,9 +11,9 @@ import pytest
 from sqlalchemy import create_engine, event, text
 
 from tests.bot_policy_helpers import warm_policy_resolver
-from llm_bawt.mcp_server.message_search import CrossBotMessageSearcher, OperatorMessageScope
+from llm_bawt.bot_access import PartitionScope
 from llm_bawt.memory.message_tsv import INDEX, ensure_message_tsv
-from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
+from llm_bawt.retrieval.ranked import CallerMessageScope, CrossBotMessageSearcher, OperatorMessageScope
 from llm_bawt.utils import db
 from tests.bot_tag_fixtures import ensure_tag_tables
 from tests.pg_isolation import require_test_db_config
@@ -95,11 +94,22 @@ def engine(private_app_pg):
         root.dispose()
 
 
-def scoped(engine, query, partitions=frozenset({"pub"})):
+def search(engine, query, scope):
     searcher = CrossBotMessageSearcher(engine, lambda rows, _source: rows)
-    rows = searcher.search_fts(query, partitions=partitions, n_results=50, role_filter=None,
-                               sort_by="relevance", since=None, until=None)
-    return {row["id"] for row in rows}
+    return searcher.search(query, scope, n_results=50, role_filter=None,
+                           sort_by="relevance", since=None, until=None)
+
+
+def caller(*partitions):
+    return CallerMessageScope(tuple(PartitionScope(p, p, "global") for p in partitions))
+
+
+def operator(engine):
+    return OperatorMessageScope.from_access(warm_policy_resolver(engine).resolve_sync(None))
+
+
+def scoped(engine, query, *partitions):
+    return {row["id"] for row in search(engine, query, caller(*(partitions or ("pub",))))}
 
 
 @pytest.mark.parametrize(("query", "expected"), [
@@ -107,61 +117,38 @@ def scoped(engine, query, partitions=frozenset({"pub"})):
     ("messages_search_all", {"snake"}),
     ("54386cc", {"sha"}),
     ("src/llm_bawt/memory/postgresql.py", {"path"}),
+    ("postgresql.py", {"path"}),  # a file name inside a longer path
     ("searchAll", {"camel"}),
     ("2026-10-24", {"date"}),
     ('"press the stop"', {"quoted"}),
     ("stop button", {"plain_task", "quoted"}),
     ("TASK-1281 54386cc", {"t1281", "sha"}),
 ])
-def test_identifier_queries_match_exactly(engine, query, expected):
+def test_both_scopes_match_the_same_messages(engine, query, expected):
     assert scoped(engine, query) == expected
+    assert {row["id"] for row in search(engine, query, operator(engine))} == expected
+
+
+def test_a_message_with_the_exact_token_ranks_first(engine):
+    rows = search(engine, "stop button TASK-12810", caller("pub"))
+    assert rows[0]["id"] == "t12810"
+    assert {row["id"] for row in rows} == {"t12810", "plain_task", "quoted"}
 
 
 def test_partitions_are_the_only_scope(engine):
-    assert scoped(engine, "TASK-1281", frozenset({"pub", "priv"})) == {"t1281", "private"}
-    assert scoped(engine, "TASK-1281", frozenset({"priv"})) == {"private"}
-    assert scoped(engine, "TASK-1281", frozenset()) == set()
-
-
-def test_operator_fts_uses_the_same_parser(engine):
-    access = warm_policy_resolver(engine).resolve_sync(None)
-    scope = OperatorMessageScope.from_access(access)
-    searcher = CrossBotMessageSearcher(engine, lambda rows, _source: rows)
-    rows = searcher.search_operator("fts", "TASK-1281", scope, n_results=50, role_filter=None,
-                                    sort_by="relevance", since=None, until=None)
-    assert {row["id"] for row in rows} == {"t1281"}
+    assert scoped(engine, "TASK-1281", "pub", "priv") == {"t1281", "private"}
+    assert scoped(engine, "TASK-1281", "priv") == {"private"}
+    assert search(engine, "TASK-1281", caller()) == []
 
 
 def test_stored_vector_never_leaves_sql(engine):
     """Operator 2026-10-24: every bot gets content_tsv only if it never reaches a model."""
-    access = warm_policy_resolver(engine).resolve_sync(None)
-    searcher = CrossBotMessageSearcher(engine, lambda rows, _source: rows)
-    backend = PostgreSQLMessageMixin()
-    backend.engine = engine
-    backend._messages_table_name = "messages"
+    scopes = caller("pub", "priv"), operator(engine)
     with result_columns(engine) as columns:
-        rows = searcher.search_fts("TASK-1281", partitions=frozenset({"pub", "priv"}),
-                                   n_results=50, role_filter=None, sort_by="relevance",
-                                   since=None, until=None)
-        rows += searcher.search_operator("fts", "TASK-1281", OperatorMessageScope.from_access(access),
-                                         n_results=50, role_filter=None, sort_by="relevance",
-                                         since=None, until=None)
-        rows += backend.search_messages_by_text("TASK-1281", n_results=10,
-                                                exclude_recent_seconds=0, role_filter=None)
+        rows = [row for scope in scopes for row in search(engine, "TASK-1281 picked", scope)]
     assert {row["id"] for row in rows} == {"t1281", "private"}
     assert all("content_tsv" not in row for row in rows)
     assert_no_stored_vector(columns)
-
-
-def test_per_bot_text_search_runs_the_parsed_query(engine):
-    backend = PostgreSQLMessageMixin()
-    backend.engine = engine
-    backend._messages_table_name = "messages"
-    rows = backend.search_messages_by_text("TASK-1281", n_results=10, exclude_recent_seconds=0,
-                                           role_filter=None)
-    # Raw per-bot table: no partition filter here, so both rows match.
-    assert {row["id"] for row in rows} == {"t1281", "private"}
-    assert all(row["relevance"] > 0 for row in rows)
 
 
 @pytest.fixture
@@ -205,9 +192,7 @@ def test_scoped_fts_query_uses_the_stored_tsv_index(partitioned):
 
     event.listen(partitioned, "before_cursor_execute", capture)
     try:
-        searcher = CrossBotMessageSearcher(partitioned, lambda rows, _source: rows)
-        rows = searcher.search_fts("TASK-1281", partitions=frozenset({"pub"}), n_results=10,
-                                   role_filter=None, sort_by="relevance", since=None, until=None)
+        rows = search(partitioned, "picked", caller("pub"))
     finally:
         event.remove(partitioned, "before_cursor_execute", capture)
     assert [row["id"] for row in rows] == ["hit"]

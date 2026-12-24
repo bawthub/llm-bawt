@@ -41,6 +41,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field, SQLModel
 
+from ..utils.temporal import iso_utc
 from .image_deploy import parse_deployment
 
 
@@ -103,17 +104,6 @@ JOB_OPEN_STATES = (JOB_QUEUED, JOB_QUIESCING, JOB_DISPATCHING, JOB_ACCEPTED, JOB
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _iso_utc(value: datetime | None) -> str | None:
-    """Stable UTC ISO string. Pooled DB connections may carry different session
-    TimeZones, so the same instant can load as +00:00 or -04:00; serializing
-    un-normalized values makes ops snapshot hashes flap between reads."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).isoformat()
 
 
 def _new_id() -> str:
@@ -292,12 +282,12 @@ class OpsOperation(SQLModel, table=True):
             "execution_tag": self.execution_tag,
             "version": int(self.version or 1),
             "script_hash": self.script_hash,
-            "created_at": _iso_utc(self.created_at),
-            "updated_at": _iso_utc(self.updated_at),
+            "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
             "created_by": self.created_by,
             "updated_by": self.updated_by,
             "soft_deleted_at": (
-                _iso_utc(self.soft_deleted_at)
+                iso_utc(self.soft_deleted_at)
             ),
             "quiesce_enabled": bool(self.quiesce_enabled),
             "quiesce_timeout_seconds": int(self.quiesce_timeout_seconds or 0),
@@ -526,17 +516,17 @@ class OpsJob(SQLModel, table=True):
             "approval_request_id": self.approval_request_id,
             "state": self.state,
             "host_unit_name": self.host_unit_name,
-            "submitted_at": _iso_utc(self.submitted_at),
-            "dispatched_at": _iso_utc(self.dispatched_at),
-            "started_at": _iso_utc(self.started_at),
-            "finished_at": _iso_utc(self.finished_at),
+            "submitted_at": iso_utc(self.submitted_at),
+            "dispatched_at": iso_utc(self.dispatched_at),
+            "started_at": iso_utc(self.started_at),
+            "finished_at": iso_utc(self.finished_at),
             "exit_code": self.exit_code,
             "error_text": self.error_text,
             "idempotency_key": self.idempotency_key,
             "retry_count": int(self.retry_count or 0),
             "terminal": self.state in JOB_TERMINAL_STATES,
             "last_reconcile_at": (
-                _iso_utc(self.last_reconcile_at)
+                iso_utc(self.last_reconcile_at)
             ),
         }
         row["quiesce"] = _quiesce_api(self)
@@ -572,10 +562,10 @@ def _quiesce_phase(job: "OpsJob", receipt: dict[str, Any]) -> dict[str, Any]:
         fallback = "draining" if job.quiesce_gate_id is not None else "opening"
         name, since = stored.get("name") or fallback, stored.get("since")
     elif job.state in JOB_TERMINAL_STATES:
-        name, since = job.state, _iso_utc(job.finished_at)
+        name, since = job.state, iso_utc(job.finished_at)
     else:
         name = _STATE_PHASES.get(job.state, job.state)
-        since = _iso_utc(job.started_at if name == "running" and job.started_at else job.dispatched_at)
+        since = iso_utc(job.started_at if name == "running" and job.started_at else job.dispatched_at)
     return {"name": name, "since": since,
             "drained": sum(1 for member in roster if member.get("drained")),
             "total": len(roster), "observed_at": receipt.get("observed_at")}
@@ -590,7 +580,7 @@ def _open_deadline(job: "OpsJob") -> str | None:
     except (json.JSONDecodeError, TypeError, KeyError, ValueError):
         return None  # no readable snapshot: the driver fails the job; nothing to count down
     submitted = job.submitted_at if job.submitted_at.tzinfo else job.submitted_at.replace(tzinfo=timezone.utc)
-    return _iso_utc(submitted + timedelta(seconds=timeout))
+    return iso_utc(submitted + timedelta(seconds=timeout))
 
 
 def _quiesce_api(job: "OpsJob") -> dict[str, Any] | None:
@@ -620,7 +610,7 @@ def _quiesce_api(job: "OpsJob") -> dict[str, Any] | None:
     return {
         "scope": scope,
         "gate_id": job.quiesce_gate_id,
-        "deadline_at": _iso_utc(job.quiesce_deadline_at),
+        "deadline_at": iso_utc(job.quiesce_deadline_at),
         "open_deadline_at": _open_deadline(job),
         "phase": _quiesce_phase(job, receipt),
         "fence": fence,
@@ -647,7 +637,7 @@ class OpsOperationRevision(SQLModel, table=True):
         import json
         return {"operation_id": self.operation_id, "operation_slug": self.operation_slug,
                 "version": self.version, "actor": self.actor,
-                "recorded_at": _iso_utc(self.recorded_at),
+                "recorded_at": iso_utc(self.recorded_at),
                 "operation": json.loads(self.snapshot_json)}
 
 

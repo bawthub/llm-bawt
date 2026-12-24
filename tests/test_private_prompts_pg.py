@@ -202,7 +202,8 @@ def test_a_private_message_never_steers_even_when_asked(delivery_store):  # noqa
 def test_ordinary_history_reads_leave_out_private_sessions(delivery_store):  # noqa: F811
     from types import SimpleNamespace
 
-    from llm_bawt.memory.ownership import MemoryAuthority, OPERATOR_MEMORY_AUTHORITY, not_private_sql
+    from llm_bawt.memory.ownership import MemoryAuthority, OPERATOR_MEMORY_AUTHORITY
+    from llm_bawt.memory.read_scope import not_private_sql
     from llm_bawt.memory.postgresql import _sanitize_table_name
     from llm_bawt.service.routes.history_page_query import load_history_page
     from llm_bawt.service.routes.history_pages import _WindowAnchorNotFound, _load_window_via_sql

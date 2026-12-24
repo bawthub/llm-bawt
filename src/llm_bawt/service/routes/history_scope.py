@@ -1,10 +1,4 @@
-"""Owner and range rules shared by timeline, prompt, anchor and jump reads.
-
-Messages carry no user_id. A message is owned only if its session exists and
-that session has the exact (bot_id, non-null user_id). Legacy null/orphan rows
-are not assigned to a viewer by guesswork; they remain in legacy history until
-an explicit ownership migration. Never use message author as session ownership.
-"""
+"""Local-day and clock ranges shared by timeline, prompt, anchor and jump reads."""
 
 import re
 from datetime import date, datetime, time, timedelta, timezone
@@ -14,19 +8,6 @@ from fastapi import HTTPException
 
 MAX_TIMELINE_DAYS = 90
 MAX_TIMELINE_ANCHORS = 2000
-
-
-def owned_message_scope(alias: str = "m") -> str:
-    """Correlated predicate; caller binds :bot_id and :user_id.
-
-    Private sessions are never history (TASK-3968)."""
-    if alias != "m":
-        raise ValueError("Only fixed SQL alias 'm' is supported")
-    return (
-        "EXISTS (SELECT 1 FROM sessions owner "
-        "WHERE owner.id = m.session_id AND owner.bot_id = :bot_id "
-        "AND owner.user_id = :user_id AND NOT COALESCE(owner.is_private, FALSE))"
-    )
 
 
 def local_day_bounds(from_date: date, to_date: date, tz: str) -> tuple[float, float]:

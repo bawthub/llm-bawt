@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import DBAPIError
 
-from llm_bawt.mcp_server.message_search import CrossBotMessageSearcher
+from llm_bawt.bot_access import PartitionScope
 from llm_bawt.memory.message_store import ensure_message_parent_tables
 from llm_bawt.memory.message_tsv import (
     INDEX,
@@ -24,6 +24,7 @@ from llm_bawt.memory.message_tsv import (
     upgrade_message_tsv,
 )
 from llm_bawt.memory.postgresql import ensure_bot_partitions
+from llm_bawt.retrieval.ranked import CallerMessageScope, CrossBotMessageSearcher
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
 
@@ -65,6 +66,7 @@ def legacy(private_app_pg):
             content text NOT NULL, timestamp double precision NOT NULL,
             session_id text, author_entity_type text, author_entity_id text,
             PRIMARY KEY (bot_id, id)) PARTITION BY LIST (bot_id)"""))
+        conn.execute(text("CREATE TABLE sessions (id text, is_private boolean)"))
         conn.execute(text(f"CREATE INDEX {LEGACY_INDEX} ON messages "
                           "USING gin (to_tsvector('english', content))"))
         conn.execute(text(f"CREATE TABLE {ALPHA} PARTITION OF messages FOR VALUES IN ('alpha')"))
@@ -156,8 +158,8 @@ def scoped_plan(engine):
 
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        rows = CrossBotMessageSearcher(engine, lambda rows, _source: rows).search_fts(
-            "TASK-1281", partitions=frozenset({"alpha"}), n_results=10, role_filter=None,
+        rows = CrossBotMessageSearcher(engine, lambda rows, _source: rows).search(
+            "picked", CallerMessageScope((PartitionScope("alpha", "alpha", "global"),)), n_results=10, role_filter=None,
             sort_by="relevance", since=None, until=None)
     finally:
         event.remove(engine, "before_cursor_execute", capture)

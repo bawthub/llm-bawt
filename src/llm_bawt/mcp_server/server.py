@@ -34,9 +34,8 @@ from llm_bawt.memory.ownership import MemoryAuthority
 # across the tool_modules keep working byte-compatibly.
 from .registry import mcp  # noqa: F401 — re-exported for downstream tool modules
 from .bot_access_identity import BotAccessMiddleware
-from .agent_view import for_caller
+from .agent_view import for_agent
 from .history_owner import history_caller_user
-from .system_author_fence import fenced_system_author, is_system_author_request
 from mcp.types import ToolAnnotations
 
 if TYPE_CHECKING:
@@ -110,8 +109,7 @@ def _parse_timestamp(value: str | float | int | None) -> float | None:
 
 
 def _memory_caller_authority(bot_id: str, user_id: str | None = None) -> MemoryAuthority:
-    user = history_caller_user(bot_id, user_id, operator=True)
-    return MemoryAuthority(user_id=user, operator=user is None)
+    return MemoryAuthority(user_id=history_caller_user(bot_id, user_id))
 
 
 @mcp.tool(name="messages_search_all", annotations=ToolAnnotations(readOnlyHint=True))
@@ -151,7 +149,7 @@ async def search_all_messages(
     """
     logger.debug("MCP tool invoked: tools/search_all_messages")
     storage = _get_storage()
-    return for_caller(await storage.search_all_messages(
+    return for_agent(await storage.search_all_messages(
         query=query,
         n_results=n_results,
         role_filter=role_filter,
@@ -186,65 +184,6 @@ async def get_recent_context(
         authority=authority,
     )
     return {"messages": [m.to_dict() for m in messages]}
-
-
-@mcp.tool(name="messages_add")
-async def add_message(
-    role: str,
-    content: str,
-    bot_id: str = "default",
-    session_id: str | None = None,
-    timestamp: float | None = None,
-    message_id: str | None = None,
-    attachments: list[dict] | None = None,
-    reasoning: str | None = None,
-    user_id: str | None = None,
-    author_entity_type: str | None = None,
-    author_entity_id: str | None = None,
-) -> dict:
-    """Add a message to conversation history.
-
-    Args:
-        role: user, assistant, or system.
-        content: Message content.
-        bot_id: Bot namespace.
-        session_id: Optional session grouping.
-        message_id: Optional client-supplied UUID for the message.
-        attachments: TASK-222 — optional tiny JSONB ref list persisted on the
-            message row's ``attachments`` column, e.g.
-            ``[{"asset_id": "ma_xxx", "kind": "image"}]``. ``None`` leaves the
-            column at its default ``[]``.
-        user_id: TASK-284 — user namespace for resolving the active thread when
-            ``session_id`` is not supplied. Sessions are keyed (bot_id, user_id).
-
-    Returns:
-        Stored message dict.
-    """
-    logger.debug("MCP tool invoked: tools/add_message bot_id=%s role=%s", bot_id, role)
-    trusted = None
-    if is_system_author_request(author_entity_type):  # TASK-1807: service-only
-        trusted = fenced_system_author(author_entity_id, bot_id=bot_id)
-        author_entity_type = author_entity_id = None
-    from .bot_access import current_native_selected_constraint
-
-    storage = _get_storage()
-    constraint = current_native_selected_constraint()
-    message = await storage.add_message(
-        role=role,
-        content=content,
-        bot_id=bot_id,
-        session_id=session_id,
-        timestamp=timestamp,
-        message_id=message_id,
-        attachments=attachments,
-        reasoning=reasoning,
-        user_id=user_id,
-        author_entity_type=author_entity_type,
-        author_entity_id=author_entity_id,
-        trusted_author=trusted,
-        **({"_native_selected_owner": constraint} if constraint is not None else {}),
-    )
-    return message.to_dict()
 
 
 @mcp.tool(name="system_stats", annotations=ToolAnnotations(readOnlyHint=True))
@@ -308,18 +247,6 @@ async def ignore_messages_since_minutes(
     return await storage.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
-@mcp.tool(name="messages_forget")
-async def forget_messages(
-    bot_id: str = "default", count: int | None = None, minutes: int | None = None,
-    session_id: str | None = None,
-) -> dict:
-    """Ignore your newest messages (soft delete; restorable)."""
-    owner = _forget_owner(bot_id)
-    storage = _get_storage()
-    return await storage.forget_owned_messages(
-        bot_id=bot_id, user_id=owner, session_id=session_id, count=count, minutes=minutes)
-
-
 @mcp.tool(name="messages_get_by_id", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_message_by_id(
     bot_id: str = "default",
@@ -341,9 +268,10 @@ async def get_message_by_id(
         If either is > 0: {message, before: [...], after: [...]}.
         None if not found.
     """
+    user_id = history_caller_user(bot_id, None)
     storage = _get_storage()
-    return for_caller(await storage.get_message_by_id(
-        bot_id=bot_id, message_id=message_id, before=before, after=after,
+    return for_agent(await storage.get_message_by_id(
+        bot_id=bot_id, message_id=message_id, before=before, after=after, user_id=user_id,
     ))
 
 
@@ -352,44 +280,16 @@ async def ignore_message_by_id(
     bot_id: str = "default", message_id: str = "", user_id: str | None = None,
 ) -> bool:
     """Move a specific message to the forgotten table by ID (soft delete)."""
-    user_id = history_caller_user(bot_id, user_id, operator=True)
+    user_id = history_caller_user(bot_id, user_id)
     storage = _get_storage()
     return await storage.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
 
 
-@mcp.tool(name="messages_truncate_to_heard")
-async def truncate_message_to_heard(
-    bot_id: str = "default", message_id: str = "", char_offset: int = 0, user_id: str | None = None,
-) -> str | None:
-    """Cut a stored reply at a character offset (the part the user heard); TASK-2992."""
-    user_id = history_caller_user(bot_id, user_id, operator=True)
-    storage = _get_storage()
-    return await storage.truncate_message_to_heard(
-        bot_id=bot_id, message_id=message_id, char_offset=char_offset, user_id=user_id)
-
-
 @mcp.tool(name="messages_restore_ignored")
 async def restore_ignored_messages(bot_id: str = "default", user_id: str | None = None) -> int:
-    user_id = history_caller_user(bot_id, user_id, operator=True)
+    user_id = history_caller_user(bot_id, user_id)
     storage = _get_storage()
     return await storage.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
-
-
-@mcp.tool(name="messages_get_for_summary")
-async def get_messages_for_summary(
-    bot_id: str = "default", summary_id: str = "", user_id: str | None = None,
-) -> list[dict]:
-    """Get raw user/assistant messages referenced by a summary row."""
-    user_id = history_caller_user(bot_id, user_id, operator=True)
-    storage = _get_storage()
-    return await storage.get_messages_for_summary(bot_id=bot_id, summary_id=summary_id, user_id=user_id)
-
-
-@mcp.tool(name="messages_mark_recalled")
-async def mark_messages_recalled(bot_id: str = "default", message_ids: list[str] | None = None) -> int:
-    """Mark messages as recalled from summary expansion."""
-    storage = _get_storage()
-    return await storage.mark_messages_recalled(bot_id=bot_id, message_ids=message_ids)
 
 
 @mcp.tool(name="messages_get", annotations=ToolAnnotations(readOnlyHint=True))
@@ -401,13 +301,8 @@ async def get_messages(
     summaries_only: bool = False,
     exclude_summarized: bool = False,
     user_id: str | None = None,
-    context_budget_tokens: int | None = None,
-    context_summary_limit: int | None = None,
 ) -> list[dict]:
     """Get messages for building context windows.
-
-    ``context_budget_tokens`` returns only the newest slice a seed of that
-    token budget can use, with at most ``context_summary_limit`` summaries.
 
     TASK-284: pass ``session_id`` to scope the read to one durable thread's
     transcript (direct-table read). Omit it for the existing summary-aware
@@ -416,41 +311,17 @@ async def get_messages(
     ``exclude_summarized`` drops already-summarized bubbles from a session-scoped
     read so raw and summary rows stay disjoint (no double-loading).
     """
-    user_id = history_caller_user(bot_id, user_id, operator=True)
+    user_id = history_caller_user(bot_id, user_id)
     logger.debug(
         "MCP tool invoked: tools/get_messages bot_id=%s session_id=%s summaries_only=%s excl_summ=%s",
         bot_id, session_id, summaries_only, exclude_summarized,
     )
     storage = _get_storage()
-    return for_caller(await storage.get_messages(
+    return for_agent(await storage.get_messages(
         bot_id=bot_id, since_seconds=since_seconds, limit=limit,
         session_id=session_id, summaries_only=summaries_only,
         exclude_summarized=exclude_summarized, user_id=user_id,
-        context_budget_tokens=context_budget_tokens,
-        context_summary_limit=context_summary_limit,
     ))
-
-
-@mcp.tool(name="messages_clear")
-async def clear_messages(bot_id: str = "default", user_id: str | None = None) -> int:
-    """Delete your messages for a bot."""
-    user_id = history_caller_user(bot_id, user_id, operator=True)
-    logger.debug("MCP tool invoked: tools/clear_messages bot_id=%s", bot_id)
-    storage = _get_storage()
-    if user_id is None:
-        return await storage.clear_all_messages(bot_id=bot_id)
-    return await storage.clear_messages(bot_id=bot_id, user_id=user_id)
-
-
-@mcp.tool(name="messages_remove_last_partial")
-async def remove_last_message_if_partial(
-    bot_id: str = "default", role: str = "assistant", user_id: str | None = None,
-) -> bool:
-    """Remove your newest message if its role matches."""
-    user_id = history_caller_user(bot_id, user_id)
-    logger.debug("MCP tool invoked: tools/remove_last_message_if_partial bot_id=%s role=%s", bot_id, role)
-    storage = _get_storage()
-    return await storage.remove_last_message_if_partial(bot_id=bot_id, role=role, user_id=user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +331,6 @@ async def remove_last_message_if_partial(
 from .session_tools import (  # noqa: E402,F401
     close_session,
     get_active_session,
-    get_or_create_active_session,
     get_session,
     list_sessions,
     rotate_session,

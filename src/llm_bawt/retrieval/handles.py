@@ -1,7 +1,7 @@
 """Owner-bound, expiring handles with a typed payload (TASK-1323 §5.3).
 
-The ownership/TTL/capacity pattern of ``recall/handles.py``, generalized to any
-frozen payload. Payloads hold intent and served identities, never content.
+One store for ``messages_find``, ``messages_context`` and ``context_recall``.
+Payloads are frozen and hold intent and served identities, never content.
 The store is in-process: after a restart, and for another owner, every key
 reads as expired, the same as an unknown key.
 """
@@ -17,7 +17,8 @@ from typing import Callable, Generic, TypeVar
 
 T = TypeVar("T")
 
-Owner = tuple[str, str]  # (bot_id, user_id) from the trusted caller
+# From the trusted caller: (bot_id, user_id), plus the session for recall.
+Owner = tuple[str, ...]
 
 
 class HandleExpired(LookupError):

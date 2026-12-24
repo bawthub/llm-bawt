@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from cryptography.fernet import Fernet
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access import service as service_codec
-from llm_bawt.bot_access.service import SERVICE_HEADER, open_service_capability
+from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal, open_service_capability
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.mcp_server import bot_access_identity, schedule_tools
 from llm_bawt.service.prompt_schedule_identity import CREATE_PURPOSE, create_invocation
@@ -33,6 +34,29 @@ class Tags:
         return bot in self.private
 
 
+@pytest.mark.parametrize("change", ["tool", "args", "purpose", "expired", "garbage"])
+def test_service_proof_is_purpose_expiry_and_invocation_bound(monkeypatch, change):
+    signer = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(service_codec, "_get_fernet", lambda: signer)
+    name, arguments = "schedule", {"bot_id": "byte"}
+    token = ServicePrincipal("byte", "owner").mint(name, arguments)
+    assert open_service_capability(token, name, arguments).bot_id == "byte"
+    if change == "tool":
+        name = "other"
+    elif change == "args":
+        arguments = {"bot_id": "al"}
+    elif change == "garbage":
+        token = "not-a-proof"
+    else:
+        body = signer.decrypt(token.encode())
+        if change == "purpose":
+            token = signer.encrypt(json.dumps({**json.loads(body), "purpose": "task-turn"}).encode()).decode()
+        else:
+            token = signer.encrypt_at_time(body, int(time.time()) - 121).decode()
+    with pytest.raises(BotAccessError, match="caller_unavailable"):
+        open_service_capability(token, name, arguments)
+
+
 class Response:
     def __init__(self, status, payload):
         self.status_code, self._payload = status, payload
@@ -48,8 +72,7 @@ def rig(monkeypatch):
     state = SimpleNamespace(caller=SimpleNamespace(bot_id="byte", user_id="owner"), tags=Tags(),
                             calls=[], schedules={})
 
-    def trusted_caller(name, arguments):
-        assert name == "schedule_wakeup"
+    def trusted_caller():
         if isinstance(state.caller, Exception):
             raise state.caller
         return state.caller

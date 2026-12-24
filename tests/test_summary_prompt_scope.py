@@ -10,17 +10,16 @@ from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.memory.summarization import (
     Session,
-    compress_structured_summary_text,
     is_summary_low_quality,
     summarize_session_with_client,
-    summarize_session_with_llm,
 )
+from llm_bawt.memory.summarization_batch import summarize_sessions_with_client
 from llm_bawt.prompt_registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
 )
-from llm_bawt.service.routes import history_summaries, prompts
+from llm_bawt.service.routes import prompts
 from llm_bawt.service.schemas import PromptTemplateUpsertRequest
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.utils.context_selection import compact_summary
 
 
 @pytest.fixture
@@ -35,6 +34,7 @@ def resolver(monkeypatch):
     result.store = store
     result.config = None
     monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", lambda cfg: result)
+    monkeypatch.setattr("llm_bawt.memory.summarization_batch.PromptResolver", lambda cfg: result)
     monkeypatch.setattr(prompts, "PromptResolver", lambda cfg: result)
     monkeypatch.setattr(prompts, "get_service", lambda: SimpleNamespace(config=None))
     yield result
@@ -55,7 +55,6 @@ def seed(resolver):
         ("history.summarization.batch", "{sessions_blob}"),
         ("history.summarization.system", ""),
         ("history.summarization.batch.system", ""),
-        ("history.summarization.revision.system", ""),
     ):
         for scope_type, scope_id, label in (("global", "*", "GLOBAL"), ("bot", "scoped-bot", "BOT")):
             resolver.store.upsert(
@@ -65,28 +64,18 @@ def seed(resolver):
 
 
 @pytest.mark.parametrize("bot_id,label", [("scoped-bot", "BOT"), ("other-bot", "GLOBAL"), (None, "GLOBAL")])
-@pytest.mark.parametrize("path", ["client", "http"])
-def test_single_summary_and_system_use_bot_scope_with_global_fallback(resolver, monkeypatch, bot_id, label, path):
+def test_single_summary_and_system_use_bot_scope_with_global_fallback(resolver, bot_id, label):
     seed(resolver)
-    if path == "client":
-        client = MagicMock()
-        client.query.return_value = "Summary: retained API config."
-        assert summarize_session_with_client(session(), client, bot_id=bot_id)
-        sent = client.query.call_args.kwargs["messages"]
-        system, user = sent[0].content, sent[1].content
-    else:
-        post = MagicMock()
-        post.return_value.json.return_value = {"content": "Summary: retained API config."}
-        monkeypatch.setattr("llm_bawt.memory.summarization.httpx.post", post)
-        assert summarize_session_with_llm(session(), bot_id=bot_id)
-        sent = post.call_args.kwargs["json"]
-        system, user = sent["system"], sent["prompt"]
+    client = MagicMock()
+    client.query.return_value = "Summary: retained API config."
+    assert summarize_session_with_client(session(), client, bot_id=bot_id)
+    sent = client.query.call_args.kwargs["messages"]
+    system, user = sent[0].content, sent[1].content
     assert system.startswith(f"{label}:history.summarization.system")
     assert user.startswith(f"{label}:history.summarization.single")
     assert "Keep API config and TASK-1234." in user
 
 
-@pytest.mark.parametrize("path", ["client", "http", "route"])
 @pytest.mark.parametrize("content,accepted", [
     ("Summary: Fixed KeyError: missing session after a configuration change.", True),
     ("Summary: Diagnosed CUDA error: out of memory and reduced the batch size.", True),
@@ -100,66 +89,40 @@ def test_single_summary_and_system_use_bot_scope_with_global_fallback(resolver, 
     ("Exceed context window", False),
     ("Out of memory", False),
 ])
-def test_summary_error_mentions_are_not_provider_failures(resolver, monkeypatch, path, content, accepted):
+def test_summary_error_mentions_are_not_provider_failures(resolver, content, accepted):
     seed(resolver)
-    if path == "client":
-        client = MagicMock()
-        client.query.return_value = content
-        result = summarize_session_with_client(session(), client)
-    elif path == "http":
-        post = MagicMock()
-        post.return_value.json.return_value = {"content": content}
-        monkeypatch.setattr("llm_bawt.memory.summarization.httpx.post", post)
-        result = summarize_session_with_llm(session())
-    else:
-        client = MagicMock()
-        client.query.return_value = content
-        config = SimpleNamespace(
-            SUMMARIZATION_QUALITY_RETRY=False,
-            resolve_summarization_job=lambda: {"model": "fixture-model"},
-            get_model_context_window=lambda alias: 32000,
-            get_model_max_tokens=lambda alias: 4096,
-        )
-        service = SimpleNamespace(config=config, _get_background_client=lambda **kw: (client, "fixture-model"))
-        summarize, _batch, _chunk = history_summaries._build_summary_callable(service, "scoped-bot")
-        result = summarize(session())
-    expected = content.strip() if accepted else None
-    if path == "route" and accepted:
-        expected = compress_structured_summary_text(expected, source_session=session())
-    assert result == expected
+    client = MagicMock()
+    client.query.return_value = content
+    assert summarize_session_with_client(session(), client) == (content.strip() if accepted else None)
 
 
 @pytest.mark.parametrize("bot_id,label", [("scoped-bot", "BOT"), ("other-bot", "GLOBAL")])
-def test_route_single_batch_and_revision_share_scope(resolver, monkeypatch, bot_id, label):
+def test_batch_uses_bot_scope(resolver, bot_id, label):
     seed(resolver)
     client = MagicMock()
-    config = SimpleNamespace(
-        SUMMARIZATION_QUALITY_RETRY=True,
-        resolve_summarization_job=lambda: {"model": "fixture-model"},
-        get_model_context_window=lambda alias: 32000,
-        get_model_max_tokens=lambda alias: 4096,
-    )
-    service = SimpleNamespace(config=config, _get_background_client=lambda **kw: (client, "fixture-model"))
-    client.query.side_effect = ["Summary: first.", "Summary: revised."]
-    # The callable imports quality checking locally; drive its retry deterministically.
-    quality = MagicMock(side_effect=[True, False])
-    monkeypatch.setattr("llm_bawt.memory.summarization.is_summary_low_quality", quality)
-    # Rebuild to pick up the quality checker at its import boundary.
-    single, batch, _ = history_summaries._build_summary_callable(service, bot_id)
-    assert single(session()) == "Summary: revised."
-    first, revision = client.query.call_args_list
-    assert first.kwargs["messages"][0].content.startswith(f"{label}:history.summarization.system")
-    assert first.kwargs["messages"][1].content.startswith(f"{label}:history.summarization.single")
-    assert revision.kwargs["messages"][0].content.startswith(f"{label}:history.summarization.revision.system")
-    client.reset_mock(side_effect=True)
     client.query.return_value = '{"summaries":[{"session_index":1,"summary":"Retain API config for TASK-1234."}]}'
-    quality.side_effect = None
-    quality.return_value = False
-    assert batch([session()]) == {1: "Summary: Retain API config for TASK-1234."}
+    config = SimpleNamespace(get_model_max_tokens=lambda alias: 4096)
+    assert summarize_sessions_with_client(
+        [session()], client, config, bot_id=bot_id, model_alias="fixture-model", max_prompt_tokens=20000,
+    ) == {1: "Summary: Retain API config for TASK-1234."}
     sent = client.query.call_args.kwargs["messages"]
     assert sent[0].content.startswith(f"{label}:history.summarization.batch.system")
     assert sent[1].content.startswith(f"{label}:history.summarization.batch")
     assert "Keep API config and TASK-1234." in sent[1].content
+
+
+def test_batch_drops_vague_and_out_of_range_items_and_retries_non_json(resolver):
+    client = MagicMock()
+    client.query.side_effect = ["not json", (
+        '{"summaries":[{"session_index":1,"summary":"Hi."},{"session_index":9,"summary":"Nobody asked."},'
+        '{"session_index":2,"summary":"Retain API config for TASK-1234.","cross_session_links":"Session 1"}]}')]
+    result = summarize_sessions_with_client(
+        [session(), session()], client, SimpleNamespace(get_model_max_tokens=lambda alias: 4096),
+        bot_id="scoped-bot", model_alias="fixture-model", max_prompt_tokens=20000)
+    assert list(result) == [2]
+    assert "Cross-session links: Session 1" in result[2]
+    first, retry = client.query.call_args_list
+    assert "response_format" in first.kwargs and "response_format" not in retry.kwargs
 
 
 def test_scoped_listing_author_versions_and_reset_leave_global_untouched(resolver):
@@ -175,7 +138,7 @@ def test_scoped_listing_author_versions_and_reset_leave_global_untouched(resolve
     index = prompts.list_prompts_index(
         category=None, scope_type="bot", scope_id="scoped-bot", include_defaults=False,
     )
-    assert len(index.prompts) == 5
+    assert len(index.prompts) == 4
     assert all(p.scope_type == "bot" and p.scope_id == "scoped-bot" for p in index.prompts)
     saved = prompts.upsert_prompt(key, PromptTemplateUpsertRequest(
         body="Edited {messages}", scope_type="bot", scope_id="scoped-bot", updated_by="second-author",
@@ -193,16 +156,9 @@ def test_scoped_listing_author_versions_and_reset_leave_global_untouched(resolve
 @pytest.mark.parametrize("key,expected", [
     ("history.summarization.system", "You are a helpful assistant that summarizes conversations concisely."),
     ("history.summarization.batch.system", "You are a helpful assistant that summarizes conversations with strict JSON output."),
-    ("history.summarization.revision.system", "You are a precise summarizer. Avoid generic phrasing and preserve concrete facts."),
 ])
 def test_registered_system_defaults_preserve_previous_bytes(resolver, key, expected):
     assert resolver.render(key=key, variables={}, scope_type="bot", scope_id="unconfigured-bot") == expected
-
-
-def compact(text, enabled=True):
-    manager = HistoryManager.__new__(HistoryManager)
-    manager._setting = lambda key, default: enabled
-    return manager._compact_summary_content(text)
 
 
 @pytest.mark.parametrize("marker", ["N/A", "None", "None stated", "not applicable", "Not stated.", " - N/A"])
@@ -212,8 +168,8 @@ def test_context_compaction_drops_only_optional_placeholder_sections(marker, mul
     text = "Summary: Keep the API config.\n" + "\n".join(
         f"{label}:{sep}{marker}" for label in ("Key Details", "Intent", "Tone", "Open Loops")
     )
-    assert compact(text) == "Keep the API config."
-    assert compact(text, enabled=False) == text
+    assert compact_summary(text) == "Keep the API config."
+    assert compact_summary(text, enabled=False) == text
 
 
 def test_compaction_keeps_concrete_none_statements_and_metadata():
@@ -222,7 +178,7 @@ def test_compaction_keeps_concrete_none_statements_and_metadata():
         "Key Details: None of the 12 tests failed.\nIntent: Keep the old default.\n"
         "Open Loops: None of the clients have deployed the new config."
     )
-    result = compact(text)
+    result = compact_summary(text)
     assert "On 2026-10-28" in result
     assert "Details: None of the 12 tests failed." in result
     assert "Intent: Keep the old default." in result

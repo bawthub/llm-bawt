@@ -54,10 +54,10 @@ def _now() -> datetime:
     return datetime.now(dt_timezone.utc)
 
 
-def _caller(arguments: dict):
+def _caller():
     from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller("schedule_wakeup", arguments)
+        caller = trusted_caller()
     except BotAccessError:
         return None
     if caller is None or not caller.bot_id or not caller.user_id:
@@ -215,11 +215,7 @@ async def schedule_wakeup(
     once on recovery. Reusing idempotency_key returns the original.
     list / cancel(schedule_id): wake-ups you created or that target you.
     """
-    arguments = {"action": action, "message": message, "target_bot_id": target_bot_id, "at": at,
-                 "in_minutes": in_minutes, "cron": cron, "timezone": timezone,
-                 "task_id": task_id, "label": label, "idempotency_key": idempotency_key,
-                 "schedule_id": schedule_id}
-    caller = _caller(arguments)
+    caller = _caller()
     if caller is None:
         return _error("unauthorized", "a signed bot turn is required")
     bot, user = caller.bot_id.strip().lower(), caller.user_id.strip().lower()

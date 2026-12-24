@@ -130,12 +130,6 @@ def test_app_key_header(monkeypatch):
     assert mcp.app_key_header() == {}
 
 
-def test_client_transport_sends_app_key(monkeypatch):
-    from llm_bawt.mcp_server import client_transport
-
-    assert "app_key_header()" in open(client_transport.__file__).read()
-
-
 def test_standalone_attaches_store_and_failure_stays_closed(monkeypatch):
     from llm_bawt.api_auth import wiring
 

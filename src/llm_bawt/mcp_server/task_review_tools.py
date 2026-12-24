@@ -326,26 +326,12 @@ async def _record_review(
         payload["targetRevision"] = target_revision
     if idempotency_key is not None:
         payload["idempotencyKey"] = idempotency_key
-    signed_arguments = {
-        "task_id": task_id, "stage": stage, "verdict": verdict, "body": body,
-        "bot_id": bot_id, "target_revision": target_revision,
-        "idempotency_key": idempotency_key,
-    }
-    # New arguments are named only when sent, so existing callers'
-    # invocation hash is unchanged.
     if findings is not None:
         payload["findings"] = [_finding_payload(finding) for finding in findings]
-        signed_arguments["findings"] = findings
-    if recheck:
-        signed_arguments["rechecks_review_id"] = rechecks_review_id
-    if resolutions is not None:
-        signed_arguments["resolutions"] = resolutions
-    if deferrals is not None:
-        signed_arguments["deferrals"] = deferrals
     # TASK-1249: models come from the caller's signed turn, never from
     # arguments or the body. A bad or foreign credential is refused.
     try:
-        turn = signed_review_turn(bot_id, signed_arguments)
+        turn = signed_review_turn(bot_id)
     except BotAccessError as error:
         return {"error": error.code}
     if recheck and turn is None:
@@ -420,13 +406,8 @@ async def resolve_review_finding(
     """
     if not bot_id.strip():
         return {"error": "bot_id is required for review attribution"}
-    signed_arguments = {
-        "task_id": task_id, "review_id": review_id, "finding_id": finding_id,
-        "resolution": resolution, "bot_id": bot_id, "revision": revision,
-        "task": task, "note": note,
-    }
     try:
-        turn = signed_review_turn(bot_id, signed_arguments, tool="tasks_reviews_resolve_finding")
+        turn = signed_review_turn(bot_id)
     except BotAccessError as error:
         return {"error": error.code}
     if turn is None:

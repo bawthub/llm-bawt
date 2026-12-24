@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy import bindparam, text
 
 from .turn_admission import SIDE_LANE, classify_target, lock_target
+from ..utils.temporal import iso_utc
 from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
@@ -114,19 +115,13 @@ def side_running(conn, bot_id: str) -> bool:
     return not classify_target(conn, bot_id, exclude_turn_id=None, lane=SIDE_LANE).idle
 
 
-def _iso(value: Any) -> str | None:
-    if value is None or isinstance(value, str):
-        return value
-    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
-
-
 def _view(row: Mapping[str, Any], *, running: bool) -> dict:
     ended = row["meta"].get(SIDE_ENDED_AT)
     return {
         "session_id": str(row["id"]), "bot_id": row["bot_id"], "user_id": row["user_id"],
         "status": "ended" if ended else "open", "running": running and not ended,
         "parent_session_id": row["meta"].get(SIDE_OF),
-        "started_at": _iso(row["started_at"]), "ended_at": ended or None,
+        "started_at": iso_utc(row["started_at"]), "ended_at": ended or None,
     }
 
 

@@ -35,11 +35,6 @@ SYSTEM_AUTHORS: Mapping[str, str] = MappingProxyType({
 })
 
 
-def is_setup_orientation(author: Mapping[str, Any]) -> bool:
-    return (author.get("entity_type") == "system"
-            and author.get("entity_id") == SETUP_ORIENTATION_AUTHOR_ID)
-
-
 def not_setup_orientation_sql(alias: str) -> str:
     """Exclude the internal cue from display queries, not from turn history.
 
@@ -164,67 +159,6 @@ def require_system_author(author: object) -> AuthorReference:
     if not isinstance(author, AuthorReference) or author.entity_type != "system":
         raise ValueError("trusted author must be a system author")
     return AuthorReference.system(author.entity_id or "")
-
-
-class EffectiveAuthorRule:
-    """Retrieval authority, deliberately separate from legacy display hydration.
-
-    One CASE template renders two fixed, trusted modes; neither accepts caller
-    SQL. Outputs are ``'bot'``, ``'user'``, ``'delivery'`` or NULL (unknown).
-
-    ``sql_case`` (scoped): callers bind the canonical partition bot, trusted
-    session user, and CURRENT public author set. The surrounding scope
-    compiler supplies the canonical session/user join.
-
-    ``operator_case()`` (TASK-1301, operator search): the bot branch compares
-    against fixed alias ``p.bot_id``, the canonical slug of the message's
-    partition from the positive policy map (``m.bot_id = p.partition``), so
-    session-less rows still classify. The human branch compares the explicit
-    user author to ``s.user_id`` from a LEFT session join bound to
-    ``s.id = m.session_id AND s.bot_id = p.bot_id``, with no trusted-user pin;
-    a missing or foreign session yields NULL rather than human authority.
-    The delivery branch keeps the bound ``:authority_authors`` set.
-    """
-
-    _CASE_TEMPLATE = """
-        CASE
-          WHEN m.role = 'assistant' AND (
-            (COALESCE(m.author_entity_type, '') = ''
-             AND COALESCE(m.author_entity_id, '') = '')
-            OR (m.author_entity_type = 'bot' AND m.author_entity_id = {bot})
-          ) THEN 'bot'
-          WHEN m.role = 'user' AND m.author_entity_type = 'user'
-            AND m.author_entity_id = s.user_id{user_pin} THEN 'user'
-          WHEN m.role = 'user' AND m.author_entity_type = 'bot'
-            AND m.author_entity_id = ANY(CAST(:authority_authors AS text[])) THEN 'delivery'
-        END
-    """
-
-    sql_case = _CASE_TEMPLATE.format(
-        bot=":authority_bot",
-        user_pin="\n            AND m.author_entity_id = :authority_user",
-    )
-    _operator_case = _CASE_TEMPLATE.format(bot="p.bot_id", user_pin="")
-    _aggregate_case = _CASE_TEMPLATE.format(
-        bot="p.bot_id",
-        user_pin="\n            AND m.author_entity_id = :authority_user",
-    )
-
-    @classmethod
-    def operator_case(cls) -> str:
-        """The operator-mode rendering of the same template (see class doc)."""
-        return cls._operator_case
-
-    @classmethod
-    def aggregate_case(cls) -> str:
-        """``sql_case`` over many partitions at once (TASK-1323 ``messages_find``).
-
-        The bot branch compares against ``p.bot_id`` (the canonical slug the
-        positive policy maps to ``m.bot_id = p.partition``); the human branch
-        keeps the trusted ``:authority_user`` pin; deliveries keep the bound
-        ``:authority_authors`` set.
-        """
-        return cls._aggregate_case
 
 
 class LegacyAuthorResolver:

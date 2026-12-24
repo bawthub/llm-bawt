@@ -13,8 +13,9 @@ import pytest
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver, TrustedCaller
 from llm_bawt.bot_access.context import bind_bot_access
-from llm_bawt.mcp_server import message_search, storage_search
+from llm_bawt.mcp_server import storage_search
 from llm_bawt.mcp_server.storage_search import StorageSearchMixin
+from llm_bawt.retrieval import ranked
 
 ROWS = [{"slug": "public-fixture", "include_in_global_search": True},
         {"slug": "private_fixture", "include_in_global_search": False}]
@@ -41,11 +42,11 @@ class _Searcher:
     def __init__(self, _engine, _hydrate):
         pass
 
-    def search_fts(self, query, **kwargs):
-        _Searcher.calls.append(kwargs)
+    def search(self, query, scope, **kwargs):
+        _Searcher.calls.append(scope.params)
         if _Searcher.fail:
             raise RuntimeError("backend details")
-        return [{"id": p, "source": p} for p in sorted(kwargs["partitions"])]
+        return [{"id": bot, "source": bot} for bot in scope.params["bots"]]
 
 
 class _Rows:
@@ -83,7 +84,7 @@ class _Engine:
 def _fakes(monkeypatch):
     _Resolver.calls, _Searcher.calls, _Searcher.fail = [], [], False
     monkeypatch.setattr(storage_search, "BotPolicyResolver", _Resolver)
-    monkeypatch.setattr(message_search, "CrossBotMessageSearcher", _Searcher)
+    monkeypatch.setattr(ranked, "CrossBotMessageSearcher", _Searcher)
 
 
 def make_storage(engine=None):
@@ -100,7 +101,7 @@ def run(coro):
 def test_unbound_message_search_uses_a_fresh_no_caller_policy():
     rows = run(make_storage().search_all_messages("TASK-1281"))
     assert _Resolver.calls == [None]
-    assert _Searcher.calls[0]["partitions"] == frozenset({"publicfixture"})
+    assert _Searcher.calls[0]["partitions"] == ["publicfixture"]
     # Sources come back as canonical slugs, not partition names.
     assert [row["source"] for row in rows] == ["public-fixture"]
 
@@ -110,7 +111,7 @@ def test_bound_access_is_used_and_policy_is_not_reread(monkeypatch):
     access = BotPolicyResolver._compile(ROWS, TrustedCaller("private_fixture", "user_a", "service"))
     with bind_bot_access(access):
         rows = run(make_storage().search_all_messages("query"))
-    assert _Searcher.calls[0]["partitions"] == frozenset({"publicfixture", "private_fixture"})
+    assert set(_Searcher.calls[0]["partitions"]) == {"publicfixture", "private_fixture"}
     assert {row["source"] for row in rows} == {"public-fixture", "private_fixture"}
 
 
@@ -134,7 +135,7 @@ def test_protected_or_unknown_bot_filter_is_denied(bot_id):
 
 def test_bot_filter_narrows_to_one_partition():
     run(make_storage().search_all_messages("query", bot_id="Public-Fixture"))
-    assert _Searcher.calls[0]["partitions"] == frozenset({"publicfixture"})
+    assert _Searcher.calls[0]["partitions"] == ["publicfixture"]
 
 
 def test_search_failure_is_unavailable_not_an_empty_match():

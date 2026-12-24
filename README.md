@@ -77,7 +77,7 @@ These are the endpoints BawtHub depends on most:
   harness cascade filters. The alias-keyed `/v1/models/definitions/*` routes
   remain as a guarded compatibility surface during cutover.
 - `GET /v1/bots` and `/v1/bots/{slug}/profile` — bot registry and config
-- `GET /v1/history`, `/v1/history/around`, `/v1/history/search` — thread history
+- `GET /v1/history`, `/v1/history/around`, `POST /v1/history/search_all` — thread history and message search
 - `GET/POST /v1/memory/*` — semantic memory operations
 - `GET/PATCH /v1/profiles/*` — user and bot profiles
 - `POST /v1/tasks` and `GET /v1/tasks/{task_id}` — agent task pipeline entrypoints

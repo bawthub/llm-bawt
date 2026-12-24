@@ -980,7 +980,7 @@ async def _add_task_titles(states: dict[str, dict]) -> None:
         task["title"] = match.get("title") if isinstance(match, dict) else None
 
 
-def _discovery_caller(arguments: dict) -> tuple[str | None, str | None]:
+def _discovery_caller() -> tuple[str | None, str | None]:
     """(signed caller bot, its signed turn id) for discovery (TASK-1249).
 
     No credential is anonymous: (None, None). A supplied but bad or
@@ -989,7 +989,7 @@ def _discovery_caller(arguments: dict) -> tuple[str | None, str | None]:
     from .bot_access_identity import trusted_caller
     from .task_association import current_task_turn_context
 
-    caller = trusted_caller("bots_list_available", arguments)
+    caller = trusted_caller()
     if caller is None:
         return None, None
     if caller.kind != "turn":
@@ -1256,9 +1256,7 @@ async def list_available_bots(
     """
     from llm_bawt.bot_location import location_runtimes, read_locations
 
-    caller, turn_id = _discovery_caller(
-        {"tag": tag, "capability": capability, "include_state": include_state,
-         "location": location, "detail": detail, "recent_work": recent_work})
+    caller, turn_id = _discovery_caller()
     # Policy first: a profile created after the snapshot is unknown, so hidden.
     access = await _policy_resolver().resolve()
     wanted = None

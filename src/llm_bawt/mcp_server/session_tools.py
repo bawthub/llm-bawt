@@ -43,16 +43,6 @@ async def get_active_session(
     return await _get_storage().get_active_session(bot_id=bot_id, user_id=user_id)
 
 
-@mcp.tool(name="sessions_get_or_create_active")
-async def get_or_create_active_session(
-    bot_id: str, user_id: str | None = None,
-) -> str:
-    """Return the active thread id for a (bot, user), creating one if absent."""
-    return await _get_storage().get_or_create_active_session(
-        bot_id=bot_id, user_id=user_id,
-    )
-
-
 @mcp.tool(name="sessions_rotate")
 async def rotate_session(
     bot_id: str, user_id: str | None = None,

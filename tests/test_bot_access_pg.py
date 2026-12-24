@@ -71,7 +71,7 @@ def test_session_get_close_owner_is_bound_in_sql(rig):
 
 
 @pytest.mark.asyncio
-async def test_userless_service_session_storage_filters_without_losing_bot_owner(rig):
+async def test_session_storage_refuses_a_userless_caller_and_filters_by_the_bound_user(rig):
     from llm_bawt.bot_access.context import bind_bot_access
     from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
@@ -93,26 +93,25 @@ async def test_userless_service_session_storage_filters_without_losing_bot_owner
     storage = Storage()
     access = warm_policy_resolver(rig.engine).resolve_sync(TrustedCaller("private_fixture", None, "service"))
     with bind_bot_access(access):
-        assert (await storage.get_session("priv", "private_fixture"))["user_id"] == "user_a"
-        assert await storage.get_session("pub", "private_fixture") is None
-        assert await storage.close_session("pub", "private_fixture") is False
-        assert {r["id"] for r in await storage.list_sessions("private_fixture")} == {"priv", "priv_b"}
-        assert [r["id"] for r in await storage.list_sessions("private_fixture", user_id="user_b")] == ["priv_b"]
-        assert await storage.close_session("priv", "private_fixture") is True
-        for operation in (storage.get_session, storage.close_session):
+        # Its own bot included: no caller reads or closes a thread for nobody.
+        for session, bot in [("priv", "private_fixture"), ("pub", "public-fixture")]:
+            for operation in (storage.get_session, storage.close_session):
+                with pytest.raises(BotAccessError, match="access_denied"):
+                    await operation(session, bot)
             with pytest.raises(BotAccessError, match="access_denied"):
-                await operation("pub", "public-fixture")
-        with pytest.raises(BotAccessError, match="access_denied"):
-            await storage.list_sessions("public-fixture")
+                await storage.list_sessions(bot)
         with pytest.raises(BotAccessError):
             await storage.list_sessions("")
     bound = warm_policy_resolver(rig.engine).resolve_sync(TrustedCaller("private_fixture", "user_b", "service"))
     with bind_bot_access(bound):
         assert await storage.get_session("priv", "private_fixture") is None
         assert await storage.close_session("priv", "private_fixture") is False
+        assert (await storage.get_session("priv_b", "private_fixture"))["user_id"] == "user_b"
+        assert await storage.get_session("pub", "private_fixture") is None
         assert [r["id"] for r in await storage.list_sessions("private_fixture")] == ["priv_b"]
         with pytest.raises(BotAccessError, match="access_denied"):
             await storage.list_sessions("private_fixture", user_id="user_a")
+        assert await storage.close_session("priv_b", "private_fixture") is True
 
 
 def test_delivery_participant_predicate_precedes_limit_and_receipt_materialization(rig):

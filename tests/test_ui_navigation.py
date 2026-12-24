@@ -186,8 +186,7 @@ def test_ack_refuses_another_user_bot_or_unknown_request():
 def _caller(monkeypatch, caller=None, error=False):
     from llm_bawt.mcp_server import bot_access_identity
 
-    def trusted(name, arguments):
-        assert name == "ui_navigate"
+    def trusted():
         if error:
             raise BotAccessError("caller_unavailable")
         return caller

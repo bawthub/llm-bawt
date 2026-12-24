@@ -393,7 +393,7 @@ def tool(pg, monkeypatch):
 def _caller(monkeypatch, caller=None, error=False):
     from llm_bawt.mcp_server import bot_access_identity
 
-    def trusted(name, arguments):
+    def trusted():
         if error:
             raise BotAccessError("caller_unavailable")
         return caller
@@ -687,22 +687,6 @@ def test_tool_revise_refusals_are_clear(tool, pg, monkeypatch):
     error = _run(bot_id="vex", title="t", content="y", format="text", replaces=sent["id"])["error"]
     assert "Trash" in error and "without replaces" in error
     assert tool == [sent["id"]]
-
-
-def test_tool_binds_replaces_only_when_given(tool, pg, monkeypatch):
-    """Omitting replaces keeps the signed-call argument set exactly as before."""
-    from llm_bawt.mcp_server import bot_access_identity
-
-    seen = []
-
-    def trusted(name, arguments):
-        seen.append(dict(arguments))
-        return SimpleNamespace(bot_id="vex", user_id=USER)
-
-    monkeypatch.setattr(bot_access_identity, "trusted_caller", trusted)
-    sent = _run(bot_id="vex", title="t", content="x", format="text")
-    _run(bot_id="vex", title="t", content="y", format="text", replaces=sent["id"])
-    assert "replaces" not in seen[0] and seen[1]["replaces"] == sent["id"]
 
 
 def test_tool_links_the_artifact_to_a_card(tool, pg, monkeypatch):

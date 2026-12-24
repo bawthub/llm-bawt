@@ -1,6 +1,6 @@
 """TASK-1907 corrective owner READ inside native-selected DML on private PG.
 
-The purge cases reuse the real selected-native route/coordinator/history/MCP
+The purge cases reuse the real selected-native route/coordinator/history
 chain. Only URL construction for the purge's separate engine is redirected to the
 fixture-owned Unix socket; the purge SQL and commit are real. The HTTP purge
 routes refuse mid-turn (TASK-2045), so the race drives the physical primitive.
@@ -18,15 +18,13 @@ import sqlalchemy
 from sqlalchemy import event, text, update
 from sqlalchemy.orm import Session
 
-from llm_bawt import task_turn_context
-from llm_bawt.bot_access import service as service_codec
-from llm_bawt.memory.message_store import NativeSelectedOwnerDenied, _NativeSelectedOwnerConstraint
+from llm_bawt.memory.message_store import SessionOwnerDenied, SessionOwnerConstraint
 from llm_bawt.message_authorship import AuthorReference
 from tests.test_message_native_upsert import FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, one_upsert, row
-from tests.test_message_native_upsert_pg import http_runtime, proof_for, real_storage
+from tests.test_message_native_upsert_pg import history_runtime, real_storage
 from tests.test_native_selected_owner_pg import _body, _record, native_runtime, rig
 
-__all__ = ["rig", "real_storage", "http_runtime", "native_runtime"]
+__all__ = ["rig", "real_storage", "history_runtime", "native_runtime"]
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.usefixtures("private_app_pg", "persisted_master_key"),
@@ -127,55 +125,29 @@ def supported_purge(native_runtime, rig, monkeypatch, record_property):
 def test_supported_physical_purge_after_admission_denies_real_native_append(
         native_runtime, real_storage, rig, session_fk, supported_purge, monkeypatch,
         record_property, stream):
-    from llm_bawt.service.session_lifecycle.execution import NativeSelectedHistory
-
     runtime = native_runtime
     purge, purges = supported_purge
     body = _body(rig, stream=stream)
-    proofs, invocations, attempts, transport_errors = [], [], [], []
-    original_take = NativeSelectedHistory.take.__func__
-    original_call = runtime.memory.client._call_server
-    original_upsert = real_storage.get_backend(rig.bot)._message_rows.upsert
-
-    def take(cls, *args, **kwargs):
-        selected = original_take(cls, *args, **kwargs)
-        proofs.append(selected)
-        return selected
-
-    def call(method, arguments):
-        if method == "messages_add":
-            token = service_codec._runtime_turn.get()
-            proof = task_turn_context.open_task_turn_context(token)
-            assert (proof.session_id, proof.bot_id, proof.user_id) == (rig.session_id, rig.bot, rig.user)
-            invocations.append((arguments["role"], token))
-        try:
-            return original_call(method, arguments)
-        except RuntimeError as error:
-            if method == "messages_add":
-                transport_errors.append(str(error))
-            raise
+    attempts, refusals = [], []
+    store = runtime.memory.history._db_backend._backend._message_rows
+    original_upsert = store.upsert
 
     def upsert(**kwargs):
         # Transparent observation of actual DML/transaction, including denial.
         with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx:
             try:
                 return original_upsert(**kwargs)
+            except SessionOwnerDenied as error:
+                refusals.append(str(error))
+                raise
             finally:
                 attempts.append((kwargs["role"], sql, tx))
 
-    monkeypatch.setattr(NativeSelectedHistory, "take", classmethod(take))
-    monkeypatch.setattr(runtime.memory.client, "_call_server", call)
-    monkeypatch.setattr(real_storage.get_backend(rig.bot)._message_rows, "upsert", upsert)
+    monkeypatch.setattr(store, "upsert", upsert)
 
     def purge_checked():
         assert len(runtime.admissions) == 1  # real HTTP owned-row admission completed
-        assert len(proofs) == 1 and proofs[0].capability
-        proof = task_turn_context.open_task_turn_context(proofs[0].capability)
-        assert proof.session_id == rig.session_id
         purge()
-        # Same original cryptographically valid proof survives the committed
-        # physical purge; it is not renewed into a replacement owner authority.
-        assert task_turn_context.open_task_turn_context(proofs[0].capability) == proof
 
     original_add = runtime.memory.history.add_message
     def add(role, *args, **kwargs):
@@ -187,24 +159,15 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
         response = runtime.http.post("/v1/chat/completions", json=body)
     _record(record_property, "purged_native_whole_http_including_observation_reads", whole)
     assert len(purges) == 1
-    assert len(proofs) == 1
-    assert {token for _, token in invocations} == {proofs[0].capability}
     if stream:
         # Denial happens before the first byte, so the stream returns the
         # real HTTP error instead of 200 + an in-band SSE error frame.
         assert response.status_code >= 400, response.text
-        assert "access_denied" in response.text
         assert "data: " not in response.text
     else:
         assert response.status_code >= 400, response.text
-        # The HTTP body is sanitized (TASK-1565); the denial detail is only
-        # in the server-side log, asserted via transport_errors below.
-        detail = response.json()["detail"]
-        assert detail.startswith("Internal error") and "see the app log" in detail
-        assert "access_denied" not in response.text
         assert "choices" not in response.json()
-    assert len(transport_errors) == 1 and "access_denied" in transport_errors[0]
-    assert "INSERT INTO" not in transport_errors[0] and rig.session_id not in transport_errors[0]
+    assert refusals == [str(SessionOwnerDenied())]
     assert "INSERT INTO" not in response.text and rig.session_id not in response.text
     assert len(attempts) == 1
     role, denied, tx = attempts[-1]
@@ -212,10 +175,7 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
     owner_dml(denied)
     assert tx == ["rollback"]  # no write commit or fabricated Message success
     _record(record_property, "zero_source_denied_append", denied)
-    assert runtime.memory.stages == ["preflight", "execution"]
     assert not runtime.model_calls
-    assert service_codec._runtime_turn.get() is None
-    assert service_codec._runtime_native_selected.get() is False
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM sessions WHERE bot_id=:bot"), {"bot": rig.bot}).scalar_one() == 0
         assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id=:bot"), {"bot": rig.bot}).scalar_one() == 0
@@ -223,72 +183,39 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
     record_property("session_fk_present", session_fk)
 
 
-@pytest.mark.parametrize("private", [True, False], ids=["private", "public"])
+@pytest.mark.parametrize("bound", [True, False], ids=["user-bound", "operator"])
 @pytest.mark.parametrize("owner", ["matching", "wrong-user", "wrong-bot", "missing"])
-def test_actual_memory_client_owner_predicate(http_runtime, real_storage, rig, private, owner, record_property):
-    from llm_bawt.bot_access.refresh import PolicyRefresher
-    from llm_bawt.runtime_settings import BotProfileStore
+def test_history_manager_owner_predicate(history_runtime, rig, bound, owner, record_property):
+    """A manager bound to a user writes only that user's sessions; one without, only its bot's."""
+    from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
 
-    BotProfileStore(rig.config).upsert({"slug": rig.bot, "include_in_global_search": not private})
-    assert PolicyRefresher(rig.engine).refresh()
-    if owner != "matching":
+    manager = (history_runtime.client.get_short_term_manager() if bound
+               else PostgreSQLShortTermManager(rig.config, rig.bot, None))
+    if owner in ("wrong-user", "wrong-bot"):
         with rig.engine.begin() as conn:
             if owner == "wrong-user":
                 conn.execute(text("UPDATE sessions SET user_id='other' WHERE id=:sid"), {"sid": rig.session_id})
-            elif owner == "wrong-bot":
-                conn.execute(text("UPDATE sessions SET bot_id=:bot WHERE id=:sid"), {"bot": http_runtime.other_bot, "sid": rig.session_id})
             else:
-                # Actual supported purge is covered above. For this store matrix,
-                # a missing source is a distinct valid, freshly minted proof.
-                pass
+                conn.execute(text("UPDATE sessions SET bot_id=:bot WHERE id=:sid"),
+                             {"bot": history_runtime.other_bot, "sid": rig.session_id})
     sid = str(uuid.uuid4()) if owner == "missing" else rig.session_id
-    cap = task_turn_context.mint_task_turn_context(session_id=sid,
-        turn_id="turn-" + uuid.uuid4().hex, trigger_message_id=rig.message_id,
-        bot_id=rig.bot, user_id=rig.user)
-    allowed = owner == "matching" or (not private and owner == "wrong-user")
+    allowed = owner == "matching" or (not bound and owner == "wrong-user")
     mid = str(uuid.uuid4())
     with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx:
-        with service_codec.bind_service_turn(cap, _native_selected=True):
-            if allowed:
-                result = http_runtime.client.add_message("assistant", "owner matrix", session_id=sid, message_id=mid)
-                assert result.id == mid
-            else:
-                with pytest.raises(RuntimeError, match="access_denied") as failure:
-                    http_runtime.client.add_message("assistant", "owner matrix", session_id=sid, message_id=mid)
-                assert "INSERT INTO" not in str(failure.value) and sid not in str(failure.value)
-    owner_dml(sql, private=private)
+        if allowed:
+            assert manager.add_message("assistant", "owner matrix", session_id=sid, message_id=mid) == mid
+        else:
+            with pytest.raises(SessionOwnerDenied):
+                manager.add_message("assistant", "owner matrix", session_id=sid, message_id=mid)
+    owner_dml(sql, private=bound)
     assert tx == (["commit"] if allowed else ["rollback"])
-    assert http_runtime.stages == ["preflight", "execution"]
     _record(record_property, "owner_matrix_append", sql)
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM messages WHERE id=:id AND bot_id=:bot"), {"id": mid, "bot": rig.bot}).scalar_one() == int(allowed)
 
 
-@pytest.mark.parametrize("content", ["", " \n\t"])
-@pytest.mark.parametrize("purged", [False, True])
-def test_blank_native_uses_authoritative_fallback_without_dml(
-        native_runtime, supported_purge, rig, content, purged, record_property):
-    cap = proof_for(rig)
-    if purged:
-        supported_purge[0]()
-    with capture_sql(rig.engine) as sql:
-        with service_codec.bind_service_turn(cap, _native_selected=True):
-            if purged:
-                with pytest.raises(RuntimeError, match="access_denied"):
-                    native_runtime.memory.client.add_message("assistant", content, session_id=rig.session_id)
-            else:
-                result = native_runtime.memory.client.add_message("assistant", content, session_id=rig.session_id)
-                assert result.content == content  # legacy blank no-op result retained
-    assert not any(s.lstrip().startswith(("INSERT", "UPDATE", "DELETE")) for s in sql)
-    assert sum("SELECT bot_id, user_id FROM sessions" in s for s in sql) == (1 if purged else 2)
-    assert native_runtime.memory.stages == (["preflight"] if purged else ["preflight", "execution"])
-    _record(record_property, "blank_authoritative_fallback", sql)
-    with rig.engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id=:bot"), {"bot": rig.bot}).scalar_one() == (0 if purged else 1)
-
-
 def constraint(rig, sid=None):
-    return _NativeSelectedOwnerConstraint(sid or rig.session_id, rig.bot, rig.user, True)
+    return SessionOwnerConstraint(sid or rig.session_id, rig.bot, rig.user, True)
 
 
 @pytest.mark.parametrize("stored_role", ["user", "assistant", "system", "summary"])
@@ -300,14 +227,13 @@ def test_constrained_real_pg_retry_immutability_and_zero_source_conflict(real_st
                      {"id": second, "bot": rig.bot, "user": rig.user})
     def write(**kwargs):
         return store.upsert(**{"message_id": "stable", "role": stored_role, "content": "first", "timestamp": 10,
-            "session_id": rig.session_id, "_native_selected_owner": constraint(rig), **kwargs})
+            "session_id": rig.session_id, "session_owner": constraint(rig), **kwargs})
     with capture_sql(rig.engine) as sql:
         write(attachments=[{"asset_id": "old"}], reasoning="thought", author=AuthorReference.user("first-author"))
     owner_dml(sql)
     first = row(store)
     with capture_sql(rig.engine) as sql:
-        write(role="assistant" if stored_role == "user" else "user", content="retry", timestamp=20,
-              session_id=second, _native_selected_owner=constraint(rig, second))
+        write(role="assistant" if stored_role == "user" else "user", content="retry", timestamp=20)
     owner_dml(sql)
     retried = row(store)
     assert retried == {**first, "content": "retry", "timestamp": 10 if stored_role == "user" else 20}
@@ -317,11 +243,12 @@ def test_constrained_real_pg_retry_immutability_and_zero_source_conflict(real_st
     final = row(store)
     assert final == {**retried, "content": "final", "timestamp": 10 if stored_role == "user" else 30,
                     "attachments": [], "reasoning": "", "author_entity_type": None, "author_entity_id": None}
-    missing = str(uuid.uuid4())
-    with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx, pytest.raises(NativeSelectedOwnerDenied):
-        write(content="must not update conflict", session_id=missing, _native_selected_owner=constraint(rig, missing))
-    owner_dml(sql)
-    assert tx == ["rollback"] and row(store) == final
+    for elsewhere in (second, str(uuid.uuid4())):  # own other session, then a missing one
+        with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx, pytest.raises(SessionOwnerDenied):
+            write(content="must not update conflict", session_id=elsewhere,
+                  session_owner=constraint(rig, elsewhere))
+        owner_dml(sql)
+        assert tx == ["rollback"] and row(store) == final
     _record(record_property, "zero_source_existing_conflict", sql)
 
 
@@ -329,7 +256,7 @@ def test_constrained_real_pg_retry_immutability_and_zero_source_conflict(real_st
 def test_constrained_pg_retry_preserves_stored_summary_metadata(real_storage, rig, metadata):
     store = real_storage.get_backend(rig.bot)._message_rows
     values = dict(message_id="stable", role="assistant", content="first", timestamp=10,
-                  session_id=rig.session_id, _native_selected_owner=constraint(rig))
+                  session_id=rig.session_id, session_owner=constraint(rig))
     store.upsert(**values)
     with rig.engine.begin() as conn:
         conn.execute(update(store.table).where(store.table.c.id == "stable").values(summary_metadata=metadata))
@@ -345,7 +272,7 @@ def test_constrained_pg_retry_preserves_stored_summary_metadata(real_storage, ri
 def test_constrained_pg_commit_failure_or_cancellation_preserves_prior_row(real_storage, rig, failure):
     store = real_storage.get_backend(rig.bot)._message_rows
     values = dict(message_id="stable", role="assistant", content="original", timestamp=10,
-                  session_id=rig.session_id, _native_selected_owner=constraint(rig))
+                  session_id=rig.session_id, session_owner=constraint(rig))
     store.upsert(**values)
     first = row(store)
     def fail(_session):

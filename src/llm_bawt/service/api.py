@@ -489,12 +489,6 @@ async def lifespan(app):
         default_model=service._default_model,
     )
 
-    log.info(
-        "Memory mode: %s (%s)",
-        "mcp" if config.MCP_SERVER_URL else "embedded",
-        config.MCP_SERVER_URL or "",
-    )
-
     # TASK-635: the app is the SOLE refresher of the app-owned Claude
     # credential (bridge + usage are read-only consumers). Keep it fresh
     # proactively so readers never see a lapsed token, even when idle.
