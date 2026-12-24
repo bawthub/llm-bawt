@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import text as sa_text
 
+from llm_bawt.service import session_resumption as receipts
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_admission import AdmissionClaim, AdmissionFenceLost, TargetBusy
 from tests.pg_isolation import isolated_pg_store
@@ -731,7 +732,6 @@ def test_spoken_new_remains_ordered_reset_and_preserves_internal_sender(rig):
 @pytest.mark.integration
 def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig):
     from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
-    from llm_bawt.service import session_resumption as receipts
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
     from llm_bawt.service.session_lifecycle.admission import accept_session_binding
@@ -741,7 +741,6 @@ def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig)
     turns = TurnLogStore(rig.config)
     deliveries = InterBotDeliveryStore(rig.config)
     selected = str(uuid.uuid4())
-    receipts.ensure_schema(rig.engine)
     with rig.engine.begin() as conn:
         conn.execute(sa_text("""UPDATE turn_logs SET ended_at=NULL,status='streaming',
             agent_session_key=:key,agent_request_id='req-original' WHERE id=:id"""),

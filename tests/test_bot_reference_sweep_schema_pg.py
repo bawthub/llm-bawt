@@ -32,3 +32,27 @@ def test_full_store_bot_columns_are_all_classified(full_store_db):
             "bot_profile_changes.bot_slug", "memory_ownership_activations.bot_id",
             "system_events.bot_id", "gate_members.bot_id", "gate_escalations.bot_id",
             "job_runs.bot_id"} <= swept
+
+
+def test_a_throwaway_bots_sweep_keeps_the_history_of_another_bots_playground_item(full_store_db):
+    from sqlalchemy import text
+
+    from llm_bawt.bot_reference_sweep import count_references, sweep_bot_references
+    from llm_bawt.schema_bootstrap import bootstrap_full_store
+
+    config, engine = full_store_db
+    bootstrap_full_store(config, engine)
+    with engine.begin() as conn:
+        for item, sender in (("kept", "other"), ("own", "throwaway")):
+            conn.execute(text(
+                "INSERT INTO playground_artifacts (id, user_id, sender_bot_id, revised_by_bot_id, title, kind, mime,"
+                " size_bytes, created_at) VALUES (:i, 'u', :s, 'throwaway', 't', 'text', 'text/plain', 1, now())"),
+                {"i": item, "s": sender})
+            conn.execute(text(
+                "INSERT INTO playground_versions (artifact_id, revision, author_bot_id, title, kind, mime,"
+                " size_bytes, created_at) VALUES (:i, 1, 'throwaway', 't', 'text', 'text/plain', 1, now())"),
+                {"i": item})
+        sweep_bot_references(conn, "throwaway")
+        assert count_references(conn, "throwaway") == {}
+        assert conn.execute(text("SELECT id, revised_by_bot_id FROM playground_artifacts")).all() == [("kept", None)]
+        assert conn.execute(text("SELECT artifact_id FROM playground_versions")).scalars().all() == ["kept"]

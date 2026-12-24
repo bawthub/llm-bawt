@@ -28,7 +28,6 @@ from sqlalchemy import JSON, Column, DateTime, Float, Integer, String, Text, Uni
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, Session, SQLModel, select
 
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -129,19 +128,8 @@ def serialize_worker(row: WorkerLifecycleRecord) -> dict:
 
 
 class WorkerLifecycleStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine) -> None:
         self.engine = engine
-
-    def ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(bind=conn, tables=[WorkerLifecycleRecord.__table__])
-
-        self._schema_guard.run(self.engine, "worker-lifecycle-store", bootstrap)
 
     def record(self, event: dict[str, Any]) -> dict | None:
         """Merge one lifecycle event; return the worker's public shape.

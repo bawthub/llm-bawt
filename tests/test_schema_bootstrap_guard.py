@@ -166,69 +166,6 @@ def test_memory_schema_has_shared_and_per_sanitized_bot_scopes(monkeypatch) -> N
     assert engine.commits == 3
 
 
-def test_turn_log_orchestration_does_not_repeat_nested_schema(monkeypatch) -> None:
-    from llm_bawt.service import (
-        changed_files_store,
-        egress_capture_store,
-        llm_response_store,
-        session_resumption,
-        tool_call_store,
-        turn_log_schema,
-        turn_logs,
-        worker_lifecycle_store,
-    )
-
-    engine = FakeEngine()
-    create_calls: list[tuple[str, ...]] = []
-
-    def fake_create_all(*, bind, tables) -> None:
-        assert bind is engine.connection
-        create_calls.append(tuple(table.name for table in tables))
-
-    def fake_resumption_create_all(bind) -> None:
-        assert bind is engine.connection
-        create_calls.append(tuple(table.name for table in session_resumption._metadata.sorted_tables))
-
-    monkeypatch.setattr(turn_log_schema.SQLModel.metadata, "create_all", fake_create_all)
-    monkeypatch.setattr(session_resumption._metadata, "create_all", fake_resumption_create_all)
-    session_resumption._guard.reset_for_tests()
-    # The fake connection records DDL but is not an inspectable SQLAlchemy
-    # connection. Report the current columns while testing bootstrap ordering.
-    monkeypatch.setattr(
-        changed_files_store,
-        "inspect",
-        lambda _conn: SimpleNamespace(get_columns=lambda _table: [
-            {"name": name} for name in (
-                "ignored_version", "in_repo", "commit_requested_at",
-            )
-        ]),
-    )
-    for store_type in (
-        turn_logs.TurnLogStore,
-        tool_call_store.ToolCallStore,
-        llm_response_store.LlmResponseStore,
-        worker_lifecycle_store.WorkerLifecycleStore,
-        changed_files_store.ChangedFilesStore,
-        egress_capture_store.EgressCaptureStore,
-    ):
-        store_type._schema_guard.reset_for_tests()
-
-    store = turn_logs.TurnLogStore.__new__(turn_logs.TurnLogStore)
-    store.engine = engine
-    store._ensure_tables_exist()
-    store._ensure_tables_exist()
-
-    assert create_calls == [
-        ("tool_call_records", "tool_call_result_payloads"),
-        ("llm_response_records",),
-        ("worker_lifecycle_records",),
-        ("turn_changed_files", "turn_diff_payloads"),
-        ("turn_egress_requests",),
-        ("turn_logs",),
-        ("session_resumption_receipts",),
-    ]
-
-
 def test_a_finished_scope_does_not_wait_for_another_stores_bootstrap() -> None:
     engine = create_engine("sqlite://")
     guard, slow = SchemaBootstrapGuard(), SchemaBootstrapGuard()

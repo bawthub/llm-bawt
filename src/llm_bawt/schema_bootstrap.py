@@ -1,7 +1,7 @@
-"""The one ordered list of store-owned schema bootstraps (TASK-1802).
+"""The app's schema startup in order: migrations, then store bootstraps (TASK-1802).
 
-Every store creates its own tables on construction. This module is the single
-place that names all of them, in dependency order, so a disposable database
+Tables a revision doesn't own yet are created by their store on construction. This
+module is the single place that names those stores, in dependency order, so a disposable database
 (the schema-catalog acceptance test, the isolated preview stack) gets exactly
 the schema the running service owns. It creates schema only: no rows beyond
 what each store's bootstrap itself writes.
@@ -39,10 +39,12 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.talk_reply_outbox import TalkReplyOutbox
     from llm_bawt.service.turn_logs import TurnLogStore
+    from llm_bawt.utils.alembic_state import upgrade_on_startup
 
-    # Dependencies matter: memory installs sessions and the two fresh FKs;
+    # Dependencies matter: the migrations come first, as in the app; memory installs sessions and the two fresh FKs;
     # model migration needs bot_profiles and creates the referenced catalog.
     return [
+        ("utils.alembic_state:upgrade_on_startup", lambda: upgrade_on_startup(engine)),
         ("memory.postgresql:PostgreSQLMemoryBackend", lambda: PostgreSQLMemoryBackend(config, bot_id=SCRATCH_BOT_ID)),
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
         ("memory.model_catalog_migration:migrate_model_catalog", lambda: migrate_model_catalog(engine)),

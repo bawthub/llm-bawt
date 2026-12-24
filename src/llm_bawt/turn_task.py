@@ -38,13 +38,9 @@ MUTATING_TOOLS = (
     "tasks_update", "steps_add", "steps_update", "steps_set", "steps_delete",
     "tasks_reviews_add", "tasks_reviews_resolve_finding",
 )
-# Every task and step tool, whatever prefix the harness gives it.
+# Every task and step tool, whatever prefix the harness gives it. Queries must
+# repeat this exact predicate to use ix_tool_call_records_task_tools (revision 0020).
 _TASK_TOOL_SQL = "tool_name ~ '(^|__)(tasks|steps)_'"
-#: The few calls the resolver reads; the query must repeat the predicate.
-TASK_TOOL_INDEX_SQL = (
-    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_task_tools ON tool_call_records (turn_id) "
-    f"WHERE {_TASK_TOOL_SQL}"
-)
 _TASK_N = re.compile(r"^task-(\d+)$", re.IGNORECASE)
 
 

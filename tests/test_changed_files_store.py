@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.service import changed_files_store as cfs
@@ -75,52 +75,6 @@ def _mod(path, before, after, **kw):
         after=after.encode() if after is not None else None,
         **kw,
     )
-
-
-def test_ensure_schema_removes_legacy_overlap_columns():
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.execute(text("""
-            CREATE TABLE turn_changed_files (
-                id INTEGER PRIMARY KEY,
-                created_at DATETIME NOT NULL,
-                turn_id VARCHAR(128) NOT NULL,
-                bot_id VARCHAR,
-                user_id VARCHAR,
-                trigger_message_id VARCHAR,
-                repo_key VARCHAR(128) NOT NULL,
-                repo_label VARCHAR(255),
-                path TEXT NOT NULL,
-                old_path TEXT,
-                change_kind VARCHAR(16) NOT NULL,
-                additions INTEGER,
-                deletions INTEGER,
-                binary BOOLEAN NOT NULL,
-                truncated BOOLEAN NOT NULL,
-                overlapping BOOLEAN NOT NULL,
-                manifest_truncated BOOLEAN NOT NULL,
-                before_sha256 VARCHAR(64),
-                before_bytes BIGINT,
-                before_blob_key VARCHAR(128),
-                after_sha256 VARCHAR(64),
-                after_bytes BIGINT,
-                after_blob_key VARCHAR(128),
-                content_type VARCHAR(128),
-                source_tool_call_ids TEXT
-            )
-        """))
-
-    legacy = ChangedFilesStore(engine)
-    legacy.ensure_schema()
-
-    columns = {column["name"] for column in inspect(engine).get_columns("turn_changed_files")}
-    assert "overlapping" not in columns
-    assert "manifest_truncated" not in columns
-    assert "restored_version" in columns
-    assert legacy.save_turn_files(
-        turn_id="turn-legacy", bot_id="b", user_id="u", trigger_message_id="m",
-        files=[_mod("a.py", "old", "new")],
-    ) == 1
 
 
 def test_save_and_read_roundtrip(store):

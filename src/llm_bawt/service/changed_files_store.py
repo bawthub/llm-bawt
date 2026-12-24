@@ -36,14 +36,12 @@ from sqlalchemy import (
     Text,
     bindparam,
     func,
-    inspect,
     or_,
     text as sa_text,
     tuple_,
 )
 from sqlmodel import Field, SQLModel, Session, select
 from ..utils.bot_partition import sanitize_table_name
-from ..utils.schema import SchemaBootstrapGuard
 
 if TYPE_CHECKING:
     from ..media.object_store import BlobBackend
@@ -190,13 +188,6 @@ IDENTITY_FIELDS = (
     "repo_relative_path", "git_branch", "git_head_sha", "git_base_sha",
     "identity_status", "provenance",
 )
-_IDENTITY_SQL_TYPES = {
-    "workspace_repo_id": "VARCHAR(128)", "workspace_repo_name": "VARCHAR(255)",
-    "workspace_id": "VARCHAR(160)", "workspace_kind": "VARCHAR(16)",
-    "repo_relative_path": "TEXT", "git_branch": "VARCHAR(255)",
-    "git_head_sha": "VARCHAR(64)", "git_base_sha": "VARCHAR(64)",
-    "identity_status": "VARCHAR(16)", "provenance": "VARCHAR(32)",
-}
 
 
 class TurnDiffPayloadRecord(SQLModel, table=True):
@@ -458,102 +449,8 @@ class FileContent:
 class ChangedFilesStore:
     """DB access + blob offload for per-turn changed files."""
 
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine: Any):
         self.engine = engine
-
-    # -- schema -----------------------------------------------------------
-
-    def ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[TurnChangedFile.__table__, TurnDiffPayloadRecord.__table__],
-            )
-            legacy_columns = {
-                column["name"]
-                for column in inspect(conn).get_columns("turn_changed_files")
-            }
-            for obsolete in ("overlapping", "manifest_truncated"):
-                if obsolete in legacy_columns:
-                    conn.execute(sa_text(
-                        f"ALTER TABLE turn_changed_files DROP COLUMN {obsolete}"
-                    ))
-            conn.execute(sa_text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ux_turn_changed_files_turn_repo_path"
-                " ON turn_changed_files (turn_id, repo_key, path)"
-            ))
-            conn.execute(sa_text(
-                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_owner_created"
-                " ON turn_changed_files (bot_id, user_id, created_at)"
-            ))
-            if "ignored_version" not in legacy_columns:
-                conn.execute(sa_text(
-                    "ALTER TABLE turn_changed_files ADD COLUMN ignored_version VARCHAR(64)"
-                ))
-            if "restored_version" not in legacy_columns:
-                conn.execute(sa_text(
-                    "ALTER TABLE turn_changed_files ADD COLUMN restored_version VARCHAR(64)"
-                ))
-            if "in_repo" not in legacy_columns:
-                conn.execute(sa_text(
-                    "ALTER TABLE turn_changed_files ADD COLUMN in_repo BOOLEAN"
-                ))
-            if "updated_at" not in legacy_columns:
-                column_type = (
-                    "TIMESTAMP WITH TIME ZONE"
-                    if conn.dialect.name == "postgresql"
-                    else "DATETIME"
-                )
-                conn.execute(sa_text(
-                    f"ALTER TABLE turn_changed_files ADD COLUMN updated_at {column_type}"
-                ))
-            if "commit_requested_at" not in legacy_columns:
-                column_type = (
-                    "TIMESTAMP WITH TIME ZONE"
-                    if conn.dialect.name == "postgresql"
-                    else "DATETIME"
-                )
-                conn.execute(sa_text(
-                    "ALTER TABLE turn_changed_files ADD COLUMN commit_requested_at "
-                    f"{column_type}"
-                ))
-            for name in IDENTITY_FIELDS:
-                if name not in legacy_columns:
-                    conn.execute(sa_text(
-                        f"ALTER TABLE turn_changed_files ADD COLUMN {name} "
-                        f"{_IDENTITY_SQL_TYPES[name]}"
-                    ))
-            # TASK-1218: "command_observation" needs more than the original 16.
-            provenance_type = next(
-                (column["type"] for column in inspect(conn).get_columns("turn_changed_files")
-                 if column["name"] == "provenance"),
-                None,
-            )
-            if (conn.dialect.name == "postgresql"
-                    and (getattr(provenance_type, "length", None) or 32) < 32):
-                conn.execute(sa_text(
-                    "ALTER TABLE turn_changed_files ALTER COLUMN provenance TYPE VARCHAR(32)"
-                ))
-            conn.execute(sa_text(
-                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_commit_requested_at"
-                " ON turn_changed_files (commit_requested_at)"
-            ))
-            # Who else edited this file, by captured path and by repo identity.
-            conn.execute(sa_text(
-                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_repo_path"
-                " ON turn_changed_files (repo_key, path)"
-            ))
-            conn.execute(sa_text(
-                "CREATE INDEX IF NOT EXISTS ix_turn_changed_files_workspace_path"
-                " ON turn_changed_files (workspace_repo_id, repo_relative_path)"
-            ))
-
-        self._schema_guard.run(self.engine, "changed-files-store", bootstrap)
 
     # -- write ------------------------------------------------------------
 

@@ -108,12 +108,11 @@ def test_bridge_serializes_at_capture_time_and_skips_inactive_requests():
 @pytest.fixture
 def store():
     from sqlalchemy import create_engine
-    from llm_bawt.service.egress_capture_store import EgressCaptureStore
+    from llm_bawt.service.egress_capture_store import EgressCaptureRecord, EgressCaptureStore
 
     engine = create_engine("sqlite://")
-    store = EgressCaptureStore(engine)
-    store.ensure_schema()
-    return store
+    EgressCaptureRecord.__table__.create(engine)
+    return EgressCaptureStore(engine)
 
 
 def _capture(seq, body="{\"model\": \"m\"}"):

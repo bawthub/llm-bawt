@@ -17,7 +17,7 @@ from llm_bawt.recall.ledger import PostgresLedger
 from llm_bawt.recall.postgres import RecallDatabase
 from llm_bawt.recall.task_source import TaskSource
 from llm_bawt.recall.tool_args import SEARCH_SQL, ToolArgSource
-from llm_bawt.service.tool_call_store import SEARCH_INDEX, ToolCallStore
+from llm_bawt.service.tool_call_store import SEARCH_INDEX
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
 from tests.test_isolated_recall_pg import USER, Rig
@@ -32,7 +32,6 @@ SHOWN = ("attempted command:\ncd /tmp && git clone -q https://github.com/example
 @pytest.fixture(scope="module")
 def engine(private_app_pg):
     engine = create_engine(db.build_postgres_url(require_test_db_config()))
-    ToolCallStore(engine).ensure_schema()
     try:
         yield engine
     finally:
@@ -122,7 +121,6 @@ def test_file_tools_are_found_by_path_and_never_show_content(engine):
 
 def test_the_search_uses_its_index_and_replaces_the_older_ones(engine):
     """TASK-3372: without its index every search reads the whole table."""
-    ToolCallStore(engine).ensure_schema()
     params = {"rare": "gizmo", "common": "docker", "lexemes": ["gizmo"], "weights": [1.0], "named": [],
               "named_weight": 3.0, "user": USER, "bots": ["peer"], "parts": ["peer"],
               "delivery_authors": ["peer"], "until": 1e12, "matched_limit": 10, "checked_limit": 10,

@@ -22,11 +22,20 @@ from sqlalchemy.exc import IntegrityError
 BOT_COLUMNS = frozenset({
     "bot_id", "bot_slug", "sender_bot_id", "target_bot_id", "selected_bot_id", "caller_bot_id",
     "approver_bot_id", "owner_bot_id", "creator_bot_id", "task_owner_bot_id",
+    "revised_by_bot_id",
 })
 # Secondary references on rows another bot owns (a schedule created by, or
-# linked to a task owned by, the bot but run for someone else): the column is
-# set to NULL instead of deleting the row. A NOT NULL one refuses the delete.
-DETACH_COLUMNS = frozenset({"task_owner_bot_id", "creator_bot_id"})
+# linked to a task owned by, the bot but run for someone else; an item it only
+# revised): the column is set to NULL instead of deleting the row. A NOT NULL
+# one refuses the delete.
+DETACH_COLUMNS = frozenset({"task_owner_bot_id", "creator_bot_id", "revised_by_bot_id"})
+# Columns swept only for part of their rows, with that rule.
+PARTIAL_COLUMNS = {
+    # History of another bot's item belongs to that item, so it stays.
+    "playground_versions.author_bot_id":
+        '"author_bot_id" = :slug AND NOT EXISTS (SELECT 1 FROM playground_artifacts a'
+        " WHERE a.id = playground_versions.artifact_id AND a.sender_bot_id <> :slug)",
+}
 # Columns that hold a bot slug only when a sibling type column says so.
 TYPED_COLUMNS = {
     # column: (type column, values meaning "bot")
@@ -55,6 +64,8 @@ def classify_column(table: str, column: str, table_columns: set[str]):
     """``(column, predicate)`` when this column can name a bot, else ``None``."""
     if f"{table}.{column}" in NOT_BOT_REFERENCES:
         return None
+    if f"{table}.{column}" in PARTIAL_COLUMNS:
+        return PARTIAL_COLUMNS[f"{table}.{column}"]
     if column in BOT_COLUMNS:
         return f'"{column}" = :slug'
     if column in TYPED_COLUMNS:

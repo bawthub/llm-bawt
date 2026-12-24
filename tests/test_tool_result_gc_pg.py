@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlmodel import Session, SQLModel
 
+from llm_bawt.service.egress_capture_store import EgressCaptureRecord
 from llm_bawt.service.jobs.tool_result_gc import run_tool_result_gc
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
 from tests.pg_lock_wait import wait_blocked_by
@@ -22,7 +23,7 @@ def gc_db(private_pg, private_module_db, monkeypatch):
     from llm_bawt.utils import db
 
     engine = create_engine(private_url(private_pg, private_module_db))
-    tables = [ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__]
+    tables = [ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__, EgressCaptureRecord.__table__]
     SQLModel.metadata.create_all(engine, tables=tables)
     monkeypatch.setattr(db, "get_shared_engine", lambda config: engine)
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend", lambda: None)

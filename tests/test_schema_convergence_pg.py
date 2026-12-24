@@ -26,6 +26,7 @@ def schema_db(private_pg, monkeypatch):
     from llm_bawt.service.chat_pending_questions import PendingQuestionStore
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils import db
+    from llm_bawt.utils.alembic_state import upgrade_on_startup
 
     name = f"schema_contract_{uuid.uuid4().hex[:12]}_test"
     admin = create_engine(private_url(private_pg, "postgres"), isolation_level="AUTOCOMMIT")
@@ -41,6 +42,7 @@ def schema_db(private_pg, monkeypatch):
     engine = create_engine(url)
     try:
         config = require_test_db_config()
+        upgrade_on_startup(engine)
         PostgreSQLMemoryBackend(config, bot_id="schema_proof")
         TurnLogStore(config)
         assert BotProfileStore(config).engine is not None
@@ -91,34 +93,6 @@ def test_fresh_column_contract_from_real_catalog(schema_db):
     assert columns[("tool_call_records", "result_payload_available")] == (
         "boolean", True, "false",
     )
-
-
-def test_turn_quota_snapshot_column_is_additive_and_nullable(schema_db):
-    """TASK-1501: fresh and upgraded schemas carry a nullable TEXT column, no backfill."""
-    from llm_bawt.service.turn_log_schema import TurnLog, bootstrap_turn_log_schema
-
-    _, engine = schema_db
-
-    def column():
-        with engine.connect() as conn:
-            return conn.execute(text("""
-                SELECT data_type, is_nullable FROM information_schema.columns
-                WHERE table_name='turn_logs' AND column_name='quota_snapshot_json'
-            """)).first()
-
-    assert tuple(column()) == ("text", "YES")
-    turn_id = str(uuid.uuid4())
-    with engine.begin() as conn:
-        conn.execute(TurnLog.__table__.insert().values(id=turn_id, created_at=datetime.now(timezone.utc)))
-        conn.execute(text("ALTER TABLE turn_logs DROP COLUMN quota_snapshot_json"))
-    assert column() is None
-    with engine.begin() as conn:
-        bootstrap_turn_log_schema(conn)
-    assert tuple(column()) == ("text", "YES")
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT quota_snapshot_json FROM turn_logs WHERE id=:id"),
-                            {"id": turn_id}).scalar_one() is None
-    assert "quota_snapshot_json" in TurnLog.__table__.c
 
 
 def test_fresh_foreign_keys_and_delete_paths(schema_db):

@@ -126,7 +126,6 @@ def run_tool_result_gc(
     }
 
     captures = EgressCaptureStore(engine)
-    captures.ensure_schema()
     result["request_bodies_expired"] = captures.expire_bodies(
         retention_days=retention_days, dry_run=dry_run, pause=pause)
 

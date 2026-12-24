@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, Float, MetaData, String, Table, Text, bindparam, select, text
 
 from ..utils.bot_partition import sanitize_table_name
-from ..utils.schema import SchemaBootstrapGuard
 
 _metadata = MetaData()
 RECEIPTS = Table(
@@ -30,28 +29,7 @@ RECEIPTS = Table(
     # TASK-2061: a given session name (rename or schedule name), stored whole.
     Column("title", Text, nullable=True),
 )
-_guard = SchemaBootstrapGuard()
 _FIELDS = ("turn_id", "session_id", "previous_session_id", "accepted_at", "session_started_at", "title")
-
-
-def _bootstrap(conn) -> None:
-    _metadata.create_all(conn)
-    if conn.dialect.name != "postgresql":
-        return
-    # TASK-2061: tables created before this change hold VARCHAR(300) titles;
-    # create_all never alters an existing column. Widen once so an uncut name
-    # cannot fail the receipt INSERT inside resume admission.
-    kind = conn.execute(text("""
-        SELECT data_type FROM information_schema.columns
-        WHERE table_schema = current_schema()
-          AND table_name = 'session_resumption_receipts' AND column_name = 'title'
-    """)).scalar_one_or_none()
-    if kind == "character varying":
-        conn.execute(text("ALTER TABLE session_resumption_receipts ALTER COLUMN title TYPE text"))
-
-
-def ensure_schema(engine) -> None:
-    _guard.run(engine, "session-resumption-receipts", _bootstrap)
 
 
 def _epoch(value) -> float | None:

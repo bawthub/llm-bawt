@@ -212,9 +212,51 @@ def private_module_db(private_pg):
             admin.dispose()
 
 
+@pytest.fixture(scope="session")
+def migrated_template(private_pg):
+    """A database at Alembic head, migrated once and copied for each module."""
+    from sqlalchemy import text
+
+    from llm_bawt.utils.alembic_state import upgrade_on_startup
+
+    name = f"pg_{uuid.uuid4().hex}_template_test"
+    admin = create_engine(private_url(private_pg, "postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+        engine = create_engine(private_url(private_pg, name))
+        try:
+            with pytest.MonkeyPatch.context() as patched:
+                patched.setenv("LLM_BAWT_POSTGRES_DATABASE", name)  # the guard admits only this one
+                upgrade_on_startup(engine)
+        finally:
+            engine.dispose()  # a template with a connection cannot be copied
+        yield name
+    finally:
+        try:
+            with admin.connect() as conn:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        finally:
+            admin.dispose()
+
+
+def _start_from_template(socket: Path, name: str, template: str) -> None:
+    """Replace the still-unused module database with a copy of the migrated one."""
+    from sqlalchemy import text
+
+    admin = create_engine(private_url(socket, "postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE "{name}"'))  # fails if a test already uses it
+            conn.execute(text(f'CREATE DATABASE "{name}" TEMPLATE "{template}"'))
+    finally:
+        admin.dispose()
+
+
 @pytest.fixture(scope="module")
-def private_app_pg(private_pg, private_module_db):
-    """Select the module's private DB, verify identity, then app-bootstrap."""
+def private_app_pg(private_pg, private_module_db, migrated_template):
+    """Select the module's private DB, verify identity, then start it like the app:
+    migrated to head first, then each store's own bootstrap."""
     from llm_bawt import prompt_registry
     from llm_bawt.mcp_server import storage as mcp_storage
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
@@ -224,6 +266,7 @@ def private_app_pg(private_pg, private_module_db):
     from tests.pg_isolation import require_test_db_config
 
     socket = private_pg
+    _start_from_template(socket, private_module_db, migrated_template)
     patched = pytest.MonkeyPatch()
     url = private_url(socket, private_module_db)
     # Production's URL builder is for TCP hosts, not Unix-socket test paths.

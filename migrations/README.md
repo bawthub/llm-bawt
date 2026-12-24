@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0019_media_asset_last_used`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0020_turn_logs`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -22,6 +22,10 @@ settings, prompts and extraction-only columns (TASK-2875).
 `0018_schema_contracts` adds the one-row-per-family version table the ops reconciler
 reads (see "Changing an ops or gate table").
 `0019_media_asset_last_used` adds `media_assets.last_used_at` to databases that already have the table.
+`0020_turn_logs` owns the turn log family (`turn_logs`, `tool_call_records`,
+`tool_call_result_payloads`, `llm_response_records`, `worker_lifecycle_records`,
+`turn_changed_files`, `turn_diff_payloads`, `turn_egress_requests`, `session_resumption_receipts`).
+Nothing creates or alters these at runtime.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 

@@ -22,8 +22,6 @@ from .turn_log_schema import (  # noqa: F401 — re-exported for existing import
     TERMINAL_TURN_STATUSES,
     TurnLog,
     _extract_trigger_id,
-    backfill_trigger_message_ids,
-    bootstrap_turn_log_schema,
 )
 from .turn_usage import encode_token_usage
 from .turn_admission import (
@@ -57,6 +55,14 @@ if TYPE_CHECKING:
 DeliveryTargetBusy = TargetBusy
 
 
+def _bootstrap_usage_schema(conn) -> None:
+    from .usage.balance import bootstrap_balance_schema
+    from .usage.utility_usage import ensure_utility_usage_schema
+
+    bootstrap_balance_schema(conn)
+    ensure_utility_usage_schema(conn)
+
+
 class TurnLogStore(DatabaseStore):
     """DB access helper for persistent turn logs."""
 
@@ -64,7 +70,6 @@ class TurnLogStore(DatabaseStore):
     config: Config | None = None
     _last_cleanup_at: float = 0.0
     _cleanup_interval_seconds: float = 300.0
-    _backfill_done: bool = False
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config, ttl_hours: int | None = None):
@@ -73,34 +78,9 @@ class TurnLogStore(DatabaseStore):
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
         self._open(config)
 
-    def _prepare(self) -> None:
-        super()._prepare()
-        self._backfill_trigger_message_ids()
-
     def _ensure_tables_exist(self) -> None:
-        # Keep orchestration here while each nested store remains independently
-        # guarded for direct callers.
-        ToolCallStore(self.engine).ensure_schema()
-        from .llm_response_store import LlmResponseStore
-        LlmResponseStore(self.engine).ensure_schema()
-        from .worker_lifecycle_store import WorkerLifecycleStore
-        WorkerLifecycleStore(self.engine).ensure_schema()
-        from .changed_files_store import ChangedFilesStore
-        ChangedFilesStore(self.engine).ensure_schema()
-        from .egress_capture_store import EgressCaptureStore
-        EgressCaptureStore(self.engine).ensure_schema()
-
-        self._schema_guard.run(self.engine, "turn-log-store", bootstrap_turn_log_schema)
+        self._schema_guard.run(self.engine, "api-usage", _bootstrap_usage_schema)
         ensure_gate_schema(self.engine)  # every admission here asks the system gate
-        from .session_resumption import ensure_schema as ensure_resumption_schema
-        ensure_resumption_schema(self.engine)
-
-    def _backfill_trigger_message_ids(self) -> None:
-        """One-time backfill: populate trigger_message_id for existing rows."""
-        if TurnLogStore._backfill_done:
-            return
-        TurnLogStore._backfill_done = True
-        backfill_trigger_message_ids(self.engine)
 
     def _cleanup_expired_if_due(self, force: bool = False) -> None:
         if self.engine is None or self.ttl_hours is None:

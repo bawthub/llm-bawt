@@ -20,8 +20,6 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Field, SQLModel, Session, select
 
 from agent_bridge.tool_results import ToolResultPayload
-from ..turn_task import TASK_TOOL_INDEX_SQL
-from ..utils.schema import SchemaBootstrapGuard
 
 if TYPE_CHECKING:
     from ..media.object_store import BlobBackend
@@ -277,83 +275,11 @@ SEARCH_VECTOR_SQL = (
     "ELSE replace(left(arguments_json, 8000), '\\n', ' ') END, "
     "'[^A-Za-z0-9]+', ' ', 'g'))"
 )
-SEARCH_INDEX_SQL = (
-    f"CREATE INDEX IF NOT EXISTS {SEARCH_INDEX} ON tool_call_records "
-    f"USING gin (({SEARCH_VECTOR_SQL})) WHERE {SEARCH_TOOLS_SQL}"
-)
-# TASK-3751: every column the tool-waste report (usage/tool_waste.py) reads, so
-# a window of calls never touches the wide argument/result rows.
-WASTE_INDEX_SQL = (
-    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_waste ON tool_call_records (created_at) "
-    "INCLUDE (bot_id, turn_id, tool_name, response_id, result_total_tokens, "
-    "result_accounting, result_sha256)"
-)
-# An index-only scan still visits the row on any page not vacuumed since it
-# changed. The default 20% threshold leaves this table unvacuumed for days.
-VACUUM_SCALE = "autovacuum_vacuum_scale_factor=0.02"
-VACUUM_SQL = f"ALTER TABLE tool_call_records SET ({VACUUM_SCALE})"
 
 
 class ToolCallStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine) -> None:
         self.engine = engine
-
-    def ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[
-                    ToolCallRecord.__table__,
-                    ToolCallResultPayloadRecord.__table__,
-                ],
-            )
-            statements = (
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_total_chars INTEGER",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_total_bytes BIGINT",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_total_tokens INTEGER",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS skill_context_tokens INTEGER",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_accounting INTEGER",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_media_blocks INTEGER",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_sha256 VARCHAR(64)",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_content_type VARCHAR(128)",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_complete BOOLEAN",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_payload_available BOOLEAN NOT NULL DEFAULT FALSE",
-                # TASK-594: object-store key for overflow tool-result bytes.
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS result_blob_key VARCHAR(128)",
-                # TASK-977: per-call media refs for tool-card previews.
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS attachments_json TEXT",
-                # TASK-1095: execution start, separate from model emit time.
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS exec_started_at DOUBLE PRECISION",
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS exec_tracked BOOLEAN NOT NULL DEFAULT FALSE",
-                # TASK-2110: per-LLM-response grouping (nullable, additive).
-                "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS response_id VARCHAR(128)",
-                "CREATE INDEX IF NOT EXISTS ix_tool_call_records_turn_call ON tool_call_records (turn_id, call_id)",
-                # TASK-594: content-addressed lookup for the TTL prune keep-set.
-                "CREATE INDEX IF NOT EXISTS ix_tool_call_records_blob_key ON tool_call_records (result_blob_key)",
-                SEARCH_INDEX_SQL,
-                # Replaced by the search index.
-                "DROP INDEX IF EXISTS ix_tool_call_records_bash_clone",
-                "DROP INDEX IF EXISTS ix_tool_call_records_file_path_trgm",
-                WASTE_INDEX_SQL,
-                TASK_TOOL_INDEX_SQL,
-            )
-            for statement in statements:
-                conn.execute(sa_text(statement))
-            if not conn.execute(sa_text(
-                "SELECT 1 FROM pg_class WHERE oid = to_regclass('tool_call_records')"
-                " AND :option = ANY(reloptions)"), {"option": VACUUM_SCALE}).first():
-                conn.execute(sa_text(VACUUM_SQL))
-            # Autovacuum may take days to analyze a new index on a large table.
-            if not conn.execute(sa_text("SELECT 1 FROM pg_stats WHERE tablename = :index"),
-                                {"index": SEARCH_INDEX}).first():
-                conn.execute(sa_text("ANALYZE tool_call_records"))
-
-        self._schema_guard.run(self.engine, "tool-call-store", bootstrap)
 
     def mark_executing(
         self,

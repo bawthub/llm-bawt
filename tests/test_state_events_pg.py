@@ -130,8 +130,6 @@ def test_catalog_mailbox_and_utility_writers_publish_their_topics(private_app_pg
     ops = OpsStore(private_app_pg)
     engine = ops.engine
     playground = PlaygroundStore(engine)
-    with engine.begin() as conn:
-        utility_usage.bootstrap_utility_usage_schema(conn)
     watcher = StateWatcher(SimpleNamespace(_redis_subscriber=_Subscriber()), engine)
     watcher._last = watcher._read()
     for topic in ("ops_catalog", "playground", "utility_usage"):

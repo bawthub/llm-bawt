@@ -6,13 +6,36 @@ NEVER operational PostgreSQL. Import ``full_store_db`` into a test module.
 
 from __future__ import annotations
 
+import re
 import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
 
 from tests.pg_isolation import require_test_db_config
 from tests.private_postgres import PORT, private_url
+
+# `pg_dump -s` of the database the v0.1.222 app built on its first start,
+# without comments and backslash commands.
+PREVIOUS_RELEASE = Path(__file__).with_name("fixtures") / "schema_v0_1_222.sql"
+
+
+def load_previous_release(engine) -> None:
+    """Build the schema an existing install has before its update.
+
+    pg_dump writes ``varchar_column IN (...)`` with a cast that Postgres stores
+    differently when it reads it back. Without that cast it stores what the
+    install has.
+    """
+    dump = re.sub(r"\((ARRAY\[[^\]]*\])\)::text\[\]", r"\1", PREVIOUS_RELEASE.read_text())
+    conn = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with conn.connection.cursor() as cursor:  # no parameters, so its % signs stay literal
+            cursor.execute(dump)
+    finally:
+        conn.invalidate()  # the dump changes session settings, search_path included
+        conn.close()
 
 
 @pytest.fixture

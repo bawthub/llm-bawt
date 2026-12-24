@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/8"
+SCOPE_VERSION = "bot-purge/9"
 
 
 @dataclass(frozen=True)
@@ -108,6 +108,9 @@ RETAINED = (
     owned("approval_approver_fanout", "approver_bot_id", disposition="retained", reason=_RETAINED_REASON),
     owned("bot_slug_aliases", "bot_slug", disposition="retained", reason="A purge is refused while retired aliases still point at the bot."),
     owned("playground_artifacts", "sender_bot_id", disposition="retained", reason="Items the bot sent stay in the user's Playground."),
+    InventorySpec("playground_revised_items", "playground_artifacts", ("revised_by_bot_id",), "revised_by_bot_id=:slug",
+                  "retained", "Items the bot last revised stay in the user's Playground."),
+    owned("playground_versions", "author_bot_id", disposition="retained", reason="Earlier versions stay with their Playground item."),
     owned("skill_managed_bots", "bot_slug", disposition="retained", reason=_RETAINED_REASON),
     InventorySpec("schedule_references", "prompt_schedules", ("creator_bot_id", "task_owner_bot_id"),
                   "creator_bot_id=:slug OR task_owner_bot_id=:slug", "retained",

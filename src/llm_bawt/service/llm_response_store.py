@@ -24,11 +24,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Column, DateTime, Integer, String, UniqueConstraint
-from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, Session, SQLModel, select
 
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -125,24 +123,8 @@ def _public(row: LlmResponseRecord, *, ordinal: int, turn_ended: bool) -> dict:
 
 
 class LlmResponseStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine) -> None:
         self.engine = engine
-
-    def ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(bind=conn, tables=[LlmResponseRecord.__table__])
-            # TASK-2114: bridge-measured per-response timing (nullable, additive).
-            for column in ("wait_ms", "stream_ms"):
-                conn.execute(sa_text(
-                    f"ALTER TABLE llm_response_records ADD COLUMN IF NOT EXISTS {column} INTEGER"
-                ))
-
-        self._schema_guard.run(self.engine, "llm-response-store", bootstrap)
 
     def upsert(
         self,

@@ -33,8 +33,6 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, Session, SQLModel, select
 
-from ..utils.schema import SchemaBootstrapGuard
-
 logger = logging.getLogger(__name__)
 
 # One body larger than this is recorded by size and hash only.
@@ -82,20 +80,8 @@ def _model_of(body_json: str) -> str | None:
 
 
 class EgressCaptureStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine) -> None:
         self.engine = engine
-
-    def ensure_schema(self) -> None:
-        if self.engine is None:
-            return
-        self._schema_guard.run(
-            self.engine, "turn-egress-requests",
-            lambda conn: SQLModel.metadata.create_all(
-                bind=conn, tables=[EgressCaptureRecord.__table__],
-            ),
-        )
 
     def record(self, *, turn_id: str, capture: dict[str, Any]) -> bool:
         """Insert one capture; idempotent per (request_id, seq)."""

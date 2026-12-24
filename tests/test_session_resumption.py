@@ -14,8 +14,7 @@ from llm_bawt.service.turn_admission import AdmissionFenceLost
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    receipts.ensure_schema(engine)
-    receipts.ensure_schema(engine)
+    receipts._metadata.create_all(engine)
     with engine.begin() as conn:
         for ddl in (
             "CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, last_session_id TEXT)",
@@ -309,23 +308,3 @@ def test_receipt_never_copies_an_auto_title(db):
     """TASK-2061: the stored auto copy of a first message is not a name."""
     _set_old_metadata(db, '{"title": "first words of the chat…", "title_source": "auto"}')
     assert accept(db)["title"] is None
-
-
-def test_schema_bootstrap_widens_a_legacy_varchar_title(monkeypatch):
-    """The ALTER runs only on PostgreSQL; elsewhere bootstrap stays create_all."""
-    calls = []
-
-    class Conn:
-        class dialect:
-            name = "postgresql"
-
-        def execute(self, statement, *_args):
-            sql = str(statement)
-            calls.append(sql)
-            result = Mock()
-            result.scalar_one_or_none.return_value = "character varying"
-            return result
-
-    monkeypatch.setattr(receipts._metadata, "create_all", lambda conn: None)
-    receipts._bootstrap(Conn())
-    assert any("ALTER COLUMN title TYPE text" in sql for sql in calls)

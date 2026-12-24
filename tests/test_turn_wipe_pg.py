@@ -10,7 +10,6 @@ from sqlalchemy import text
 
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service.tool_call_store import ToolCallStore
 from llm_bawt.service.turn_wipe import TurnStillRunning, wipe_turn
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -25,7 +24,6 @@ class Chat:
         BotProfileStore(config).upsert({"slug": self.bot, "name": self.bot, "system_prompt": "fixture"})
         self.backend = PostgreSQLMemoryBackend(config, bot_id=self.bot)
         self.engine = self.backend.engine
-        ToolCallStore(self.engine).ensure_schema()
         self.clock = time.time()
 
     def say(self, name, role="user", into=None):
@@ -145,7 +143,6 @@ def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
     with chat.engine.begin() as conn:
         bootstrap_delivery_schema(conn)
     captures = EgressCaptureStore(chat.engine)
-    captures.ensure_schema()
     q, a, other = chat.say("secret words"), chat.say("a", "assistant"), chat.say("other")
     wiped, kept = chat.turn(q, a), chat.turn(other)
     with chat.engine.begin() as conn:

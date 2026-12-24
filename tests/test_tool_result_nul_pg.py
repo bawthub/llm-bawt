@@ -44,9 +44,7 @@ def store():
 
     engine = TurnLogStore(require_test_db_config()).engine
     assert engine is not None
-    store = ToolCallStore(engine)
-    store.ensure_schema()
-    return store
+    return ToolCallStore(engine)
 
 
 def _blob_backend(monkeypatch, backend) -> None:

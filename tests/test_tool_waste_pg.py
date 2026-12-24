@@ -4,8 +4,6 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import create_engine, event, text
 
-from llm_bawt.service.tool_call_store import VACUUM_SCALE, ToolCallStore
-from llm_bawt.service.turn_log_schema import bootstrap_turn_log_schema
 from llm_bawt.service.usage import tool_waste
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
@@ -17,9 +15,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def engine(private_app_pg):
     engine = create_engine(db.build_postgres_url(require_test_db_config()))
     try:
-        with engine.begin() as conn:
-            bootstrap_turn_log_schema(conn)
-        ToolCallStore(engine).ensure_schema()
         yield engine
     finally:
         engine.dispose()
@@ -50,4 +45,4 @@ def test_calls_table_is_vacuumed_often_enough_for_index_only_scans(engine):
     with engine.connect() as conn:
         options = conn.execute(text(
             "SELECT reloptions FROM pg_class WHERE oid = to_regclass('tool_call_records')")).scalar()
-    assert VACUUM_SCALE in options
+    assert "autovacuum_vacuum_scale_factor=0.02" in options

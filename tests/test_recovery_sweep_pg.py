@@ -77,8 +77,8 @@ def _old_protocol_turn(store, bot):
     return turn_id
 
 
-def test_bootstrap_ends_what_an_older_version_left_open_and_no_leased_turn(delivery_store):  # noqa: F811
-    from llm_bawt.service.turn_log_schema import bootstrap_turn_log_schema
+def test_the_upgrade_ends_what_an_older_version_left_open_and_no_leased_turn(delivery_store):  # noqa: F811
+    from llm_bawt.utils import alembic_state
 
     store, _, target = delivery_store
     protocol_turn = _old_protocol_turn(store, target)
@@ -86,12 +86,12 @@ def test_bootstrap_ends_what_an_older_version_left_open_and_no_leased_turn(deliv
     legacy_open = _old_turn(store, target)
     legacy_reserved = _old_turn(store, target, status="reserved", request_id=None)
     with store.engine.begin() as conn:
-        # Deliberately incomplete protocol state: bootstrap must not repair
+        # Deliberately incomplete protocol state: the revision must not repair
         # terminal truth outside the protocol's own immutable commit path.
         conn.execute(sa_text(
             "UPDATE turn_logs SET status='error', end_reason='error' WHERE id=:id"
         ), {"id": protocol_turn})
-        bootstrap_turn_log_schema(conn)
+        alembic_state._script().get_revision("0020_turn_logs").module._settle_old_turns(conn)
     turns = TurnLogStore(store.config)
     assert turns.get_turn(protocol_turn).ended_at is None
     assert turns.get_turn(protocol_turn).terminal_snapshot_json is None

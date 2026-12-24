@@ -17,15 +17,12 @@ from agent_bridge.publisher import RUN_STREAM_PREFIX
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge
 from llm_bawt.service import turn_terminal_recovery as recovery
-from llm_bawt.service.changed_files_store import ChangedFilesStore
-from llm_bawt.service.llm_response_store import LlmResponseStore
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallStore
 from llm_bawt.service.turn_execution import turn_executions
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_pump import terminal_recovery_pass
 from llm_bawt.service.turn_terminal_resume import RunResume, TurnRunResumer
-from llm_bawt.service.worker_lifecycle_store import WorkerLifecycleStore
 from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
 from tests.test_terminal_projection import history_rows
 from tests.test_terminal_publish import private_redis  # noqa: F401
@@ -86,8 +83,6 @@ def restart(pipeline, private_redis, monkeypatch):  # noqa: F811
     """A turn cut off after two tool calls, one of them still running."""
     h = pipeline
     engine = h.protocol.engine
-    for store in (ToolCallStore, LlmResponseStore, WorkerLifecycleStore, ChangedFilesStore):
-        store(engine).ensure_schema()
     row = read(engine, h.turn)
     trigger = str(uuid.uuid4())
     with engine.begin() as conn:
