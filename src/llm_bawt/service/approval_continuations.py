@@ -418,17 +418,7 @@ async def dispatch_mcp_result_continuation(
         )
         if row.request_kind != KIND_MCP:
             await _send_harness_grant(service, store, row, claim_token=token)
-        async for chunk in service.chat_completion_stream(request):
-            # Some adapters yield an error envelope rather than raising.
-            if isinstance(chunk, str):
-                for line in chunk.splitlines():
-                    if line.startswith("data: ") and line[6:] != "[DONE]":
-                        try:
-                            event = json.loads(line[6:])
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(event, dict) and event.get("error"):
-                            raise RuntimeError(str(event["error"]))
+        await (await service.start_turn(request)).wait()
         if turn_store is not None:
             turn = await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
             if turn is None or turn.ended_at is None:
@@ -669,8 +659,7 @@ def spawn_continuation(
             try:
                 if grant_settle_s:
                     await asyncio.sleep(grant_settle_s)
-                async for _ in service.chat_completion_stream(req):
-                    pass
+                await (await service.start_turn(req)).wait()
             except Exception:  # noqa: BLE001
                 log.exception(
                     "server-side continuation dispatch failed (bot=%s parent_turn=%s)",

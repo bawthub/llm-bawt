@@ -21,7 +21,7 @@ import pytest
 
 from llm_bawt.service import health_checks
 from llm_bawt.service.chat_response_adapter import completion_stream
-from llm_bawt.service.chat_streaming import request_failed_events
+from llm_bawt.service.openai_stream import ChunkFormat
 from llm_bawt.service.http_errors import (
     client_error_text,
     names_infrastructure,
@@ -86,7 +86,7 @@ def test_domain_error_keeps_its_message(caplog):
 
 
 def test_request_failed_sse_frame_hides_driver_text():
-    events = request_failed_events("chatcmpl-x", 0, "model", _wrapped_driver_error())
+    events = ChunkFormat("model").failed(_wrapped_driver_error())
     warning = json.loads(events[0][len("data: "):])
 
     [text] = warning["warnings"]
@@ -96,7 +96,7 @@ def test_request_failed_sse_frame_hides_driver_text():
 
 
 def test_request_failed_sse_frame_keeps_domain_refusal():
-    events = request_failed_events("chatcmpl-x", 0, "model", ValueError("No user message found"))
+    events = ChunkFormat("model").failed(ValueError("No user message found"))
     assert "request_failed: No user message found" in events[0]
 
 
@@ -198,7 +198,7 @@ def _call_arg_sources(path: str, func: str) -> list[str]:
 
 def test_stream_failure_marker_never_formats_raw_exception():
     """The live marker and the persisted turn-log error both feed turn_failure_suffix."""
-    calls = _call_arg_sources("src/llm_bawt/service/chat_streaming.py", "turn_failure_suffix")
+    calls = _call_arg_sources("src/llm_bawt/service/openai_stream.py", "turn_failure_suffix")
     assert calls and all("str(" not in call for call in calls)
     worker = Path("src/llm_bawt/service/turn_stream_worker.py").read_text()
     assert not re.search(r"error_text\s*=\s*str\(", worker)

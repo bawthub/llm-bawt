@@ -330,8 +330,7 @@ def test_accepted_reset_dispatch_timeout_never_replays(rig, real_lifecycle, mode
     claim = accepted_reset(rig, real_lifecycle, mode)
     async def failing_stream(request):
         raise TimeoutError("transport disconnected after provider acceptance")
-        yield  # Make this the same async-generator contract as chat_completion_stream.
-    service = SimpleNamespace(config=rig.config, chat_completion_stream=failing_stream,
+    service = SimpleNamespace(config=rig.config, start_turn=failing_stream,
                               _turn_log_store=TurnLogStore(rig.config))
     dispatcher = InterBotDeliveryDispatcher(service)
     asyncio.run(dispatcher._dispatch(claim))

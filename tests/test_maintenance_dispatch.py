@@ -9,6 +9,7 @@ import pytest
 
 from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
 from tests.test_inter_bot_dispatcher_supervision import _make_dispatcher
+from tests.turn_fakes import finished_turn
 
 
 @pytest.mark.asyncio
@@ -155,9 +156,9 @@ async def test_archived_source_dispatch_binds_original_thread_without_activation
         assert request.user_message_id == frontend_id
         assert request.messages[-1].content == "queued text"
         seen.append(request.session_id)
-        yield "done"
+        return finished_turn()
 
-    dispatcher.service.chat_completion_stream = stream
+    dispatcher.service.start_turn = stream
     await dispatcher._dispatch(record)
     assert seen == ["original-session"]
     db.get_session.assert_called_once_with("original-session")

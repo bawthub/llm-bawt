@@ -50,11 +50,10 @@ def test_restart_child_keeps_interruption_note_at_actual_dispatch(gated, monkeyp
     async def capture(request):
         captured.append(request.messages[-1].content)
         raise Captured()
-        yield
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = deliveries
-    dispatcher.service = SimpleNamespace(chat_completion_stream=capture)
+    dispatcher.service = SimpleNamespace(start_turn=capture)
     with pytest.raises(Captured):
         asyncio.run(dispatcher._dispatch(claimed))
     assert captured[0].startswith("Resume\n\n"), captured[0]
@@ -103,14 +102,13 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
         )
         captured.append(request)
         raise Captured()
-        yield
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = deliveries
     dispatcher.service = service
     dispatcher._loop = None
     dispatcher._wake_event = asyncio.Event()
-    service.chat_completion_stream = capture
+    service.start_turn = capture
     service._inter_bot_dispatcher = dispatcher
     with pytest.raises(Captured):
         asyncio.run(dispatcher._dispatch(claimed))

@@ -26,6 +26,7 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.turn_admission import write_reservation
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
+from tests.turn_fakes import finished_turn
 
 DEFAULT_RESTART_RETRY_CONTINUE = shipped_body("inter_bot.restart_retry.continue")
 
@@ -485,10 +486,6 @@ class _Subscriber:
         self.events.append((bot_id, user_id, event))
 
 
-_CONTENT_FRAME = ('data: {"object": "chat.completion.chunk", '
-                  '"choices": [{"index": 0, "delta": {"content": "hi"}}]}\n\n')
-
-
 def _dispatch_aborted_turn(store, record, *, executed=False):
     """Run the real ``_dispatch`` for a claimed delivery whose turn ended aborted.
 
@@ -498,10 +495,7 @@ def _dispatch_aborted_turn(store, record, *, executed=False):
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 
     async def stream(_request):
-        yield ": connected\n\n"
-        if executed:
-            yield _CONTENT_FRAME
-        yield "data: [DONE]\n\n"
+        return finished_turn("hi") if executed else finished_turn()
 
     turn = SimpleNamespace(status="aborted", ended_at=datetime.now(timezone.utc),
                            error_text="turn aborted", response_text="", model="m")
@@ -509,7 +503,7 @@ def _dispatch_aborted_turn(store, record, *, executed=False):
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = store
     dispatcher.service = SimpleNamespace(
-        config=SimpleNamespace(DEFAULT_USER="default-user"), chat_completion_stream=stream,
+        config=SimpleNamespace(DEFAULT_USER="default-user"), start_turn=stream,
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn), _redis_subscriber=subscriber,
     )
     dispatcher._heartbeat = lambda *_a: asyncio.sleep(3600)

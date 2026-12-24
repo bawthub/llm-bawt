@@ -23,6 +23,7 @@ from llm_bawt.service import approval_continuations as continuations
 from llm_bawt.service.routes import approval_policies as routes
 from tests.test_mcp_approval_continuations import FakeTurnStore
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.turn_fakes import finished_turn
 
 
 @pytest.fixture
@@ -354,13 +355,13 @@ def test_dispatch_is_session_bound_and_retry_has_stable_identity(store):
     class Service(SessionService):
         _tool_approval_policy_store = store
 
-        async def chat_completion_stream(self, request):
+        async def start_turn(self, request):
             continuations.validate_approval_continuation_claim(self, request, request._internal_approval_claim)
             requests.append(request)
             if len(requests) == 1:
                 raise RuntimeError("offline")
             self._turn_log_store.finish()
-            yield "data: [DONE]\n\n"
+            return finished_turn()
 
     service = Service()
     with pytest.raises(RuntimeError, match="offline"):
@@ -375,12 +376,13 @@ def test_dispatch_is_session_bound_and_retry_has_stable_identity(store):
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
-def test_error_stream_is_not_marked_delivered(store):
+def test_failed_turn_is_not_marked_delivered(store):
     row = ready(store)
 
     class Service(SessionService):
-        async def chat_completion_stream(self, request):
-            yield 'data: {"error":"bridge failed"}\n\n'
+        async def start_turn(self, request):
+            self._turn_log_store.finish("error", "bridge failed")
+            return finished_turn(RuntimeError("bridge failed"))
 
     with pytest.raises(RuntimeError, match="bridge failed"):
         asyncio.run(continuations.dispatch_mcp_result_continuation(Service(), store, row))
@@ -583,10 +585,10 @@ def test_continuation_turn_error_does_not_count_as_delivery(store):
     class Service(SessionService):
         _turn_log_store = TurnStore()
 
-        async def chat_completion_stream(self, request):
+        async def start_turn(self, request):
             nonlocal completed
             completed = True
-            yield "data: [DONE]\n\n"
+            return finished_turn()
 
     with pytest.raises(RuntimeError, match="provider failed"):
         asyncio.run(continuations.dispatch_mcp_result_continuation(Service(), store, row))

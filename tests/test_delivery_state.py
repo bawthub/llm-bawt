@@ -54,21 +54,13 @@ def test_accepted_addition_is_not_delivered():
     assert project(I.ADDITION, [C, A], live=True) is None
 
 
-def test_only_an_output_delta_is_an_execution_frame():
-    """TASK-2480 (Codex r2): the early keepalive and setup failures are not STARTED."""
-    import json as _json
+def test_only_output_or_a_failed_run_proves_execution():
+    """TASK-2480 (Codex r2): setup, usage and bookkeeping are not STARTED."""
+    from llm_bawt.service.turn_handle import is_execution_item
 
-    from llm_bawt.service.inter_bot_dispatcher import is_execution_frame
-
-    def chunk(obj):
-        return f"data: {_json.dumps(obj)}\n\n"
-
-    delta = lambda d: chunk({"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": d}]})  # noqa: E731
-    assert not is_execution_frame(": connected\n\n")
-    assert not is_execution_frame("data: [DONE]\n\n")
-    assert not is_execution_frame(chunk({"object": "service.warning", "warnings": ["request_failed: x"]}))
-    assert not is_execution_frame(delta({"role": "assistant"}))
-    assert not is_execution_frame(chunk({"object": "chat.completion.chunk",
-                                         "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
-    assert is_execution_frame(delta({"content": "hi"}))
-    assert is_execution_frame(delta({"tool_calls": [{"id": "t"}]}))
+    for item in ("", {"_type": "turn_usage"}, {"_type": "tool_calls_finish"},
+                 {"event": "tool_result"}, {"event": "approval_required"}):
+        assert not is_execution_item(item)
+    for item in ("hi", {"_type": "tool_call_delta"}, {"_type": "reasoning_delta", "delta": "x"},
+                 {"event": "tool_call"}, RuntimeError("upstream closed")):
+        assert is_execution_item(item)

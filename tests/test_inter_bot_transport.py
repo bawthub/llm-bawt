@@ -24,6 +24,7 @@ from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, Mode
 from llm_bawt.service.routes.inter_bot_deliveries import _target_context_window
 from llm_bawt.utils.config import Config
 from tests.publish_eval_args import split_publish_eval
+from tests.turn_fakes import finished_turn
 
 
 def test_profile_manager_compatibility_alias_remains_importable():
@@ -388,13 +389,12 @@ def test_durable_dispatch_drains_stream_and_uses_persisted_outcome():
     async def stream(request):
         assert request.stream is True
         assert request.inter_bot_turn_id == record.turn_id
-        yield ": connected\n\n"
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = store
     dispatcher.service = SimpleNamespace(
-        chat_completion_stream=stream,
+        start_turn=stream,
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn),
     )
     dispatcher._heartbeat = lambda *_args: asyncio.sleep(3600)
@@ -454,13 +454,13 @@ def test_durable_dispatch_rejects_ok_turn_with_persisted_error():
     )
 
     async def stream(_request):
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = store
     dispatcher.service = SimpleNamespace(
         config=SimpleNamespace(),
-        chat_completion_stream=stream,
+        start_turn=stream,
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn),
     )
     dispatcher._heartbeat = lambda *_args: asyncio.sleep(3600)
@@ -511,13 +511,13 @@ def test_deterministic_run_requeues_only_while_turn_may_still_be_live(ended):
     )
 
     async def stream(_request):
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = store
     dispatcher.service = SimpleNamespace(
         config=SimpleNamespace(),
-        chat_completion_stream=stream,
+        start_turn=stream,
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn),
     )
     dispatcher._heartbeat = lambda *_args: asyncio.sleep(3600)

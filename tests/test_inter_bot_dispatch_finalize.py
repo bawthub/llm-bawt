@@ -18,6 +18,7 @@ import pytest
 
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.service.turn_execution import TurnExecution, turn_executions
+from tests.turn_fakes import finished_turn
 
 REAL_CAUSE = "claude-code error: HTTP 429 rate_limit_error"
 
@@ -74,7 +75,7 @@ class _Harness:
             turn_executions.register(harness.execution)
             if harness.finalize_after is not None:
                 asyncio.get_running_loop().call_later(harness.finalize_after, harness._finalize)
-            yield "data: [DONE]\n\n"
+            return finished_turn()
             if harness.raise_in_stream:
                 raise RuntimeError("stream_interrupted: upstream closed")
 
@@ -91,7 +92,7 @@ class _Harness:
         dispatcher.store = store
         dispatcher.service = SimpleNamespace(
             config=SimpleNamespace(),
-            chat_completion_stream=stream,
+            start_turn=stream,
             _turn_log_store=SimpleNamespace(get_turn=lambda _id: self.turn),
         )
         dispatcher._heartbeat = lambda *_a: asyncio.sleep(3600)
@@ -140,9 +141,9 @@ def test_no_wait_when_no_execution_is_registered():
     dispatcher.FINALIZE_WAIT_SECONDS = 30.0
 
     async def stream(_request):
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
-    dispatcher.service.chat_completion_stream = stream
+    dispatcher.service.start_turn = stream
 
     async def timed() -> float:
         loop = asyncio.get_running_loop()

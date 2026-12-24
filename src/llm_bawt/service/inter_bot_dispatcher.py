@@ -36,38 +36,8 @@ from .model_failure import failure_in
 from .owned_thread import run_in_thread
 from .run_stream_retention import shorten_settled_runs
 from .schemas import ChatCompletionRequest
+from .turn_handle import is_execution_item
 from .turn_logs import DeliveryTargetBusy
-
-
-def is_execution_frame(chunk: Any) -> bool:
-    """TASK-2480: does this SSE chunk prove the model is executing the turn?
-
-    Only a completion delta carrying output (text, reasoning or a tool call)
-    counts. SSE comments (the early ``: connected`` keepalive), service
-    warnings (an in-band setup failure), role-only deltas, bare stop frames
-    and ``[DONE]`` do not.
-    """
-    import json
-
-    if not isinstance(chunk, str):
-        return False
-    for line in chunk.splitlines():
-        if not line.startswith("data:"):
-            continue
-        body = line[5:].strip()
-        if not body or body == "[DONE]":
-            continue
-        try:
-            event = json.loads(body)
-        except ValueError:
-            continue
-        if not isinstance(event, dict) or event.get("object") != "chat.completion.chunk":
-            continue
-        for choice in event.get("choices") or []:
-            delta = (choice or {}).get("delta") or {}
-            if any(value for key, value in delta.items() if key != "role"):
-                return True
-    return False
 
 logger = logging.getLogger(__name__)
 
@@ -941,21 +911,16 @@ class InterBotDeliveryDispatcher:
             if not await self._accept_transport(record, claim_token):
                 return
             started = False
-            async for _chunk in self.service.chat_completion_stream(request):
-                if not started and is_execution_frame(_chunk):
-                    # TASK-2480: first execution frame = the START attempt RAN.
-                    # The early ": connected" keepalive and setup-failure
-                    # error events precede inference and prove nothing.
+            # No client is reading: live text, tools, persistence and
+            # turn_complete come from the turn's own worker.
+            async for item in (await self.service.start_turn(request)).items():
+                if not started and is_execution_item(item):
+                    # TASK-2480: the START attempt RAN.
                     started = True
                     try:
                         await asyncio.to_thread(self.store.note_start_started, record.id, claim_token)
                     except Exception:
                         logger.exception("could not record STARTED for delivery %s", record.id)
-                # Durable fallback has no originating HTTP consumer. Draining the
-                # canonical generator starts/joins TurnStreamWorker; live text,
-                # reasoning, tools, offsets, persistence, and turn_complete are
-                # published independently through the unified Redis stream.
-                pass
             await self._await_turn_finalized(record.turn_id)
             finalize_awaited = True
             turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)

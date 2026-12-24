@@ -20,6 +20,7 @@ from llm_bawt.service.approval_continuations import (
     dispatch_due_continuations_once,
     dispatch_mcp_result_continuation,
 )
+from tests.turn_fakes import finished_turn
 
 
 async def dispatch_pass(service, store):
@@ -101,12 +102,12 @@ class FakeService:
             "status": "active", "session_metadata": {},
         })
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         self.requests.append(request)
         if self.error:
             raise self.error
         self._turn_log_store.finish()
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
 
 class FakeTurnStore:
@@ -409,12 +410,12 @@ def test_dispatch_requires_persisted_success_before_ack():
             self.turn = None
             self._turn_log_store = FakeTurnStore(lambda: self.turn, engine=store.engine)
 
-        async def chat_completion_stream(self, request):
+        async def start_turn(self, request):
             assert request.user_message_id == identity["user_message_id"]
             assert request.assistant_message_id == identity["assistant_message_id"]
             assert len(request.user_message_id) == len(request.assistant_message_id) == 36
             self.turn = SimpleNamespace(ended_at=1, status="ok", error_text=None)
-            yield "data: [DONE]\n\n"
+            return finished_turn()
 
     service = PersistedService()
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
@@ -476,9 +477,9 @@ def test_lost_claim_leaves_the_replacements_run_stream(error):
             session.commit()
         if error:
             raise error
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
-    service.chat_completion_stream = stream
+    service.start_turn = stream
     try:
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     except RuntimeError as raised:
@@ -535,11 +536,10 @@ class ResetService(FakeService):
             "id": id, "bot_id": bot_id, "user_id": user_id, **self.sessions[id],
         })
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         from llm_bawt.service.approval_continuations import validate_approval_continuation_claim
         validate_approval_continuation_claim(self, request, request._internal_approval_claim)
-        async for chunk in super().chat_completion_stream(request):
-            yield chunk
+        return await super().start_turn(request)
 
 
 def test_pending_restart_result_follows_new_without_rebinding_original_authority():
@@ -569,12 +569,12 @@ def test_reset_again_between_dispatch_and_validation_rejects_stale_target():
     row = _ready_row(store)
 
     class RacingResetService(ResetService):
-        async def chat_completion_stream(self, request):
+        async def start_turn(self, request):
             assert request.session_id == "session-2"
             self.sessions["session-2"]["session_metadata"]["reset_successor_id"] = "session-3"
             self.sessions["session-3"] = {"status": "active", "session_metadata": {"reset_predecessor_ids": ["session-2"]}}
             validate_approval_continuation_claim(self, request, request._internal_approval_claim)
-            yield "data: [DONE]\n\n"
+            return finished_turn()
 
     with pytest.raises(ValueError, match="Invalid or stale"):
         asyncio.run(dispatch_mcp_result_continuation(RacingResetService(store), store, row))
@@ -821,7 +821,7 @@ class SetupFailsService(FakeService):
         self._turn_log_store = KeyedTurnStore(store.engine)
         self.failures, self.turn = failures, turn
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         from types import SimpleNamespace
 
         self.requests.append(request)
@@ -834,7 +834,7 @@ class SetupFailsService(FakeService):
             "response_text": "⚠️ **Turn failed** — Failed to connect to MCP server" if failed else "done",
             **(self.turn if failed else {}),
         })
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
 
 def _dispatch_until_settled(service, store, row, passes=8):

@@ -10,6 +10,7 @@ import pytest
 from tests import test_turn_admission as base
 from llm_bawt.approval_policies import REQ_APPROVED
 from llm_bawt.service import approval_continuations as continuations
+from tests.turn_fakes import finished_turn
 
 
 @pytest.fixture
@@ -64,12 +65,11 @@ def test_error_after_claim_takeover_must_not_release_successor_reservation(grant
     successors = []
 
     class TakeoverService(base.FakeService):
-        async def chat_completion_stream(self, request):
+        async def start_turn(self, request):
             # A worker pause expires its lease; another owner acquires the same
             # deterministic continuation and reservation before this worker errors.
             successors.append(store.claim_continuation(old.id, lease_seconds=0))
             raise RuntimeError("transport failed after lease takeover")
-            yield  # async generator, same interface as the real stream
 
     with pytest.raises(RuntimeError, match="transport failed after lease takeover"):
         base._run(TakeoverService(store, turns), store, old)
@@ -99,11 +99,11 @@ def test_detected_lease_loss_preserves_reservation_and_cancels_driver(monkeypatc
         monkeypatch.setattr(store, "renew_continuation_claim", lambda *args: False)
 
         class WaitingService(base.FakeService):
-            async def chat_completion_stream(self, request):
+            async def start_turn(self, request):
                 driver_started.set()
                 try:
                     await never.wait()
-                    yield "data: [DONE]\n\n"
+                    return finished_turn()
                 finally:
                     driver_cancelled.set()
 

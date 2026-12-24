@@ -23,6 +23,7 @@ from llm_bawt.service.turn_admission import SystemGateRefused, TargetBusy, lock_
 from llm_bawt.service.turn_gates import GateScope, insert_gate, release_gates
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401
+from tests.turn_fakes import finished_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -93,7 +94,7 @@ class _Durable:
         self.dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
         self.dispatcher.store = deliveries
         self.dispatcher.service = SimpleNamespace(
-            config=deliveries.config, chat_completion_stream=self._stream,
+            config=deliveries.config, start_turn=self._stream,
             _turn_log_store=ctx.store, _inter_bot_dispatcher=self.dispatcher,
         )
 
@@ -126,7 +127,7 @@ class _Durable:
                 UPDATE turn_logs SET status='ok', end_reason='stop', response_text='done',
                     ended_at=now() WHERE id=:id
             """), {"id": record.turn_id})
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
     def dispatch(self, record):
         asyncio.run(self.dispatcher._dispatch(record))

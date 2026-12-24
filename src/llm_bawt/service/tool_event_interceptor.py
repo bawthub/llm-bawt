@@ -273,14 +273,17 @@ class ToolEventInterceptor:
                 evt = item.get("event")
                 if evt == "approval_required":
                     # Persist + surface durably from this worker thread so it
-                    # survives the async-gen teardown that drops the chunk on
+                    # survives a client that stops reading at
                     # turn-end (TASK-292/306). Falls through to `yield item`;
-                    # the async-gen branch dedups via _approval_handled.
+                    # _approval_handled drops a repeat.
                     self.persist_publish_approval(item)
                 if evt == "await_tool_result":
                     # TASK-370: same durability for the deferred
                     # AskUserQuestion; falls through to `yield item`.
                     self.persist_publish_await(item)
+                if evt == "tool_preapproved":
+                    self._on_preapproved(item)
+                    continue
                 if evt == "reasoning":
                     yield from self._on_reasoning(item)
                     continue
@@ -385,6 +388,28 @@ class ToolEventInterceptor:
             self.flush_text()
 
     # -------------------------------------------------------------- handlers
+
+    def _on_preapproved(self, item: dict) -> None:
+        """A gated tool ran on a live one-shot grant: mark its card (TASK-305)."""
+        tool_use_id = item.get("tool_use_id", "")
+        self.publish({
+            "_type": "tool_preapproved",
+            "turn_id": self.turn_id,
+            "trigger_message_id": self.trigger_message_id,
+            "bot_id": self.bot_id,
+            "user_id": self.user_id,
+            "tool_use_id": tool_use_id,
+            "tool_name": item.get("tool_name", ""),
+            "policy_id": item.get("policy_id"),
+            "severity": item.get("severity", "medium"),
+            "provider": item.get("provider", ""),
+            "ts": time.time(),
+        })
+        if tool_use_id and self.svc._turn_log_store:
+            try:
+                self.svc._turn_log_store.set_preapproved(tool_use_id)
+            except Exception:
+                log.warning("Could not save the pre-approved mark for %s", tool_use_id, exc_info=True)
 
     def _reap_on_confirmed_start(self) -> None:
         """Reap other still-open turns for this bot, once per turn.

@@ -302,9 +302,7 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
     async def run():
         request = _chat_request(named, stream=stream)
         if stream:
-            async for _event in chat_streaming.ChatStreamingMixin._chat_completion_stream(
-                    service, request, terminal_scope=None):
-                pass
+            await chat_streaming.ChatStreamingMixin._start_turn(service, request, terminal_scope=None)
         else:
             await chat_nonstream.ChatNonStreamMixin._chat_completion(service, request, terminal_scope=None)
 

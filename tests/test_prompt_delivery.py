@@ -27,6 +27,7 @@ from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSche
 from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
+from tests.turn_fakes import finished_turn
 
 NOW = datetime.now(timezone.utc)
 BOT = "disposable-schedule-bot"
@@ -452,8 +453,8 @@ def test_end_to_end_two_occurrences_sessions_model_authorship_and_completion(rig
         calls.append(request)
         rig.turns[first_record.turn_id] = SimpleNamespace(ended_at=NOW, status="ok", error_text=None,
                                                         response_text="done", model=request.model)
-        yield 'data: [DONE]\n\n'
-    rig.service.chat_completion_stream = stream
+        return finished_turn()
+    rig.service.start_turn = stream
     dispatcher = object.__new__(InterBotDeliveryDispatcher)
     dispatcher.service, dispatcher.store, dispatcher._emit = rig.service, rig.delivery, AsyncMock()
     claimed = rig.delivery.update(first_record.id, status="DISPATCHING", claim_token="claim-test")

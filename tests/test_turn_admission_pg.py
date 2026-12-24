@@ -17,6 +17,7 @@ from llm_bawt.service.turn_admission import AdmissionClaim, AdmissionFenceLost, 
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_admission import _mcp_claim
+from tests.turn_fakes import finished_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -814,11 +815,11 @@ def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig)
                          {"bot": rig.bot, "id": queued_request.user_message_id, "session": queued_request.session_id})
             conn.execute(sa_text("UPDATE turn_logs SET status='ok',ended_at=now(),response_text='selected answer' WHERE id=:id"),
                          {"id": claimed.turn_id})
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = restarted
-    dispatcher.service = SimpleNamespace(_turn_log_store=turns, chat_completion_stream=execute)
+    dispatcher.service = SimpleNamespace(_turn_log_store=turns, start_turn=execute)
     dispatcher._heartbeat = AsyncMock()
     dispatcher._await_turn_finalized = AsyncMock()
     dispatcher._finish_delivered = AsyncMock()

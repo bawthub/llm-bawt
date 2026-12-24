@@ -588,9 +588,8 @@ def test_stop_releases_a_claim_cancelled_during_setup_but_not_one_already_regist
                 registry.register(_execution("turn-setup"))
             in_setup.set()
             await asyncio.Event().wait()
-            yield ""
 
-        dispatcher.service = SimpleNamespace(chat_completion_stream=stream)
+        dispatcher.service = SimpleNamespace(start_turn=stream)
         record = SimpleNamespace(id="delivery-setup", claim_token="token", turn_id="turn-setup", metadata={})
         _track(dispatcher, record)
         await asyncio.wait_for(in_setup.wait(), HANG_GUARD_S)
@@ -632,7 +631,7 @@ def test_stop_releases_a_claim_cancelled_before_its_stream_starts(
     dispatcher.store.mark_transport_accepted = accept
     dispatcher.store.retract_transport_accepted = lambda _id, _token: order.append("retracted")
     dispatcher.service = SimpleNamespace(
-        chat_completion_stream=lambda _r: pytest.fail("the stream must not start"))
+        start_turn=lambda _r: pytest.fail("the stream must not start"))
     record = SimpleNamespace(id="delivery-early", claim_token="token", turn_id="turn-early", metadata={},
                              transport_accepted_at="earlier" if accepted_before else None)
 

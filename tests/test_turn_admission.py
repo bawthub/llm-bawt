@@ -41,6 +41,7 @@ from llm_bawt.service.turn_admission import (
     TurnAdmission,
     turn_request_extensions,
 )
+from tests.turn_fakes import finished_turn
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +121,7 @@ class FakeService:
             "status": "active", "session_metadata": {},
         })
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         continuations.validate_approval_continuation_claim(
             self, request, request._internal_approval_claim,
         )
@@ -131,7 +132,7 @@ class FakeService:
         self._turn_log_store.turn = SimpleNamespace(
             ended_at=1, status="ok", error_text=None,
         )
-        yield "data: [DONE]\n\n"
+        return finished_turn()
 
 
 class Grants:

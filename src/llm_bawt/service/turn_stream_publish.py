@@ -33,7 +33,7 @@ class TurnStreamPublishMixin:
         user_id = ctx.user_id
         """Single source of truth for publishing to the unified SSE stream.
 
-        Race-free when awaited directly from the async generator (loop
+        Race-free when awaited directly on the turn setup path (loop
         thread). Worker-thread callers must NOT call this directly —
         they go through _publish_event_direct, which marshals onto the
         loop with run_coroutine_threadsafe.
@@ -251,7 +251,7 @@ class TurnStreamPublishMixin:
 
         Mirrors _persist_publish_approval: persists the pending question and
         publishes the live unified ``tool_await_result`` event from a thread
-        that survives async-gen teardown, and sets ``question_id_holder`` so
+        that outlives any reader, and sets ``question_id_holder`` so
         the turn finalizes with end_reason="question" even if the async
         generator never drains the chunk.
         """

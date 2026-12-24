@@ -7,6 +7,7 @@ import pytest
 from llm_bawt.service.chat_message_text import last_user_text
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
+from tests.turn_fakes import finished_turn
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -236,9 +237,9 @@ async def test_successor_read_policy_failure_never_dispatches_provider_or_replay
             user_prompt="/new", thread_binding=predecessor, backend_name="claude-code",
         )
         provider()
-        yield b"unreachable"
+        return finished_turn()
 
-    service.chat_completion_stream = chat
+    service.start_turn = chat
     service._turn_log_store = SimpleNamespace(get_turn=lambda _: SimpleNamespace(
         error_text="Agent turn setup failed: policy_unavailable"))
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)

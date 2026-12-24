@@ -11,6 +11,7 @@ from agent_bridge.events import AgentEventKind
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from claude_code_bridge.event_ops import ClaudeEventMixin
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+from tests.turn_fakes import finished_turn
 
 
 @pytest.mark.parametrize("status,error", [
@@ -38,11 +39,10 @@ def test_stopped_delivery_dispatch_does_not_requeue_for_steering(status, error):
     )
 
     async def stream(_request):
-        if False:
-            yield None
+        return finished_turn()
 
     service = SimpleNamespace(
-        chat_completion_stream=stream,
+        start_turn=stream,
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn),
     )
     dispatcher = object.__new__(InterBotDeliveryDispatcher)

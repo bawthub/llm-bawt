@@ -42,12 +42,11 @@ class WriterService(FakeService):
         self.mutate = mutate
         self.authors = []
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         if self.mutate:
             self.mutate(request)
         self.authors.append(_writer_author(self, request))
-        async for chunk in super().chat_completion_stream(request):
-            yield chunk
+        return await super().start_turn(request)
 
 
 def _payload():
@@ -80,12 +79,11 @@ class HarnessWriterService(AdmissionService):
         self.mutate = mutate
         self.authors = []
 
-    async def chat_completion_stream(self, request):
+    async def start_turn(self, request):
         if self.mutate:
             self.mutate(request)
         self.authors.append(_writer_author(self, request))
-        async for chunk in super().chat_completion_stream(request):
-            yield chunk
+        return await super().start_turn(request)
 
 
 def test_harness_continuation_dispatch_is_stamped_system_harness():

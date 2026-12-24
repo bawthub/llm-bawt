@@ -90,8 +90,7 @@ def test_inter_bot_claim_validation_keeps_loop_runnable(monkeypatch, stream):
         req = ChatCompletionRequest(model="fixture-model", messages=[{"role": "user", "content": "hello"}])
         with pytest.raises(_Done):
             if stream:
-                async for _ in Chat()._chat_completion_stream(req, terminal_scope=None):
-                    pass
+                await Chat()._start_turn(req, terminal_scope=None)
             else:
                 await Chat()._chat_completion(req, terminal_scope=None)
 
@@ -194,7 +193,7 @@ def test_cancel_before_follower_assigned_still_closes_it(monkeypatch):
         closed = []
         lease = FollowerLease("turn-race", "tok", datetime.now(timezone.utc))
 
-        async def outer():  # mirrors chat_completion_stream setup + cleanup
+        async def outer():  # mirrors start_turn setup + cleanup
             try:
                 _, cancelled = await finish_in_thread(
                     scope.admitted, lease, turn_id="turn-race",

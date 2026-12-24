@@ -606,3 +606,12 @@ def test_live_status_says_whether_the_model_is_self_hosted(monkeypatch, vendor, 
     list(h.it.run([status, status]))
     assert [e["self_hosted"] for e in h.published if e["_type"] == "upstream_status"] == [expected] * 2
     assert route.call_count == 1
+
+
+def test_a_preapproved_tool_is_marked_even_when_nobody_reads_the_turn():
+    h = _make()
+    h.svc._turn_log_store.set_preapproved = Mock()
+    assert list(h.it.run([{"event": "tool_preapproved", "tool_use_id": "tu1", "tool_name": "Bash"}])) == []
+    [event] = [e for e in h.published if e["_type"] == "tool_preapproved"]
+    assert (event["turn_id"], event["tool_use_id"], event["severity"]) == ("turn-1", "tu1", "medium")
+    h.svc._turn_log_store.set_preapproved.assert_called_once_with("tu1")

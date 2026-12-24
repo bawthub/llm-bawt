@@ -1,13 +1,8 @@
-"""Chat completion streaming mixin (native + agent bridges).
-
-Extracted from background_service.py — handles SSE streaming for
-chat completions including tool call handling and bridge integration.
-"""
+"""Start chat turns (native and agent bridges), and stream them over HTTP."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import time
 import uuid
@@ -17,15 +12,15 @@ from agent_bridge.maintenance import is_new_command
 
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
 from ..bots import (
-    StreamingEmoteFilter,
     StreamingTTSScrubber,
     should_scrub_for_tts,
 )
 from ..default_user import request_user_id
 from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
-from .http_errors import client_error_text, safe_error_text
+from .http_errors import safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
+from .openai_stream import openai_stream
 from .schemas import ChatCompletionRequest
 from .stream_request_attachments import prepare_stream_request_attachments
 from .turn_attachments import TurnAttachments
@@ -40,31 +35,11 @@ from .turn_admission import (
     TargetBusy,
     turn_start_extensions,
 )
+from .turn_handle import TurnHandle
 from .turn_stream_context import TurnStreamContext
-from .turn_stream_finalize import turn_failure_suffix
 from .turn_stream_worker import TurnStreamWorker
 
 log = get_service_logger(__name__)
-
-
-def stream_stop_events(response_id: str, created: int, model: str) -> list[str]:
-    """OpenAI stream trailer: an empty stop chunk followed by [DONE]."""
-    stop = {
-        "id": response_id, "object": "chat.completion.chunk", "created": created, "model": model,
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-    }
-    return [f"data: {json.dumps(stop)}\n\n", "data: [DONE]\n\n"]
-
-
-def request_failed_events(response_id: str, created: int, model: str, error: Exception) -> list[str]:
-    """In-band failure for a stream whose 200 headers were already sent."""
-    warning = {"object": "service.warning", "model": model, "warnings": [
-        f"request_failed: {client_error_text(error, 'Streaming request failed')}"]}
-    return [f"data: {json.dumps(warning)}\n\n", *stream_stop_events(response_id, created, model)]
-
-# TASK-622: the streaming coalescing (_TEXT_DELTA_FLUSH_CHARS) and approval-
-# persist retry knobs (_APPROVAL_PERSIST_*) now live in turn_stream_context.py
-# alongside the worker/publisher that use them.
 
 
 class ChatStreamingMixin(BridgeSessionResetMixin):
@@ -74,19 +49,28 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
     :class:`BridgeSessionResetMixin` (TASK-554).
     """
 
+    async def chat_completion_stream(self, request: ChatCompletionRequest) -> AsyncIterator[str]:
+        """Run ``request`` as a turn and yield it as OpenAI server-sent events."""
+        # A comment line, sent before the slow setup: without an early byte a
+        # slow first token trips a proxy's timeout and the client sees a 502
+        # for a turn that then completes. SSE readers ignore comments.
+        yield ": connected\n\n"
+        async for event in openai_stream(await self.start_turn(request)):
+            yield event
 
-    async def chat_completion_stream(
-        self,
-        request: ChatCompletionRequest,
-    ) -> AsyncIterator[str]:
+    async def start_turn(self, request: ChatCompletionRequest) -> TurnHandle:
+        """Admit ``request`` as a turn and launch it on its worker.
+
+        The turn then runs to its end whether or not the handle is read. A
+        refusal or a queued receipt comes back on the handle; a durable
+        producer's TargetBusy and a failed setup are raised.
+        """
         from .turn_terminal_follower import TerminalFollowerScope
 
         terminal_scope = TerminalFollowerScope(self._turn_log_store)
-        stream = self._chat_completion_stream(request, terminal_scope=terminal_scope)
         try:
-            async for event in stream:
-                yield event
-        except (asyncio.CancelledError, GeneratorExit):
+            return await self._start_turn(request, terminal_scope=terminal_scope)
+        except asyncio.CancelledError:
             # TASK-2541: a disconnect before launch (persist or /new prep)
             # settles the admitted row instead of leaving it open.
             await finish_in_thread(terminal_scope.abandon_unlaunched)
@@ -99,31 +83,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             )
             raise
         finally:
-            try:
-                await stream.aclose()
-            finally:
-                terminal_scope.close_if_unlaunched()
+            terminal_scope.close_if_unlaunched()
 
-    async def _chat_completion_stream(
-        self, request: ChatCompletionRequest, *, terminal_scope,
-    ) -> AsyncIterator[str]:
-        """Handle a streaming chat completion request.
-
-        Uses llm_bawt's internal history + memory for context.
-        Yields Server-Sent Events (SSE) formatted chunks.
-        """
-        # Flush an SSE comment IMMEDIATELY so the reverse proxy (Traefik) and
-        # the Next.js /api/chat passthrough see bytes the instant the response
-        # opens, before any of the slow setup below (model resolution, history
-        # build, object-store attachment fetch, and — for agent bots — the
-        # upstream image upload/analysis that delays the first real delta by
-        # several seconds).  Without an early byte, a slow first token can trip
-        # a gateway timeout and surface as a 502 on the client even though the
-        # turn completes server-side.  Comment lines (": ...") are part of the
-        # SSE spec and are ignored by every consumer — browser EventSource and
-        # our own reader (ChatStreamContext skips lines starting with ":").
-        yield ": connected\n\n"
-
+    async def _start_turn(self, request: ChatCompletionRequest, *, terminal_scope) -> TurnHandle:
         # Claim validation reads the DB and may call the MCP server
         # synchronously: keep it off the event loop (TASK-2802).
         inter_bot_author = await asyncio.to_thread(validate_inter_bot_claim, self, request)
@@ -164,9 +126,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             log.api_error(ctx, str(e), 400)
             raise
 
-        response_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        created = int(time.time())
-
         # Get cached LLMBawt instance
         try:
             llm_bawt = prompt_instance or await asyncio.to_thread(
@@ -174,9 +133,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             )
         except Exception as e:
             log.api_error(ctx, str(e), 500)
-            for event in request_failed_events(response_id, created, model_alias, e):
-                yield event
-            return
+            return TurnHandle(model_alias, refusal=e)
 
         turn_attachments = await TurnAttachments.resolve(
             request, client=llm_bawt.client, bot_id=bot_id, user_id=user_id, log=log,
@@ -223,22 +180,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-425: an attachment-only turn (empty text + resolved images) is
         # a real user message, not a missing one.
         if not turn_attachments.has_user_turn:
-            warning_data = {
-                "object": "service.warning",
-                "model": model_alias,
-                "warnings": ["request_failed: No user message found in request"],
-            }
-            yield f"data: {json.dumps(warning_data)}\n\n"
-            data = {
-                "id": response_id,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": model_alias,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            }
-            yield f"data: {json.dumps(data)}\n\n"
-            yield "data: [DONE]\n\n"
-            return
+            return TurnHandle(model_alias, refusal=ValueError("No user message found in request"))
 
         chunk_queue: asyncio.Queue = asyncio.Queue()
         full_response_holder = [""]  # Use list to allow mutation in nested function
@@ -309,9 +251,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 )
             except ValueError as exc:
                 log.api_error(ctx, f"admission refused: {exc}", 409)
-                for event in request_failed_events(response_id, created, model_alias, exc):
-                    yield event
-                return
+                return TurnHandle(model_alias, refusal=exc)
         # TASK-501: seed history the app pre-assembles and pushes to the bridge
         # so it need not call back to /v1/history/context-seed. Stays None
         # unless this is a claude-code agent turn that will open a fresh session.
@@ -369,19 +309,13 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 side=side,
             )
         except (ValueError, AdmissionUnavailable, AdmissionFenceLost, IdentityAdmissionUnavailable) as exc:
-            # Headers are already sent; report the refusal in-band, never a
-            # silently truncated stream.
             log.api_error(ctx, f"admission refused: {exc}", getattr(exc, "status_code", 409))
-            for event in request_failed_events(response_id, created, model_alias, exc):
-                yield event
-            return
+            return TurnHandle(model_alias, refusal=exc)
         if decision is not None:
             from .side_chat import publish_side_ended_by_new
 
             await publish_side_ended_by_new(self, bot_id, user_id, user_prompt)
-            yield f"data: {json.dumps(decision.receipt())}\n\n"
-            yield "data: [DONE]\n\n"
-            return
+            return TurnHandle(model_alias, receipt=decision.receipt())
         from .turn_terminal_admission import direct_protocol_options
         protocol_options = await direct_protocol_options(
             self.config, bot_id, request, user_prompt, admission_claim,
@@ -414,9 +348,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
                 refused = SideChatRefused("side_busy")
             log.api_error(ctx, f"admission refused: {refused}", refused.status_code)
-            for event in request_failed_events(response_id, created, model_alias, refused):
-                yield event
-            return
+            return TurnHandle(model_alias, refusal=refused)
         if admission_lease is not None and admission_lease.assistant_message_id:
             assistant_message_id = admission_lease.assistant_message_id
         # The follower's first renewal is a DB write; keep it off the loop.
@@ -773,6 +705,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             "ts": time.time(),
         })
 
+        resumed = None
         if isinstance(session_resumption, dict):
             from .session_resumption import event as resumption_event
 
@@ -781,444 +714,14 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             # turn_start has now supplied the canonical user anchor. Acceptance
             # committed earlier; never derive this from the requested/viewed id.
             await _turn_worker._publish_unified(resumed)
-            yield f"data: {json.dumps({**resumed, 'object': 'chat.completion.session_resumed'})}\n\n"
 
-        # ── Durable approval handling (TASK-292/306 race hardening) ──
-        # The approval row + its surfacing MUST NOT depend on the SSE async
-        # generator draining the chunk. A gated tool ends the turn and the
-        # generator is torn down (client disconnect) before it dequeues the
-        # already-delivered approval chunk — so the row never persisted and the
-        # user saw nothing (a silent vacuum). We persist + publish from the
-        # streaming WORKER THREAD (_intercept_tool_events), which runs to
-        # completion regardless of client teardown. Idempotent: record_request
-        # is keyed on tool_use_id and _approval_handled guards the async-gen
-        # path from double-handling.
-
-        # TASK-370: tool_use_ids of AskUserQuestion awaits already persisted +
-        # surfaced by the streaming WORKER THREAD (_intercept_tool_events), which
-        # runs to completion regardless of client/SSE teardown. Before this, a
-        # deferred question was persisted INLINE in the async generator — which
-        # can be torn down on turn-end before it drains the await chunk on a LONG
-        # turn, silently dropping the question (turn ends end_reason="stop", no
-        # chat_pending_questions row, bot believes it asked and never retries).
-        # This is the exact durability fix approvals got in TASK-292/306.
-        # _await_handled guards the async-gen path from double-handling.
-
-        try:
-            # Visual emote filtering belongs only to voice-optimized non-agent
-            # bots. Unlike audio scrubbing, it changes the displayed text.
-            # NEVER for agent backends (TASK-799): their asterisks are markdown
-            # (**bold** / *italic*), not roleplay emotes — the filter mangled
-            # them AND removed wire chars that _text_chars/text_offset had
-            # already counted, shifting every later tool anchor forward so
-            # bubbles split mid-sentence live ("Before Taurus," / "Integration"
-            # stranding). Persisted content is unfiltered, so offsets only map
-            # onto an unfiltered wire. TTS scrubbing (tts_scrubber → tts_delta
-            # in the worker) is a separate path and stays on.
-            emote_filter = (
-                StreamingEmoteFilter()
-                if getattr(llm_bawt.bot, "voice_optimized", False) and not is_agent_backend
-                else None
-            )
-            agent_tool_call_index = 0  # agent backend tool call index
-
-            from .chat_stream_buffer import content_buffer
-            _content_buf, _drain_content_buf = content_buffer(response_id, created, model_alias)
-
-            # Send service warnings (e.g. model fallback) before content
-            if model_warnings:
-                warning_data = {
-                    "object": "service.warning",
-                    "model": model_alias,
-                    "warnings": model_warnings,
-                }
-                yield f"data: {json.dumps(warning_data)}\n\n"
-
-            # In-process GPU inference is gone (local models run in the
-            # standalone local_model_bridge, TASK-276/278), so every model
-            # streams on the default thread pool — multiple bots run
-            # concurrently and nothing is serialized on a single GPU thread.
-            await asyncio.to_thread(terminal_scope.record_in_process_start)
-            terminal_scope.launch_worker(
-                loop, _turn_worker._stream_to_queue, execution=_turn_ctx.execution,
-            )
-
-            # Yield SSE chunks (with keepalive to prevent client timeout
-            # during slow backends like vLLM first-inference)
-            while True:
-                try:
-                    chunk = await asyncio.wait_for(chunk_queue.get(), timeout=15.0)
-                except asyncio.TimeoutError:
-                    # Send SSE comment as keepalive to prevent client/proxy timeout
-                    yield ": keepalive\n\n"
-                    continue
-
-                # DEBUG-292: trace every dict chunk through the async generator
-                if isinstance(chunk, dict) and chunk.get("event") == "approval_required":
-                    log.info(
-                        "DEBUG-292 async_gen: approval_required chunk DEQUEUED "
-                        "bot=%s turn=%s req_id=%s",
-                        bot_id, turn_log_id,
-                        chunk.get("tool_use_id", "?"),
-                    )
-
-                if chunk is None:
-                    # Release the held text tail before closing (TASK-367).
-                    sse = _drain_content_buf(flush_all=True)
-                    if sse:
-                        yield sse
-                    # Stream complete - flush any buffered content from emote filter
-                    if emote_filter:
-                        final_chunk = emote_filter.flush()
-                        if final_chunk:
-                            data = {
-                                "id": response_id,
-                                "object": "chat.completion.chunk",
-                                "created": created,
-                                "model": model_alias,
-                                "choices": [{"index": 0, "delta": {"content": final_chunk}, "finish_reason": None}],
-                            }
-                            yield (f"data: {json.dumps(data)}\n\n")
-
-                    # Emit animation event (avatar visible, normal completion only)
-                    if animation_holder[0]:
-                        anim_data = {"object": "service.animation", "animation": animation_holder[0]}
-                        yield (f"data: {json.dumps(anim_data)}\n\n")
-
-                    # Use upstream model name if available (e.g. "claude-opus-4-6[1m]")
-                    final_model = _upstream_model[0] or model_alias
-
-                    # Send final chunk
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": final_model,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    yield ("data: [DONE]\n\n")
-                    break
-
-                if isinstance(chunk, Exception):
-                    # Upstream stream failed; close SSE cleanly so downstream clients
-                    # don't see an incomplete chunked read protocol error.
-                    log.error("Streaming backend failed: %s", chunk)
-                    # Release the held text tail before the interruption notice
-                    # so no buffered prose is lost on error (TASK-367).
-                    sse = _drain_content_buf(flush_all=True)
-                    if sse:
-                        yield sse
-                    warning_data = {
-                        "object": "service.warning",
-                        "model": model_alias,
-                        "warnings": [
-                            f"stream_interrupted: {client_error_text(chunk, 'Streaming backend failed', 'Stream interrupted')}"],
-                    }
-                    yield (f"data: {json.dumps(warning_data)}\n\n")
-
-                    # Flush any buffered content from emote filter.
-                    if emote_filter:
-                        final_chunk = emote_filter.flush()
-                        if final_chunk:
-                            data = {
-                                "id": response_id,
-                                "object": "chat.completion.chunk",
-                                "created": created,
-                                "model": model_alias,
-                                "choices": [{"index": 0, "delta": {"content": final_chunk}, "finish_reason": None}],
-                            }
-                            yield (f"data: {json.dumps(data)}\n\n")
-
-                    # Stream the same failure marker finalize persists; the UI
-                    # drops the warning sidecar whenever partial text exists.
-                    marker = turn_failure_suffix(
-                        full_response_holder[0], safe_error_text(chunk, "Stream interrupted"),
-                        _turn_ctx.model_failure)
-                    data = {
-                        "id": response_id, "object": "chat.completion.chunk",
-                        "created": created, "model": model_alias,
-                        "choices": [{"index": 0, "delta": {"content": marker}, "finish_reason": None}],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_alias,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    yield ("data: [DONE]\n\n")
-                    break
-
-                # Past the None/Exception guards, a dict chunk is an event (tool
-                # call, tool result, reasoning, terminal marker…) — NOT text.
-                # Release the held text tail FIRST so buffered prose always
-                # reaches the client before the event that follows it; this is
-                # what anchors a tool card after its complete lead-in text
-                # instead of mid-word (TASK-367). Guarded to dicts so a normal
-                # str text chunk keeps accumulating in the boundary buffer below
-                # instead of force-flushing every token.
-                if isinstance(chunk, dict):
-                    sse = _drain_content_buf(flush_all=True)
-                    if sse:
-                        yield sse
-
-                # OpenAI-compatible delta.tool_calls streaming
-                if isinstance(chunk, dict) and chunk.get("_type") == "tool_call_delta":
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_alias,
-                        "choices": [{
-                            "index": 0,
-                            "delta": {
-                                "tool_calls": [{
-                                    "index": chunk["index"],
-                                    "id": chunk["id"],
-                                    "type": "function",
-                                    "function": {
-                                        "name": chunk["name"],
-                                        "arguments": chunk["arguments"],
-                                    },
-                                }],
-                            },
-                            "finish_reason": None,
-                        }],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("_type") == "tool_event":
-                    # Already published directly from the background thread
-                    # via _publish_tool_event_direct — just skip.
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("_type") == "turn_usage":
-                    usage_chunk = {
-                        "id": response_id,
-                        "created": created,
-                        **{key: value for key, value in chunk.items() if key != "_type"},
-                    }
-                    yield f"data: {json.dumps(usage_chunk)}\n\n"
-                    continue
-
-                # Model reasoning ("thinking") → OpenAI-compat reasoning lane.
-                # Emitted as choices[].delta.reasoning_content so it lands in a
-                # separate UI channel, never in delta.content / the saved
-                # message. The chunk is a dict, so consume_stream_chunks already
-                # kept it out of full_response_holder (TASK-301).
-                if isinstance(chunk, dict) and chunk.get("_type") == "reasoning_delta":
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_alias,
-                        "choices": [{
-                            "index": 0,
-                            "delta": {"reasoning_content": chunk.get("delta", "")},
-                            "finish_reason": None,
-                        }],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    continue
-
-                # Agent backend tool events (from the agent_bridge backend queue)
-                if isinstance(chunk, dict) and chunk.get("event") == "tool_call":
-                    tc_name = chunk.get("name", "unknown")
-                    tc_args = chunk.get("arguments", {})
-                    # Use the call_id injected by _intercept_tool_events so
-                    # HTTP stream and SSE events share the same ID.
-                    tc_id = chunk.get("_call_id") or f"call_{uuid.uuid4().hex[:8]}"
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_alias,
-                        "choices": [{
-                            "index": 0,
-                            "delta": {
-                                "tool_calls": [{
-                                    "index": agent_tool_call_index,
-                                    "id": tc_id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc_name,
-                                        "arguments": json.dumps(tc_args, ensure_ascii=False) if isinstance(tc_args, dict) else str(tc_args),
-                                    },
-                                    # Authoritative char offset (chars of assistant
-                                    # text before this tool), stamped by
-                                    # _intercept_tool_events from the SAME _text_chars
-                                    # counter persisted to tool_calls_json. Lets the
-                                    # client anchor the tool at the byte-identical
-                                    # position it will land on refresh, instead of its
-                                    # own drifting local count (TASK-367). Non-standard
-                                    # field — other OpenAI consumers ignore it.
-                                    "text_offset": chunk.get("_text_offset"),
-                                }],
-                            },
-                            "finish_reason": None,
-                        }],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    agent_tool_call_index += 1
-                    # Tool events already published from background thread
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("event") == "metadata":
-                    if chunk.get("upstream_model"):
-                        _upstream_model[0] = chunk["upstream_model"]
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("event") == "tool_result":
-                    if agent_tool_call_index > 0:
-                        data = {
-                            "id": response_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
-                            "model": model_alias,
-                            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
-                        }
-                        yield (f"data: {json.dumps(data)}\n\n")
-                        agent_tool_call_index = 0
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("event") == "await_tool_result":
-                    # TASK-269/370 — deferred AskUserQuestion from the agent
-                    # bridge. Durable persistence (chat_pending_questions),
-                    # question_id_holder, and the unified tool_await_result event
-                    # are now owned ENTIRELY by the streaming worker thread
-                    # (_persist_publish_await), which runs to completion
-                    # regardless of client/SSE teardown — the fix for a question
-                    # emitted at the tail of a LONG turn being dropped when this
-                    # async generator is torn down before draining the chunk
-                    # (TASK-370). By the time this branch runs the worker has
-                    # already persisted the row, set question_id_holder, and
-                    # published the cross-tab event. This branch is now a pure
-                    # sidecar: emit the originating client's OpenAI-compat SSE
-                    # chunk so the live (still-connected) tab renders the question
-                    # inline without waiting for a reload. (Mirrors the
-                    # approval_required async-gen branch, likewise a dedup skip
-                    # after _persist_publish_approval.)
-                    tool_use_id = chunk.get("tool_use_id") or ""
-                    tool_args = chunk.get("arguments") or {}
-                    await_payload = {
-                        "object": "tool.await_result",
-                        "tool_use_id": tool_use_id,
-                        "tool_name": chunk.get("tool_name", ""),
-                        "arguments": tool_args,
-                        "session_key": chunk.get("session_key", ""),
-                        "provider": chunk.get("provider", ""),
-                        "live_deadline": chunk.get("live_deadline"),
-                        "trigger_message_id": chunk.get("trigger_message_id"),
-                        "bot_id": bot_id,
-                        "turn_id": turn_log_id,
-                    }
-                    yield (f"data: {json.dumps(await_payload)}\n\n")
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("event") == "approval_required":
-                    # TASK-292/306 — approval persistence + surfacing is owned
-                    # ENTIRELY by the streaming worker thread
-                    # (_persist_publish_approval). That path is the single source
-                    # of truth: it commit-confirms the durable row (bounded retry),
-                    # fails closed + informed on a confirmed write failure, and
-                    # publishes the live event — all from a thread that runs to
-                    # completion regardless of client/SSE teardown. By the time an
-                    # approval_required chunk reaches this async generator the
-                    # worker has already handled it, so this branch is a pure
-                    # dedup skip. (Previously this branch carried a second, full
-                    # copy of the persist/retry/emit logic — deleted: duplicated
-                    # persistence is exactly the failure mode TASK-306 set out to
-                    # remove.)
-                    req_id = chunk.get("tool_use_id") or ""
-                    if not req_id or req_id in _approval_handled:
-                        continue
-                    # Reaching here means the chunk bypassed _intercept_tool_events
-                    # (a wiring bug) — the worker is wired unconditionally for every
-                    # backend, so this should never happen. Log loudly rather than
-                    # silently re-implementing persistence a second time.
-                    log.error(
-                        "approval_required reached async-gen UNHANDLED id=%s — "
-                        "worker thread never persisted it; check "
-                        "_intercept_tool_events wiring",
-                        req_id,
-                    )
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("event") == "tool_preapproved":
-                    # TASK-305 — a previously approval-gated tool was re-attempted
-                    # on this continuation turn and consumed a live one-shot grant.
-                    # Publish to the unified stream so the tab(s) showing this turn
-                    # mark that exact tool card as pre-approved (gold/lock). No HTTP
-                    # yield needed: it's a live activity-card flag, and every chat
-                    # tab is on the unified stream.
-                    _preapproved_tuid = chunk.get("tool_use_id", "")
-                    await _turn_worker._publish_unified({
-                        "_type": "tool_preapproved",
-                        "turn_id": turn_log_id,
-                        "trigger_message_id": trigger_message_id,
-                        "bot_id": bot_id,
-                        "user_id": user_id,
-                        "tool_use_id": _preapproved_tuid,
-                        "tool_name": chunk.get("tool_name", ""),
-                        "policy_id": chunk.get("policy_id"),
-                        "severity": chunk.get("severity", "medium"),
-                        "provider": chunk.get("provider", ""),
-                        "ts": time.time(),
-                    })
-                    # Persist the preapproved flag on the tool_call_record so the
-                    # gold badge survives a page reload (TASK-305 persistence).
-                    if _preapproved_tuid and self._turn_log_store:
-                        try:
-                            self._turn_log_store.set_preapproved(_preapproved_tuid)
-                        except Exception:
-                            pass  # best-effort; live event is the primary surface
-                    continue
-
-                if isinstance(chunk, dict) and chunk.get("_type") == "tool_calls_finish":
-                    data = {
-                        "id": response_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model_alias,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
-                    }
-                    yield (f"data: {json.dumps(data)}\n\n")
-                    continue
-
-                # Apply emote filter for voice_optimized bots
-                if emote_filter:
-                    chunk = emote_filter.process(chunk)
-                    if not chunk:
-                        # Chunk was filtered out or buffered
-                        continue
-
-                # Agent-backend text: hold the forming tail, release only at a
-                # clean boundary (TASK-367). Every dict/terminal handler above
-                # already flushed the buffer, so text→tool order is preserved.
-                if is_agent_backend:
-                    _content_buf.append(chunk)
-                    sse = _drain_content_buf(flush_all=False)
-                    if sse:
-                        yield sse
-                    continue
-
-                # Normal chunk
-                data = {
-                    "id": response_id,
-                    "object": "chat.completion.chunk",
-                    "created": created,
-                    "model": model_alias,
-                    "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}],
-                }
-                yield (f"data: {json.dumps(data)}\n\n")
-        finally:
-            # Generation lifecycle (done_event / _end_generation) is now
-            # signalled from the worker thread's finally block so that it
-            # fires only after _finalize_turn completes.  The worker runs
-            # independently of this async generator, so a client disconnect
-            # (GeneratorExit here) does not interrupt persistence.
-            pass
+        # In-process GPU inference is gone (local models run in the standalone
+        # local_model_bridge, TASK-276/278), so every model streams on the
+        # default thread pool and bots run concurrently.
+        await asyncio.to_thread(terminal_scope.record_in_process_start)
+        terminal_scope.launch_worker(
+            loop, _turn_worker._stream_to_queue, execution=_turn_ctx.execution,
+        )
+        return TurnHandle(
+            model_alias, warnings=model_warnings or [], resumed=resumed, context=_turn_ctx,
+        )

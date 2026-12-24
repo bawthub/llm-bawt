@@ -7,13 +7,11 @@ and point their OpenAI-compatible client at it.
 """
 
 import json
-import time
-import uuid
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ..chat_streaming import request_failed_events, stream_stop_events
+from ..openai_stream import ChunkFormat
 from ..delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from ..dependencies import get_service
 from ..logging import get_service_logger
@@ -218,23 +216,17 @@ async def _stream_with_reply(service, request: ChatCompletionRequest):
             yield event
             continue
         reply = await _await_reply(service, request, receipt)
-        response_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        created, model = int(time.time()), _reply_model(request)
+        fmt = ChunkFormat(_reply_model(request))
         if reply.get("status") != "DELIVERED":
             status = str(reply.get("status") or "unresolved")
             error = RuntimeError(reply.get("error") or (
                 f"reply not ready ({status}); delivery {receipt.get('delivery_id') or receipt.get('turn_id')}"
                 if status in _PENDING_REPLY else status.lower()))
-            for failed in request_failed_events(response_id, created, model, error):
+            for failed in fmt.failed(error):
                 yield failed
             return
-        chunk = {
-            "id": response_id, "object": "chat.completion.chunk", "created": created,
-            "model": model, "choices": [{"index": 0, "finish_reason": None, "delta": {
-                "role": "assistant", "content": reply.get("response_text") or ""}}],
-        }
-        yield f"data: {json.dumps(chunk)}\n\n"
-        for trailer in stream_stop_events(response_id, created, model):
+        yield fmt.chunk({"role": "assistant", "content": reply.get("response_text") or ""})
+        for trailer in fmt.stop():
             yield trailer
         return
 
