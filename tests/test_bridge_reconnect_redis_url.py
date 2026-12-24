@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from agent_bridge.publisher import READ_TIMEOUT_S
 from codex_bridge.command_ops import CodexCommandMixin as CodexCommandOps
 from local_model_bridge.bridge import LocalModelBridge
 
@@ -47,7 +48,7 @@ def test_codex_listener_reconnects_with_original_url(monkeypatch, url):
     owner = object.__new__(type("CodexOwner", (CodexCommandOps,), {}))
     seen = _run_listener(monkeypatch, owner, url)
     assert seen["url"] == url
-    assert seen["kwargs"]["socket_timeout"] is None
+    assert seen["kwargs"]["socket_timeout"] == READ_TIMEOUT_S
 
 
 @pytest.mark.parametrize("url", URLS)
@@ -55,7 +56,7 @@ def test_local_model_listener_reconnects_with_original_url(monkeypatch, url):
     owner = object.__new__(LocalModelBridge)
     seen = _run_listener(monkeypatch, owner, url)
     assert seen["url"] == url
-    assert seen["kwargs"]["socket_timeout"] is None
+    assert seen["kwargs"]["socket_timeout"] == READ_TIMEOUT_S
 
 
 @pytest.mark.parametrize("owner_type", [CodexCommandOps, LocalModelBridge])

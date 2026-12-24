@@ -21,7 +21,7 @@ from .consumer_liveness import BACKEND_GROUPS
 from .houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
 from .ping import PING_METHOD, answer_ping
 from .private_home import end_from_command, reset_all, sweep_forever
-from .publisher import COMMANDS_STREAM
+from .publisher import COMMANDS_STREAM, READ_TIMEOUT_S
 from .run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
 
 logger = logging.getLogger(__name__)
@@ -133,10 +133,8 @@ class BridgeShell:
         # Reconnect from the publisher's original URL so auth, TLS and URL
         # options survive (TASK-2379).
         redis_url = self._publisher.redis_url
-        # socket_timeout=None: redis-py 8.0 defaults to 5s, which races our
-        # blocking XREADGROUP(block=5000) reads. Bound only the connect.
         async_redis = aioredis.from_url(
-            redis_url, decode_responses=True, socket_timeout=None, socket_connect_timeout=5,
+            redis_url, decode_responses=True, socket_timeout=READ_TIMEOUT_S, socket_connect_timeout=5,
         )
         self._command_ready = False
         try:

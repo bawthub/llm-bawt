@@ -13,6 +13,7 @@ from redis.exceptions import ConnectionError, ResponseError
 from agent_bridge.bridge_shell import COMMANDS_STREAM, wait_for_shutdown
 from agent_bridge.health_http import health_app
 from agent_bridge.houses import HouseSlot
+from agent_bridge.publisher import READ_TIMEOUT_S
 from claude_code_bridge.__main__ import _health_server
 from claude_code_bridge.bridge import ClaudeCodeBridge
 
@@ -267,7 +268,7 @@ def test_listeners_reconnect_with_original_redis_url(monkeypatch, url):
             await asyncio.sleep(0.01)
         await cleanup(bridge)
         assert seen["url"] == url
-        assert seen["kwargs"]["socket_timeout"] is None
+        assert seen["kwargs"]["socket_timeout"] == READ_TIMEOUT_S
         bridge._approval_reload_listener.assert_awaited_with(url)
         bridge._inbox_consumer.start.assert_called_once_with(url)
     asyncio.run(asyncio.wait_for(run(), 5))

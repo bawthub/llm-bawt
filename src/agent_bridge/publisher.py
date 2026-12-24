@@ -86,16 +86,21 @@ DURABLE_RPC_RESULT_PREFIXES = ("steer_delivery_", "steer_quiesce_")
 DURABLE_RPC_RESULT_TTL_S = 604800
 
 
+#: How long a Redis client waits on a silent socket (TASK-3997). redis-py's own
+#: default equals our longest blocking read (5s), so readers need more. No
+#: limit at all would let one dead connection hold a bridge's event loop.
+WRITE_TIMEOUT_S = 5.0
+READ_TIMEOUT_S = 15.0
+
+
 class RedisPublisher:
     def __init__(self, redis_url: str, *, default_provider: str | None = None) -> None:
         # Kept so listeners can reconnect with the same auth/TLS/options.
         self.redis_url = redis_url
-        # socket_timeout=None: redis-py 8.0 defaults to 5s, which breaks
-        # long/blocking operations. Bound only the initial connect.
         self._redis = redis.Redis.from_url(
             redis_url,
             decode_responses=True,
-            socket_timeout=None,
+            socket_timeout=WRITE_TIMEOUT_S,
             socket_connect_timeout=5,
         )
         self._connected = False

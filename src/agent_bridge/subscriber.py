@@ -34,10 +34,12 @@ from .steer_contract import (
 from .ui_stream import UiStreamReader, unified_stream_keys
 from .publisher import (
     INBOX_WAKE_CHANNEL,
+    READ_TIMEOUT_S,
     RUN_STREAM_PREFIX,
     UNIFIED_EVENTS_PREFIX,
     UNIFIED_STREAM_MAXLEN,
     UNIFIED_STREAM_TTL_S,
+    WRITE_TIMEOUT_S,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,17 +94,13 @@ class RedisSubscriber(CommandPublisherMixin):
     _publishing = FailureLog("Publishing chat events", logger)
 
     def __init__(self, redis_url: str) -> None:
-        # socket_timeout=None: redis-py 8.0 changed the default to 5s, which
-        # races our blocking XREADGROUP(block=5000) reads — every idle poll
-        # would raise "Timeout reading from redis". Keep reads unbounded and
-        # bound only the initial connect.
         # Stash the URL so long-lived holders (e.g. the SSE endpoint) can spin
         # up their own dedicated client per connection — see event_stream.py.
         self._redis_url = redis_url
         self._redis = aioredis.from_url(
             redis_url,
             decode_responses=True,
-            socket_timeout=None,
+            socket_timeout=READ_TIMEOUT_S,
             socket_connect_timeout=5,
         )
         # Dedicated, bounded pool for fire-and-forget writes (xadd / publish),
@@ -128,7 +126,7 @@ class RedisSubscriber(CommandPublisherMixin):
             connection_pool=BlockingConnectionPool.from_url(
                 redis_url,
                 decode_responses=True,
-                socket_timeout=None,
+                socket_timeout=WRITE_TIMEOUT_S,
                 socket_connect_timeout=5,
                 max_connections=16,
                 timeout=5,
