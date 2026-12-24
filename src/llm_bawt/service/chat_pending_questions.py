@@ -23,7 +23,6 @@ from sqlmodel import Field, SQLModel, Session, select
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 from ..utils.error_text import StoreUnavailable, store_errors
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -75,44 +74,15 @@ class PendingQuestion(SQLModel, table=True):
 class PendingQuestionStore(DatabaseStore):
     """DB access helper for ``chat_pending_questions``.
 
-    Mirrors the patterns of :class:`TurnLogStore` — additive ALTERs on init,
-    shared SQLAlchemy engine, graceful degradation when Postgres is missing.
+    Mirrors the patterns of :class:`TurnLogStore` — shared SQLAlchemy engine,
+    graceful degradation when Postgres is missing.
     """
 
     store_label = "Pending questions"
-    _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config) -> None:
         self.config = config
         self._open(config)
-
-    def _ensure_tables_exist(self) -> None:
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn, tables=[PendingQuestion.__table__],
-            )
-            # Additive index + TASK-269 canonical columns — safe to re-apply.
-            conn.execute(sa_text(
-                "CREATE INDEX IF NOT EXISTS ix_pending_questions_bot_status_created"
-                " ON chat_pending_questions (bot_id, user_id, status, created_at DESC)"
-            ))
-            conn.execute(sa_text(
-                "ALTER TABLE chat_pending_questions ADD COLUMN IF NOT EXISTS"
-                " origin_harness VARCHAR(32) NOT NULL DEFAULT 'claude'"
-            ))
-            conn.execute(sa_text(
-                "ALTER TABLE chat_pending_questions ADD COLUMN IF NOT EXISTS answer_json TEXT"
-            ))
-            conn.execute(sa_text(
-                "ALTER TABLE chat_pending_questions ADD COLUMN IF NOT EXISTS"
-                " answered_turn_id VARCHAR(128)"
-            ))
-            conn.execute(sa_text(
-                "ALTER TABLE chat_pending_questions ADD COLUMN IF NOT EXISTS"
-                " live_deadline TIMESTAMPTZ"
-            ))
-
-        self._schema_guard.run(self.engine, "pending-question-store", bootstrap)
 
     # ----- writes -----
 

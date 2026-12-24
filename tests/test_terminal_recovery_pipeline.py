@@ -29,13 +29,6 @@ def pipeline(rig, private_redis, monkeypatch):  # noqa: F811
     from tests.pg_isolation import isolated_pg_store
 
     protocol = publishing(isolated_pg_store(TurnLogStore))
-    from llm_bawt.approval_models import ToolApprovalRequest
-    from llm_bawt.service.chat_pending_questions import PendingQuestion
-    from llm_bawt.service.run_accepts import ensure_accept_schema
-
-    PendingQuestion.__table__.create(protocol.engine, checkfirst=True)
-    ToolApprovalRequest.__table__.create(protocol.engine, checkfirst=True)
-    ensure_accept_schema(protocol.engine)
     rows = terminal_message_rows(protocol.engine, rig.bot)
     identity = {"request_id": uuid.uuid4().hex, "session_key": f"{rig.bot}:{rig.user}",
                 "backend": "claude-code", "boot_id": "boot"}

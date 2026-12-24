@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0033_scheduler`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0034_turn_side_tables`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -51,7 +51,10 @@ and deletes the retired service plan operation; it changes no tables.
 `0033_scheduler` owns `scheduled_jobs`, `job_runs`, `prompt_schedules` and `prompt_occurrences`. When it
 adds `creator_bot_id` it fills in who set the older wake-ups, and it clears the next run time that paused
 schedules of early releases kept. A new `JobType` needs a revision that adds its label.
-Nothing creates or alters the 0020 to 0029 and 0033 tables at runtime, except that the app creates
+`0034_turn_side_tables` owns the small tables a turn uses beside its messages: `message_routes`,
+`message_route_eligibility`, `bridge_run_accepts`, `chat_pending_questions`, `talk_reply_subscriptions`,
+`recall_evidence_ledgers`, `history_read_cursors`, `guidance_proposals` and `guidance_run_receipts`.
+Nothing creates or alters the 0020 to 0029, 0033 and 0034 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).

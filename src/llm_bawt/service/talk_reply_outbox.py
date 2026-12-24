@@ -12,7 +12,6 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
-from ..utils.schema import SchemaBootstrapGuard
 from .delivery_reply import resolve_delivery_reply, resolve_direct_turn_reply
 
 logger = logging.getLogger(__name__)
@@ -31,42 +30,10 @@ class TalkReplySubscription:
 
 
 class TalkReplyOutbox:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine):
         if engine is None:
             raise RuntimeError("Talk reply subscriptions require the delivery database")
         self.engine = engine
-        self._schema_guard.run(engine, "talk-reply-subscriptions", self._bootstrap)
-
-    @staticmethod
-    def _bootstrap(conn):
-        conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS talk_reply_subscriptions (
-                message_id VARCHAR(96) PRIMARY KEY,
-                bot_id VARCHAR(128) NOT NULL,
-                user_id VARCHAR(128) NOT NULL,
-                source_type VARCHAR(16) NOT NULL CHECK (source_type IN ('delivery','turn')),
-                source_id VARCHAR(128) NOT NULL,
-                backend TEXT NOT NULL,
-                conversation_token TEXT NOT NULL,
-                reply_to BIGINT,
-                state VARCHAR(16) NOT NULL DEFAULT 'PENDING'
-                  CHECK (state IN ('PENDING','SENDING','SENT','UNCERTAIN')),
-                last_error TEXT,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                next_check_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            )
-        """))
-        conn.execute(text("""
-            ALTER TABLE talk_reply_subscriptions
-            ADD COLUMN IF NOT EXISTS next_check_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        """))
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS ix_talk_reply_subscriptions_ready
-            ON talk_reply_subscriptions (next_check_at) WHERE state='PENDING'
-        """))
 
     def register(self, subscription: TalkReplySubscription) -> tuple[str, bool]:
         """Persist before the webhook ACK; retries must match every destination field."""

@@ -26,12 +26,14 @@ pytestmark = pytest.mark.integration
 TABLES = set("""
     access_paths agent_content_lineage agent_content_turns agent_content_write_decisions
     api_balance_ledger api_balances approval_approver_fanout bot_dreams bot_profile_changes bot_profile_tags
-    bot_profiles bot_slug_aliases bot_tag_catalog chat_pending_questions companion_moment_cursors
+    bot_profiles bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions companion_moment_cursors
     companion_moments companion_person_digests delivery_events entity_profile_attributes
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
+    guidance_proposals guidance_run_receipts history_read_cursors
     home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs
     llm_response_records media_assets media_generations memory_ownership_activations messages
+    message_route_eligibility message_routes recall_evidence_ledgers
     model_endpoints models new_session_event_outbox ops_bell_outbox ops_host_access ops_jobs ops_operation_revisions
     ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_versions prompt_occurrences prompt_schedules
@@ -72,7 +74,7 @@ def test_pristine_full_store_catalog(full_store_db, tmp_path):
     catalog_tool["write_snapshot"](output_dir / "pristine-full-store.jsonl", lines, metadata)
     # utility_usage is nested in the existing TurnLogStore step, not a new step.
     # TASK-1624 removed the agent_bridge.store step (22 -> 21).
-    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 13  # TASK-3977: the migrations run first; TASK-2879: the two probe stores are gone
+    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 11 # TASK-3977: the migrations run first; TASK-2879: the two probe stores are gone
 
 
 def test_upgrade_synthetic_legacy_converges(full_store_db, tmp_path, monkeypatch):

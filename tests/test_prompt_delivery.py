@@ -606,7 +606,6 @@ def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkey
                            for bot_id in (BOT, other_id)],
         }
 
-    monkeypatch.setattr(message_routing.MessageRouter, "_ensure_schema", lambda self: None)
     monkeypatch.setattr(message_routing.MessageRouter, "preview", preview)
     monkeypatch.setattr(route_dispatch_gate, "route_opted_in", lambda *args: True)
     job = rig.worker.store.create(

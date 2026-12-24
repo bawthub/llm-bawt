@@ -23,7 +23,6 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from llm_bawt.utils.bounded_worker import BoundedWorker
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 from .contracts import Evidence, RecallScope
 
@@ -42,21 +41,6 @@ LEDGER_WORKER = BoundedWorker(2, "recall-ledger")
 # Fields copied from Evidence; never `text`.
 ENTRY_FIELDS = ("source", "id", "source_bot", "session_id", "at", "speaker", "follows",
                 "window_kind", "start_char")
-
-_DDL = f"""
-CREATE TABLE IF NOT EXISTS {LEDGER_TABLE} (
-  handle_sha256 CHAR(64)     PRIMARY KEY,
-  bot_id        VARCHAR(128) NOT NULL,
-  user_id       VARCHAR(128) NOT NULL,
-  session_id    VARCHAR(128) NOT NULL,
-  coverage      JSONB        NOT NULL CHECK (jsonb_typeof(coverage) = 'object'),
-  entries       JSONB        NOT NULL CHECK (jsonb_typeof(entries) = 'array'),
-  omitted       INTEGER      NOT NULL DEFAULT 0 CHECK (omitted >= 0),
-  created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  expires_at    TIMESTAMPTZ  NOT NULL
-)
-"""
-_INDEX_DDL = f"CREATE INDEX IF NOT EXISTS {LEDGER_TABLE}_expires_idx ON {LEDGER_TABLE} (expires_at)"
 
 _INSERT_SQL = text(f"""
     INSERT INTO {LEDGER_TABLE}
@@ -109,23 +93,14 @@ class LedgerSink(ABC):
 
 
 class PostgresLedger(LedgerSink):
-    _guard = SchemaBootstrapGuard()
-
     def __init__(self, engine, *, ttl: timedelta = LEDGER_TTL):
         self.engine = engine
         self.ttl = ttl
-
-    def _ensure(self) -> None:
-        def bootstrap(conn):
-            conn.execute(text(_DDL))
-            conn.execute(text(_INDEX_DDL))
-        self._guard.run(self.engine, "recall-evidence-ledger-v1", bootstrap)
 
     def write(self, handle: str, scope: RecallScope, coverage: dict, entries: list[dict],
               omitted: int) -> None:
         if self.engine is None:
             return
-        self._ensure()
         with self.engine.begin() as conn:
             conn.execute(text("SET LOCAL statement_timeout = '2000ms'"))
             conn.execute(_INSERT_SQL, {
@@ -139,7 +114,6 @@ class PostgresLedger(LedgerSink):
         """Owner-checked, unexpired record or None. Never says which check failed."""
         if self.engine is None:
             return None
-        self._ensure()
         with self.engine.connect() as conn:
             with conn.begin():
                 conn.execute(text("SET TRANSACTION READ ONLY"))

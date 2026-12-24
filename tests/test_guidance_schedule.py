@@ -35,17 +35,10 @@ def test_handler_refuses_non_person(user_id):
 
 
 def test_handler_commits_through_run_pair(monkeypatch):
-    from llm_bawt.memory import guidance, guidance_run
-    from llm_bawt.memory import history_read_cursor
+    from llm_bawt.memory import guidance_run
     from llm_bawt.utils import db
 
-    class _Conn:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    engine = SimpleNamespace(begin=lambda: _Conn())
-    monkeypatch.setattr(db, "get_shared_engine", lambda cfg: engine)
-    monkeypatch.setattr(history_read_cursor, "ensure_schema", lambda c: None)
-    monkeypatch.setattr(guidance, "ensure_schema", lambda c: None)
+    monkeypatch.setattr(db, "get_shared_engine", lambda cfg: SimpleNamespace())
     seen = {}
     monkeypatch.setattr(guidance_run, "run_pair", lambda e, **kw: seen.update(kw) or {"status": "ok"})
     out = BackgroundTasksMixin._process_guidance_run(

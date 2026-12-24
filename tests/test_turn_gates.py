@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -309,8 +309,7 @@ def test_record_accept_never_raises_into_the_stream_worker(caplog):
     assert broken.record_accept({"request_id": "req-1"}) is False  # malformed accept
     assert broken.record_accept(_accepted(request_id="req-other")) is False  # another request's accept
     assert "Unusable RUN_ACCEPTED" in caplog.text and "Could not record" not in caplog.text
-    with patch("llm_bawt.service.run_accepts.ensure_accept_schema"):
-        assert broken.record_accept(_accepted()) is False  # database failure
+    assert broken.record_accept(_accepted()) is False  # database failure
     assert "Could not record RUN_ACCEPTED" in caplog.text
 
 

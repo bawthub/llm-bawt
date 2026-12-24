@@ -69,13 +69,8 @@ async def run_guidance(body: RunRequest):
         raise HTTPException(422, "max_evidence must be 1..500")
 
     def run():
-        engine = _engine()
-        with engine.begin() as conn:
-            from llm_bawt.memory.history_read_cursor import ensure_schema
-            ensure_schema(conn)
-            guidance.ensure_schema(conn)
         try:
-            return guidance_run.run_pair(engine, bot_id=body.bot_id, user_id=user_id,
+            return guidance_run.run_pair(_engine(), bot_id=body.bot_id, user_id=user_id,
                                          max_evidence=body.max_evidence,
                                          dry_run=not body.commit, proposed_by="guidance-run")
         except ValueError as e:
@@ -109,8 +104,6 @@ async def decide_proposal(proposal_id: int, body: DecideRequest):
     def run():
         engine = _engine()
         with engine.connect() as conn:
-            if conn.execute(text("SELECT to_regclass(:t)"), {"t": guidance.PROPOSALS}).scalar() is None:
-                raise HTTPException(404, "no such proposal")
             owner = conn.execute(text(f"SELECT user_id FROM {guidance.PROPOSALS} WHERE id = :id"),
                                  {"id": proposal_id}).scalar()
         if owner is None:

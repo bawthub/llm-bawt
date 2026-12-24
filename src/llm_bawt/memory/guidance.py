@@ -40,50 +40,6 @@ _PREF_KEYS = {"id", "statement", "status", "supersedes", "superseded_by",
               "first_seen_ts", "evidence"}
 _STATUSES = {"active", "superseded"}
 
-_DDL = (f"""
-CREATE TABLE IF NOT EXISTS {PROPOSALS} (
-  id                     BIGSERIAL PRIMARY KEY,
-  user_id                VARCHAR(128) NOT NULL,
-  guidance_key           VARCHAR(255) NOT NULL,
-  base_version           INTEGER      NULL,
-  base_version_row_id    BIGINT       NULL,
-  proposed_body          TEXT         NOT NULL,
-  diff                   TEXT         NOT NULL,
-  reason                 TEXT         NOT NULL,
-  evidence_json          JSONB        NOT NULL,
-  status                 VARCHAR(16)  NOT NULL DEFAULT 'pending',
-  proposed_by            VARCHAR(128) NOT NULL,
-  decided_by             VARCHAR(128) NULL,
-  decided_at             TIMESTAMPTZ  NULL,
-  result_version_row_id  BIGINT       NULL,
-  created_at             TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  CHECK (status IN ('pending', 'approved', 'rejected', 'stale'))
-)""", f"""
-CREATE TABLE IF NOT EXISTS {RECEIPTS} (
-  id                       BIGSERIAL PRIMARY KEY,
-  bot_id                   VARCHAR(128)     NOT NULL,
-  user_id                  VARCHAR(128)     NOT NULL,
-  guidance_key             VARCHAR(255)     NOT NULL,
-  guidance_version         INTEGER          NULL,
-  guidance_version_row_id  BIGINT           NULL,
-  body_sha256              CHAR(64)         NULL,
-  cursor_before_ts         DOUBLE PRECISION NULL,
-  cursor_before_id         TEXT             NULL,
-  cursor_after_ts          DOUBLE PRECISION NULL,
-  cursor_after_id          TEXT             NULL,
-  consumed_count           INTEGER          NULL,
-  status                   VARCHAR(16)      NOT NULL DEFAULT 'started',
-  started_at               TIMESTAMPTZ      NOT NULL DEFAULT now(),
-  finished_at              TIMESTAMPTZ      NULL,
-  CHECK (status IN ('started', 'committed', 'failed'))
-)""")
-
-
-def ensure_schema(conn) -> None:
-    """Additive and idempotent, like the other module-owned tables."""
-    for ddl in _DDL:
-        conn.execute(text(ddl))
-
 
 def guidance_key(user_id: str) -> str:
     return f"guidance.preferences.{_user(user_id)}"

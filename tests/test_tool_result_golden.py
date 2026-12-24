@@ -525,12 +525,6 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # TASK-2874 retired the MCP entry point. Historical cards still display the
 # routing API's receipt; only the adapter is registered in the test server.
-def _seed_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    from llm_bawt.service.message_routing import MessageRouter
-
-    monkeypatch.setattr(MessageRouter, "_ensure_schema", lambda self: None)
-
-
 async def _legacy_route() -> dict:
     from llm_bawt.service.message_routing import MessageRouter
 
@@ -983,7 +977,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
-    ("bots_route_message", _legacy_route, {}, _seed_route),
+    ("bots_route_message", _legacy_route, {}, lambda monkeypatch: None),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
     ("generate_image", media_generation_tools.generate_image, {"prompt": "A small square."}, _seed_image),
     ("self_house", house_tools.self_house, {"action": "list"}, _seed_house),

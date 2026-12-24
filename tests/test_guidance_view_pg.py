@@ -132,24 +132,6 @@ def test_protection_refuses_before_any_history_query(rig):  # noqa: F811
     assert out["unavailable"] is True
 
 
-def test_view_runs_no_ddl_when_tables_are_missing():
-    class Conn:
-        def __init__(self):
-            self.sql = []
-
-        def execute(self, stmt, params=None):
-            self.sql.append(str(stmt))
-
-            class R:
-                def scalar(self):
-                    return None
-            return R()
-    conn = Conn()
-    out = gv.view(conn, user_id="sample-user", protected=["p"])
-    assert out["pending"] == [] and out["current"] is None
-    assert not any("CREATE" in s.upper() for s in conn.sql)
-
-
 def test_changes_classifies_rewords_retirements_and_new_evidence():
     import json
     ev1, ev2 = {"bot_id": "b", "message_id": "1"}, {"bot_id": "b", "message_id": "2"}

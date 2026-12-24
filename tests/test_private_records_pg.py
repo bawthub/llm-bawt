@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text as sa_text
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session
 
 from llm_bawt.approval_models import ToolApprovalRequest
 from llm_bawt.service.chat_pending_questions import PendingQuestion
@@ -25,7 +25,6 @@ class Rows:
 
     def __init__(self, engine, bot):
         self.engine, self.bot, self.open, self.events = engine, bot, set(), []
-        SQLModel.metadata.create_all(engine, tables=[ToolApprovalRequest.__table__, PendingQuestion.__table__])
 
     def turn(self, private, *, bound=True):
         sid, tid = str(uuid.uuid4()), f"turn-{uuid.uuid4().hex}"

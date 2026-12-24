@@ -315,8 +315,7 @@ class BackgroundTasksMixin:
         same transaction as a successful draft or no-change outcome."""
         from llm_bawt.approval_mcp_store import _SENTINEL_IDENTITIES
         from llm_bawt.approval_models import BOT_RESOLVER_PREFIX
-        from llm_bawt.memory import guidance, guidance_run
-        from llm_bawt.memory.history_read_cursor import ensure_schema
+        from llm_bawt.memory import guidance_run
         from llm_bawt.utils.db import get_shared_engine
 
         user_id = (task.user_id or "").strip()
@@ -326,9 +325,6 @@ class BackgroundTasksMixin:
         engine = get_shared_engine(self.config)
         if engine is None:
             raise RuntimeError("guidance_store_unavailable")
-        with engine.begin() as conn:
-            ensure_schema(conn)
-            guidance.ensure_schema(conn)
         result = dict(guidance_run.run_pair(
             engine, bot_id=task.bot_id, user_id=user_id,
             max_evidence=int(task.payload.get("max_evidence", 200)),

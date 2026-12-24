@@ -21,9 +21,6 @@ USER, OTHER = "reader", "someone_else"
 def engine(private_app_pg):
     engine = create_engine(db.build_postgres_url(require_test_db_config()))
     InterBotDeliveryStore(require_test_db_config())  # bootstraps inter_bot_deliveries
-    with engine.begin() as conn:
-        hrc.ensure_schema(conn)
-        hrc.ensure_schema(conn)  # idempotent
     try:
         yield engine
     finally:

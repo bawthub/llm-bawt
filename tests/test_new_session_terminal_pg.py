@@ -33,14 +33,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 @pytest.fixture
 def running(rig, monkeypatch):
     """A typed /new its bridge has finished while the app's worker was lost."""
-    from llm_bawt.approval_models import ToolApprovalRequest
-    from llm_bawt.service.chat_pending_questions import PendingQuestion
-    from llm_bawt.service.run_accepts import ensure_accept_schema
     from llm_bawt.service.turn_logs import TurnLogStore
 
-    PendingQuestion.__table__.create(rig.engine, checkfirst=True)
-    ToolApprovalRequest.__table__.create(rig.engine, checkfirst=True)
-    ensure_accept_schema(rig.engine)
     deliveries, record = _admit(rig)
     claim = deliveries.claim_next(rig.bot, claim_owner="fixture", steer_capable=False)
     assert claim is not None and claim.id == record.id

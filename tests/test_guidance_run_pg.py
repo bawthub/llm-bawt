@@ -194,8 +194,6 @@ def test_supersession_and_offered_additions_survive():
 
 def _proposals(rig):
     with rig.engine.connect() as c:
-        if c.execute(text("SELECT to_regclass('guidance_proposals')")).scalar() is None:
-            return 0
         return c.execute(text("SELECT count(*) FROM guidance_proposals WHERE user_id=:u"),
                          {"u": rig.user}).scalar_one()
 

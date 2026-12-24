@@ -30,8 +30,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.prompt_registry import PromptTemplateStore
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.service.chat_pending_questions import PendingQuestionStore
-    from llm_bawt.service.talk_reply_outbox import TalkReplyOutbox
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils.alembic_state import upgrade_on_startup
 
@@ -46,8 +44,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
         ("content_provenance:ContentProvenanceStore", lambda: ContentProvenanceStore(engine)),
         ("service.turn_logs:TurnLogStore", lambda: TurnLogStore(config)),
-        ("service.chat_pending_questions:PendingQuestionStore", lambda: PendingQuestionStore(config)),
-        ("service.talk_reply_outbox:TalkReplyOutbox", lambda: TalkReplyOutbox(engine)),
         ("integrations.home_audio_store:HomeAudioStore", lambda: HomeAudioStore(engine)),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
         ("ops.release_store:ReleaseStore", lambda: ReleaseStore(config, engine=engine)),

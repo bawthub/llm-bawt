@@ -27,9 +27,6 @@ def engine(private_app_pg):
     with engine.begin() as conn:
         PromptTemplate.__table__.create(conn, checkfirst=True)
         PromptTemplateVersion.__table__.create(conn, checkfirst=True)
-        hrc.ensure_schema(conn)
-        g.ensure_schema(conn)
-        g.ensure_schema(conn)  # idempotent
     try:
         yield engine
     finally:

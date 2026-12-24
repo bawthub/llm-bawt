@@ -23,39 +23,12 @@ from sqlalchemy import text
 
 from agent_bridge.run_contract import RunAccepted, RunContractError
 
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
-
 ACCEPT_RETENTION_S = 86400
 """An accept older than this is deleted; far past any quiesce wait (``QUIESCE_TIMEOUT_MAX_S``)."""
-
-_RELATIONS = {
-    "bridge_run_accepts": """
-        CREATE TABLE IF NOT EXISTS bridge_run_accepts (
-            backend VARCHAR(64) NOT NULL,
-            request_id VARCHAR(128) NOT NULL,
-            boot_id VARCHAR(128) NOT NULL,
-            pid1 BOOLEAN,
-            accepted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (backend, request_id)
-        )
-    """,
-    "ix_bridge_run_accepts_accepted_at": """
-        CREATE INDEX IF NOT EXISTS ix_bridge_run_accepts_accepted_at
-        ON bridge_run_accepts (accepted_at)
-    """,
-}
-
-_schema_guard = SchemaBootstrapGuard()
 
 
 def _is_postgres(engine) -> bool:
     return getattr(getattr(engine, "dialect", None), "name", None) == "postgresql"
-
-
-def ensure_accept_schema(engine) -> None:
-    """Create ``bridge_run_accepts`` once per engine (PostgreSQL only)."""
-    if _is_postgres(engine):
-        _schema_guard.run(engine, "bridge-run-accepts", lambda conn: ensure_relations(conn, _RELATIONS))
 
 
 def record_accept(engine, raw: Mapping[str, Any] | None, *, request_id: str | None = None) -> bool:
@@ -71,7 +44,6 @@ def record_accept(engine, raw: Mapping[str, Any] | None, *, request_id: str | No
     accepted = RunAccepted.from_dict(raw)
     if request_id is not None and accepted.request_id != request_id:
         raise RunContractError(f"accept for {accepted.request_id!r}, dispatched {request_id!r}")
-    ensure_accept_schema(engine)
     with engine.begin() as conn:
         return conn.execute(text(
             "INSERT INTO bridge_run_accepts (backend, request_id, boot_id, pid1)"
@@ -88,4 +60,4 @@ def purge_accepts(engine, *, retention_s: int = ACCEPT_RETENTION_S) -> int:
         ), {"s": retention_s}).rowcount
 
 
-__all__ = ["ACCEPT_RETENTION_S", "ensure_accept_schema", "purge_accepts", "record_accept"]
+__all__ = ["ACCEPT_RETENTION_S", "purge_accepts", "record_accept"]

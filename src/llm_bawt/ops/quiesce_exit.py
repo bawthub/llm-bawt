@@ -71,7 +71,6 @@ from agent_bridge.run_contract import RunTerminal
 from agent_bridge.run_status import (ABSENT_STATES, LIVE_STATES, RunSighting, RunState, RunStatusReply,
                                      proves_restart)
 
-from ..service.run_accepts import ensure_accept_schema
 from ..delivery.turn_gates import (ensure_gate_schema, execution_exit_record, gate_drain_status, stamp_member_exit,
                                   stamp_turn_exit)
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
@@ -104,9 +103,8 @@ _schema_guard = SchemaBootstrapGuard()
 
 
 def ensure_sighting_schema(engine) -> None:
-    """Create the gate tables, ``bridge_run_accepts`` and ``quiesce_run_sightings`` once per engine."""
+    """Create the gate tables and ``quiesce_run_sightings`` once per engine."""
     ensure_gate_schema(engine)
-    ensure_accept_schema(engine)
     from ..utils.alembic_state import owns
     from .schema_revision import OPS_SCHEMA_REVISION
 

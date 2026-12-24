@@ -31,27 +31,6 @@ from .read_scope import not_private_session
 
 CURSOR_TABLE = "history_read_cursors"
 
-_DDL = f"""
-CREATE TABLE IF NOT EXISTS {CURSOR_TABLE} (
-  bot_id               VARCHAR(128)     NOT NULL,
-  user_id              VARCHAR(128)     NOT NULL,
-  cursor_ts            DOUBLE PRECISION NULL,
-  cursor_message_id    TEXT             NULL,
-  processed_rows_total BIGINT           NOT NULL DEFAULT 0,
-  last_run_at          TIMESTAMPTZ      NULL,
-  last_coverage        JSONB            NULL,
-  updated_at           TIMESTAMPTZ      NOT NULL DEFAULT now(),
-  PRIMARY KEY (bot_id, user_id),
-  CHECK ((cursor_ts IS NULL) = (cursor_message_id IS NULL))
-)
-"""
-
-
-def ensure_schema(conn) -> None:
-    """Additive and idempotent, like the other module-owned tables."""
-    conn.execute(text(_DDL))
-
-
 # The LIMIT applies to owned message rows before the delivery join, so a
 # message with several deliveries cannot push owned rows off the page.
 _PAGE = text(f"""

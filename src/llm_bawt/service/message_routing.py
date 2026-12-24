@@ -21,7 +21,6 @@ from ..bots import BotManager
 from ..message_authorship import AuthorReference
 from ..model_catalog import bot_model_ref
 from ..utils.bot_partition import sanitize_table_name
-from ..utils.schema import SchemaBootstrapGuard
 from ..delivery.turn_admission import classify_target, lock_target
 
 
@@ -53,8 +52,6 @@ class RouteRequest:
 class MessageRouter:
     """One selection/admission authority for API, MCP and schedule producers."""
 
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, service):
         self.service = service
         dispatcher = getattr(service, "_inter_bot_dispatcher", None)
@@ -62,50 +59,6 @@ class MessageRouter:
             raise RuntimeError("Durable delivery database unavailable")
         self.dispatcher = dispatcher
         self.engine = dispatcher.store.engine
-        self._ensure_schema()
-
-    def _ensure_schema(self):
-        # Static DDL, not a fleet enablement: absent membership rows are OFF.
-        def create(conn):
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS message_route_eligibility (
-                    owner_user_id VARCHAR(128) NOT NULL,
-                    bot_id VARCHAR(128) NOT NULL,
-                    enabled BOOLEAN NOT NULL DEFAULT FALSE,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    PRIMARY KEY (owner_user_id, bot_id)
-                )
-            """))
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS message_routes (
-                    id VARCHAR(96) PRIMARY KEY,
-                    owner_user_id VARCHAR(128) NOT NULL,
-                    actor_entity_type VARCHAR(16) NOT NULL,
-                    actor_entity_id VARCHAR(128) NOT NULL,
-                    idempotency_key VARCHAR(256) NOT NULL,
-                    intent_hash VARCHAR(64) NOT NULL,
-                    selected_bot_id VARCHAR(128),
-                    model_endpoint_id INTEGER,
-                    model_ref VARCHAR(256),
-                    session_policy VARCHAR(32) NOT NULL,
-                    scope VARCHAR(16) NOT NULL,
-                    reason TEXT NOT NULL DEFAULT '',
-                    ranking_json JSONB,
-                    delivery_id VARCHAR(96),
-                    state VARCHAR(24) NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    UNIQUE (owner_user_id, actor_entity_type, actor_entity_id, idempotency_key)
-                )
-            """))
-            conn.execute(text("""
-                ALTER TABLE message_routes ADD COLUMN IF NOT EXISTS ranking_json JSONB
-            """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS ix_message_routes_pending
-                ON message_routes (selected_bot_id) WHERE state='queued'
-            """))
-
-        self._schema_guard.run(self.engine, "message-routing-v1", create)
 
     @staticmethod
     def _validate(request: RouteRequest) -> tuple[str, set[str] | None]:

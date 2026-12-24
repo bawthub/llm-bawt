@@ -1,7 +1,6 @@
 """Read side of user guidance for the approval page (TASK-893 slice 5).
 
-Read-only: when the guidance tables do not exist yet it returns an empty view
-and never runs DDL. Evidence excerpts are read at display time from the active
+Read-only. Evidence excerpts are read at display time from the active
 messages table only, after the protected-partition check, so a forgotten or
 newly protected source shows as unavailable rather than as verified text.
 """
@@ -135,8 +134,6 @@ def view(conn, *, user_id: str, protected: Sequence[str]) -> dict[str, Any]:
             WHERE key = :k AND scope_type = 'global' AND scope_id = '*'
             ORDER BY version DESC, id DESC LIMIT :n"""),
             {"k": guidance.guidance_key(user_id), "n": HISTORY_LIMIT}).mappings()]
-    if not _exists(conn, guidance.PROPOSALS):
-        return out
     rows = conn.execute(text(f"""
         (SELECT * FROM {guidance.PROPOSALS} WHERE user_id = :u AND status = 'pending'
          ORDER BY id)
