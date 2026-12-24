@@ -91,9 +91,10 @@ def _amount(raw) -> Decimal | None:
         return None
     try:
         amount = Decimal(str(raw))
+        # Rounded here, half to even as the app does; the column would round half up.
+        return amount.quantize(Decimal("0.00000001")) if amount.is_finite() else None
     except InvalidOperation:
         return None
-    return amount if amount.is_finite() else None
 
 
 def allow_a_zero_balance(conn) -> None:
@@ -132,7 +133,10 @@ def fill_ledger(conn) -> None:
 
 
 def move_old_anchor(conn) -> None:
-    """The setting becomes the counter's row, with what was spent since. An unreadable one is dropped."""
+    """The setting becomes the counter's row, unless there is one, and what was spent since is counted.
+
+    An unreadable setting is dropped.
+    """
     raw = conn.execute(text(
         "DELETE FROM runtime_settings WHERE scope_type = 'global' AND key = :key RETURNING value_json"
     ), {"key": OLD_ANCHOR_SETTING}).scalars().first()
@@ -144,13 +148,16 @@ def move_old_anchor(conn) -> None:
         return
     if amount is None or amount <= 0 or anchor_at.tzinfo is None:
         return
+    conn.execute(text(
+        "INSERT INTO api_balances (provider, anchor_usd, anchor_at, updated_at)"
+        " VALUES (:provider, :amount, :at, now()) ON CONFLICT (provider) DO NOTHING"
+    ), {"provider": OLD_ANCHOR_PROVIDER, "amount": amount, "at": anchor_at})
     conn.execute(text("""
-        INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at)
-        SELECT :provider, :amount, :at, COALESCE(SUM(cost_usd), 0),
-               COUNT(*) FILTER (WHERE cost_usd IS NULL), now()
-        FROM api_balance_ledger WHERE provider = :provider AND turn_created_at > :at
-        ON CONFLICT (provider) DO NOTHING
-    """), {"provider": OLD_ANCHOR_PROVIDER, "amount": amount, "at": anchor_at})
+        UPDATE api_balances b SET (spent_usd, unpriced_turns, updated_at) = (
+            SELECT COALESCE(SUM(cost_usd), 0), COUNT(*) FILTER (WHERE cost_usd IS NULL), now()
+            FROM api_balance_ledger l WHERE l.provider = b.provider AND l.turn_created_at > b.anchor_at
+        ) WHERE b.provider = :provider
+    """), {"provider": OLD_ANCHOR_PROVIDER})
 
 
 def upgrade() -> None:
