@@ -211,6 +211,20 @@ def test_store_start_upgrades_existing_install_without_setup():
     assert len(started.list_all()) == 2  # no setup-only seeding at start
 
 
+@pytest.mark.parametrize("index", [0, 1])
+def test_store_start_upgrades_the_old_release_denials(index):
+    """TASK-3999: an install seeded with the narrow release rules gets the wider ones."""
+    from llm_bawt.approval_defaults import _STABLE_SHELL_DEFAULT_POLICIES, _SUPERSEDED_DEFAULT_PATTERNS
+
+    default = _STABLE_SHELL_DEFAULT_POLICIES[index]
+    old = next(o for o, new in _SUPERSEDED_DEFAULT_PATTERNS.items() if new == default["pattern"])
+    existing = _store()
+    existing._create_with_id(default["id"], {**{k: v for k, v in default.items() if k != "id"},
+                                             "pattern": old}, actor="seed")
+    started = ToolApprovalPolicyStore(object(), engine=existing.engine)
+    assert started.get(default["id"]).pattern == default["pattern"]
+
+
 def test_policy_update_expect_loses_to_a_concurrent_edit():
     store = _store()
     row = store.create({"tool_name": "Bash", "matcher_type": "regex",

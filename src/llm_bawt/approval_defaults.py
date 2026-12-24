@@ -1,25 +1,6 @@
 """Starter approval policy catalog."""
 from typing import Any
 
-# Conservative default rule set (TASK-296). High/critical, shell-destructive only.
-_STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
-    {
-        "id": "seed-agent-deny-local-prod-build",
-        "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
-        # Anchor at a command invocation: search-text in rg/tests is not a release.
-        # Covers direct make and the common SSH+cd shell wrapper.
-        "pattern": r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?make\s+(?:-o\s+version-release\s+)?(?:rebuild-prod|snapshot-rebuild)\b",
-        "action": "deny", "severity": "critical", "category": "deploy", "order": 1,
-    },
-    {
-        "id": "seed-agent-deny-direct-prod-container-mutation",
-        "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
-        "pattern": r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?docker\s+(?:(?:container\s+)?(?:stop|start|restart|rm|kill)\s+[^;&|]*\bbawthub-frontend-prod-1\b|compose\s+(?:-f\s+[^\s]+\s+)*(?:up|down|stop|restart|rm|build)\s+[^;&|]*\bfrontend-prod\b)",
-        "action": "deny", "severity": "critical", "category": "deploy", "order": 2,
-    },
-]
-
-
 # Match literal shell words as units, so separators/flags inside quoted data do
 # not become command positions. Possessive repetition prevents splitting a word
 # (or exponential backtracking) when a later command does not match.
@@ -39,7 +20,7 @@ _WRAPPER = (
 
 
 def _shell_command_pattern(command: str) -> str:
-    """Anchor the two starter rules at literal commands, not arbitrary text.
+    """Anchor a starter rule at literal commands, not arbitrary text.
 
     Supports command lists, common transparent wrappers and literal SSH/sh -c
     payloads. This is deliberately not a general shell parser (expansions,
@@ -83,6 +64,28 @@ def _shell_command_pattern(command: str) -> str:
         quoted.append(remote + quote + body(word, rf"(?=[ \t]|{_COMMAND_SEPARATOR}|{quote})"))
     # The same command-list/wrapper prefix applies before the quoted wrapper.
     return rf"\A(?:{direct}|{prefix(_SHELL_WORD)}(?:{'|'.join(quoted)}))"
+
+
+# Conservative default rule set (TASK-296). High/critical, shell-destructive only.
+_STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
+    {
+        "id": "seed-agent-deny-local-prod-build",
+        "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
+        "pattern": _shell_command_pattern(
+            rf"{_BIN_PATH}make[ \t]+(?:{{word}}[ \t]+)*?(?:rebuild-prod|snapshot-rebuild){{end}}"),
+        "action": "deny", "severity": "critical", "category": "deploy", "order": 1,
+    },
+    {
+        "id": "seed-agent-deny-direct-prod-container-mutation",
+        "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
+        "pattern": _shell_command_pattern(
+            # One {word} run covers global, `container` and `compose` options.
+            rf"{_BIN_PATH}docker[ \t]+(?:{{word}}[ \t]+)*?"
+            r"(?:up|down|stop|start|restart|rm|kill|build)[ \t]+"
+            r"(?:{word}[ \t]+)*?(?:bawthub-frontend-prod-1|frontend-prod){end}"),
+        "action": "deny", "severity": "critical", "category": "deploy", "order": 2,
+    },
+]
 
 
 _RM_OPTION = r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)"
@@ -183,4 +186,9 @@ _SUPERSEDED_DEFAULT_PATTERNS: dict[str, str] = {
     r"git\s+push\b.*(--force|-f)\b": next(
         p["pattern"] for p in _DEFAULT_POLICIES if p["category"] == "git"
     ),
+    # TASK-3999: matched only at the start of a command or after one `cd ... &&`.
+    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?make\s+(?:-o\s+version-release\s+)?(?:rebuild-prod|snapshot-rebuild)\b":
+        _STABLE_SHELL_DEFAULT_POLICIES[0]["pattern"],
+    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?docker\s+(?:(?:container\s+)?(?:stop|start|restart|rm|kill)\s+[^;&|]*\bbawthub-frontend-prod-1\b|compose\s+(?:-f\s+[^\s]+\s+)*(?:up|down|stop|restart|rm|build)\s+[^;&|]*\bfrontend-prod\b)":
+        _STABLE_SHELL_DEFAULT_POLICIES[1]["pattern"],
 }
