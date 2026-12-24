@@ -60,6 +60,7 @@ def test_session_get_close_owner_is_bound_in_sql(rig):
             ADD COLUMN session_metadata jsonb"""))
     manager = object.__new__(PostgreSQLShortTermManager)
     manager._backend = SimpleNamespace(engine=rig.engine)
+    manager.user_id = None  # any user, so only the bot can refuse the first two
     assert manager.get_session("priv", bot_id="public-fixture") is None
     assert manager.close_session("priv", bot_id="public-fixture") is False
     assert manager.get_session("priv", bot_id="private_fixture", user_id="user_b") is None
