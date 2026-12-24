@@ -182,6 +182,9 @@ def adapter(monkeypatch):
         obj = object.__new__(connection.ChatGPTAppAdapter)
         obj.store = store
         obj.config = SimpleNamespace()
+        login = connection.ChatGPTAppLogin(obj.id)
+        monkeypatch.setattr(login, "store", lambda: store)
+        monkeypatch.setattr(connection, "login", login)
         connection._pending.clear()
         yield obj
         connection._pending.clear()
@@ -242,6 +245,34 @@ def test_transient_refresh_preserves_saved_pair(adapter, upstream):
     with pytest.raises(auth.SignInError):
         adapter.access_token(rejected_token_sha256=hashlib.sha256(before["access_token"].encode()).hexdigest())
     assert adapter.store.load(adapter.id).secret == before
+
+
+def test_a_failed_save_keeps_the_renewed_token(adapter, upstream, monkeypatch):
+    connect(adapter, upstream)
+    rejected = hashlib.sha256(adapter.access_token()["access_token"].encode()).hexdigest()
+
+    def unavailable(*_args):
+        raise RuntimeError("db unavailable")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(adapter.store, "save_if", unavailable)
+        assert adapter.access_token(rejected_token_sha256=rejected)["access_token"] == "synthetic-access-1"
+    assert adapter.store.load(adapter.id).secret["refresh_token"] == "synthetic-refresh-0"
+
+    # The next request saves it without another renewal.
+    assert adapter.access_token()["access_token"] == "synthetic-access-1"
+    assert adapter.store.load(adapter.id).secret["refresh_token"] == "synthetic-refresh-1"
+    assert upstream["refreshes"] == 1
+
+
+def test_disconnect_revokes_a_renewal_that_was_never_saved(adapter, upstream, monkeypatch):
+    connect(adapter, upstream)
+    rejected = hashlib.sha256(adapter.access_token()["access_token"].encode()).hexdigest()
+    monkeypatch.setattr(adapter.store, "save_if", lambda *_: 1 / 0)
+    adapter.access_token(rejected_token_sha256=rejected)
+
+    assert adapter.disconnect()["remote_revocation"] == "confirmed"
+    assert parse_qs(upstream["calls"][-1].content.decode())["token"] == ["synthetic-refresh-1"]
 
 
 def test_disconnect_fences_pending_and_retains_registration(adapter, upstream):

@@ -511,7 +511,7 @@ async def claude_access_token(
 
 # --- ChatGPT/codex token broker (TASK-636 Phase 2) -----------------------
 @router.get("/v1/providers/openai_chatgpt/token")
-async def chatgpt_access_token(request: Request, force: bool = False):
+async def chatgpt_access_token(request: Request):
     """Internal: hand a reader the current app-owned ChatGPT/codex access token.
 
     ``expires_at`` is the access-token JWT ``exp`` as Unix epoch **seconds**.
@@ -527,7 +527,7 @@ async def chatgpt_access_token(request: Request, force: bool = False):
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
-    result = await run_in_threadpool(get_access_token, force_refresh=force)
+    result = await run_in_threadpool(get_access_token)
     if result.token is None:
         raise HTTPException(status_code=503, detail="no ChatGPT credential installed")
     return {
@@ -550,17 +550,13 @@ async def chatgpt_auth_bundle(request: Request):
     Same trust model as the token broker above. Returns the full bundle dict
     suitable for writing verbatim to auth.json.
     """
-    from ..usage.codex_oauth import _load, _refresh_serialized  # noqa: PLC0415
+    from ..usage.codex_oauth import login  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
     # The CLI cannot refresh its copy (TASK-2974), so hand out at least an
     # hour of access token; the bridge re-materializes before every send.
-    try:
-        await run_in_threadpool(_refresh_serialized, buffer_s=3600)
-    except Exception:  # noqa: BLE001 - recorded by the refresher; serve what is stored
-        pass
-    _, bundle = await run_in_threadpool(_load)
+    bundle = await run_in_threadpool(login.current, buffer_s=3600)
     if not bundle:
         raise HTTPException(status_code=503, detail="no ChatGPT credential installed")
     return bundle

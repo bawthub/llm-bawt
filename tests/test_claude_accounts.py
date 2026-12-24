@@ -1,13 +1,13 @@
 """More than one Claude subscription (TASK-3033). All credentials are synthetic."""
 from __future__ import annotations
 
-import time
 
 import pytest
 
 from llm_bawt import claude_accounts
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.usage import claude_oauth
+from tests.oauth_login_fakes import LoginHarness, claude_bundle
 
 
 def test_account_naming_round_trips():
@@ -23,49 +23,21 @@ def test_account_naming_round_trips():
     assert not claude_accounts.is_extra_account_path("anthropic-oauth")
 
 
-def _bundle(token, expires_ms):
-    return {"accessToken": token, "refreshToken": f"r-{token}", "expiresAt": expires_ms}
-
-
-@pytest.fixture
-def two_accounts(monkeypatch):
-    rows = {
-        "claude": _bundle("first", int(time.time() * 1000) + 3_600_000),
-        "claude-2": _bundle("second", 1),  # expired: must refresh on its own chain
-    }
-    refreshed = []
-
-    def load_db(*, provider="claude"):
-        return {}, rows.get(provider)
-
-    def save(_raw, bundle, *, expect_refresh_token=None, provider="claude"):
-        rows[provider] = bundle
-        return True
-
-    def upstream(bundle):
-        refreshed.append(bundle["refreshToken"])
-        return _bundle(bundle["accessToken"] + "+", int(time.time() * 1000) + 3_600_000)
-
-    monkeypatch.setattr(claude_oauth, "_pending", {})
-    monkeypatch.setattr(claude_oauth, "_load_db", load_db)
-    monkeypatch.setattr(claude_oauth, "_save", save)
-    monkeypatch.setattr(claude_oauth, "_refresh_upstream", upstream)
-    monkeypatch.setattr(claude_oauth.credential_events, "record", lambda *a, **k: None)
-    monkeypatch.setattr(claude_oauth, "_record_refresh_outcome", lambda *a, **k: None)
-    return rows, refreshed
-
-
-def test_each_account_has_its_own_token_and_refresh_chain(two_accounts, monkeypatch):
-    rows, refreshed = two_accounts
+def test_each_account_has_its_own_token_and_refresh_chain(monkeypatch):
     from llm_bawt.service.providers import claude_setup_token
 
     monkeypatch.setattr(claude_setup_token, "setup_token", lambda: "setup-token")
+    first, second, _ = accounts = [
+        LoginHarness(monkeypatch, claude_oauth.login(provider), claude_bundle, "claudeAiOauth")
+        for provider in ("claude", "claude-2", "claude-3")]
+    first.connect("first")
+    second.connect("second", seconds=1)  # must renew on its own chain
 
-    assert claude_oauth.get_inference_token().token == "first"
-    second = claude_oauth.get_inference_token(provider="claude-2")
-    assert (second.token, second.state) == ("second+", "ok")
-    assert refreshed == ["r-second"]  # only account 2's chain rotated
-    assert rows["claude"]["accessToken"] == "first"
+    assert claude_oauth.get_inference_token().token == "access-first"
+    token = claude_oauth.get_inference_token(provider="claude-2")
+    assert (token.token, token.state) == ("access-1", "ok")
+    assert [account.spent for account in accounts] == [[], ["refresh-second"], []]
+    assert first.stored == "refresh-first"
     assert claude_oauth.get_access_token(provider="claude-3").state == "missing"
     # The setup-token fallback belongs to the first account only.
     assert claude_oauth.get_inference_token(provider="claude-3").token is None

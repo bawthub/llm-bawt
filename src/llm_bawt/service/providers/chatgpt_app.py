@@ -16,6 +16,7 @@ from uuid import uuid4
 from authlib.integrations.base_client.errors import OAuthError
 from sqlalchemy import text
 
+from ..usage.rotating_login import REFRESH_BUFFER_S, RotatingLogin
 from . import chatgpt_app_auth as auth
 from .base import (
     HEALTH_BROKEN, HEALTH_OK, HEALTH_UNCONFIGURED, STATUS_CONNECTED,
@@ -26,6 +27,39 @@ AUTH_BROWSER_OAUTH = "browser_oauth"
 STATUS_PLAN_DISABLED = "plan_disabled"
 _lock = threading.RLock()
 _pending: dict[str, auth.PendingSignIn] = {}
+
+
+class ChatGPTAppLogin(RotatingLogin):
+    """The connected account. Used inside the adapter's transaction, whose lock
+    also covers other app workers."""
+
+    label = "ChatGPT app"
+
+    def bundle_of(self, record):
+        return record.secret if record.status == STATUS_CONNECTED and record.secret.get("access_token") else None
+
+    def to_record(self, bundle, previous):
+        return ConnectionRecord(
+            provider=self.provider, status=STATUS_CONNECTED, auth_method=AUTH_BROWSER_OAUTH,
+            account=previous.account if previous else None, secret=bundle,
+            meta={**(previous.meta if previous else {}), "last_refresh_at": int(time.time() * 1000)},
+            connected_at=previous.connected_at if previous else None,
+        )
+
+    def access_token(self, bundle):
+        return bundle.get("access_token")
+
+    def refresh_token(self, bundle):
+        return bundle.get("refresh_token")
+
+    def seconds_left(self, bundle):
+        return bundle.get("expires_at", 0) - time.time()
+
+    def exchange(self, bundle):
+        return auth.renew(bundle)
+
+
+login = ChatGPTAppLogin("chatgpt-app")
 
 
 class ChatGPTAppAdapter(ProviderAdapter):
@@ -136,30 +170,25 @@ class ChatGPTAppAdapter(ProviderAdapter):
 
     def access_token(self, *, rejected_token_sha256: str | None = None):
         with self._transaction() as conn:
-            record = self.store.load_in(conn, self.id)
-            if not record or record.status != STATUS_CONNECTED or not record.secret.get("access_token"):
+            try:
+                bundle = login.refresh(buffer_s=REFRESH_BUFFER_S, force=bool(rejected_token_sha256),
+                                       rejected_token_sha256=rejected_token_sha256)
+            except OAuthError as error:
+                # Only terminal credential errors clear tokens. Transient
+                # network/5xx leaves the saved pair intact, never falls back.
+                if error.error in {"invalid_grant", "invalid_refresh_token", "refresh_token_expired",
+                                   "refresh_token_invalidated", "refresh_token_reused", "token_expired"}:
+                    record = self.store.load_in(conn, self.id)
+                    record.secret = self._registration(record.secret)
+                    record.status = STATUS_ERROR
+                    self.store.save_in(conn, record)
+                    # Commit the terminal state instead of raising inside the transaction.
+                    return {"state": "reconnect", "access_token": None}
+                raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
+            except Exception:
+                raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
+            if bundle is None:
                 raise auth.SignInError("Connect ChatGPT app in Providers.")
-            bundle = record.secret
-            rejected = rejected_token_sha256 == hashlib.sha256(bundle["access_token"].encode()).hexdigest()
-            if bundle.get("expires_at", 0) <= time.time() + 300 or rejected:
-                try:
-                    bundle = auth.renew(bundle)
-                except OAuthError as error:
-                    # Only terminal credential errors clear tokens. Transient
-                    # network/5xx leaves the saved pair intact, never falls back.
-                    if error.error in {"invalid_grant", "invalid_refresh_token", "refresh_token_expired",
-                                       "refresh_token_invalidated", "refresh_token_reused", "token_expired"}:
-                        record.secret = self._registration(bundle)
-                        record.status = STATUS_ERROR
-                        self.store.save_in(conn, record)
-                        # Commit the terminal state instead of raising inside the transaction.
-                        return {"state": "reconnect", "access_token": None}
-                    raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
-                except Exception:
-                    raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
-                record.secret = bundle
-                record.meta["last_refresh_at"] = int(time.time() * 1000)
-                self.store.save_in(conn, record)
             # An app registration is workspace-scoped. Include both registration
             # and verified subject in replay/cache isolation, never the email.
             identity = hashlib.sha256(f"{bundle['client_id']}\0{bundle['subject']}".encode()).hexdigest()
@@ -180,7 +209,8 @@ class ChatGPTAppAdapter(ProviderAdapter):
                 self.store.save_in(conn, ConnectionRecord(provider=self.id))
             if record:
                 try:
-                    remote = auth.revoke(record.secret)
+                    # A renewal still waiting to be saved holds the live refresh token.
+                    remote = auth.revoke(login.load() or record.secret)
                 except Exception:
                     remote = False
                 record.secret = self._registration(record.secret)

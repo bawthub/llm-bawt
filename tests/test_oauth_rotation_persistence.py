@@ -1,282 +1,146 @@
-"""A rotated OAuth bundle survives a failed credential save (TASK-2267).
-
-Hermetic: fake credential store and single-use fake upstream; no DB, network
-or live credentials.
-"""
+"""Every login with a single-use refresh token renews and saves the same way (TASK-2267, TASK-3996)."""
 
 from __future__ import annotations
 
-import copy
-import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from llm_bawt.service.usage import claude_oauth, codex_oauth
+from llm_bawt.service.providers.chatgpt_app import ChatGPTAppLogin
+from llm_bawt.service.usage.claude_oauth import ClaudeLogin
+from llm_bawt.service.usage.codex_oauth import CodexLogin
+from llm_bawt.service.usage.rotating_login import token_sha256
+from tests.oauth_login_fakes import LoginHarness, chatgpt_app_bundle, claude_bundle, codex_bundle
 
 
-class Store:
-    """Fake credential row; ``save`` with an expected token is an atomic compare-and-save."""
-
-    def __init__(self, bundle, token_of):
-        self.bundle = bundle
-        self.token_of = token_of
-        self.fail = 0
-        self.saves = 0
-        self.after_read = None  # one-shot hook: runs after a read, before it returns
-
-    def load(self):
-        snapshot = {}, (copy.deepcopy(self.bundle) if self.bundle else None)
-        hook, self.after_read = self.after_read, None
-        if hook:
-            hook()
-        return snapshot
-
-    def save(self, _raw, bundle, *, expect_refresh_token=None):
-        self.saves += 1
-        if self.fail:
-            self.fail -= 1
-            raise RuntimeError("db unavailable")
-        if expect_refresh_token is not None and (
-            not self.bundle or self.token_of(self.bundle) != expect_refresh_token
-        ):
-            return False
-        self.bundle = copy.deepcopy(bundle)
-        return True
+@pytest.fixture(params=["claude", "codex", "chatgpt-app"])
+def account(request, monkeypatch):
+    login, make, key = {
+        "claude": (ClaudeLogin("claude"), claude_bundle, "claudeAiOauth"),
+        "codex": (CodexLogin("openai_chatgpt"), codex_bundle, "codex_auth"),
+        "chatgpt-app": (ChatGPTAppLogin("chatgpt-app"), chatgpt_app_bundle, None),
+    }[request.param]
+    harness = LoginHarness(monkeypatch, login, make, key)
+    harness.connect("old", seconds=1)
+    return harness
 
 
-@pytest.fixture
-def outcomes():
-    return []
+def save_pending(account):
+    """Let the background loop's step save a renewal that is still waiting."""
+    account.login.refresh(buffer_s=0)
 
 
-# --- Claude -----------------------------------------------------------------
+# --- one renewal at a time ---------------------------------------------------
 
 
-def _claude_bundle(n, expires_ms):
-    return {"accessToken": f"a{n}", "refreshToken": f"r{n}", "expiresAt": expires_ms}
+def test_callers_who_lost_the_same_token_share_one_renewal(account):
+    lost = token_sha256(account.login.access_token(account.connect("old")))
+    barrier = threading.Barrier(8)
+
+    def recover(_):
+        barrier.wait(timeout=5)
+        return account.used(force=True, rejected_token_sha256=lost)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert set(pool.map(recover, range(8))) == {"refresh-1"}
+    assert account.spent == ["refresh-old"]
+    assert account.stored == "refresh-1"
 
 
-@pytest.fixture
-def claude(monkeypatch, outcomes):
-    store = Store(_claude_bundle(0, 1), lambda b: b.get("refreshToken"))  # already expired
-    consumed: set[str] = set()
-    counter = {"n": 0}
-
-    def upstream(bundle):
-        token = bundle["refreshToken"]
-        if token in consumed:
-            raise RuntimeError("invalid_grant")
-        consumed.add(token)
-        counter["n"] += 1
-        return _claude_bundle(counter["n"], int(time.time() * 1000) + 3_600_000)
-
-    monkeypatch.setattr(claude_oauth, "_pending", {})
-    monkeypatch.setattr(claude_oauth, "_load_db", lambda **_: store.load())
-    monkeypatch.setattr(
-        claude_oauth, "_save",
-        lambda raw, bundle, *, expect_refresh_token=None, provider=None: store.save(
-            raw, bundle, expect_refresh_token=expect_refresh_token,
-        ),
-    )
-    monkeypatch.setattr(claude_oauth, "_refresh_upstream", upstream)
-    monkeypatch.setattr(claude_oauth, "_record_refresh_outcome", lambda error, **_: outcomes.append(error))
-    return store
+def test_a_rejected_older_token_does_not_renew_the_current_one(account):
+    account.connect("current")
+    assert account.used(force=True, rejected_token_sha256=token_sha256("older")) == "refresh-current"
+    assert account.spent == []
 
 
-def test_claude_failed_save_keeps_rotated_bundle_and_reports_degraded(claude, outcomes):
-    claude.fail = 1
-
-    token = claude_oauth.get_access_token()
-
-    assert token.token == "a1"
-    assert claude.bundle["refreshToken"] == "r0"  # DB still old
-    assert outcomes and outcomes[-1] and "not yet saved" in outcomes[-1]
-    # Readers keep getting the unsaved rotation, never the consumed r0.
-    assert claude_oauth.get_access_token().token == "a1"
+def test_a_rejected_older_token_still_renews_one_about_to_expire(account):
+    assert account.used(force=True, rejected_token_sha256=token_sha256("older")) == "refresh-1"
 
 
-def test_claude_pending_save_retries_and_recovers(claude, outcomes):
-    claude.fail = 2
-    claude_oauth.get_access_token()
-
-    assert claude_oauth._retry_pending_save() is False  # store still failing
-    assert claude_oauth._retry_pending_save() is True
-
-    assert claude.bundle["refreshToken"] == "r1"
-    assert outcomes[-1] is None
-    assert claude_oauth._pending == {}
+def test_force_without_naming_a_token_renews(account):
+    account.connect("current")
+    assert account.used(force=True) == "refresh-1"
 
 
-def test_claude_next_refresh_uses_unsaved_rotation(claude, outcomes):
-    claude.fail = 10
-    claude_oauth.get_access_token()
-
-    token = claude_oauth.get_access_token(force_refresh=True)
-
-    assert token.token == "a2"  # rotated from r1, not the consumed r0
-    claude.fail = 0
-    assert claude_oauth._retry_pending_save() is True
-    assert claude.bundle["refreshToken"] == "r2"
+def test_a_renewal_keeps_when_the_account_was_connected(account):
+    account.used()
+    assert account.rows.records[account.login.provider].connected_at == "2026-01-01T00:00:00+00:00"
 
 
-def test_claude_reconnect_replaces_pending_bundle(claude):
-    claude.fail = 1
-    claude_oauth.get_access_token()
-    claude.bundle = {"accessToken": "fresh", "refreshToken": "reconnected",
-                     "expiresAt": int(time.time() * 1000) + 3_600_000}
-
-    assert claude_oauth.get_access_token().token == "fresh"
-    assert claude_oauth._retry_pending_save() is True
-    assert claude.bundle["refreshToken"] == "reconnected"
+def test_a_failed_renewal_keeps_the_stored_login_and_reports_it(account):
+    account.error = RuntimeError("invalid_grant")
+    assert account.used() == "refresh-old"
+    assert account.used() == "refresh-old"
+    assert account.spent == ["refresh-old"]  # a dead token is tried once
+    assert "invalid_grant" in account.login.health()["last_refresh_error"]
 
 
-def test_claude_disconnect_drops_pending_bundle(claude):
-    claude.fail = 1
-    claude_oauth.get_access_token()
-    claude.bundle = None
-
-    assert claude_oauth.get_access_token().token is None
-    assert claude_oauth._retry_pending_save() is True
-    assert claude.bundle is None
+# --- a renewal whose save failed ---------------------------------------------
 
 
-# --- ChatGPT ----------------------------------------------------------------
+def test_a_failed_save_keeps_the_renewed_login_and_reports_it(account):
+    account.rows.fail = 1
+    assert account.used() == "refresh-1"
+    assert account.stored == "refresh-old"
+    assert "not yet saved" in account.login.health()["last_refresh_error"]
+    # Callers keep getting the renewal, never the spent token.
+    assert account.used() == "refresh-1"
+
+    save_pending(account)
+    assert account.stored == "refresh-1"
+    assert account.login.health()["last_refresh_error"] is None
+    assert account.spent == ["refresh-old"]
 
 
-def _codex_bundle(n):
-    return {"tokens": {"access_token": f"a{n}", "refresh_token": f"r{n}", "id_token": "id"}}
+def test_the_next_renewal_continues_from_the_unsaved_one(account):
+    account.rows.fail = 10
+    account.used()
+    assert account.used(force=True) == "refresh-2"
+    assert account.stored == "refresh-old"
 
-
-@pytest.fixture
-def codex(monkeypatch, outcomes):
-    store = Store(_codex_bundle(0), lambda b: b["tokens"]["refresh_token"])
-    consumed: set[str] = set()
-    counter = {"n": 0}
-
-    def upstream(bundle):
-        token = bundle["tokens"]["refresh_token"]
-        if token in consumed:
-            raise RuntimeError("invalid_grant")
-        consumed.add(token)
-        counter["n"] += 1
-        # Mirror the real helper: rotate in place.
-        bundle["tokens"].update(_codex_bundle(counter["n"])["tokens"])
-        return bundle
-
-    monkeypatch.setattr(codex_oauth, "_pending", None)
-    monkeypatch.setattr(codex_oauth, "_load_db", store.load)
-    monkeypatch.setattr(codex_oauth, "_save", store.save)
-    monkeypatch.setattr(codex_oauth, "_refresh_upstream", upstream)
-    monkeypatch.setattr(codex_oauth, "_record_refresh_outcome", outcomes.append)
-    return store
-
-
-def test_codex_failed_save_keeps_rotated_bundle_and_recovers(codex, outcomes):
-    codex.fail = 1
-
-    bundle = codex_oauth._refresh_serialized(buffer_s=0, force=True)
-
-    assert bundle is not None and bundle["tokens"]["refresh_token"] == "r1"
-    assert codex.bundle["tokens"]["refresh_token"] == "r0"
-    assert outcomes[-1] and "not yet saved" in outcomes[-1]
-    _, loaded = codex_oauth._load()
-    assert loaded is not None and loaded["tokens"]["access_token"] == "a1"
-
-    assert codex_oauth._retry_pending_save() is True
-    assert codex.bundle["tokens"]["refresh_token"] == "r1"
-    assert outcomes[-1] is None
-
-
-def test_codex_next_refresh_uses_unsaved_rotation(codex):
-    codex.fail = 10
-    codex_oauth._refresh_serialized(buffer_s=0, force=True)
-
-    bundle = codex_oauth._refresh_serialized(buffer_s=0, force=True)
-
-    assert bundle is not None and bundle["tokens"]["refresh_token"] == "r2"
-    codex.fail = 0
-    assert codex_oauth._retry_pending_save() is True
-    assert codex.bundle["tokens"]["refresh_token"] == "r2"
-
-
-def test_codex_reconnect_replaces_pending_bundle(codex):
-    codex.fail = 1
-    codex_oauth._refresh_serialized(buffer_s=0, force=True)
-    codex.bundle = {"tokens": {"access_token": "fresh", "refresh_token": "reconnected"}}
-
-    _, loaded = codex_oauth._load()
-
-    assert loaded is not None and loaded["tokens"]["access_token"] == "fresh"
-    assert codex_oauth._retry_pending_save() is True
-    assert codex.bundle["tokens"]["refresh_token"] == "reconnected"
-
-
-# --- Interleavings (review cmwg10nvr00vm0mlcfhsgjenf) -------------------------
+    account.rows.fail = 0
+    save_pending(account)
+    assert account.stored == "refresh-2"
+    assert account.spent == ["refresh-old", "refresh-1"]
 
 
 @pytest.mark.parametrize("change", ["reconnect", "disconnect"])
-def test_claude_retry_does_not_overwrite_account_changed_mid_retry(claude, change):
-    claude.fail = 1
-    claude_oauth.get_access_token()  # pending (r0 -> r1)
-    fresh = {"accessToken": "fresh", "refreshToken": "reconnected", "expiresAt": int(time.time() * 1000) + 3_600_000}
+@pytest.mark.parametrize("during_retry", [False, True])
+def test_a_changed_account_wins_over_an_unsaved_renewal(account, change, during_retry):
+    account.rows.fail = 1
+    account.used()
 
     def account_write():
-        claude.bundle = fresh if change == "reconnect" else None
+        if change == "reconnect":
+            account.connect("fresh")
+        else:
+            account.disconnect()
 
-    claude.after_read = account_write  # lands after retry reads, before it saves
-    assert claude_oauth._retry_pending_save() is True
+    if during_retry:
+        account.rows.after_read = account_write
+    else:
+        account_write()
+    save_pending(account)
 
-    assert claude.bundle == (fresh if change == "reconnect" else None)
-    assert claude_oauth._pending == {}
-
-
-@pytest.mark.parametrize("change", ["reconnect", "disconnect"])
-def test_codex_retry_does_not_overwrite_account_changed_mid_retry(codex, change):
-    codex.fail = 1
-    codex_oauth._refresh_serialized(buffer_s=0, force=True)  # pending (r0 -> r1)
-    fresh = {"tokens": {"access_token": "fresh", "refresh_token": "reconnected"}}
-
-    def account_write():
-        codex.bundle = fresh if change == "reconnect" else None
-
-    codex.after_read = account_write
-    assert codex_oauth._retry_pending_save() is True
-
-    assert codex.bundle == (fresh if change == "reconnect" else None)
-    assert codex_oauth._pending is None
+    expected = "refresh-fresh" if change == "reconnect" else None
+    assert account.stored == expected
+    assert account.used() == expected
+    assert account.login.health()["last_refresh_error"] is None
 
 
-def test_claude_stale_reader_keeps_newer_unsaved_rotation(claude):
-    claude.fail = 1
-    claude_oauth.get_access_token()  # pending (r0 -> r1)
+def test_an_old_read_never_drops_a_newer_unsaved_renewal(account):
+    account.rows.fail = 1
+    account.used()
 
-    def concurrent_rotation():
-        assert claude_oauth._retry_pending_save() is True  # DB now r1
-        claude.fail = 1
-        claude_oauth.get_access_token(force_refresh=True)  # r1 -> r2, save fails
+    def renew_meanwhile():
+        save_pending(account)
+        account.rows.fail = 1
+        account.used(force=True)
 
-    claude.after_read = concurrent_rotation  # reader holds a stale r0 snapshot
-    claude_oauth._load()
+    account.rows.after_read = renew_meanwhile  # the reader holds the first row
+    account.login.load()
 
-    assert claude_oauth._pending is not None
-    assert claude_oauth._pending["claude"][1]["refreshToken"] == "r2"
-    assert claude_oauth._retry_pending_save() is True
-    assert claude.bundle["refreshToken"] == "r2"
-
-
-def test_codex_stale_reader_keeps_newer_unsaved_rotation(codex):
-    codex.fail = 1
-    codex_oauth._refresh_serialized(buffer_s=0, force=True)  # pending (r0 -> r1)
-
-    def concurrent_rotation():
-        assert codex_oauth._retry_pending_save() is True
-        codex.fail = 1
-        codex_oauth._refresh_serialized(buffer_s=0, force=True)  # r1 -> r2, save fails
-
-    codex.after_read = concurrent_rotation
-    codex_oauth._load()
-
-    assert codex_oauth._pending is not None
-    assert codex_oauth._pending[1]["tokens"]["refresh_token"] == "r2"
-    assert codex_oauth._retry_pending_save() is True
-    assert codex.bundle["tokens"]["refresh_token"] == "r2"
+    assert account.used() == "refresh-2"
+    save_pending(account)
+    assert account.stored == "refresh-2"

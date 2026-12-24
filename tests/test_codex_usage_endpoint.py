@@ -6,6 +6,7 @@ import asyncio
 import time
 
 from llm_bawt.service.usage import codex_oauth
+from llm_bawt.service.usage.rotating_login import token_sha256
 from llm_bawt.service.usage.adapters import openai_chatgpt as mod
 
 
@@ -125,10 +126,10 @@ def test_fetch_once_gets_official_usage_endpoint_without_model_request(monkeypat
 
 
 def test_fetch_401_force_refreshes_and_retries(monkeypatch) -> None:
-    calls: list[bool] = []
+    calls: list[tuple[bool, str | None]] = []
 
-    def fake_get(*, force_refresh: bool = False) -> _Tok:
-        calls.append(force_refresh)
+    def fake_get(*, force_refresh: bool = False, rejected_token_sha256: str | None = None) -> _Tok:
+        calls.append((force_refresh, rejected_token_sha256))
         return _Tok("fresh" if force_refresh else "dead")
 
     monkeypatch.setattr(codex_oauth, "get_access_token", fake_get)
@@ -138,7 +139,8 @@ def test_fetch_401_force_refreshes_and_retries(monkeypatch) -> None:
     out = asyncio.run(adapter._fetch_live_snapshot())
 
     assert out is snap
-    assert calls == [False, True]
+    # Names the refused token, so a login renewed meanwhile isn't renewed again.
+    assert calls == [(False, None), (True, token_sha256("dead"))]
     assert fetch_once.tokens == ["dead", "fresh"]
 
 
@@ -160,7 +162,7 @@ def test_fetch_non_401_failure_does_not_retry(monkeypatch) -> None:
 
 
 def test_fetch_401_gives_up_when_refresh_yields_no_token(monkeypatch) -> None:
-    def fake_get(*, force_refresh: bool = False) -> _Tok:
+    def fake_get(*, force_refresh: bool = False, **_) -> _Tok:
         return _Tok(None if force_refresh else "dead")
 
     monkeypatch.setattr(codex_oauth, "get_access_token", fake_get)
@@ -267,27 +269,6 @@ def test_account_changed_during_live_fetch_is_not_published(monkeypatch):
         "primary": {"used_percent": 30, "window_minutes": 300},
     }))
     assert not asyncio.run(adapter.fetch()).available
-
-
-def test_save_with_connected_at_does_not_crash(monkeypatch) -> None:
-    """Regression: duplicate connected_at kwarg crashed token persistence."""
-    saved: dict = {}
-
-    class FakeStore:
-        available = True
-
-        def save(self, record) -> None:  # noqa: ANN001
-            saved["record"] = record
-
-    monkeypatch.setattr(codex_oauth, "_credential_store", lambda: FakeStore())
-
-    codex_oauth._save(
-        {"connected_at": "2026-01-01T00:00:00Z", "auth_method": "cli_oauth"},
-        {"tokens": {"access_token": "tok", "refresh_token": "ref"}},
-    )
-
-    assert saved["record"].connected_at == "2026-01-01T00:00:00Z"
-    assert saved["record"].secret["codex_auth"]["tokens"]["refresh_token"] == "ref"
 
 
 def test_snapshot_without_limit_windows_is_not_cached_as_authoritative(monkeypatch):

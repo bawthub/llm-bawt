@@ -166,7 +166,7 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
             self._cached_account_id.encode("utf-8")
         ).hexdigest()[:12]
 
-    def _fetch_broker_token(self, *, force: bool = False) -> tuple[str, str | None, float | None]:
+    def _fetch_broker_token(self) -> tuple[str, str | None, float | None]:
         """Ask the app for the current ChatGPT access token.
 
         Returns ``(token, account_id, expires_at)``.
@@ -180,7 +180,6 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
         try:
             resp = broker_get(
                 f"{api_url}/v1/providers/openai_chatgpt/token",
-                params={"force": "true"} if force else None,
                 headers=headers,
                 timeout=25.0,
             )

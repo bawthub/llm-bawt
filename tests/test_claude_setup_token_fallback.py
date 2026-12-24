@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from llm_bawt.service.providers import claude_setup_token
 from llm_bawt.service.routes.providers import router
 from llm_bawt.service.usage import claude_oauth as oauth
+from llm_bawt.service.usage.failed_refresh import FailedRefreshes
+from llm_bawt.service.usage.rotating_login import PROACTIVE_BUFFER_S
 
 SETUP = "sk-ant-oat01-dummy-setup"
 
@@ -35,10 +37,10 @@ def login(monkeypatch):
         calls.append(bundle["refreshToken"])
         return outcome["refresh"](bundle)
 
-    monkeypatch.setattr(oauth, "_load", lambda **_: ({}, dict(state) if state else None))
-    monkeypatch.setattr(oauth, "_save", lambda _raw, bundle, **_: state.update(bundle) or True)
-    monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error, **_: None)
-    monkeypatch.setattr(oauth, "_refresh_upstream", refresh)
+    owner = oauth.login()
+    monkeypatch.setattr(owner, "load", lambda: dict(state) if state else None)
+    monkeypatch.setattr(owner, "_save", lambda _spent, bundle: state.update(bundle))
+    monkeypatch.setattr(owner, "exchange", refresh)
     monkeypatch.setattr(oauth, "_rejected_access_sha256", None)
     stored = {"token": SETUP}
     monkeypatch.setattr(claude_setup_token, "setup_token", lambda: stored["token"])
@@ -77,7 +79,7 @@ def test_refused_refresh_alone_keeps_a_working_login(login):
     outcome["refresh"] = refused
     state["expiresAt"] = int(time.time() * 1000) + 15 * 60 * 1000  # inside the proactive window
     with pytest.raises(RuntimeError):
-        oauth._refresh_serialized(buffer_ms=oauth._PROACTIVE_BUFFER_MS)
+        oauth.login().refresh(buffer_s=PROACTIVE_BUFFER_S)
     assert oauth.get_inference_token().token == "login-a"
     # The setup-token itself is rejected: recovery must hand back the working login.
     recovered = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest(SETUP))
@@ -216,7 +218,7 @@ def test_a_passing_refresh_error_is_retried_after_a_short_wait(login, monkeypatc
     oauth.get_inference_token()
     assert calls == ["refresh-a"]
     monkeypatch.setattr("llm_bawt.service.usage.failed_refresh.RETRY_SECONDS", 0)
-    monkeypatch.setattr(oauth, "_failed", oauth.FailedRefreshes())
+    monkeypatch.setattr(oauth.login(), "_failed", FailedRefreshes())
     oauth.get_inference_token()
     oauth.get_inference_token()
     assert calls == ["refresh-a"] * 3

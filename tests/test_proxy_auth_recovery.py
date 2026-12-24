@@ -35,8 +35,7 @@ class BrokerAdapter(OpenAIChatGPTAdapter):
     async def start(self):
         pass
 
-    def _fetch_broker_token(self, *, force=False):
-        assert not force  # The app, never this proxy, owns OAuth refresh.
+    def _fetch_broker_token(self):
         self.broker_calls += 1
         if self.broker_error:
             raise BrokerAuthorizationError("fixture token broker unavailable")

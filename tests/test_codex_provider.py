@@ -236,8 +236,8 @@ def test_a_leftover_login_file_never_reconnects_a_disconnected_account(monkeypat
     monkeypatch.setenv("HOME", str(home))
     adapter, store = _adapter()
     store.available = True
-    for module in (codex_oauth, claude_oauth):
-        monkeypatch.setattr(module, "_credential_store", lambda: store)
-        assert module._load_db() == ({}, None)
+    for login in (codex_oauth.login, claude_oauth.login()):
+        monkeypatch.setattr(login, "store", lambda: store)
+        assert login.load() is None
     assert store.records == {}
     assert adapter.health()["state"] == "unconfigured"

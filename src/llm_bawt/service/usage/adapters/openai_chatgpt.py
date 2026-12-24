@@ -318,6 +318,7 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
         """Fetch usage directly, force-rotating the app-owned token once on 401."""
         try:
             from ..codex_oauth import get_access_token
+            from ..rotating_login import token_sha256
 
             result = await asyncio.to_thread(get_access_token)
             if not result.token:
@@ -327,7 +328,8 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
             if snap is not None or status != 401:
                 return snap
             logger.info("codex usage endpoint got 401 — force-refreshing token")
-            result = await asyncio.to_thread(get_access_token, force_refresh=True)
+            result = await asyncio.to_thread(
+                get_access_token, force_refresh=True, rejected_token_sha256=token_sha256(result.token))
             if not result.token:
                 return None
             snap, _ = await self._fetch_usage_once(result)

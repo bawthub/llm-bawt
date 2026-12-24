@@ -40,7 +40,7 @@ def test_broker_epoch_seconds_cache_and_refresh_buffer(monkeypatch) -> None:
         "claude_code_bridge.proxy.adapters.openai_chatgpt.time.time", lambda: now
     )
 
-    def fetch(*, force=False):
+    def fetch():
         fetches.append(1)
         return f"token-{len(fetches)}", "account-1", now + 3600
 
@@ -92,7 +92,7 @@ def test_concurrent_cold_authorize_is_single_flight(monkeypatch) -> None:
     now = time.time()
     fetches = 0
 
-    def fetch(*, force=False):
+    def fetch():
         nonlocal fetches
         fetches += 1
         # Runs in asyncio.to_thread; a short sleep makes every coroutine reach
@@ -119,7 +119,7 @@ def test_broker_millisecond_expiry_is_tolerated_at_boundary(monkeypatch) -> None
     monkeypatch.setattr(
         adapter,
         "_fetch_broker_token",
-        lambda **_: ("token", "account", (now + 3600) * 1000),
+        lambda: ("token", "account", (now + 3600) * 1000),
     )
 
     _run(adapter.authorize())

@@ -206,7 +206,9 @@ Claude usage is separate from Claude inference.
   `user:profile` scope.
 
 Credential handling is implemented in
-[src/llm_bawt/service/usage/claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py).
+[claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py), on the renewal
+rules every login shares in
+[rotating_login.py](../src/llm_bawt/service/usage/rotating_login.py).
 
 ### One login, stored in the database (TASK-635, TASK-636)
 
@@ -253,7 +255,8 @@ reload, so conditional refresh is present before the gateway uses it. Source
 changes alone do not update either already-running process. No dependency or
 image rebuild is needed.
 
-Verification: `test_claude_oauth_rotation.py`, `test_claude_oauth_gateway.py`,
+Verification: `test_oauth_rotation_persistence.py`, `test_claude_oauth_rotation.py`,
+`test_claude_oauth_gateway.py`,
 and the opt-in `RUN_CLAUDE_OAUTH_SDK_PROBE=1` test in
 `test_claude_oauth_gateway_sdk.py` (installed CLI, fake upstream, isolated HOME,
 one local Read; no live provider traffic/credentials or bot sessions).

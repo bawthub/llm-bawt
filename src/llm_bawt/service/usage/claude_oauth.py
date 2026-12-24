@@ -14,77 +14,122 @@ of truth; consumers:
 * the claude-code bridge (broker endpoint ``GET /v1/providers/claude/token``
   on each native inference request — no token cache or credential bind mounts).
 
-Refresh is serialized behind a process-wide lock and re-checks freshness after
-acquiring it, so concurrent callers (usage fetch, broker endpoint, proactive
-loop) can never race the single-use refresh token. A proactive background loop
-(:func:`proactive_refresh_loop`, started from the app lifespan) refreshes at
-``expiresAt - buffer`` so the access token never lapses even when idle.
+Renewal itself (one at a time, unsaved renewals, health, the background loop)
+is :mod:`.rotating_login`, shared with the ChatGPT logins.
 
 TASK-3033: a deployment may connect more than one Claude subscription. Each
 account (``claude``, ``claude-2``, … — see :mod:`llm_bawt.claude_accounts`) is
-its own encrypted row with its own lock, refresh outcome and pending rotation;
-every function takes ``provider`` (default ``claude``). The setup-token fallback
-belongs to the first account only.
+its own encrypted row and its own :class:`ClaudeLogin`; every function takes
+``provider`` (default ``claude``). The setup-token fallback belongs to the first
+account only.
 """
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import logging
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import httpx
 
-from . import credential_events
-from .failed_refresh import FailedRefreshes
+from .rotating_login import RotatingLogin, keep_fresh, token_sha256
+
+if TYPE_CHECKING:
+    from ..providers.base import ConnectionRecord
 
 logger = logging.getLogger(__name__)
 
 # Same OAuth client the Claude CLI / bridge use for subscription refresh.
 _OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 _OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-_REFRESH_BUFFER_MS = 5 * 60 * 1000
-# Proactive loop: check cadence + how early before expiry we refresh. The
-# refresh window is deliberately wider than the on-demand buffer so the loop
-# (not a request) is what normally performs the refresh.
-_PROACTIVE_CHECK_S = 300.0
-_PROACTIVE_BUFFER_MS = 20 * 60 * 1000
 
 _PROVIDER_ID = "claude"
 _SECRET_KEY = "claudeAiOauth"
 
-# Serializes refresh across the usage fetch, the broker endpoint, and the
-# proactive loop — the refresh token is single-use, so two concurrent
-# refreshes would invalidate each other (the exact race TASK-635 exists to
-# prevent). One lock per account: accounts are independent chains.
-_LOCKS: dict[str, threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
 
-# Refresh-outcome tracking (TASK-637) — the invisible-failure fix. The app is
-# the SOLE refresher (TASK-635), so module-level state is authoritative for
-# this process. When refresh starts failing while the access token is still
-# valid, there is up to ~expiresAt of runway — these fields let the health
-# layer surface that warning window instead of burying it in logs.
-# provider -> {"ok_at", "error", "error_at"} (epoch ms / text).
-_OUTCOMES: dict[str, dict] = {}
+class ClaudeLogin(RotatingLogin):
+    """One Claude subscription login (the ``claudeAiOauth`` bundle)."""
 
-# A rotated bundle whose DB save failed (TASK-2267). The provider has already
-# consumed the refresh token still in the DB, so this bundle is the only valid
-# one: it is used in place of the DB bundle and its save is retried, while the
-# DB row still holds the refresh token it replaced (a reconnect or disconnect
-# meanwhile drops it). Process memory only; not crash-proof.
-# provider -> (consumed refresh token, rotated bundle)
-_pending: dict[str, tuple[str, dict]] = {}
+    def __init__(self, provider: str) -> None:
+        super().__init__(provider)
+        self.label = self.event_name = provider
 
-_failed = FailedRefreshes()
+    def bundle_of(self, record: ConnectionRecord) -> dict | None:
+        bundle = record.secret.get(_SECRET_KEY)
+        return bundle if isinstance(bundle, dict) and bundle else None
+
+    def to_record(self, bundle: dict, previous: ConnectionRecord | None) -> ConnectionRecord:
+        from ..providers.base import (  # noqa: PLC0415 - import cycle
+            AUTH_CLI_OAUTH,
+            STATUS_CONNECTED,
+            ConnectionRecord,
+        )
+
+        # The ~30-day session-lifetime warning keys off the login time
+        # (providers/claude.py), so a renewal keeps it.
+        connected_at = previous.connected_at if previous else None
+        return ConnectionRecord(
+            provider=self.provider,
+            status=STATUS_CONNECTED,
+            auth_method=AUTH_CLI_OAUTH,
+            account=bundle.get("subscriptionType") or "claude-subscription",
+            meta={
+                "scopes": bundle.get("scopes") or [],
+                "expires_at": bundle.get("expiresAt"),
+                **({"connected_at": connected_at} if connected_at else {}),
+            },
+            secret={_SECRET_KEY: bundle},
+            connected_at=connected_at,
+        )
+
+    def access_token(self, bundle: dict) -> str | None:
+        return bundle.get("accessToken")
+
+    def refresh_token(self, bundle: dict) -> str | None:
+        return bundle.get("refreshToken")
+
+    def seconds_left(self, bundle: dict) -> float:
+        expires_at = bundle.get("expiresAt")
+        return int(expires_at) / 1000 - time.time() if expires_at else float("inf")
+
+    def exchange(self, bundle: dict) -> dict:
+        scopes = bundle.get("scopes") or []
+        resp = httpx.post(
+            _OAUTH_TOKEN_URL,
+            json={
+                "grant_type": "refresh_token",
+                "refresh_token": bundle["refreshToken"],
+                "client_id": _OAUTH_CLIENT_ID,
+                "scope": " ".join(scopes),
+            },
+            headers={"Content-Type": "application/json"},
+            timeout=15.0,
+        )
+        if resp.is_error:
+            detail = (resp.text or "").strip().replace("\n", " ")[:300]
+            raise RuntimeError(f"Claude OAuth refresh failed ({resp.status_code}): {detail}")
+        payload = resp.json()
+        return {
+            **bundle,
+            "accessToken": payload["access_token"],
+            "refreshToken": payload.get("refresh_token", bundle["refreshToken"]),
+            "expiresAt": int(time.time() * 1000) + int(payload["expires_in"]) * 1000,
+            "scopes": payload.get("scope", "").split() if payload.get("scope") else scopes,
+        }
 
 
-def _lock(provider: str) -> threading.Lock:
-    with _LOCKS_GUARD:
-        return _LOCKS.setdefault(provider, threading.Lock())
+_logins: dict[str, ClaudeLogin] = {}
+_logins_guard = threading.Lock()
+
+
+def login(provider: str = _PROVIDER_ID) -> ClaudeLogin:
+    """The one :class:`ClaudeLogin` for an account; each is its own chain."""
+    with _logins_guard:
+        if provider not in _logins:
+            _logins[provider] = ClaudeLogin(provider)
+        return _logins[provider]
 
 
 # SHA-256 of a login access token that inference rejected and that a forced
@@ -92,30 +137,6 @@ def _lock(provider: str) -> threading.Lock:
 # bearer, the broker serves the setup-token fallback without another 401 per
 # request. Any refresh or Reconnect yields a new bearer, which clears it.
 _rejected_access_sha256: str | None = None
-
-
-def _record_refresh_outcome(error: str | None, *, provider: str = _PROVIDER_ID) -> None:
-    state = _OUTCOMES.setdefault(provider, {"ok_at": None, "error": None, "error_at": None})
-    was_failing = state["error"] is not None
-    now = int(time.time() * 1000)
-    if error is None:
-        state.update(ok_at=now, error=None, error_at=None)
-    else:
-        state.update(error=error[:300], error_at=now)
-    if was_failing != (error is not None):
-        # Provider health reads this without a credential write: publish the flip.
-        from llm_bawt.service.health_changes import publish
-        publish("refresh-outcome")
-
-
-def refresh_health(provider: str = _PROVIDER_ID) -> dict:
-    """Cleartext refresh-chain health for the provider health layer (no tokens)."""
-    state = _OUTCOMES.get(provider) or {}
-    return {
-        "last_refresh_at": state.get("ok_at"),
-        "last_refresh_error": state.get("error"),
-        "last_refresh_error_at": state.get("error_at"),
-    }
 
 
 @dataclass
@@ -136,223 +157,6 @@ class UsageToken:
     expires_at: int | None = None
 
 
-# ── DB-backed bundle storage (CredentialStore) ───────────────────────
-
-
-def _credential_store():
-    """The app's CredentialStore, or None when the service isn't up yet."""
-    try:
-        from ..dependencies import get_service  # noqa: PLC0415
-
-        from ..providers.base import CredentialStore  # noqa: PLC0415
-
-        return CredentialStore(get_service().config)
-    except Exception:  # noqa: BLE001 — service not initialized (CLI contexts)
-        return None
-
-
-def _load(*, provider: str = _PROVIDER_ID) -> tuple[dict, dict | None]:
-    """Return (raw_record_json, oauth_bundle), preferring an unsaved rotation.
-
-    Never clears ``_pending``: a reader's DB snapshot may be stale, so only the
-    locked save path (:func:`_persist_rotated`) decides a pending bundle is done.
-    """
-    pending = _pending.get(provider)
-    raw, bundle = _load_db(provider=provider)
-    if pending is not None and bundle and bundle.get("refreshToken") == pending[0]:
-        return raw, pending[1]
-    return raw, bundle
-
-
-def _persist_rotated(
-    raw: dict, consumed: str | None, rotated: dict, *, provider: str = _PROVIDER_ID,
-) -> bool:
-    """Save a rotated bundle; on failure keep it pending and report degraded.
-
-    The save is conditional on the DB row still holding ``consumed`` (checked
-    under a row lock), so a reconnect or disconnect that landed meanwhile wins
-    and the stale rotation is dropped. Returns True when nothing is left
-    pending. Caller holds the account's lock.
-    """
-    try:
-        saved = _save(raw, rotated, expect_refresh_token=consumed, provider=provider)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Refreshed Claude token (%s) but could not persist to DB; keeping it in memory and retrying: %s", provider, e)
-        if consumed:
-            _pending[provider] = (consumed, rotated)
-        _record_refresh_outcome(f"rotated token not yet saved: {e}", provider=provider)
-        return False
-    _pending.pop(provider, None)
-    if not saved:
-        logger.warning("Claude credential %s changed during refresh (reconnect or disconnect); dropping rotated bundle", provider)
-    _record_refresh_outcome(None, provider=provider)
-    return True
-
-
-def _retry_pending_save(*, provider: str = _PROVIDER_ID) -> bool:
-    """Retry saving an unsaved rotation. Returns True when nothing is pending."""
-    with _lock(provider):
-        pending = _pending.get(provider)
-        if pending is None:
-            return True
-        raw, _ = _load_db(provider=provider)
-        return _persist_rotated(raw, pending[0], pending[1], provider=provider)
-
-
-def _load_db(*, provider: str = _PROVIDER_ID) -> tuple[dict, dict | None]:
-    """Return (raw_record_json, oauth_bundle). bundle is None if absent.
-
-    The DB row is the only source: a login file on disk is never read, so a
-    disconnected account stays disconnected.
-    """
-    store = _credential_store()
-    if store is None or not store.available:
-        return {}, None
-
-    record = store.load(provider)
-    raw = record.public() if record else {}
-    bundle = None
-    if record:
-        candidate = record.secret.get(_SECRET_KEY)
-        if isinstance(candidate, dict):
-            bundle = candidate
-    return raw, bundle
-
-
-def _save(
-    raw: dict, bundle: dict, *, expect_refresh_token: str | None = None,
-    provider: str = _PROVIDER_ID,
-) -> bool:
-    """Persist the bundle to the DB row (the only write path, TASK-636).
-
-    With ``expect_refresh_token``, saves only if the row still holds that
-    refresh token (atomic under a row lock); returns False when it does not.
-    """
-    store = _credential_store()
-    if store is None or not store.available:
-        raise RuntimeError("CredentialStore unavailable — cannot persist Claude bundle")
-    from ..providers.base import (  # noqa: PLC0415
-        AUTH_CLI_OAUTH,
-        STATUS_CONNECTED,
-        ConnectionRecord,
-    )
-
-    record = ConnectionRecord(
-        provider=provider,
-        status=STATUS_CONNECTED,
-        auth_method=AUTH_CLI_OAUTH,
-        account=bundle.get("subscriptionType") or "claude-subscription",
-        meta={
-            "scopes": bundle.get("scopes") or [],
-            "expires_at": bundle.get("expiresAt"),
-            # Preserve the wizard login timestamp across refreshes — the
-            # ~30-day session-lifetime warning keys off it (providers/claude.py).
-            **(
-                {"connected_at": raw["connected_at"]}
-                if raw.get("connected_at")
-                else {}
-            ),
-        },
-        secret={_SECRET_KEY: bundle},
-        connected_at=raw.get("connected_at"),
-    )
-    if expect_refresh_token is None:
-        store.save(record)
-        return True
-
-    def _holds_expected(current) -> bool:
-        current_bundle = (current.secret or {}).get(_SECRET_KEY) if current else None
-        return isinstance(current_bundle, dict) and current_bundle.get("refreshToken") == expect_refresh_token
-
-    return store.save_if(record, _holds_expected)
-
-
-def _expired(expires_at: int | None, *, buffer_ms: int = 0) -> bool:
-    if not expires_at:
-        return False
-    return (int(time.time() * 1000) + buffer_ms) >= int(expires_at)
-
-
-def _refresh_upstream(bundle: dict) -> dict:
-    """Exchange the refresh token upstream. Caller must hold the account's lock."""
-    refresh_token = bundle.get("refreshToken")
-    if not refresh_token:
-        raise RuntimeError("Claude credential has no refreshToken")
-    scopes = bundle.get("scopes") or []
-    resp = httpx.post(
-        _OAUTH_TOKEN_URL,
-        json={
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": _OAUTH_CLIENT_ID,
-            "scope": " ".join(scopes),
-        },
-        headers={"Content-Type": "application/json"},
-        timeout=15.0,
-    )
-    if resp.is_error:
-        detail = (resp.text or "").strip().replace("\n", " ")[:300]
-        raise RuntimeError(f"Claude OAuth refresh failed ({resp.status_code}): {detail}")
-    payload = resp.json()
-    return {
-        **bundle,
-        "accessToken": payload["access_token"],
-        "refreshToken": payload.get("refresh_token", refresh_token),
-        "expiresAt": int(time.time() * 1000) + int(payload["expires_in"]) * 1000,
-        "scopes": payload.get("scope", "").split() if payload.get("scope") else scopes,
-    }
-
-
-def _refresh_serialized(
-    *, buffer_ms: int, force: bool = False, rejected_token_sha256: str | None = None,
-    provider: str = _PROVIDER_ID,
-) -> dict | None:
-    """Refresh + persist the bundle under the lock.
-
-    Re-loads inside the lock and skips the upstream call if another caller
-    already refreshed while we waited. Returns the current bundle (refreshed
-    or not), or None if no bundle exists. Raises on upstream refresh failure.
-    """
-    with _lock(provider):
-        raw, bundle = _load(provider=provider)
-        if not bundle:
-            return None
-        # A 401 refers to the token used by ONE request, not necessarily the
-        # current bundle. Compare under the same lock as rotation: concurrent
-        # rejected-A callers must reuse B, not each rotate B -> C -> D.
-        if force and rejected_token_sha256:
-            current_hash = hashlib.sha256(
-                str(bundle.get("accessToken") or "").encode()
-            ).hexdigest()
-            if current_hash != rejected_token_sha256:
-                force = False
-        pending = _pending.get(provider)
-        if pending is not None and bundle is pending[1]:
-            # Still unsaved: retry the save before anything else.
-            _persist_rotated(raw, pending[0], bundle, provider=provider)
-        if not force and not _expired(bundle.get("expiresAt"), buffer_ms=buffer_ms):
-            return bundle  # someone else refreshed while we waited
-        pending = _pending.get(provider)
-        consumed = pending[0] if pending is not None and bundle is pending[1] else bundle.get("refreshToken")
-        sent = bundle.get("refreshToken")
-        known = _failed.still_failing(provider, sent)
-        if known:
-            credential_events.record(provider, credential_events.REFRESH_FAILED)
-            raise RuntimeError(known)
-        try:
-            refreshed = _refresh_upstream(bundle)
-        except Exception as e:  # noqa: BLE001 — record then re-raise for callers
-            _failed.remember(provider, sent, str(e))
-            _record_refresh_outcome(str(e), provider=provider)
-            credential_events.record(provider, credential_events.REFRESH_FAILED)
-            raise
-        # Health stays degraded until the rotated bundle is saved.
-        _persist_rotated(raw, consumed, refreshed, provider=provider)
-        logger.info("Refreshed Claude OAuth token (%s)", provider)
-        credential_events.record(provider, credential_events.REFRESHED)
-        return refreshed
-
-
 def get_access_token(
     *, force_refresh: bool = False, rejected_token_sha256: str | None = None,
     provider: str = _PROVIDER_ID,
@@ -363,26 +167,12 @@ def get_access_token(
     supplies the rejected token's SHA-256 so an already-rotated bundle is
     reused instead of revoking tokens held by other concurrent requests.
     """
-    raw, bundle = _load(provider=provider)
-    if not bundle:
+    owner = login(provider)
+    bundle = owner.current(force=force_refresh, rejected_token_sha256=rejected_token_sha256)
+    token = owner.access_token(bundle) if bundle else None
+    if not bundle or not token:
         return UsageToken(None, "missing")
-
-    expired = _expired(bundle.get("expiresAt"))
-    needs = force_refresh or _expired(bundle.get("expiresAt"), buffer_ms=_REFRESH_BUFFER_MS)
-    if needs:
-        try:
-            bundle = _refresh_serialized(
-                buffer_ms=_REFRESH_BUFFER_MS, force=force_refresh,
-                rejected_token_sha256=rejected_token_sha256, provider=provider,
-            ) or bundle
-            expired = _expired(bundle.get("expiresAt"))
-        except Exception as e:  # noqa: BLE001 — fall back to existing token
-            logger.warning("Failed to refresh Claude token (%s): %s", provider, e)
-            expired = _expired(bundle.get("expiresAt"))
-
-    token = bundle.get("accessToken")
-    if not token:
-        return UsageToken(None, "missing")
+    expired = owner.seconds_left(bundle) <= 0
     return UsageToken(token, "stale" if expired else "ok", bundle.get("expiresAt"))
 
 
@@ -411,21 +201,17 @@ def get_inference_token(
     global _rejected_access_sha256
     from ..providers.claude_setup_token import setup_token  # noqa: PLC0415 — import cycle
 
-    def digest(token: str | None) -> str | None:
-        return hashlib.sha256(token.encode()).hexdigest() if token else None
-
     guessed = None
     if force_refresh and rejected_token_sha256 is None:
         # An older caller's forced recovery names no bearer. It always
         # refreshes; if the login comes back unchanged, answer this one call
         # with the fallback, but record nothing: the guess may be a newer
         # bearer inference never rejected.
-        _, before = _load()
-        guessed = digest((before or {}).get("accessToken"))
+        guessed = token_sha256((login().load() or {}).get("accessToken"))
     result = get_access_token(
         force_refresh=force_refresh, rejected_token_sha256=rejected_token_sha256,
     )
-    token_sha = digest(result.token)
+    token_sha = token_sha256(result.token)
     if force_refresh and rejected_token_sha256 and token_sha == rejected_token_sha256:
         _rejected_access_sha256 = token_sha
     if (
@@ -448,42 +234,23 @@ def load_usage_token(provider: str = _PROVIDER_ID) -> UsageToken:
 
 def bundle_status(provider: str = _PROVIDER_ID) -> dict:
     """Cleartext facts about the stored bundle (no tokens) — for honest UI status."""
-    _, bundle = _load(provider=provider)
+    owner = login(provider)
+    bundle = owner.load()
     if not bundle:
         return {"present": False}
     return {
         "present": True,
-        "expired": _expired(bundle.get("expiresAt")),
+        "expired": owner.seconds_left(bundle) <= 0,
         "expires_at": bundle.get("expiresAt"),
         "scopes": bundle.get("scopes") or [],
         "subscription": bundle.get("subscriptionType"),
-        **refresh_health(provider),
+        **owner.health(),
     }
 
 
 async def proactive_refresh_loop() -> None:
-    """Keep the bundle fresh forever — refresh at expiresAt - buffer.
-
-    Started from the app lifespan. Sleeps only when no bundle exists yet.
-    Failures are logged and retried next tick; the on-demand path in
-    :func:`get_access_token` remains the backstop.
-    """
-    logger.info("Claude credential proactive refresh loop started (DB store)")
-    while True:
-        for provider in await asyncio.to_thread(_account_providers):
-            try:
-                await asyncio.to_thread(_retry_pending_save, provider=provider)
-                # TASK-2814: _load reads the DB (and can wait on a pool checkout).
-                _, bundle = await asyncio.to_thread(_load, provider=provider)
-                if bundle and _expired(bundle.get("expiresAt"), buffer_ms=_PROACTIVE_BUFFER_MS):
-                    await asyncio.to_thread(
-                        _refresh_serialized, buffer_ms=_PROACTIVE_BUFFER_MS, provider=provider,
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Proactive Claude token refresh failed for %s (will retry): %s", provider, e)
-        await asyncio.sleep(_PROACTIVE_CHECK_S)
+    """Keep every connected Claude account fresh. Started from the app lifespan."""
+    await keep_fresh(lambda: [login(provider) for provider in _account_providers()])
 
 
 def _account_providers() -> list[str]:
