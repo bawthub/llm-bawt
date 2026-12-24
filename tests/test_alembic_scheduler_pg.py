@@ -20,8 +20,8 @@ pytestmark = [pytest.mark.integration]
 
 SCHEDULE = """
     INSERT INTO prompt_schedules (job_id, owner_user_id, name, description, prompt, timing_json, clear_context,
-        augment_memory, missed_policy, misfire_grace_seconds, lifecycle, revision, created_at, updated_at)
-    VALUES (%s, 'sam', %s, '', 'Water the plants', '{}', true, true, 'skip', 60, %s, 1, now(), now())
+        augment_memory, missed_policy, misfire_grace_seconds, lifecycle, revision, created_at, updated_at{column})
+    VALUES (%s, 'sam', %s, '', 'Water the plants', '{{}}', true, true, 'skip', 60, %s, 1, now(), now(){value})
 """
 
 
@@ -54,10 +54,11 @@ def _rows(engine, sql: str) -> list:
         return [tuple(row) for row in conn.exec_driver_sql(sql)]
 
 
-def _schedule(conn, job_id: str, name: str, lifecycle: str = "active") -> None:
+def _schedule(conn, job_id: str, name: str, lifecycle: str = "active", *, targeted: bool = True) -> None:
     conn.exec_driver_sql("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, next_run_at)"
                          " VALUES (%s, 'SEND_PROMPT', 'helper', true, 60, '2026-01-01Z')", (job_id,))
-    conn.exec_driver_sql(SCHEDULE, (job_id, name, lifecycle))
+    target = {"column": ", target_mode", "value": ", 'specific'"} if targeted else {"column": "", "value": ""}
+    conn.exec_driver_sql(SCHEDULE.format(**target), (job_id, name, lifecycle))
 
 
 def test_the_previous_release_ends_with_the_same_tables(existing, revision, expected):
@@ -95,10 +96,10 @@ def test_an_early_install_gets_everything_added_since_and_keeps_its_rows(existin
         run("CREATE TYPE jobtype AS ENUM ('MEMORY_DECAY', 'SEND_PROMPT')")
         run("DELETE FROM scheduled_jobs")
         run("ALTER TABLE scheduled_jobs ADD COLUMN job_type jobtype NOT NULL")
-        _schedule(conn, wakeup, "wakeup:helper:n1:check the oven")
-        _schedule(conn, "handmade", "wakeup:helper:n1:not a real one")
-        _schedule(conn, "short", "wakeup:helper")
-        _schedule(conn, "paused", "Water the plants", "paused")
+        _schedule(conn, wakeup, "wakeup:helper:n1:check the oven", targeted=False)
+        _schedule(conn, "handmade", "wakeup:helper:n1:not a real one", targeted=False)
+        _schedule(conn, "short", "wakeup:helper", targeted=False)
+        _schedule(conn, "paused", "Water the plants", "paused", targeted=False)
         run("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, next_run_at)"
             " VALUES ('upkeep', 'SEND_PROMPT', '*', false, 60, '2026-01-01Z')")
 

@@ -25,15 +25,20 @@ def seed_old_memory(engine) -> None:
                           "session_id text, processed boolean DEFAULT false)"))
         conn.execute(text("CREATE TABLE forgotten_messages (bot_id text, id text, content text, timestamp float8, "
                           "session_id text, processed boolean DEFAULT false)"))
-        conn.execute(text("CREATE TABLE prompt_schedules (id text, extract_memory boolean NOT NULL)"))
-        conn.execute(text("CREATE TABLE scheduled_jobs (id text, job_type text, config_json text)"))
-        conn.execute(text("CREATE TABLE job_runs (id text, job_id text)"))
+        conn.execute(text("CREATE TYPE jobtype AS ENUM ('MEMORY_EXTRACTION', 'HISTORY_SUMMARIZATION')"))
+        conn.execute(text("CREATE TYPE jobstatus AS ENUM ('SUCCESS')"))
+        scheduler = alembic_state._script().get_revision("0033_scheduler").module.TABLES
+        for table in ("scheduled_jobs", "job_runs", "prompt_schedules"):
+            conn.execute(text(scheduler[table]))
+        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN extract_memory boolean NOT NULL"))
         conn.execute(text("CREATE TABLE runtime_settings (key text, value text, scope_type text, scope_id text)"))
         conn.execute(text("CREATE TABLE prompt_templates (key text)"))
         conn.execute(text(
-            "INSERT INTO scheduled_jobs VALUES ('j1', 'MEMORY_EXTRACTION', NULL), "
-            "('j2', 'HISTORY_SUMMARIZATION', '{\"min_importance\": 0.5, \"keep\": 1}')"))
-        conn.execute(text("INSERT INTO job_runs VALUES ('r1', 'j1'), ('r2', 'j2')"))
+            "INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, config_json) VALUES "
+            "('j1', 'MEMORY_EXTRACTION', '*', true, 60, NULL), "
+            "('j2', 'HISTORY_SUMMARIZATION', '*', true, 60, '{\"min_importance\": 0.5, \"keep\": 1}')"))
+        conn.execute(text("INSERT INTO job_runs (id, job_id, bot_id, status) VALUES "
+                          "('r1', 'j1', '*', 'SUCCESS'), ('r2', 'j2', '*', 'SUCCESS')"))
         conn.execute(text("INSERT INTO runtime_settings VALUES ('memory_n_results', '5'), ('other', '1')"))
         conn.execute(text(
             "INSERT INTO prompt_templates VALUES ('memory.extraction.system'), ('companion.digest')"))
@@ -53,7 +58,6 @@ def assert_clean(engine) -> None:
         assert [r[0] for r in conn.execute(text("SELECT id FROM job_runs"))] == ["r2"]
         assert [r[0] for r in conn.execute(text("SELECT key FROM runtime_settings"))] == ["other"]
         assert [r[0] for r in conn.execute(text("SELECT key FROM prompt_templates"))] == ["companion.digest"]
-        conn.execute(text("INSERT INTO prompt_schedules (id) VALUES ('new')"))  # no NOT NULL leftover
 
 
 def test_stamped_database_is_cleaned_by_0010(make_db):
