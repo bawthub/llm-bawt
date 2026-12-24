@@ -220,7 +220,14 @@ def _fill_new_tags(conn) -> None:
 
 
 def create_tables(conn) -> None:
-    """Bring the bot tables to this revision, whatever part of them exists."""
+    """Bring the bot tables to this revision, whatever part of them exists.
+
+    Looks at the current schema only. A tag table seen through a later
+    search_path entry would read as "tags already migrated" and leave this
+    schema's private bots without their tag.
+    """
+    search_path = conn.execute(text("SELECT current_setting('search_path')")).scalar_one()
+    conn.execute(text("SELECT set_config('search_path', quote_ident(current_schema()), true)"))
     created: list[str] = []
     for table, ddl in TABLES.items():
         created += ensure_relations(conn, {table: ddl})
@@ -236,6 +243,7 @@ def create_tables(conn) -> None:
         """))
     if "bot_profile_tags" in created:
         _fill_new_tags(conn)
+    conn.execute(text("SELECT set_config('search_path', :path, true)"), {"path": search_path})
 
 
 def link_last_session(conn) -> None:

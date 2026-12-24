@@ -173,6 +173,28 @@ def test_seeds_are_idempotent_and_restore_behaviour_rows_from_code(rig, legacy_s
                       "WHERE bot_slug='fixture_bot' AND tag_slug='fixture_role'") == "operator"
 
 
+def test_a_schema_with_no_tag_tables_gets_its_own_despite_the_ones_in_public(rig):
+    rig.store()
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO house_retirements VALUES ('h9', 'public-run')")
+        conn.exec_driver_sql("CREATE SCHEMA tenant")
+    engine = create_engine(rig.url, connect_args={"options": "-csearch_path=tenant,public"})
+    rig.engines.append(engine)
+    with engine.begin() as conn:
+        conn.execute(text(bots_revision().TABLES["bot_profiles"]))
+        insert_bot(conn, "fixture-private", include_in_global_search=False)
+
+    rig.store(engine)
+
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SHOW search_path").scalar() == "tenant,public"
+        assert conn.exec_driver_sql("SELECT count(*) FROM tenant.house_retirements").scalar() == 0
+        assert set(conn.exec_driver_sql(
+            "SELECT tag_slug FROM tenant.bot_profile_tags WHERE bot_slug = 'fixture-private'"
+        ).scalars()) == {str(t) for t in LEGACY}
+    assert rig.tags("fixture-private") == []
+
+
 # --- §10.7 the intermediate deploy (S1–S4, legacy writers only) -------------
 
 

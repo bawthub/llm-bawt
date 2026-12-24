@@ -35,8 +35,6 @@ def world(private_app_pg):
     store.engine = engine
     store.config = SimpleNamespace()
     with engine.begin() as conn:
-        # Build the tables in this schema even if public has them.
-        conn.execute(text(f"SET LOCAL search_path TO {schema}"))
         bots_revision().create_tables(conn)
     store._prepare()
     store.upsert({"slug": "fixture_owner", "name": "Fixture owner"})
