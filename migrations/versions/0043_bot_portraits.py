@@ -1,5 +1,7 @@
 """A bot's portrait, and which bot a private picture belongs to (TASK-4121).
 
+A portrait is part of the bot's profile: it goes when the profile does.
+
 ``media_assets.private_bot_id`` is set on pictures a private bot made, so the
 media library, captions and other bots leave them alone.
 
@@ -22,7 +24,7 @@ depends_on = None
 TABLES = {
     "bot_portraits": """
         CREATE TABLE bot_portraits (
-            bot_id VARCHAR(64) PRIMARY KEY,
+            bot_id VARCHAR(128) PRIMARY KEY REFERENCES bot_profiles (slug) ON UPDATE CASCADE ON DELETE CASCADE,
             image BYTEA NOT NULL,
             sha256 VARCHAR(64) NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

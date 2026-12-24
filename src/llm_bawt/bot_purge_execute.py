@@ -304,6 +304,9 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
         blobs = tool_blob_keys(conn, slug)
         deleted = delete_scoped_rows(conn, slug, prompt_purge.tables)
         if delete_profile:
+            if "bot_portraits" in prompt_purge.tables:  # would cascade; counted for the receipt
+                deleted["bot_portraits"] = conn.execute(
+                    text("DELETE FROM bot_portraits WHERE bot_id=:s"), {"s": slug}).rowcount
             deleted["bot_profile_tags"] = conn.execute(
                 text("DELETE FROM bot_profile_tags WHERE bot_slug=:s"), {"s": slug}).rowcount
             deleted["bot_profiles"] = conn.execute(

@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from PIL import Image as Pillow
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
+from sqlmodel import Session
 
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.media import bot_portraits
@@ -24,6 +25,7 @@ from llm_bawt.mcp_server.task_images import ImageRefError
 from llm_bawt.service.routes import profiles
 from llm_bawt.tools.parser import format_tool_result
 from llm_bawt.tools.tool_round import native_call, run_round
+from tests.full_store_fixture import full_store_db  # noqa: F401  (pytest fixture)
 
 ASSET = "ma_" + "0" * 26
 
@@ -200,6 +202,41 @@ def test_failures_and_other_tools_attach_nothing():
     looked_up = format_tool_result("media_lookup", f'"asset_id": "{ASSET}"')
     for events in (_events("generate_image", failed), _events("media_lookup", looked_up)):
         assert len(events) == 1 and "attachments" not in events[0]
+
+
+@pytest.mark.integration
+def test_only_removing_it_or_deleting_the_profile_takes_the_portrait(full_store_db):
+    from llm_bawt.bot_purge_execute import execute_bot_purge
+    from llm_bawt.bot_purge_preview import preview_bot_purge
+    from llm_bawt.runtime_settings import BotProfile, BotProfileStore
+    from llm_bawt.schema_bootstrap import bootstrap_full_store
+    from llm_bawt.sessions import private_records
+
+    config, engine = full_store_db
+    bootstrap_full_store(config, engine)
+    profiles_db, portraits = BotProfileStore(config), bot_portraits.BotPortraitStore(engine)
+    bots = ("quiet", "hush")
+    with Session(engine) as session:
+        for slug in bots:
+            session.add(BotProfile(slug=slug, name=slug, description="d", system_prompt="p"))
+        session.commit()
+    with engine.begin() as conn:
+        for slug in bots:
+            conn.execute(text("INSERT INTO bot_profile_tags (bot_slug, tag_slug) VALUES (:b, 'private')"), {"b": slug})
+    for slug in bots:
+        portraits.save(slug, picture())
+
+    def purge(slug, delete_profile):
+        digest = preview_bot_purge(engine, slug, delete_profile=delete_profile)["manifest_digest"]
+        execute_bot_purge(engine, slug, manifest_digest=digest, delete_profile=delete_profile)
+
+    private_records.sweep(engine, holds=lambda *_: False, publish=lambda *_: None)
+    purge("quiet", False)
+    assert all(portraits.exists(slug) for slug in bots)
+    purge("quiet", True)
+    assert not portraits.exists("quiet") and portraits.exists("hush")
+    assert profiles_db.delete("hush")  # the profile alone, its data kept
+    assert not portraits.exists("hush")
 
 
 # --- the bot knowing about it ---------------------------------------------
