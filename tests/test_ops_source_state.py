@@ -14,10 +14,10 @@ import shutil
 import struct
 import subprocess
 import sys
-import urllib.error
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, ComposeError, ComposeRenderer
@@ -527,23 +527,18 @@ def test_a_session_maps_an_oversized_exec_to_output_too_large(tmp_path):
 
 # ── the published branch head (app side) ───────────────────────────────────
 
-class _Resp:
-    def __init__(self, body: bytes):
-        self.status, self.headers, self._body = 200, {}, body
-
-    def read(self, _n=-1):
-        return self._body
-
-
 class _Forge:
     def __init__(self, body=None, status=200):
         self.body, self.status, self.seen = body, status, []
 
-    def open(self, request, timeout):
-        self.seen.append((request.full_url, request.get_header("Authorization")))
+    def __call__(self, request):
+        self.seen.append((str(request.url), request.headers.get("Authorization")))
         if self.status != 200:
-            raise urllib.error.HTTPError(request.full_url, self.status, "x", {}, None)
-        return _Resp(self.body if isinstance(self.body, bytes) else json.dumps(self.body).encode())
+            return httpx.Response(self.status)
+        return httpx.Response(200, content=self.body if isinstance(self.body, bytes) else json.dumps(self.body))
+
+    def client(self):
+        return httpx.Client(transport=httpx.MockTransport(self))
 
 
 SHA = "ab" * 20
@@ -552,10 +547,10 @@ REF = {"ref": "refs/heads/master", "object": {"type": "commit", "sha": SHA}}
 
 def test_branch_head_reads_exactly_that_ref():
     forge = _Forge(REF)
-    assert GitHubReleaseVerifier("tok", opener=forge).branch_head("bawthub/llm-bawt", "master") == SHA
+    assert GitHubReleaseVerifier("tok", client=forge.client()).branch_head("bawthub/llm-bawt", "master") == SHA
     assert forge.seen == [("https://api.github.com/repos/bawthub/llm-bawt/git/ref/heads/master", "Bearer tok")]
     forge = _Forge(REF)
-    GitHubReleaseVerifier("", opener=forge).branch_head("bawthub/llm-bawt", "master")
+    GitHubReleaseVerifier("", client=forge.client()).branch_head("bawthub/llm-bawt", "master")
     assert forge.seen[0][1] is None  # a public repository needs no token
 
 
@@ -572,7 +567,7 @@ def test_branch_head_reads_exactly_that_ref():
 ], ids=["404", "500", "not-json", "list", "other-ref", "not-commit", "bad-sha", "bad-branch", "bad-repo"])
 def test_branch_head_fails_closed(forge, repo, branch):
     with pytest.raises(ReleaseVerificationError):
-        GitHubReleaseVerifier("tok", opener=forge).branch_head(repo, branch)
+        GitHubReleaseVerifier("tok", client=forge.client()).branch_head(repo, branch)
 
 
 # ── the immutable worker image carries these stdlib-only modules ───────────

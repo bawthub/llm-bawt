@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import io
 import json
-import urllib.error
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -178,17 +176,17 @@ def test_dispatch_captures_auth_observation_before_raising(monkeypatch, status):
     client = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(status, json={})))
     gateway = github_workflow.HttpGitHubWorkflowGateway(client=client)
     if status == 200:
-        gateway._request("GET", "/user")
+        gateway.request("GET", "/user")
     else:
         with pytest.raises(github_workflow.GitHubWorkflowError):
-            gateway._request("GET", "/user")
+            gateway.request("GET", "/user")
     assert seen[0][:3] == ("github-release-dispatch", "test-key", status)
     seen.clear()
-    gateway._request("GET", "https://blob.example/receipt", auth=False) if status == 200 else None
+    gateway.request("GET", "https://blob.example/receipt", auth=False) if status == 200 else None
     assert not seen
     fixed = github_workflow.HttpGitHubWorkflowGateway("injected-key", client=client)
     with pytest.raises(github_workflow.GitHubWorkflowError) if status != 200 else nullcontext():
-        fixed._request("GET", "/user")
+        fixed.request("GET", "/user")
     assert not seen
     client.close()
 
@@ -197,16 +195,19 @@ def test_verifier_captures_error_headers_but_not_blob_response(monkeypatch):
     seen = []
     monkeypatch.setattr(health, "observe_github_response", lambda *args: seen.append(args))
 
-    class Opener:
-        def open(self, request, timeout):
-            raise urllib.error.HTTPError(request.full_url, 403, "forbidden",
-                                         {"Retry-After": "60"}, io.BytesIO(b"secondary rate limit"))
-
-    verifier = release.GitHubReleaseVerifier(opener=Opener())
-    verifier._token = "test-key"
-    verifier._fetch("https://api.github.com/user")
+    monkeypatch.setattr(release, "_stored_release_token", lambda: "test-key")
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+        403, headers={"Retry-After": "60"}, content=b"secondary rate limit")
+        if request.url.host == "api.github.com" else httpx.Response(200)))
+    verifier = release.GitHubReleaseVerifier(client=client)
+    with pytest.raises(release.ReleaseVerificationError):
+        verifier.branch_head("example/service", "main")
     assert seen[0][:3] == ("github-release", "test-key", 403)
     assert seen[0][-1] == b"secondary rate limit"
     seen.clear()
-    verifier._fetch("https://blob.example/receipt", auth=False)
+    verifier._github.request("GET", "https://blob.example/receipt", auth=False)
     assert not seen
+    with pytest.raises(release.ReleaseVerificationError):
+        release.GitHubReleaseVerifier("injected-key", client=client).branch_head("example/service", "main")
+    assert not seen
+    client.close()

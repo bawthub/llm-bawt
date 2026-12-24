@@ -2,7 +2,7 @@
 pinned-hardened profile, the ci_publish binding and the worker-capability gate.
 
 No network, no Docker: the deployer runs against the TASK-997 FakeDocker, the
-verifier against a fake GitHub opener.
+verifier against a fake GitHub transport.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from llm_bawt.ops.release import (BINDING_CI_PUBLISH, GitHubReleaseVerifier, Rel
                                   binding_matches_args)
 from tests.test_ops_config_reconcile import WORKER, _executor
 from tests.test_ops_image_deploy import (
-    DIGEST, JOB_ID, NAME, NEW_ID, OLD_ID, PROJECT_DIR, SEED, SOURCE, SPEC, FakeDocker, _labels, _release, _Resp,
+    DIGEST, JOB_ID, NAME, NEW_ID, OLD_ID, PROJECT_DIR, SEED, SOURCE, SPEC, FakeDocker, _labels, _client, _release, _resp,
 )
 
 POCKET = {slug: json.loads(SEED[slug]["command_script"]) for slug in (
@@ -384,28 +384,29 @@ class PublishGitHub:
             zf.writestr(filename, json.dumps(receipt))
         self.seen = []
         self.routes = {
-            f"{api}/actions/runs/{RUN_ID}": _Resp(body=json.dumps(run).encode()),
-            f"{api}/actions/runs/{TRIGGER_ID}": _Resp(body=json.dumps(trigger).encode()),
-            f"{api}/actions/runs/{RUN_ID}/artifacts?name={artifact}": _Resp(body=json.dumps({"artifacts": [
+            f"{api}/actions/runs/{RUN_ID}": _resp(body=json.dumps(run).encode()),
+            f"{api}/actions/runs/{TRIGGER_ID}": _resp(body=json.dumps(trigger).encode()),
+            f"{api}/actions/runs/{RUN_ID}/artifacts?name={artifact}": _resp(body=json.dumps({"artifacts": [
                 {"name": artifact, "expired": False, "archive_download_url": f"{api}/zip"}]}).encode()),
-            f"{api}/zip": _Resp(302, location="https://blob.example/signed"),
-            "https://blob.example/signed": _Resp(body=archive.getvalue()),
-            f"{api}/compare/main...{SOURCE}?per_page=1": _Resp(body=json.dumps(
+            f"{api}/zip": _resp(302, location="https://blob.example/signed"),
+            "https://blob.example/signed": _resp(body=archive.getvalue()),
+            f"{api}/compare/main...{SOURCE}?per_page=1": _resp(body=json.dumps(
                 {"status": "behind", "merge_base_commit": {"sha": SOURCE}, **(compare or {})}).encode()),
         }
 
-    def open(self, request, timeout):
-        self.seen.append((request.full_url, request.get_header("Authorization")))
-        resp = self.routes.get(request.full_url)
-        if resp is None and "/artifacts?name=" in request.full_url:
-            return _Resp(body=b'{"total_count": 0, "artifacts": []}')
+    def __call__(self, request):
+        url = str(request.url)
+        self.seen.append((url, request.headers.get("Authorization")))
+        resp = self.routes.get(url)
+        if resp is None and "/artifacts?name=" in url:
+            return _resp(body=b'{"total_count": 0, "artifacts": []}')
         if resp is None:
-            raise AssertionError(f"unexpected GitHub request {request.full_url}")
+            raise AssertionError(f"unexpected GitHub request {url}")
         return resp
 
 
 def _verify(**gh):
-    return GitHubReleaseVerifier("tok", opener=PublishGitHub(**gh)).verify_publish(POCKET_DEPLOY, PUBLISH_ARGS)
+    return GitHubReleaseVerifier("tok", client=_client(PublishGitHub(**gh))).verify_publish(POCKET_DEPLOY, PUBLISH_ARGS)
 
 
 def test_verify_publish_binds_run_sha_and_digest():
@@ -422,18 +423,18 @@ DISPATCH = {"run": {"event": "workflow_dispatch"}, "receipt": {"trigger_run_id":
 
 
 def _dispatched(**gh):
-    opener = PublishGitHub(**{**DISPATCH, **gh})
-    return GitHubReleaseVerifier("tok", opener=opener).verify_publish(POCKET_DEPLOY, PUBLISH_ARGS), opener
+    github = PublishGitHub(**{**DISPATCH, **gh})
+    return GitHubReleaseVerifier("tok", client=_client(github)).verify_publish(POCKET_DEPLOY, PUBLISH_ARGS), github
 
 
 def test_verify_publish_binds_a_dispatched_run_to_a_sha_on_main():
     """TASK-2075: images publish on demand; the source SHA is proven on main."""
-    release, opener = _dispatched()
+    release, github = _dispatched()
     assert release["binding"] == BINDING_CI_PUBLISH and release["image_ref"] == POCKET_REF
     assert release["publish_event"] == "workflow_dispatch" and release["trigger_run_id"] is None
     assert release["source_sha"] == release["trigger_sha"] == SOURCE
-    assert any("/compare/main..." in url for url, _ in opener.seen)
-    assert not any(f"/runs/{TRIGGER_ID}" in url for url, _ in opener.seen)
+    assert any("/compare/main..." in url for url, _ in github.seen)
+    assert not any(f"/runs/{TRIGGER_ID}" in url for url, _ in github.seen)
     release, _ = _dispatched(compare={"status": "identical"})
     assert release["source_sha"] == SOURCE
 
@@ -499,7 +500,7 @@ def test_verify_publish_refuses_mismatches(gh, message):
 def test_verify_publish_refuses_malformed_args_before_any_request(args):
     gh = PublishGitHub()
     with pytest.raises(ReleaseVerificationError):
-        GitHubReleaseVerifier("tok", opener=gh).verify_publish(POCKET_DEPLOY, args)
+        GitHubReleaseVerifier("tok", client=_client(gh)).verify_publish(POCKET_DEPLOY, args)
     assert gh.seen == []
 
 

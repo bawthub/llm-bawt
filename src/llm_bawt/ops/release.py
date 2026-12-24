@@ -28,17 +28,16 @@ encrypted CredentialStore (providers ``github-release`` / ``ghcr-pull``).
 """
 from __future__ import annotations
 
-import io
 import json
 import re
-import urllib.error
-import urllib.request
-import zipfile
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
+import httpx
+
 from ..service.providers.github_deploy import GitHubReleaseAdapter
 from ..utils.config import Config
+from .github_client import GitHubClient, GitHubWorkflowError
 from .image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION, parse_deployment
 
 RECEIPT_SCHEMA = "bawthub.release-receipt/v1"
@@ -103,82 +102,35 @@ def _stored_release_token() -> str:
         raise ReleaseVerificationError(f"release verification token unavailable: {type(exc).__name__}") from exc
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_args, **_kwargs):
-        return None
-
-
 class GitHubReleaseVerifier(ReleaseVerifier):
     """Read-only GitHub API checks. Token: fine-grained, Actions+Contents READ
     on the pinned repository only, stored as the ``github-release`` provider
-    credential (CredentialStore). Resolved per verification, so a reconnect
-    takes effect without a restart."""
+    credential (CredentialStore). Resolved per request, so a reconnect takes
+    effect without a restart."""
 
-    API = "https://api.github.com"
-    MAX_ARTIFACT_BYTES = 1024 * 1024
-
-    def __init__(self, token: str | None = None, *, opener=None):
+    def __init__(self, token: str | None = None, *, client: httpx.Client | None = None):
         self._fixed_token = token
-        self._token = ""
-        self._opener = opener or urllib.request.build_opener(_NoRedirect)
+        self._github = GitHubClient(
+            self._current_token, observe_as="github-release" if token is None else None, client=client)
 
-    def _fetch(self, url: str, *, auth: bool = True, limit: int = MAX_ARTIFACT_BYTES):
-        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-                   "User-Agent": "llm-bawt-ops-release-verifier"}
-        if auth:
-            headers["Authorization"] = f"Bearer {self._token}"
+    def _current_token(self) -> str:
+        return self._fixed_token if self._fixed_token is not None else _stored_release_token()
+
+    @staticmethod
+    def _read(call, *args, **kwargs):
         try:
-            response = self._opener.open(urllib.request.Request(url, headers=headers), timeout=20)
-            status, location, body = response.status, response.headers.get("Location"), response.read(limit + 1)
-            response_headers = response.headers
-            observation_body = body
-        except urllib.error.HTTPError as exc:
-            status, location, body = exc.code, exc.headers.get("Location"), b""
-            response_headers = exc.headers
-            try:
-                observation_body = exc.read(4096)
-            except OSError:
-                observation_body = b""
-        except OSError as exc:
-            raise ReleaseVerificationError(f"GitHub unreachable: {type(exc).__name__}") from exc
-        if auth and self._token and self._fixed_token is None:
-            from ..service.providers.api_key_health import observe_github_response
-
-            observe_github_response("github-release", self._token, status, response_headers, observation_body)
-        if len(body) > limit:
-            raise ReleaseVerificationError("GitHub response too large")
-        return status, location, body
-
-    def _json(self, path: str, *, missing_ok=False) -> dict | None:
-        status, _location, body = self._fetch(self.API + path, auth=bool(self._token))
-        if missing_ok and status == 404:
-            return None
-        if status != 200:
-            raise ReleaseVerificationError(f"GitHub GET {path.split('?')[0]} returned HTTP {status}")
-        try:
-            return json.loads(body)
-        except ValueError as exc:
-            raise ReleaseVerificationError("GitHub response was not JSON") from exc
+            return call(*args, **kwargs)
+        except GitHubWorkflowError as exc:
+            raise ReleaseVerificationError(str(exc)) from exc
 
     def _artifact_receipt(self, repo: str, run_id: str, name: str, filename: str = RECEIPT_FILE) -> dict | None:
         """Return the named receipt, ``None`` if the run has no such artifact."""
-        listing = self._json(f"/repos/{repo}/actions/runs/{run_id}/artifacts?name={name}")
-        live = [a for a in listing.get("artifacts", []) if a.get("name") == name and not a.get("expired")]
-        if not live:
-            return None
-        if len(live) != 1:
-            raise ReleaseVerificationError(f"run must carry exactly one unexpired {name} artifact")
-        status, location, body = self._fetch(live[0]["archive_download_url"])
-        if status in (301, 302, 303, 307, 308) and location:
-            # Signed blob URL: never forward the GitHub token to blob storage.
-            status, _loc, body = self._fetch(location, auth=False)
-        if status != 200:
-            raise ReleaseVerificationError(f"receipt artifact download returned HTTP {status}")
         try:
-            with zipfile.ZipFile(io.BytesIO(body)) as archive:
-                return json.loads(archive.read(filename))
-        except (zipfile.BadZipFile, KeyError, ValueError) as exc:
-            raise ReleaseVerificationError(f"receipt artifact has no valid {filename}") from exc
+            return self._github.artifact_json(repo, run_id, name, filename)
+        except GitHubWorkflowError as exc:
+            if exc.code == "receipt_missing":
+                return None
+            raise ReleaseVerificationError(str(exc)) from exc
 
     def latest_receipt(self, repo: str, run_id: str, run_attempt) -> dict:
         """Receipt of the run's latest attempt; legacy single artifact fallback.
@@ -203,14 +155,6 @@ class GitHubReleaseVerifier(ReleaseVerifier):
                 f"(or legacy {RECEIPT_ARTIFACT}) artifact")
         return receipt
 
-    def _tag_commit(self, repo: str, tag: str) -> str:
-        obj = self._json(f"/repos/{repo}/git/ref/tags/{tag}")["object"]
-        if obj.get("type") == "tag":
-            obj = self._json(f"/repos/{repo}/git/tags/{obj['sha']}")["object"]
-        if obj.get("type") != "commit":
-            raise ReleaseVerificationError(f"tag {tag} does not point at a commit")
-        return obj["sha"]
-
     def branch_head(self, repo, branch):
         """Read-only: the stored token if one is connected, else anonymous (a
         public repository). Only a 40-hex commit of exactly that ref counts."""
@@ -218,27 +162,12 @@ class GitHubReleaseVerifier(ReleaseVerifier):
             raise ReleaseVerificationError("repository must be owner/repo")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", branch or "") or ".." in branch:
             raise ReleaseVerificationError("branch name is invalid")
-        self._token = self._fixed_token if self._fixed_token is not None else _stored_release_token()
-        status, _location, body = self._fetch(f"{self.API}/repos/{repo}/git/ref/heads/{branch}",
-                                              auth=bool(self._token), limit=64 * 1024)
-        if status != 200:
-            raise ReleaseVerificationError(f"GitHub branch {branch} lookup returned HTTP {status}")
-        try:
-            ref = json.loads(body)
-            obj = ref["object"]
-            sha = obj["sha"]
-            ok = (ref["ref"] == f"refs/heads/{branch}" and obj["type"] == "commit"
-                  and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha))
-        except (ValueError, KeyError, TypeError):
-            ok = False
-        if not ok:
-            raise ReleaseVerificationError(f"GitHub branch {branch} did not resolve to exactly one commit")
-        return sha
+        return self._read(self._github.resolve_branch_head, repo, branch)
 
     def branch_contains(self, repo, branch, sha):
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise ReleaseVerificationError("source_sha must be a full commit")
-        # Also validates repository/branch and resolves the current credential.
+        # Also validates repository/branch.
         tip = self.branch_head(repo, branch)
         if tip == sha:
             return True
@@ -250,12 +179,11 @@ class GitHubReleaseVerifier(ReleaseVerifier):
     def _run(self, spec, run_id, event, workflow_path=None):
         """The pinned workflow's completed, successful run of ``event`` (one name
         or a tuple of accepted names) on the canonical branch."""
-        self._token = self._fixed_token if self._fixed_token is not None else _stored_release_token()
-        if not self._token:
+        if not self._current_token():
             raise ReleaseVerificationError(
                 "release verification token not connected (Providers: GitHub release verification)")
         repo = spec["github_repository"]
-        run = self._json(f"/repos/{repo}/actions/runs/{run_id}")
+        run = self._read(self._github.get_json, f"/repos/{repo}/actions/runs/{run_id}")
         checks = {
             "status": (run.get("status"), "completed"),
             "conclusion": (run.get("conclusion"), "success"),
@@ -327,10 +255,10 @@ class GitHubReleaseVerifier(ReleaseVerifier):
 
     def _branch_comparison(self, repo, sha, branch, *, missing_ok=False):
         path = f"/repos/{repo}/compare/{branch}...{sha}?per_page=1"
-        compare = self._json(path, missing_ok=True) if missing_ok else self._json(path)
+        compare = self._read(self._github.get_json, path, missing_ok=missing_ok)
         if compare is None:
             return False, "missing"
-        if not isinstance(compare, dict) or not isinstance(compare.get("merge_base_commit"), dict):
+        if not isinstance(compare.get("merge_base_commit"), dict):
             raise ReleaseVerificationError("GitHub compare did not resolve commit ancestry")
         status = compare.get("status")
         base = (compare.get("merge_base_commit") or {}).get("sha")
@@ -355,7 +283,7 @@ class GitHubReleaseVerifier(ReleaseVerifier):
         for key, want in expected.items():
             if receipt.get(key) != want:
                 raise ReleaseVerificationError(f"release receipt {key} is {receipt.get(key)!r}, expected {want!r}")
-        if self._tag_commit(repo, tag) != args["source_sha"]:
+        if self._read(self._github.tag_commit, repo, tag) != args["source_sha"]:
             raise ReleaseVerificationError(f"tag {tag} does not resolve to source_sha")
         return {"github_repository": repo, "workflow_run_id": run_id,
                 "workflow_run_attempt": str(receipt.get("workflow_run_attempt", "")),

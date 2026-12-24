@@ -299,7 +299,7 @@ def test_latest_semver_tag_ignores_non_release_tags_and_peels_annotated():
 def test_branch_head_and_compare():
     gateway, _ = _gateway({
         ("GET", f"{API}/repos/{REPO}/git/ref/heads/main"): httpx.Response(
-            200, json={"object": {"type": "commit", "sha": SHA}}),
+            200, json={"ref": "refs/heads/main", "object": {"type": "commit", "sha": SHA}}),
         ("GET", f"{API}/repos/{REPO}/compare/v0.1.62...{SHA}"): httpx.Response(
             200, json={"status": "ahead", "ahead_by": 3, "behind_by": 0, "total_commits": 3}),
     })

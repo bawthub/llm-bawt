@@ -2,7 +2,7 @@
 
 Worker side (ImageDeployer against a fake Docker API), app side (approval-time
 release verification, rollback binding, snapshot consistency), catalog seeds
-and the GitHub verifier against a fake opener. No network, no Docker.
+and the GitHub verifier against a fake transport. No network, no Docker.
 """
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ import io
 import json
 import struct
 import threading
-import urllib.error
 import zipfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import httpx
 import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
@@ -960,12 +960,12 @@ def test_ordinary_jobs_expose_no_deployment():
 
 # ── GitHubReleaseVerifier against a fake GitHub ─────────────────────────────
 
-class _Resp:
-    def __init__(self, status=200, body=b"", location=None):
-        self.status, self._body, self.headers = status, body, {"Location": location} if location else {}
+def _resp(status=200, body=b"", location=None):
+    return httpx.Response(status, content=body, headers={"Location": location} if location else {})
 
-    def read(self, _n=-1):
-        return self._body
+
+def _client(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
 
 
 class FakeGitHub:
@@ -984,29 +984,30 @@ class FakeGitHub:
             zf.writestr("release.json", json.dumps(receipt))
         tag_obj = {"type": "tag", "sha": "9" * 40} if annotated else {"type": "commit", "sha": tag_commit}
         self.routes = {
-            f"{api}/actions/runs/123456": _Resp(body=json.dumps(run).encode()),
-            f"{api}/actions/runs/123456/artifacts?name={artifact}": _Resp(body=json.dumps({"artifacts": [
+            f"{api}/actions/runs/123456": _resp(body=json.dumps(run).encode()),
+            f"{api}/actions/runs/123456/artifacts?name={artifact}": _resp(body=json.dumps({"artifacts": [
                 {"name": artifact, "expired": False, "archive_download_url": f"{api}/zip"}]}).encode()),
-            f"{api}/zip": _Resp(302, location="https://blob.example/signed"),
-            "https://blob.example/signed": _Resp(body=archive.getvalue()),
-            f"{api}/git/ref/tags/v1.4.2": _Resp(body=json.dumps({"object": tag_obj}).encode()),
-            f"{api}/git/tags/{'9' * 40}": _Resp(body=json.dumps({"object": {"type": "commit", "sha": tag_commit}}).encode()),
+            f"{api}/zip": _resp(302, location="https://blob.example/signed"),
+            "https://blob.example/signed": _resp(body=archive.getvalue()),
+            f"{api}/git/ref/tags/v1.4.2": _resp(body=json.dumps({"object": tag_obj}).encode()),
+            f"{api}/git/tags/{'9' * 40}": _resp(body=json.dumps({"object": {"type": "commit", "sha": tag_commit}}).encode()),
         }
 
-    def open(self, request, timeout):
-        self.seen.append((request.full_url, request.get_header("Authorization")))
-        resp = self.routes.get(request.full_url)
-        if resp is None and "/artifacts?name=" in request.full_url:
+    def __call__(self, request):
+        url = str(request.url)
+        self.seen.append((url, request.headers.get("Authorization")))
+        resp = self.routes.get(url)
+        if resp is None and "/artifacts?name=" in url:
             # Like GitHub: an unknown artifact name is an empty listing, not 404.
-            return _Resp(body=b'{"total_count": 0, "artifacts": []}')
+            return _resp(body=b'{"total_count": 0, "artifacts": []}')
         if resp is None:
-            raise urllib.error.HTTPError(request.full_url, 404, "nf", {}, None)
+            return _resp(404)
         return resp
 
 
 def test_github_verifier_accepts_bound_release_and_strips_auth_on_redirect():
     gh = FakeGitHub()
-    release = GitHubReleaseVerifier("tok", opener=gh).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
     assert release["image_ref"] == f"{REPO}@{DIGEST}" and release["trigger_sha"] == TRIGGER
     auth = dict(gh.seen)
     assert auth["https://blob.example/signed"] is None
@@ -1025,14 +1026,14 @@ def test_github_verifier_accepts_bound_release_and_strips_auth_on_redirect():
 ])
 def test_github_verifier_rejects_mismatches(gh_kwargs, message):
     with pytest.raises(ReleaseVerificationError, match=message):
-        GitHubReleaseVerifier("tok", opener=FakeGitHub(**gh_kwargs)).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(FakeGitHub(**gh_kwargs))).verify(SPEC, VERIFY_ARGS)
 
 
 def test_github_verifier_reads_latest_attempt_receipt():
     # TASK-1030: re-run attempt 2 publishes release-receipt-2.
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-2",
                     receipt={"workflow_run_attempt": "2"})
-    release = GitHubReleaseVerifier("tok", opener=gh).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
     assert release["workflow_run_attempt"] == "2"
     assert release["receipt_status"] == "complete"
     # The attempt-specific artifact was used; the legacy name never consulted.
@@ -1045,7 +1046,7 @@ def test_github_verifier_rejects_attempt_receipt_for_other_attempt():
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-2",
                     receipt={"workflow_run_attempt": "1"})
     with pytest.raises(ReleaseVerificationError, match="workflow_run_attempt"):
-        GitHubReleaseVerifier("tok", opener=gh).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
 
 
 def test_github_verifier_never_falls_back_to_an_earlier_attempt_artifact():
@@ -1053,18 +1054,18 @@ def test_github_verifier_never_falls_back_to_an_earlier_attempt_artifact():
     gh = FakeGitHub(run={"run_attempt": 2}, artifact="release-receipt-1",
                     receipt={"workflow_run_attempt": "1"})
     with pytest.raises(ReleaseVerificationError, match="release-receipt-2"):
-        GitHubReleaseVerifier("tok", opener=gh).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
 
 
 def test_github_verifier_legacy_receipt_still_verifies_when_attempt_known():
     gh = FakeGitHub(run={"run_attempt": 1})
-    release = GitHubReleaseVerifier("tok", opener=gh).verify(SPEC, VERIFY_ARGS)
+    release = GitHubReleaseVerifier("tok", client=_client(gh)).verify(SPEC, VERIFY_ARGS)
     assert release["receipt_status"] == "complete"
 
 
 def test_github_verifier_fails_closed_without_token():
     with pytest.raises(ReleaseVerificationError, match="token not connected"):
-        GitHubReleaseVerifier("", opener=FakeGitHub()).verify(SPEC, VERIFY_ARGS)
+        GitHubReleaseVerifier("", client=_client(FakeGitHub())).verify(SPEC, VERIFY_ARGS)
 
 
 def test_compose_declared_value_equal_to_old_image_default_survives_new_default(tmp_path):

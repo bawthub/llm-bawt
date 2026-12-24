@@ -484,26 +484,26 @@ def test_dirty_card_list_is_counted_not_silently_truncated(repo, tmp_path):
 ])
 def test_forge_published_ancestry_allows_older_tested_sha(status, base, expected):
     class Forge(_Forge):
-        def open(self, request, timeout):
-            if "/compare/" not in request.full_url:
+        def __call__(self, request):
+            if "/compare/" not in str(request.url):
                 self.body = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": "c" * 40}}
             elif status == "missing":
                 self.status = 404
             else:
                 self.body = {"status": status, "merge_base_commit": {"sha": base}}
-            return super().open(request, timeout)
+            return super().__call__(request)
     forge = Forge()
-    assert GitHubReleaseVerifier("", opener=forge).branch_contains("example/service", "main", "a" * 40) is expected
+    assert GitHubReleaseVerifier("", client=forge.client()).branch_contains("example/service", "main", "a" * 40) is expected
     assert all(auth is None for _, auth in forge.seen)
 
 
 @pytest.mark.parametrize("status", [401, 403, 500])
 def test_forge_comparison_failure_is_not_unpublished_override(status):
     class Forge(_Forge):
-        def open(self, request, timeout):
+        def __call__(self, request):
             self.body = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": "c" * 40}}
-            if "/compare/" in request.full_url:
+            if "/compare/" in str(request.url):
                 self.status = status
-            return super().open(request, timeout)
+            return super().__call__(request)
     with pytest.raises(ReleaseVerificationError):
-        GitHubReleaseVerifier("", opener=Forge()).branch_contains("example/service", "main", "a" * 40)
+        GitHubReleaseVerifier("", client=Forge().client()).branch_contains("example/service", "main", "a" * 40)
