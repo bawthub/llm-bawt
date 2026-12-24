@@ -4,7 +4,7 @@ Handles provider selection, configuration, and fallback logic.
 """
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from .base import SearchClient, SearchProvider
 from .credentials import (
@@ -69,9 +69,9 @@ def _ddg_fallback(config: "Config", max_results: int, fallback: bool, why: str) 
     serving another provider's results under its name (TASK-1562).
     """
     if not fallback:
-        logger.warning("%s; not falling back", why)
+        logger.warning("%s Not falling back.", why)
         return None
-    logger.warning("%s, falling back to DuckDuckGo", why)
+    logger.warning("%s Falling back to DuckDuckGo.", why)
     from .ddgs_client import DuckDuckGoClient, is_ddgs_available
     if is_ddgs_available():
         timeout = getattr(config, "SEARCH_TIMEOUT", 10)
@@ -80,12 +80,39 @@ def _ddg_fallback(config: "Config", max_results: int, fallback: bool, why: str) 
     return None
 
 
-#: Keyed providers in auto-select order: (label, library it needs, what it needs configured).
-_KEYED = {
-    SearchProvider.TAVILY: ("Tavily", "tavily-python", "Tavily key"),
-    SearchProvider.BRAVE: ("Brave", "httpx", "Brave key"),
-    SearchProvider.REDDIT: ("Reddit", "httpx", "Reddit credentials"),
+class _Provider(NamedTuple):
+    """What a provider needs, in the words the user sees."""
+
+    label: str  # names the credential ("The stored Brave Search key ...")
+    search: str  # names the search itself ("Tavily search requires ...")
+    library: str
+    install: str
+    needs: str = ""  # what to connect; empty for DuckDuckGo, which needs nothing
+    check: str = ""  # what to check when it is set up and still fails
+
+
+_WITH_EXTRA = "Install with: uv sync --extra search"
+_WITH_HTTPX = "This should be installed by default. Try: pip install httpx"
+
+#: Keyed providers in auto-select order, then the keyless one.
+_PROVIDERS = {
+    SearchProvider.TAVILY: _Provider(
+        "Tavily", "Tavily search", "tavily-python", _WITH_EXTRA,
+        f"Tavily needs an API key. Connect it in {INTEGRATIONS_SETTINGS}.",
+        " Check your API key and network."),
+    SearchProvider.BRAVE: _Provider(
+        "Brave Search", "Brave Search", "httpx", _WITH_HTTPX,
+        f"Brave Search needs an API key. Connect it in {INTEGRATIONS_SETTINGS} "
+        "(get one at https://api.search.brave.com/).",
+        " Check your API key and network."),
+    SearchProvider.REDDIT: _Provider(
+        "Reddit", "Reddit search", "httpx", _WITH_HTTPX,
+        f"Reddit search needs a client ID and secret. Connect Reddit in {INTEGRATIONS_SETTINGS}.",
+        " Check credentials and network."),
+    SearchProvider.DUCKDUCKGO: _Provider(
+        "DuckDuckGo", "DuckDuckGo search", "the ddgs package", _WITH_EXTRA),
 }
+_KEYED = tuple(p for p, about in _PROVIDERS.items() if about.needs)
 
 Credentials = SearchKey | RedditCredentials
 
@@ -123,10 +150,10 @@ def _select(config: "Config", provider: SearchProvider | str | None,
     if chosen is None:
         chosen = configured_provider(config)
     if chosen is None:
-        for keyed, (label, _library, _needs) in _KEYED.items():
+        for keyed in _KEYED:
             creds = _credentials(config, keyed)
             if creds and is_search_available(keyed):
-                logger.debug("Auto-selected %s (credentials configured)", label)
+                logger.debug("Auto-selected %s (credentials configured)", _PROVIDERS[keyed].label)
                 return keyed, creds
         if is_search_available(SearchProvider.DUCKDUCKGO):
             logger.debug("Auto-selected DuckDuckGo (free fallback)")
@@ -136,14 +163,12 @@ def _select(config: "Config", provider: SearchProvider | str | None,
 
 
 def _unusable(provider: SearchProvider, creds: Credentials | None) -> str | None:
-    """Why a selected keyed provider can't serve (library missing, no usable credentials)."""
-    if provider not in _KEYED:
-        return None
-    label, library, needs = _KEYED[provider]
+    """Why a selected provider can't serve, in words for the user, or None."""
+    about = _PROVIDERS[provider]
+    if provider in _KEYED and not creds:
+        return unusable_reason(about.label, creds) or about.needs
     if not is_search_available(provider):
-        return f"{label} requested but {library} not installed"
-    if not creds:
-        return f"{label} requested but no usable {needs}"
+        return f"{about.search} requires {about.library}. {about.install}"
     return None
 
 
@@ -153,8 +178,7 @@ def _served(config: "Config") -> tuple[SearchProvider | None, Credentials | None
     if selected is None:
         return None, None
     provider, creds = selected
-    if _unusable(provider, creds) is None and (
-            provider in _KEYED or is_search_available(SearchProvider.DUCKDUCKGO)):
+    if _unusable(provider, creds) is None:
         return provider, creds
     if is_search_available(SearchProvider.DUCKDUCKGO):
         return SearchProvider.DUCKDUCKGO, None
@@ -256,16 +280,9 @@ def get_search_client(
             timeout=timeout,
         )
 
-    if provider == SearchProvider.DUCKDUCKGO:
-        from .ddgs_client import DuckDuckGoClient, is_ddgs_available
+    from .ddgs_client import DuckDuckGoClient
 
-        if not is_ddgs_available():
-            logger.error("DuckDuckGo requested but ddgs not installed")
-            return None
-        return DuckDuckGoClient(max_results=max_results, timeout=timeout)
-
-    logger.error(f"Unknown search provider: {provider}")
-    return None
+    return DuckDuckGoClient(max_results=max_results, timeout=timeout)
 
 
 def get_search_unavailable_reason(
@@ -281,113 +298,10 @@ def get_search_unavailable_reason(
     Returns:
         A message explaining how to enable search
     """
-    # Normalize provider selection logic to match get_search_client
-    resolved_provider: SearchProvider | None = None
-
-    if provider is not None:
-        if isinstance(provider, str):
-            try:
-                resolved_provider = SearchProvider(provider.lower())
-            except ValueError:
-                resolved_provider = None
-        else:
-            resolved_provider = provider
-    else:
-        config_provider = getattr(config, "SEARCH_PROVIDER", None)
-        if config_provider:
-            try:
-                resolved_provider = SearchProvider(config_provider.lower())
-            except ValueError:
-                resolved_provider = None
-
-    if resolved_provider is None:
-        tavily_key = search_key(config, SearchProvider.TAVILY)
-        if tavily_key:
-            from .tavily_client import is_tavily_available
-            if not is_tavily_available():
-                return (
-                    "Tavily API key is set but tavily-python isn't installed. "
-                    "Install with: uv sync --extra search"
-                )
-            return "Tavily is configured but unavailable. Check your API key and network."
-
-        brave_key = search_key(config, SearchProvider.BRAVE)
-        if brave_key:
-            from .brave_client import is_brave_available
-            if not is_brave_available():
-                return (
-                    "Brave Search requires httpx. This should be installed by default. "
-                    "Try: pip install httpx"
-                )
-            return "Brave Search is configured but unavailable. Check your API key and network."
-
-        if reddit_credentials(config):
-            from .reddit_client import is_reddit_available
-            if not is_reddit_available():
-                return (
-                    "Reddit search requires httpx. This should be installed by default. "
-                    "Try: pip install httpx"
-                )
-            return "Reddit search is configured but unavailable. Check credentials and network."
-
-        from .ddgs_client import is_ddgs_available
-        if not is_ddgs_available():
-            return (
-                "DuckDuckGo search requires the ddgs package. "
-                "Install with: uv sync --extra search"
-            )
-        return "No search provider available. Configure Tavily, Brave, or Reddit credentials, or install ddgs."
-
-    if resolved_provider == SearchProvider.TAVILY:
-        from .tavily_client import is_tavily_available
-        api_key = search_key(config, SearchProvider.TAVILY)
-        if not api_key:
-            return unusable_reason("Tavily", api_key) or (
-                f"Tavily needs an API key. Connect it in {INTEGRATIONS_SETTINGS}."
-            )
-        if not is_tavily_available():
-            return (
-                "Tavily search requires tavily-python. "
-                "Install with: uv sync --extra search"
-            )
-        return "Tavily is configured but unavailable. Check your API key and network."
-
-    if resolved_provider == SearchProvider.DUCKDUCKGO:
-        from .ddgs_client import is_ddgs_available
-        if not is_ddgs_available():
-            return (
-                "DuckDuckGo search requires the ddgs package. "
-                "Install with: uv sync --extra search"
-            )
-        return "DuckDuckGo search is configured but unavailable."
-
-    if resolved_provider == SearchProvider.BRAVE:
-        api_key = search_key(config, SearchProvider.BRAVE)
-        if not api_key:
-            return unusable_reason("Brave Search", api_key) or (
-                f"Brave Search needs an API key. Connect it in {INTEGRATIONS_SETTINGS} "
-                "(get one at https://api.search.brave.com/)."
-            )
-        from .brave_client import is_brave_available
-        if not is_brave_available():
-            return (
-                "Brave Search requires httpx. This should be installed by default. "
-                "Try: pip install httpx"
-            )
-        return "Brave Search is configured but unavailable. Check your API key and network."
-
-    if resolved_provider == SearchProvider.REDDIT:
-        creds = reddit_credentials(config)
-        if not creds:
-            return unusable_reason("Reddit", creds, INTEGRATIONS_SETTINGS) or (
-                f"Reddit search needs a client ID and secret. Connect Reddit in {INTEGRATIONS_SETTINGS}."
-            )
-        from .reddit_client import is_reddit_available
-        if not is_reddit_available():
-            return (
-                "Reddit search requires httpx. This should be installed by default. "
-                "Try: pip install httpx"
-            )
-        return "Reddit search is configured but unavailable. Check credentials and network."
-
-    return "Web search not available."
+    chosen = _as_provider(provider, "Unknown search provider: %s") or configured_provider(config)
+    if chosen is None:
+        # Nothing named: the first provider with credentials is the one to fix.
+        chosen = next((p for p in _KEYED if _credentials(config, p)), SearchProvider.DUCKDUCKGO)
+    creds = _credentials(config, chosen) if chosen in _KEYED else None
+    about = _PROVIDERS[chosen]
+    return _unusable(chosen, creds) or f"{about.search} is configured but unavailable.{about.check}"

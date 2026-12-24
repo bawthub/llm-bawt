@@ -92,38 +92,34 @@ class DuckDuckGoClient(SearchClient):
             SearchError: The search couldn't run (library missing, rate limit,
                 timeout, network), so a failure never reads as "no results".
         """
+        # Worldwide by default
+        return self._run("text", "search", query, max_results, region=region or "wt-wt")
+
+    def _run(self, method: str, what: str, query: str, max_results: int | None, **options) -> list[SearchResult]:
+        """Call ddgs ``method`` and convert its rows; ``what`` names the search in errors."""
         if not is_ddgs_available():
             logger.error("ddgs library not installed. Install with: pip install ddgs")
-            raise SearchError(self.PROVIDER, "DuckDuckGo search is unavailable: the ddgs library isn't installed.")
+            raise SearchError(self.PROVIDER, f"DuckDuckGo {what} is unavailable: the ddgs library isn't installed.")
 
-        max_results = max_results or self.max_results
-        
         try:
             client = self._get_client()
-            
-            # ddgs.text() returns list of dicts with: title, href/url, body
             with _DDGS_CALL_LOCK:
-                raw_results = client.text(
-                    query,
-                    max_results=max_results,
-                    region=region or "wt-wt",  # Worldwide by default
-                )
-            
-            results = []
-            for raw in raw_results:
-                # Handle both 'href' and 'url' keys (ddgs has used both)
-                url = raw.get("href") or raw.get("url", "")
-                
-                results.append(SearchResult(
+                raw_results = getattr(client, method)(
+                    query, max_results=max_results or self.max_results, **options)
+
+            results = [
+                SearchResult(
                     title=raw.get("title", ""),
-                    url=url,
+                    # ddgs has used both keys
+                    url=raw.get("href") or raw.get("url", ""),
                     snippet=raw.get("body", ""),
                     score=None,  # DuckDuckGo doesn't provide relevance scores
                     source=self.PROVIDER,
                     raw=raw,
-                ))
-            
-            logger.debug(f"DuckDuckGo search '{query}' returned {len(results)} results")
+                )
+                for raw in raw_results
+            ]
+            logger.debug("DuckDuckGo %s '%s' returned %d results", what, query, len(results))
             return results
 
         except Exception as e:
@@ -131,12 +127,12 @@ class DuckDuckGoClient(SearchClient):
                 return []
             # TASK-1619: report the failure; [] would read as an empty answer.
             if "ratelimit" in type(e).__name__.lower() or "ratelimit" in str(e).lower():
-                logger.warning("DuckDuckGo rate limit hit")
-                raise SearchError(self.PROVIDER, "DuckDuckGo is rate limiting searches. Try again shortly.",
+                logger.warning("DuckDuckGo %s rate limit hit", what)
+                raise SearchError(self.PROVIDER, f"DuckDuckGo is rate limiting {what}es. Try again shortly.",
                                   status_code=429) from None
-            logger.error("DuckDuckGo search failed (%s)", type(e).__name__)
-            raise SearchError(self.PROVIDER, f"DuckDuckGo search failed ({type(e).__name__}).") from None
-    
+            logger.error("DuckDuckGo %s failed (%s)", what, type(e).__name__)
+            raise SearchError(self.PROVIDER, f"DuckDuckGo {what} failed ({type(e).__name__}).") from None
+
     def search_news(
         self,
         query: str,
@@ -153,47 +149,8 @@ class DuckDuckGoClient(SearchClient):
         Returns:
             List of SearchResult objects
         """
-        if not is_ddgs_available():
-            logger.error("ddgs library not installed")
-            raise SearchError(self.PROVIDER, "DuckDuckGo news search is unavailable: the ddgs library isn't installed.")
-        
-        max_results = max_results or self.max_results
-        
-        try:
-            client = self._get_client()
-            
-            # ddgs.news() has timelimit parameter
-            with _DDGS_CALL_LOCK:
-                raw_results = client.news(
-                    query,
-                    max_results=max_results,
-                    timelimit=time_range,  # d, w, m, y
-                )
-            
-            results = []
-            for raw in raw_results:
-                results.append(SearchResult(
-                    title=raw.get("title", ""),
-                    url=raw.get("url", ""),
-                    snippet=raw.get("body", ""),
-                    score=None,
-                    source=self.PROVIDER,
-                    raw=raw,
-                ))
-            
-            logger.debug(f"DuckDuckGo news search '{query}' returned {len(results)} results")
-            return results
-            
-        except Exception as e:
-            if _is_no_results(e):
-                return []
-            if "ratelimit" in type(e).__name__.lower() or "ratelimit" in str(e).lower():
-                logger.warning("DuckDuckGo news rate limit hit")
-                raise SearchError(self.PROVIDER, "DuckDuckGo is rate limiting news searches. Try again shortly.",
-                                  status_code=429) from None
-            logger.error("DuckDuckGo news search failed (%s)", type(e).__name__)
-            raise SearchError(self.PROVIDER, f"DuckDuckGo news search failed ({type(e).__name__}).") from None
-    
+        return self._run("news", "news search", query, max_results, timelimit=time_range)
+
     def is_available(self) -> bool:
         """Check if DuckDuckGo search is available."""
         return is_ddgs_available()

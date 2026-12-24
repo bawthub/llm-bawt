@@ -87,47 +87,43 @@ class TavilyClient(SearchClient):
         Returns:
             List of SearchResult objects with relevance scores
         """
+        return self._run("search", query, max_results, include_answer=self._include_answer)
+
+    def _run(self, what: str, query: str, max_results: int | None, **options) -> list[SearchResult]:
+        """Call Tavily and convert its results; ``what`` names the search in errors."""
         if not is_tavily_available():
             logger.error("tavily-python not installed. Install with: pip install tavily-python")
-            raise SearchError(self.PROVIDER, "Tavily search is unavailable: tavily-python isn't installed.")
+            raise SearchError(self.PROVIDER, f"Tavily {what} is unavailable: tavily-python isn't installed.")
 
         if not self._api_key:
             logger.error("Tavily API key not configured")
-            raise SearchError(self.PROVIDER, "Tavily search is unavailable: no API key is configured.")
-        
-        max_results = max_results or self.max_results
-        
+            raise SearchError(self.PROVIDER, f"Tavily {what} is unavailable: no API key is configured.")
+
         try:
-            client = self._get_client()
-            
-            response = client.search(
+            response = self._get_client().search(
                 query=query,
-                max_results=max_results,
+                max_results=max_results or self.max_results,
                 search_depth=self._search_depth,
-                include_answer=self._include_answer,
+                **options,
             )
-            
-            results = []
-            
-            # Extract results from response
-            raw_results = response.get("results", [])
-            for raw in raw_results:
-                results.append(SearchResult(
+            results = [
+                SearchResult(
                     title=raw.get("title", ""),
                     url=raw.get("url", ""),
                     snippet=raw.get("content", ""),
                     score=raw.get("score"),  # Tavily provides relevance scores
                     source=self.PROVIDER,
                     raw=raw,
-                ))
-            
-            logger.debug(f"Tavily search '{query}' returned {len(results)} results")
+                )
+                for raw in response.get("results", [])
+            ]
+            logger.debug("Tavily %s '%s' returned %d results", what, query, len(results))
             return results
-            
+
         except Exception as e:
-            logger.error("Tavily search failed (%s)", type(e).__name__)
-            raise SearchError(self.PROVIDER, f"Tavily search failed ({type(e).__name__}).") from None
-    
+            logger.error("Tavily %s failed (%s)", what, type(e).__name__)
+            raise SearchError(self.PROVIDER, f"Tavily {what} failed ({type(e).__name__}).") from None
+
     def search_news(
         self,
         query: str,
@@ -136,8 +132,7 @@ class TavilyClient(SearchClient):
     ) -> list[SearchResult]:
         """Search for news using Tavily.
         
-        Tavily doesn't have a dedicated news endpoint, but we can
-        use topic filtering or append 'news' to the query.
+        Tavily has no dedicated news endpoint; this filters by topic.
         
         Args:
             query: Search query
@@ -152,47 +147,8 @@ class TavilyClient(SearchClient):
             raise ValueError("time_range must be one of d, w, m, y")
         time_filter = {"time_range": ranges[time_range]} if time_range is not None else {}
 
-        if not is_tavily_available():
-            logger.error("tavily-python not installed")
-            raise SearchError(self.PROVIDER, "Tavily news search is unavailable: tavily-python isn't installed.")
+        return self._run("news search", query, max_results, topic="news", **time_filter)
 
-        if not self._api_key:
-            logger.error("Tavily API key not configured")
-            raise SearchError(self.PROVIDER, "Tavily news search is unavailable: no API key is configured.")
-        
-        max_results = max_results or self.max_results
-        
-        try:
-            client = self._get_client()
-            
-            # Use topic='news' if available, otherwise append to query
-            response = client.search(
-                query=query,
-                max_results=max_results,
-                search_depth=self._search_depth,
-                topic="news",  # Tavily supports topic filtering
-                **time_filter,
-            )
-            
-            results = []
-            raw_results = response.get("results", [])
-            for raw in raw_results:
-                results.append(SearchResult(
-                    title=raw.get("title", ""),
-                    url=raw.get("url", ""),
-                    snippet=raw.get("content", ""),
-                    score=raw.get("score"),
-                    source=self.PROVIDER,
-                    raw=raw,
-                ))
-            
-            logger.debug(f"Tavily news search '{query}' returned {len(results)} results")
-            return results
-            
-        except Exception as e:
-            logger.error("Tavily news search failed (%s)", type(e).__name__)
-            raise SearchError(self.PROVIDER, f"Tavily news search failed ({type(e).__name__}).") from None
-    
     def is_available(self) -> bool:
         """Check if Tavily is properly configured."""
         return is_tavily_available() and bool(self._api_key)

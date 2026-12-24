@@ -257,3 +257,29 @@ def test_ddgs_calls_are_serialized_across_threads():
     finally:
         mod.is_ddgs_available = orig
     assert peak == 1
+
+
+@pytest.mark.parametrize("call, path", [
+    (lambda client: client.search("cars", max_results=3), "/v2/everything"),
+    (lambda client: client.headlines("cars", max_results=3), "/v2/top-headlines"),
+])
+def test_newsapi_pages_until_it_has_enough_distinct_articles(call, path):
+    import httpx
+
+    from llm_bawt.integrations.newsapi.client import NEWSAPI_BASE, NewsAPIClient
+
+    pages = {"1": ["a", "b", "b"], "2": ["b", "c", "d"], "3": ["e"]}
+    asked = []
+
+    def answer(request):
+        asked.append((request.url.path, request.url.params["page"], request.url.params["pageSize"]))
+        names = pages[request.url.params["page"]]
+        return httpx.Response(200, json={"totalResults": 7, "articles": [
+            {"title": name, "url": f"https://news.example/{name}"} for name in names]})
+
+    client = NewsAPIClient(api_key="synthetic")
+    client._client = httpx.Client(base_url=NEWSAPI_BASE, transport=httpx.MockTransport(answer))
+    text = call(client)
+
+    assert asked == [(path, "1", "3"), (path, "2", "3")]
+    assert [name for name in "abcde" if f"https://news.example/{name}" in text] == ["a", "b", "c"]

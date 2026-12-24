@@ -14,6 +14,7 @@ from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 logger = logging.getLogger(__name__)
 
 NEWSAPI_BASE = "https://newsapi.org/v2"
+_MAX_PAGES = 5
 
 
 class NewsAPIError(Exception):
@@ -99,65 +100,16 @@ class NewsAPIClient:
         Returns:
             Formatted string of articles
         """
-        if not self._api_key:
-            raise NewsAPIError(f"NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}.")
-
-        try:
-            client = self._get_client()
-            params: dict[str, Any] = {
-                "q": query,
-                "pageSize": min(max_results, 100),
-                "sortBy": sort_by,
-                "language": self._language,
-            }
-            if from_date:
-                params["from"] = from_date
-            if to_date:
-                params["to"] = to_date
-
-            page = 1
-            max_pages = 5
-            articles: list[dict[str, Any]] = []
-            seen_keys: set[str] = set()
-            total_results = 0
-
-            while len(articles) < max_results and page <= max_pages:
-                page_params = {**params, "page": page}
-                response = client.get("/everything", params=page_params)
-                response.raise_for_status()
-                data = response.json()
-                if page == 1:
-                    total_results = int(data.get("totalResults", 0) or 0)
-
-                page_articles = data.get("articles", []) or []
-                if not page_articles:
-                    break
-
-                for article in page_articles:
-                    key = str(article.get("url") or article.get("title") or "")
-                    if key and key in seen_keys:
-                        continue
-                    if key:
-                        seen_keys.add(key)
-                    articles.append(article)
-                    if len(articles) >= max_results:
-                        break
-
-                if len(articles) >= max_results:
-                    break
-
-                if page * params["pageSize"] >= total_results:
-                    break
-
-                page += 1
-
-            return self._format_articles(articles[:max_results])
-
-        except httpx.HTTPStatusError as e:
-            raise self._http_error(e, "search") from e
-        except httpx.RequestError as e:
-            logger.error(f"NewsAPI search request failed: {e}")
-            raise NewsAPIError(f"NewsAPI request failed: {e}") from e
+        params: dict[str, Any] = {
+            "q": query,
+            "sortBy": sort_by,
+            "language": self._language,
+        }
+        if from_date:
+            params["from"] = from_date
+        if to_date:
+            params["to"] = to_date
+        return self._fetch("/everything", params, max_results, "search")
 
     def headlines(
         self,
@@ -177,63 +129,52 @@ class NewsAPIClient:
         Returns:
             Formatted string of headlines
         """
+        params: dict[str, Any] = {}
+        if query:
+            params["q"] = query
+        if country:
+            params["country"] = country.lower()
+        if category:
+            params["category"] = category.lower()
+        return self._fetch("/top-headlines", params, max_results, "headlines")
+
+    def _fetch(self, path: str, params: dict[str, Any], max_results: int, context: str) -> str:
+        """Page through ``path`` until ``max_results`` distinct articles, and format them."""
         if not self._api_key:
             raise NewsAPIError(f"NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}.")
 
+        page_size = min(max_results, 100)
+        articles: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        total_results = 0
         try:
             client = self._get_client()
-            params: dict[str, Any] = {
-                "pageSize": min(max_results, 100),
-            }
-            if query:
-                params["q"] = query
-            if country:
-                params["country"] = country.lower()
-            if category:
-                params["category"] = category.lower()
-
-            page = 1
-            max_pages = 5
-            articles: list[dict[str, Any]] = []
-            seen_keys: set[str] = set()
-            total_results = 0
-
-            while len(articles) < max_results and page <= max_pages:
-                page_params = {**params, "page": page}
-                response = client.get("/top-headlines", params=page_params)
+            for page in range(1, _MAX_PAGES + 1):
+                if len(articles) >= max_results:
+                    break
+                response = client.get(path, params={**params, "pageSize": page_size, "page": page})
                 response.raise_for_status()
                 data = response.json()
                 if page == 1:
                     total_results = int(data.get("totalResults", 0) or 0)
 
                 page_articles = data.get("articles", []) or []
-                if not page_articles:
-                    break
-
                 for article in page_articles:
                     key = str(article.get("url") or article.get("title") or "")
                     if key and key in seen_keys:
                         continue
-                    if key:
-                        seen_keys.add(key)
+                    seen_keys.add(key)
                     articles.append(article)
-                    if len(articles) >= max_results:
-                        break
 
-                if len(articles) >= max_results:
+                if not page_articles or page * page_size >= total_results:
                     break
-
-                if page * params["pageSize"] >= total_results:
-                    break
-
-                page += 1
 
             return self._format_articles(articles[:max_results])
 
         except httpx.HTTPStatusError as e:
-            raise self._http_error(e, "headlines") from e
+            raise self._http_error(e, context) from e
         except httpx.RequestError as e:
-            logger.error(f"NewsAPI headlines request failed: {e}")
+            logger.error(f"NewsAPI {context} request failed: {e}")
             raise NewsAPIError(f"NewsAPI request failed: {e}") from e
 
     @staticmethod
