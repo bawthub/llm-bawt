@@ -250,9 +250,9 @@ async def test_scheduler_warns_once_when_subscriber_offline_with_ripe_work(caplo
     dispatcher.store.eligible = ["target-a", "target-b"]
 
     caplog.set_level(logging.WARNING, logger="llm_bawt.service.inter_bot_dispatcher")
-    dispatcher._schedule_eligible_targets()
-    dispatcher._schedule_eligible_targets()  # second call must be throttled
-    dispatcher._schedule_eligible_targets()  # third call still throttled
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)  # second call must be throttled
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)  # third call still throttled
 
     warning_messages = [
         rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
@@ -272,7 +272,7 @@ async def test_scheduler_stays_silent_when_subscriber_offline_but_queue_empty(ca
     dispatcher.store.eligible = []
 
     caplog.set_level(logging.WARNING, logger="llm_bawt.service.inter_bot_dispatcher")
-    dispatcher._schedule_eligible_targets()
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)
 
     assert not [
         rec for rec in caplog.records
@@ -289,10 +289,10 @@ async def test_scheduler_recovery_logs_when_subscriber_reconnects(caplog):
     dispatcher.store.eligible = ["target-a"]
 
     caplog.set_level(logging.INFO, logger="llm_bawt.service.inter_bot_dispatcher")
-    dispatcher._schedule_eligible_targets()  # triggers the offline warning
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)  # triggers the offline warning
     dispatcher.service._redis_subscriber.connected = True
-    dispatcher._schedule_eligible_targets()  # triggers the recovery info log
-    dispatcher._schedule_eligible_targets()  # steady state — no second info log
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)  # triggers the recovery info log
+    dispatcher._schedule_eligible_targets(dispatcher.store.eligible)  # steady state — no second info log
 
     reconnect_messages = [
         rec.getMessage()

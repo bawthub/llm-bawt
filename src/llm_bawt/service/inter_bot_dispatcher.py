@@ -513,9 +513,8 @@ class InterBotDeliveryDispatcher:
             return interval
         return next_wait_seconds(due, db_now, time.monotonic() - started, interval)
 
-    def _schedule_eligible_targets(self, eligible: list[str] | None = None) -> None:
-        """Start a drain task per eligible target. ``eligible`` is read off the
-        loop by run(); the fallback read is for direct (test) callers only."""
+    def _schedule_eligible_targets(self, eligible: list[str]) -> None:
+        """Start a drain task per eligible target."""
         subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None or not getattr(subscriber, "connected", False):
             # Silent-dead-consumer guard: if the Redis subscriber isn't
@@ -523,14 +522,6 @@ class InterBotDeliveryDispatcher:
             # no-op when ripe deliveries are sitting in the queue. Log once
             # per gap (throttled) so ops can see it in the same shape as the
             # 2026-08-07 stuck-delivery incident.
-            try:
-                if eligible is None:
-                    eligible = list(self.store.eligible_targets())
-            except Exception:
-                logger.exception(
-                    "eligible_targets probe failed while Redis subscriber offline"
-                )
-                return
             if eligible and not self._subscriber_gap_logged:
                 logger.warning(
                     "Redis subscriber offline; %d target(s) with QUEUED deliveries "
@@ -543,8 +534,6 @@ class InterBotDeliveryDispatcher:
         if self._subscriber_gap_logged:
             logger.info("Redis subscriber back online; resuming dispatch sweeps")
             self._subscriber_gap_logged = False
-        if eligible is None:
-            eligible = list(self.store.eligible_targets())
         for target in eligible:
             existing = self._target_tasks.get(target)
             if existing and not existing.done():

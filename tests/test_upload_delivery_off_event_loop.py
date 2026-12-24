@@ -138,4 +138,3 @@ def test_unknown_target_refusal_is_settled_inside_admission(delivery):
     asyncio.run(route.create_delivery(_body(target_bot_id="fixture-missing", idempotency_key="fixture-key"),
                                       SimpleNamespace(headers={})))
     assert "fixture-missing" in delivery.store.enqueue.call_args.kwargs["refusal"]
-    delivery.store.mark_failed.assert_not_called()

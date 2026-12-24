@@ -6,6 +6,7 @@ import json
 import pytest
 from sqlalchemy import text
 
+from tests.delivery_support import fail_queued
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -189,7 +190,7 @@ def test_preclaim_dead_letter_cannot_freeze_a_claimed_reservation(protocol_deliv
 
     store, delivery, claim, _ = protocol_delivery
     before = read(store.engine, claim.turn_id).model_dump()
-    assert store.mark_failed(delivery.id, "late validation failure") is None
+    assert fail_queued(store, delivery.id, "late validation failure") is None
     assert read(store.engine, claim.turn_id).model_dump() == before
     current = store.get(delivery.id)
     assert current.status == "DISPATCHING" and current.claim_token == claim.claim_token

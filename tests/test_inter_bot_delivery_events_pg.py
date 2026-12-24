@@ -21,6 +21,7 @@ from llm_bawt.inter_bot_delivery_ledger import DeliveryTransitionEvents
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.profiles import EntityProfile, EntityType
 from tests.bot_tag_fixtures import clear_tags, make_private
+from tests.delivery_support import fail_queued
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_inter_bot_dispatcher_supervision import _make_dispatcher
 from tests.test_turn_gates_pg import gated  # noqa: F401  (gated is a fixture)
@@ -90,7 +91,7 @@ def test_enqueue_and_terminal_transitions_each_get_one_receipt(ledger):
     sender, target = ledger.bot(), ledger.bot()
     record, duplicate = _send(ledger, sender, target)
     assert not duplicate
-    assert ledger.deliveries.mark_failed(record.id, "validation exploded: secret text") is not None
+    assert fail_queued(ledger.deliveries, record.id, "validation exploded: secret text") is not None
     events = _events(ledger, record.id)
     assert [e["event_key"] for e in events] == [
         f"inter_bot:{record.id}:QUEUED:0",
@@ -381,7 +382,7 @@ def test_an_ordinary_chat_send_belongs_to_its_user(ledger, monkeypatch):
                       metadata={"ordinary_chat": {"session_id": f"s-{ledger.tag}"}})
     # TASK-1786: an ordinary chat turn is not a relay, so no QUEUED receipt.
     assert _events(ledger, record.id) == []
-    assert ledger.deliveries.mark_failed(record.id, "boom") is not None
+    assert fail_queued(ledger.deliveries, record.id, "boom") is not None
     (event,) = _events(ledger, record.id)
     assert event["visibility"] == "user_feed" and event["user_id"] == ledger.user
     assert event["bot_id"] == target

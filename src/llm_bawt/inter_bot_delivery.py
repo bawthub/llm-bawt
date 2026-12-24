@@ -58,8 +58,6 @@ DISPATCHING = "DISPATCHING"
 DELIVERED = "DELIVERED"
 FAILED = "FAILED"
 CANCELLED = "CANCELLED"
-TERMINAL_STATES = frozenset({DELIVERED, FAILED, CANCELLED})
-ACTIVE_STATES = frozenset({QUEUED, STEERING, DISPATCHING})
 # A requeued delivery whose /new reset already rotated (or completed) keeps
 # its reservation row; every other requeue releases it.
 RESERVATION_KEPT_RESET_STATUSES = frozenset({"ROTATED", "COMPLETED"})
@@ -858,13 +856,6 @@ class InterBotDeliveryStore:
             if row:
                 fail_reserved_turn(conn, row["turn_id"], error)
         return DeliveryRecord.from_mapping(row) if row else None
-
-    def mark_failed(self, delivery_id: str, error: str) -> DeliveryRecord | None:
-        """Terminally fail a non-dispatching row (validation/dead-letter setup)."""
-        if self.engine is None:
-            return None
-        with self.engine.begin() as conn:
-            return self._fail_queued(conn, delivery_id, error)
 
     @staticmethod
     def _fail_queued(conn, delivery_id: str, error: str) -> DeliveryRecord | None:

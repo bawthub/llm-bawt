@@ -1,8 +1,7 @@
 """Durable approval continuations and stranded-execution recovery.
 
 MCP results and server-owned harness decisions use the same fenced outbox.
-The legacy spawn helper remains import-compatible but resolve no longer uses
-fire-and-forget dispatch. Generic uncertain side effects are never replayed.
+Generic uncertain side effects are never replayed.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from ..mcp_result_envelope import (
 from collections.abc import Callable, Collection
 from typing import Any
 
-from .dependencies import get_ops_service, get_service
+from .dependencies import get_ops_service
 from .approval_continuation_session import approval_delivery_session, approval_origin_session
 from . import approval_continuation_steer as steer_lanes
 from .approval_continuation_steer import notify_undelivered, request_steer, steer_lane
@@ -647,61 +646,6 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
 log = logging.getLogger(__name__)
 
 
-def spawn_continuation(
-    *,
-    bot_id: str,
-    user_id: str,
-    prompt: str,
-    parent_turn_id: str | None,
-    grant_settle_s: float = 0.0,
-) -> None:
-    """Dispatch the post-resolution continuation turn SERVER-SIDE.
-
-    This is the fix for the "approving did nothing" gap: the continuation that
-    re-issues the approved call (or tells the agent it was denied) used to
-    depend on the *client* making a second /v1/chat/completions call. Surfaces
-    that only resolve — the admin page, the API, a script — never messaged the
-    bot, so the approved command silently never ran and the grant expired.
-
-    We drive the real streaming pipeline detached (fire-and-forget) so all the
-    normal side effects happen — turn log, persistence, and the unified Redis
-    SSE events the chat UI renders. The HTTP resolve response returns
-    immediately; the turn streams into the chat on its own.
-
-    ``grant_settle_s`` gives the bridge a beat to store the one-shot approval
-    grant (sent on a different Redis stream than chat.send) before the re-issued
-    tool call arrives, so it isn't re-gated by a race.
-    """
-    try:
-        service = get_service()
-        req = ChatCompletionRequest(
-            messages=[ChatMessage(role="user", content=prompt)],
-            bot_id=bot_id,
-            user=user_id,
-            stream=True,
-            parent_turn_id=parent_turn_id,
-        )
-
-        async def _drive() -> None:
-            try:
-                if grant_settle_s:
-                    await asyncio.sleep(grant_settle_s)
-                await (await service.start_turn(req)).wait()
-            except Exception:  # noqa: BLE001
-                log.exception(
-                    "server-side continuation dispatch failed (bot=%s parent_turn=%s)",
-                    bot_id, parent_turn_id,
-                )
-
-        asyncio.create_task(_drive())
-    except Exception:  # noqa: BLE001
-        # Never let a dispatch failure break the resolve response itself.
-        log.exception(
-            "failed to spawn continuation (bot=%s parent_turn=%s)",
-            bot_id, parent_turn_id,
-        )
-
-
 HARNESS_CONTINUATION_MARKER = "[LLM_BAWT_HARNESS_CONTINUATION_V1]"
 
 
@@ -747,7 +691,6 @@ def build_respond_prompt(
 
 __all__ = [
     "MCP_RESULT_ENVELOPE_PREFIX",
-    "spawn_continuation",
     "build_continuation_prompt",
     "build_respond_prompt",
     "build_mcp_result_prompt",

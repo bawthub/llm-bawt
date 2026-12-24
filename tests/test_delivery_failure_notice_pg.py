@@ -22,6 +22,7 @@ from llm_bawt.service.delivery_failure_notice import FailureNoticePump
 from llm_bawt.service.delivery_failure_notice import PROMPT_KEY
 from llm_bawt.task_turn_context import TaskTurnContext
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
+from tests.delivery_support import fail_queued
 from tests.test_turn_gates_pg import gated  # noqa: F401 -- shared fixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -269,7 +270,7 @@ def test_executed_stop_audit_never_becomes_a_failure_restart_notice(notices, set
     if settlement == "failed":
         # A worker settles its owned claim; preclaim validation must not
         # overwrite a claimed delivery merely by knowing its ID.
-        assert notices.deliveries.mark_failed(source.id, "late worker error") is None
+        assert fail_queued(notices.deliveries, source.id, "late worker error") is None
         assert notices.deliveries.fail_claim(source.id, claim.claim_token, "late worker error")
     elif settlement == "delivered":
         _delivered(notices, claim)
@@ -300,7 +301,7 @@ def test_non_delegated_sources_are_not_notified(notices, excluded):
     else:
         extra["metadata"] = {"prompt_schedule": {"schedule_id": "fixture"}}
     source, _ = _send(notices, **extra)
-    assert notices.deliveries.mark_failed(source.id, "failure")
+    assert fail_queued(notices.deliveries, source.id, "failure")
     assert notices.pump.run_pass().notified == []
     # TASK-2886: never eligible, so it leaves the undecided set unnotified.
     assert _row(notices, source.id)["metadata_json"][DECISION] == {"outcome": "settled"}
@@ -309,7 +310,7 @@ def test_non_delegated_sources_are_not_notified(notices, excluded):
 @pytest.mark.parametrize("kind", [NOTICE_KIND, "DELIVERY_CANCELLED"])
 def test_failed_notice_kinds_never_create_notice_loops(notices, kind):
     source, _ = _send(notices, message_kind=kind)
-    assert notices.deliveries.mark_failed(source.id, "notice failed")
+    assert fail_queued(notices.deliveries, source.id, "notice failed")
 
     result = notices.pump.run_pass()
 
@@ -322,7 +323,7 @@ def test_failed_notice_kinds_never_create_notice_loops(notices, kind):
 @pytest.mark.parametrize("mode", [*PRIVATE_MODES, "no-profile"])
 def test_private_or_unprofiled_bot_is_never_notified_or_decided(notices, side, mode):
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, "failure")
+    assert fail_queued(notices.deliveries, source.id, "failure")
     bot = getattr(notices, side)
     with notices.store.engine.begin() as conn:
         if mode == "no-profile":
@@ -344,7 +345,7 @@ def test_private_or_unprofiled_bot_is_never_notified_or_decided(notices, side, m
 ])
 def test_sender_context_requires_matching_turn_trigger_and_owned_session(notices, broken):
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, "failure")
+    assert fail_queued(notices.deliveries, source.id, "failure")
     caller = notices.origin
     statements = {
         "deleted-session": "UPDATE sessions SET status='deleted' WHERE id=:session",
@@ -388,7 +389,7 @@ def test_legacy_delivery_without_trusted_origin_does_not_guess_a_current_session
     with notices.store.engine.begin() as conn:
         conn.execute(text("UPDATE inter_bot_deliveries SET metadata_json=metadata_json - :origin WHERE id=:id"),
                      {"id": source.id, "origin": ORIGIN})
-    assert notices.deliveries.mark_failed(source.id, "failure")
+    assert fail_queued(notices.deliveries, source.id, "failure")
 
     result = notices.pump.run_pass()
 
@@ -403,7 +404,7 @@ def test_duplicate_admission_and_restarted_pump_keep_one_logical_notice(notices)
     assert not duplicate
     replay, duplicate = _send(notices, caller=notices.current, idempotency_key=key)
     assert duplicate and replay.id == source.id
-    assert notices.deliveries.mark_failed(source.id, "worker error")
+    assert fail_queued(notices.deliveries, source.id, "worker error")
 
     [notice] = notices.pump.run_pass().notified
     _assert_notice(notices, source, notice, error_code="worker_error")
@@ -415,7 +416,7 @@ def test_duplicate_admission_and_restarted_pump_keep_one_logical_notice(notices)
 @pytest.mark.parametrize("failure", ["render", "enqueue"])
 def test_render_or_enqueue_failure_rolls_back_the_notice_and_source_decision(notices, monkeypatch, caplog, failure):
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, f"worker error: {SECRET} {TOOL_ARG}")
+    assert fail_queued(notices.deliveries, source.id, f"worker error: {SECRET} {TOOL_ARG}")
     before = _row(notices, source.id)["metadata_json"]
     original_enqueue = notices.deliveries.enqueue
     seen = []
@@ -455,7 +456,7 @@ def test_concurrent_pumps_commit_only_one_logical_notice(notices):
     from threading import Barrier
 
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, "worker error")
+    assert fail_queued(notices.deliveries, source.id, "worker error")
     barrier = Barrier(2)
     candidate = {"id": source.id, "sender_bot_id": notices.sender, "target_bot_id": notices.target}
 
@@ -486,13 +487,13 @@ def test_manual_retry_preserves_origin_but_not_the_parent_decision(notices):
     from llm_bawt.inter_bot_delivery_retry import retry_failed_delivery
 
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, "first failure")
+    assert fail_queued(notices.deliveries, source.id, "first failure")
     [first_notice] = notices.pump.run_pass().notified
     child, _ = retry_failed_delivery(notices.deliveries, source.id)
     assert child.sender_turn_id == source.sender_turn_id
     assert child.metadata[ORIGIN] == source.metadata[ORIGIN]
     assert DECISION not in child.metadata
-    assert notices.deliveries.mark_failed(child.id, "second failure")
+    assert fail_queued(notices.deliveries, child.id, "second failure")
     [second_notice] = notices.pump.run_pass().notified
     assert first_notice.id != second_notice.id
     assert _row(notices, second_notice.id)["metadata_json"]["original_delivery_id"] == source.id
@@ -536,7 +537,7 @@ def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends
         assert notices.pump.run_pass().notified == []
         assert _notices_for(notices, child.id) == []
     else:
-        assert notices.deliveries.mark_failed(child.id, "child worker error")
+        assert fail_queued(notices.deliveries, child.id, "child worker error")
         [child_notice] = notices.pump.run_pass().notified
         stored = _assert_notice(notices, child, child_notice, error_code="worker_error")
         assert stored["metadata_json"]["original_delivery_id"] == source.id
@@ -567,7 +568,7 @@ def test_failure_notice_is_queued_under_a_deny_gate_and_claims_only_after_releas
     from tests.test_turn_gates_pg import _activate, _spec
 
     source, _ = _send(notices)
-    assert notices.deliveries.mark_failed(source.id, "failure")
+    assert fail_queued(notices.deliveries, source.id, "failure")
     owner = notices.owner()
     _activate(notices.store, _spec(owner, GateScope.for_bots(notices.sender), mode="deny"))
 
