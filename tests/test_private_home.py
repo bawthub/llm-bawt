@@ -27,6 +27,22 @@ def homes(tmp_path, monkeypatch):
     return root
 
 
+@pytest.mark.parametrize("module", ["claude_code_bridge.__main__", "codex_bridge.__main__"])
+def test_bridges_import_without_a_writable_temp_folder(module):
+    """The pre-restart import check runs in a container with no writable folder."""
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib, sys, tempfile\n"
+        "def none(*_a): raise FileNotFoundError('No usable temporary directory found')\n"
+        "tempfile._get_default_tempdir = none\n"
+        "importlib.import_module(sys.argv[1])\n")
+    result = subprocess.run([sys.executable, "-c", code, module], capture_output=True, text=True,
+                            cwd=Path(ph.__file__).parents[1], timeout=120)
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
 def test_ordinary_turn_gets_no_private_home(homes):
     assert ph.claude_env("bot", None) == {}
     assert ph.codex_env("bot", None) == {}

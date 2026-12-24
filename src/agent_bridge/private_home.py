@@ -24,7 +24,6 @@ import hashlib
 import logging
 import os
 import shutil
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -41,7 +40,10 @@ END_ACTION = "private.end"
 IDLE_SECONDS = 6 * 60 * 60
 SWEEP_SECONDS = 60
 
-ROOT = Path(os.getenv("LLM_BAWT_PRIVATE_HOME_ROOT") or Path(tempfile.gettempdir()) / "llm-bawt-private")
+#: Named without ``tempfile.gettempdir()``, which writes a probe file: the
+#: import check before a bridge restart runs where nothing is writable.
+ROOT = Path(os.getenv("LLM_BAWT_PRIVATE_HOME_ROOT")
+            or os.path.join(os.getenv("TMPDIR") or "/tmp", "llm-bawt-private"))
 
 #: What each harness home links in from the normal home: start-up state only,
 #: never transcripts, rollouts or history.
