@@ -2,16 +2,20 @@
 
 Starlette watches for a hang-up only while a ``StreamingResponse`` is being
 sent. Until then, and for a whole JSON answer, a handler keeps running for
-nobody, and a model keeps generating (and billing) for it.
+nobody, and a model keeps generating (and billing) for it: ``while_connected``
+covers that part. Once a stream is being sent, Starlette stops sending but never
+closes the stream it was reading: ``ClosingStreamingResponse`` does.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
 
+import anyio
 from fastapi import Request
+from starlette.responses import StreamingResponse
 
 from .errors import anthropic_error
 
@@ -40,3 +44,29 @@ async def while_connected(request: Request, work: Coroutine[Any, Any, T]) -> T:
         working.cancel()
         gone.cancel()
         await asyncio.wait((working, gone))
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """Closes its stream, then calls ``close``, however the response ends.
+
+    A caller can leave while a chunk is still being sent. The stream is then
+    paused at a ``yield``, so its own cleanup does not run. ``close`` is for an
+    upstream that must be released even if the stream was never started.
+    """
+
+    def __init__(
+        self, *args: Any, close: Callable[[], Awaitable[None]] | None = None, **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._close = close
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                try:
+                    await self.body_iterator.aclose()
+                finally:
+                    if self._close is not None:
+                        await self._close()

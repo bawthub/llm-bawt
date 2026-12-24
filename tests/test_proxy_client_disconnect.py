@@ -33,6 +33,7 @@ STAGES = {
     "before_headers": b"",
     "before_first_token": HEADERS,
     "mid_stream": HEADERS + FIRST_TOKENS,
+    "mid_send": HEADERS + FIRST_TOKENS,
 }
 
 
@@ -62,6 +63,20 @@ class SlowModel:
         writer.close()
 
 
+def _stuck_sending(app, stuck):
+    """``app`` for a caller too slow to take any of the reply: its first chunk never finishes sending."""
+    async def wrapped(scope, receive, send):
+        async def send_until_body(message):
+            if message.get("body"):
+                stuck.set()
+                await asyncio.Event().wait()
+            await send(message)
+
+        await app(scope, receive, send_until_body if scope["type"] == "http" else send)
+
+    return wrapped
+
+
 async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messages", stream=True):
     model = SlowModel(STAGES[stage])
     upstream = await asyncio.start_server(model.handle, "127.0.0.1", 0)
@@ -78,6 +93,9 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
 
     monkeypatch.setattr(httpx.AsyncClient, "build_request", to_the_fake)
     proxy = ProxyServer()
+    stuck = asyncio.Event()
+    if stage == "mid_send":
+        proxy._app = _stuck_sending(proxy._app, stuck)
     await proxy.start()
     try:
         body = json.dumps({
@@ -93,6 +111,8 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
         await asyncio.wait_for(model.serving.wait(), LIMIT_S)
         if stream and stage == "mid_stream":
             await asyncio.wait_for(reader.readuntil(b"text_delta"), LIMIT_S)
+        elif stream and stage == "mid_send":
+            await asyncio.wait_for(stuck.wait(), LIMIT_S)
         writer.close()
         await asyncio.wait_for(model.hung_up.wait(), LIMIT_S)
         assert model.requests == 1
@@ -101,8 +121,10 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
         upstream.close()
 
 
-@pytest.mark.parametrize("stream", [True, False], ids=["streaming", "buffered"])
-@pytest.mark.parametrize("stage", STAGES)
+@pytest.mark.parametrize(("stage", "stream"), [
+    *((stage, True) for stage in STAGES),
+    *((stage, False) for stage in STAGES if stage != "mid_send"),  # sends nothing until the end
+])
 def test_a_passed_through_model_request_closes(monkeypatch, stage, stream):
     asyncio.run(_hang_up(monkeypatch, stage, stream=stream))
 

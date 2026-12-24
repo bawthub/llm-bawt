@@ -17,12 +17,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import OrderedDict
-from collections.abc import AsyncIterator
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Request
 from starlette.responses import StreamingResponse
+
+from .client_gone import ClosingStreamingResponse
 
 logger = logging.getLogger(__name__)
 
@@ -82,33 +83,12 @@ async def browser_mcp(run_id: str, request: Request) -> StreamingResponse:
         else:
             _sessions.setdefault(run_id, set()).add(session)
 
-    async def _body() -> AsyncIterator[bytes]:
-        try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
-        finally:
-            await upstream.aclose()
-
-    return _UpstreamResponse(
-        upstream,
-        _body(),
+    return ClosingStreamingResponse(
+        upstream.aiter_raw(),
+        close=upstream.aclose,
         status_code=upstream.status_code,
         headers={k: v for k, v in upstream.headers.items() if k.lower() not in _DROP},
     )
-
-
-class _UpstreamResponse(StreamingResponse):
-    """Closes the upstream stream however the response ends, send failures included."""
-
-    def __init__(self, upstream: httpx.Response, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._upstream = upstream
-
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await self._upstream.aclose()
 
 
 def _spawn(coro) -> asyncio.Task:

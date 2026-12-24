@@ -18,12 +18,11 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.background import BackgroundTask
 
 from agent_bridge import bridge_token
 
 from .._bridge_helpers import _fetch_broker_token
-from .client_gone import while_connected
+from .client_gone import ClosingStreamingResponse, while_connected
 from .stream_idle import UpstreamStreamIdle, cut_when_idle
 
 logger = logging.getLogger(__name__)
@@ -139,9 +138,9 @@ class ClaudeOAuthGateway:
             finally:
                 await response.aclose()
 
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             stream(), status_code=response.status_code, headers=_headers(response.headers),
-            background=BackgroundTask(response.aclose),
+            close=response.aclose,
         )
 
 

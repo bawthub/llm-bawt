@@ -23,7 +23,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
-from .client_gone import while_connected
+from .client_gone import ClosingStreamingResponse, while_connected
 from .errors import (
     UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error,
     final_error_frame,
@@ -760,7 +760,7 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             return JSONResponse(error_payload, status_code=_error_status(err.get("type")))
         return JSONResponse(message)
 
-    return StreamingResponse(
+    return ClosingStreamingResponse(
         _proxy_iter(
             adapter,
             body_for_adapter,
