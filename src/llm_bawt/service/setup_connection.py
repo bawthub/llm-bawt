@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from typing import Any
 
 from sqlalchemy import text
@@ -94,10 +95,11 @@ def test_reply(config: Any, endpoint_id: int, *, local: bool) -> None:
     model = resolve_model_config(config, endpoint_id, harness=harness, default={})
     answered = False
     for item in get_backend(FIRST_BOT_AGENT_BACKEND).stream_raw("Say hello.", {
-        "bot_id": CHECK_BOT, "user_id": "setup", "model": model["model_id"], **route_config(model),
+        # A new user id each time, so a retry never resumes the failed conversation.
+        "bot_id": CHECK_BOT, "user_id": f"setup-{uuid.uuid4().hex[:12]}", "model": model["model_id"], **route_config(model),
         "context_window": model.get("context_window"),
         "system_prompt": "Reply with one short sentence. Use no tools.", "system_prompt_pinned": True,
-        "max_turns": 1, "bridge_reset_action": "reset_follow_up", "timeout_seconds": _LOCAL_REPLY_SECONDS if local else _REPLY_SECONDS,
+        "max_turns": 1, "timeout_seconds": _LOCAL_REPLY_SECONDS if local else _REPLY_SECONDS,
     }):
         answered = answered or (isinstance(item, str) and bool(item.strip()))
     if not answered:
