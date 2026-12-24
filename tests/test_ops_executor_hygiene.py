@@ -177,6 +177,32 @@ def test_a_slow_first_database_setup_is_not_a_wedge(fails):
     assert exits == [WEDGE_EXIT_CODE]
 
 
+def test_database_setup_ending_as_the_watchdog_looks_is_not_a_wedge():
+    """TASK-4058: the samples it read are from before setup ended."""
+    clock = Clock()
+    state = OpsHealthState(clock=clock)
+    exits = []
+    runtime = OpsHealthRuntime(state=state, collector=SimpleNamespace(), interval=5,
+                               wedge_seconds=180, exit=exits.append)
+    runtime._building = True
+    clock.now += 200
+    for name in ("database", "docker", "ops.executor"):
+        state.publish(name, HealthSample(state.sample_time(), "ok"))
+    read = state.silent
+
+    def setup_ends_after_read(max_age):
+        silent = read(max_age)
+        state.confirm("reconciler.loop")
+        runtime._building = False
+        return silent
+
+    state.silent = setup_ends_after_read
+    ticks = iter([False, False, True])
+    runtime.stop.wait = lambda _timeout: next(ticks)
+    runtime._watchdog()
+    assert exits == []
+
+
 def test_wedge_setting(monkeypatch):
     monkeypatch.delenv("LLM_BAWT_OPS_WEDGE_SECONDS", raising=False)
     assert _wedge_seconds() == 180

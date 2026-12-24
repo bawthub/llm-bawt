@@ -124,8 +124,10 @@ class OpsHealthRuntime:
         which can outlast the limit on a slow first start. It only talks to the
         database, whose own timeouts bound it, so it is not a wedge (TASK-4058)."""
         while not self.stop.wait(min(self.interval, self.wedge_seconds)):
+            # Read before the samples: a build re-stamps its sample, then clears this.
+            building = self._building
             silent = self.state.silent(self.wedge_seconds)
-            if self._building:
+            if building:
                 silent = [name for name in silent if name != "reconciler.loop"]
             if silent:
                 logger.critical("ops producers silent for over %ss (%s); exiting for restart",
