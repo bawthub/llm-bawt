@@ -481,12 +481,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # sections ride the copy, never the cached base).
         builder = self._prompt_builder.copy()
 
-        # NOTE: temporal grounding (build_temporal_context @ SectionPosition.DATETIME)
-        # was removed here (TASK-288). It changed every minute and sat near the TOP
-        # of the system prompt — the cacheable prefix — so it busted the prompt cache
-        # for agent bots on every turn and added per-turn variance for chatbots too.
-        # Relative-time grounding needs a proper redesign off the cacheable prefix
-        # (a separate future task); do NOT re-add it to the system prompt.
+        # Never add the current time to the system prompt: it changes every
+        # minute and breaks the cached prefix on every turn (TASK-288).
 
         # Walk the PER_TURN manifest entries onto the copy (TASK-489).
         self._walk_manifest(builder, prompt, PER_TURN)
