@@ -11,9 +11,9 @@ from typing import Any
 
 def resolve_global_runtime_setting(config: Any, key: str) -> Any:
     """Resolve a system-wide setting while deliberately ignoring bot rows."""
-    from .runtime_settings import RuntimeSettingsStore, configured_default
+    from .runtime_settings import RuntimeSettingsStore, configured_default, usable_value
 
-    value = RuntimeSettingsStore(config).get_value("global", "*", key)
+    value = usable_value(key, RuntimeSettingsStore(config).get_value("global", "*", key))
     return value if value is not None else configured_default(config, key)[0]
 
 

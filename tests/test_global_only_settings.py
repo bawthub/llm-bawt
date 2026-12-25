@@ -73,6 +73,14 @@ def test_stale_bot_row_for_global_only_key_falls_to_default():
     assert r.resolve_with_source("maintenance_model") == ("", "code_default")
 
 
+@pytest.mark.parametrize("bad", ["warm", True, [0.2], {}])
+def test_a_saved_value_of_the_wrong_type_is_skipped(bad):
+    assert _resolver({"temperature": bad}, {"temperature": 0.7}).resolve_with_source(
+        "temperature") == (0.7, "global_override")
+    assert _resolver({"temperature": bad}, {"temperature": bad}).resolve_with_source(
+        "temperature")[1] in ("code_default", "unset")
+
+
 def test_bot_editable_key_still_prefers_bot_row():
     r = _resolver({"temperature": 0.2}, {"temperature": 0.7})
     assert r.resolve_with_source("temperature") == (0.2, "bot_override")

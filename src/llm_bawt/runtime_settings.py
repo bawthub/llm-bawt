@@ -39,6 +39,21 @@ def _is_global_only(key: str) -> bool:
     return is_global_only_runtime_setting(key)
 
 
+def usable_value(key: str, value: Any) -> Any | None:
+    """A stored ``value`` for ``key``, or None when it doesn't fit the setting.
+
+    Saves refuse a bad value, but one stored before that check, or written to
+    the table directly, would fail every turn that reads it (TASK-4168).
+    """
+    from .setting_definitions import SETTING_DEFINITIONS
+
+    definition = SETTING_DEFINITIONS.get(key)
+    if value is None or definition is None or definition.accepts(value):
+        return value
+    logger.warning("Ignoring the saved %s: it is not a valid %s", key, definition.type)
+    return None
+
+
 def configured_default(config: Any, key: str) -> tuple[Any, str]:
     """What a setting is when no row sets it: the environment, then its declared default.
 
@@ -800,12 +815,16 @@ class RuntimeSettingsResolver:
         The one precedence rule: the bot's row, the global row, the
         environment, the declared default. Source is ``bot_override`` |
         ``global_override`` | ``environment`` | ``code_default`` | ``unset``.
+        A row whose value doesn't fit the setting is skipped.
         """
         self._refresh_cache_if_needed()
-        if self._bot_cache.get(key) is not None and not _is_global_only(key):
-            return self._bot_cache[key], "bot_override"
-        if self._global_cache.get(key) is not None:
-            return self._global_cache[key], "global_override"
+        if not _is_global_only(key):
+            value = usable_value(key, self._bot_cache.get(key))
+            if value is not None:
+                return value, "bot_override"
+        value = usable_value(key, self._global_cache.get(key))
+        if value is not None:
+            return value, "global_override"
         return configured_default(self.config, key)
 
 
