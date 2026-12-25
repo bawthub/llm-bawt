@@ -132,7 +132,8 @@ def test_the_previous_release_can_read_every_job_this_one_keeps(existing, monkey
     monkeypatch.setattr(scheduler, "RuntimeSettingsResolver",
                         lambda config: SimpleNamespace(resolve=lambda _key, fallback=None: fallback))
     scheduler.init_default_jobs(existing, SimpleNamespace(
-        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60))
+        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
+        THREADS_AUTO_ARCHIVE_DAYS=30))
     kept = {job_type for job_type, in _rows(existing, "SELECT job_type::text FROM scheduled_jobs")}
     assert "HISTORY_SUMMARIZATION" in kept and kept <= known
 

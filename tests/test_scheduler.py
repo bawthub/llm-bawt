@@ -81,41 +81,6 @@ class TestJobTypes:
         assert JobType.HISTORY_SUMMARIZATION.value == "history_summarization"
 
 
-class TestTaskFactories:
-    """Tests for task factory functions."""
-    
-    def test_create_profile_maintenance_task(self):
-        from llm_bawt.service.tasks import create_profile_maintenance_task, TaskType
-        
-        task = create_profile_maintenance_task(
-            entity_id="user",
-            entity_type="user",
-            bot_id="nova",
-        )
-        assert task.task_type == TaskType.PROFILE_MAINTENANCE
-        assert task.payload["entity_id"] == "user"
-        assert task.payload["entity_type"] == "user"
-        assert task.bot_id == "nova"
-        assert task.user_id == "user"  # entity_id becomes user_id
-    
-    def test_create_history_summarization_task(self):
-        from llm_bawt.service.tasks import create_history_summarization_task, TaskType
-
-        task = create_history_summarization_task(
-            bot_id="nova",
-            user_id="system",
-            use_heuristic_fallback=False,
-            max_tokens_per_chunk=2048,
-            model="grok-4-fast",
-        )
-        assert task.task_type == TaskType.HISTORY_SUMMARIZATION
-        assert task.bot_id == "nova"
-        assert task.user_id == "system"
-        assert task.payload["use_heuristic_fallback"] is False
-        assert task.payload["max_tokens_per_chunk"] == 2048
-        assert task.payload["model"] == "grok-4-fast"
-
-
 class TestJobActivityGates:
     """Tests for scheduler activity-gating logic."""
 

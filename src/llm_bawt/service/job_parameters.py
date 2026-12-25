@@ -1,12 +1,19 @@
-"""Opt-in, schema-backed scheduler parameters; legacy jobs retain their resolvers."""
+"""Every scheduled job type in one table: its parameters, the task it runs and its first row."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from ..default_user import default_user_id
 from ..setting_definitions import HISTORY_SCOPES
+from .tasks import TaskType
+
+# What a profile maintenance job names until the owner account exists.
+PROFILE_OWNER_PLACEHOLDER = "user"
 
 # Scheduled-reset continuity: the bot's own ``history_scope`` or one explicit
 # canonical scope for this job's resets only. Titles ride the JSON schema
@@ -152,20 +159,78 @@ class HarnessVersionParameters(SystemJobParameters):
         return value
 
 
+@dataclass(frozen=True)
+class JobSeed:
+    """The row a new install starts with; a saved row is never changed by it."""
+
+    interval_minutes: int
+    enabled: bool = True  # False waits for an operator to turn it on; True follows SCHEDULER_ENABLED
+    wildcard: bool = False  # one row for every bot instead of one for the system
+    absorbs_per_bot_rows: bool = False  # older installs had one row per bot
+    interval_setting: str = ""  # shared setting that overrides interval_minutes
+    daily_at_utc: tuple[int, int] | None = None  # (hour, minute) of the first run
+    parameters: Callable[[Any], dict] = lambda _config: {"user_id": "system"}
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    parameters: type[JobParameters]
+    task_type: TaskType | None = None  # None runs inside the scheduler itself
+    priority: int = -1
+    explicit_pair: bool = False  # runs only for one named bot and person
+    seed: JobSeed | None = None
+
+
+# Keyed by JobType value, seeded in this order. The daily sweeps start at
+# different times so they don't overlap.
+JOB_SPECS: dict[str, JobSpec] = {
+    # Off until an operator turns it on, never as a side effect of a restart.
+    "idle_context_reset": JobSpec(IdleContextResetParameters, seed=JobSeed(
+        5, enabled=False, wildcard=True,
+        parameters=lambda _config: IdleContextResetParameters().model_dump(mode="json"),
+    )),
+    "profile_maintenance": JobSpec(
+        ProfileMaintenanceParameters, TaskType.PROFILE_MAINTENANCE, priority=5, seed=JobSeed(
+            60, wildcard=True, interval_setting="profile_maintenance_interval_minutes",
+            parameters=lambda config: {
+                "entity_id": default_user_id(config) or PROFILE_OWNER_PLACEHOLDER, "entity_type": "user",
+            },
+        )),
+    "history_summarization": JobSpec(
+        HistorySummarizationParameters, TaskType.HISTORY_SUMMARIZATION, seed=JobSeed(
+            30, wildcard=True, absorbs_per_bot_rows=True,
+            interval_setting="history_summarization_interval_minutes",
+            parameters=lambda _config: {
+                "user_id": "system", "use_heuristic_fallback": True, "max_tokens_per_chunk": 4000,
+            },
+        )),
+    "media_gc": JobSpec(MediaGcParameters, TaskType.MEDIA_ASSETS_GC, seed=JobSeed(
+        1440, daily_at_utc=(4, 0),
+        parameters=lambda _config: {"user_id": "system", "grace_days": 7, "dry_run": False},
+    )),
+    "tool_result_gc": JobSpec(ToolResultGcParameters, TaskType.TOOL_RESULT_GC, seed=JobSeed(
+        1440, daily_at_utc=(4, 30),
+        parameters=lambda _config: {"user_id": "system", "retention_days": 14, "dry_run": False},
+    )),
+    # Archives across every bot's threads, so turning it on is a deliberate choice.
+    "thread_auto_archive": JobSpec(
+        ThreadAutoArchiveParameters, TaskType.THREAD_AUTO_ARCHIVE, seed=JobSeed(
+            1440, enabled=False, daily_at_utc=(5, 0),
+            parameters=lambda config: {"user_id": "system", "days": int(config.THREADS_AUTO_ARCHIVE_DAYS)},
+        )),
+    "playground_expiry": JobSpec(SystemJobParameters, TaskType.PLAYGROUND_EXPIRY, seed=JobSeed(5)),
+    # The operator sets agent_bot_id, who owns the one open upgrade task.
+    "harness_version_check": JobSpec(
+        HarnessVersionParameters, TaskType.HARNESS_VERSION_CHECK, seed=JobSeed(
+            1440, daily_at_utc=(13, 0),
+            parameters=lambda _config: {"user_id": "system", "agent_bot_id": None},
+        )),
+    "guidance_run": JobSpec(GuidanceRunParameters, TaskType.GUIDANCE_RUN, explicit_pair=True),
+}
+
+
 class JobParameterRegistry:
     """Saved values override current shared defaults; reads never rewrite jobs."""
-
-    models: dict[str, type[JobParameters]] = {
-        "idle_context_reset": IdleContextResetParameters,
-        "profile_maintenance": ProfileMaintenanceParameters,
-        "history_summarization": HistorySummarizationParameters,
-        "media_gc": MediaGcParameters,
-        "tool_result_gc": ToolResultGcParameters,
-        "harness_version_check": HarnessVersionParameters,
-        "playground_expiry": SystemJobParameters,
-        "thread_auto_archive": ThreadAutoArchiveParameters,
-        "guidance_run": GuidanceRunParameters,
-    }
 
     @classmethod
     def _defaults(cls, job_type: str, config) -> dict:
@@ -180,7 +245,7 @@ class JobParameterRegistry:
 
     @classmethod
     def resolve(cls, job_type: str, config_json: str | None, *, config=None) -> JobParameters:
-        model = cls.models[job_type]
+        model = JOB_SPECS[job_type].parameters
         values = json.loads(config_json) if config_json else {}
         if not isinstance(values, dict):
             raise ValueError("Job parameters must be a JSON object")
@@ -188,9 +253,9 @@ class JobParameterRegistry:
 
     @classmethod
     def describe(cls, job_type: str, config_json: str | None, *, config=None) -> dict:
-        model = cls.models.get(job_type)
-        if model is None:
+        if job_type not in JOB_SPECS:
             return {"parameter_schema": None, "parameters": None, "configuration_error": None}
+        model = JOB_SPECS[job_type].parameters
         result = {"parameter_schema": model.model_json_schema(), "parameters": None,
                   "configuration_error": None, "stored_parameters": None}
         try:
@@ -212,7 +277,7 @@ class JobParameterRegistry:
     def run_snapshot(cls, job_type: str, config_json: str | None, interval_minutes: int, *,
                      config=None) -> str | None:
         """Persist policy before execution; invalid configuration is evidence too."""
-        if job_type not in cls.models:
+        if job_type not in JOB_SPECS:
             return None
         snapshot = {"interval_minutes": interval_minutes, "parameters": None}
         try:
@@ -223,7 +288,7 @@ class JobParameterRegistry:
 
     @classmethod
     def merge(cls, job_type: str, config_json: str | None, patch: dict, *, config=None) -> str:
-        if job_type not in cls.models:
+        if job_type not in JOB_SPECS:
             raise ValueError("This job still uses legacy settings; per-job parameters are not registered")
         values = json.loads(config_json) if config_json else {}
         if not isinstance(values, dict):

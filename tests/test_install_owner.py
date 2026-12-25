@@ -141,7 +141,7 @@ def engine():
 
 
 def _boot(engine, monkeypatch):
-    """init_default_jobs up to and including the profile job."""
+    """Start once and return the profile job."""
     class Settings:
         def __init__(self, **_kwargs):
             pass
@@ -149,19 +149,10 @@ def _boot(engine, monkeypatch):
         def resolve(self, key, fallback=None):
             return fallback
 
-    class Stop(Exception):
-        pass
-
-    def stop(*_args):
-        raise Stop
-
     monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", Settings)
-    monkeypatch.setattr(scheduler, "_ensure_wildcard_job", stop)
-    config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60)
-    try:
-        scheduler.init_default_jobs(engine, config)
-    except Stop:
-        pass
+    config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
+                             THREADS_AUTO_ARCHIVE_DAYS=30)
+    scheduler.init_default_jobs(engine, config)
     with Session(engine) as session:
         return session.exec(select(ScheduledJob).where(
             ScheduledJob.job_type == JobType.PROFILE_MAINTENANCE)).one()
@@ -372,5 +363,6 @@ def test_history_badges_are_read_for_the_named_user_or_the_owner(owner, monkeypa
     execute = engine.connect.return_value.__enter__.return_value.execute
     execute.return_value.mappings.return_value.all.return_value = []
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: engine)
+    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda _config: engine)
     assert hydrate(SimpleNamespace(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
     assert execute.call_args.args[1]["owner"] == expected
