@@ -82,23 +82,33 @@ class ListedModel:
 SAFETY_CODES = frozenset({"moderation_blocked", "content_policy_violation"})
 
 
-def blocked_by_safety(error: httpx.HTTPStatusError) -> bool:
+def _refusal(error: httpx.HTTPStatusError) -> dict:
+    """The provider's error as ``{"code", "message"}``; xAI sends only the words."""
     try:
         body = error.response.json()
     except (ValueError, httpx.ResponseNotRead):
-        return False
+        return {}
     said = body.get("error") if isinstance(body, dict) else None
-    code = said.get("code") if isinstance(said, dict) else None
+    return said if isinstance(said, dict) else {"message": said}
+
+
+def blocked_by_safety(error: httpx.HTTPStatusError) -> bool:
+    code = _refusal(error).get("code")
     return isinstance(code, str) and code in SAFETY_CODES
 
 
-def provider_reason(error: Exception) -> str:
+def provider_reason(error: Exception, *, quote: bool = False) -> str:
     """Why a provider call failed, in our own words.
 
-    Never the provider's: its error text can repeat part of the key it was sent.
+    ``quote`` adds the provider's when it refused the request itself, so a bot
+    can fix its prompt. Text about the API key is never quoted: it can repeat
+    part of the key.
     """
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code
+        said = _refusal(error).get("message") if quote and status in (400, 422) else None
+        if isinstance(said, str) and said.strip() and "key" not in said.lower():
+            return f"the provider refused it ({status}): {said.strip()[:300]}"
         if status == 401:
             why = "the provider refused the API key"
         elif blocked_by_safety(error):
