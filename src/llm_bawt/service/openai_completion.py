@@ -53,10 +53,8 @@ async def openai_completion(
     # As when streaming: an agent's asterisks are markdown, not emotes.
     if getattr(ctx.llm_bawt.bot, "voice_optimized", False) and not ctx.is_agent_backend:
         text = strip_emotes(text)
-    # Rough: one token is about four characters.
-    prompt_tokens = len(" ".join(message_content_text(m.content) or "" for m in request.messages)) // 4
-    completion_tokens = len(text) // 4
-    log.llm_response(text, tokens=completion_tokens)
+    usage = _usage(ctx.token_usage_holder[0], request, text)
+    log.llm_response(text, tokens=usage.completion_tokens)
     return ChatCompletionResponse(
         model=turn.model,
         choices=[ChatCompletionChoice(
@@ -64,11 +62,21 @@ async def openai_completion(
             message=ChatMessage(role="assistant", content=text),
             finish_reason="length" if cancelled else "stop",
         )],
-        usage=UsageInfo(
-            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + completion_tokens,
-        ),
+        usage=usage,
     )
+
+
+def _usage(measured: dict | None, request: ChatCompletionRequest, text: str) -> UsageInfo:
+    """What the provider measured, or an estimate for a turn nobody measured."""
+    measured = measured or {}
+    prompt = sum(int(measured.get(key) or 0) for key in (
+        "input_tokens", "cache_read_tokens", "cache_creation_tokens"))
+    completion = int(measured.get("output_tokens") or 0)
+    if not prompt and not completion:
+        # Rough: one token is about four characters.
+        prompt = len(" ".join(message_content_text(m.content) or "" for m in request.messages)) // 4
+        completion = len(text) // 4
+    return UsageInfo(prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion)
 
 
 def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:

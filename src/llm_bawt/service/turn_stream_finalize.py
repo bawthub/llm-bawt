@@ -258,6 +258,7 @@ class TurnStreamFinalizer:
         # response. Publication/history can only consume the durable snapshot.
         ctx.full_response_holder[0] = result.snapshot["response_text"]
         ctx.cancelled_holder[0] = result.snapshot["completion"]["status"] == "cancelled"
+        ctx.token_usage_holder[0] = result.snapshot["completion"]["token_usage"]
         if result.won:
             bump_after_finalize(ctx, result.snapshot["completion"]["token_usage"])
         try:

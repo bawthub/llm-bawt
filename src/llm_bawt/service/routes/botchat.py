@@ -119,6 +119,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
     "Client Context" section in the prompt builder, alongside the bot's
     own system prompt, user profile, memory, etc.
     """
+    request.drop_server_fields()
     # Override from path — ignore whatever the client sent
     request.bot_id = bot_id
     request.user = user_id

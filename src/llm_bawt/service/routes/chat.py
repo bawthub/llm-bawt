@@ -1145,7 +1145,9 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     """
     Create a chat completion (OpenAI-compatible).
     
-    Supports all standard OpenAI parameters plus llm_bawt extensions:
+    `temperature`, `top_p`, `max_tokens`, `stop` and the penalties are accepted for
+    compatibility but not applied: the bot's own settings decide them.
+    llm_bawt extensions:
     - `bot_id`: Bot personality to use (default: the configured DEFAULT_BOT)
     - `augment_memory`: Whether to include memory context (default: true)
     - `include_summaries`: Whether to inject conversation summary records into context (default: true)
@@ -1164,6 +1166,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         completion_response, completion_stream, open_stream, mark_replaced_reply,
     )
 
+    request.drop_server_fields()
     service = get_service()
 
     internal_sender = _internal_inter_bot_sender(http_request)

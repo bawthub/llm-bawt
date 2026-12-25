@@ -21,7 +21,7 @@ def _turn(*items, text="", cancelled=False, agent=True, voice=False, **context):
     fields = dict(
         chunk_queue=queue, is_agent_backend=agent, full_response_holder=[text],
         cancelled_holder=[cancelled], timing_holder=[1.0, 0.0], execution=None, model_failure=None,
-        terminal_error_text=None, empty_response=False, replaced=False,
+        terminal_error_text=None, empty_response=False, replaced=False, token_usage_holder=[None],
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
     )
     return TurnHandle("alias", context=SimpleNamespace(**{**fields, **context}))
@@ -36,6 +36,12 @@ def test_the_saved_reply_is_returned_not_the_streamed_pieces():
     [choice] = done.choices
     assert (choice.message.content, choice.finish_reason, done.model) == ("Half a reply", "stop", "alias")
     assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (2, 3, 5)
+
+
+def test_measured_usage_is_returned_instead_of_the_estimate():
+    done = _complete(_turn(text="Half a reply", token_usage_holder=[{
+        "input_tokens": 100, "cache_read_tokens": 900, "cache_creation_tokens": 0, "output_tokens": 40}]))
+    assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (1000, 40, 1040)
 
 
 def test_a_turn_that_never_started_gives_its_refusal_or_receipt():
