@@ -58,7 +58,7 @@ def _upload(monkeypatch, blocking):
     # an unpassed library would send the picture to the media library.
     return uploads.upload_asset(
         _JsonRequest(), source="chat_upload", target_bot=None, library=False, made_by=None,
-        x_entity_id="fixture-user", file=None)
+        session_id=None, x_entity_id="fixture-user", turn_context=None, file=None)
 
 
 def test_upload_storage_write_keeps_loop_runnable(monkeypatch):
