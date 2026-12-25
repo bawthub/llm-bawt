@@ -37,6 +37,7 @@ class CallLine(CallScope):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=20_000)
     timestamp: float = Field(gt=0, allow_inf_nan=False)
+    after: str | None = Field(None, max_length=64)
 
 
 class CallUsage(BaseModel):
@@ -73,7 +74,7 @@ async def save_line(request: Request):
     try:
         saved = await run_in_threadpool(lambda: live_voice.save_line(
             get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
-            timestamp=min(line.timestamp, time.time())))
+            timestamp=min(line.timestamp, time.time()), after=line.after))
     except SessionOwnerDenied:
         raise HTTPException(404, "Session not found") from None
     return {"id": saved}

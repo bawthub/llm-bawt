@@ -80,12 +80,31 @@ def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     assert len(info["history"][1]["content"]) <= live_voice.HISTORY_LINE_CHARS + 1
 
 
+def test_an_unanswered_message_is_left_to_the_bot(env):
+    switch_on(env)
+    env.memory.add_message("user", "Morning!", author_entity_type="user", author_entity_id=USER)
+    env.memory.add_message("assistant", "Morning.", author_entity_type="bot", author_entity_id=BOT)
+    env.memory.add_message("user", "Book my train", author_entity_type="user", author_entity_id=USER)
+    info = env.client.post(f"{URL}/start", json=WHO).json()
+    assert [m["content"] for m in info["history"]] == ["Morning!", "Morning."]
+    assert "Book my train" not in info["instructions"]
+
+
 def test_a_line_is_kept_once_with_its_author(env):
     said = line("assistant", "Morning!")
     for _ in range(2):
         assert env.client.post(f"{URL}/lines", json=said).json() == {"id": said["id"]}
     [row] = env.memory.get_messages(limit=10)
     assert (row["role"], row["content"], row["author"]["entity_id"]) == ("assistant", "Morning!", BOT)
+
+
+def test_a_line_follows_the_message_it_came_after(env):
+    asked = str(uuid.uuid4())
+    env.memory.add_message("user", "Any trains?", message_id=asked, timestamp=time.time() - 5,
+                           author_entity_type="user", author_entity_id=USER)
+    said = {**line("assistant", "Let me check."), "timestamp": time.time() - 6}
+    assert env.client.post(f"{URL}/lines", json={**said, "after": asked}).status_code == 200
+    assert [m["content"] for m in env.memory.get_messages(limit=10)] == ["Any trains?", "Let me check."]
 
 
 def test_a_line_cannot_land_on_someone_elses_thread(env):

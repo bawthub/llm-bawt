@@ -91,24 +91,37 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
         client = service.get_memory_client(bot_id, user_id)
         thread = session_id or client.get_short_term_manager().get_or_create_active_session()
         rows = client.get_messages(limit=HISTORY_LINES * 2, session_id=thread)
+    history = recent_lines(rows)
+    while history and history[-1]["role"] == "user":
+        # The voice answers a waiting message the moment the call starts. The bot itself has it.
+        history.pop()
     return {
         "model": model.strip(),
         "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {
             "bot_name": bot.name,
             "personality": _clip(bot.system_prompt or bot.description or "", PERSONALITY_CHARS),
         }),
-        "history": recent_lines(rows),
+        "history": history,
     }
 
 
 def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, message_id: str,
-              role: str, content: str, timestamp: float) -> str:
-    """Keep one line of the call that no turn saved. Repeating an id changes nothing."""
+              role: str, content: str, timestamp: float, after: str | None = None) -> str:
+    """Keep one line of the call that no turn saved. Repeating an id changes nothing.
+
+    ``after`` is a message this line follows. A turn's message is timed when the
+    bot takes it, which can be later than the "let me check" said meanwhile.
+    """
     from ..sessions.persistence import persistence_for_session
 
     client = service.get_memory_client(bot_id, user_id)
     if client is None:
         raise RuntimeError("Memory client unavailable")
+    if after:
+        with service._turn_log_store.engine.connect() as conn:
+            asked = conn.execute(text("SELECT timestamp FROM messages WHERE id = :id AND bot_id = :partition"),
+                                 {"id": after, "partition": sanitize_table_name(bot_id)}).scalar()
+        timestamp = max(timestamp, float(asked) + 0.001) if asked is not None else timestamp
     author = ("user", user_id) if role == "user" else ("bot", bot_id)
     return persistence_for_session(session_id).add_memory_message(
         client, role, content, session_id, timestamp, message_id, None, None, *author)
