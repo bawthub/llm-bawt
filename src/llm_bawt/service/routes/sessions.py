@@ -329,7 +329,7 @@ async def _owned_session_or_404(
     for it explicitly via ``allow_deleted``.
     """
     storage = get_storage()
-    row = await storage.get_session(session_id, bot_id=bot_id)
+    row = await storage.sessions.get_session(session_id, bot_id=bot_id)
     if not row or row.get("bot_id") != bot_id or row.get("user_id") != user_id:
         # Cross-user / cross-bot / missing all look identical to the caller.
         raise HTTPException(status_code=404, detail="Session not found")
@@ -363,7 +363,7 @@ async def list_sessions(
     """List a user's threads for a bot, newest first (excludes deleted)."""
     effective_bot = get_effective_bot_id(bot_id)
     user_id = await asyncio.to_thread(_resolve_user, user)
-    rows = await get_storage().list_sessions(
+    rows = await get_storage().sessions.list_sessions(
         bot_id=effective_bot,
         user_id=user_id,
         status=status,
@@ -388,7 +388,7 @@ async def get_active_session(
     """Return the current active thread for (bot, user)."""
     effective_bot = get_effective_bot_id(bot_id)
     user_id = await asyncio.to_thread(_resolve_user, user)
-    row = await get_storage().get_active_session(bot_id=effective_bot, user_id=user_id)
+    row = await get_storage().sessions.get_active_session(bot_id=effective_bot, user_id=user_id)
     if not row:
         raise HTTPException(status_code=404, detail="No active session")
     first = await _first_messages([row])
@@ -482,7 +482,7 @@ async def create_session(
         meta = {"private": True}
         if body.title and body.title.strip():
             meta.update(title=body.title.strip(), title_source="user")
-        new_id = await storage.create_inactive_session(
+        new_id = await storage.sessions.create_inactive_session(
             bot_id=effective_bot, user_id=user_id,
             session_metadata=meta, is_private=True,
         )
@@ -502,7 +502,7 @@ async def create_session(
         # TASK-259: the fork point must be a conversation message, of the
         # named parent when one is given (the continuous chat view doesn't
         # know a message's thread, so the message's own thread is the parent).
-        point = await storage.get_message_by_id(
+        point = await storage.admin.get_message_by_id(
             bot_id=effective_bot, message_id=body.fork_from.at_message_id,
             user_id=user_id,
         )
@@ -526,12 +526,12 @@ async def create_session(
         }
 
     if body.activate:
-        new_id = await storage.rotate_session(
+        new_id = await storage.sessions.rotate_session(
             bot_id=effective_bot, user_id=user_id,
             working_memory_mode=mode_from_flag(body.include_working_memory),
         )
         if meta:
-            await storage.update_session_metadata(
+            await storage.sessions.update_session_metadata(
                 new_id, meta, bot_id=effective_bot,
             )
         # TASK-3174: other windows refresh their cached list (new active
@@ -550,7 +550,7 @@ async def create_session(
     # background/task threads from a UI-archived one on read.
     seed_meta = dict(meta)
     seed_meta.setdefault("created_inactive", True)
-    new_id = await storage.create_inactive_session(
+    new_id = await storage.sessions.create_inactive_session(
         bot_id=effective_bot,
         user_id=user_id,
         session_metadata=seed_meta,
@@ -600,20 +600,20 @@ async def update_session(
         raise HTTPException(status_code=422, detail="title must be non-empty")
 
     if body.status is not None:
-        ok = await storage.set_session_status(
+        ok = await storage.sessions.set_session_status(
             session_id, body.status, bot_id=effective_bot
         )
         if not ok:
             raise HTTPException(status_code=500, detail="Status update failed")
 
     if title is not None:
-        await storage.update_session_metadata(
+        await storage.sessions.update_session_metadata(
             session_id,
             {"title": title, "title_source": "user"},
             bot_id=effective_bot,
         )
 
-    row = await storage.get_session(session_id, bot_id=effective_bot)
+    row = await storage.sessions.get_session(session_id, bot_id=effective_bot)
     first = await _first_messages([row])
     info = _to_info(row, first.get(str(row.get("id"))))
     # TASK-3174: other windows keep the list from the stream, not a refetch.
@@ -648,7 +648,7 @@ async def delete_session(
         private = True
     await asyncio.to_thread(end_private_session, session_id, effective_bot if private else None)
     if row.get("status") != "deleted":
-        ok = await get_storage().set_session_status(
+        ok = await get_storage().sessions.set_session_status(
             session_id, "deleted", bot_id=effective_bot
         )
         if not ok:
@@ -689,7 +689,7 @@ async def put_agent_session_key(
         raise HTTPException(status_code=422, detail="session_key looks like a routing key")
 
     storage = get_storage()
-    row = await storage.get_session(session_id, bot_id=effective_bot)
+    row = await storage.sessions.get_session(session_id, bot_id=effective_bot)
     if not row or row.get("bot_id") != effective_bot:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -708,7 +708,7 @@ async def put_agent_session_key(
         "agent_session_keys": keys,
         "agent_session_key_models": models,
     }
-    ok = await storage.update_session_metadata(session_id, patch, bot_id=effective_bot)
+    ok = await storage.sessions.update_session_metadata(session_id, patch, bot_id=effective_bot)
     if not ok:
         raise HTTPException(status_code=500, detail="Metadata update failed")
     log.info(
@@ -739,7 +739,7 @@ async def activate_session(
     # Ownership check first so a cross-user id can't be activated (404, not 403,
     # to avoid confirming the session exists for another user).
     await _owned_session_or_404(session_id, effective_bot, user_id)
-    ok = await get_storage().activate_session(
+    ok = await get_storage().sessions.activate_session(
         session_id, bot_id=effective_bot, user_id=user_id
     )
     if not ok:

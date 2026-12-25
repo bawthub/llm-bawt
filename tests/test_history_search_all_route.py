@@ -16,6 +16,7 @@ class FakeStorage:
     def __init__(self, rows=None, error: Exception | None = None):
         self.rows = rows or []
         self.error = error
+        self.search = self
         self.calls: list[tuple[str, dict]] = []
 
     async def search_messages_operator(self, query, **kwargs):

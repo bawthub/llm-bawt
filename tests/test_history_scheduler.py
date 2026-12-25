@@ -12,6 +12,7 @@ from llm_bawt.media import assets
 from llm_bawt.service import history_scheduler
 from llm_bawt.service.routes import history_pages, sessions
 from tests.service_stub import ServiceStub
+from tests.storage_stub import storage_stub
 
 
 @pytest.fixture
@@ -210,7 +211,7 @@ def test_session_route_owner_check_precedes_enrichment(fixture, monkeypatch):
     app = make_app(monkeypatch, service, [row])
     monkeypatch.setattr(sessions, "get_service", lambda: service)
     monkeypatch.setattr(sessions, "get_effective_bot_id", lambda bot: bot)
-    storage = SimpleNamespace(
+    storage = storage_stub(
         get_session=AsyncMock(return_value={"id": "s-one", "bot_id": "bot", "user_id": "alice", "status": "active"}),
         get_messages=AsyncMock(return_value=[row]),
     )

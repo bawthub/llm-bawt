@@ -941,7 +941,7 @@ def test_protocol_nonstream_freezes_actual_bridge_metadata(monkeypatch):
     assert candidate["reasoning"] == "thinking"
     assert candidate["token_usage"]["input_tokens"] == 11
     assert candidate["completion_fields"]["approval_id"] == "approval"
-    service._tool_approval_policy_store.record_request.assert_called_once()
+    service._tool_approval_policy_store.requests.record_request.assert_called_once()
 
 
 @pytest.mark.parametrize("stream", [True, False])

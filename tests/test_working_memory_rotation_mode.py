@@ -22,6 +22,7 @@ from llm_bawt.service.session_lifecycle.intent import (
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.working_memory.session_state import mode_from_flag, require_mode
 from tests.service_stub import ServiceStub
+from tests.storage_stub import storage_stub
 
 
 @pytest.fixture
@@ -181,7 +182,7 @@ def test_sessions_rotate_tool_maps_the_flag(monkeypatch, flag, mode):
         seen.update(kwargs)
         return "next"
 
-    monkeypatch.setattr(session_tools, "get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
+    monkeypatch.setattr(session_tools, "get_storage", lambda: storage_stub(rotate_session=rotate_session))
     kwargs = {} if flag is None else {"include_working_memory": flag}
     assert asyncio.run(session_tools.rotate_session(bot_id="test-bot", user_id="test-user", **kwargs)) == "next"
     assert seen["working_memory_mode"] == mode
@@ -198,7 +199,7 @@ def _route(monkeypatch):
 
     monkeypatch.setattr(sessions, "get_effective_bot_id", lambda bot: bot)
     monkeypatch.setattr(sessions, "_resolve_user", lambda user: user)
-    monkeypatch.setattr(sessions, "get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
+    monkeypatch.setattr(sessions, "get_storage", lambda: storage_stub(rotate_session=rotate_session))
     return sessions, seen
 
 

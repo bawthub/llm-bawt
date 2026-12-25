@@ -143,7 +143,7 @@ async def list_ops_approvals(request: Request):
     # Known, non-private requesters other than the caller: the same rule as
     # _visible, applied in the query so ineligible cards can't fill the page.
     requesters = (tags.known_bots - tags.private_bots - {caller.bot_id}) if tags.available else ()
-    rows = await asyncio.to_thread(_store().list_pending_ops_runs, user_id=caller.user_id,
+    rows = await asyncio.to_thread(_store().mcp.list_pending_ops_runs, user_id=caller.user_id,
                                    requesters=requesters, limit=LIST_LIMIT)
     cards = [ops_approval_card(row) for row in rows
              if _visible(row, caller, tags) and row.bot_id != caller.bot_id]
@@ -155,7 +155,7 @@ async def get_ops_approval(request_id: str, request: Request):
     """One ops card the calling grant holder may decide, by ID, pending or resolved."""
     caller = _caller(request)
     tags = await asyncio.to_thread(_require_holder, caller)
-    row = await asyncio.to_thread(_store().get_request, request_id)
+    row = await asyncio.to_thread(_store().requests.get_request, request_id)
     card = None
     if approver_eligible(holds=True, tags=tags, row=row, approver=caller.bot_id,
                          user_id=caller.user_id):
@@ -184,7 +184,7 @@ async def resolve_ops_approval(request_id: str, request: Request):
     body = await read_body(request, OpsApprovalDecision)
     tags = await asyncio.to_thread(_require_holder, caller)
     store = _store()
-    row = await asyncio.to_thread(store.get_request, request_id)
+    row = await asyncio.to_thread(store.requests.get_request, request_id)
     if not _visible(row, caller, tags):
         raise _refuse(404, "not_found", "no such approval request")
     if not is_ops_card(row):
@@ -212,7 +212,7 @@ async def withdraw_ops_approval(request_id: str, request: Request):
     caller = _caller(request)
     body = await read_body(request, OpsApprovalWithdrawal)
     store = _store()
-    row = await asyncio.to_thread(store.get_request, request_id)
+    row = await asyncio.to_thread(store.requests.get_request, request_id)
     if row is None or row.bot_id != caller.bot_id or row.user_id != caller.user_id:
         raise _refuse(404, "not_found", "no such approval request")
     if not is_ops_card(row):

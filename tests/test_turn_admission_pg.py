@@ -1254,21 +1254,21 @@ def test_superseded_claim_can_neither_reserve_nor_release(pg_approvals):
 
     store, bot, approvals, request_id = pg_approvals
     old = _mcp_claim(approvals, request_id=request_id)
-    old_fence = approvals.continuation_claim_fence(old.id, old.continuation_claim_token)
+    old_fence = approvals.mcp.continuation_claim_fence(old.id, old.continuation_claim_token)
     turn_id = f"turn-approval-{uuid.uuid4().hex}"
     _reserve(store, bot, turn_id, owner=old.continuation_claim_token, fence=old_fence)
 
-    new = approvals.claim_continuation(old.id, lease_seconds=0)
+    new = approvals.mcp.claim_continuation(old.id, lease_seconds=0)
     assert new.continuation_claim_token != old.continuation_claim_token
     with pytest.raises(AdmissionFenceLost):
         _reserve(store, bot, turn_id, owner=old.continuation_claim_token, fence=old_fence)
     assert not store.release_reservation(
         turn_id, owner=old.continuation_claim_token, fence=old_fence)
     assert store.get_turn(turn_id).status == "reserved"
-    assert not approvals.claim_client_grant(
+    assert not approvals.requests.claim_client_grant(
         old.id, continuation_claim_token=old.continuation_claim_token)
 
-    new_fence = approvals.continuation_claim_fence(new.id, new.continuation_claim_token)
+    new_fence = approvals.mcp.continuation_claim_fence(new.id, new.continuation_claim_token)
     _reserve(store, bot, turn_id, owner=new.continuation_claim_token, fence=new_fence)
     assert store.release_reservation(
         turn_id, owner=new.continuation_claim_token, fence=new_fence)
@@ -1279,13 +1279,13 @@ def test_superseded_stream_cannot_consume_successor_reservation(pg_approvals):
     """save_turn fences reserved->executing with the trusted claim (TASK-1082)."""
     store, bot, approvals, request_id = pg_approvals
     old = _mcp_claim(approvals, request_id=request_id)
-    old_claim = _owner_claim(old.continuation_claim_token, approvals.continuation_claim_fence(
+    old_claim = _owner_claim(old.continuation_claim_token, approvals.mcp.continuation_claim_fence(
         old.id, old.continuation_claim_token))
     turn_id = f"turn-approval-{uuid.uuid4().hex}"
     _reserve(store, bot, turn_id, owner=old_claim.owner, fence=old_claim.fence)
 
-    new = approvals.claim_continuation(old.id, lease_seconds=0)
-    new_claim = _owner_claim(new.continuation_claim_token, approvals.continuation_claim_fence(
+    new = approvals.mcp.claim_continuation(old.id, lease_seconds=0)
+    new_claim = _owner_claim(new.continuation_claim_token, approvals.mcp.continuation_claim_fence(
         new.id, new.continuation_claim_token))
     # Old worker's own reservation, and then the successor's re-armed one.
     with pytest.raises(AdmissionFenceLost):
@@ -1309,12 +1309,12 @@ def test_claim_fence_serializes_a_concurrent_reclaim(pg_approvals):
     """FOR UPDATE: a reclaim cannot interleave between fence check and commit."""
     store, bot, approvals, request_id = pg_approvals
     row = _mcp_claim(approvals, request_id=request_id)
-    fence = approvals.continuation_claim_fence(row.id, row.continuation_claim_token)
+    fence = approvals.mcp.continuation_claim_fence(row.id, row.continuation_claim_token)
     reclaimed = []
     with store.engine.begin() as conn:
         assert fence(conn)
         worker = threading.Thread(
-            target=lambda: reclaimed.append(approvals.claim_continuation(row.id, lease_seconds=0)))
+            target=lambda: reclaimed.append(approvals.mcp.claim_continuation(row.id, lease_seconds=0)))
         worker.start()
         _assert_waiting_on_holder(store.engine, conn, worker)
     worker.join(5)

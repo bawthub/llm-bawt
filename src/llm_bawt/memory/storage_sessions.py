@@ -1,19 +1,23 @@
-"""Session forwarding for MemoryStorage.
-
-Behavior-preserving extraction; the facade owns manager caching and configuration.
-"""
+"""A bot's shared sessions, as the storage offers them."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.utils.off_loop import off_loop
 
+if TYPE_CHECKING:
+    from .storage import MemoryStorage
 
-class StorageSessionsMixin:
-    """Shared-session operations using the facade's short-term manager."""
+
+class SessionStorage:
+    """A bot's shared sessions: reading, opening, closing and switching them."""
+
+    def __init__(self, storage: MemoryStorage) -> None:
+        self._storage = storage
 
     @staticmethod
     def _session_owner_scope(bot_id: str) -> dict:
@@ -42,7 +46,7 @@ class StorageSessionsMixin:
         closed session returns False without error.
         """
         owner = self._session_owner_scope(bot_id)
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.close_session(session_id, **owner)
 
     @off_loop
@@ -53,7 +57,7 @@ class StorageSessionsMixin:
     ) -> dict | None:
         """Read one session; guarded calls bind bot and applicable user in SQL."""
         owner = self._session_owner_scope(bot_id)
-        manager = self.get_short_term_manager(bot_id)
+        manager = self._storage.get_short_term_manager(bot_id)
         return manager.get_session(session_id, **owner)
 
     async def list_sessions(
@@ -96,7 +100,7 @@ class StorageSessionsMixin:
         def read_sessions() -> list[dict]:
             # Both a cold manager and its SQLAlchemy reads are synchronous.
             # Keep them off the shared API loop; to_thread retains access context.
-            engine_manager = self.get_short_term_manager(manager_bot)
+            engine_manager = self._storage.get_short_term_manager(manager_bot)
             return engine_manager.list_sessions(
                 bot_id=bot_id,
                 since=since,
@@ -121,7 +125,7 @@ class StorageSessionsMixin:
         TASK-284: ``user_id`` scopes to that user's active thread; ``None``
         preserves the legacy bot-only lookup.
         """
-        manager = self.get_short_term_manager(bot_id)
+        manager = self._storage.get_short_term_manager(bot_id)
         return manager.get_active_session(bot_id=bot_id, user_id=user_id)
 
     @off_loop
@@ -140,7 +144,7 @@ class StorageSessionsMixin:
         new active session id. Close+open run in one transaction. The caller
         passes the successor's working-memory mode (no default).
         """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.rotate_session(
             bot_id=bot_id, user_id=user_id, accept_pointer=accept_pointer,
             working_memory_mode=working_memory_mode,
@@ -163,7 +167,7 @@ class StorageSessionsMixin:
         The returned session is fully owned and reachable via explicit
         ``session_id`` continuation.
         """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.create_inactive_session(
             bot_id=bot_id,
             user_id=user_id,
@@ -183,7 +187,7 @@ class StorageSessionsMixin:
         TASK-284: the thread-switch primitive. Returns ``False`` if the target
         doesn't exist or belongs to a different (bot, user).
         """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.activate_session(session_id, bot_id=bot_id, user_id=user_id)
 
     @off_loop
@@ -199,7 +203,7 @@ class StorageSessionsMixin:
         and its deep-links return 410. Reactivation goes through
         :meth:`activate_session`, never here.
         """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.set_session_status(session_id, status)
 
     @off_loop
@@ -213,5 +217,5 @@ class StorageSessionsMixin:
 
         Records canonical per-backend SDK key/model maps on the durable thread.
         """
-        manager = self.get_short_term_manager(bot_id, provision_schema=True)
+        manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.update_session_metadata(session_id, patch)

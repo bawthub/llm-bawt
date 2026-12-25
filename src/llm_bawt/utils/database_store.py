@@ -34,6 +34,8 @@ class DatabaseStore:
     _pending: Engine | None = None
     _preparing_thread: int | None = None
     _retry_at: float = 0.0
+    # Announces changes to open windows; set by the stores that publish them.
+    events: Any = None
     # Why ``engine`` is None although a database is configured.
     init_error: str | None = None
 
@@ -109,3 +111,22 @@ class DatabaseStore:
         """Raise when a configured database is not ready for this store."""
         if self.engine is None and self.init_error is not None:
             raise StoreUnavailable(f"{self.store_label} database is unavailable")
+
+
+class StorePart:
+    """One subject's queries on a ``DatabaseStore``'s engine.
+
+    It asks the store for the engine on every use, because a store that is
+    still waiting for its database gets one later.
+    """
+
+    def __init__(self, store: DatabaseStore) -> None:
+        self._store = store
+
+    @property
+    def engine(self) -> Engine | None:
+        return self._store.engine
+
+    @property
+    def events(self) -> Any:
+        return self._store.events

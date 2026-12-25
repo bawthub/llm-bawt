@@ -188,7 +188,7 @@ def _delivery_claim(deliveries, claimed):
 def _approval_reservation(store, approvals, bot, request_id):
     """An approval continuation claimed and holding a reservation on ``bot``."""
     row = _mcp_claim(approvals, request_id=request_id)
-    fence = approvals.continuation_claim_fence(row.id, row.continuation_claim_token)
+    fence = approvals.mcp.continuation_claim_fence(row.id, row.continuation_claim_token)
     turn_id = f"turn-approval-{uuid.uuid4().hex}"
     store.reserve_idle_turn(turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="c",
                             request_json={"admission": "idle_only"},
@@ -494,7 +494,7 @@ def test_activation_locks_approvals_in_id_order_like_the_operator_purge(gated):
         members = _members(store, outcomes["gate"].gate.id)
         assert {members[t]["disposition"] for t in (low_turn, high_turn)} == {"revoked_unstarted"}
         for row in (low, high):
-            returned = approvals.get_request(row.id)
+            returned = approvals.requests.get_request(row.id)
             assert (returned.continuation_state, returned.continuation_claim_token) == ("pending", None)
     finally:
         with store.engine.begin() as conn:
@@ -540,21 +540,21 @@ def test_b4_held_approval_refunds_and_reclaims_after_thaw(gated):
         member = _members(store, gate.gate.id)[turn_id]
         assert (member["disposition"], member["producer_kind"], member["producer_id"]) == (
             "revoked_unstarted", "approval", row.id)
-        held = approvals.get_request(row.id)
+        held = approvals.requests.get_request(row.id)
         assert held.continuation_state == "pending" and held.continuation_claim_token is None
         assert held.continuation_attempts == attempts - 1
         assert store.get_turn(turn_id) is None
 
         with store.engine.begin() as conn:
             release_gates(conn, owner_id=owner_id)
-        approvals_row = approvals.claim_continuation(row.id, lease_seconds=0)
+        approvals_row = approvals.mcp.claim_continuation(row.id, lease_seconds=0)
         assert approvals_row.continuation_claim_token not in (None, row.continuation_claim_token)
         store.reserve_idle_turn(
             turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="c",
             request_json={"admission": "idle_only"}, trigger_message_id=str(uuid.uuid4()),
             assistant_message_id=str(uuid.uuid4()),
             owner=approvals_row.continuation_claim_token,
-            fence=approvals.continuation_claim_fence(row.id, approvals_row.continuation_claim_token),
+            fence=approvals.mcp.continuation_claim_fence(row.id, approvals_row.continuation_claim_token),
         )
         assert store.get_turn(turn_id).status == "reserved"
     finally:

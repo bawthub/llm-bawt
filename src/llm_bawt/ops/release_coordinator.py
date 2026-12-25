@@ -638,7 +638,7 @@ class ReleaseCoordinator:
             raise ValueError("release parent job is missing or not a release")
         if canonical_json(_loads(parent.invocation_snapshot_json)) != canonical_json(snapshot):
             raise ValueError("parent release approval snapshot differs from the running job")
-        request = self._approvals().get_request(parent.approval_request_id) if parent.approval_request_id else None
+        request = self._approvals().requests.get_request(parent.approval_request_id) if parent.approval_request_id else None
         if (request is None or request.status != REQ_APPROVED or request.operations_snapshot_json is None
                 or canonical_json(_loads(request.operations_snapshot_json)) != canonical_json(snapshot)
                 or request.user_id != parent.caller_user_id or request.turn_id != parent.caller_turn_id):

@@ -7,13 +7,13 @@ from hashlib import sha256
 from typing import Any
 
 from sqlalchemy import func, inspect, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .events import append_approval_transition
-from .mcp_store import McpApprovalStoreMixin
 from .ops_revision import invalidate_request
 from ..utils.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
-from .orchestration_store import OrchestrationApprovalStoreMixin
+from ..utils.database_store import StorePart
 from .models import (
     ApprovalPersistError,
     ApprovalStoreUnavailable,
@@ -21,6 +21,7 @@ from .models import (
     CONT_NOT_NEEDED,
     CONT_PENDING,
     KIND_HARNESS,
+    KIND_ORCHESTRATION,
     REQ_APPROVED,
     REQ_CANCELLED,
     REQ_DENIED,
@@ -41,8 +42,8 @@ def _continuation_id(request_id):
     return "approval-cont-" + sha256(request_id.encode()).hexdigest()[:32]
 
 
-class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStoreMixin):
-    """Generic request audit plus legacy harness continuation persistence."""
+class ApprovalRequests(StorePart):
+    """Every kind of request: reading, resolving, and the ones a harness or the server records."""
 
     def record_request(
         self,
@@ -108,7 +109,7 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
                 )
                 session.add(row)
                 session.flush()
-                append_approval_transition(getattr(self, "events", None), session.connection(), row)
+                append_approval_transition(self.events, session.connection(), row)
                 session.commit()
                 session.refresh(row)
                 return row
@@ -116,6 +117,95 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
             raise
         except Exception as exc:  # noqa: BLE001
             raise ApprovalPersistError.for_insert("approval request", request_id, exc) from None
+
+    def record_orchestration_request(
+        self,
+        *,
+        request_id: str,
+        bot_id: str,
+        user_id: str,
+        turn_id: str,
+        backend: str,
+        tool_name: str,
+        tool_arguments: dict[str, Any],
+        subject: str,
+        grant_key: str,
+        severity: str,
+        prompt: str,
+        operations_snapshot: dict[str, Any] | None = None,
+        caller_context: dict[str, Any] | None = None,
+        session_key: str | None = None,
+    ) -> tuple[ToolApprovalRequest, bool]:
+        """Record a decision the server itself asks for (TASK-1030).
+
+        Returns ``(row, created)``; an existing id is returned unchanged.
+
+        The request grants nothing and continues no agent turn, so its
+        ``grant_state`` is ``not_applicable`` and nobody owns a continuation.
+        The coordinator reads the decision and acts on it.
+
+        The stored row is authoritative: a coordinator that crashed after the
+        insert and recomputed its arguments must act on what the operator saw,
+        not on the recomputation. Raises ``ApprovalPersistError`` when the
+        request cannot be durably committed.
+        """
+        if self.engine is None:
+            raise ApprovalPersistError(
+                f"approval store has no DB engine; cannot persist request {request_id}"
+            )
+        try:
+            with Session(self.engine) as session:
+                existing = session.get(ToolApprovalRequest, request_id)
+                if existing is not None:
+                    return existing, False
+                row = ToolApprovalRequest(
+                    id=request_id,
+                    bot_id=bot_id,
+                    user_id=user_id,
+                    turn_id=turn_id,
+                    session_key=session_key or None,
+                    backend=backend,
+                    tool_name=tool_name,
+                    tool_arguments_json=json.dumps(
+                        tool_arguments, ensure_ascii=False, sort_keys=True, default=str
+                    ),
+                    subject=subject,
+                    grant_key=grant_key,
+                    policy_id=None,
+                    severity=severity,
+                    prompt=prompt,
+                    status=REQ_PENDING,
+                    request_kind=KIND_ORCHESTRATION,
+                    continuation_owner="none",
+                    grant_state="not_applicable",
+                    operations_snapshot_json=json.dumps(
+                        operations_snapshot, ensure_ascii=False, sort_keys=True, default=str
+                    )
+                    if operations_snapshot is not None
+                    else None,
+                    caller_context_json=json.dumps(caller_context, sort_keys=True, default=str)
+                    if caller_context
+                    else None,
+                )
+                session.add(row)
+                session.flush()
+                append_approval_transition(self.events, session.connection(), row)
+                session.commit()
+                session.refresh(row)
+                return row, True
+        except IntegrityError:
+            # A concurrent recorder won the insert; theirs is authoritative.
+            with Session(self.engine) as session:
+                existing = session.get(ToolApprovalRequest, request_id)
+            if existing is None:
+                raise ApprovalPersistError(
+                    f"orchestration request {request_id} conflicted but is missing"
+                ) from None
+            return existing, False
+        except ApprovalPersistError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ApprovalPersistError.for_insert("orchestration request", request_id, exc) from None
 
     def get_request(self, request_id: str) -> ToolApprovalRequest | None:
         if self.engine is None:
@@ -188,7 +278,7 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
                         operation = session.exec(select(OpsOperation).where(
                             OpsOperation.slug == slug,
                         ).with_for_update()).first()
-                        invalidate_request(session, row, operation, getattr(self, "events", None))
+                        invalidate_request(session, row, operation, self.events)
             values = dict(
                 status=status,
                 resolved_at=_utcnow(),
@@ -211,7 +301,7 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
             )
             if changed.rowcount == 1:
                 row = session.get(ToolApprovalRequest, request_id)
-                append_approval_transition(getattr(self, "events", None), session.connection(), row)
+                append_approval_transition(self.events, session.connection(), row)
                 if is_approved_ops_run(row):
                     # The ops reconciler admits approved ops_run rows: wake it on commit.
                     notify_in_transaction(session.connection(), f"approval:{request_id}",

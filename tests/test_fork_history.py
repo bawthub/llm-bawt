@@ -11,6 +11,8 @@ from llm_bawt.models.message import Message
 from llm_bawt.service import history_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 
+from tests.storage_stub import storage_stub
+
 
 def msg(mid, role, ts, sid="parent", content=None):
     return Message(role=role, content=content or mid, timestamp=ts, db_id=mid, session_id=sid)
@@ -194,7 +196,7 @@ async def test_fork_create_checks_the_fork_point_and_keeps_the_parent_active(
 
     from llm_bawt.service.routes import sessions
 
-    storage = SimpleNamespace(
+    storage = storage_stub(
         get_session=AsyncMock(return_value={"id": "parent", "bot_id": "b", "user_id": "u"}),
         get_message_by_id=AsyncMock(return_value=point),
         rotate_session=AsyncMock(),
@@ -209,12 +211,12 @@ async def test_fork_create_checks_the_fork_point_and_keeps_the_parent_active(
     expect_ok = ok or (named is None and point and point["session_id"] == "elsewhere")
     if expect_ok:
         assert (await sessions.create_session(body=body, bot_id="b", user="u")).session_id == "fork"
-        meta = storage.create_inactive_session.call_args.kwargs["session_metadata"]
+        meta = storage.sessions.create_inactive_session.call_args.kwargs["session_metadata"]
         assert meta["forked_from"] == {"session_id": point["session_id"],
                                        "at_message_id": point.get("id", "m1")}
-        storage.rotate_session.assert_not_called()
+        storage.sessions.rotate_session.assert_not_called()
     else:
         with pytest.raises(HTTPException) as exc:
             await sessions.create_session(body=body, bot_id="b", user="u")
         assert exc.value.status_code == 422
-        storage.create_inactive_session.assert_not_called()
+        storage.sessions.create_inactive_session.assert_not_called()

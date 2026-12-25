@@ -264,7 +264,7 @@ def _enrich_call_approvals(calls: list[dict]) -> None:
     if not ids:
         return
     try:
-        resolutions = get_tool_approval_policy_store(get_service().config).bot_resolutions(ids)
+        resolutions = get_tool_approval_policy_store(get_service().config).requests.bot_resolutions(ids)
     except Exception as exc:
         log.warning("Tool-call approval resolver enrichment failed: %s", exc)
         return

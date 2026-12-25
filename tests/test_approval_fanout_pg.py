@@ -178,7 +178,7 @@ def test_a_card_decided_before_its_notice_ran_withdraws_it(fan):
     request_id = fan.card()
     fan.pump.run_pass()
     [notice] = _notices(fan)
-    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     fan.pump.run_pass()
@@ -193,7 +193,7 @@ def test_a_seen_notice_gets_one_steer_only_follow_up_without_the_reason(fan):
     fan.pump.run_pass()
     [notice] = _notices(fan)
     _deliver(fan, notice["id"])
-    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     fan.pump.run_pass()
@@ -265,7 +265,7 @@ def test_a_notice_fenced_at_claim_after_the_decision_gets_no_follow_up(fan):
     request_id = fan.card()
     fan.pump.run_pass()
     [notice] = _notices(fan)
-    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     assert _claim(fan, HOLDER) is None      # fenced before the pump saw the decision
@@ -329,7 +329,7 @@ def test_a_requeued_notice_withdrawn_ends_its_unstarted_turn(fan, withdrawn_by, 
     fan.pump.run_pass()
     claimed = _requeued(fan, HOLDER)
     assert _turn(fan, claimed.turn_id).status == "reserved"
-    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     if withdrawn_by == "claim_fence":

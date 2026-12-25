@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 
 from .events import append_approval_transition
 from ..utils.commit_wake import notify_in_transaction
+from ..utils.database_store import StorePart
 from .models import (
     ApprovalDuplicatePending,
     ApprovalPersistError,
@@ -262,7 +263,7 @@ def _still_held(exclude: Any, row_id: str, stamp: Any) -> bool:
     return row_id in exclude
 
 
-class McpApprovalStoreMixin:
+class McpApprovals(StorePart):
     """Persist fenced MCP execution and server-owned continuation state."""
 
     def record_mcp_request(
@@ -403,8 +404,8 @@ class McpApprovalStoreMixin:
                 )
                 session.add(row)
                 session.flush()
-                supersede_pending(session, row, target, getattr(self, "events", None))
-                append_approval_transition(getattr(self, "events", None), session.connection(), row)
+                supersede_pending(session, row, target, self.events)
+                append_approval_transition(self.events, session.connection(), row)
                 session.commit()
                 session.refresh(row)
                 return _mcp_record_result(row, True, with_created)

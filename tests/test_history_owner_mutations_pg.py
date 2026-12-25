@@ -6,8 +6,8 @@ from sqlalchemy import text
 
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.memory.postgresql import PostgreSQLShortTermManager, PARENT_TABLES, partition_name
-from llm_bawt.memory.storage import MemoryStorage
 from tests.pg_isolation import require_test_db_config
+from tests.storage_stub import unconnected_storage
 
 pytestmark = pytest.mark.integration
 
@@ -33,9 +33,9 @@ def owners(private_app_pg):
                 VALUES (:id, :bot, :role, :content, :ts, :sid, 'bot', :bot)"""),
                 {"id": str(uuid.uuid4()), "bot": bot, "role": role, "content": label,
                  "ts": timestamp, "sid": session})
-    storage = MemoryStorage.__new__(MemoryStorage)
+    storage = unconnected_storage()
     storage.get_short_term_manager = lambda *a, **kw: manager
-    storage._get_backend = lambda *a, **kw: backend
+    storage.get_backend = lambda *a, **kw: backend
     storage.hydrate_message_authors = lambda rows, **kw: rows
     yield bot, manager, storage
     with backend.engine.begin() as conn:

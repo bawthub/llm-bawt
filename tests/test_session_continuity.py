@@ -17,6 +17,8 @@ from llm_bawt.memory.history import HistoryManager
 from llm_bawt.service.routes import session_continuity as routes
 from llm_bawt.service.routes import sessions
 
+from tests.storage_stub import storage_stub
+
 
 def payload():
     return [
@@ -114,7 +116,7 @@ def client(database, monkeypatch):
         with database.connect() as conn:
             row = conn.execute(text("SELECT * FROM sessions WHERE id=:id"), {"id": session_id}).mappings().first()
         return {**row, "started_at": "2026-10-01T01:00:00+00:00", "session_metadata": json.loads(row["session_metadata"])} if row else None
-    storage = SimpleNamespace(engine=database, get_session=get_session)
+    storage = storage_stub(engine=database, get_session=get_session)
     monkeypatch.setattr(routes, "get_storage", lambda: storage)
     monkeypatch.setattr(sessions, "get_storage", lambda: storage)
     monkeypatch.setattr(routes, "get_effective_bot_id", lambda value: value)

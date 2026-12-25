@@ -22,7 +22,7 @@ def snapshot():
 
 
 def record(store, number, *, snap=None, **kwargs):
-    return store.record_mcp_request(**_mcp_req(
+    return store.mcp.record_mcp_request(**_mcp_req(
         request_id=f"singleton-{number}", tool_use_id=f"toolu_singleton-{number}",
         invocation_hash=f"{number:064x}", bot_id="fixture-owner", user_id="fixture-user",
         session_key="fixture-owner:fixture-user",
@@ -37,19 +37,19 @@ def test_new_invocation_supersedes_old_pending_card_and_only_one_is_counted():
     new["resolved_args"]["expected_sha"] = "new"
     new["resolved_args"]["release_task"] = "TASK-new"
     second = record(store, 2, snap=new)
-    old = store.get_request(first.id)
+    old = store.requests.get_request(first.id)
     assert old.status == REQ_SUPERSEDED
     assert old.execution_state == EXEC_SKIPPED
     assert old.continuation_state == CONT_PENDING
     assert old.result_is_error is False
     assert json.loads(old.result_json)["superseded_by"] == second.id
     assert second.id in old.resolution_message
-    assert store.count_requests(status=REQ_PENDING, user_id="fixture-user") == 1
-    assert store.get_request(second.id).status == REQ_PENDING
-    assert store.find_admittable_ops_requests() == []
-    store.resolve_request(first.id, status=REQ_APPROVED)
-    assert store.get_request(first.id).status == REQ_SUPERSEDED
-    assert store.claim_mcp_execution(first.id) is None
+    assert store.requests.count_requests(status=REQ_PENDING, user_id="fixture-user") == 1
+    assert store.requests.get_request(second.id).status == REQ_PENDING
+    assert store.mcp.find_admittable_ops_requests() == []
+    store.requests.resolve_request(first.id, status=REQ_APPROVED)
+    assert store.requests.get_request(first.id).status == REQ_SUPERSEDED
+    assert store.mcp.claim_mcp_execution(first.id) is None
 
 
 def test_retry_of_existing_card_never_supersedes_its_successor():
@@ -57,28 +57,28 @@ def test_retry_of_existing_card_never_supersedes_its_successor():
     record(store, 1)
     record(store, 2)
     record(store, 1)
-    assert store.get_request("singleton-2").status == REQ_PENDING
-    assert store.get_request("singleton-1").status == REQ_SUPERSEDED
+    assert store.requests.get_request("singleton-2").status == REQ_PENDING
+    assert store.requests.get_request("singleton-1").status == REQ_SUPERSEDED
 
 
 def test_exact_duplicate_still_refuses_without_mutating_pending_card():
     store = _store()
     record(store, 1)
     with pytest.raises(ApprovalDuplicatePending):
-        store.record_mcp_request(**_mcp_req(
+        store.mcp.record_mcp_request(**_mcp_req(
             request_id="duplicate", invocation_hash=f"{1:064x}",
             bot_id="fixture-owner", user_id="fixture-user",
             session_key="fixture-owner:fixture-user", operations_snapshot=snapshot(),
         ))
-    assert store.get_request("singleton-1").status == REQ_PENDING
+    assert store.requests.get_request("singleton-1").status == REQ_PENDING
 
 
 def test_approved_card_is_not_replaced():
     store = _store()
     first = record(store, 1)
-    store.resolve_request(first.id, status=REQ_APPROVED)
+    store.requests.resolve_request(first.id, status=REQ_APPROVED)
     record(store, 2)
-    assert store.get_request(first.id).status == REQ_APPROVED
+    assert store.requests.get_request(first.id).status == REQ_APPROVED
 
 
 @pytest.mark.parametrize("change", ["not_singleton", "different_target", "different_op", "unknown_action"])
@@ -96,27 +96,27 @@ def test_nonexclusive_or_different_targets_do_not_replace(change):
         first["spec"]["action"] = new["spec"]["action"] = "unknown"
     record(store, 1, snap=first)
     record(store, 2, snap=new)
-    assert store.count_requests(status=REQ_PENDING) == 2
+    assert store.requests.count_requests(status=REQ_PENDING) == 2
 
 
 def test_other_user_and_non_ops_tool_are_never_replaced():
     store = _store()
-    store.record_mcp_request(**_mcp_req(
+    store.mcp.record_mcp_request(**_mcp_req(
         request_id="other-user", user_id="fixture-other-user", operations_snapshot=snapshot(),
     ))
     record(store, 1, tool_name="fixture_tool")
     record(store, 2)
-    assert store.count_requests(status=REQ_PENDING) == 3
+    assert store.requests.count_requests(status=REQ_PENDING) == 3
 
 
 def test_different_requesters_same_user_target_replace_pending_card():
     store = _store()
     record(store, 1)
-    store.record_mcp_request(**_mcp_req(
+    store.mcp.record_mcp_request(**_mcp_req(
         request_id="other-requester", bot_id="fixture-other", user_id="fixture-user",
         operations_snapshot=snapshot(),
     ))
-    assert store.get_request("singleton-1").status == REQ_SUPERSEDED
+    assert store.requests.get_request("singleton-1").status == REQ_SUPERSEDED
 
 
 def test_restart_targets_use_resolved_argument_not_invocation_identity():
@@ -130,9 +130,9 @@ def test_restart_targets_use_resolved_argument_not_invocation_identity():
     record(store, 1, snap=first)
     record(store, 2, snap=second)
     record(store, 3, snap=first)
-    assert store.get_request("singleton-1").status == REQ_SUPERSEDED
-    assert store.get_request("singleton-2").status == REQ_PENDING
-    assert store.get_request("singleton-3").status == REQ_PENDING
+    assert store.requests.get_request("singleton-1").status == REQ_SUPERSEDED
+    assert store.requests.get_request("singleton-2").status == REQ_PENDING
+    assert store.requests.get_request("singleton-3").status == REQ_PENDING
 
 
 def test_superseded_outbox_result_repairs_original_tool_card():
@@ -141,9 +141,9 @@ def test_superseded_outbox_result_repairs_original_tool_card():
     store = _store()
     record(store, 1)
     record(store, 2)
-    old = store.get_request("singleton-1")
+    old = store.requests.get_request("singleton-1")
     assert _admission_card_result(old)["superseded_by"] == "singleton-2"
-    assert old.id in [row.id for row in store.find_pending_continuations()]
+    assert old.id in [row.id for row in store.mcp.find_pending_continuations()]
     from llm_bawt.approvals.ops_supersede import superseded_by
 
     assert [row.id for row in superseded_by(store, "singleton-2")] == [old.id]
@@ -165,8 +165,8 @@ def test_failed_new_insert_rolls_back_its_supersession(monkeypatch):
     monkeypatch.setattr(replacements, "supersede_pending", fail_after_supersession)
     with pytest.raises(ApprovalPersistError):
         record(store, 2)
-    assert store.get_request("singleton-1").status == REQ_PENDING
-    assert store.get_request("singleton-2") is None
+    assert store.requests.get_request("singleton-1").status == REQ_PENDING
+    assert store.requests.get_request("singleton-2") is None
 
 
 @pytest.mark.parametrize("value", [None, [], {"execution": []}, {"execution": {"max_concurrent": True}}])

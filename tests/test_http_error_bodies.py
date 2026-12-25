@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from llm_bawt.service.http_errors import install_error_handlers, internal_error
 from llm_bawt.service.routes import history_search
 from llm_bawt.service.routes.memory import get_memory_stats
+from tests.storage_stub import storage_stub
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1] / "src" / "llm_bawt" / "service"
 DELIVERY_ROOT = SERVICE_ROOT.with_name("delivery")
@@ -161,7 +162,7 @@ def test_history_search_failure_hides_db_details(monkeypatch):
         raise RuntimeError(LEAK)
 
     monkeypatch.setattr("llm_bawt.memory.storage.get_storage",
-                        lambda: SimpleNamespace(search_messages_operator=fail))
+                        lambda: storage_stub(search_messages_operator=fail))
     app = FastAPI()
     app.include_router(history_search.router)
     with TestClient(app) as client:

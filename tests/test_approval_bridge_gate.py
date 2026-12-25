@@ -566,7 +566,7 @@ def test_backend_record_request_preserves_key_and_grant_roundtrip():
     # or inherited DB settings can create a live connection during collection.
     path = _ROOT / "src/llm_bawt/approvals/request_store.py"
     store_class = next(n for n in ast.parse(path.read_text()).body
-                       if isinstance(n, ast.ClassDef) and n.name == "ApprovalRequestStoreMixin")
+                       if isinstance(n, ast.ClassDef) and n.name == "ApprovalRequests")
     method = next(n for n in store_class.body if isinstance(n, ast.FunctionDef) and n.name == "record_request")
     rows = {}
 
@@ -609,7 +609,7 @@ def test_backend_record_request_preserves_key_and_grant_roundtrip():
     legacy = evaluate_policies(b._policy_bundle.policies, "claude-code", "Bash", original)
     assert legacy.grant_key == grant_key("claude-code", "Bash", legacy.subject)
     for request_id, key in (("exact", decision.grant_key), ("legacy", legacy.grant_key)):
-        row = namespace["record_request"](types.SimpleNamespace(engine=object()),
+        row = namespace["record_request"](types.SimpleNamespace(engine=object(), events=None),
             request_id=request_id, bot_id="b", user_id="u", turn_id="origin", backend="claude-code",
             tool_name="Bash", tool_arguments=original, subject=decision.subject, grant_key=key,
             policy_id="req1", severity="high", prompt="Approve?", session_key="s")

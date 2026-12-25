@@ -18,7 +18,7 @@ def request_invocation(ops, approvals, envelope) -> dict:
     arguments = invocation.arguments
     if not ops_run_arguments_valid(arguments):
         raise OpsDispatchError("args_invalid", "ops_run accepts only operation, args and idempotency_key")
-    existing = approvals.get_request(invocation.request_id)
+    existing = approvals.requests.get_request(invocation.request_id)
     if existing is not None:
         if (existing.tool_name != "ops_run" or existing.invocation_hash != invocation.invocation_hash
                 or json.loads(existing.caller_context_json) != invocation.caller.model_dump()
@@ -40,7 +40,7 @@ def request_invocation(ops, approvals, envelope) -> dict:
         raise OpsDispatchError("gpu_handoff_required",
                                f"only a GPU handoff can run service {service!r}; no approval was created")
     caller = invocation.caller
-    row, created = approvals.record_mcp_request(
+    row, created = approvals.mcp.record_mcp_request(
         request_id=invocation.request_id, tool_use_id=caller.tool_use_id,
         mcp_server="bawthub", bot_id=caller.bot_id, user_id=caller.user_id,
         turn_id=caller.turn_id, backend=caller.backend, tool_name="ops_run",

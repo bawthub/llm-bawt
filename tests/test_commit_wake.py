@@ -110,7 +110,7 @@ def test_continuation_loop_sleeps_until_the_next_retry_is_due(monkeypatch):
         return set()
 
     monkeypatch.setattr(approval_continuations, "dispatch_due_continuations_once", once)
-    store = SimpleNamespace(seconds_until_next_continuation=lambda **_: 0.1)
+    store = SimpleNamespace(mcp=SimpleNamespace(seconds_until_next_continuation=lambda **_: 0.1))
 
     async def main():
         service = ServiceStub(_commit_wake_hub=WakeHub())
@@ -161,6 +161,7 @@ class _ContinuationStore:
         self.parked = set(parked)
         self.finds = 0
         self.dispatched = []
+        self.mcp = self
 
     def find_pending_continuations(self, *, limit, exclude_ids=()):
         self.finds += 1

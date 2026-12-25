@@ -13,15 +13,14 @@ from sqlmodel import Session, create_engine
 from llm_bawt.approvals.models import (
     EXEC_FAILED, EXEC_PENDING, EXEC_SKIPPED, EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalRequest,
 )
-from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.service_auth import require_service_token
-from tests.approval_tables import create_approval_tables
+from tests.approval_tables import create_approval_tables, unprepared_approval_store
 
 
 def _store():
-    store = object.__new__(ToolApprovalPolicyStore)
+    store = unprepared_approval_store()
     store.engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -96,7 +95,7 @@ class FakeMcp:
 
 
 def persisted_bot(store, request_id):
-    return store.get_request(request_id).bot_id
+    return store.requests.get_request(request_id).bot_id
 
 
 # A generic (non-ops) approved MCP tool: the app executes it in-process.
@@ -109,7 +108,7 @@ def _record(store, *, continuation_capable=True, invocation_hash=None, tool_name
     args = OPS_ARGS if tool_name == "ops_run" else GENERIC_ARGS
     extra = {} if tool_name == "ops_run" else {
         "operations_snapshot": None, "subject": "title=Ship it", "prompt": "Create task?"}
-    return store.record_mcp_request(**_mcp_req(
+    return store.mcp.record_mcp_request(**_mcp_req(
         tool_name=tool_name,
         tool_arguments=args,
         continuation_capable=continuation_capable,
@@ -136,7 +135,7 @@ def test_approve_executes_stored_call_once_and_persists_actual_result(monkeypatc
     monkeypatch.setattr(registry, "mcp", fake)
 
     first = _run(store, row)
-    second = _run(store, store.get_request(row.id))
+    second = _run(store, store.requests.get_request(row.id))
 
     assert len(fake.calls) == 1
     name, public_args = fake.calls[0]
@@ -156,7 +155,7 @@ def test_approve_executes_stored_call_once_and_persists_actual_result(monkeypatc
     assert first["server_dispatched"] is True
     assert second["already_resolved"] is True
     assert second["result"] == first["result"]
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.status == REQ_APPROVED
     assert persisted.execution_attempts == 1
 
@@ -240,7 +239,7 @@ def test_approved_ops_run_records_decision_only_and_never_executes(monkeypatch):
     monkeypatch.setattr(registry, "mcp", fake)
 
     first = _run(store, row)
-    second = _run(store, store.get_request(row.id))
+    second = _run(store, store.requests.get_request(row.id))
 
     assert fake.calls == []
     for response in (first, second):
@@ -251,15 +250,15 @@ def test_approved_ops_run_records_decision_only_and_never_executes(monkeypatch):
         assert "result" not in response
         assert response["server_dispatched"] is False
     assert first["already_resolved"] is False and second["already_resolved"] is True
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.status == REQ_APPROVED
     assert persisted.execution_attempts == 0 and persisted.result_json is None
-    assert [r.id for r in store.find_admittable_ops_requests()] == [row.id]
+    assert [r.id for r in store.mcp.find_admittable_ops_requests()] == [row.id]
     # The admitted result is then reported through the same contract.
-    completed = store.complete_mcp_execution(
+    completed = store.mcp.complete_mcp_execution(
         row.id, result_json=json.dumps({"status": "failed", "error": "[admission_expired] x"}),
         is_error=True, error="[admission_expired] x",
-        claim_token=store.claim_mcp_execution(row.id).execution_claim_token)
+        claim_token=store.mcp.claim_mcp_execution(row.id).execution_claim_token)
     stored = routes._stored_mcp_resolution(completed)
     assert stored["ok"] is False and stored["result"]["error"] == "[admission_expired] x"
     assert "awaiting_admission" not in stored
@@ -322,7 +321,7 @@ def test_deny_never_executes_and_stores_refusal(monkeypatch):
         current.continuation_capable = False
         session.add(current)
         session.commit()
-    row = store.get_request(row.id)
+    row = store.requests.get_request(row.id)
     fake = FakeMcp()
     from llm_bawt.mcp_server import registry
     monkeypatch.setattr(registry, "mcp", fake)
@@ -374,9 +373,9 @@ def test_hash_mismatch_fails_without_invoking(monkeypatch):
 def test_live_execution_claim_cannot_be_taken_twice():
     store = _store()
     row = _record(store)
-    store.resolve_request(row.id, status=REQ_APPROVED)
-    first = store.claim_mcp_execution(row.id, lease_seconds=60)
-    second = store.claim_mcp_execution(row.id, lease_seconds=60)
+    store.requests.resolve_request(row.id, status=REQ_APPROVED)
+    first = store.mcp.claim_mcp_execution(row.id, lease_seconds=60)
+    second = store.mcp.claim_mcp_execution(row.id, lease_seconds=60)
     assert first is not None
     assert second is None
     assert first.execution_attempts == 1

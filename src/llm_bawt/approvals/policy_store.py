@@ -23,7 +23,8 @@ from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 from ..utils.schema import SchemaBootstrapGuard
 
-from .request_store import ApprovalRequestStoreMixin
+from .mcp_store import McpApprovals
+from .request_store import ApprovalRequests
 from .defaults import (
     _DEFAULT_POLICIES,
     _STABLE_SHELL_DEFAULT_POLICIES,
@@ -55,8 +56,8 @@ def _default_allow(action: str, policy_id: str | None, outcome: str | None = Non
     return action == "allow" and not policy_id and outcome in (None, "allow")
 
 
-class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
-    """DB access for approval policies + request audit log."""
+class ToolApprovalPolicyStore(DatabaseStore):
+    """Approval policies and the audit log; ``requests`` and ``mcp`` hold the requests."""
 
     store_label = "Tool approval policies"
     _schema_guard = SchemaBootstrapGuard()
@@ -69,6 +70,8 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
         """
         self.config = config
         self.events: SystemEventEmitter | None = None
+        self.requests = ApprovalRequests(self)
+        self.mcp = McpApprovals(self)
         self._open(config, engine)
 
     def _prepare(self) -> None:

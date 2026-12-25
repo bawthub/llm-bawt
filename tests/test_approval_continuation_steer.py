@@ -89,7 +89,7 @@ def test_busy_target_gets_one_steer_only_delivery_and_no_turn():
     assert sent["payload"]["session_id"] is None
     assert '"job_id": "job-1"' in sent["message"]
     assert service.dispatcher.announced == ["d-1"]
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.continuation_state == CONT_PENDING
     assert "waiting for idle target" in persisted.continuation_last_error
 
@@ -103,7 +103,7 @@ def test_started_steer_marks_delivered_without_a_second_turn():
 
     assert service.requests == []
     assert service._turn_log_store.reservations == []
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def _never_reached(status):
@@ -120,7 +120,7 @@ def test_only_a_steer_proven_never_sent_falls_back_to_the_idle_turn():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert len(service.requests) == 1
-        assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+        assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_live_steer_blocks_the_idle_turn_even_when_target_is_idle():
@@ -139,7 +139,7 @@ def test_live_steer_blocks_the_idle_turn_even_when_target_is_idle():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert service.requests == [] and service._turn_log_store.reservations == []
-        persisted = store.get_request(row.id)
+        persisted = store.requests.get_request(row.id)
         assert persisted.continuation_state == CONT_PENDING
         assert "not settled" in persisted.continuation_last_error
 
@@ -158,7 +158,7 @@ def test_uncertain_or_accepted_then_ended_steer_is_never_resent():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert service.requests == []
-        assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+        assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_accepted_steer_that_never_started_settles_once_stale():
@@ -173,7 +173,7 @@ def test_accepted_steer_that_never_started_settles_once_stale():
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
     assert service.requests == []
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_stale_generation_start_does_not_count():
@@ -191,7 +191,7 @@ def test_steer_enqueue_failure_keeps_the_idle_path():
 
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.continuation_state == CONT_PENDING
     assert "waiting for idle target" in persisted.continuation_last_error
 

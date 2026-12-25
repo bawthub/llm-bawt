@@ -86,7 +86,7 @@ def test_an_approval_card_never_names_another_bot():
     with pytest.raises(tool_gates.GateRefused, match="caller_mismatch"):
         tool_gates.record_gate(store, "email_send", {"bot_id": "other", "to": ["friend@example.org"], "body": "b"},
                                {"bot_id": "helper"})
-    store.record_mcp_request.assert_not_called()
+    store.mcp.record_mcp_request.assert_not_called()
 
 
 def test_no_user_is_never_invented():

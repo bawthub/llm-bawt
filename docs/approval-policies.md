@@ -5,7 +5,9 @@
 The app owns policies, immutable revisions, decisions, approval requests, MCP
 execution claims and continuation state. The code is the
 `llm_bawt/approvals` package: `models.py`, `policy_store.py`, `request_store.py`,
-`validation.py` and `defaults.py`, plus the modules that settle MCP and ops requests.
+`mcp_store.py`, `validation.py` and `defaults.py`, plus the modules that settle ops requests.
+The store's `requests` part reads, records and resolves requests; its `mcp` part owns MCP
+execution claims and continuations.
 The pure matcher is `agent_bridge/approval.py`.
 
 - First-party bawthub MCP tools are gated at the app MCP server. The Claude hook

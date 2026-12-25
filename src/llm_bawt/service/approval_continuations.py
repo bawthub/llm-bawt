@@ -165,7 +165,7 @@ def _continuation_identity(row):
 def validate_approval_continuation_claim(service, request, claim, *, store=None):
     """Reuse existing deterministic transport fields, gated by a Python-only claim."""
     store = store if store is not None else service._tool_approval_policy_store
-    row = store.get_request(claim[0])
+    row = store.requests.get_request(claim[0])
     if (row is None or row.continuation_state != CONT_DISPATCHING
             or row.continuation_claim_token != claim[1]
             or row.bot_id != request.bot_id or row.user_id != request.user
@@ -186,18 +186,18 @@ async def _send_harness_grant(service, store, row, *, claim_token):
     from .approval_resolution import approval_subscriber as _subscriber
     subscriber = _subscriber()
     if subscriber is None:
-        await asyncio.to_thread(store.set_grant_state, row.id, "failed", "Approval bridge unavailable")
+        await asyncio.to_thread(store.requests.set_grant_state, row.id, "failed", "Approval bridge unavailable")
         raise RuntimeError("Approval bridge unavailable; grant not sent")
-    if not await asyncio.to_thread(store.claim_client_grant, row.id, continuation_claim_token=claim_token):
+    if not await asyncio.to_thread(store.requests.claim_client_grant, row.id, continuation_claim_token=claim_token):
         raise RuntimeError("Approval grant dispatch uncertain; manual reconciliation required")
     try:
         await subscriber.send_approval_grant(
             session_key=row.session_key or "main", grant_key=row.grant_key,
             backend=row.backend, request_id=row.id)
     except Exception as exc:
-        await asyncio.to_thread(store.set_grant_state, row.id, "uncertain", str(exc))
+        await asyncio.to_thread(store.requests.set_grant_state, row.id, "uncertain", str(exc))
         raise
-    await asyncio.to_thread(store.set_grant_state, row.id, "sent")
+    await asyncio.to_thread(store.requests.set_grant_state, row.id, "sent")
     await asyncio.sleep(0.75)
 
 
@@ -258,7 +258,7 @@ async def _renew_unsent_identity(store, turn_store, row):
     if prior is None or not bridge_command_never_sent(prior, require_start_record=True):
         return row
     renewed = await asyncio.to_thread(
-        store.renew_continuation_identity, row.id,
+        store.mcp.renew_continuation_identity, row.id,
         claim_token=row.continuation_claim_token, failed_id=row.continuation_id,
     )
     if renewed is None:
@@ -275,7 +275,7 @@ async def _after_attempt(service, store, row_id: str, identity) -> None:
     worker; both reuse this request id, so their stream keeps its full TTL.
     """
     try:
-        saved = await asyncio.to_thread(store.get_request, row_id)
+        saved = await asyncio.to_thread(store.requests.get_request, row_id)
     except Exception:
         log.warning("Could not read approval continuation id=%s; run stream keeps its TTL",
                     row_id, exc_info=True)
@@ -336,7 +336,7 @@ async def dispatch_mcp_result_continuation(
     async def heartbeat():
         while True:
             await asyncio.sleep(20)
-            if not await asyncio.to_thread(store.renew_continuation_claim, row.id, token):
+            if not await asyncio.to_thread(store.mcp.renew_continuation_claim, row.id, token):
                 raise ContinuationLeaseLost("Approval continuation lease lost")
 
     # One trusted claim fences reservation, consumption (save_turn) and release.
@@ -443,7 +443,7 @@ async def dispatch_mcp_result_continuation(
         if renewal in done:
             await renewal
         await driver
-        await asyncio.to_thread(store.mark_continuation_delivered, row.id, claim_token=token)
+        await asyncio.to_thread(store.mcp.mark_continuation_delivered, row.id, claim_token=token)
         await _after_attempt(service, store, row.id, identity)
     except asyncio.CancelledError:
         raise
@@ -451,7 +451,7 @@ async def dispatch_mcp_result_continuation(
         # Not an attempt, and nothing to steer: the running turn has the result.
         log.info("Approval continuation id=%s: %s; waiting for it to end", row.id, running)
         await asyncio.to_thread(
-            store.defer_continuation_claim,
+            store.mcp.defer_continuation_claim,
             row.id, claim_token=token, reason=str(running), delay_seconds=_admission_wait_delay(row),
         )
     except ContinuationTurnAbandoned as abandoned:
@@ -459,7 +459,7 @@ async def dispatch_mcp_result_continuation(
         # bot may already have acted on the result, so it is never resent.
         log.warning("Approval continuation id=%s failed: %s", row.id, abandoned)
         await asyncio.to_thread(
-            store.mark_continuation_failed,
+            store.mcp.mark_continuation_failed,
             row.id, error=str(abandoned), claim_token=token, max_attempts=0,
         )
         await _after_attempt(service, store, row.id, identity)
@@ -478,7 +478,7 @@ async def dispatch_mcp_result_continuation(
         if delay >= ADMISSION_WAIT_WARN_S:
             log.warning("Approval continuation id=%s still waiting for idle target: %s", row.id, busy)
         await asyncio.to_thread(
-            store.defer_continuation_claim,
+            store.mcp.defer_continuation_claim,
             row.id, claim_token=token, reason=f"waiting for idle target: {busy}",
             delay_seconds=delay,
         )
@@ -489,7 +489,7 @@ async def dispatch_mcp_result_continuation(
                 _release_unstarted, turn_store, identity["inter_bot_turn_id"], admission_claim,
             )
         await asyncio.to_thread(
-            store.mark_continuation_failed, row.id, error=str(error), claim_token=token,
+            store.mcp.mark_continuation_failed, row.id, error=str(error), claim_token=token,
         )
         await _after_attempt(service, store, row.id, identity)
         raise
@@ -502,7 +502,7 @@ async def dispatch_mcp_result_continuation(
 async def recover_approval_requests(store):
     """Recover committed approvals, never blindly replay generic side effects."""
     from .approval_resolution import resolve_mcp_request as _resolve_mcp_request
-    for row in await asyncio.to_thread(store.find_recoverable_mcp_requests):
+    for row in await asyncio.to_thread(store.mcp.find_recoverable_mcp_requests):
         try:
             await _resolve_mcp_request(store, row,
                 outcome={REQ_APPROVED: "approve", REQ_DENIED: "deny", REQ_CANCELLED: "cancel", REQ_RESPONDED: "respond"}.get(row.status, "deny"),
@@ -511,11 +511,11 @@ async def recover_approval_requests(store):
             raise
         except Exception:
             log.exception("Approval execution recovery failed id=%s", row.id)
-    for row in await asyncio.to_thread(store.find_stranded_mcp_results):
-        await asyncio.to_thread(store.enqueue_continuation, row.id)
+    for row in await asyncio.to_thread(store.mcp.find_stranded_mcp_results):
+        await asyncio.to_thread(store.mcp.enqueue_continuation, row.id)
     # Repair the approval-commit / enqueue gap for server-owned harness decisions.
-    for row in await asyncio.to_thread(store.find_stranded_harness_continuations):
-        await asyncio.to_thread(store.prepare_harness_continuation, row.id)
+    for row in await asyncio.to_thread(store.requests.find_stranded_harness_continuations):
+        await asyncio.to_thread(store.requests.prepare_harness_continuation, row.id)
 
 
 async def _deliver_claimed(service, store, claimed, *, result_override, wake, admitting: dict[str, str]) -> None:
@@ -561,7 +561,7 @@ async def dispatch_due_continuations_once(
     batch of parked rows cannot hide a runnable row behind it.
     """
     await recover_approval_requests(store)
-    due = await asyncio.to_thread(store.find_pending_continuations, limit=limit,
+    due = await asyncio.to_thread(store.mcp.find_pending_continuations, limit=limit,
                                   exclude_ids=exclude_ids)
     parked: dict[str, Any] = {}
     behind: set[str] = set()  # bots with a row skipped here: their later rows wait too
@@ -597,7 +597,7 @@ async def dispatch_due_continuations_once(
                 card_result,
             )
         claimed = await asyncio.to_thread(
-            store.claim_continuation, pending.id, lease_seconds=CONTINUATION_LEASE_SECONDS,
+            store.mcp.claim_continuation, pending.id, lease_seconds=CONTINUATION_LEASE_SECONDS,
         )
         if claimed is None:
             continue
@@ -632,7 +632,7 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
                     service, store, deliveries=deliveries, admitting=admitting, wake=wake, exclude_ids=held))
                 if wake is not None:
                     delay = backstop(service, idle_seconds)
-                    due = await asyncio.to_thread(store.seconds_until_next_continuation, exclude_ids=held)
+                    due = await asyncio.to_thread(store.mcp.seconds_until_next_continuation, exclude_ids=held)
                     if due is not None:
                         draining = due <= 0
                         delay = min(delay, max(due, 0.05))

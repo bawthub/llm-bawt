@@ -173,7 +173,7 @@ def check_ops_admission(approvals, now: datetime | None = None) -> dict:
     if approvals is None or approvals.engine is None:
         return health_check("ops.admission", DOWN, "approval store database unavailable")
     now = now or datetime.now(timezone.utc)
-    age = _age_seconds(approvals.oldest_unadmitted_ops_resolved_at(), now)
+    age = _age_seconds(approvals.mcp.oldest_unadmitted_ops_resolved_at(), now)
     if age is None or age <= ADMISSION_STALE_SECONDS:
         return health_check("ops.admission", OK)
     status = DOWN if age > ADMISSION_WINDOW_SECONDS else DEGRADED

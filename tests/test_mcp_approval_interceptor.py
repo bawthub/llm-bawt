@@ -39,6 +39,7 @@ class FakeStore:
         self.policy = policy
         self.order = order
         self.rows = []
+        self.requests = self.mcp = self
 
     def compile_bundle(self):
         policies = [self.policy] if self.policy else []

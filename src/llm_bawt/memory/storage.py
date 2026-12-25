@@ -27,9 +27,9 @@ from llm_bawt.utils.db import get_shared_engine
 from llm_bawt.utils.error_text import store_errors
 from llm_bawt.utils.off_loop import off_loop
 
-from .storage_admin import StorageAdminMixin
-from .storage_search import StorageSearchMixin
-from .storage_sessions import StorageSessionsMixin
+from .storage_admin import HistoryAdmin
+from .storage_search import HistorySearch
+from .storage_sessions import SessionStorage
 
 if TYPE_CHECKING:
     from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
@@ -80,11 +80,12 @@ def _newest_sql(params: dict[str, Any], limit: int | None) -> str:
     return "ORDER BY timestamp DESC LIMIT :limit"
 
 
-class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin):
+class MemoryStorage:
     """Async-friendly wrapper around PostgreSQLMemoryBackend.
     
     Provides the storage layer for MCP memory tools.
-    Each bot_id gets isolated tables automatically.
+    Each bot_id gets isolated tables automatically. Its parts share the cached
+    backends and engine: ``admin``, ``search`` and ``sessions``.
     """
 
     def __init__(self, config: Config | None = None):
@@ -93,13 +94,16 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         self._backends: dict[str, PostgreSQLMemoryBackend] = {}
         self._short_term_managers: dict[str, "PostgreSQLShortTermManager"] = {}
         self._cache_lock = threading.Lock()
+        self.admin = HistoryAdmin(self)
+        self.search = HistorySearch(self)
+        self.sessions = SessionStorage(self)
 
-    def _require_engine(self):
+    def require_engine(self):
         if self.engine is None:
             raise RuntimeError("MemoryStorage requires Postgres credentials")
         return self.engine
 
-    def _get_backend(
+    def get_backend(
         self,
         bot_id: str,
         *,
@@ -124,18 +128,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             )
             return self._backends[bot_id]
 
-    def get_backend(
-        self,
-        bot_id: str,
-        *,
-        provision_schema: bool = False,
-    ) -> PostgreSQLMemoryBackend:
-        """Public access to get or create a backend for the given bot.
-        
-        Used by MemoryClient for raw backend access.
-        """
-        return self._get_backend(bot_id, provision_schema=provision_schema)
-
     def hydrate_message_authors(
         self,
         messages: list[dict[str, Any]],
@@ -145,7 +137,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         """Attach canonical, deterministic-legacy, or unknown author envelopes."""
         from llm_bawt.message_authorship import LegacyAuthorResolver
 
-        engine = self._require_engine()
+        engine = self.require_engine()
         authors = LegacyAuthorResolver(engine).resolve(messages, bot_id=bot_id)
         references = [authors[str(message.get("id") or "")] for message in messages]
         from llm_bawt.entity_presentation import EntityPresentationResolver
@@ -204,7 +196,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         *, authority: MemoryAuthority | None = None,
     ) -> list[Message]:
         """Get recent conversation messages."""
-        backend = self._get_backend(bot_id)
+        backend = self.get_backend(bot_id)
         ownership = authority.scope(bot_id) if authority is not None else None
         
         # Get recent messages
@@ -341,7 +333,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         """How many real bubbles a ``raw`` read of ``roles`` could return."""
         from sqlalchemy import text
 
-        backend = self._get_backend(bot_id)
+        backend = self.get_backend(bot_id)
         clauses, params = _bubble_clauses(bot_id, user_id, roles)
         with backend.engine.connect() as conn:
             return conn.execute(text(
@@ -377,7 +369,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         """
         from sqlalchemy import text
 
-        backend = self._get_backend(bot_id)
+        backend = self.get_backend(bot_id)
         clauses, params = _bubble_clauses(bot_id, user_id, roles)
         if session_id is not None:
             clauses.append("session_id = :session_id")
@@ -429,7 +421,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         """
         from sqlalchemy import text
 
-        backend = self._get_backend(bot_id)
+        backend = self.get_backend(bot_id)
         clauses = ["role = 'summary'"]
         params: dict[str, Any] = {}
         if user_id is not None:  # TASK-1774: only this user's summaries
@@ -476,7 +468,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
     @off_loop
     def clear_all_messages(self, bot_id: str = "default") -> int:
         """Internal operator clear-all; not an ordinary caller-facing tool."""
-        backend = self._get_backend(bot_id, provision_schema=True)
+        backend = self.get_backend(bot_id, provision_schema=True)
         from sqlalchemy import text
 
         try:

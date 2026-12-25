@@ -9,8 +9,9 @@ from unittest.mock import Mock
 import pytest
 
 from llm_bawt.memory import storage_sessions
-from llm_bawt.memory.storage_sessions import StorageSessionsMixin
 from llm_bawt.bot_access import BotAccessError
+
+from tests.storage_stub import unconnected_storage
 
 
 @pytest.mark.parametrize("blocked_stage", ["manager", "query"])
@@ -45,14 +46,16 @@ def test_session_list_allows_other_loop_work_and_keeps_context(monkeypatch, bloc
             }
             return result
 
-        class Storage(StorageSessionsMixin):
-            def get_short_term_manager(self, bot_id):
-                block("manager")
-                assert bot_id == "public_fixture"
-                return SimpleNamespace(list_sessions=query)
+        def get_short_term_manager(bot_id):
+            block("manager")
+            assert bot_id == "public_fixture"
+            return SimpleNamespace(list_sessions=query)
+
+        storage = unconnected_storage()
+        storage.get_short_term_manager = get_short_term_manager
 
         token = marker.set("request_context")
-        pending = asyncio.create_task(Storage().list_sessions(
+        pending = asyncio.create_task(storage.sessions.list_sessions(
             "public_fixture", since=123.0, status="archived", limit=200,
             user_id="owner_fixture", include_deleted=True, query="needle",
         ))
@@ -84,10 +87,10 @@ def test_session_list_allows_other_loop_work_and_keeps_context(monkeypatch, bloc
 
 def test_session_list_propagates_worker_exception(monkeypatch):
     monkeypatch.setattr(storage_sessions, "current_bot_access", lambda: None)
-    storage = StorageSessionsMixin()
+    storage = unconnected_storage()
     storage.get_short_term_manager = Mock(side_effect=RuntimeError("manager failed"))
     with pytest.raises(RuntimeError, match="manager failed"):
-        asyncio.run(storage.list_sessions(bot_id="public_fixture"))
+        asyncio.run(storage.sessions.list_sessions(bot_id="public_fixture"))
 
 
 def test_session_list_empty_access_scope_does_not_construct_manager(monkeypatch):
@@ -96,9 +99,9 @@ def test_session_list_empty_access_scope_does_not_construct_manager(monkeypatch)
         aggregate_scope=lambda bot: SimpleNamespace(partitions=[]),
     )
     monkeypatch.setattr(storage_sessions, "current_bot_access", lambda: access)
-    storage = StorageSessionsMixin()
+    storage = unconnected_storage()
     storage.get_short_term_manager = Mock(side_effect=AssertionError("must not run"))
-    assert asyncio.run(storage.list_sessions(bot_id="public_fixture")) == []
+    assert asyncio.run(storage.sessions.list_sessions(bot_id="public_fixture")) == []
     storage.get_short_term_manager.assert_not_called()
 
 
@@ -112,9 +115,9 @@ def test_session_list_preserves_scoped_owner_and_partitions_in_worker(monkeypatc
     )
     monkeypatch.setattr(storage_sessions, "current_bot_access", lambda: access)
     manager = SimpleNamespace(list_sessions=Mock(return_value=[{"id": "owned_session"}]))
-    storage = StorageSessionsMixin()
+    storage = unconnected_storage()
     storage.get_short_term_manager = Mock(return_value=manager)
-    assert asyncio.run(storage.list_sessions(bot_id="public_fixture")) == [{"id": "owned_session"}]
+    assert asyncio.run(storage.sessions.list_sessions(bot_id="public_fixture")) == [{"id": "owned_session"}]
     storage.get_short_term_manager.assert_called_once_with("public_fixture")
     manager.list_sessions.assert_called_once_with(
         bot_id="public_fixture", since=None, status=None, limit=50,
@@ -124,5 +127,5 @@ def test_session_list_preserves_scoped_owner_and_partitions_in_worker(monkeypatc
 
     storage.get_short_term_manager.reset_mock()
     with pytest.raises(BotAccessError, match="access_denied"):
-        asyncio.run(storage.list_sessions(bot_id="public_fixture", user_id="other_fixture"))
+        asyncio.run(storage.sessions.list_sessions(bot_id="public_fixture", user_id="other_fixture"))
     storage.get_short_term_manager.assert_not_called()

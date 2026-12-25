@@ -77,7 +77,7 @@ def system(tmp_path):
 def _approved(system, *, request_id="req-1", arguments=None):
     arguments = arguments or {"operation": "demo", "args": {}}
     snapshot = system.service.prepare_invocation(arguments["operation"], arguments.get("args"))
-    row = system.approvals.record_mcp_request(
+    row = system.approvals.mcp.record_mcp_request(
         request_id=request_id, tool_use_id="toolu-" + request_id, mcp_server="bawthub",
         bot_id="bot", user_id="user", turn_id="turn-1", trigger_message_id="message-1",
         session_key="bot:user", backend="claude-code", tool_name="ops_run",
@@ -89,7 +89,7 @@ def _approved(system, *, request_id="req-1", arguments=None):
             "trigger_message_id": "message-1", "bot_id": "bot", "user_id": "user",
             "issued_at": 1, "agent_request_id": "a", "session_key": "bot:user",
             "backend": "claude-code", "tool_use_id": "toolu-" + request_id}))
-    return system.approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    return system.approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
 
 
 def _direct_ops_run(service, monkeypatch, **arguments):
@@ -107,7 +107,7 @@ def test_admitted_receipt_matches_direct_tool_receipt(system, monkeypatch):
                              idempotency_key="direct-key")
     row = _approved(system, arguments={"operation": "demo", "args": {}, "idempotency_key": " admitted-key "})
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    admitted = json.loads(system.approvals.get_request(row.id).result_json)
+    admitted = json.loads(system.approvals.requests.get_request(row.id).result_json)
     assert set(admitted) == set(direct)
     assert admitted["idempotency_key"] == "admitted-key"
     assert {k: admitted[k] for k in ("operation", "state")} == {k: direct[k] for k in ("operation", "state")}
@@ -119,7 +119,7 @@ def test_disabled_operation_error_text_matches_direct_tool(system, monkeypatch):
     with pytest.raises(RuntimeError) as direct:
         _direct_ops_run(system.service, monkeypatch, operation="demo", args={})
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    final = system.approvals.get_request(row.id)
+    final = system.approvals.requests.get_request(row.id)
     # One formatter, one code; ops words the approved-snapshot interlock differently.
     assert str(direct.value) == "[operation_disabled] operation 'demo' is disabled"
     expected = "[operation_disabled] operation is currently disabled or deleted"
@@ -163,7 +163,7 @@ def test_schema_invalid_stored_arguments_are_refused(system, arguments, code):
         session.add(current)
         session.commit()
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    assert json.loads(system.approvals.get_request(row.id).result_json)["error"].startswith(code)
+    assert json.loads(system.approvals.requests.get_request(row.id).result_json)["error"].startswith(code)
     assert not system.executor.calls
 
 
@@ -179,7 +179,7 @@ def test_tampered_arguments_fail_the_invocation_hash(system):
         session.add(current)
         session.commit()
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    error = json.loads(system.approvals.get_request(row.id).result_json)["error"]
+    error = json.loads(system.approvals.requests.get_request(row.id).result_json)["error"]
     assert error.startswith("[invocation_mismatch]")
     assert not system.executor.calls and system.store.count_jobs() == 0
 
@@ -206,8 +206,8 @@ def test_one_failing_row_does_not_stop_the_batch(system, monkeypatch):
 
     monkeypatch.setattr(admission, "_decide", flaky)
     assert admission.admit_due() == 1
-    assert system.approvals.get_request(second.id).result_json is not None
-    assert system.approvals.get_request(first.id).result_json is None
+    assert system.approvals.requests.get_request(second.id).result_json is not None
+    assert system.approvals.requests.get_request(first.id).result_json is None
 
 
 class _Service:
@@ -359,7 +359,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     approvals = ToolApprovalPolicyStore(None, engine=engine)
 
     def approved(request_id, arguments):
-        row = approvals.record_mcp_request(
+        row = approvals.mcp.record_mcp_request(
             request_id=request_id, tool_use_id="toolu-" + request_id, mcp_server="bawthub",
             bot_id="bot", user_id="user", turn_id="turn-1", trigger_message_id="m",
             session_key="bot:user", backend="claude-code", tool_name="ops_run",
@@ -386,7 +386,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
         asyncio.run(routes.resolve_approval(row.id, routes.ResolveRequest(decision="approve", user_id="user")))
     # Reconciler: one tick admits both (one job, one dispatch failure).
     OpsReconciler(service, admission=ApprovedOpsAdmission(approvals, service)).tick()
-    assert approvals.get_request(ok.id).result_json and approvals.get_request(missing.id).result_json
+    assert approvals.requests.get_request(ok.id).result_json and approvals.requests.get_request(missing.id).result_json
     # App: the continuation outbox reads the ops receipt and builds its payload.
     # The production lookup: no injected ops service, so the outbox resolves
     # it through dependencies.get_ops_service (cache seeded, not built).
@@ -394,7 +394,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     dependencies._store_cache[("ops_service", id(config))] = service
     host = SimpleNamespace(config=config)
     for row in (ok, missing):
-        current = approvals.get_request(row.id)
+        current = approvals.requests.get_request(row.id)
         continuations._terminal_ops_result(host, current)
         continuations._admission_card_result(current)
         routes._stored_mcp_resolution(current)

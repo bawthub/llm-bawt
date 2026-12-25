@@ -158,7 +158,7 @@ class ApprovedOpsAdmission:
     def admit_due(self, *, limit: int = ADMISSION_BATCH_SIZE) -> int:
         """Admit up to ``limit`` due rows. One row's failure never stops the rest."""
         admitted = 0
-        for row in self.approvals.find_admittable_ops_requests(
+        for row in self.approvals.mcp.find_admittable_ops_requests(
                 limit=limit, lease_seconds=self.lease_seconds):
             try:
                 admitted += self.admit(row)
@@ -170,12 +170,12 @@ class ApprovedOpsAdmission:
 
     def admit(self, row) -> bool:
         """Claim, dispatch and complete one row. False when another admitter owns it."""
-        claimed = self.approvals.claim_mcp_execution(row.id, lease_seconds=self.lease_seconds)
+        claimed = self.approvals.mcp.claim_mcp_execution(row.id, lease_seconds=self.lease_seconds)
         if claimed is None:
             return False
         try:
             outcome = self._decide(claimed)
-            self.approvals.complete_mcp_execution(
+            self.approvals.mcp.complete_mcp_execution(
                 claimed.id,
                 result_json=json.dumps(outcome.payload, ensure_ascii=False, default=str),
                 is_error=outcome.is_error,
@@ -200,7 +200,7 @@ class ApprovedOpsAdmission:
         # that would create the job. A job already accepted for this key is a
         # plain read in dispatch_job and is reported at any age; only creating a
         # job needs the claim held and the approval within the window.
-        fence = self.approvals.execution_fence(
+        fence = self.approvals.mcp.execution_fence(
             row.id, row.execution_claim_token, approved_within=self.window, clock=self.clock)
         try:
             result = self.ops.dispatch_job(

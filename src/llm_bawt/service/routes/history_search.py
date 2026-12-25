@@ -104,7 +104,7 @@ async def search_all_history(
     """Cross-bot message search.
 
     Both modes run through
-    :meth:`llm_bawt.memory.storage.MemoryStorage.search_messages_operator`
+    :meth:`llm_bawt.memory.storage.MemoryStorage.search`
     over the live public partitions (TASK-1301):
 
     * ``mode=fts`` (default) — words match by stem; identifiers (``TASK-241``,
@@ -140,7 +140,7 @@ async def search_all_history(
     try:
         # Operator membership is a fresh positive policy read (TASK-1301 M1):
         # public partitions only, fail closed, every row author-classified.
-        rows = await get_storage().search_messages_operator(
+        rows = await get_storage().search.search_messages_operator(
             query,
             mode=mode,
             author=author_ref,

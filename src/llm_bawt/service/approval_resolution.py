@@ -135,7 +135,7 @@ async def resolve_mcp_request(store, row, *, outcome: str, message: str, resolve
     already_resolved = row.status != REQ_PENDING
     # Store calls commit synchronously (and fire system_events hooks): keep them off the loop.
     updated = await asyncio.to_thread(
-        store.resolve_request, row.id, status=new_status, resolved_by=resolved_by, message=message,
+        store.requests.resolve_request, row.id, status=new_status, resolved_by=resolved_by, message=message,
         continuation_owner="server", resolved_via=resolved_via, resolved_turn_id=resolved_turn_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Request disappeared during resolve")
@@ -157,7 +157,7 @@ async def resolve_mcp_request(store, row, *, outcome: str, message: str, resolve
         else:
             payload = {"status": "denied", "message": "The MCP call was denied."}
         completed = await asyncio.to_thread(
-            store.complete_mcp_execution,
+            store.mcp.complete_mcp_execution,
             row.id,
             result_json=json.dumps(payload, ensure_ascii=False),
             is_error=outcome != "cancel",
@@ -170,9 +170,9 @@ async def resolve_mcp_request(store, row, *, outcome: str, message: str, resolve
             return _stored_mcp_resolution(row)
         completed = row
     else:
-        claimed = await asyncio.to_thread(store.claim_mcp_execution, row.id)
+        claimed = await asyncio.to_thread(store.mcp.claim_mcp_execution, row.id)
         if claimed is None:
-            current = await asyncio.to_thread(store.get_request, row.id)
+            current = await asyncio.to_thread(store.requests.get_request, row.id)
             return _stored_mcp_resolution(current or updated)
         try:
             stored_args = _decode_stored_args(claimed)
@@ -202,7 +202,7 @@ async def resolve_mcp_request(store, row, *, outcome: str, message: str, resolve
             is_error, execution_error = True, str(error)
         # Persistence failures are not tool failures; leave the claim for safe recovery.
         completed = await asyncio.to_thread(
-            store.complete_mcp_execution,
+            store.mcp.complete_mcp_execution,
             row.id, result_json=json.dumps(payload, ensure_ascii=False, default=str),
             is_error=is_error, error=execution_error, claim_token=claimed.execution_claim_token,
         )
@@ -255,7 +255,7 @@ async def resolve_mcp_card(store, row, *, outcome: str, message: str, resolved_b
                 )
         except Exception:
             log.debug("Could not reconcile MCP approval tool card %s", row.id, exc_info=True)
-        return store.get_request(row.id) or row
+        return store.requests.get_request(row.id) or row
 
     final = await asyncio.to_thread(_reconcile_card_and_reread)
     await publish_approval_resolved(

@@ -169,7 +169,7 @@ class TurnStreamPublishMixin:
 
         persist_failure: dict | None = None
         if store is not None:
-            last_err = _save_with_retry(f"approval id={req_id}", lambda: store.record_request(
+            last_err = _save_with_retry(f"approval id={req_id}", lambda: store.requests.record_request(
                 request_id=req_id,
                 bot_id=bot_id,
                 user_id=user_id,

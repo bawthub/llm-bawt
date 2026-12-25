@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.message_authorship import AuthorReference
+
+if TYPE_CHECKING:
+    from .storage import MemoryStorage
 
 # Preserve the original logging namespace for existing filters and diagnostics.
 logger = logging.getLogger("llm_bawt.memory.storage")
@@ -48,8 +51,11 @@ def _with_row_status(envelope: dict[str, Any], reference: AuthorReference) -> di
     return {**envelope, "status": reference.status}
 
 
-class StorageSearchMixin:
-    """Aggregate operations using the facade's engine, backends and hydration."""
+class HistorySearch:
+    """Message search across every bot the caller may read."""
+
+    def __init__(self, storage: MemoryStorage) -> None:
+        self._storage = storage
 
     async def _aggregate_access(self) -> BotAccess:
         """The bound caller's access, else a fresh no-caller policy read.
@@ -62,7 +68,7 @@ class StorageSearchMixin:
         if access is not None:
             return access
         try:
-            engine = self._require_engine()
+            engine = self._storage.require_engine()
         except Exception:
             raise BotAccessError("source_unavailable") from None
         return await BotPolicyResolver(engine).resolve(None)
@@ -108,8 +114,8 @@ class StorageSearchMixin:
         scope = (await self._aggregate_access()).aggregate_scope(bot_id or None)
         try:
             searcher = CrossBotMessageSearcher(
-                self._require_engine(),
-                lambda rows, source: self.hydrate_message_authors(rows, bot_id=source),
+                self._storage.require_engine(),
+                lambda rows, source: self._storage.hydrate_message_authors(rows, bot_id=source),
             )
             return await asyncio.to_thread(
                 searcher.search,
@@ -159,7 +165,7 @@ class StorageSearchMixin:
         )
 
         try:
-            engine = self._require_engine()
+            engine = self._storage.require_engine()
             access = await BotPolicyResolver(engine).resolve(None)
             scope = OperatorMessageScope.from_access(access, author=author, in_bot=in_bot)
             searcher = CrossBotMessageSearcher(engine, self._hydrate_operator_authors)
@@ -195,7 +201,7 @@ class StorageSearchMixin:
 
         references = [_operator_author(row, source) for row in rows]
         presentation = EntityPresentationResolver(
-            self._require_engine()
+            self._storage.require_engine()
         ).resolve_many_safe(references)
         return [
             {**row, "author": _with_row_status(presentation[(ref.entity_type, ref.entity_id)], ref)}

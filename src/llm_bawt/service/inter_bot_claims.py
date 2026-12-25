@@ -116,11 +116,10 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
     if approval_claim is not None:
         if store is None:
             store = service._tool_approval_policy_store
-        fence_for = getattr(store, "continuation_claim_fence", None)
-        if fence_for is None:
+        if store is None:
             raise RuntimeError("Approval store unavailable; refusing unfenced continuation turn")
         request_id, token = approval_claim
-        return AdmissionClaim(owner=token, fence=fence_for(request_id, token))
+        return AdmissionClaim(owner=token, fence=store.mcp.continuation_claim_fence(request_id, token))
 
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:

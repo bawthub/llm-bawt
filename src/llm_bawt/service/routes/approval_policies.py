@@ -285,14 +285,14 @@ def list_requests(status: str | None = None, bot_id: str | None = None, limit: i
                   user_id: str | None = None):
     store = _store()
     limit, offset = min(max(limit, 1), 200), max(offset, 0)
-    rows = store.list_requests(status=status, bot_id=bot_id, user_id=user_id, limit=limit, offset=offset)
+    rows = store.requests.list_requests(status=status, bot_id=bot_id, user_id=user_id, limit=limit, offset=offset)
     return {"requests": [r.to_api() for r in rows],
-            "total": store.count_requests(status=status, bot_id=bot_id, user_id=user_id), "limit": limit, "offset": offset}
+            "total": store.requests.count_requests(status=status, bot_id=bot_id, user_id=user_id), "limit": limit, "offset": offset}
 
 
 @router.get("/v1/tool-approval-requests/{request_id}/result", tags=["Approval Policies"])
 def request_result(request_id: str, user_id: str | None = None):
-    row = _store().get_request(request_id)
+    row = _store().requests.get_request(request_id)
     if row is None or (user_id is not None and user_id != row.user_id):
         raise HTTPException(status_code=404, detail="Approval request not found")
     return _stored_mcp_resolution(row)
@@ -314,7 +314,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
     """
     store = _store()
     # Store calls commit synchronously and fire system_events hooks: run them off the loop.
-    row = await asyncio.to_thread(store.get_request, request_id)
+    row = await asyncio.to_thread(store.requests.get_request, request_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No approval request id={request_id}")
     # Browser callers bind this scope at the existing trusted identity boundary.
@@ -359,7 +359,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         new_status = {"approve": REQ_APPROVED, "deny": REQ_DENIED,
                       "cancel": REQ_CANCELLED, "respond": REQ_RESPONDED}[outcome]
         row = await asyncio.to_thread(
-            store.resolve_request,
+            store.requests.resolve_request,
             request_id, status=new_status, resolved_by=resolved_by,
             message=message, continuation_owner="none",
         )
@@ -402,7 +402,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
 
     prompt = continuation_prompt(expected_status, expected_message)
     row = await asyncio.to_thread(
-        store.resolve_request,
+        store.requests.resolve_request,
         request_id, status=new_status, resolved_by=resolved_by, message=message,
         continuation_owner="server" if body.dispatch_continuation else "client",
     )
@@ -420,24 +420,24 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         log.debug("Could not stamp approval tool card %s", request_id, exc_info=True)
 
     if prompt and row.continuation_owner == "server":
-        row = await asyncio.to_thread(store.prepare_harness_continuation, request_id)
+        row = await asyncio.to_thread(store.requests.prepare_harness_continuation, request_id)
     elif approved and row.continuation_owner == "client" and row.grant_state != "sent":
         subscriber = approval_subscriber()
         if subscriber is None:
-            await asyncio.to_thread(store.set_grant_state, request_id, "failed", "Approval bridge unavailable")
+            await asyncio.to_thread(store.requests.set_grant_state, request_id, "failed", "Approval bridge unavailable")
             raise HTTPException(status_code=503, detail="Approval recorded, but bridge grant unavailable; retry resolution")
-        if await asyncio.to_thread(store.claim_client_grant, request_id):
+        if await asyncio.to_thread(store.requests.claim_client_grant, request_id):
             try:
                 await subscriber.send_approval_grant(
                     session_key=row.session_key or "main", grant_key=row.grant_key,
                     backend=row.backend, request_id=request_id)
             except Exception as exc:
                 # Redis may have accepted a send whose response was lost. Never blindly re-grant.
-                await asyncio.to_thread(store.set_grant_state, request_id, "uncertain", str(exc))
+                await asyncio.to_thread(store.requests.set_grant_state, request_id, "uncertain", str(exc))
                 raise HTTPException(status_code=503, detail="Approval grant delivery uncertain; manual reconciliation required") from exc
-            await asyncio.to_thread(store.set_grant_state, request_id, "sent")
+            await asyncio.to_thread(store.requests.set_grant_state, request_id, "sent")
         else:
-            row = await asyncio.to_thread(store.get_request, request_id)
+            row = await asyncio.to_thread(store.requests.get_request, request_id)
             if row.grant_state != "sent":
                 raise HTTPException(status_code=503, detail="Approval grant is dispatching or uncertain; do not dispatch continuation")
     await publish_approval_resolved(approval_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,

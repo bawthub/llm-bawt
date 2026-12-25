@@ -133,7 +133,7 @@ def test_async_cross_bot_search_offloads_synchronous_database_work(monkeypatch) 
 
     access = BotPolicyResolver._compile([{"slug": "snark", "include_in_global_search": True}], None)
     with bind_bot_access(access):
-        assert asyncio.run(storage.search_all_messages("locking")) == []
+        assert asyncio.run(storage.search.search_all_messages("locking")) == []
     assert len(worker_threads) == 1
     assert worker_threads[0] != threading.get_ident()
 

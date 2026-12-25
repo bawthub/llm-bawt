@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 )
 async def close_session(session_id: str, bot_id: str) -> bool:
     """Close a session by archiving it without deleting its messages."""
-    return await get_storage().close_session(session_id=session_id, bot_id=bot_id)
+    return await get_storage().sessions.close_session(session_id=session_id, bot_id=bot_id)
 
 
 @mcp.tool(
@@ -30,7 +30,7 @@ async def close_session(session_id: str, bot_id: str) -> bool:
 )
 async def get_session(session_id: str, bot_id: str) -> dict | None:
     """Get one durable session record by id."""
-    return await get_storage().get_session(session_id=session_id, bot_id=bot_id)
+    return await get_storage().sessions.get_session(session_id=session_id, bot_id=bot_id)
 
 
 @mcp.tool(
@@ -46,7 +46,7 @@ async def list_sessions(
     limit: int = 50,
 ) -> list[dict]:
     """List sessions for a bot, newest first."""
-    return await get_storage().list_sessions(
+    return await get_storage().sessions.list_sessions(
         bot_id=bot_id, since=since, status=status, limit=limit,
     )
 
@@ -61,7 +61,7 @@ async def get_active_session(
     bot_id: str, user_id: str | None = None,
 ) -> dict | None:
     """Get the most-recent active session for a (bot, user)."""
-    return await get_storage().get_active_session(bot_id=bot_id, user_id=user_id)
+    return await get_storage().sessions.get_active_session(bot_id=bot_id, user_id=user_id)
 
 
 @mcp.tool(
@@ -83,7 +83,7 @@ async def rotate_session(
     """
     from ..working_memory.session_state import mode_from_flag
 
-    return await get_storage().rotate_session(
+    return await get_storage().sessions.rotate_session(
         bot_id=bot_id, user_id=user_id, accept_pointer=accept_pointer,
         working_memory_mode=mode_from_flag(include_working_memory),
         **({"idempotency_key": key} if key else {}),

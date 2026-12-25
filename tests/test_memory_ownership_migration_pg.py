@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 def history_rig(private_app_pg):  # noqa: F811
     storage = MemoryStorage(private_app_pg)
     bot = f"ownership-{uuid4().hex[:12]}"
-    return storage, storage._get_backend(bot, provision_schema=True), bot
+    return storage, storage.get_backend(bot, provision_schema=True), bot
 
 
 @pytest.fixture

@@ -114,7 +114,7 @@ class MemoryClient:
 
         A client bound to a user finds only that user's messages.
         """
-        return _run_async(self._get_storage().get_message_by_id(
+        return _run_async(self._get_storage().admin.get_message_by_id(
             bot_id=self.bot_id, message_id=message_id, user_id=self.user_id))
 
     def add_message(

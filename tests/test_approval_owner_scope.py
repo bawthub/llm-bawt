@@ -58,13 +58,13 @@ def record(store, *, request_id="fixture-request", user=OWNER, bot="fixture-bot"
                   subject=f"subject-for-{user}", grant_key="fixture-grant", policy_id=None,
                   severity="high", prompt="Fixture approval")
     if kind == "mcp":
-        return store.record_mcp_request(**_mcp_req(
+        return store.mcp.record_mcp_request(**_mcp_req(
             **fields, session_key=f"{bot}:{user}", operations_snapshot=None,
             invocation_hash=canonical_invocation_hash("fixture_tool", args)))
     if kind == "orchestration":
         fields.pop("policy_id")  # Coordinator-owned requests have no policy argument.
-        return store.record_orchestration_request(**fields, operations_snapshot={"fixture": True})[0]
-    return store.record_request(**fields, session_id="fixture-session")
+        return store.requests.record_orchestration_request(**fields, operations_snapshot={"fixture": True})[0]
+    return store.requests.record_request(**fields, session_id="fixture-session")
 
 
 def test_list_and_count_scope_before_pagination_and_preserve_filters(scope):
@@ -73,7 +73,7 @@ def test_list_and_count_scope_before_pagination_and_preserve_filters(scope):
             for index in range(3):
                 row = record(scope.store, request_id=f"{user}-{bot}-{index}", user=user, bot=bot)
                 if index == 0:
-                    scope.store.resolve_request(row.id, status=REQ_DENIED)
+                    scope.store.requests.resolve_request(row.id, status=REQ_DENIED)
     page = scope.client.get("/v1/tool-approval-requests", params={
         "user_id": OWNER, "limit": 2, "offset": 1}).json()
     assert page["total"] == 6 and len(page["requests"]) == 2
@@ -83,7 +83,7 @@ def test_list_and_count_scope_before_pagination_and_preserve_filters(scope):
     filtered = scope.client.get("/v1/tool-approval-requests", params={**filters, "limit": 1, "offset": 1}).json()
     assert filtered["total"] == 2 and len(filtered["requests"]) == 1
     assert filtered["requests"][0]["user_id"] == OWNER
-    assert scope.store.count_requests(**filters) == 2
+    assert scope.store.requests.count_requests(**filters) == 2
     assert scope.client.get("/v1/tool-approval-requests", params={**filters, "offset": 99}).json()["total"] == 2
     # Explicit empty scope is not the trusted unscoped read contract.
     assert scope.client.get("/v1/tool-approval-requests?user_id=").json()["total"] == 0
@@ -118,21 +118,21 @@ def test_result_rejects_foreign_owner_without_output_or_existence_leak(scope):
 def test_foreign_resolve_refused_before_any_branch_or_side_effect(scope, monkeypatch, kind, terminal, decision):
     row = record(scope.store, kind=kind)
     if terminal:
-        scope.store.resolve_request(row.id, status=REQ_DENIED, message="original decision")
-    before = scope.store.get_request(row.id).model_dump()
+        scope.store.requests.resolve_request(row.id, status=REQ_DENIED, message="original decision")
+    before = scope.store.requests.get_request(row.id).model_dump()
 
     def forbidden(*args, **kwargs):
         pytest.fail("foreign owner reached resolution/execution/grant/continuation")
 
     for name in ("resolve_request", "prepare_harness_continuation", "claim_client_grant"):
-        monkeypatch.setattr(scope.store, name, forbidden)
+        monkeypatch.setattr(scope.store.requests, name, forbidden)
     monkeypatch.setattr(routes, "resolve_mcp_card", forbidden)
     monkeypatch.setattr(routes, "build_continuation_prompt", forbidden)
     response = scope.client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "decision": decision, "user_id": OTHER, "resolved_by": OWNER,
         "internal": True, "message": "foreign guidance"})
     assert response.status_code == 403
-    assert scope.store.get_request(row.id).model_dump() == before
+    assert scope.store.requests.get_request(row.id).model_dump() == before
     assert scope.events == []
     assert f"arguments-for-{OWNER}" not in response.text
 
@@ -143,7 +143,7 @@ def test_missing_empty_or_nonexact_owner_never_implies_internal_authority(scope,
     response = scope.client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "decision": "approve", "internal": True, **identity})
     assert response.status_code == 403
-    assert scope.store.get_request(row.id).status == "pending" and scope.events == []
+    assert scope.store.requests.get_request(row.id).status == "pending" and scope.events == []
 
 
 @pytest.mark.parametrize("kind", ["harness", "mcp", "orchestration"])
@@ -152,7 +152,7 @@ def test_owner_resolves_with_canonical_human_attribution(scope, kind):
     response = scope.client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "decision": "deny", "user_id": OWNER})
     assert response.status_code == 200, response.text
-    saved = scope.store.get_request(row.id)
+    saved = scope.store.requests.get_request(row.id)
     assert saved.status == REQ_DENIED and saved.resolved_by == OWNER
     assert saved.resolved_via == "user" and len(scope.events) == 1
 
@@ -162,7 +162,7 @@ def test_owner_cannot_supply_another_human_resolver(scope):
     response = scope.client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "decision": "approve", "user_id": OWNER, "resolved_by": OTHER})
     assert response.status_code == 403
-    assert scope.store.get_request(row.id).status == "pending" and scope.events == []
+    assert scope.store.requests.get_request(row.id).status == "pending" and scope.events == []
 
 
 @pytest.mark.parametrize("owner", ["", "unknown", "none", "null", "undefined", "UNKNOWN", " unknown "])
@@ -176,7 +176,7 @@ def test_legacy_sentinel_owner_cannot_be_claimed_by_exact_match(scope, owner):
     response = scope.client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "decision": "approve", "user_id": owner})
     assert response.status_code == 403
-    assert scope.store.get_request(row.id).status == "pending" and scope.events == []
+    assert scope.store.requests.get_request(row.id).status == "pending" and scope.events == []
 
 
 def test_owner_check_precedes_reserved_resolver_and_preserves_bot_prefix_rule(scope):
@@ -185,12 +185,12 @@ def test_owner_check_precedes_reserved_resolver_and_preserves_bot_prefix_rule(sc
     body = {"decision": "approve", "resolved_by": "bot:fixture-approver"}
     assert scope.client.post(path, json={**body, "user_id": OTHER}).status_code == 403
     assert scope.client.post(path, json={**body, "user_id": OWNER}).status_code == 400
-    assert scope.store.get_request(row.id).status == "pending" and scope.events == []
+    assert scope.store.requests.get_request(row.id).status == "pending" and scope.events == []
 
 
 def test_existing_internal_inprocess_resolution_needs_no_browser_body(scope):
     row = record(scope.store, kind="orchestration")
-    saved = scope.store.resolve_request(row.id, status=REQ_DENIED, resolved_by="system:release-timeout",
+    saved = scope.store.requests.resolve_request(row.id, status=REQ_DENIED, resolved_by="system:release-timeout",
                                         continuation_owner="none")
     assert saved.status == REQ_DENIED and saved.resolved_by == "system:release-timeout"
 
