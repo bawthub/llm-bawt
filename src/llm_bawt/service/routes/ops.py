@@ -352,8 +352,10 @@ def release_job_holds(job_id: str, body: OperatorNote):
 
 @router.get("/v1/ops/holds", tags=["Ops"])
 def list_holds():
-    """Every live hold/deny gate. ``job`` is null for operator-owned gates."""
-    return {"holds": live_holds(_store().engine)}
+    """Every live hold/deny gate (``job`` is null for operator-owned gates), and
+    in ``stuck`` the finished jobs whose GPU or house reservation an operator
+    frees with ``release-holds``."""
+    return {"holds": live_holds(_store().engine), "stuck": _service().stuck_holds()}
 
 
 # ---------------------------------------------------------------------------

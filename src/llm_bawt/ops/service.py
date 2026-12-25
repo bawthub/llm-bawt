@@ -654,6 +654,28 @@ class OpsService:
         except Exception:  # noqa: BLE001 - retried next cycle; the hold fails closed
             logger.exception("GPU hold settlement pass failed; the hold stays")
 
+    def stuck_holds(self) -> list[dict[str, Any]]:
+        """Finished jobs that still reserve the GPU or a house, with what they
+        hold. ``release_job_holds`` frees one."""
+        from ..media.gpu_handoff_store import RECONCILE_PHASE, GpuHandoffStore
+
+        engine = self.store.engine
+        held: list[tuple[Any, str]] = []
+        gpu = GpuHandoffStore(engine).status()
+        if gpu.phase == RECONCILE_PHASE and gpu.reconcile_key:
+            held.append((self.store.get_job_by_key(gpu.reconcile_key), "gpu"))
+        with engine.connect() as conn:
+            houses = sorted(reservations(conn).items())
+        held.extend((self.store.get_job(owner.removeprefix("ops-")), f"house {house}")
+                    for house, owner in houses if owner.startswith("ops-"))
+        stuck: dict[str, dict[str, Any]] = {}
+        for job, name in held:
+            if job is None or job.state not in JOB_TERMINAL_STATES:
+                continue
+            row = stuck.setdefault(job.id, {"job": job.to_api(include_output=False), "held": []})
+            row["held"].append(name)
+        return list(stuck.values())
+
     def release_job_holds(self, job_id: str, *, actor: str, reason: str | None = None):
         """Drop the GPU and house reservations a finished job still holds, once
         the operator has checked its target. Returns ``(outcome, job_api,

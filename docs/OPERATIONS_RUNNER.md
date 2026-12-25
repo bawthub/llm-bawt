@@ -571,6 +571,8 @@ claimed actor in parentheses. Steady-state steps log nothing.
 created_at, expires_at, members: {total, by_disposition, by_control_state},
 job}`. `job` is `{id, operation, state, phase}` for a job-owned gate and null
 for an operator-owned gate.
+`stuck` lists the finished jobs that still reserve the GPU or a house:
+`{job, held: ["gpu", "house h1"]}`; Ops > Operations offers Release on each.
 
 **`POST /v1/ops/jobs/{job_id}/cancel`** with `{actor, reason?}` cancels a
 QUIESCING job before dispatch. `actor` is a self-asserted label and is

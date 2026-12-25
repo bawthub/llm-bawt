@@ -175,12 +175,27 @@ def test_an_uncertain_job_holds_until_the_operator_releases_it(rig, monkeypatch)
     store, service, gpu, job_id = _held(rig, monkeypatch, JOB_LOST, error_text="worker vanished")
     service.reconcile_active_jobs()
     assert gpu.status().phase == "gpu_reconciling" and list(_houses(store)) == ["h1"]
+    (stuck,) = service.stuck_holds()
+    assert (stuck["job"]["id"], stuck["held"]) == (job_id, ["gpu", "house h1"])
     outcome, job, released = service.release_job_holds(job_id, actor="operator", reason="checked it")
     assert (outcome, released, job["state"]) == ("released", ["gpu", "house h1"], JOB_LOST)
     assert gpu.status().phase == "idle" and _houses(store) == {}
     assert store.get_job(job_id).error_text == (
         "worker vanished; holds released by operator (gpu, house h1): checked it")
     assert service.release_job_holds(job_id, actor="operator")[0] == "nothing_held"
+    assert service.stuck_holds() == []
+
+
+def test_a_running_jobs_reservations_are_not_stuck(rig):
+    from llm_bawt.house_retirement import RESERVATIONS
+    from llm_bawt.ops.house_guard import hold_id, reserve_houses
+
+    store, service, _ = rig
+    gpu_handoff_store(store.engine)
+    with store.engine.begin() as conn:
+        RESERVATIONS.create(conn, checkfirst=True)
+    assert reserve_houses(store.engine, lambda house: [], ["h1"], hold_id(_dispatch(service))) is None
+    assert service.stuck_holds() == []
 
 
 def test_a_running_or_unknown_job_keeps_its_holds(rig):
