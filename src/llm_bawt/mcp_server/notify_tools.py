@@ -10,7 +10,7 @@ Every call, refused or not, writes one ``notify_log`` audit row. A push that
 reached a phone also gets one BawtHub bell entry (TASK-2002).
 
 ``ring`` calls the user's phone (TASK-4242), only in a turn where they wrote to
-the bot themselves (:mod:`llm_bawt.user_request`), and once per message, now or
+the bot themselves (:mod:`llm_bawt.delivery.user_request`), and once per message, now or
 later (``schedule_wakeup``).
 """
 from __future__ import annotations
@@ -89,7 +89,7 @@ CANNOT_RING = ("none of the user's devices can ring (only the Android app can, o
 
 def ring_request(engine, bot_id: str, user_id: str) -> str | None:
     """The user's own message that lets this turn ring them, or None. Never on the bot's word."""
-    from llm_bawt.user_request import user_request_id
+    from llm_bawt.delivery.user_request import user_request_id
     from .bot_access_identity import current_turn_id
 
     turn_id = current_turn_id(bot_id, user_id)

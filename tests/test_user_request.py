@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.user_request import user_request_id
+from llm_bawt.delivery.user_request import user_request_id
 from tests.sqlite_support import fast_sqlite_engine
 
 TURN = "turn-delivery-" + "a" * 32
@@ -37,8 +37,8 @@ def deliver(engine, name, kind="user", who="sam", *, turn=TURN, target=TURN, mod
 
 def direct(engine, kind="user", who="sam"):
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO turn_logs VALUES (:t, 'helper', 'm1', NULL)"), {"t": DIRECT})
-        conn.execute(text("INSERT INTO messages VALUES ('helper', 'm1', 'user', :kind, :who)"), {"kind": kind, "who": who})
+        conn.execute(text("INSERT INTO turn_logs VALUES (:t, 'Night-Helper', 'm1', NULL)"), {"t": DIRECT})
+        conn.execute(text("INSERT INTO messages VALUES ('nighthelper', 'm1', 'user', :kind, :who)"), {"kind": kind, "who": who})
 
 
 def test_a_turn_the_user_started_is_theirs_and_stays_so_after_approvals(engine):
@@ -76,5 +76,6 @@ def test_a_schedule_the_user_made_by_hand_is_not_them_asking_now(engine):
 
 
 def test_a_turn_run_straight_from_the_users_request_is_theirs(engine):
+    # The turn has the bot's own name, its messages the storage form of it.
     direct(engine)
     assert user_request_id(engine, DIRECT, "sam") == "m1"
