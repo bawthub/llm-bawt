@@ -14,6 +14,8 @@ import httpx
 from agent_bridge.auth_errors import names_auth_failure
 from agent_bridge.shared_tls import shared_tls
 
+from .app_server import AppServerClosed
+
 logger = logging.getLogger("codex_bridge.bridge")
 
 
@@ -57,6 +59,8 @@ _AUTH_MARKERS = (
 
 
 def _is_auth_failure(exc: BaseException) -> bool:
+    if isinstance(exc, AppServerClosed):
+        return False  # a crash; its text carries stderr, which mentions tokens and 403s of its own
     return names_auth_failure(str(exc), *_AUTH_MARKERS, statuses=(401, 403))
 
 

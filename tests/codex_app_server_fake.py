@@ -14,7 +14,8 @@ Behaviour comes from the environment:
 ``FAKE_MODE``     ``complete``: stream a reply, ask for an approval and wait
                   for the refusal, then complete. ``hold``: stream a delta and
                   wait for a steer or an interrupt. ``fail``: fail the turn
-                  with ``FAKE_ERROR``.
+                  with ``FAKE_ERROR``. ``crash``: exit mid-turn with
+                  ``FAKE_ERROR`` on stderr.
 ``FAKE_STEER``    ``ok`` (default): accept and show the user message, then
                   keep holding. ``lose``: accept, never show it, and complete.
 ``FAKE_INTERRUPT`` ``ok`` (default): reply and end the turn interrupted.
@@ -108,6 +109,8 @@ for line in sys.stdin:
                   "params": {"itemId": "cmd-1", "threadId": THREAD, "turnId": TURN, "startedAtMs": 1}})
         elif MODE == "fail":
             turn_completed("failed", os.environ.get("FAKE_ERROR", "boom"))
+        elif MODE == "crash":
+            sys.exit(os.environ.get("FAKE_ERROR", "boom"))
         else:
             item("item/started", {"type": "agentMessage", "id": "msg-1", "text": ""})
             note("item/agentMessage/delta",

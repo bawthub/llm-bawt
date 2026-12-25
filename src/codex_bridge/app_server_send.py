@@ -36,6 +36,7 @@ from ._bridge_helpers import _is_auth_failure, _is_codex_session_error
 from .app_server import (
     CONTROL_RPC_TIMEOUT_S,
     GRACEFUL_STOPS,
+    AppServerClosed,
     AppServerVersionMismatch,
     CodexAppServerRun,
     JsonRpcStdioClient,
@@ -174,7 +175,8 @@ class CodexAppServerMixin:
                         aborted = True
                         break
                     tail = client.stderr_tail()
-                    raise RuntimeError("codex app-server exited mid-turn" + (f": {tail}" if tail else ""))
+                    raise AppServerClosed("codex app-server exited mid-turn" + (f": {tail}" if tail else ""),
+                                          sent=True)
                 params = note.get("params") or {}
                 method = note.get("method")
                 if method == "turn/completed" and ((params.get("turn") or {}).get("id")) != run.turn_id:

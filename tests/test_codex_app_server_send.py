@@ -203,6 +203,14 @@ def test_a_failed_turn_publishes_its_error_once(tmp_path, fake_codex):
 
 
 @REAL
+def test_a_crash_is_not_reported_as_a_refused_login(tmp_path, fake_codex):
+    bridge = fake_codex(mode="crash", error="refresh_token cached; plugins/featured status 403 Forbidden; panicked")
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock())))
+    (error,) = _published(bridge, AgentEventKind.ERROR)
+    assert error["text"].startswith("codex app-server exited mid-turn") and "panicked" in error["text"]
+
+
+@REAL
 def test_another_app_server_version_fails_the_send_and_is_remembered(tmp_path, fake_codex):
     bridge = fake_codex(version="0.158.0")
     redis = SimpleNamespace(xack=AsyncMock())
