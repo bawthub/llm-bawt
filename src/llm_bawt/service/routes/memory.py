@@ -4,8 +4,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..dependencies import get_effective_bot_id, get_service, require_memory_client
-from .service_auth import require_mutation_service_token
+from ..dependencies import get_effective_bot_id, get_service
+from .service_auth import require_mutation_service_token, web_user
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import (
@@ -88,9 +88,10 @@ def get_memory_stats(
 def get_message_by_id(
     message_id: str = Query(..., description="Message ID (supports prefix match)"),
     bot_id: str = Depends(get_effective_bot_id),
-    client=Depends(require_memory_client),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Get a specific message by ID."""
+    """Get a specific message by ID. A signed-in person gets only their own."""
+    client = _scoped_client(bot_id, signed_in)
     try:
         message = client.get_message_by_id(message_id)
     except Exception as e:

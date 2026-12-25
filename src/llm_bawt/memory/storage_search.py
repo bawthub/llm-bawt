@@ -138,6 +138,7 @@ class HistorySearch:
         mode: str = "fts",
         author: AuthorReference | None = None,
         in_bot: str | None = None,
+        user_id: str | None = None,
         n_results: int = 10,
         role_filter: str | None = None,
         sort_by: str = "relevance",
@@ -145,6 +146,8 @@ class HistorySearch:
         until: float | None = None,
     ) -> list[dict[str, Any]]:
         """Operator (Spotlight/REST) cross-bot search with ``from:``/``in:`` (TASK-1301).
+
+        ``user_id`` keeps it to that person's own conversations.
 
         Membership comes from a fresh positive policy read; a policy or
         backend failure raises :class:`BotAccessError` instead of returning an
@@ -167,7 +170,7 @@ class HistorySearch:
         try:
             engine = self._storage.require_engine()
             access = await BotPolicyResolver(engine).resolve(None)
-            scope = OperatorMessageScope.from_access(access, author=author, in_bot=in_bot)
+            scope = OperatorMessageScope.from_access(access, author=author, in_bot=in_bot, user_id=user_id)
             searcher = CrossBotMessageSearcher(engine, self._hydrate_operator_authors)
             return await asyncio.to_thread(
                 searcher.search,

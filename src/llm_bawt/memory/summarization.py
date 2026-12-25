@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, TYPE_CHECKING
 
-from .read_scope import not_private_sql
+from .read_scope import history_owner_clause, not_private_sql
 from .speaker_attribution import speaker_of, summary_label
 from .summarization_limits import SUMMARY_MAX_OUTPUT_TOKENS
 
@@ -1003,8 +1003,16 @@ class HistorySummarizer:
 
         return list(dict.fromkeys(replace_ids))
 
-    def preview_summarizable_sessions(self) -> list[Session]:
-        """Preview sessions that would be summarized (dry run).
+    def _session_ids_of(self, user_id: str) -> set[str]:
+        from sqlalchemy import text
+
+        with self._backend.engine.connect() as conn:
+            return set(conn.execute(
+                text("SELECT id FROM sessions WHERE bot_id = :bot AND user_id = :user"),
+                {"bot": self.bot_id, "user": user_id}).scalars())
+
+    def preview_summarizable_sessions(self, user_id: str | None = None) -> list[Session]:
+        """Preview sessions that would be summarized (dry run), only ``user_id``'s when given.
 
         Uses budget-driven eligibility: only sessions whose messages would
         overflow the token budget are candidates for summarization.
@@ -1031,6 +1039,9 @@ class HistorySummarizer:
         skip = getattr(self, "skip_session_ids", None)
         if skip:
             eligible = [s for s in eligible if s.session_id not in skip]
+        if user_id:
+            own = self._session_ids_of(user_id)
+            eligible = [s for s in eligible if s.session_id in own]
         return prioritize_summarizable_sessions(eligible)
 
     def _append_image_captions(self, session: Session) -> None:
@@ -2024,17 +2035,20 @@ class HistorySummarizer:
             "summaries_purged": purged_count,
         }
 
-    def list_summaries(self) -> list[dict]:
-        """List all existing summaries."""
+    def list_summaries(self, user_id: str | None = None) -> list[dict]:
+        """Existing summaries, only of ``user_id``'s sessions when given."""
+        params: dict = {}
+        owner = (f"AND {history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)}"
+                 if user_id else "")
         with self._backend.engine.connect() as conn:
             from sqlalchemy import text
             sql = text(f"""
                 SELECT id, content, timestamp, summary_metadata
                 FROM {self._backend._messages_table_name}
-                WHERE role = 'summary'
+                WHERE role = 'summary' {owner}
                 ORDER BY timestamp DESC
             """)
-            rows = conn.execute(sql).fetchall()
+            rows = conn.execute(sql, params).fetchall()
 
             summaries = []
             for row in rows:

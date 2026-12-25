@@ -67,7 +67,7 @@ def test_summary_times_carry_their_offset(monkeypatch) -> None:
     ]
     monkeypatch.setattr(history_summaries, "get_service", lambda: SimpleNamespace(config=None, _default_bot="helper"))
     monkeypatch.setattr(
-        summarization, "HistorySummarizer", lambda *_: SimpleNamespace(list_summaries=lambda: rows))
+        summarization, "HistorySummarizer", lambda *_: SimpleNamespace(list_summaries=lambda user_id: rows))
 
     listed = history_summaries.list_summaries(bot_id="helper").summaries
 

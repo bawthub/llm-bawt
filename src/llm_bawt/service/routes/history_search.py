@@ -1,6 +1,8 @@
 """Cross-bot history search route."""
 
-from fastapi import APIRouter, HTTPException, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..logging import get_service_logger
 from ..http_errors import internal_error
@@ -9,6 +11,7 @@ from ..schemas import (
     HistorySearchAllResponse,
 )
 from .history_pages import _message_author_payload
+from .service_auth import web_user
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -100,8 +103,9 @@ async def search_all_history(
         None,
         description="Spotlight ``in:`` filter: one public bot's history.",
     ),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Cross-bot message search.
+    """Cross-bot message search. A signed-in person finds only their own conversations.
 
     Both modes run through
     :meth:`llm_bawt.memory.storage.MemoryStorage.search`
@@ -145,6 +149,7 @@ async def search_all_history(
             mode=mode,
             author=author_ref,
             in_bot=in_bot,
+            user_id=signed_in,
             n_results=limit,
             role_filter=role_filter,
             sort_by=sort_by,

@@ -22,16 +22,13 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 try:
-    from fastapi import Depends, HTTPException
+    from fastapi import HTTPException
 except ImportError:  # pragma: no cover - FastAPI is optional at import time
     class HTTPException(Exception):
         def __init__(self, status_code: int, detail: str):
             self.status_code = status_code
             self.detail = detail
             super().__init__(detail)
-
-    def Depends(dep):  # type: ignore[misc]
-        return dep
 
 from ..approvals.policy_store import ToolApprovalPolicyStore
 from ..ops import OpsStore
@@ -232,14 +229,6 @@ def require_known_bot(bot_id: str | None, config: Any = None) -> None:
     # BotManager retries a pending registry reload; the bare cache lookup would not.
     if BotManager(config).get_bot(slug) is None:
         raise HTTPException(status_code=404, detail=f"Bot '{slug}' not found")
-
-
-def require_memory_client(bot_id: str = Depends(get_effective_bot_id)):
-    """Dependency that requires a live memory client for the effective bot."""
-    client = get_service().get_memory_client(bot_id)
-    if not client:
-        raise HTTPException(status_code=503, detail="Memory service unavailable")
-    return client
 
 
 def attribute_to_response(attr: Any) -> UserProfileAttribute:

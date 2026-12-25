@@ -814,7 +814,7 @@ def get_turn_log(
     turn_id: str,
     signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Get one persisted turn log by ID.
+    """Get one persisted turn log by ID. A signed-in person gets only their own.
 
     BawtHub's window also gets a running private reply so far, which no row
     holds, when the turn belongs to its signed-in user."""
@@ -824,14 +824,14 @@ def get_turn_log(
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
 
     row = store.get_turn(turn_id)
-    if row is None:
+    if row is None or (signed_in and signed_in != row.user_id):
         raise HTTPException(status_code=404, detail="Turn log not found")
 
     parsed_request = _parse_json(row.request_json)
     # TASK-364: tool cards render from the canonical tool_call_records rows.
     parsed_tools = _live_tool_calls(store, row.id)
     said = {"response_text": row.response_text, "reasoning": getattr(row, "reasoning", None)}
-    if signed_in and signed_in == row.user_id and getattr(row, "ended_at", None) is None:
+    if signed_in and getattr(row, "ended_at", None) is None:
         said = persistence_for_turn(row.id).load_partial(row.id, said)  # TASK-4084
 
     return TurnLogDetail(

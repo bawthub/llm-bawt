@@ -35,7 +35,7 @@ Auth model
   ``owner_user_id`` and used by ``DELETE`` to gate access.
 - ``DELETE`` requires ``X-Entity-Id`` to match the asset's owner; mismatch
   returns ``403 Forbidden``.
-- ``GET`` has no owner check. Like the rest of ``/v1/*`` it needs an API
+- ``GET`` of one asset has no owner check: whoever has its ID may open it. Like the rest of ``/v1/*`` it needs an API
   credential, or a signed playback link for that asset (docs/API_AUTH.md).
 
 Limits
@@ -60,7 +60,7 @@ import logging
 import mimetypes
 import re
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -86,6 +86,7 @@ from ...media.asset_kinds import (
 from ..http_errors import internal_error
 from ..request_body import capped_route
 from ...media.upload_limits import max_file_upload_bytes
+from .service_auth import web_user
 
 logger = logging.getLogger(__name__)
 
@@ -569,10 +570,12 @@ def list_assets(
     offset: int = Query(default=0, ge=0),
     since: Optional[datetime] = Query(default=None, description="Created at or after (ISO 8601)"),
     until: Optional[datetime] = Query(default=None, description="Created before (ISO 8601)"),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Tenant media registry for the admin browser; deletion remains owner-scoped.
+    """The media library; deletion remains owner-scoped.
 
-    Like the asset GET routes it has no owner check (docs/API_AUTH.md). No S3 credentials or raw blob listing are exposed.
+    A signed-in person sees their own files and those with no owner.
+    No S3 credentials or raw blob listing are exposed.
     """
     from ...media.serializers import asset_row_to_attachment_dict, public_urls
 
@@ -584,7 +587,7 @@ def list_assets(
     if since and until and since >= until:
         raise HTTPException(status_code=422, detail="'since' must be before 'until'")
     page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
-                           since=since, until=until)
+                           since=since, until=until, owner=signed_in)
     page["items"] = [
         {**asset_row_to_attachment_dict(row),
          "source": row["source"], "owner_user_id": row.get("owner_user_id"),

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import pytest
+from fastapi import HTTPException
 from redis.exceptions import ConnectionError as RedisDown
 
 from agent_bridge.consumer_group import GroupReader
@@ -208,8 +209,11 @@ def test_a_private_turn_says_so_on_its_events_and_rows(redis, monkeypatch):
     sp.persistence_for_turn("t1").store_partial("t1", {"response_text": MARKER, "reasoning": "why"})
     mine = route.get_turn_log("t1", signed_in="user")
     assert (mine.response, mine.reasoning) == (MARKER, "why")
-    for asked in ({}, {"signed_in": "someone-else"}):
-        assert route.get_turn_log("t1", **asked).response is None
+    assert route.get_turn_log("t1").response is None
+    for turn in rows:  # TASK-4204: another person's turn, private or not, isn't there at all.
+        with pytest.raises(HTTPException) as refused:
+            route.get_turn_log(turn, signed_in="someone-else")
+        assert refused.value.status_code == 404
     sp.PRIVATE_HISTORY.end("priv-1")
     assert route.get_turn_log("t1", signed_in="user").response is None
 

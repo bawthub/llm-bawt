@@ -13,7 +13,8 @@ public recall      live sessions of one user, author matching role, in the
                    searchable bots the policy lists
 own trigger        the caller's own live sessions, for tool-call evidence
 find               as public recall, plus replies stored without an author
-operator           every row of the searchable bots, any user (Spotlight)
+operator           every row of the searchable bots (Spotlight): the signed-in
+                   person's sessions, or any user's for an internal caller
 =================  ==========================================================
 
 No scope admits a private session. A deleted session stays readable to its
