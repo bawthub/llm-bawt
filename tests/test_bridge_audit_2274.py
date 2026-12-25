@@ -85,7 +85,7 @@ class CasRedis:
 def _supervisor(redis, tmp_path):
     from agent_bridge import house_preview_supervisor as sup
     s = sup.PreviewSupervisor.__new__(sup.PreviewSupervisor)
-    s._redis, s.house, s.target = redis, "h1", None
+    s._redis, s.house, s.target, s.own_url = redis, "h1", None, None
     return s
 
 

@@ -218,9 +218,10 @@ class ResetProof:
                    "timestamp": float(self.command["timestamp"]) - 0.0001,
                    "session": self.new_session_id, "author": self.bot_id})
         self.conn.execute(text(f"""
-            UPDATE inter_bot_deliveries SET {"reset_status='COMPLETED'," if rotation else ""}
+            UPDATE inter_bot_deliveries SET
                 metadata_json=jsonb_set(metadata_json, '{{new_session_receipt}}',
-                                        CAST(:receipt AS jsonb)), updated_at=now()
+                                        CAST(:receipt AS jsonb)),
+                {"reset_status='COMPLETED'," if rotation else ""} updated_at=now()
             WHERE id=:id
         """), {"id": self.record.id, "receipt": json.dumps({
             "id": receipt_id, "message_id": message_id, "new_session_id": self.new_session_id,

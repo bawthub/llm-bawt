@@ -54,9 +54,10 @@ def _upload(monkeypatch, blocking):
     monkeypatch.setattr(uploads, "_store", lambda: store)
     monkeypatch.setattr(uploads, "asset_to_upload_response_dict", lambda asset: {"id": asset})
     # Called directly, so every Query default must be passed: an unpassed
-    # target_bot is a truthy Query object, which TASK-3360's check refuses.
+    # target_bot is a truthy Query object, which TASK-3360's check refuses, and
+    # an unpassed library would send the picture to the media library.
     return uploads.upload_asset(
-        _JsonRequest(), source="chat_upload", target_bot=None, x_entity_id="fixture-user", file=None)
+        _JsonRequest(), source="chat_upload", target_bot=None, library=False, x_entity_id="fixture-user", file=None)
 
 
 def test_upload_storage_write_keeps_loop_runnable(monkeypatch):

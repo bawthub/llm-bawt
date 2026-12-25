@@ -6,6 +6,8 @@ import asyncio
 import httpx
 import pytest
 
+from llm_bawt.bot_access import TrustedCaller
+from llm_bawt.mcp_server import bot_access_identity
 from llm_bawt.mcp_server import bot_profile_api as api
 from llm_bawt.mcp_server import self_model_tools, self_tools, task_association
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
@@ -28,6 +30,9 @@ def app(monkeypatch):
                         lambda **_: client(transport=httpx.MockTransport(handle)))
     handle.reply = httpx.Response(200, json=PROFILE)
     handle.seen = seen
+    # The self tools write only for the bot whose turn this is.
+    monkeypatch.setattr(bot_access_identity, "trusted_caller",
+                        lambda: TrustedCaller("sample", "user_a", "turn"))
     binding = task_association.set_current_task_turn_capability("fixture-capability")
     yield handle
     task_association.reset_current_task_turn_capability(binding)

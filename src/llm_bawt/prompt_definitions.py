@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .prompt_definitions_notes import NOTE_PROMPTS
-from .prompt_synced_defaults import load_manifest, shipped_body, synced_body
+from .prompt_synced_defaults import load_manifest, shipped_body, shipped_keys, synced_body
 
 COMPACT_SUMMARY_KEY = "agents.compaction_summary"
 
@@ -1127,9 +1127,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         )},
     ),
     **{
-        f"setup.persona.{role}": PromptDefinition(
-            key=f"setup.persona.{role}",
-            title=f"Setup: Starter Personality ({role.title()})",
+        key: PromptDefinition(
+            key=key,
+            title=f"Setup: Starter Personality ({key.rsplit('.', 1)[-1].title()})",
             category="setup",
             required_vars=("name",),
             metadata={"notes": (
@@ -1139,7 +1139,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "Never mention other bots by name or assume any exist."
             )},
         )
-        for role in ("assistant", "coder", "coordinator", "lead")
+        for key in shipped_keys("setup.persona.")
     },
     "setup.first_agent_prompt": PromptDefinition(
         key="setup.first_agent_prompt",

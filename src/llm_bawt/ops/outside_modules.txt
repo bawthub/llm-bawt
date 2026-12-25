@@ -44,6 +44,7 @@ llm_bawt.prompt_definitions_notes
 llm_bawt.prompt_synced_defaults
 llm_bawt.prompt_template_text
 llm_bawt.prompt_text
+llm_bawt.redis_clients
 llm_bawt.request_identity
 llm_bawt.runtime_settings
 llm_bawt.secret_files

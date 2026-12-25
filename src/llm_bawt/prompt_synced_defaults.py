@@ -45,6 +45,12 @@ def synced_body(key: str) -> str | None:
     return path.read_text(encoding="utf-8")
 
 
+def shipped_keys(prefix: str) -> list[str]:
+    """Every key with a shipped default that starts with ``prefix``, sorted."""
+    return sorted(path.name.removesuffix(BODY_SUFFIX)
+                  for path in SYNCED_DIR.glob(f"{prefix}*{BODY_SUFFIX}"))
+
+
 def shipped_body(key: str) -> str:
     """The shipped text of a built-in prompt; a key without a file is a code bug."""
     body = synced_body(key)
