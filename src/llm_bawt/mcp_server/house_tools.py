@@ -17,9 +17,9 @@ from .tool_access import Access
     name="self_house",
     access=Access.SELF,  # TASK-2118: signed caller only, no bot argument
     description=(
-        "Houses are optional private work containers for bots, each with its own web preview. List "
-        "them, move yourself into a free one, pin it, or move out. Unpinned, /new or idling moves "
-        "you out; to stay, move_in with pin=true. move_in ends this turn; a new one resumes there."
+        "Houses: optional private work containers, each with a web preview. List them, move "
+        "into a free one, pin it, or move out. Unpinned, /new or idling moves you out; to stay, "
+        "move_in with pin=true. move_in ends this turn; a new one resumes there."
     ),
 )
 async def self_house(action: Literal["list", "move_in", "move_out", "pin", "unpin"] = "list",
