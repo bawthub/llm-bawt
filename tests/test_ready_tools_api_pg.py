@@ -198,6 +198,9 @@ def _names(server):
 
 
 def test_the_choices_leave_out_what_the_bot_cant_use(env):
+    # Memory is on until someone turns it off (TASK-4089).
+    assert "companion_remember" not in env.http.get("/v1/bots/chatty/tools").json()["off"]
+    env.settings.set_value("bot", "chatty", "companion_memory", False)
     body = env.http.get("/v1/bots/chatty/tools").json()
     hub, docs = body["servers"]
     assert _names(hub) == {"context_recall", "tasks_board", "web_search"}

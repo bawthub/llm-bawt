@@ -27,6 +27,7 @@ from ..integrations.bawthub_mcp.client import BawtHubMcpClient, BawtHubMcpToolEr
 from ..integrations.mcp_servers.service import McpServers, failure_reason
 from ..integrations.mcp_servers.tools import RemoteMcpTools, split_tool_name
 from ..mcp_server.tool_titles import TOOL_TITLES
+from ..runtime_setting_resolution import resolve_bot_runtime_setting
 from ..runtime_settings import RuntimeSettingsResolver
 from ..task_turn_context import mint_task_turn_context
 from ..tools.definitions import SETTING_GATED_TOOLS
@@ -49,7 +50,7 @@ UNTRUSTED_WARNING = ("Its tool descriptions come from outside, so while one of t
                      "a chat bot can't save memories.")
 #: Tools that refuse every bot without this standing, so they aren't offered to it.
 APPROVER_TOOLS = frozenset({"ops_approvals_list", "ops_approvals_get", "ops_approval_resolve"})
-GATE_REASONS = {"_companion_memory_on": "Companion memory is off for this bot.",
+GATE_REASONS = {"_companion_memory_on": "Memory is off for this bot.",
                 "_chat_working_memory_on": "Working memory is off for this bot."}
 LOOKUP_DAYS = 30
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
@@ -298,8 +299,8 @@ class ReadyToolsAdmin:
         if profile is None or self.harness(profile) != CHAT_HARNESS:
             return {}
         on = {
-            "_companion_memory_on": lambda: bool(profile.requires_memory) and RuntimeSettingsResolver(
-                self.config, bot_id=profile.slug).resolve("companion_memory", fallback=False) is True,
+            "_companion_memory_on": lambda: bool(profile.requires_memory) and resolve_bot_runtime_setting(
+                self.config, profile.slug, "companion_memory") is True,
             "_chat_working_memory_on": lambda: WorkingMemoryPolicy(self.engine).describe(profile.slug).tools_allowed,
         }
         return {name: GATE_REASONS[gate] for gate, gated in SETTING_GATED_TOOLS.items()
