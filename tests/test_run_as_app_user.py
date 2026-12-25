@@ -67,25 +67,18 @@ def test_the_walk_never_leaves_the_folder(tmp_path):
     assert seen == {"data": stat.S_IFDIR, "sub": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}
 
 
-def test_a_share_opens_public_entries_and_keeps_private_ones(tmp_path):
-    outside = tmp_path / "outside"
-    outside.write_text("x")
-    outside.chmod(0o644)
-    top = tmp_path / "share"
-    (top / "blobs").mkdir(parents=True)
-    (top / "private").mkdir()
-    (top / "blobs/photo").write_text("photo")
-    (top / "token").write_text("secret")
-    (top / "link").symlink_to(outside)
-    for path, mode in ((top, 0o755), (top / "blobs", 0o755), (top / "private", 0o700),
-                       (top / "blobs/photo", 0o644), (top / "token", 0o600)):
-        path.chmod(mode)
-
-    assert entry["open_to_all"](str(top), os.getuid(), []) == 3
-    modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in (top, *top.rglob("*"))}
-    assert modes == {"share": 0o757, "blobs": 0o757, "photo": 0o646, "private": 0o700, "token": 0o600, "link": 0o644}
-    assert entry["open_to_all"](str(top), os.getuid(), []) == 0  # the next start changes nothing
-    assert entry["open_to_all"](str(top), os.getuid() + 1, []) == 0  # someone else's files
+def test_a_share_that_maps_root_away_is_named_and_never_opened_up(tmp_path, monkeypatch, capsys):
+    (tmp_path / "blobs").mkdir(mode=0o755)
+    (tmp_path / "blobs" / "p.webp").write_text("p")
+    (tmp_path / "private").write_text("s")
+    (tmp_path / "private").chmod(0o600)
+    tmp_path.chmod(0o777)
+    before = {path: path.stat().st_mode for path in (tmp_path, *tmp_path.rglob("*"))}
+    monkeypatch.setitem(entry["prepare"].__globals__, "anonymous_owner", lambda path: os.getuid())
+    other = os.getuid() + 1
+    entry["prepare"](other, os.getgid() + 1, [str(tmp_path)], home_dirs=())
+    assert f"can't change 3 entries under {tmp_path}" in capsys.readouterr().err
+    assert {path: path.stat().st_mode for path in before} == before
 
 
 def test_a_folder_that_stays_closed_is_named_with_its_fix(tmp_path, capsys):

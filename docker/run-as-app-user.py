@@ -15,9 +15,8 @@ What it changes on disk:
   belong to anyone else stay as they are, so a second start changes nothing
   and an older image that runs as root can still use the same folders.
 * A share that maps root to an anonymous user (NFS ``root_squash``) refuses
-  that change. There, what the root container wrote as the anonymous user and
-  everyone could already read becomes writable by everyone too, so a running
-  install keeps its uploads. Private files stay private.
+  that change, and only its file server can make it. The log names the folder
+  and the command; permissions are never loosened to get around it.
 
 ``--token-exports`` (the app): it writes token files for containers that run
 as other users, and giving a file away needs CAP_CHOWN. The app keeps that one
@@ -139,32 +138,10 @@ def anonymous_owner(top):
     return owner or None
 
 
-def open_to_all(top, owner, problems):
-    """Let everyone write what the anonymous ``owner`` holds under ``top`` and
-    everyone can already read."""
-    changed = 0
-    for name, dir_fd, info in _entries(top, problems):
-        folder = stat.S_ISDIR(info.st_mode)
-        if info.st_uid != owner or not (folder or stat.S_ISREG(info.st_mode)) or not info.st_mode & stat.S_IROTH:
-            continue
-        mode = stat.S_IMODE(info.st_mode) | (0o007 if folder else 0o006)
-        if mode == stat.S_IMODE(info.st_mode):
-            continue
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-            try:
-                os.fchmod(fd, mode)
-            finally:
-                os.close(fd)
-            changed += 1
-        except OSError as exc:
-            problems.append(exc)
-    return changed
-
-
 def writable_by(info, uid, gid):
     bits = 6 if info.st_uid == uid else 3 if info.st_gid == gid else 0
-    return (info.st_mode >> bits) & 0o3 == 0o3
+    needed = 0o3 if stat.S_ISDIR(info.st_mode) else 0o2
+    return (info.st_mode >> bits) & needed == needed
 
 
 def prepare(uid, gid, data_dirs, *, home_dirs=HOME_DIRS, exports=()):
@@ -187,10 +164,12 @@ def prepare(uid, gid, data_dirs, *, home_dirs=HOME_DIRS, exports=()):
         changed += take_root_files(path, uid, gid, problems)
         owner = anonymous_owner(path)
         if owner not in (None, uid):
-            opened = open_to_all(path, owner, problems)
-            if opened:
-                log(f"{path} is on a share that maps root to user {owner}: opened {opened} entries to all "
-                    f"users. To close it again, run on the file server: chown -R {uid}:{gid} <the folder>")
+            closed = sum(1 for _name, _fd, info in _entries(path, problems)
+                         if info.st_uid == owner and not stat.S_ISLNK(info.st_mode)
+                         and not writable_by(info, uid, gid))
+            if closed:
+                log(f"WARNING: user {uid} can't change {closed} entries under {path}: that share maps root to "
+                    f"user {owner}, who owns them. On the file server, run chown -R {uid}:{gid} on the folder")
         # Gone while being read, and read-only mounts, are nothing to act on.
         problems = [exc for exc in problems if exc.errno not in (errno.ENOENT, errno.EROFS)]
         if problems:
