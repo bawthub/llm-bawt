@@ -54,8 +54,8 @@ Defined in [src/llm_bawt/utils/config.py](../src/llm_bawt/utils/config.py):
 - `SCHEDULER_CHECK_INTERVAL_SECONDS`
 - `PROFILE_MAINTENANCE_INTERVAL_MINUTES`
 - `HISTORY_SUMMARIZATION_INTERVAL_MINUTES`
-- `MEDIA_GC_INTERVAL_MINUTES`
-- `MEDIA_GC_GRACE_DAYS`
+
+Each job's own interval and parameters (for example the media grace period, `grace_days`) are saved on its row and edited there, in the app or with `PATCH /v1/jobs/{id}`.
 
 ## Media GC result shape
 

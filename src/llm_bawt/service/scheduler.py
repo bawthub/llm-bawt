@@ -932,16 +932,12 @@ def init_default_jobs(engine, config) -> None:
                 job_type=JobType.MEDIA_GC,
                 bot_id=SYSTEM_BOT_ID,
                 enabled=config.SCHEDULER_ENABLED,
-                interval_minutes=int(
-                    getattr(config, "MEDIA_GC_INTERVAL_MINUTES", 1440),
-                ),
+                interval_minutes=1440,
                 next_run_at=next_run,
                 config_json=json.dumps(
                     {
                         "user_id": "system",
-                        "grace_days": int(
-                            getattr(config, "MEDIA_GC_GRACE_DAYS", 7),
-                        ),
+                        "grace_days": 7,
                         "dry_run": False,
                     }
                 ),
@@ -970,16 +966,12 @@ def init_default_jobs(engine, config) -> None:
                 job_type=JobType.TOOL_RESULT_GC,
                 bot_id=SYSTEM_BOT_ID,
                 enabled=config.SCHEDULER_ENABLED,
-                interval_minutes=int(
-                    getattr(config, "TOOL_RESULT_GC_INTERVAL_MINUTES", 1440),
-                ),
+                interval_minutes=1440,
                 next_run_at=next_run,
                 config_json=json.dumps(
                     {
                         "user_id": "system",
-                        "retention_days": int(
-                            getattr(config, "TOOL_RESULT_GC_RETENTION_DAYS", 14),
-                        ),
+                        "retention_days": 14,
                         "dry_run": False,
                     }
                 ),
@@ -1049,10 +1041,7 @@ def init_default_jobs(engine, config) -> None:
                     job_type=JobType.HARNESS_VERSION_CHECK,
                     bot_id=SYSTEM_BOT_ID,
                     enabled=config.SCHEDULER_ENABLED,
-                    interval_minutes=int(
-                        # TASK-2469: daily; a few PyPI/changelog GETs and an idempotent upsert.
-                        getattr(config, "HARNESS_VERSION_CHECK_INTERVAL_MINUTES", 1440),
-                    ),
+                    interval_minutes=1440,  # TASK-2469: daily; a few PyPI/changelog GETs and an idempotent upsert.
                     next_run_at=next_run,
                     config_json=json.dumps({"user_id": "system", "agent_bot_id": None}),
                 )
