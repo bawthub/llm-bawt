@@ -129,6 +129,8 @@ class OperatorMessageScope:
     public_authors: frozenset[str]
     author: AuthorReference | None = None
     in_bot: str | None = None
+    # Only this person's sessions; None searches everyone's.
+    user_id: str | None = None
 
     extra: ClassVar[tuple[str, ...]] = ("author_class",)
 
@@ -144,6 +146,7 @@ class OperatorMessageScope:
         *,
         author: AuthorReference | None = None,
         in_bot: str | None = None,
+        user_id: str | None = None,
     ) -> OperatorMessageScope:
         if access.caller is not None:
             # Operator search is not a trusted-caller surface; callers with an
@@ -155,8 +158,8 @@ class OperatorMessageScope:
             if exc.code != "access_denied":
                 raise
             # Unknown, private and no_global_search bots read as an ordinary empty match.
-            return cls((), access.searchable_bots, author, in_bot)
-        return cls(scope.partitions, scope.public_authors, author, in_bot)
+            return cls((), access.searchable_bots, author, in_bot, user_id)
+        return cls(scope.partitions, scope.public_authors, author, in_bot, user_id)
 
     @property
     def params(self) -> dict[str, Any]:
@@ -167,12 +170,15 @@ class OperatorMessageScope:
         }
         if self.author is not None:
             params["author_id"] = self.author.entity_id
+        if self.user_id is not None:
+            params["op_user"] = self.user_id
         return params
 
     @property
     def source_sql(self) -> str:
+        owner = "" if self.user_id is None else "AND s.bot_id = p.bot_id AND s.user_id = :op_user"
         return f"""{OPERATOR_FROM}
-            WHERE {OPERATOR_WHERE} AND {not_setup_orientation_sql('m')} {self._author_clause}"""
+            WHERE {OPERATOR_WHERE} AND {not_setup_orientation_sql('m')} {self._author_clause} {owner}"""
 
     @property
     def _author_clause(self) -> str:
@@ -229,7 +235,8 @@ class CrossBotMessageSearcher:
         if query and not role_filter and getattr(scope, "author", None) is None:
             dreams = dream_search(
                 tuple((p.bot_id, p.partition) for p in scope.partitions), (condition, rank, params),
-                limit=n_results, since=since, until=until, newest=sort_by == "recent")
+                limit=n_results, user_id=getattr(scope, "user_id", None), since=since, until=until,
+                newest=sort_by == "recent")
         clauses = [condition, "m.role != 'system'"]
         for clause, name, value in (("m.role = :role_filter", "role_filter", role_filter or None),
                                     ("m.timestamp >= :since", "since", since),

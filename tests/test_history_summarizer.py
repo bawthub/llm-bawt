@@ -25,7 +25,7 @@ def rig(monkeypatch):
             self.runs = []
             built.append(self)
 
-        def preview_summarizable_sessions(self):
+        def preview_summarizable_sessions(self, user_id=None):
             return []
 
         def summarize_eligible_sessions(self, **kwargs):

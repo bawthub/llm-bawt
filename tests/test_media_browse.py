@@ -128,6 +128,29 @@ def test_list_route_passes_dates_as_utc(client):
     assert body["seen"]["until"] == "2026-10-01 00:00:00+00:00"
 
 
+def test_each_person_sees_their_own_files_and_the_bots(store, monkeypatch):
+    """TASK-4204: the list, its totals and its search leave out other people's files."""
+    with store.engine.begin() as conn:
+        for asset_id, owner in [("a", "alice"), ("b", "bob")]:
+            conn.execute(text("UPDATE media_assets SET owner_user_id=:o WHERE id=:id"), {"o": owner, "id": asset_id})
+        conn.execute(text("INSERT INTO media_assets (id, filename, kind, source, size_bytes, created_at, owner_user_id)"
+                          " VALUES ('d', 'drawn.png', 'image', 'tool_generated', 5, '2026-09-24', 'helper')"))
+    monkeypatch.setattr(uploads, "_store", lambda: SimpleNamespace(db=store))
+    monkeypatch.setattr(uploads, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(uploads, "get_profile_manager", lambda _config: SimpleNamespace(
+        list_profiles=lambda _kind: [SimpleNamespace(entity_id=name) for name in ("alice", "bob")]))
+
+    def listed(person, **params):
+        page = uploads.list_assets(**{"q": "", "limit": 48, "offset": 0, "since": None, "until": None, **params},
+                                   signed_in=person)
+        return {item["asset_id"] for item in page["items"]}, page["total"], page["total_bytes"]
+
+    assert listed("alice") == ({"a", "c", "d"}, 3, 75)
+    assert listed("bob") == ({"b", "c", "d"}, 3, 85)
+    assert listed("alice", q="bob") == (set(), 0, 0)
+    assert listed(None)[1] == 4  # a bot or internal caller, as before
+
+
 @pytest.mark.parametrize("query", ["since=2026-10-01&until=2026-09-01", "since=not-a-date", "limit=101", "offset=-1", "kind=video", "source=unknown", "q=" + "x"*201])
 def test_list_route_validates_query(client, query):
     assert client.get("/v1/uploads?" + query).status_code == 422

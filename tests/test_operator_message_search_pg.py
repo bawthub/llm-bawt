@@ -206,6 +206,21 @@ def test_production_hydrator_with_author_filter(engine, mode):
         ("public-fixture", "Public Fixture")}
 
 
+@pytest.mark.parametrize("mode", ["fts", "trgm"])
+@pytest.mark.parametrize(("person", "sessions"), [
+    ("user_a", {"pub"}), ("user_b", {"pub_b", "peer1"}), ("stranger", set())])
+def test_a_signed_in_person_finds_only_their_own_conversations(engine, mode, person, sessions):
+    """TASK-4204: including the bots' replies in them, and no message of unknown ownership."""
+    rows = production_search(engine, mode=mode, user_id=person)
+    # u_foreign_session names a session stored under another bot, so it is nobody's.
+    own = {row[0] for row in ROWS if row[2] in sessions} - {"u_foreign_session"}
+    assert {r["id"] for r in rows} == own
+    assert {r["total"] for r in rows} == ({len(own)} if own else set())
+    # Asking for someone else's words doesn't widen it.
+    asked = production_search(engine, mode=mode, user_id=person, author=AuthorReference.user("user_a"))
+    assert {r["id"] for r in asked} == ({"u_a"} if person == "user_a" else set())
+
+
 def test_missing_engine_is_source_unavailable_not_500():
     storage = MemoryStorage.__new__(MemoryStorage)
     storage.engine = None

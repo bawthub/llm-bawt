@@ -10,6 +10,7 @@ from llm_bawt.mcp_server import storage as storage_module
 from llm_bawt.memory.read_scope import EffectiveAuthorRule
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.routes.history_search import router
+from llm_bawt.service.routes.service_auth import web_user
 
 
 class FakeStorage:
@@ -54,6 +55,18 @@ def test_query_string_transport_passes_parsed_filters(client_with):
     assert kwargs["author"] == AuthorReference.bot("byte")
     assert kwargs["in_bot"] == "peer"
     assert kwargs["mode"] == "trgm" and kwargs["n_results"] == 5
+    assert kwargs["user_id"] is None
+
+
+def test_the_search_is_the_signed_in_persons(client_with):
+    """TASK-4204: whoever signed in, whatever the request itself names."""
+    fake = FakeStorage()
+    client = client_with(fake)
+    for person in ("alice", "bob"):
+        client.app.dependency_overrides[web_user] = lambda person=person: person
+        client.post("/v1/history/search_all",
+                    params={"query": "x", "author": "user:alice", "user_id": "alice", "signed_in": "alice"})
+    assert [kwargs["user_id"] for _, kwargs in fake.calls] == ["alice", "bob"]
 
 
 @pytest.mark.parametrize("params", [

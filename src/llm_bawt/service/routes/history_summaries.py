@@ -1,13 +1,14 @@
 """History summarization orchestration and summary-management routes."""
 
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
 from ..dependencies import get_service
 from ..history_summarizer import build_history_summarizer, invalidate_bot_history, saved_job_settings
 from ..http_errors import internal_error
-from .service_auth import require_mutation_service_token
+from .service_auth import require_mutation_service_token, web_user
 from ..schemas import (
     DeleteSummaryResponse,
     ListSummariesResponse,
@@ -33,15 +34,16 @@ def _build_as_the_job(service, bot_id: str, *, model: str | None = None, **optio
 @management_router.get("/v1/history/summarize/preview", response_model=SummarizePreviewResponse, tags=["History"])
 def preview_summarizable_sessions(
     bot_id: str = Query(None, description="Bot ID"),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Preview sessions that would be summarized (dry run)."""
+    """Preview sessions that would be summarized (dry run). A signed-in person sees only their own."""
 
     service = get_service()
     effective_bot_id = bot_id or service._default_bot
 
     try:
         summarizer = _build_as_the_job(service, effective_bot_id, writes=False).summarizer
-        sessions = summarizer.preview_summarizable_sessions()
+        sessions = summarizer.preview_summarizable_sessions(user_id=signed_in)
 
         session_infos = []
         total_messages = 0
@@ -157,8 +159,9 @@ def _iso_utc(timestamp: float | None) -> str | None:
 @management_router.get("/v1/history/summaries", response_model=ListSummariesResponse, tags=["History"])
 def list_summaries(
     bot_id: str = Query(None, description="Bot ID"),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """List existing history summaries."""
+    """List existing history summaries. A signed-in person sees only their own."""
     from ...memory.summarization import HistorySummarizer
 
     service = get_service()
@@ -166,7 +169,7 @@ def list_summaries(
 
     try:
         summarizer = HistorySummarizer(service.config, effective_bot_id)
-        summaries = summarizer.list_summaries()
+        summaries = summarizer.list_summaries(user_id=signed_in)
 
         summary_infos = []
         for summ in summaries:
