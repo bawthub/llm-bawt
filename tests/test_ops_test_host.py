@@ -106,6 +106,8 @@ def test_a_failed_job_outranks_every_sign_of_a_lost_host(hosts, monkeypatch, sib
     assert not host.lost({"verdict": "FAILED", "jobs": jobs})
     assert not host.lost({"verdict": "FAILED", "jobs": jobs[::-1]})
     assert host.lost({"verdict": "FAILED", "jobs": jobs[:1]})
+    # A warning settles nothing: the tests themselves still have to run.
+    assert host.lost({"verdict": "FAILED", "jobs": [jobs[0], {"exit": 2, "warn_only": True}]})
 
 
 @pytest.mark.parametrize("fault", ["ship", "killed", "gone"])

@@ -240,6 +240,47 @@ PG_ACCEPTANCE_SUITES = (
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)
 
+# Tests that check the whole repo against a rule or a list, so a change can break
+# one without touching the file it names. Every focused ops run also runs these
+# (TASK-4173): put a new one here.
+RULE_CHECKS = tuple(f"tests/test_{name}.py" for name in (
+    "no_bot_slug_literals",
+    "no_custom_tag_literals",
+    "no_person_literals",
+    "docker_access_ratchet",
+    "schema_ddl_ratchet",
+    "timing_guard",
+    "ops_outside_modules",
+    "ops_model_migration_guard",
+    "inter_bot_delivery_ledger",
+    "task_changed_event_route",
+    "service_bearer_writes",
+    "grant_write_guard",
+    "env_secret_guard",
+    "secret_guard",
+    "http_error_bodies",
+    "compose_env_lists",
+    "compose_redis_single_name",
+    "capability_registry",
+    "mcp_catalog",
+    "mcp_tool_imports",
+    "delivery_imports",
+    "redis_clients",
+    "shared_tls",
+    "settings_locations",
+    "prompt_text",
+    "prompt_deprecation",
+    "storage_bot_ids",
+    "bridge_token_senders",
+    "bridge_gate",
+    "route_eligibility",
+    "tenant_skills_bundle",
+    "codex_usage_endpoint",
+    "bot_reference_sweep_schema_pg",
+    "tool_result_golden_pg",
+    "native_selected_owner_pg",
+))
+
 
 def unregistered_pg_files(tests_dir: Path) -> list[str]:
     """``test_*_pg.py`` files no suite selects; the full gate refuses to start with one."""

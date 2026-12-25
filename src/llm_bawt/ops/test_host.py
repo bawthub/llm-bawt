@@ -159,7 +159,7 @@ class TestHost:
         """Whether a failed run says nothing about the tests: the machine went
         away, or something other than a test ended it. A job that ran and failed
         settles it, whatever happened to the rest: a rerun must not hide it."""
-        exits = [job.get("exit") for job in result.get("jobs") or []]
+        exits = [job.get("exit") for job in result.get("jobs") or [] if not job.get("warn_only")]
         if any(code not in (0, None, *_KILLED) for code in exits):
             return False
         return result.get("verdict") != "FAILED" or any(exits) or None in exits or _get(self.api, "/info") is None

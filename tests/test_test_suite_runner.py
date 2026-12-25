@@ -173,6 +173,15 @@ def test_the_unit_gate_reports_slow_cases_and_sets_no_time_limit(monkeypatch):
                                   *suite.parallel("load")))]
 
 
+def test_the_rules_suite_runs_every_whole_repo_check(monkeypatch):
+    seen = []
+    monkeypatch.setattr(suite, "in_bridge", lambda: False)
+    monkeypatch.setattr(suite, "runner_lock", lambda wait: nullcontext())
+    monkeypatch.setattr(suite, "run", lambda marker, *extra: seen.append((marker, extra)))
+    assert suite.main(["rules"]) == 0
+    assert seen == [(suite.OFFLINE, ("--require-no-skips", *suite.RULE_CHECKS))]
+
+
 # -- stress step (TASK-1457) -------------------------------------------------
 
 

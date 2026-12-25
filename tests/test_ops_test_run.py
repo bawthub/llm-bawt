@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 import urllib.parse
 
 import pytest
@@ -242,6 +243,59 @@ def test_failed_run_carries_the_failing_jobs_output():
     output = caught.value.output
     assert "===== unit (exit 2) =====" in output and "src/a.ts(3,5): error TS2322" in output
     assert "===== db" not in output  # passing jobs stay out of the tail
+
+
+def _warned(exits, **kw):
+    spec = _spec()
+    spec["suites"]["gate"].append({"name": "rules", "targets": ["ci-rules"], "warn_only": True})
+    api, receipt = FakeAPI(exits, outputs={"job-rules": b"x" * 9000 + b" rule broken\n"}, **kw), {}
+    return api, {"spec": spec, "resolved_args": {"commit": SHA, "suite": "gate"}}, receipt
+
+
+def test_a_warning_job_is_shown_and_never_fails_the_run():
+    api, snapshot, receipt = _warned({"job-rules": 2})
+    summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    head, _, warning = summary.partition("\n\n")
+    assert head.endswith("gate: PASSED unit=ok, db=ok, rules=WARNING")
+    assert warning.startswith("===== WARNING, does not fail this run: rules (exit 2) =====")
+    assert warning.endswith("rule broken") and len(warning) < test_run.WARNING_CHARS + 100
+    assert receipt["test_run"]["verdict"] == "PASSED" and api.removed == set(api.created)
+
+
+def test_a_warning_job_never_hides_a_real_failure():
+    api, snapshot, receipt = _warned({"job-rules": 2, "job-unit": 2})
+    with pytest.raises(RuntimeError, match="FAILED unit=exit 2, db=ok, rules=WARNING") as caught:
+        test_run.run_worker(api, snapshot, "job1", receipt)
+    assert caught.value.output.index("rules (exit 2)") < caught.value.output.index("===== unit (exit 2)")
+
+
+def test_a_warning_job_that_finds_no_memory_holds_nothing_up(monkeypatch):
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: time.sleep(0.01))
+    api, snapshot, receipt = _warned({})
+    snapshot["spec"]["suites"]["gate"][-1]["memory_mb"] = 65536
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 40960)
+    summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    assert "PASSED unit=ok, db=ok, rules=WARNING" in summary and test_run.NOT_ADMITTED in summary
+    assert not any(body["Labels"][test_run.RUN_LABEL] == "job-rules" for body in api.created.values())
+    assert api.removed == set(api.created)
+
+
+def test_a_warning_job_starts_after_the_tests_hold_their_memory(monkeypatch):
+    asked, reserve = [], test_run.AdmissionLedger.reserve
+    monkeypatch.setattr(test_run.AdmissionLedger, "reserve",
+                        lambda self, unit, *a, **kw: asked.append(unit) or reserve(self, unit, *a, **kw))
+    api, snapshot, receipt = _warned({})
+    snapshot["spec"]["suites"]["gate"].reverse()
+    test_run.run_worker(api, snapshot, "job1", receipt)
+    assert sorted(asked[:-1]) == ["job1:db", "job1:export", "job1:unit"] and asked[-1] == "job1:rules"
+
+
+def test_warn_only_is_a_boolean_and_a_suite_needs_a_job_that_can_fail_it():
+    job = {"name": "rules", "targets": ["ci-rules"], "warn_only": True}
+    with pytest.raises(ValueError, match="boolean"):
+        test_run.validate_job({**job, "warn_only": "yes"})
+    with pytest.raises(ValueError, match="can fail it"):
+        test_run.validate_spec(_spec(suites={"focused": [job]}))
 
 
 def test_export_failure_is_an_error_not_a_pass():
@@ -1033,6 +1087,7 @@ def test_seeded_focused_suites_validate():
     for seed in seeds._TEST_RUN_SEEDS:
         spec = test_run.validate_spec(json.loads(seed["command_script"]) | {"source_path": "/srv/x"})
         assert test_run.focused(spec["suites"]["focused"])
+        assert [job["name"] for job in spec["suites"]["focused"] if job.get("warn_only")] == ["rules"]
         assert "tests" in json.loads(seed["args_schema_json"])["properties"]
 
 
@@ -1310,7 +1365,7 @@ def test_a_focused_run_starts_with_13_gb_available(tmp_path, repo):
     """TASK-3839: a small run must not wait for a nearly idle host."""
     from llm_bawt.ops.seeds import _TEST_RUN_SUITES
 
-    (job,) = _TEST_RUN_SUITES[repo]["focused"]
+    (job,) = (job for job in _TEST_RUN_SUITES[repo]["focused"] if not job.get("warn_only"))
     need = job["memory_mb"] + test_run.PG_MEMORY_MB
     assert _ledger(tmp_path).reserve("u", "j", memory_mb=need, cpus=6, host_cpus=16, available=lambda: 13 * 1024) == 0
 

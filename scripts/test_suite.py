@@ -19,7 +19,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from tests.suite_manifest import PG_SELECTORS
+from tests.suite_manifest import PG_SELECTORS, RULE_CHECKS
 from scripts.heavy_guard import in_bridge, queue_message
 from scripts.heavy_slot import heavy_slot
 
@@ -380,7 +380,7 @@ def runner_lock(wait_seconds: float | None = None, poll_seconds: float = 1.0):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=("unit", "pg", "offline-integration", "sdk-probe", "integration",
-                                           "offline", "target", "profile", "coverage", "stress",
+                                           "offline", "target", "rules", "profile", "coverage", "stress",
                                            "timing-report", "service", "paid"))
     parser.add_argument("node", nargs="*",
                         help="target/sdk-probe: explicit tests/... node IDs; stress: changed test files")
@@ -459,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
                 timing_report()
             elif args.suite == "coverage":
                 run(UNIT, "--cov=src", "--cov-report=term-missing")
+            elif args.suite == "rules":
+                run(OFFLINE, "--require-no-skips", *RULE_CHECKS)
             else:
                 # Explicit selection still rejects service/paid/live targets by marker.
                 requested = collect("", *args.node)

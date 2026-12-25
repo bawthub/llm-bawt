@@ -663,6 +663,14 @@ the ops service is allowed. The worker container outlives the restart, and
 the new ops service imports its receipt. The approval card says "Target is
 the ops service itself".
 
+### Checks that only warn (TASK-4173)
+
+A job with `"warn_only": true` runs beside the suite's other jobs. When it fails, the receipt shows
+`rules=WARNING` with the end of its output and the run keeps the result of the others. The focused
+suites use it for the tests that read the whole repo (`make test-rules`, bawthub `make ci-rules`),
+which a small change can break without naming them. It starts once the other jobs have their memory
+and is skipped, not waited for, when there is none left by the time they finish. To make such a job block, remove that key.
+
 ### Test runs on a second machine (TASK-4163)
 
 A `test_run` spec may add `"test_host": {"name": "spare", "socket_dir": "/abs/dir"}`: another

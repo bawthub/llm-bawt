@@ -54,11 +54,15 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?")
 _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "suites"})
-_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var"})
+_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var",
+                       "warn_only"})
 #: A focused run's test selectors: repo-relative paths or pytest node IDs.
 #: No spaces, quotes, globs or brackets (Make passes them through a shell).
 _TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/()\[\]-]{0,255}")
 MAX_TESTS = 100
+#: How much of a failed ``warn_only`` job's output a receipt shows; its job entry keeps the rest.
+WARNING_CHARS = 3000
+NOT_ADMITTED = "not run: no free memory by the time the tests finished"
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
 DISK_SCRATCH = "/scratch"
@@ -82,7 +86,8 @@ ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 
 def validate_job(job: object) -> dict:
     if not isinstance(job, dict) or set(job) - _JOB_KEYS or not {"name", "targets"} <= set(job):
-        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus, disk_scratch_env)")
+        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus, "
+                         "disk_scratch_env, tests_var, warn_only)")
     if not isinstance(job["name"], str) or not _NAME.fullmatch(job["name"]):
         raise ValueError("test_run job name must be a short lowercase slug")
     targets = job["targets"]
@@ -104,6 +109,8 @@ def validate_job(job: object) -> dict:
     tests_var = job.get("tests_var")
     if tests_var is not None and not (isinstance(tests_var, str) and _ENV_NAME.fullmatch(tests_var)):
         raise ValueError("test_run job tests_var must be an uppercase Make variable name")
+    if type(job.get("warn_only", False)) is not bool:
+        raise ValueError("test_run job warn_only must be a boolean")
     return job
 
 
@@ -170,6 +177,8 @@ def validate_spec(spec: object) -> dict:
             raise ValueError("test_run suite names must be short lowercase slugs")
         if not isinstance(jobs, list) or not jobs:
             raise ValueError(f"test_run suite {name} needs at least one job")
+        if all(isinstance(job, dict) and job.get("warn_only") for job in jobs):
+            raise ValueError(f"test_run suite {name} needs a job that can fail it")
         seen = set()
         for job in jobs:
             validate_job(job)
@@ -1215,21 +1224,34 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
 
 
 def failure_output(jobs: list) -> str:
-    """Each failed job's own output tail (or error), headed by its name."""
+    """Each failed job's own output tail (or error), headed by its name.
+    Warnings come first and short, so the failure that counts ends the text."""
     parts = []
-    for entry in jobs:
+    for entry in sorted(jobs, key=lambda e: not e.get("warn_only")):
         if entry.get("passed"):
             continue
-        body = entry.get("output_tail") or entry.get("error") or "(no output captured)"
-        parts.append(f"===== {entry['name']} (exit {entry.get('exit')}) =====\n{body.rstrip()}")
+        body = (entry.get("output_tail") or entry.get("error") or "(no output captured)").rstrip()
+        note = ""
+        if entry.get("warn_only"):
+            body, note = body[-WARNING_CHARS:], "WARNING, does not fail this run: "
+        parts.append(f"===== {note}{entry['name']} (exit {entry.get('exit')}) =====\n{body}")
     return "\n\n".join(parts)
+
+
+def _outcome(entry: dict) -> str:
+    if entry.get("passed"):
+        return "ok"
+    if entry.get("warn_only"):
+        return "WARNING"
+    return "error" if entry.get("error") else f"exit {entry['exit']}"
 
 
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
                lock_root=None, checkpoint=None, ledger=None, prepare=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
     admitted by free memory/CPU. PASSED needs every job to have run to its
-    completion marker, and verified cleanup. On a deadline or any interrupt
+    completion marker, and verified cleanup; a ``warn_only`` job is reported
+    but never decides the verdict. On a deadline or any interrupt
     the main thread removes every container before the verdict is final.
 
     Another test host passes its own ``ledger`` and ``prepare(spec, commit,
@@ -1366,26 +1388,44 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
 
-        threads = [threading.Thread(target=one, args=(job,), daemon=True) for job in jobs]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            while thread.is_alive():
-                thread.join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
-                check_cancel()  # the finally below stops every thread and container
-        result["jobs"] = [entries[job["name"]] for job in jobs]
-        failed = not all(entry.get("passed") for entry in result["jobs"])
+        def admitted(job):
+            return job["name"] in entries or ledger.units().get(f"{job_id}:{job['name']}", {}).get("granted")
+
+        def waiting(job):
+            return job.get("warn_only") and f"{job_id}:{job['name']}" in waits
+
+        threads = {job["name"]: threading.Thread(target=one, args=(job,), daemon=True) for job in jobs}
+        # A warn_only job starts once the others hold their memory, so it never takes theirs, and
+        # one still queued when they end is skipped, so it never holds up their verdict.
+        later = [job for job in jobs if job.get("warn_only")]
+        for job in jobs:
+            if job not in later:
+                threads[job["name"]].start()
+        while True:
+            check_cancel()  # the finally below stops every thread and container
+            if later and all(admitted(job) for job in jobs if job not in later):
+                for job in later:
+                    threads[job["name"]].start()
+                later = []
+            alive = [job for job in jobs if threads[job["name"]].is_alive()]
+            if not later and all(waiting(job) for job in alive):
+                break
+            for job in alive[:1]:
+                threads[job["name"]].join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
+        result["jobs"] = [{**(entries.get(job["name"]) or {"name": job["name"], "targets": job["targets"],
+                                                           "exit": None, "passed": False, "error": NOT_ADMITTED}),
+                           **({"warn_only": True} if job.get("warn_only") else {})} for job in jobs]
+        failed = not all(entry.get("passed") or entry.get("warn_only") for entry in result["jobs"])
         result["verdict"] = "FAILED" if failed else "PASSED"
         summary = f"{spec['repo']} {commit[:12]} {suite}: {result['verdict']} " + ", ".join(
-            f"{j['name']}={'ok' if j.get('passed') else (j.get('error') and 'error') or 'exit ' + str(j['exit'])}"
-            for j in result["jobs"])
+            f"{j['name']}={_outcome(j)}" for j in result["jobs"])
         if failed:
             error = RuntimeError(summary)
             # The worker copies ``output`` into the receipt's output_tail, so a
             # failed gate names its failing file/line instead of only an exit.
             error.output = failure_output(result["jobs"])
             raise error
-        return summary
+        return "\n\n".join(filter(None, (summary, failure_output(result["jobs"]))))
     except BaseException:
         result.setdefault("verdict", "INTERRUPTED")
         raise
