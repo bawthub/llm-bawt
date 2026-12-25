@@ -22,9 +22,9 @@ async def publish_change(user, identifier):
         service = get_service()
         subscriber = getattr(service, "_redis_subscriber", None)
         if subscriber is not None:
-            await subscriber.publish_tool_event("system", user, {
+            await subscriber.publish_user_rows_event(user, {
                 "_type": "prompt_schedule_changed", "user_id": user,
-                "schedule_id": identifier, "bot_id": "system",
+                "schedule_id": identifier,
             })
     except Exception:
         logging.getLogger(__name__).warning("Schedule change event unavailable", exc_info=True)

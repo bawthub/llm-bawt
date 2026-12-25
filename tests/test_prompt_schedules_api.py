@@ -1,7 +1,11 @@
 """Management API integration with disposable SQLite and stubbed catalog only."""
+import asyncio
+from contextlib import aclosing
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
+import fakeredis
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
@@ -9,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
+from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.bot_access import service as service_codec
 from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal
 from llm_bawt.service.prompt_schedule_identity import CREATE_PURPOSE, create_invocation
@@ -87,6 +92,33 @@ def test_every_change_is_published_and_reads_and_refusals_are_not(client, monkey
     assert client.get(url+"?user=test").status_code == 200
     assert client.patch(url+"?user=test", json={"expected_revision": 1, "name": "Stale"}).status_code == 409
     assert published == changes
+
+
+def test_a_change_reaches_that_users_open_windows_only(monkeypatch):
+    """Published on a stream a window reads, whatever bots the window has open."""
+    async def scenario():
+        sub = RedisSubscriber("redis://unused")
+        sub._redis = sub._pub_redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+        monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(_redis_subscriber=sub))
+
+        async def window(user):
+            reader = sub.ui_stream(["test-bot"], user, f"window-{user}", include_global=True,
+                                   include_system=True, include_user_rows=True)
+            await reader.claim()
+            return reader
+
+        async def next_event(reader):
+            async with aclosing(reader.events(timeout_s=5)) as events:
+                return await anext(events)
+
+        mine, theirs = await window("test"), await window("someone-else")
+        await routes.publish_change("test", "schedule-1")
+        event = await next_event(mine)
+        assert (event["_type"], event["user_id"], event["schedule_id"]) == (
+            "prompt_schedule_changed", "test", "schedule-1")
+        assert await next_event(theirs) is None
+
+    asyncio.run(scenario())
 
 
 def test_disabled_create_and_update_clear_due_pointer(client):
