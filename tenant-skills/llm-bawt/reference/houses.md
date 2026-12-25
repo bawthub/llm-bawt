@@ -36,19 +36,15 @@ Optional `codex` houses remain supported and extend the Claude Compose parent.
 Pool, image and rebuild steps are deployment-specific; see the
 local-infrastructure skill for this installation's pointer.
 
-A claude-code bot moves itself with the `<mcp>self_house` MCP tool: `list` shows
-each house's status (`free`, `occupied`, `unconfigured`, `incompatible`,
-`down`, `recycling`, `draining`), `move_in` takes a named or any free house,
-`move_out` leaves its own. Only a free house in the configured pool is
-claimable; occupied is always refused, and a bot housed
-elsewhere moves out first. Self-moves never pin. A `move_in`
-that changes the house ends the current turn and a new one starts in the house
-by itself, on the same task; `move_out` applies from the next turn. Codex/native and chat bots are refused for now. `list` and
-`move_in` also return each house's `preview_host` and current `preview`
-(branch, commit, `up`). House IDs and preview hosts need not share a number;
-always take the URL from `preview_host`.
+A bot moves in, pins, unpins and leaves by itself with `<mcp>self_house`; the
+how-to, what happens to the turn and every refusal are in
+[bawthub-mcp: Houses](../../bawthub-mcp/references/sessions-delivery.md#houses).
+Only claude-code bots are eligible for now, and only a free house in the
+configured pool is claimable. `list` and `move_in` also return each house's
+`preview_host` and current `preview` (branch, commit, `up`). House IDs and
+preview hosts need not share a number; always take the URL from `preview_host`.
 
-Only coordinators assign another bot or set a pin: `<mcp>bots_profile_patch` with
+Only coordinators assign or pin another bot: `<mcp>bots_profile_patch` with
 `house` (id or null) and `house_pinned`, which needs the coordinate capability
 (runtime setting `bots_house_assign_capability` overrides it). Other bots never
 patch another bot's `house`, and nobody uses that tool on their own house.
@@ -57,23 +53,20 @@ Every `house` write shares one lock, so it cannot race a self-move.
 ## UI work goes in a house
 
 A coder on BawtHub UI work moves into a free house (`<mcp>self_house move_in`), or
-its coordinator pins it there, and uses the house's `preview_host` for its own
+its coordinator places it there, and uses the house's `preview_host` for its own
 visual checks and screenshots for the task. Follow the
 [preview-to-dev workflow](../../agent-system/SKILL.md). The preview serves
 the occupant's most recently used `.wt-bawthub-<bot>-TASK-N` worktree by
 itself; `house-preview <worktree>/frontend` picks a different one. No house
 free: say so on the card and continue; this is not a gate.
 
-Moving in mid-turn: when `move_in` returns `end_turn: true`, stop there; the
-follow-up turn is already queued, so don't schedule a wake-up. If it doesn't
-(side chats), end the turn yourself: the move applies from your next one. The
-preview starts within seconds of the move, whichever turn is running. Give the
+The preview starts within seconds of the move, whichever turn is running. Give the
 user the preview URL only after `<mcp>self_house list` shows your worktree `up`
 there; until then, say it isn't live yet.
 
 Lifecycle: `/new` and the idle janitor vacate unpinned tenants (unless the
-reset asked to keep the house); a pinned tenant stays until it moves out,
-which also clears its pin. An emptied house recycles to a fresh container.
+reset asked to keep the house); a pinned tenant stays until it unpins
+or moves out, which also clears its pin. An emptied house recycles to a fresh container.
 
 Verify a move: the next turn appears on the house stream and is acked by its
 group. Test with disposable bots on spare houses, never assuming a house is

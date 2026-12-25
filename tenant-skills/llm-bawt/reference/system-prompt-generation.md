@@ -47,7 +47,7 @@ the agent bridges bolt on.
   | 0   | `USER_CONTEXT` | `user_context` |
   | 1   | `BOT_TRAITS` | `bot_traits` |
   | 2   | `BASE_PROMPT` | `base_prompt` |
-  | 3   | `MEMORY_CONTEXT` | `companion_digests`, `companion_moments` |
+  | 3   | `MEMORY_CONTEXT` | `companion_memories` |
   | 4   | `TOOLS` | `tools` |
   | 5   | `CLIENT_CONTEXT` | `client_context` |
   | 6   | `GLOBAL_INSTRUCTIONS` | `global_instructions`, `agent_global_prompt` |

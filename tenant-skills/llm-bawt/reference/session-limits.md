@@ -71,7 +71,14 @@ compact threshold, whichever is smaller.
   setting changes every model that has no value of its own.
 - Keep `default_context_window` at the provider's real figure.
 - The cost is usage: a larger session re-reads more on every request, and much
-  more after its cache expires.
+  more after its cache expires. Work out that cost from `turn_logs` first, and
+  don't raise a shared model's limit without the number. In December 2026, on an
+  installation making about 19,500 calls a day, 300K more cached tokens cost
+  about $0.06 per call at list price, half of sessions reached the limit, and
+  the cheapest session size was about 150K to 175K. A 500K limit was reverted
+  to 250K for that reason.
+- If one bot really needs more, give it a separate catalog model with a higher
+  `compact_threshold`, so the others keep the lower one.
 - Confirm on a finished turn in `turn_logs`, not from the settings.
 
 ## Code

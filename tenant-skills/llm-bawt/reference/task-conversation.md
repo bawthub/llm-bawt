@@ -18,7 +18,7 @@ Propagation trail: app → Redis command fields → `claude-code-bridge` (pops
 capability) → Claude Agent SDK MCP env → MCP HTTP header →
 `TaskTurnCapabilityMiddleware` binds ASGI header to `ContextVar` for one
 request → `associate_current_task()` verifies the Fernet token → PUT to
-BawtHub internal listener (no bearer since TASK-793; network-bounded).
+BawtHub internal listener (with the service token).
 
 Tools: `<mcp>tasks_associate_current(task_id)`, plus `associate_current_turn=true`
 on `<mcp>tasks_update` / `<mcp>tasks_create`. **Text detection alone never writes links**

@@ -52,7 +52,7 @@ most common visual regression; they are not interchangeable.
 
 | Surface | Treatment | Source of truth |
 |---|---|---|
-| **Launcher tiles** — home + `/tools` grid | **Color emoji**, no frame | `HomeClient.tsx` `TOP_TILES`/`BOTTOM_TILES`/`EXTRA_TILES`, `tools/page.tsx` `TOOLS_MENU_ITEMS` |
+| **Launcher tiles** — home grid | **Color emoji**, no frame | `lib/navigation/home.ts`, `HomeNavTileCard.tsx` |
 | **Nav pills / sub-nav** — `AppMainNav`, `SecondaryNav` | lucide stroke icon + per-tone color | `AppMainNav.tsx` `TONE_ICON_COLORS` |
 | **In-page controls** — buttons, rows, menus | lucide stroke icon, `white/60`–`white/90` | component-local |
 
@@ -183,8 +183,6 @@ Rules:
 - **Reuse the controls:** `toolButton` and `SearchControl` from
   `tasks/board/BoardViewControls.tsx`, `Select size="sm"`, `BotSelect`, and
   `AnchoredPopover` + `floating-glass-surface` for menus.
-- Approvals and Playground still lay out views and `PageToolbar` in an in-body
-  `ViewBar` (TASK-2173) until they move onto the header row.
 
 ### Chat frame — three layers, nothing else
 
@@ -302,7 +300,7 @@ Paths are under `frontend/src/`; `(dash)` is `app/(app)/(dashboard)`. A new cont
 - **Call bar** (`app/chat/VoiceCallBar.tsx`): `auto-fit` grid, **hang-up last** (red-600, `PhoneOff`) spanning leftover columns; round `bg-slate-700` buttons, amber/sky when active; icons scale with bar height. Pending-text card: Cancel (red), Edit, **Send now (sky) on the right**, `min-h-11`.
 - **Sheets and dialogs** (`lib/ui/PopupShell.tsx`, `lib/ui/FormSheet.tsx`): bottom sheet with grab handle on phone (`rounded-t-2xl`), centred `sm:` and up; title left, **close X top-right**, `h-11 w-11` with an `h-4` X. Footer (`lib/ui/ConfirmDialog.tsx`, `(dash)/tasks/_components/TaskCreateDialog.tsx`): `flex justify-end gap-2 border-t`, **Cancel left, primary right**, both `Button` (`lib/ui/Button.tsx`) with `min-h-11`.
 - **Menus** (`app/AnchoredPopover.tsx`, `floating-glass-surface rounded-xl p-1`): items `min-h-11 gap-2 px-3 rounded-lg` with a leading `h-4` icon.
-- **Headers and toolbars** (`(dash)/tools/_components/PageHeader.tsx`, `lib/ui/PageToolbar.tsx`): toolbar right-aligned `gap-1.5`, actions `h-8` with `touch-hit`; when space runs out, actions **fold into a `MoreHorizontal` overflow menu**, never vanish. `ViewBar` stacks on phone, row from `sm:`.
+- **Headers and toolbars** (`(dash)/tools/_components/PageHeader.tsx`, `app/tools/toolsPageControls`): toolbar right-aligned `gap-1.5`, actions `h-8` with `touch-hit`; when space runs out, actions **fold into a `MoreHorizontal` overflow menu**, never vanish.
 - **Buttons and icons**: lucide only, sized `h-3.5` (dense rows, toolbars), `h-4` (general), `h-5` (primary send, labelled call buttons). Radius: buttons `rounded-lg`, panels `rounded-xl`, dialogs/cards `rounded-2xl`, voice controls `rounded-full`. Touch: 44 px via `min-h-11`, `.touch-target`, or `.touch-hit` around a smaller visual (`app/globals.css`). `lib/ui/Button.tsx` has the variants (primary emerald, danger red, warning amber, accent blue).
 - **Phone width**: `sm:` is the phone/desktop split; components inside panes use container queries (`@container`, `@md:`). Touch-only behaviour is gated on `isTouchDevice`, not width. Narrow rows wrap (`flex-wrap`, right-anchored action group) or fold into overflow; they do not drop labels or controls.
 
@@ -312,7 +310,10 @@ Paths are under `frontend/src/`; `(dash)` is `app/(app)/(dashboard)`. A new cont
 - **Save button.** Only on multi-field forms whose fields must apply together (bot, endpoint, prompt, schedule). One label, **Save**, as `Button variant="primary"`, at the bottom right of the form; on long forms use `StickyActionBar` (`(dash)/tools/settings/_components/`) with Save on the right and Discard to its left.
 - **Delete is never beside Save.** It goes at the bottom of the form in its own block, or in the row's overflow menu, and asks through `confirmAction()` (`lib/ui/confirmAction.tsx`). Bots' Delete section (`(dash)/tools/bots/_components/BotDeleteSection.tsx`) is the model.
 - **Confirm only destructive or irreversible actions**, with `confirmAction({ title, description, confirmLabel })` or `lib/ui/ConfirmDialog.tsx`; the button names the action ("Delete host", "Disconnect"), never OK. Add `confirmPhrase` only for the worst cases (purge, wipe). Never the browser's `confirm()`; `lib/ui/noBrowserConfirm.test.ts` enforces it.
-- **Which control.** On/off is `Switch` (`lib/ui/Switch.tsx`), never a checkbox or an on/off pill; checkboxes are only for picking items or attesting something. Two to four choices: `SegmentedControl`. More: the shared `Select` (`lib/ui/Select.tsx`), never a native `<select>`. Bots are still chosen with `BotSelect`.
+- **Message boxes** are `Notice` (`lib/ui/Notice.tsx`): `tone` error, warning, info or success; `size="sm"` beside a control; `action` for a button; `onDismiss` for the X. Errors and successes are announced, warnings and tips are not; pass `live` when that is wrong. Red is for something that failed, amber for something to know first. Not for chat replies, tool cards, the call UI, or anything over the avatar. `lib/ui/Notice.test.tsx` finds hand-made boxes.
+- **What opens on top** uses the named layers in `globals.css` (`z-notice`, `z-popup`, `z-notice-front`, `z-call`), never a number from 100 up. Popups share `z-popup` and portal to `<body>`, so the last one opened is on top; menus use `AnchoredPopover`. `lib/ui/layers.test.tsx` enforces it.
+- **Requests, dates, copying** go through `lib/apiClient.ts` (`requestJson`, `readJson`, `apiError`), `lib/dates.ts` and `lib/clipboard.ts`.
+- **Which control.** On/off is `Switch` (`lib/ui/Switch.tsx`), a 36×20 track with a 44px press area, never a hand-made one. Where the whole row toggles, the row is the `role="switch"` button with `SwitchTrack` drawn inside. Show/hide eyes, the speaker button and dot pills stay as they are. Two to four choices: `SegmentedControl`. More: the shared `Select` (`lib/ui/Select.tsx`), never a native `<select>`. Bots are still chosen with `BotSelect`.
 - **Add** is the primary button at the right of the list's header, opening the form; never an always-open add form.
 - **No Refresh buttons.** Data is live from events (see SKILL.md); a manual refresh means a missing event, so fix that instead.
 
@@ -334,8 +335,8 @@ Known inconsistencies (don't copy, don't flag a change for following either side
 
 Building/modifying UI components → load the **`ui-ux-guidelines`** skill (UX principles, layout mechanics, evidence and the UX review checklist). Design treatments → **`references/design-system.md`** before touching launcher tiles, nav icons, or floating surfaces. Hot rules:
 
-- **Three icon systems, not interchangeable:** launcher tiles (home + `/tools`) = **color emoji, no frame** (when the operator says "main menu"/"home tiles" he means the emoji launcher — do NOT "upgrade" to lucide or add a disc); nav pills = lucide + per-tone color (`AppMainNav.tsx`); in-page controls = lucide `white/60`–`white/90`.
-- **Which "menu" the operator means:** "Tools menu" = the `/tools` launcher tiles (`TOOLS_MENU_ITEMS` in `tools/page.tsx`). The **top menu** (`AppMainNav`) is fixed `NAV_ITEMS` + the user's toggleable favorites (bookmark icon / Settings → Appearance) — never hardcode extra links there (TASK-866 wrongly pinned Approvals/Models; removed in TASK-940).
+- **Three icon systems, not interchangeable:** launcher tiles (home) = **color emoji, no frame** (when the operator says "main menu"/"home tiles" he means the emoji launcher — do NOT "upgrade" to lucide or add a disc); nav pills = lucide + per-tone color (`AppMainNav.tsx`); in-page controls = lucide `white/60`–`white/90`.
+- **The top menu** (`AppMainNav`) is fixed `NAV_ITEMS` + the user's toggleable favorites (bookmark icon / Settings → Appearance) — never hardcode extra links there (TASK-866 wrongly pinned Approvals/Models; removed in TASK-940).
 - **Views and page controls go in the page header row, not the section bar.** The section bar holds only the section's tabs (overflow into More). Views (`ViewTabs`, never a dropdown) and controls join the tabs' row when everything fits, else share one sideways-scrolling row under it. No in-page toolbar rows or phone-only filter panels. See § Menu layers.
 - **Floating surfaces reuse `floating-glass-surface`** (globals.css) — never copy the gradient/filter inline; children stay transparent; no `transform` on ancestors of backdrop-filtered UI; never nest backdrop filters.
 - **Close X is always top right.** Every popup, panel, sheet, drawer and dialog puts its close X last in its header (or absolutely at the top-right corner); settings, filters and actions sit to its left. One close per surface, no extra bottom or phone-only close. A back arrow (navigation) may stay left. `FormSheet` and `PromptModal` already do this; `PopupShell`/`EditorDialog` callers draw the X themselves, so put it last.
