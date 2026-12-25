@@ -95,6 +95,28 @@ instead. The same turns load no BawtHub tool definitions up front (the
 `local_model` list in `mcp_always_loaded_tools`); the names are listed and
 `ToolSearch` loads any of them.
 
+## Tools always ready
+
+The MCP tools a bot has in every message, for chat bots and Claude Code bots
+(`src/llm_bawt/ready_tools.py`):
+
+    default for its kind + every one of its tags' lists + its own picks - its switch-offs
+
+At most 30 per bot. Grants and approvals still apply. Shared lists are in the
+global setting `mcp_always_loaded_tools`, a bot's own changes in `own_ready_tools`.
+
+- `GET /v1/bots/{slug}/ready-tools`: each tool, where it comes from, on or off.
+- `PATCH` it with `{add, remove, switch_off, switch_on}`; `DELETE` drops the bot's own changes.
+- `GET /v1/ready-tools`: both defaults and every tag's list. `PUT`, `PATCH` or `DELETE`
+  `/v1/ready-tools/tags/{tag}`, `/v1/ready-tools/defaults/chat` and `.../defaults/claude`.
+- Add `/tools` to a list's path, or `GET /v1/bots/{slug}/tools`, for what it can hold, by server.
+
+A bot does it with `bh api patch /v1/bots/<slug>/ready-tools add:='["web_search"]'` or
+`bh api patch /v1/ready-tools/tags/<tag> add:='["web_search"]'`.
+Tools of connected servers are named `<server>__<tool>`. Playwright and Crawl4AI
+can't be picked: Claude Code loads them directly and preloads a whole server or
+none of it. Codex decides for itself what to load.
+
 Manage it in BawtHub under **Tools → Settings → Defaults & Tuning → Global**, or
 through `PUT /v1/settings` with a JSON array of tool-name strings. The policy
 normalizer trims names, removes duplicates, and safely falls back to the defaults

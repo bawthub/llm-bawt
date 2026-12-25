@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_policy_events import policy_changed
+from llm_bawt.ready_tools import move_tag_list
 
 from . import catalog, grants
 from .errors import TagConflict, TagNotFound, TagValidationError
@@ -376,6 +377,7 @@ class BotTagStore:
                                       "remove those assignments first")
                 conn.execute(text("DELETE FROM bot_tag_catalog WHERE slug = :slug"),
                              {"slug": slug})
+                move_tag_list(conn, slug, None)
                 policy_changed(conn)
         except IntegrityError as exc:
             # An assignment committed between the check and the delete: the FK
@@ -457,6 +459,7 @@ class BotTagStore:
         if key is not None:
             conn.execute(text("UPDATE bot_tag_catalog SET prompt_key = :key WHERE slug = :new"),
                          {"key": key, "new": new})
+        move_tag_list(conn, old, new)
 
     @staticmethod
     def _require_free_prompt_key(conn, key: str | None, slug: str) -> None:

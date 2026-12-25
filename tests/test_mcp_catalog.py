@@ -12,7 +12,7 @@ from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
     ALWAYS_LOAD_META, CatalogFastMCP,
-    always_loaded_tools, compact_schema, published_schema, tool_reference,
+    compact_schema, published_schema, tool_reference,
 )
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
@@ -154,19 +154,6 @@ async def test_only_configured_tools_are_always_loaded(monkeypatch):
         by_alias=True, exclude_none=True)))) for name in DEFAULT_PRELOAD)
     # TASK-2972: measured 11-tool total after the filler strip, plus ~5%.
     assert core_tokens < PRELOAD_TOKEN_CEILING, core_tokens
-
-
-def test_preload_set_union_of_tags_sorted_and_capped():
-    config = {"default": ["tasks_board"], "coder": ["b", "a"], "reviewer": ["a", "c"]}
-    assert always_loaded_tools(config, {"coder", "reviewer"}) == {"a", "b", "c"}
-    assert always_loaded_tools(config, {"coordinator"}) == {"tasks_board"}
-    assert always_loaded_tools(config, set()) == {"tasks_board"}
-    assert always_loaded_tools({}, set()) == DEFAULT_PRELOAD
-    # TASK-4044: a local model takes its own list alone, empty unless configured.
-    assert always_loaded_tools(config, {"coder"}, local_model=True) == frozenset()
-    assert always_loaded_tools({**config, "local_model": ["a"]}, {"coder"}, local_model=True) == {"a"}
-    big = {"coder": [f"t{i:02d}" for i in range(40)]}
-    assert len(always_loaded_tools(big, {"coder"})) == catalog.MAX_ALWAYS_LOADED
 
 
 @pytest.mark.anyio

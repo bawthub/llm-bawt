@@ -396,13 +396,28 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "schedule_wakeup", "tasks_associate_current", "tasks_board",
             "tasks_create", "tasks_get_context", "tasks_update",
             "working_memory_update",
+        ], "chat": [
+            "companion_memory_search", "companion_remember", "context_recall",
+            "working_memory_create", "working_memory_list", "working_memory_update",
         ], "local_model": []},
-        applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
+        applies_to=(),  # GLOBAL-ONLY: a bot's own picks are own_ready_tools.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
-        label="Claude Code preloaded BawtHub tools",
+        label="Tools always ready: shared lists",
         help=(
-            "BawtHub tools agents have ready from the start instead of looking up. Bots on a local model use only the \"local_model\" list. Each change resets their prompt cache once."
+            "Tools bots have in every message instead of looking them up: \"chat\" for all chat bots, \"default\" for all Claude Code bots, and one list per tag that adds to them. Claude Code bots on a local model get only \"local_model\" and their own picks. Easier to edit on a bot's or tag's page."
+        ),
+    ),
+    "own_ready_tools": SettingDefinition(
+        key="own_ready_tools",
+        type="json",
+        default={"add": [], "off": []},
+        applies_to=("agent", "chat"),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Tools always ready: this bot's changes",
+        help=(
+            "Tools added for this bot on top of the shared lists, and shared ones switched off for it. Easier to edit on the bot's page."
         ),
     ),
     "inbox_batch": SettingDefinition(

@@ -37,6 +37,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_memory_ownership_migration_pg.py::",
     "test_bot_tag_api_pg.py::",
     "test_bot_grants_pg.py::",
+    "test_ready_tools_api_pg.py::",
     "test_house_tenancy_pg.py::",
     "test_house_continuation_pg.py::",
     "test_campus_events_pg.py::",

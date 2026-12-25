@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from ... import bot_profile_changes as profile_changes
+from ... import ready_tools
 from ...bot_profile_changes import ProfileFieldsChanged, ProfileRowChanged
 from ...bot_runtime_history import last_choice_by_runtime, runtime_snapshot
 from ...bot_tags import BehaviorTag
@@ -162,6 +163,9 @@ def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]],
         if key in RETIRED_BALANCE_SETTINGS:
             # One writer for API credit: the per-provider counter (TASK-1461).
             raise HTTPException(status_code=400, detail="Set API balances with PUT /v1/usage/{provider}/balance")
+        if key in (ready_tools.SHARED_KEY, ready_tools.OWN_KEY) and (
+                problem := ready_tools.check_write(key, value)):
+            raise HTTPException(status_code=400, detail=problem)
         try:
             policy.validate_setting_write(scope_type, scope_id, key, value, conn=conn)
         except WorkingMemoryError as exc:

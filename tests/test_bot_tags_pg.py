@@ -18,7 +18,7 @@ from llm_bawt.bot_tags import BehaviorTag, BotTags, sql_allowed
 from llm_bawt.bot_tags.catalog import STARTER_ROLES
 from llm_bawt.bot_tags.vocabulary import BEHAVIOR_TAGS, LEGACY_FLAG_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.orphan_partitions import protected_storage_ids, read_protected_slugs
-from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.runtime_settings import BotProfileStore, RuntimeSetting
 from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, insert_bot, make_private, tag
 from tests.message_schema_fixture import create_ownership_activations
 from tests.private_postgres import private_url
@@ -35,6 +35,7 @@ class Rig:
         self.engine = self.connect()
         with self.engine.begin() as conn:
             create_ownership_activations(conn)  # a new profile is marked there
+            RuntimeSetting.__table__.create(conn)  # tag lists of ready tools live there
 
     def connect(self):
         engine = create_engine(self.url)

@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..bawthub_mcp.client import BawtHubMcpClient, McpToolDefinition, rank_tools
@@ -30,6 +30,8 @@ CATALOG_TTL_SECONDS = 300.0
 GRANTS_TTL_SECONDS = 30.0
 LIST_TIMEOUT_SECONDS = 15.0
 CALL_TIMEOUT_SECONDS = 60.0
+READY_LIST_TIMEOUT_SECONDS = 5.0  # a turn waits at most this long for ready tools
+READY_RETRY_SECONDS = 60.0  # and doesn't wait again for a server that just failed
 _EMPTY_SCHEMA = {"type": "object", "properties": {}}
 
 
@@ -52,6 +54,8 @@ class RemoteMcpTools:
         self._lock = threading.Lock()
         self._catalogs: dict[tuple[str, str], tuple[float, list[McpToolDefinition]]] = {}
         self._granted: tuple[float, bool] = (0.0, False)
+        self._ready: list[McpToolDefinition] = []
+        self._ready_failed: dict[str, float] = {}
 
     def has_servers(self) -> bool:
         """Whether any enabled server is granted to this bot (cached briefly).
@@ -77,16 +81,63 @@ class RemoteMcpTools:
     def for_turn(self) -> RemoteMcpTurn:
         return RemoteMcpTurn(self)
 
+    # --- ready tools (TASK-4143) --------------------------------------------
+
+    def warm_ready(self, names: Iterable[str], capability: str,
+                   expose: Callable[[Any], None] | None = None) -> None:
+        """Fetch the listed servers' tools the bot has ready, before its turn is built.
+
+        Their definitions are server-supplied and reach the model, so the turn is
+        recorded as exposed first; if it can't be, none are offered.
+        """
+        wanted = {name for name in names if split_tool_name(name)}
+        found: list[McpToolDefinition] = []
+        for slug in sorted({split_tool_name(name)[0] for name in wanted}):
+            found += [t for t in self._ready_catalog(slug) if t.name in wanted]
+        if found:
+            try:
+                from ...task_turn_context import open_task_turn_context
+                from .gateway import record_exposure
+
+                (expose or record_exposure)(open_task_turn_context(capability))
+            except Exception as exc:  # noqa: BLE001 - fail closed: nothing upstream is offered
+                logger.warning("Ready remote MCP tools withheld: %s", type(exc).__name__)
+                found = []
+        self._ready = sorted(found, key=lambda t: t.name)
+
+    def ready(self, names: Iterable[str]) -> list[McpToolDefinition]:
+        """The definitions :meth:`warm_ready` fetched, without a server call."""
+        names = set(names)
+        return [t for t in self._ready if t.name in names]
+
+    def _ready_catalog(self, slug: str) -> list[McpToolDefinition]:
+        try:
+            server = self._servers().resolve_one(self.bot_slug, slug)
+        except Exception as exc:  # noqa: BLE001 - storage outage
+            logger.warning("Remote MCP server %s unavailable: %s", slug, type(exc).__name__)
+            return []
+        if server is None:  # not granted, turned off or signed out
+            return []
+        if time.monotonic() >= self._ready_failed.get(slug, 0.0):
+            try:
+                return self.catalog(server, READY_LIST_TIMEOUT_SECONDS)
+            except Exception as exc:  # noqa: BLE001 - one unreachable server never fails the turn
+                logger.warning("Remote MCP server %s tool listing failed: %s", slug, failure_reason(exc)[1])
+                self._ready_failed[slug] = time.monotonic() + READY_RETRY_SECONDS
+        # The last list keeps the bot's tools, and so its cached prompt, unchanged.
+        with self._lock:
+            return self._catalogs.get((server.slug, server.url), (0.0, []))[1]
+
     # --- catalog cache (no credentials) -------------------------------------
 
-    def catalog(self, server: ResolvedServer) -> list[McpToolDefinition]:
+    def catalog(self, server: ResolvedServer, timeout: float = LIST_TIMEOUT_SECONDS) -> list[McpToolDefinition]:
         key = (server.slug, server.url)
         now = time.monotonic()
         with self._lock:
             cached = self._catalogs.get(key)
         if cached and now - cached[0] < CATALOG_TTL_SECONDS:
             return cached[1]
-        raw = run_bounded(_list(server), LIST_TIMEOUT_SECONDS)
+        raw = run_bounded(_list(server), timeout)
         tools = [
             McpToolDefinition(
                 name=tool_name(server.slug, t.name),

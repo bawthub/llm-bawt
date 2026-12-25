@@ -31,7 +31,7 @@ from mcp.shared.exceptions import MCPError
 
 from agent_bridge.content_provenance import label_mcp_output
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, open_task_turn_context
-from .service import McpServers, ResolvedServer, failure_reason, list_all_tools, open_session
+from .service import McpServers, ResolvedServer, failure_reason, list_all_tools, open_session, tool_name
 from .store import McpServerError, validate_slug
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,8 @@ _current: contextvars.ContextVar[tuple[ResolvedServer, Any] | None] = contextvar
 LIST_FAILED = "The remote MCP server could not list its tools"
 
 
-def _expose(turn) -> None:
+def record_exposure(turn) -> None:
+    """Record that ``turn`` has seen untrusted server output."""
     from ...content_provenance import ContentTurn
     from ...service.dependencies import get_content_provenance_store
     from ...utils.config import Config
@@ -93,7 +94,7 @@ class RemoteMcpGateway:
     """ASGI app serving ``/remote-mcp/<slug>/mcp``; mount beside the BawtHub MCP app."""
 
     def __init__(self, servers: Callable[[], McpServers], *, security_settings=None,
-                 expose: Callable[[Any], None] = _expose):
+                 expose: Callable[[Any], None] = record_exposure):
         self._servers = servers
         self._expose = expose
         server = Server("bawthub-remote-mcp", on_list_tools=self._list_tools, on_call_tool=self._call_tool)
@@ -161,7 +162,12 @@ class RemoteMcpGateway:
             raise MCPError(-32603, f"{LIST_FAILED}: {reason}") from None
         # Results are relabelled (see labelled), so an upstream outputSchema no
         # longer describes what the client receives; clients must not validate against it.
-        return types.ListToolsResult(tools=[t.model_copy(update={"output_schema": None}) for t in tools])
+        from ...mcp_server.catalog import mark_ready, resolve_always_loaded
+
+        ready = await resolve_always_loaded(turn.bot_id)
+        return types.ListToolsResult(tools=[
+            mark_ready(t.model_copy(update={"output_schema": None}), tool_name(server.slug, t.name) in ready)
+            for t in tools])
 
     async def _call_tool(self, _ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
         server, turn = self._request()

@@ -114,15 +114,30 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
     ))
 
 
+def bot_ready_tools(bot) -> tuple[str, ...]:
+    """The MCP tools this chat bot has as real definitions from turn one."""
+    from ..ready_tools import OWN_KEY, SHARED_KEY, combine
+
+    resolve = getattr(bot, "_resolve_setting", None) or (lambda _key, fallback: fallback)
+    return combine(resolve(SHARED_KEY, None), resolve(OWN_KEY, None),
+                   getattr(getattr(bot, "bot", None), "tags", None), chat=True).tools
+
+
 def warm_mcp_catalog(bot, turn_capability: str | None) -> None:
     """Discover the bot's BawtHub tools before the turn builds its tool list.
 
     tool_search's description lists their names (TASK-2839). The client caches
     the catalog for a few minutes, so this is usually a no-op; on failure the
     description just omits the names and tool_search reports the error.
+    Connected servers' ready tools are fetched here too (TASK-4143).
     """
+    if not turn_capability:
+        return
+    remote = getattr(bot, "remote_mcp", None)
+    if remote is not None:
+        remote.warm_ready(bot_ready_tools(bot), turn_capability)
     mcp = getattr(bot, "bawthub_mcp", None)
-    if mcp is None or not turn_capability:
+    if mcp is None:
         return
     try:
         mcp.catalog(turn_capability)
@@ -830,19 +845,23 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         )
         if has_mcp_discovery(self):
             from ..tools.definitions import (
-                CHAT_CORE_MCP_TOOLS, mcp_tools_to_tool_definitions, tool_search_tool,
+                mcp_tools_to_tool_definitions, tool_search_tool,
             )
 
             # Name the BawtHub tools a search can load (TASK-2839); a local
             # tool keeps its own name, as in ToolExecutor._mcp_catalog.
-            # Memory/history tools are full definitions from turn one
+            # The bot's ready tools are full definitions from turn one
             # (TASK-3194), sorted so the array stays cache-stable.
+            ready = bot_ready_tools(self)
             local = {tool.name for tool in tools}
             mcp = getattr(self, "bawthub_mcp", None)
             catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
-            core = sorted((t for t in catalog if t.name in CHAT_CORE_MCP_TOOLS), key=lambda t: t.name)
+            core = sorted((t for t in catalog if t.name in ready), key=lambda t: t.name)
+            remote = getattr(self, "remote_mcp", None)
+            if remote is not None:
+                core += remote.ready(ready)
             tools.extend(mcp_tools_to_tool_definitions(core))
-            searchable = sorted(t.name for t in catalog if t.name not in CHAT_CORE_MCP_TOOLS)
+            searchable = sorted(t.name for t in catalog if t.name not in ready)
             tools.append(tool_search_tool(searchable))
         else:
             searchable = []

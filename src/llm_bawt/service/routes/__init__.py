@@ -37,6 +37,7 @@ from .integrations import router as integrations_router
 from .mcp_servers import router as mcp_servers_router
 from .settings import router as settings_router
 from .bot_purge_preview import router as bot_purge_preview_router
+from .ready_tools import router as ready_tools_router
 from .turn_tasks import router as turn_tasks_router
 from .task_retros import router as task_retros_router
 from .setup import router as setup_router
@@ -110,6 +111,7 @@ all_routers = [
     integrations_router,
     settings_router,
     bot_purge_preview_router,
+    ready_tools_router,
     turn_tasks_router,
     task_retros_router,
     bot_tags_router,

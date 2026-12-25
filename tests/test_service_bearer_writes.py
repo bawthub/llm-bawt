@@ -224,6 +224,9 @@ OPEN_WRITES = {
     "POST /v1/settings/batch",
     "POST /v1/bots",
     "DELETE PATCH PUT /v1/bots/{slug}/profile",
+    # ready_tools: the same values /v1/settings writes
+    "DELETE PATCH /v1/bots/{slug}/ready-tools",
+    "DELETE PATCH PUT /v1/ready-tools/{kind}/{slug}",
     "POST /v1/admin/reload-bots",
     "POST /v1/bots/{slug}/bawthub-cleanup",
     # task_retros

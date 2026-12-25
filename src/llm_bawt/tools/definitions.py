@@ -221,13 +221,6 @@ LEGACY_TOOL_MAP = {
 # BawtHub MCP deferred discovery (TASK-2599): only this tool is always offered;
 # the schemas it loads join the following rounds.
 TOOL_SEARCH_NAME = "tool_search"
-# TASK-3194: BawtHub memory/history tools a chat bot gets as real definitions
-# from turn one (the chat counterpart of Claude Code's alwaysLoad, TASK-2970).
-# Kept small and fixed so the tools array stays cache-stable.
-CHAT_CORE_MCP_TOOLS = frozenset({
-    "context_recall", "companion_memory_search", "companion_remember",
-    "working_memory_list", "working_memory_create", "working_memory_update",
-})
 # Tools that refuse every call from a bot whose setting is off, by the bot
 # method that reads the setting: such a bot is never offered them, up front or
 # through tool_search (TASK-3762).
