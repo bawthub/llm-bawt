@@ -63,7 +63,7 @@ The MCP server on port `8001` exposes memory/history/profile/task tools to agent
 
 ### Ops service
 
-`ops-reconciler` is a separate container and the only Compose service that holds the Docker socket. It runs approved restarts, deployments and test runs; the app only prepares them. See [OPS_SERVICE_ARCHITECTURE.md](docs/OPS_SERVICE_ARCHITECTURE.md).
+`ops-reconciler` is a separate container and the only Compose service that holds the Docker socket. It runs approved restarts, deployments and test runs; the app only prepares them. See [OPERATIONS_RUNNER.md](docs/OPERATIONS_RUNNER.md).
 
 ### Storage
 

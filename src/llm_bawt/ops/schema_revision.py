@@ -8,7 +8,7 @@ from .runtime_source import OPS_SCHEMA_VERSION_PATH
 #: From this revision on, every migrated database records its ops schema version.
 CONTRACT_REVISION = "0018_schema_contracts"
 
-# Fixed, credential-free readiness reason; the fix is docs/OPERATIONS_RUNNER.md step 3.
+# Fixed, credential-free readiness reason; the fix is docs/OPERATIONS_RUNNER.md, "Replacing the images".
 SCHEMA_STALE_REASON = "the ops tables are newer than this reconciler image; rebuild and repin it"
 SCHEMA_PROBE_TIMEOUT_MS = 2000
 

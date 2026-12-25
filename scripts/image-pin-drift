@@ -131,9 +131,9 @@ def _env(project_dir: str) -> dict:
 
 
 def worker_skew(project_dir: str) -> list[tuple[str, str]]:
-    """The ops worker image runs every ops job's code (both execution modes), so
-    it must be built from the same source as the reconciler. Its rebuild is a
-    manual step (docs/OPERATIONS_RUNNER.md), which is how it fell behind."""
+    """The ops worker image runs every Docker job's code, so it must be built from
+    the same source as the reconciler. Its rebuild is a manual step
+    (docs/OPERATIONS_RUNNER.md), which is how it fell behind."""
     env = _env(project_dir)
     worker, source = env.get("LLM_BAWT_OPS_WORKER_IMAGE"), env.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
     if not worker or not source:

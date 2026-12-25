@@ -1,5 +1,4 @@
-# Explicit TASK-861 override. Append LAST to the existing COMPOSE_FILE list.
-# No existing compose files are modified. See docs/OPERATIONS_RUNNER.md.
+# Adds the ops reconciler. Append LAST to COMPOSE_FILE. See docs/OPERATIONS_RUNNER.md.
 services:
   app:
     # TASK-1173: admission-only. The app prepares jobs over the ops control

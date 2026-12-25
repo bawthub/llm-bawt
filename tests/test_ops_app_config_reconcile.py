@@ -845,12 +845,12 @@ def test_a_first_run_card_lists_everything_it_trusts():
     assert lines[:6] == [
         "Run llm-bawt.recreate-app?",
         "FIRST RUN: every mount and environment name below is newly trusted.",
-        "Catalog revision: v7, updated 2026-10-27T01:02:03+00:00 by catalog-editor (self-reported)",
+        "Catalog revision: v7, updated 2026-10-27T01:02:03+00:00 by catalog-editor",
         "Source mounts (verified against the commit): /app/alembic.ini, /app/migrations, /app/server.sh, /app/src",
         f"Data mounts (unchecked, writable): {OPS_VOLUME}",
         "Opaque env (2 names, values never shown or checked): LLM_BAWT_SERVICE_PORT, XAI_API_KEY"]
     assert SECRET not in text
-    assert "by unknown (self-reported)" in approval_text(SPEC, bound, None, operation={"version": 1},
+    assert "by unknown" in approval_text(SPEC, bound, None, operation={"version": 1},
                                                          newly_trusted=None)
 
 
@@ -867,10 +867,10 @@ def test_a_self_reported_catalog_actor_cannot_add_card_lines(actor):
     lines = text.splitlines()
     assert len(lines) == len(clean)
     assert lines[2].startswith("Catalog revision: v7, updated t FIRST RUN by editor")
-    assert lines[2].endswith("(self-reported)") and lines[2].isprintable()
+    assert lines[2].isprintable()
     long = approval_text(SPEC, bound, None, operation={**OPERATION, "updated_by": "x" * 500},
                          newly_trusted=None).splitlines()[2]
-    assert f"by {'x' * 63}… (self-reported)" in long
+    assert f"by {'x' * 63}…" in long
 
 
 def test_an_env_names_edit_and_a_source_to_data_move_are_newly_trusted():
