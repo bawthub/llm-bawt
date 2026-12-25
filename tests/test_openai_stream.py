@@ -8,7 +8,7 @@ from llm_bawt.service.openai_stream import openai_stream
 from llm_bawt.service.turn_handle import TurnHandle
 
 
-def _turn(*items, agent=True, voice=False, **handle):
+def _turn(*items, agent=True, voice=False, replaced=False, **handle):
     queue = asyncio.Queue()
     for item in items:
         queue.put_nowait(item)
@@ -16,7 +16,7 @@ def _turn(*items, agent=True, voice=False, **handle):
         chunk_queue=queue, is_agent_backend=agent, bot_id="nova", turn_log_id="turn-1",
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
         animation_holder=[None], _upstream_model=["upstream"], full_response_holder=["Half"],
-        model_failure=None,
+        model_failure=None, replaced=replaced,
     )
     return TurnHandle("alias", context=context, **handle)
 
@@ -54,6 +54,12 @@ def test_a_failed_turn_sends_its_text_the_warning_and_the_saved_marker():
     assert payloads[1]["warnings"] == ["stream_interrupted: upstream closed"]
     assert "upstream closed" in _deltas(payloads)[1]["content"]
     assert payloads[-1]["choices"][0]["finish_reason"] == "stop"
+
+
+def test_a_reply_a_newer_message_stopped_says_it_was_cut_short():
+    payloads = _render(_turn("Once upon", None, agent=False, replaced=True))
+    assert _deltas(payloads)[0] == {"content": "Once upon"}
+    assert payloads[-1]["choices"][0]["finish_reason"] == "cancelled"
 
 
 def test_events_already_on_the_live_stream_are_not_repeated():

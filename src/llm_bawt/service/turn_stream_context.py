@@ -113,3 +113,8 @@ class TurnStreamContext:
     publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stream_text_offset: int = 0
     tool_start_persist_failures: int = 0
+
+    @property
+    def replaced(self) -> bool:
+        """A newer message to the same chat bot stopped this turn (TASK-4140)."""
+        return bool(self.cancelled_holder[0]) and getattr(self.cancel_event, "replaced", False)

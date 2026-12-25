@@ -862,7 +862,7 @@ def test_protocol_nonstream_returns_only_the_terminal_winner(monkeypatch):
     )
     response = asyncio.run(service.chat_completion(_claimed(_request())))
     assert response.choices[0].message.content == "Stop-owned partial"
-    assert response.choices[0].finish_reason == "cancelled"
+    assert response.choices[0].finish_reason == "length"
     events = _published(service)
     assert not any(event["_type"] == "turn_complete" for event in events)
     _assert_turn_removed()

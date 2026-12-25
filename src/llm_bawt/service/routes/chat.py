@@ -1151,12 +1151,18 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     - `include_summaries`: Whether to inject conversation summary records into context (default: true)
     - `tts_mode`: Whether to append TTS output formatting instructions to the system prompt (default: false)
 
+    A new message to a chat bot stops the reply it is still writing. That
+    earlier request ends with finish_reason `length` and the text so far, or
+    with status 499 when there was none; don't send it again.
+
     Every caller gets the OpenAI contract: an admitted agent turn is observed
     to its reply, never returned as a queued receipt. Work that must be
     tracked before it completes submits /v1/inter-bot-deliveries instead.
     """
     from fastapi.responses import StreamingResponse
-    from ..chat_response_adapter import completion_response, completion_stream, open_stream
+    from ..chat_response_adapter import (
+        completion_response, completion_stream, open_stream, mark_replaced_reply,
+    )
 
     service = get_service()
 
@@ -1221,9 +1227,12 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         # Streaming response. TASK-1418: headers wait (bounded) for the first
         # real frame, so a failure before any output keeps its real status.
         try:
-            frames = await open_stream(completion_stream(
+            frames = completion_stream(
                 service, request, admission_comment=admission_comment, extensions=extensions,
-            ))
+            )
+            if extensions == "none":
+                frames = mark_replaced_reply(frames)
+            frames = await open_stream(frames)
             return StreamingResponse(
                 frames,
                 media_type="text/event-stream",

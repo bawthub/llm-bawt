@@ -16,6 +16,7 @@ from fastapi import Request, HTTPException
 
 from ...bot_types import durable_agent_backend
 from ...service.delivery_reply import QUEUED_RECEIPT, is_accepted_receipt
+from ...utils.provider_errors import ReplyReplaced
 from .config import bot_for_conversation
 from . import signing as talk_signing
 
@@ -351,6 +352,9 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
                     return {"status": status, "bot": bot_config.llm_bawt_bot,
                             "message": message, "from": actor_name}
 
+        except ReplyReplaced:
+            # The newer message's reply is the answer.
+            log.info("Talk message replaced by a newer one before its reply began")
         except Exception as e:
             log.error(f"Error processing message with bot {bot_config.llm_bawt_bot}: {e}", exc_info=True)
             if sending_reply:

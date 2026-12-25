@@ -14,6 +14,7 @@ from typing import Any
 
 from ..clients.agent_backend_client import AgentBackendClient
 from .logging import get_service_logger
+from .turn_execution import TurnCancel
 
 log = get_service_logger(__name__)
 
@@ -172,8 +173,8 @@ class TurnLifecycleMixin:
 
     async def _start_generation(
         self, bot_id: str | None = None, *,
-        cancel_event: threading.Event | None = None, done_event: threading.Event | None = None,
-    ) -> tuple[threading.Event, threading.Event]:
+        cancel_event: TurnCancel | None = None, done_event: threading.Event | None = None,
+    ) -> tuple[TurnCancel, threading.Event]:
         """Start a new generation, cancelling and waiting for any in-progress one FOR THE SAME BOT.
 
         Returns:
@@ -190,7 +191,7 @@ class TurnLifecycleMixin:
         # Lazy-init per-bot dicts (set on BackgroundService.__init__ too, but
         # this is a mixin so we guard here).
         if not hasattr(self, "_gen_cancels"):
-            self._gen_cancels: dict[str, threading.Event] = {}
+            self._gen_cancels: dict[str, TurnCancel] = {}
             self._gen_dones: dict[str, threading.Event] = {}
 
         with self._cancel_lock:
@@ -198,7 +199,7 @@ class TurnLifecycleMixin:
             prev_cancel = self._gen_cancels.get(key)
             if prev_cancel is not None:
                 log.debug("Cancelling previous generation for bot %s", key)
-                prev_cancel.set()
+                prev_cancel.replace()
 
                 prev_done = self._gen_dones.get(key)
                 if prev_done is not None:
@@ -214,7 +215,7 @@ class TurnLifecycleMixin:
 
             # Protocol admissions already own their cancellation identity before
             # session setup; do not replace it and lose an early Stop/fence loss.
-            cancel_event = cancel_event if cancel_event is not None else threading.Event()
+            cancel_event = cancel_event if cancel_event is not None else TurnCancel()
             done_event = done_event if done_event is not None else threading.Event()
             self._gen_cancels[key] = cancel_event
             self._gen_dones[key] = done_event

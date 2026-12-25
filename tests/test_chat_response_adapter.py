@@ -398,3 +398,47 @@ def test_busy_voice_receipt_waits_for_the_exact_reply(monkeypatch, extra):
     observer.assert_awaited_once()
     step.assert_not_awaited()
     service.chat_completion.assert_not_awaited()
+
+
+@pytest.mark.parametrize("text", ["", "Once upon"])
+@pytest.mark.parametrize("own_client", [True, False])
+def test_a_reply_replaced_by_a_newer_message_is_never_a_blank_answer(monkeypatch, text, own_client):
+    """TASK-4140: other programs get an error they won't retry; BawtHub's own chat stays quiet."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from llm_bawt.service.openai_stream import ChunkFormat
+    from llm_bawt.service.routes import botchat, chat
+    from llm_bawt.utils.provider_errors import ReplyReplaced
+
+    async def stream(_request):
+        fmt = ChunkFormat("model")
+        for part in text.split():
+            yield fmt.text(part)
+        for event in fmt.stop(finish="cancelled"):
+            yield event
+
+    async def complete(_request):
+        raise ReplyReplaced()
+
+    service = SimpleNamespace(chat_completion_stream=stream, chat_completion=complete)
+    app = FastAPI()
+    for module in (chat, botchat):
+        monkeypatch.setattr(module, "get_service", lambda: service)
+        app.include_router(module.router)
+    monkeypatch.setattr(chat, "_reject_unknown_bot", lambda *_a: None)
+    client = TestClient(app)
+    body = {"bot_id": "helper", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    headers = {"X-LLM-Bawt-Extension-Events": "comment"} if own_client else {}
+    reply = client.post("/v1/chat/completions", json=body, headers=headers)
+    if own_client or text:
+        finish = "cancelled" if own_client else "length"
+        assert reply.status_code == 200 and f'"finish_reason": "{finish}"' in reply.text
+        assert "[DONE]" in reply.text and "error" not in reply.text
+        return
+    assert reply.status_code == 499 and "newer message" in reply.text
+    streamed = client.post("/v1/botchat/helper/user/chat/completions", json=body)
+    assert '"code": 499' in streamed.text and "[DONE]" not in streamed.text
+    for path in ("/v1/chat/completions", "/v1/botchat/helper/user/chat/completions"):
+        whole = client.post(path, json={**body, "stream": False})
+        assert whole.status_code == 499 and "newer message" in whole.text

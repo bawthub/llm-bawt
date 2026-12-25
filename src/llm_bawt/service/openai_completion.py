@@ -7,7 +7,7 @@ same one, only the way its reply is handed over differs.
 from __future__ import annotations
 
 from ..bots import strip_emotes
-from ..utils.provider_errors import FailedModelReply
+from ..utils.provider_errors import FailedModelReply, ReplyReplaced
 from .chat_message_text import message_content_text
 from .http_errors import client_error_text
 from .logging import get_service_logger
@@ -33,6 +33,9 @@ async def openai_completion(
     Raises the refusal of a turn that never started, ``FailedModelReply`` for one
     whose model gave no reply, and the error itself for one that failed before
     its model was asked: that text is not written for the caller (TASK-1565).
+    A reply cut short finishes as ``length``, OpenAI's value for an incomplete
+    one, with the text it had; it raises
+    ``ReplyReplaced`` when a newer message stopped it with none (TASK-4140).
     """
     if turn.refusal is not None:
         raise turn.refusal
@@ -45,6 +48,8 @@ async def openai_completion(
         _raise_if_failed(ctx, failure)
 
     text = ctx.full_response_holder[0] or ""
+    if ctx.replaced and not text.strip():
+        raise ReplyReplaced()
     # As when streaming: an agent's asterisks are markdown, not emotes.
     if getattr(ctx.llm_bawt.bot, "voice_optimized", False) and not ctx.is_agent_backend:
         text = strip_emotes(text)
@@ -57,7 +62,7 @@ async def openai_completion(
         choices=[ChatCompletionChoice(
             index=0,
             message=ChatMessage(role="assistant", content=text),
-            finish_reason="cancelled" if cancelled else "stop",
+            finish_reason="length" if cancelled else "stop",
         )],
         usage=UsageInfo(
             prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,

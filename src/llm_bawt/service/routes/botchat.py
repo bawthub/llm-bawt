@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..openai_stream import ChunkFormat
+from ..chat_response_adapter import failed_reply_status, mark_replaced_reply
 from ..delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from ..dependencies import get_service
 from ..logging import get_service_logger
@@ -133,7 +134,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
 
     if request.stream:
         return StreamingResponse(
-            _stream_with_reply(service, request),
+            mark_replaced_reply(_stream_with_reply(service, request)),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -147,7 +148,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
         raise HTTPException(status_code=400, detail=str(e))
     except FailedModelReply as e:
         raise HTTPException(
-            status_code=502, detail=client_error_text(e, "botchat completion failed")) from e
+            status_code=failed_reply_status(e), detail=client_error_text(e, "botchat completion failed")) from e
     except Exception as e:
         raise internal_error(e, "botchat completion failed") from e
     if not is_accepted_receipt(response):

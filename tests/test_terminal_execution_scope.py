@@ -157,6 +157,20 @@ def test_native_generation_keeps_early_stop_and_original_event_identity():
     assert done.is_set() and not service._gen_cancels
 
 
+@pytest.mark.parametrize("stopped_first", [True, False])
+def test_only_a_newer_message_marks_a_reply_as_replaced(stopped_first):
+    """TASK-4140: a Stop the user pressed first is still a Stop."""
+    service = TurnLifecycleMixin()
+    service._cancel_lock = Lock()
+    first, done = asyncio.run(service._start_generation("scope-test"))
+    done.set()
+    if stopped_first:
+        first.set()
+    second, _ = asyncio.run(service._start_generation("scope-test"))
+    assert first.is_set() and first.replaced is not stopped_first
+    assert not second.is_set() and not second.replaced
+
+
 @pytest.mark.parametrize("detached", [True, False])
 def test_only_a_detached_worker_hands_its_lease_back_after_it_returns(scope, detached):
     admit(scope)

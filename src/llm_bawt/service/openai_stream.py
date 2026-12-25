@@ -59,9 +59,9 @@ class ChunkFormat:
     def warning(self, *warnings: str) -> str:
         return sse({"object": "service.warning", "model": self.model, "warnings": list(warnings)})
 
-    def stop(self, *, model: str | None = None) -> list[str]:
-        """The trailer: an empty stop chunk followed by [DONE]."""
-        return [self.chunk({}, finish="stop", model=model), DONE]
+    def stop(self, *, model: str | None = None, finish: str = "stop") -> list[str]:
+        """The trailer: an empty chunk with the finish reason, then [DONE]."""
+        return [self.chunk({}, finish=finish, model=model), DONE]
 
     def failed(self, error: Exception) -> list[str]:
         """In-band failure for a stream whose 200 headers were already sent."""
@@ -147,7 +147,8 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
                 yield event
             if ctx.animation_holder[0]:
                 yield sse({"object": "service.animation", "animation": ctx.animation_holder[0]})
-            for event in fmt.stop(model=ctx._upstream_model[0]):
+            for event in fmt.stop(model=ctx._upstream_model[0],
+                                  finish="cancelled" if ctx.replaced else "stop"):
                 yield event
             return
 

@@ -37,6 +37,7 @@ from ..delivery.turn_admission import (
     TargetBusy,
     turn_start_extensions,
 )
+from .turn_execution import TurnCancel
 from .turn_handle import TurnHandle
 from .turn_stream_context import TurnStreamContext
 from .turn_stream_worker import TurnStreamWorker
@@ -243,7 +244,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         # Admission must succeed before _start_generation cancels the prior
         # chat generation. Agent turns use independent execution handles.
-        cancel_event = threading.Event()
+        cancel_event = TurnCancel()
         done_event = threading.Event()
 
         # Abort routing retains the ordinary per-bot/user bridge key; explicit

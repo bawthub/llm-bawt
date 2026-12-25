@@ -9,7 +9,7 @@ from llm_bawt.service.openai_completion import openai_completion
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_handle import TurnHandle
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
-from llm_bawt.utils.provider_errors import FailedModelReply
+from llm_bawt.utils.provider_errors import FailedModelReply, ReplyReplaced
 
 REQUEST = ChatCompletionRequest(messages=[ChatMessage(role="user", content="12345678")], stream=False)
 
@@ -21,7 +21,7 @@ def _turn(*items, text="", cancelled=False, agent=True, voice=False, **context):
     fields = dict(
         chunk_queue=queue, is_agent_backend=agent, full_response_holder=[text],
         cancelled_holder=[cancelled], timing_holder=[1.0, 0.0], execution=None, model_failure=None,
-        terminal_error_text=None, empty_response=False,
+        terminal_error_text=None, empty_response=False, replaced=False,
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
     )
     return TurnHandle("alias", context=SimpleNamespace(**{**fields, **context}))
@@ -52,7 +52,16 @@ def test_only_a_chat_models_voice_reply_loses_its_emotes(agent, expected):
 
 def test_a_stopped_turn_returns_what_it_had_even_after_an_error():
     done = _complete(_turn(RuntimeError("closed"), text="partial", cancelled=True))
-    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("partial", "cancelled")
+    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("partial", "length")
+
+
+def test_a_reply_a_newer_message_stopped_keeps_its_text_or_is_an_error():
+    """TASK-4140: a blank reply never looks like an answer. A plain Stop still ends blank."""
+    done = _complete(_turn(text="Once upon", cancelled=True, replaced=True))
+    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("Once upon", "length")
+    with pytest.raises(ReplyReplaced):
+        _complete(_turn(text=" ", cancelled=True, replaced=True))
+    assert _complete(_turn(cancelled=True)).choices[0].message.content == ""
 
 
 @pytest.mark.parametrize("items, context, message", [

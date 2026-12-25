@@ -280,3 +280,25 @@ def test_slow_first_frame_still_streams_after_the_header_hold(harness, monkeypat
     stream = harness.sdk(DEFAULT).chat.completions.create(
         model="test-model", messages=MESSAGES, stream=True, extra_body=EXTRA)
     _assert_one_answer(_strict_chunks(stream), "Let me check. It is noon.")
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_reply_replaced_by_a_newer_message_is_not_sent_again(harness, stream):
+    """TASK-4140: a retry would stop the newer reply in turn."""
+    from llm_bawt.utils.provider_errors import ReplyReplaced
+
+    harness.service.chat_completion.side_effect = lambda request: harness.seen.append(request) or (
+        _ for _ in ()).throw(ReplyReplaced())
+    harness.service.stream_events = [_chunk({}, "cancelled"), "data: [DONE]\n\n"]
+    client = harness.sdk(DEFAULT).with_options(max_retries=2)
+    with pytest.raises(openai.APIStatusError) as raised:
+        client.chat.completions.create(model="m", messages=MESSAGES, extra_body=EXTRA, stream=stream)
+    assert raised.value.status_code == 499 and "newer message" in str(raised.value)
+    assert len(harness.seen) == 1
+
+
+def test_a_reply_cut_short_by_a_newer_message_is_valid_and_marked(harness):
+    harness.service.stream_events = [_chunk({"content": "Once upon"}), _chunk({}, "cancelled"), "data: [DONE]\n\n"]
+    chunks = _strict_chunks(harness.sdk(DEFAULT).chat.completions.create(
+        model="m", messages=MESSAGES, extra_body=EXTRA, stream=True))
+    assert [chunk.choices[0].finish_reason for chunk in chunks] == [None, "length"]
