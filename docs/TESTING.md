@@ -38,7 +38,7 @@ shell interpreter. No dependency installation is performed by the hook.
 | `make test-cov` | Hermetic coverage (not a latency gate) | Python only |
 | `make test-profile` | Detailed hermetic setup/call/teardown timings | Python only |
 | `make test-target NODES=tests/test_file.py::test_name` | Explicit offline target, no skips | Relevant private fixtures |
-| `make test-rules` | Tests that read the whole repo (`RULE_CHECKS` in `tests/suite_manifest.py`; add new ones there). Every focused ops run also runs them and shows a failure as a warning | Private PostgreSQL |
+| `make test-rules` | `make lint`, and tests that read the whole repo (`RULE_CHECKS` in `tests/suite_manifest.py`; add new ones there). Every focused ops run also runs them and shows a failure as a warning | Private PostgreSQL |
 | `make test-snapshot PATCHES="…"` | `test-all` (or `test-target` with `NODES`) on exactly BASE + patches in a throwaway worktree | Test host only; see below |
 | `make test-stress [STRESS_BASE=origin/master] [REPEAT=10] [FILES="…"]` | Optional diagnostic: test files added or modified since `STRESS_BASE` forked, `REPEAT` times under CI's conditions | Linux, 2+ CPUs; see below |
 | `make gate REV=<sha> AUTHOR=<bot>` / `make gate-receipt REV=<sha>` | The llm-bawt SHIP gate (`test-all` on exactly `REV`) / its newest receipt | Test host only; see below |
