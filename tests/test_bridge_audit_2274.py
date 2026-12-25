@@ -4,14 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import tomllib
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from agent_bridge import houses
-from agent_bridge.houses import HouseSlot, lease_key, turn_session_key
+from agent_bridge.houses import lease_key, turn_session_key
 
 from tests.test_house_recycle import GROUP, H1, FakeRedis, _control, _house
 
