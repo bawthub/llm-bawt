@@ -31,7 +31,6 @@ from ..delivery.dispatcher_steer import (
     BRIDGE_RUN_NOT_READY,
     DEFINITIVE_NOT_ACCEPTED,
     NOT_READY_BOUND,
-    OPEN_TURN_STATUSES,
     SteerGeneration,
 )
 from .model_failure import failure_in
@@ -40,6 +39,7 @@ from .run_stream_retention import shorten_settled_runs
 from .schemas import ChatCompletionRequest
 from .turn_handle import is_execution_item
 from .turn_logs import DeliveryTargetBusy
+from ..statuses import DELIVERY_SETTLED, TURN_OPEN, TURN_STOPPED, TURN_SUCCEEDED
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,6 @@ def next_wait_seconds(due, db_now, elapsed: float, interval: float) -> float:
 
 # TASK-2191: a delivery in one of these no longer needs its run streams for
 # reattach or recovery (see run_stream_retention).
-SETTLED_DELIVERY_STATUSES = frozenset({"DELIVERED", "FAILED", "CANCELLED"})
 
 
 def _queued_steer_attachments(payload: dict) -> list[str] | None:
@@ -530,7 +529,7 @@ class InterBotDeliveryDispatcher:
         # through _emit, so its run stream is shortened here too.
         await shorten_settled_runs(self.service, [
             delivery_run_request_id(record.id)
-            for record in recovered or () if record.status in SETTLED_DELIVERY_STATUSES
+            for record in recovered or () if record.status in DELIVERY_SETTLED
         ])
 
     async def _eligible_targets(self) -> list[str]:
@@ -630,7 +629,7 @@ class InterBotDeliveryDispatcher:
             if claimed is not None and claimed.turn_id:
                 self._undispatched_turns.add(claimed.turn_id)
             raise
-        if record.status in SETTLED_DELIVERY_STATUSES:
+        if record.status in DELIVERY_SETTLED:
             # Control refusals and already-consumed protocol identities may
             # settle at claim time. Never dispatch a terminal receipt again.
             return True
@@ -663,7 +662,7 @@ class InterBotDeliveryDispatcher:
             return
         for record in changed:
             await self._emit(record)
-            if record.status not in SETTLED_DELIVERY_STATUSES:
+            if record.status not in DELIVERY_SETTLED:
                 self.wake(record.target_bot_id)  # it moved to the card's new owner
 
     def _dispatch_done(self, task: asyncio.Task) -> None:
@@ -944,7 +943,7 @@ class InterBotDeliveryDispatcher:
             # TASK-1148: never mask a recorded terminal cause behind the
             # generic message; say which state the turn row was left in.
             raise RuntimeError(self._unfinalized_turn_error(record.turn_id, turn))
-        if turn.status not in {"ok", "completed"} or turn.error_text:
+        if turn.status not in TURN_SUCCEEDED or turn.error_text:
             raise RuntimeError(
                 turn.error_text
                 or f"streamed durable turn ended with status={turn.status}"
@@ -966,11 +965,11 @@ class InterBotDeliveryDispatcher:
         turn_status, turn_ended_at = await self._db(self.store.turn_state, record.id)
         turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
         turn_error = getattr(turn, "error_text", None) if turn else None
-        succeeded = turn_ended_at is not None and turn_status in {"ok", "completed"} and not turn_error
+        succeeded = turn_ended_at is not None and turn_status in TURN_SUCCEEDED and not turn_error
         if turn_status in {"aborted", "cancelled", "cancelling"}:
             if await self._commit(self.store.cancel_stopped_claim, record.id, claim_token):
                 return
-            if turn_status in {"aborted", "cancelled"}:
+            if turn_status in TURN_STOPPED:
                 # TASK-1231B: a turn its bridge host killed while shutting
                 # down gets one restart-retry child, committed with FAILED.
                 failed, child = await self._db(
@@ -1104,7 +1103,7 @@ class InterBotDeliveryDispatcher:
         if not turn_id:
             return False
         turn = self.service._turn_log_store.get_turn(turn_id)
-        return bool(turn is not None and turn.ended_at is None and turn.status in OPEN_TURN_STATUSES)
+        return bool(turn is not None and turn.ended_at is None and turn.status in TURN_OPEN)
 
     async def _await_turn_finalized(self, turn_id: str | None) -> None:
         """Wait (bounded) until the stream worker has finalized ``turn_id``.
@@ -1166,7 +1165,7 @@ class InterBotDeliveryDispatcher:
         subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None:
             return
-        if record.status in SETTLED_DELIVERY_STATUSES:
+        if record.status in DELIVERY_SETTLED:
             await shorten_settled_runs(self.service, [delivery_run_request_id(record.id)])
         from .inter_bot_delivery_events import lifecycle_event, maintenance_steer_event
 

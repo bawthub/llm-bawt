@@ -10,6 +10,7 @@ import asyncio
 from typing import Any, Callable
 
 from ..delivery.steer_fence import USER_CANCELLED
+from ..statuses import DELIVERY_REPLY_PENDING, TURN_STOPPED, TURN_SUCCEEDED
 
 # Ordinary agent admission never answers inline: it returns one of these
 # receipts. Every consumer recognizes them through this single definition.
@@ -22,7 +23,6 @@ ACCEPTED_RECEIPTS = frozenset({QUEUED_RECEIPT, IN_FLIGHT_RECEIPT})
 # saved partial text so the public chat API can present it like a stopped
 # chat turn. The CANCELLED notice is the one InterBotDeliveryStore stamps when
 # the user stops a delivery before its run starts.
-STOPPED_TURN_STATUSES = frozenset({"aborted", "cancelled"})
 USER_STOP_BEFORE_RUN = "Stopped by user"
 
 
@@ -238,11 +238,11 @@ def _finished_reply(receipt: dict[str, Any], turns: Any, turn: Any) -> dict[str,
         # terminal commit lands. The exact turn is still finishing, not lost.
         receipt["status"] = "IN_FLIGHT"
         return receipt
-    if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
+    if turn.status in TURN_STOPPED and not turn.error_text:
         receipt.update(status="FAILED", error="Turn was stopped", stopped=True,
                        response_text=_reply_text(turns, receipt["turn_id"], turn) or "")
         return receipt
-    if turn.status not in {"ok", "completed"} or turn.error_text:
+    if turn.status not in TURN_SUCCEEDED or turn.error_text:
         receipt.update(status="FAILED", error="Turn ended without a verified answer")
         return receipt
     return _with_reply(receipt, turns, turn)
@@ -261,10 +261,10 @@ def resolve_direct_turn_reply(
         raise DeliveryReplyMismatch("direct turn does not match the original request")
     if turn.ended_at is None:
         return {"turn_id": turn_id, "status": "IN_FLIGHT"}
-    if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
+    if turn.status in TURN_STOPPED and not turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED", "stopped": True,
                 "response_text": _reply_text(turns, turn_id, turn) or ""}
-    if turn.status not in {"ok", "completed"} or turn.error_text:
+    if turn.status not in TURN_SUCCEEDED or turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED"}
     return _with_reply({"turn_id": turn_id, "status": "DELIVERED"}, turns, turn)
 
@@ -315,7 +315,7 @@ async def wait_for_delivery_reply(
         resolve_delivery_reply, (deliveries, turns, delivery_id),
         bot_id=bot_id, user_id=user_id, user_message_id=user_message_id,
         timeout_seconds=timeout_seconds,
-        pending=frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}),
+        pending=DELIVERY_REPLY_PENDING,
     )
 
 

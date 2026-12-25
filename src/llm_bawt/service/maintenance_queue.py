@@ -19,6 +19,7 @@ from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 from .owned_thread import run_in_thread
 from ..delivery.turn_admission import lock_target
+from ..statuses import TURN_STOPPED, TURN_SUCCEEDED
 
 
 class MaintenanceQueue:
@@ -140,8 +141,8 @@ class MaintenanceQueue:
             "assistant_message_id": source.get("assistant_message_id"),
             "bot_id": target, "user_id": source.get("user_id"),
             "session_id": str(source["session_id"]) if source.get("session_id") else None,
-            "status": ("completed" if status in {"ok", "completed"} else
-                       "cancelled" if status in {"aborted", "cancelled"} else status),
+            "status": ("completed" if status in TURN_SUCCEEDED else
+                       "cancelled" if status in TURN_STOPPED else status),
             "end_reason": source.get("end_reason"), "error_text": source.get("error_text"),
             "response_text": source.get("response_text"), "model": source.get("model"),
             "token_usage": as_dict(source.get("token_usage_json")),

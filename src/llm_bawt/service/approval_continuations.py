@@ -33,6 +33,7 @@ from .tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
 from .run_stream_retention import shorten_settled_runs
 from ..delivery.turn_admission import RESERVED, TargetBusy, turn_request_extensions
+from ..statuses import TURN_SUCCEEDED
 
 
 def _continuation_guidance(
@@ -344,7 +345,7 @@ async def dispatch_mcp_result_continuation(
         prior = (await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
                  if turn_store is not None else None)
         if prior is not None and prior.ended_at is not None:
-            if prior.status in ("ok", "completed") and not prior.error_text:
+            if prior.status in TURN_SUCCEEDED and not prior.error_text:
                 return
             raise RuntimeError("Previous continuation turn failed; manual reconciliation required")
         # A bare reservation wrote no messages. A started turn (an app restart
@@ -430,7 +431,7 @@ async def dispatch_mcp_result_continuation(
             turn = await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
             if turn is None or turn.ended_at is None:
                 raise RuntimeError("Approval continuation did not finalize")
-            if turn.status not in ("ok", "completed") or turn.error_text:
+            if turn.status not in TURN_SUCCEEDED or turn.error_text:
                 raise RuntimeError(turn.error_text or f"Continuation ended with {turn.status}")
 
     renewal = asyncio.create_task(heartbeat())

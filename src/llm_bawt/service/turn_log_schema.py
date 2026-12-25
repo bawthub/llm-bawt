@@ -16,14 +16,6 @@ from sqlmodel import Field, SQLModel
 # Queries must use this exact predicate so PostgreSQL picks the partial index
 # (revision 0020).
 CONTEXT_ACTION_SQL = "token_usage_json LIKE '%\"context_action\"%'"
-# Terminal turn statuses — a turn in any of these is finished and no longer
-# "in turn".  Non-terminal (in-progress) statuses are "streaming" (streaming
-# path) and "pending" (non-streaming path).  Kept in ONE place so the
-# ended_at stamp and any "is this bot in turn?"
-# consumer agree on what "done" means.
-TERMINAL_TURN_STATUSES = frozenset(
-    {"ok", "completed", "error", "timeout", "cancelled", "aborted"}
-)
 
 
 def _extract_trigger_id(request_payload: dict) -> str | None:

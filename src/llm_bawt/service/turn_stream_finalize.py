@@ -15,6 +15,7 @@ from .turn_stream_context import EMPTY_RESPONSE_ERROR, QUESTION_NOT_SAVED_ERROR,
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
+from ..statuses import TURN_STOPPED
 
 log = get_service_logger(__name__)
 
@@ -56,7 +57,7 @@ class TurnStreamFinalizer:
     def _turn_was_aborted(self) -> bool:
         try:
             current_turn = self.ctx.svc._turn_log_store.get_turn(self.ctx.turn_log_id)
-            return current_turn is not None and current_turn.status in ("aborted", "cancelling")
+            return current_turn is not None and current_turn.status in TURN_STOPPED | {"cancelling"}
         except Exception:
             return False
 

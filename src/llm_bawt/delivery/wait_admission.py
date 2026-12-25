@@ -16,8 +16,8 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
+from ..statuses import DELIVERY_PENDING
 
-from .query import IN_FLIGHT_STATUSES
 
 TARGET_WAIT_IN_PROGRESS = "target_wait_in_progress"
 WAIT_WOULD_DEADLOCK = "wait_would_deadlock"
@@ -48,7 +48,7 @@ def _first(conn: Connection, sql: str, params: dict[str, Any]):
     from sqlalchemy import bindparam
 
     stmt = sa_text(sql).bindparams(bindparam("statuses", expanding=True))
-    return conn.execute(stmt, {**params, "statuses": list(IN_FLIGHT_STATUSES)}).mappings().first()
+    return conn.execute(stmt, {**params, "statuses": list(DELIVERY_PENDING)}).mappings().first()
 
 
 def _lock_pair(conn: Connection, sender: str, target: str) -> None:

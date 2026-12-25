@@ -13,11 +13,7 @@ from typing import Any
 from sqlalchemy import bindparam, text
 
 from ..bot_identities import SYSTEM_BOT_ID
-
-DELIVERY_STATUSES = frozenset({
-    "QUEUED", "STEERING", "DISPATCHING", "DELIVERED", "FAILED", "CANCELLED",
-})
-IN_FLIGHT_STATUSES = ("QUEUED", "STEERING", "DISPATCHING")
+from ..statuses import DELIVERY_PENDING, DELIVERY_STATUSES
 
 # Metadata keys that mark a row as private to another producer or as a user's
 # own chat traffic routed through the delivery queue rather than bot-to-bot.
@@ -157,6 +153,6 @@ def in_flight_by_target(conn, bot_ids) -> dict[str, tuple[int, datetime | None]]
     if not targets:
         return {}
     rows = conn.execute(
-        _IN_FLIGHT_BY_TARGET, {"targets": targets, "statuses": list(IN_FLIGHT_STATUSES)},
+        _IN_FLIGHT_BY_TARGET, {"targets": targets, "statuses": list(DELIVERY_PENDING)},
     ).mappings().all()
     return {row["target_bot_id"]: (int(row["count"]), row["oldest_at"]) for row in rows}

@@ -27,6 +27,7 @@ from ..schemas import (
     ModelsResponse,
     UsageInfo,
 )
+from ...statuses import DELIVERY_REPLY_PENDING
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -165,7 +166,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
             )],
             usage=UsageInfo(prompt_tokens=0, completion_tokens=0, total_tokens=0),
         )
-    if status in _PENDING_REPLY:
+    if status in DELIVERY_REPLY_PENDING:
         # Still running at the deadline: hand back the exact receipt.
         return JSONResponse(content={**response, "status": status}, status_code=202)
     raise HTTPException(status_code=502, detail=reply.get("error") or str(status).lower())
@@ -174,7 +175,6 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
 # OpenAI-compatible clients cannot follow a queued receipt, so botchat waits
 # for the exact admitted turn instead of bypassing the shared admission queue.
 BOTCHAT_REPLY_TIMEOUT_SECONDS = 300.0
-_PENDING_REPLY = frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"})
 
 
 def _reply_model(request: ChatCompletionRequest) -> str:
@@ -223,7 +223,7 @@ async def _stream_with_reply(service, request: ChatCompletionRequest):
             status = str(reply.get("status") or "unresolved")
             error = RuntimeError(reply.get("error") or (
                 f"reply not ready ({status}); delivery {receipt.get('delivery_id') or receipt.get('turn_id')}"
-                if status in _PENDING_REPLY else status.lower()))
+                if status in DELIVERY_REPLY_PENDING else status.lower()))
             for failed in fmt.failed(error):
                 yield failed
             return

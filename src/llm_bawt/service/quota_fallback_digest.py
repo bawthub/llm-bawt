@@ -19,6 +19,7 @@ from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
 from ..prompt_text import prompt_text
+from ..statuses import TURN_SUCCEEDED, TURN_UNSUCCESSFUL
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +27,6 @@ PRIMARY_HARNESS = "codex"
 _MAX_REPLY_CHARS = 4000
 _MAX_USER_CHARS = 2000
 _MAX_DIGESTS = 5
-_SUCCEEDED = ("completed", "ok")
-_RELEASED = ("error", "cancelled", "aborted", "timeout")
 
 
 def build_digest(*, user_prompt: str, reply: str, tool_details: Any) -> dict:
@@ -68,7 +67,7 @@ def write_digest(store, *, failed_turn_id: str, followup_row: Any,
     """
     # The durable terminal protocol stores success as "ok"; the legacy
     # finalizer stores "completed". Both are a finished follow-up.
-    if getattr(followup_row, "status", None) not in _SUCCEEDED:
+    if getattr(followup_row, "status", None) not in TURN_SUCCEEDED:
         return False
     if tool_details is None:
         from .quota_fallback import load_tool_details
@@ -126,7 +125,7 @@ def claim_digests(engine, *, bot_id: str, user_id: str, thread_id: str,
                 FOR UPDATE OF f SKIP LOCKED
             """),
             {"bot": bot_id, "user": user_id, "thread": thread_id,
-             "released": list(_RELEASED), "succeeded": list(_SUCCEEDED), "lim": _MAX_DIGESTS},
+             "released": list(TURN_UNSUCCESSFUL), "succeeded": list(TURN_SUCCEEDED), "lim": _MAX_DIGESTS},
         ).all()
         if not rows:
             return []

@@ -48,6 +48,7 @@ from .steer_fence import (
 )
 from ..utils.config import Config
 from ..utils.db import get_shared_engine
+from ..statuses import DELIVERY_CLAIMED
 
 logger = logging.getLogger(__name__)
 
@@ -527,7 +528,7 @@ class InterBotDeliveryStore:
             row = conn.execute(sa_text(
                 "SELECT * FROM inter_bot_deliveries WHERE id=:id FOR UPDATE"
             ), {"id": delivery_id}).mappings().first()
-            if not row or row["claim_token"] != claim_token or row["status"] not in {"STEERING", "DISPATCHING"}:
+            if not row or row["claim_token"] != claim_token or row["status"] not in DELIVERY_CLAIMED:
                 return False
             if (row.get("metadata_json") or {}).get("message_route") and row["transport_accepted_at"] is None:
                 from ..route_dispatch_gate import check_route_claim

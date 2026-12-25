@@ -12,6 +12,7 @@ from agent_bridge.steer_contract import PROOF_USER_CANCEL
 from ..default_user import request_user_id
 from ..delivery.steer_fence import USER_CANCELLED
 from .delivery_reply import resolve_delivery_reply
+from ..statuses import DELIVERY_REPLY_PENDING, TURN_SUCCEEDED
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,7 @@ class VoiceStep:
             if kind == "turn_complete" and event.get("status") == "cancelled":
                 self.withdrawn = True  # The user stopped the turn.
                 return True, None
-            if kind == "turn_complete" and event.get("status") not in {"ok", "completed"}:
+            if kind == "turn_complete" and event.get("status") not in TURN_SUCCEEDED:
                 return True, None
             text = "".join(self.parts).strip()
             if kind == "tool_event" and (not text or self.on_text is not None):
@@ -295,7 +296,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                     return VoiceReply(text, resolved.get("animation")) if text else None
                 if ended_by_user(resolved):
                     return STEER_QUIET
-                if resolved.get("status") not in {"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}:
+                if resolved.get("status") not in DELIVERY_REPLY_PENDING:
                     return None
                 if (fresh is None and on_text is not None and reader is not None and not binding
                         and resolved.get("voice_direct_reply") is True
@@ -310,8 +311,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                             receipt["delivery_id"], bot_id=bot, user_id=user,
                             user_message_id=receipt["user_message_id"], include_voice_binding=True,
                         )
-                        return bool(current) and current.get("status") in {
-                            "QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}
+                        return bool(current) and current.get("status") in DELIVERY_REPLY_PENDING
 
                     await _stream_fresh_turn(reader, fresh, on_text, deadline=deadline,
                                              still_running=still_running,

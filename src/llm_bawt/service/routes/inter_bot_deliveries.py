@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from ...bot_types import accepts_delivery
 from ...bots import BotManager
 from ...default_user import default_user_id
-from ...delivery.query import IN_FLIGHT_STATUSES, parse_statuses
+from ...delivery.query import parse_statuses
 from ...delivery.retry import DeliveryRetryConflict, retry_failed_delivery
 from ...delivery.send import (  # noqa: F401  (re-exported for importers and tests)
     PRIVILEGED_FIELDS,
@@ -29,6 +29,7 @@ from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply
 from ..delivery_wait_reason import annotate_rows
 from ..held_messages import held_messages
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
+from ...statuses import DELIVERY_PENDING
 
 router = APIRouter()
 
@@ -185,7 +186,7 @@ def list_deliveries(
     if active_only and status:
         raise HTTPException(status_code=422, detail="Use either active_only or status, not both")
     try:
-        statuses = IN_FLIGHT_STATUSES if active_only else parse_statuses(status)
+        statuses = tuple(DELIVERY_PENDING) if active_only else parse_statuses(status)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     rows = _dispatcher().store.list(

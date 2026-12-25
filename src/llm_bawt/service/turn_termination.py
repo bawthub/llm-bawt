@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 
 from .tool_call_store import ToolCallRecord
 from ..delivery.turn_gates import EXECUTION_EXIT_KEY
+from ..statuses import TURN_RUNNING
 
 
 def interrupt_unresolved_tools(session: Session, turn_id: str, ended_at: datetime) -> None:
@@ -173,7 +174,7 @@ class TurnAbortCoordinator:
 
         with Session(self.store.engine) as session:
             row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-            if row is None or row.ended_at is not None or row.status not in ("pending", "streaming", "cancelling"):
+            if row is None or row.ended_at is not None or row.status not in TURN_RUNNING | {"cancelling"}:
                 return False
             if row.status == "cancelling":
                 return True  # exact request-scoped retries are idempotent

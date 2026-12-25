@@ -26,6 +26,7 @@ from .reminder_alert import ReminderAlerts
 from .scheduler import ScheduledJob, JobRun
 from .wakeup_failure import FAILED_STATES, failed_notice, recipients
 from .wakeup_staleness import skipped_notice, wakeup_stale_reason
+from ..statuses import DELIVERY_CLAIMED, DELIVERY_SETTLED, TURN_SUCCEEDED
 
 logger = logging.getLogger(__name__)
 # TASK-3261: snapshot["card_session"] for a card wake-up left unpinned to run
@@ -613,11 +614,11 @@ class PromptDeliveryWorker:
             return "unknown", record.last_error or "Accepted outcome is uncertain; not replayed"
         if turn is not None and turn.ended_at is not None:
             status = str(turn.status).lower()
-            if status in {"ok", "completed"} and not getattr(turn, "error_text", None):
+            if status in TURN_SUCCEEDED and not getattr(turn, "error_text", None):
                 return "succeeded", None
-            if record.status in {"DELIVERED", "FAILED", "CANCELLED"}:
+            if record.status in DELIVERY_SETTLED:
                 return "failed", getattr(turn, "error_text", None) or f"Turn ended: {status}"
-        if record.status in {"STEERING", "DISPATCHING"} or (
+        if record.status in DELIVERY_CLAIMED or (
                 record.status == "QUEUED" and record.transport_accepted_at is not None):
             return "running", record.last_error
         if record.status == "QUEUED":

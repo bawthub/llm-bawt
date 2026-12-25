@@ -67,9 +67,6 @@ DEFINITIVE_NOT_ACCEPTED = BRIDGE_RUN_NOT_READY | STEER_CAPABILITY_REFUSALS | fro
     "Turn not found",
 })
 
-# Turn rows whose run may still register with the bridge.
-OPEN_TURN_STATUSES = frozenset({"reserved", "pending", "streaming"})
-
 # After this many not-ready generations against one target turn, the next
 # definitive rejection demotes to ``steer_rejected``: today's zero-cost wait
 # for that turn to end. Each generation costs one bridge command plus two

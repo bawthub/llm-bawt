@@ -25,6 +25,7 @@ from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from ...prompt_text import prompt_text
 from ...user_time_zone import save_user_time_zone
+from ...statuses import TURN_RUNNING
 
 if TYPE_CHECKING:
     from ...delivery.control_lane import DeliveryControlGrant
@@ -316,7 +317,7 @@ async def steer_active_turn(
         is_compact_command(getattr(turn, "user_prompt", None)) or is_compact_command(request.message)
     )
     if not maintenance and not steer_request_id and (
-        turn.ended_at is not None or turn.status not in ("streaming", "pending")
+        turn.ended_at is not None or turn.status not in TURN_RUNNING
     ):
         raise HTTPException(status_code=409, detail="Turn is no longer active")
     turn = copy(turn)  # immutable comparison snapshot across awaited preparation
@@ -537,7 +538,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
-    if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    if (turn.ended_at is not None or turn.status not in TURN_RUNNING
             or turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
         raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
@@ -587,7 +588,7 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
-    if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    if (turn.ended_at is not None or turn.status not in TURN_RUNNING
             or turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
         raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
@@ -780,7 +781,7 @@ def _question_turn_dead(service: Any, turn_id: str) -> bool:
     turn = store.get_turn(turn_id)
     if turn is None:
         return False
-    ended = turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    ended = turn.ended_at is not None or turn.status not in TURN_RUNNING
     return ended and getattr(turn, "end_reason", None) != "question"
 
 

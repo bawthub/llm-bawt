@@ -34,6 +34,7 @@ from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
 from .turn_user import current_user_id, resolve_user_id
 from .task_api import path_id
+from ..statuses import DELIVERY_SETTLED
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,6 @@ async def _get_json(path: str) -> dict | None:
         return response.json()
 
 
-_TERMINAL_DELIVERY = {"DELIVERED", "FAILED", "CANCELLED"}
 _now = time.monotonic  # patch point; never patch time.monotonic (event loop)
 
 
@@ -164,7 +164,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
     deadline = _now() + max(1.0, wait_seconds)
     current = receipt
     delay = 0.5
-    while str(current.get("status") or "").upper() not in _TERMINAL_DELIVERY:
+    while str(current.get("status") or "").upper() not in DELIVERY_SETTLED:
         remaining = deadline - _now()
         if remaining <= 0:
             return {

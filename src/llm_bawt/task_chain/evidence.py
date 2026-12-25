@@ -12,9 +12,9 @@ from sqlalchemy import text
 from ..ops.models import JOB_OPEN_STATES
 from ..turn_task import resolve_turn_tasks
 from .rules import Evidence
+from ..statuses import DELIVERY_PENDING
 
 OPEN_TURN_HOURS = 6
-PENDING_DELIVERY = ("QUEUED", "STEERING", "DISPATCHING")
 #: Message kinds of the chain check's own notices.
 OWNER_KIND = "TASK_CHAIN_BREAK"
 ESCALATION_KIND = "TASK_CHAIN_ESCALATION"
@@ -82,7 +82,7 @@ def gather(conn) -> Evidence:
     for turn in resolve_turn_tasks(conn, turn_ids=[row["id"] for row in open_turns]) if open_turns else []:
         evidence.add_running(turn.task_ref, f"{turn.bot_id} has a turn running on it")
 
-    for row in conn.execute(_PENDING_DELIVERIES, {"pending": list(PENDING_DELIVERY)}).mappings():
+    for row in conn.execute(_PENDING_DELIVERIES, {"pending": list(DELIVERY_PENDING)}).mappings():
         evidence.add_busy(row["target_bot_id"], "a delivery to it is queued or running")
         if row["message_kind"] in CHAIN_KINDS:
             # The chain check's own notice is not the card's next event: the
@@ -115,4 +115,4 @@ def gather(conn) -> Evidence:
 
 
 __all__ = ["CHAIN_KINDS", "ESCALATION_KIND", "EVENT_KIND", "FIRING_OCCURRENCE", "OPEN_TURN_HOURS",
-           "OWNER_KIND", "PENDING_DELIVERY", "gather"]
+           "OWNER_KIND", "gather"]

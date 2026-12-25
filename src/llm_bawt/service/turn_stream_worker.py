@@ -30,6 +30,7 @@ from .turn_stream_finalize import TurnStreamFinalizer
 from .turn_stream_publish import TurnStreamPublishMixin
 from .turn_usage import TurnUsageCoordinator
 from ..working_memory.turn import WorkingMemoryTurn
+from ..statuses import TURN_STOPPED
 
 log = get_service_logger(__name__)
 
@@ -70,7 +71,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
         def _turn_was_aborted() -> bool:
             try:
                 current_turn = svc._turn_log_store.get_turn(turn_log_id)
-                return current_turn is not None and current_turn.status in ("aborted", "cancelled", "cancelling")
+                return current_turn is not None and current_turn.status in TURN_STOPPED | {"cancelling"}
             except Exception:
                 return False
 

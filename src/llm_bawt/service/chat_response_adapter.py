@@ -23,13 +23,13 @@ from .schemas import (
     ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ChatMessage,
 )
+from ..statuses import DELIVERY_REPLY_PENDING
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the
 # first real frame, so a failure before it can still set the HTTP status.
 # Bounded well under gateway timeouts; after it, headers go out as before.
 PRE_HEADER_SECONDS = 5.0
-_PENDING = frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"})
 
 
 def _model(request: ChatCompletionRequest) -> str:
@@ -46,9 +46,9 @@ def _reply_error(reply: dict[str, Any]) -> tuple[int, str]:
     status = str(reply.get("status") or "UNRESOLVED")
     detail = str(reply.get("error") or (
         f"Reply not ready ({status}); original turn remains admitted"
-        if status in _PENDING else f"Original turn result unavailable ({status})"
+        if status in DELIVERY_REPLY_PENDING else f"Original turn result unavailable ({status})"
     ))
-    return (504 if status in _PENDING else 502), detail
+    return (504 if status in DELIVERY_REPLY_PENDING else 502), detail
 
 
 async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt: dict) -> dict:

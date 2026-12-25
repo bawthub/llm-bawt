@@ -44,7 +44,7 @@ _CANDIDATE_TURNS = """
     SELECT id, bot_id, user_id, agent_request_id FROM turn_logs
     WHERE agent_request_id IS NOT NULL AND bot_id IS NOT NULL AND user_id IS NOT NULL
       AND created_at < :started_at AND created_at >= :oldest
-      AND (ended_at IS NULL OR (ended_at >= :since AND status <> 'ok'))
+      AND (ended_at IS NULL OR (ended_at >= :since AND status NOT IN ('ok', 'completed')))
     ORDER BY created_at, id
 """
 
