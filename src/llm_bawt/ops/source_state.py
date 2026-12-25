@@ -81,6 +81,7 @@ MAX_ENV_NAMES = 256
 _FUNCTION_VALUE = "() {"
 _FLAG = re.compile(r"[0-9A-Za-z]{0,8}")
 _DIGITS = re.compile(r"[0-9]{1,6}")
+_USER_ID = re.compile(r"(?:[1-9][0-9]{0,9})?")
 _TOKEN = re.compile(r"[A-Za-z0-9._+-]{0,128}")
 _LANG = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
 _TZ = re.compile(r"[A-Za-z0-9_+-]{1,64}(?:/[A-Za-z0-9_+-]{1,64}){0,3}")
@@ -176,6 +177,9 @@ PRODUCT_ENV = {
     "PYTHONUNBUFFERED": lambda v, _m: bool(_FLAG.fullmatch(v)),
     "PYTHONDONTWRITEBYTECODE": lambda v, _m: bool(_FLAG.fullmatch(v)),
     "UV_HTTP_TIMEOUT": lambda v, _m: bool(_DIGITS.fullmatch(v)),
+    # The user docker/run-as-app-user.py runs the container as; empty = the
+    # data folders' owner. That script refuses 0.
+    **{name: (lambda v, _m: bool(_USER_ID.fullmatch(v))) for name in ("LLM_BAWT_UID", "LLM_BAWT_GID")},
     # TASK-1474 (BawtHub backend image). UV_LOCKED only ever asserts the
     # lock: 0/false would let `uv run` resolve afresh, so they stay refused.
     "UV_COMPILE_BYTECODE": lambda v, _m: v in ("0", "1", "true", "false"),

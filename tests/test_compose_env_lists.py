@@ -127,7 +127,9 @@ def test_no_service_loads_dotenv_unless_exempt():
     assert not stale, f"These no longer load .env; delete their EXEMPT entries: {stale}"
 
 
+_USER_NAMES = ("LLM_BAWT_UID", "LLM_BAWT_GID")
 _OPTIONAL_NAMES = (
+    *_USER_NAMES,
     "LLM_BAWT_MCP_OAUTH_RESOURCE",
     "LLM_BAWT_MCP_OAUTH_ISSUER",
     "LLM_BAWT_MCP_OAUTH_PRINCIPALS",
@@ -144,17 +146,18 @@ def _optional_entries(service):
     return [str(entry) for entry in service.get("environment", []) if str(entry).startswith("${") and _FALLBACK in str(entry)]
 
 
-def test_optional_compose_entries_are_app_only_and_repeat_a_fixed_assignment():
+def test_optional_compose_entries_repeat_a_fixed_assignment():
     refs = {
         (path.name, name): _optional_entries(service)
         for path in _compose_files()
         for name, service in _services(path).items()
         if _optional_entries(service)
     }
-    assert refs == {("docker-compose.yml", "app"): [
-        f"${{{name}+{name}=}}${{{name}-{_FALLBACK}}}" for name in _OPTIONAL_NAMES
-    ]}
-    assert _FALLBACK in _services(ROOT / "docker-compose.yml")["app"]["environment"]
+    assert refs == {("docker-compose.yml", service): [
+        f"${{{name}+{name}=}}${{{name}-{_FALLBACK}}}" for name in names
+    ] for service, names in (("app", _OPTIONAL_NAMES), ("local-model-bridge", _USER_NAMES))}
+    for service in ("app", "local-model-bridge"):
+        assert _FALLBACK in _services(ROOT / "docker-compose.yml")[service]["environment"]
 
 
 @host_only
@@ -190,7 +193,7 @@ def test_compose_resolves_optional_names_without_nulls(tmp_path):
     wired = {**app, "environment": [_FALLBACK, *_optional_entries(_services(ROOT / "docker-compose.yml")["app"])]}
     assert render(wired, {"UNRELATED": "fixture"}, "--format", "json") == before
     assert render(wired, {}, "--hash") == render(app, {}, "--hash")
-    all_set = dict(zip(_OPTIONAL_NAMES, ("http://localhost:8001/mcp", "https://hub.example.test/api/auth",
+    all_set = dict(zip(_OPTIONAL_NAMES, ("1001", "1001", "http://localhost:8001/mcp", "https://hub.example.test/api/auth",
                                      "owner, ops", "http://frontend:3002",
                                      "enforce", "log", "enforce", "log"), strict=True))
     for inputs in (all_set, {_OPTIONAL_NAMES[0]: ""}, {_OPTIONAL_NAMES[1]: all_set[_OPTIONAL_NAMES[1]]}):

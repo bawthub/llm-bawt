@@ -53,9 +53,12 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # Fail the build, not a tenant's health, if the library stack cannot import.
 RUN python -c "import sentence_transformers, local_model_bridge.pinned_embed_model" \
     && mkdir -p /models
+COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 VOLUME /models
 
 EXPOSE 8683 8684
 HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=5 \
     CMD curl -f http://localhost:8683/health || exit 1
+# Runs the command as the model volume's owner (or LLM_BAWT_UID), never root.
+ENTRYPOINT ["/usr/local/bin/python3", "-I", "/usr/local/libexec/run-as-app-user.py"]
 CMD ["python", "-m", "local_model_bridge"]

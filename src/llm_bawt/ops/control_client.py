@@ -15,8 +15,9 @@ import time
 
 import httpx
 
-from .control_protocol import (CLIENT_TIMEOUT_SECONDS, BOT_KEY_PATH, CODE_PATTERN, EXECUTORS_PATH, PREPARE_PATH, PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH,
-                               REFUSAL_STATUSES, control_token)
+from .control_protocol import (BOT_KEY_PATH, CANCEL_PATH, CLIENT_TIMEOUT_SECONDS, CODE_PATTERN, EXECUTORS_PATH,
+                               PREPARE_PATH, PROTOCOL_FIELD, PROTOCOL_VERSION, REFUSAL_STATUSES, REQUEST_PATH,
+                               control_token)
 from .service import OpsDispatchError, OpsService
 from .validation import canonical_json
 
@@ -81,6 +82,19 @@ class OpsControlClient:
         if not isinstance(key, dict) or not isinstance(key.get("public_key"), str):
             raise _unavailable("the response carries no bot key")
         return key
+
+    def cancel_own_job(self, job_id: str, *, bot_id: str, reason: str | None) -> str:
+        """The outcome of ``OpsService.cancel_own_job`` there. Safe to repeat."""
+        try:
+            outcome = self._call("POST", CANCEL_PATH, {"job_id": job_id, "bot_id": bot_id, "reason": reason}
+                                 ).get("outcome")
+        except OpsDispatchError as exc:
+            logger.warning("ops cancel of %s not confirmed: %s", job_id, exc)
+            outcome = None
+        if not isinstance(outcome, str):
+            raise OpsDispatchError(UNAVAILABLE, "The ops service did not confirm the cancel, so the job may still "
+                                                "be running. Cancel it again.")
+        return outcome
 
     def _call(self, method: str, path: str, payload, *, write=False) -> dict:
         try:

@@ -119,8 +119,10 @@ COPY --from=base /app/docker/agent-bridge-constraints.txt /app/docker/agent-brid
 COPY --from=base /app/alembic.ini /app/alembic.ini
 COPY --from=base /app/migrations /app/migrations
 
-# Create necessary directories
-RUN mkdir -p /app/.run /app/.logs /root/.config/llm-bawt
+# Runtime dirs. The entrypoint gives them to the user it runs the command as.
+RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \
+        /root/.cache/huggingface /root/.cache/llm-bawt/models
+COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 
 # Container timezone; a tenant sets it with the TZ build arg (compose passes .env TZ).
 ARG TZ=UTC
@@ -140,5 +142,8 @@ EXPOSE 8001 8642
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
     CMD curl -f http://localhost:8642/health || exit 1
 
+# The base image's own entrypoint, then the command as the data folders' owner
+# (or LLM_BAWT_UID), never root.
+ENTRYPOINT ["/opt/nvidia/nvidia_entrypoint.sh", "/usr/bin/python3", "-I", "/usr/local/libexec/run-as-app-user.py"]
 # Default command starts both MCP server and LLM service
 CMD ["/app/server.sh", "start", "--stdout", "--verbose"]

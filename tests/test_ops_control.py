@@ -165,6 +165,27 @@ def test_executor_readiness_comes_from_the_ops_service(rig):
     assert rig.app.executor_readiness() == {"docker": "executor not available"}
 
 
+def test_the_app_stops_a_running_job_through_the_ops_service(rig, tmp_path, monkeypatch):
+    """The worker's folder is root's; the app isn't root and must not write there."""
+    job = SimpleNamespace(id="job-9", state="running", caller_bot_id="integrator", invocation_snapshot_json=json.dumps(
+        {"spec": {"action": "test_run"}, "execution": {"receipt_root": str(tmp_path)}}))
+    job.to_api = lambda include_output=False: {"id": job.id, "state": job.state}
+    monkeypatch.setattr(rig.store, "get_job", lambda job_id: job, raising=False)
+    monkeypatch.setattr(rig.store, "cancel_undispatched", lambda job_id, *, error_text: False, raising=False)
+    calls = []
+    real = rig.full.cancel_own_job
+    monkeypatch.setattr(rig.full, "cancel_own_job", lambda *a, **kw: calls.append(kw) or real(*a, **kw))
+
+    assert rig.app.cancel_own_job("job-9", bot_id="integrator", reason="superseded")[0] == "stopping"
+    assert calls == [{"bot_id": "integrator", "reason": "superseded"}]
+    assert json.loads((tmp_path / "job-9/cancel.json").read_text())["by"] == "integrator"
+    # Another bot is refused before anything is asked of the ops service.
+    assert rig.app.cancel_own_job("job-9", bot_id="someone-else")[0] == "not_yours" and len(calls) == 1
+    rig.server.close()
+    with pytest.raises(OpsDispatchError, match="may still be running"):
+        rig.app.cancel_own_job("job-9", bot_id="integrator")
+
+
 # ── Bounded work ────────────────────────────────────────────────────────────
 
 class BlockingService:

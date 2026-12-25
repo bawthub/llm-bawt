@@ -885,6 +885,9 @@ class OpsService:
             outcome = "already"
         elif self.store.cancel_undispatched(job_id, error_text=f"{note}; never dispatched"):
             outcome = "cancelled"
+        elif self.admission_only:
+            # The worker's folders belong to root, which only the ops service is.
+            outcome = self.preparer.cancel_own_job(job_id, bot_id=bot_id, reason=reason)
         else:
             action.stop(job, snapshot, bot_id=bot_id, reason=reason)
             outcome = "stopping"

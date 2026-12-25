@@ -743,6 +743,7 @@ def test_anything_but_a_plain_variable_refuses(source, where, name, value, shown
     ("HOME", "/home/../app/src"), ("CODEX_BIN", f"{OPS_VOLUME}/codex"), ("CODEX_BIN", "rel/codex"),
     ("CODEX_BIN", "/app/src/codex"),
     ("PYTHONUNBUFFERED", "1;x"), ("PYTHONDONTWRITEBYTECODE", "/x"), ("UV_HTTP_TIMEOUT", "6s"),
+    ("LLM_BAWT_UID", "0"), ("LLM_BAWT_UID", "root"), ("LLM_BAWT_GID", "10:0"),
     ("LANG", ".."), ("LANG", "C/../x"), ("TZ", "../etc/x"), ("TZ", "/etc/x"),
     ("DEBIAN_FRONTEND", "a b"), ("GPG_KEY", "k/../x"), ("PYTHON_VERSION", "3.12;x"), ("PYTHON_SHA256", "a b"),
 ])
@@ -758,7 +759,8 @@ def test_product_variables_within_their_rules_pass(source):
            "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "UV_HTTP_TIMEOUT": "600", "LANG": "C.UTF-8",
            "TZ": "America/New_York", "DEBIAN_FRONTEND": "noninteractive", "GPG_KEY": "A035C8C19219BA821ECE",
            "PYTHON_VERSION": "3.12.7", "PYTHON_SHA256": "ab" * 32, "PYTHONPYCACHEPREFIX": "/tmp/llm-bawt-pycache",
-           "HOME": "/var/lib", "CODEX_BIN": "/app/.venv/bin/codex"}
+           "HOME": "/var/lib", "CODEX_BIN": "/app/.venv/bin/codex",
+           "LLM_BAWT_UID": "1234567", "LLM_BAWT_GID": ""}
     bound = binding(_env_api("compose", env), checker=source)
     assert source.calls[-1][1]["bytecode_ok"] is True
     assert bound["classification"]["opaque_env"] == ["LLM_BAWT_SERVICE_PORT"]  # product names are not opaque

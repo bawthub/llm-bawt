@@ -1217,7 +1217,7 @@ def _service(store):
     from llm_bawt.ops.service import OpsService
 
     service = OpsService.__new__(OpsService)
-    service.store = store
+    service.store, service.admission_only = store, False
     return service
 
 

@@ -13,7 +13,7 @@ Two targets, because the readers run as different uids and the file is 0600:
 * ``CRAWL4AI_API_TOKEN_EXPORT_FILE``, chowned to ``CRAWL4AI_API_TOKEN_EXPORT_UID``:
   the Crawl4AI container's copy, read by its entrypoint at boot.
 * ``CRAWL4AI_API_TOKEN_BRIDGE_EXPORT_FILE``, chowned to ``BRIDGE_TOKEN_EXPORT_UID``:
-  the agent bridges' copy.
+  the agent bridges' copy, which the app's own web fetch reads too.
 
 An unset path disables that target. With no derivable root the stale file is
 removed, so no reader keeps a token the app can no longer produce. Never
@@ -44,11 +44,12 @@ class Target:
     slug: str
     path_env: str
     uid_env: str
+    app_reads: bool = False
 
 
 TARGETS: tuple[Target, ...] = (
     Target("crawl4ai", "CRAWL4AI_API_TOKEN_EXPORT_FILE", "CRAWL4AI_API_TOKEN_EXPORT_UID"),
-    Target("bridges", "CRAWL4AI_API_TOKEN_BRIDGE_EXPORT_FILE", "BRIDGE_TOKEN_EXPORT_UID"),
+    Target("bridges", "CRAWL4AI_API_TOKEN_BRIDGE_EXPORT_FILE", "BRIDGE_TOKEN_EXPORT_UID", app_reads=True),
 )
 
 
@@ -119,7 +120,8 @@ def export_crawl4ai_token(environ: Mapping[str, str] | None = None, *,
             results[target.slug] = "disabled"
             continue
         try:
-            results[target.slug] = publish(Path(raw), token, env, uid_env=target.uid_env).value
+            results[target.slug] = publish(Path(raw), token, env, uid_env=target.uid_env,
+                                           app_reads=target.app_reads).value
         except (OSError, ValueError) as error:
             logger.error("Could not export the Crawl4AI token for %s to %s (%s: %s)",
                          target.slug, raw, type(error).__name__, error)

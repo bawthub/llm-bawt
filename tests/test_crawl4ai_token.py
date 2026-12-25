@@ -95,7 +95,7 @@ def test_export_disabled_without_paths_never_derives():
     assert export_crawl4ai_token({}, derive=derive) == {"crawl4ai": "disabled", "bridges": "disabled"}
 
 
-def test_export_writes_each_target_0600_to_its_reader(tmp_path, monkeypatch):
+def test_export_writes_each_target_to_its_reader(tmp_path, monkeypatch):
     chowned: list[tuple[str, int]] = []
     monkeypatch.setattr(os, "chown", lambda path, uid, gid: chowned.append((Path(path).parent.name, uid)))
     server = tmp_path / "crawl4ai" / "token"
@@ -104,9 +104,10 @@ def test_export_writes_each_target_0600_to_its_reader(tmp_path, monkeypatch):
 
     assert export_crawl4ai_token(env, derive=lambda: DERIVED) == {"crawl4ai": "written", "bridges": "written"}
 
-    for path in (server, bridges):
+    # The app's own web fetch reads the bridges' copy, through its group.
+    for path, mode in ((server, 0o600), (bridges, 0o640)):
         assert path.read_text().strip() == DERIVED
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(path.stat().st_mode) == mode
     assert sorted(chowned) == [("bridges", 1000), ("crawl4ai", 999)]
     # What the export writes is exactly what a consumer sends.
     assert api_token({FILE_ENV: str(bridges), LEGACY_ENV: "stale"}) == DERIVED
