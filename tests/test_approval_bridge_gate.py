@@ -1,76 +1,38 @@
 """Tests for the claude-code bridge approval gate decision logic (TASK-292).
 
 Exercises the bridge's _decide_approval / grant store / _evaluate_tool_gate_hook
-against injected policy bundles and grants — no Redis, SDK import, app/DB
-import, or HTTP. AST extraction executes the production mixin with only
-stdlib dependencies and inert permission-result stand-ins.
-
-Runnable under pytest, or standalone: ``python tests/test_approval_bridge_gate.py``.
+against injected policy bundles and grants — no Redis, database or HTTP.
 """
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
-import logging
-import math  # noqa: F401 (production AST namespace)
 import os
 import shlex
 import subprocess
 import time
 import types
-from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
 
 import pytest
 
 from agent_bridge.bridge_shell import BridgeShell
-from agent_bridge.bridge_prompts import bridge_prompt  # noqa: F401 (production AST namespace)
 from agent_bridge.mcp_call_context import (
-    MCP_CALL_CONTEXT_KEY, mint_mcp_call_context, verify_mcp_call_context,  # noqa: F401 (AST namespace)
+    MCP_CALL_CONTEXT_KEY, verify_mcp_call_context,
 )
 from agent_bridge.approval import (
-    ApprovalDecision, ApprovalPolicy, MatcherType, PolicyAction, PolicyBundle,  # noqa: F401 (AST namespace)
-    SHELL_GATED_TOOLS,  # noqa: F401 (AST namespace)
+    ApprovalPolicy, MatcherType, PolicyAction, PolicyBundle,
     evaluate as evaluate_policies, grant_key,
 )
 from agent_bridge.events import AgentEventKind
-from agent_bridge.shared_tls import shared_tls  # noqa: F401 (AST namespace)
-from claude_code_bridge import playwright_preflight as preflight
-from claude_code_bridge.playwright_preflight import playwright_syntax_error  # noqa: F401 (AST test namespace)
-from claude_code_bridge.skill_hooks import command_gates  # noqa: F401 (AST test namespace)
+from claude_code_bridge import approval_ops, playwright_preflight as preflight
+from claude_code_bridge.approval_ops import ClaudeApprovalMixin
+from llm_bawt import approval_request_store
+from llm_bawt.service.approval_continuations import _continuation_identity
 
 
-# Extract the actual mixin without importing bridge.py's SDK/app/DB graph.
-# This runs every gate test even in a stdlib-only bridge test environment.
-_ROOT = Path(__file__).resolve().parents[1]
-_SOURCE = _ROOT / "src/claude_code_bridge/approval_ops.py"
-_tree = ast.parse(_SOURCE.read_text())
-_classes = [node for node in _tree.body if isinstance(node, ast.ClassDef)]
-
-
-@dataclass
-class PermissionResultAllow:
-    pass
-
-
-@dataclass
-class PermissionResultDeny:
-    message: str
-    interrupt: bool = False
-
-
-_namespace = dict(globals(), logger=logging.getLogger(__name__))
-exec(compile(ast.fix_missing_locations(ast.Module(
-    body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), *_classes],
-    type_ignores=[],
-)), str(_SOURCE), "exec"), _namespace)
-_SDK_OK = True
-
-
-class ClaudeCodeBridge(_namespace["ClaudeApprovalMixin"], BridgeShell):
+class ClaudeCodeBridge(ClaudeApprovalMixin, BridgeShell):
     HARNESS = "claude-code"
 
     def __init__(self, publisher, *, backend_name, app_api_url):
@@ -111,18 +73,7 @@ def _bridge():
     return b
 
 
-def _skip_if_no_sdk():
-    if not _SDK_OK:
-        try:
-            import pytest
-
-            pytest.skip("claude_agent_sdk not importable (run inside bridge container)")
-        except Exception:
-            raise SystemExit(0)
-
-
 def test_decide_allow_require_deny_default():
-    _skip_if_no_sdk()
     b = _bridge()
     assert b._decide_approval("Bash", {"command": "rm -rf /tmp/safe/x"}).is_allowed
     assert b._decide_approval("Bash", {"command": "rm -rf /home/x"}).requires_approval
@@ -159,7 +110,6 @@ def _hook_decision(out: dict) -> str | None:
 
 
 def test_hook_gate_allow_deny_require_emits_event():
-    _skip_if_no_sdk()
     b = _bridge()
     captured: list[dict] = []
     b._publish_event = lambda *a, **k: captured.append(k)  # type: ignore[assignment]
@@ -182,7 +132,6 @@ def test_hook_gate_allow_deny_require_emits_event():
 
 
 def test_hook_gate_granted_reissue_allows(caplog):
-    _skip_if_no_sdk()
     caplog.set_level("INFO")
     b = _bridge()
     b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
@@ -202,7 +151,6 @@ def test_hook_gate_granted_reissue_allows(caplog):
 
 
 def test_hook_gate_fail_closed_denies_when_unreachable():
-    _skip_if_no_sdk()
     b = _bridge()
     b._approval_fail_closed = True
     b._policy_fetch_ok = False
@@ -214,7 +162,6 @@ def test_hook_gate_fail_closed_denies_when_unreachable():
 
 
 def test_hook_gate_no_tool_use_id_still_denies_on_require():
-    _skip_if_no_sdk()
     b = _bridge()
     b._publish_event = lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not publish"))  # type: ignore[assignment]
 
@@ -226,7 +173,6 @@ def test_hook_gate_no_tool_use_id_still_denies_on_require():
 
 
 def test_pre_tool_use_hook_passes_through_ask_user_question():
-    _skip_if_no_sdk()
     b = _bridge()
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
 
@@ -239,7 +185,6 @@ def test_pre_tool_use_hook_passes_through_ask_user_question():
 
 
 def test_pre_tool_use_hook_gates_dangerous_bash():
-    _skip_if_no_sdk()
     b = _bridge()
     b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
@@ -256,7 +201,6 @@ def test_pre_tool_use_hook_gates_dangerous_bash():
 
 
 def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp_path, caplog):
-    _skip_if_no_sdk()
     from claude_code_bridge import skill_hooks
 
     monkeypatch.setattr(skill_hooks, "MARKER_DIR", tmp_path)
@@ -296,7 +240,6 @@ def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp
 
 def test_pre_tool_use_hook_skips_policy_for_non_shell_tools():
     """TASK-2418: only shell tools meet regex rules; others are not evaluated."""
-    _skip_if_no_sdk()
     b = _bridge()
     published = []
     b._publish_event = lambda *a, **k: published.append(k.get("kind"))  # type: ignore[assignment]
@@ -355,7 +298,7 @@ def test_pre_tool_use_playwright_syntax_error_is_model_visible_and_does_not_exec
         return parsed[-1]
 
     monkeypatch.setattr(preflight.asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setitem(_namespace, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
     b = _bridge()
     b._app_api_url = "http://fixture"
     published = []
@@ -394,7 +337,6 @@ def test_pre_tool_use_playwright_syntax_error_is_model_visible_and_does_not_exec
 
 
 def test_pre_tool_use_hook_stamps_bawthub_mcp_without_bridge_gating():
-    _skip_if_no_sdk()
     b = _bridge()
     capability = "opaque-turn-capability"
     hook = b._make_pre_tool_use_hook(
@@ -434,7 +376,6 @@ def test_pre_tool_use_hook_stamps_bawthub_mcp_without_bridge_gating():
 
 
 def test_pre_tool_use_hook_fails_open_on_unexpected_error():
-    _skip_if_no_sdk()
     b = _bridge()
 
     def boom(*a, **k):
@@ -561,13 +502,8 @@ def test_invalid_invocation_identity_denies_even_in_fail_open_mode():
         assert _hook_decision(result) == "deny"
 
 
-def test_backend_record_request_preserves_key_and_grant_roundtrip():
-    # The real store method, isolated at its SQL session boundary. No app import
-    # or inherited DB settings can create a live connection during collection.
-    path = _ROOT / "src/llm_bawt/approval_request_store.py"
-    store_class = next(n for n in ast.parse(path.read_text()).body
-                       if isinstance(n, ast.ClassDef) and n.name == "ApprovalRequestStoreMixin")
-    method = next(n for n in store_class.body if isinstance(n, ast.FunctionDef) and n.name == "record_request")
+def test_backend_record_request_preserves_key_and_grant_roundtrip(monkeypatch):
+    # The real store method, isolated at its SQL session boundary.
     rows = {}
 
     class Session:
@@ -598,18 +534,15 @@ def test_backend_record_request_preserves_key_and_grant_roundtrip():
         def refresh(self, row):
             pass
 
-    namespace = dict(json=json, Session=Session, ToolApprovalRequest=types.SimpleNamespace,
-                     REQ_PENDING="pending", ApprovalPersistError=RuntimeError,
-                     append_approval_transition=lambda *_args: None,
-                     logger=logging.getLogger(__name__))
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+    monkeypatch.setattr(approval_request_store, "Session", Session)
+    monkeypatch.setattr(approval_request_store, "append_approval_transition", lambda *_args: None)
     b = _bridge()
     original = {"command": "rm -rf /home/x", "timeout": 100}
     decision = b._decide_approval("Bash", original, cwd="/repo")
     legacy = evaluate_policies(b._policy_bundle.policies, "claude-code", "Bash", original)
     assert legacy.grant_key == grant_key("claude-code", "Bash", legacy.subject)
     for request_id, key in (("exact", decision.grant_key), ("legacy", legacy.grant_key)):
-        row = namespace["record_request"](types.SimpleNamespace(engine=object()),
+        row = approval_request_store.ApprovalRequestStoreMixin.record_request(types.SimpleNamespace(engine=object()),
             request_id=request_id, bot_id="b", user_id="u", turn_id="origin", backend="claude-code",
             tool_name="Bash", tool_arguments=original, subject=decision.subject, grant_key=key,
             policy_id="req1", severity="high", prompt="Approve?", session_key="s")
@@ -634,51 +567,17 @@ def test_grant_transport_ack_and_backend_continuation_identity():
     for message in (fields, fields, {**fields, "ttl_seconds": "garbage"}):
         asyncio.run(b._handle_approval_grant(message, "msg", Redis()))
     assert len(acks) == 3
-    # Execute the real backend ID helpers, not a duplicated test formula.
-    from uuid import NAMESPACE_URL, uuid5
-
-    namespace = {"sha256": sha256, "uuid5": uuid5, "NAMESPACE_URL": NAMESPACE_URL}
-    for relative, symbol in (("llm_bawt/approval_request_store.py", "_continuation_id"),
-                             ("llm_bawt/service/approval_continuations.py", "_continuation_identity")):
-        path = _ROOT / "src" / relative
-        node = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == symbol)
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
     # A resent harness decision (TASK-3826) still carries the grant's request ID.
-    namespace["KIND_HARNESS"] = "harness"
     row = types.SimpleNamespace(id="a", request_kind="harness",
-                                continuation_id=namespace["_continuation_id"]("resent"))
-    identity = namespace["_continuation_identity"](row)["inter_bot_bridge_request_id"]
+                                continuation_id=approval_request_store._continuation_id("resent"))
+    identity = _continuation_identity(row)["inter_bot_bridge_request_id"]
     assert b._consume_grant("g", session_key="s", request_id=identity)
     asyncio.run(b._handle_approval_grant(fields, "duplicate", Redis()))
     assert not b._consume_grant("g", session_key="s", request_id=identity)
 
 
-if __name__ == "__main__":
-    import sys
-    import traceback
-
-    if not _SDK_OK:
-        print("SKIP: claude_agent_sdk not importable here")
-        sys.exit(0)
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    passed = failed = 0
-    for fn in fns:
-        try:
-            fn()
-            passed += 1
-        except SystemExit:
-            print(f"SKIP {fn.__name__}")
-        except Exception:  # noqa: BLE001
-            failed += 1
-            print(f"FAIL {fn.__name__}")
-            traceback.print_exc()
-    print(f"\n{passed} passed, {failed} failed")
-    sys.exit(1 if failed else 0)
-
-
 def test_pre_tool_use_hook_stamps_execution_only_when_tool_will_run():
     """TASK-1095 #3: PreToolUse = execution start, never for a denied call."""
-    _skip_if_no_sdk()
     b = _bridge()
     published = []
     b._publish_event = lambda *a, **k: published.append(k)  # type: ignore[assignment]
@@ -723,7 +622,7 @@ def test_remote_exposure_registration_precedes_execution_and_fails_closed(monkey
                 raise_for_status=lambda: None, json=lambda: {"registered": True},
             )
 
-    monkeypatch.setitem(_namespace, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
     b = _bridge()
     b._app_api_url = "http://app"
     b._publish_event = lambda *a, **kw: (
@@ -779,7 +678,7 @@ def test_exposure_transport_or_receipt_failure_never_emits_execution(monkeypatch
                 json=lambda: {} if failure == "missing" else {"registered": False},
             )
 
-    monkeypatch.setitem(_namespace, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
     b = _bridge()
     b._app_api_url = "http://fixture-app"
     events = []
@@ -802,7 +701,7 @@ def test_denied_external_and_first_party_reads_do_not_register_remote_exposure(m
         requests.append(kwargs)
         raise AssertionError("unexpected remote exposure request")
 
-    monkeypatch.setitem(_namespace, "httpx", types.SimpleNamespace(AsyncClient=unexpected_client))
+    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=unexpected_client))
     b = _bridge()
     b._app_api_url = "http://fixture-app"
     b._publish_event = lambda *a, **kw: None
@@ -847,7 +746,7 @@ def test_policy_fetch_failure_backoff_without_cache(monkeypatch):
                 raise RuntimeError("down")
             return _Resp()
 
-    monkeypatch.setitem(_namespace, "httpx", types.SimpleNamespace(AsyncClient=_Client))
+    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=_Client))
     b = ClaudeCodeBridge(_FakePub(), backend_name="claude-code", app_api_url="http://app")
     b._policy_bundle = None
     b._policy_bundle_fetched_at = 0.0

@@ -1,10 +1,8 @@
 """Regression tests for TASK-546: proxy-compatible subagent model selection.
 
 Tests that the ``subagent_model`` setting flows correctly from the typed
-setting declaration through the config pipeline to the bridge's env-var
-injection, ensuring proxy-routed turns set ``ANTHROPIC_SMALL_FAST_MODEL``
-and ``CLAUDE_CODE_SUBAGENT_MODEL`` so Claude Code's internal background
-Haiku calls and subagent model resolution use a provider-qualified model.
+setting declaration through the config pipeline to the bridge command. The
+bridge's use of it is covered by test_proxy_context_window_env.py.
 """
 
 from __future__ import annotations
@@ -102,68 +100,6 @@ class TestSubscriberForwardsSubagentModel:
         )
 
         assert "subagent_model" not in captured_fields
-
-
-# ---------------------------------------------------------------------------
-# Bridge: env-var injection on proxy-routed turns
-# ---------------------------------------------------------------------------
-
-class TestBridgeEnvInjection:
-    """Test that the bridge sets ANTHROPIC_SMALL_FAST_MODEL and
-    CLAUDE_CODE_SUBAGENT_MODEL on proxy-routed turns."""
-
-    def test_proxy_turn_sets_small_fast_model(self):
-        """When use_proxy=True, the SDK env should include
-        ANTHROPIC_SMALL_FAST_MODEL set to the subagent_model (or main model
-        as fallback)."""
-        # This is a structural test — we verify the bridge code path sets
-        # the env vars by checking the logic in isolation.
-        model = "openai_chatgpt/gpt-5.4"
-        subagent_model = "openai_chatgpt/gpt-5.4-mini"
-
-        # Simulate the bridge's proxy env construction
-        sdk_env: dict[str, str] = {}
-        use_proxy = True
-        proxy_base_url = "http://127.0.0.1:12345"
-
-        if use_proxy:
-            sdk_env["ANTHROPIC_BASE_URL"] = proxy_base_url
-            sdk_env["ANTHROPIC_AUTH_TOKEN"] = "proxy-routed"
-            sdk_env["CLAUDE_CODE_OAUTH_TOKEN"] = ""
-            effective_subagent_model = subagent_model or model
-            sdk_env["ANTHROPIC_SMALL_FAST_MODEL"] = effective_subagent_model
-            sdk_env["CLAUDE_CODE_SUBAGENT_MODEL"] = effective_subagent_model
-
-        assert sdk_env["ANTHROPIC_SMALL_FAST_MODEL"] == "openai_chatgpt/gpt-5.4-mini"
-        assert sdk_env["CLAUDE_CODE_SUBAGENT_MODEL"] == "openai_chatgpt/gpt-5.4-mini"
-
-    def test_proxy_turn_falls_back_to_main_model(self):
-        """When subagent_model is not set, fall back to the main model."""
-        model = "openai_chatgpt/gpt-5.4"
-        subagent_model = None
-
-        sdk_env: dict[str, str] = {}
-        use_proxy = True
-
-        if use_proxy:
-            effective_subagent_model = subagent_model or model
-            sdk_env["ANTHROPIC_SMALL_FAST_MODEL"] = effective_subagent_model
-            sdk_env["CLAUDE_CODE_SUBAGENT_MODEL"] = effective_subagent_model
-
-        assert sdk_env["ANTHROPIC_SMALL_FAST_MODEL"] == "openai_chatgpt/gpt-5.4"
-        assert sdk_env["CLAUDE_CODE_SUBAGENT_MODEL"] == "openai_chatgpt/gpt-5.4"
-
-    def test_non_proxy_turn_does_not_set_small_fast_model(self):
-        """When use_proxy=False (Anthropic-direct), the small fast model
-        env vars should NOT be set — the built-in Haiku path works natively."""
-        sdk_env: dict[str, str] = {}
-        use_proxy = False
-
-        if use_proxy:
-            sdk_env["ANTHROPIC_SMALL_FAST_MODEL"] = "something"
-
-        assert "ANTHROPIC_SMALL_FAST_MODEL" not in sdk_env
-        assert "CLAUDE_CODE_SUBAGENT_MODEL" not in sdk_env
 
 
 # ---------------------------------------------------------------------------
