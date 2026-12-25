@@ -802,11 +802,11 @@ async def update_task(
     try:
         updated = await _api_patch(f"/tasks/{path_id(task_id)}", json=body, headers=_headers(bot_id))
     except httpx.HTTPStatusError as error:
-        return _update_failed(_patch_error(error), tagged)
+        return _update_failed(_patch_error(error), tagged, refused=error.response.status_code < 500)
     except (httpx.HTTPError, ValueError) as error:
         if tagged is None:
             raise
-        return _update_failed({"error": str(error) or type(error).__name__}, tagged)
+        return _update_failed({"error": str(error) or type(error).__name__}, tagged, refused=False)
     if not isinstance(updated, dict):
         return updated
     result = _update_result(updated, body, edit)
@@ -896,11 +896,15 @@ def _release_receipt(tagged: dict) -> dict:
     }
 
 
-def _update_failed(failure: dict, tagged: dict | None) -> dict:
-    """``failure`` as the update's error; the release tag lands first, so say it was saved."""
+def _update_failed(failure: dict, tagged: dict | None, *, refused: bool) -> dict:
+    """``failure`` as the update's error; the release tag lands first, so say it was saved.
+
+    Only a refusal proves the other fields were not saved too.
+    """
     if tagged is None:
         return failure
-    return {**failure, "error": f"{failure['error']} (the release change was saved; the other fields were not)",
+    others = "; the other fields were not" if refused else ""
+    return {**failure, "error": f"{failure['error']} (the release change was saved{others})",
             "release": _release_receipt(tagged)}
 
 

@@ -144,16 +144,19 @@ def _status_error(code: int, message: str) -> httpx.HTTPStatusError:
         str(code), request=request, response=httpx.Response(code, request=request, json={"error": message}))
 
 
-@pytest.mark.parametrize(("error", "reason"), [
-    (_status_error(400, "REVIEW needs check_links"), "REVIEW needs check_links"),
-    (httpx.ReadTimeout(""), "ReadTimeout"),
+@pytest.mark.parametrize(("error", "expected"), [
+    (_status_error(400, "REVIEW needs check_links"),
+     "REVIEW needs check_links (the release change was saved; the other fields were not)"),
+    # Neither says whether the write landed, so neither may the receipt (TASK-4168).
+    (httpx.ReadTimeout(""), "ReadTimeout (the release change was saved)"),
+    (_status_error(502, "bad gateway"), "bad gateway (the release change was saved)"),
 ])
 def test_a_failed_update_says_the_release_tag_was_saved(
-        monkeypatch: pytest.MonkeyPatch, error: Exception, reason: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, error: Exception, expected: str) -> None:
     _fakes(monkeypatch)
     _refused(monkeypatch, error)
     result = asyncio.run(task_tools.update_task("TASK-9", status="REVIEW", release="next", release_components=["app"]))
-    assert result["error"] == f"{reason} (the release change was saved; the other fields were not)"
+    assert result["error"] == expected
     assert result["release"] == {"name": "v0.1.144", "components": ["app"]}
 
 
