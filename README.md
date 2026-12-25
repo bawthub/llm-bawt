@@ -98,7 +98,7 @@ curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.s
 
 See [Installing, updating and removing](https://github.com/bawthub/bawthub/blob/main/docs/INSTALL.md). The Compose files in this repo belong to the project's own source installation. They expect its database, secret files, skills checkout and NVIDIA GPU, so they are not a way to try BawtHub.
 
-API keys and logins are connected in Settings → Providers and stored encrypted in the database, never read from `.env`. The remaining settings and their defaults are in [.env.docker](.env.docker).
+API keys and logins are connected in Settings → Providers and stored encrypted in the database. A provider with no stored key may still use an older environment variable such as `ZAI_API_KEY`, and logs a warning when it does. The remaining settings and their defaults are in [.env.docker](.env.docker).
 
 ## Develop
 
@@ -113,7 +113,7 @@ make lint
 
 `make test-offline` is the whole suite for an outside contributor. `make test-all` adds a check against the maintainers' private word list and stops without it. See [docs/TESTING.md](docs/TESTING.md) for targeted runs, private PostgreSQL and the safety rules.
 
-To run the service from a checkout, give it a PostgreSQL database and Redis in `.env` (or `~/.config/llm-bawt/.env`), then:
+To run the service from a checkout, give it a PostgreSQL database with the [pgvector](https://github.com/pgvector/pgvector) extension available, and Redis, in `.env` (or `~/.config/llm-bawt/.env`), then:
 
 ```bash
 ./server.sh start --dev --stdout

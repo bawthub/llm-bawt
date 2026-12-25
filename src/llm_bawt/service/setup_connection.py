@@ -19,7 +19,7 @@ from ..agent_backends.bridge_run_events import AgentTurnError
 from ..model_catalog import resolve_model_config
 from ..seeding import FIRST_BOT_AGENT_BACKEND
 from . import first_run
-from .dependencies import get_model_catalog_engine, get_runtime_settings_store
+from .dependencies import get_runtime_settings_store
 from .maintenance_default import _DEFAULT_CONTEXT_WINDOW, _reload_catalog, reset_cache
 from .setup_models import CONNECTIONS, Connection, display_name, recommend
 
