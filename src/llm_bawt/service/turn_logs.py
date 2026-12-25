@@ -736,13 +736,13 @@ class TurnLogStore(DatabaseStore):
         from .changed_files.store import ChangedFilesStore
         return ChangedFilesStore(self.engine)
 
-    def changed_files_summary(self, turn_id: str) -> dict:
+    def changed_files_summary(self, turn_id: str, *, user_id: str | None = None) -> dict:
         from .changed_files.summary import turn_summary
-        return turn_summary(self._changed_files_store(), turn_id)
+        return turn_summary(self._changed_files_store(), turn_id, user_id=user_id)
 
-    def changed_files_summaries_for_triggers(self, message_ids: list[str]) -> dict:
+    def changed_files_summaries_for_triggers(self, message_ids: list[str], *, user_id: str | None = None) -> dict:
         from .changed_files.summary import trigger_summaries
-        return trigger_summaries(self._changed_files_store(), message_ids)
+        return trigger_summaries(self._changed_files_store(), message_ids, user_id=user_id)
 
     def changed_files_summaries_for_turns(self, turn_ids: list[str]) -> dict:
         from .changed_files.summary import turn_summaries
@@ -778,11 +778,11 @@ class TurnLogStore(DatabaseStore):
             turn_ids=turn_ids,
         )
 
-    def changed_file_content(self, *, turn_id: str, repo_key: str, path: str):
+    def changed_file_content(self, *, turn_id: str, repo_key: str, path: str, user_id: str | None = None):
         if self.engine is None:
             return None
         return self._changed_files_store().get_file_content(
-            turn_id=turn_id, repo_key=repo_key, path=path
+            turn_id=turn_id, repo_key=repo_key, path=path, user_id=user_id
         )
 
     def set_approval_status(

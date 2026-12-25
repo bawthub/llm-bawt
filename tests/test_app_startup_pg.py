@@ -10,6 +10,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from llm_bawt.media.availability import LOCAL_VIDEO_OFF
 from llm_bawt.service import api, startup_imports
@@ -96,6 +97,9 @@ def test_the_queue_hold_after_stop_can_be_read_cancelled_and_resumed(stopped_app
     from llm_bawt.delivery.user_stop_hold import open_or_extend
 
     path = f"/v1/bots/{rig.bot}/queue-hold"
+    with rig.engine.begin() as conn:  # a gate holds only agent bots; the dispatcher takes a chat bot's row
+        conn.execute(text("UPDATE bot_profiles SET bot_type='agent', agent_backend='claude-code' WHERE slug=:bot"),
+                     {"bot": rig.bot})
 
     def stop():
         with rig.engine.begin() as conn:

@@ -152,23 +152,27 @@ def _net_zero_chain(files: list[dict[str, Any]]) -> bool:
     return side(files[0], "before") == previous_after
 
 
-def turn_summaries(store: ChangedFilesStore, turn_ids: list[str]) -> dict[str, dict[str, Any]]:
+def turn_summaries(
+    store: ChangedFilesStore, turn_ids: list[str], *, user_id: str | None = None,
+) -> dict[str, dict[str, Any]]:
     """Return {turn_id: summary}; a turn without changes is absent."""
     return {turn_id: build_turn_summary(turn_id, rows)
-            for turn_id, rows in store.rows_for("turn_id", turn_ids).items()}
+            for turn_id, rows in store.rows_for("turn_id", turn_ids, user_id=user_id).items()}
 
 
-def turn_summary(store: ChangedFilesStore, turn_id: str) -> dict[str, Any]:
-    return turn_summaries(store, [turn_id]).get(turn_id) or build_turn_summary(turn_id, [])
+def turn_summary(store: ChangedFilesStore, turn_id: str, *, user_id: str | None = None) -> dict[str, Any]:
+    return turn_summaries(store, [turn_id], user_id=user_id).get(turn_id) or build_turn_summary(turn_id, [])
 
 
-def trigger_summaries(store: ChangedFilesStore, message_ids: list[str]) -> dict[str, dict[str, Any]]:
+def trigger_summaries(
+    store: ChangedFilesStore, message_ids: list[str], *, user_id: str | None = None,
+) -> dict[str, dict[str, Any]]:
     """Return {trigger_message_id: summary} keyed by user message id.
 
     One trigger message maps to one turn, so each summary carries that turn's id.
     """
     summaries = {message_id: build_turn_summary(rows[0].turn_id, rows)
-                 for message_id, rows in store.rows_for("trigger_message_id", message_ids).items()}
+                 for message_id, rows in store.rows_for("trigger_message_id", message_ids, user_id=user_id).items()}
     if summaries:
         reconcile_files([file for summary in summaries.values() for file in summary["files"]])
     return summaries

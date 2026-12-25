@@ -33,7 +33,7 @@ from ..schemas import (
     TurnLogListResponse,
 )
 from ...sessions.persistence import persistence_for_turn, private_turn_fields
-from .service_auth import web_user
+from .service_auth import LimitedTo, web_user
 from ..request_body import capped_route
 from ..http_errors import store_errors
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
@@ -1102,6 +1102,7 @@ def get_turn_changed_files(
     message_id: str | None = Query(None, description="Single trigger message ID"),
     message_ids: list[str] | None = Query(None, description="Trigger message IDs (repeat or CSV)"),
     turn_id: str | None = Query(None, description="Resolve a single turn directly"),
+    limited: LimitedTo = None,
 ):
     """Changed-file summaries keyed by trigger message ID for history hydration.
 
@@ -1114,9 +1115,10 @@ def get_turn_changed_files(
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
     if turn_id:
-        return {"by_message": {}, "turn": store.changed_files_summary(turn_id)}
+        return {"by_message": {}, "turn": store.changed_files_summary(turn_id, user_id=limited)}
     target_ids = parse_message_filters(message_id, message_ids)
-    by_message = store.changed_files_summaries_for_triggers(list(target_ids)) if target_ids else {}
+    by_message = (store.changed_files_summaries_for_triggers(list(target_ids), user_id=limited)
+                  if target_ids else {})
     return {"by_message": by_message}
 
 
@@ -1228,6 +1230,7 @@ def get_turn_changed_file_content(
     turn_id: str,
     repo_key: str = Query(..., description="Workspace identity of the changed file"),
     path: str = Query(..., description="Repo-relative path of the changed file"),
+    limited: LimitedTo = None,
 ):
     """Persisted before/after bytes for one changed file, as they existed for
     this turn. Returns the FileDiffContent shape the shared viewer consumes.
@@ -1239,7 +1242,7 @@ def get_turn_changed_file_content(
     store = service._turn_log_store
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
-    resolved = store.changed_file_content(turn_id=turn_id, repo_key=repo_key, path=path)
+    resolved = store.changed_file_content(turn_id=turn_id, repo_key=repo_key, path=path, user_id=limited)
     if resolved is None:
         raise HTTPException(status_code=404, detail="Changed file not found for turn")
     before, after = resolved

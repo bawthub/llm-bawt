@@ -541,7 +541,14 @@ class ChangedFilesStore:
             ).all())
         return rows[:limit], len(rows) > limit
 
-    def rows_for(self, column: str, ids: list[str]) -> dict[str, list[TurnChangedFile]]:
+    @staticmethod
+    def _theirs(user_id: str | None) -> list:
+        """Keep only ``user_id``'s rows; None keeps everyone's."""
+        return [TurnChangedFile.user_id == user_id] if user_id is not None else []
+
+    def rows_for(
+        self, column: str, ids: list[str], *, user_id: str | None = None,
+    ) -> dict[str, list[TurnChangedFile]]:
         """Rows grouped by ``turn_id`` or ``trigger_message_id``; empty when the read fails."""
         if self.engine is None or not ids:
             return {}
@@ -550,7 +557,7 @@ class ChangedFilesStore:
         try:
             with Session(self.engine) as session:
                 for row in session.exec(
-                    select(TurnChangedFile).where(field.in_(ids))
+                    select(TurnChangedFile).where(field.in_(ids), *self._theirs(user_id))
                     .order_by(TurnChangedFile.repo_key, TurnChangedFile.path)
                 ):
                     grouped.setdefault(getattr(row, column), []).append(row)
@@ -760,7 +767,7 @@ class ChangedFilesStore:
         return output
 
     def get_file_content(
-        self, *, turn_id: str, repo_key: str, path: str
+        self, *, turn_id: str, repo_key: str, path: str, user_id: str | None = None,
     ) -> tuple[FileContent, FileContent] | None:
         """Resolve (before, after) text content for one changed file.
 
@@ -776,6 +783,7 @@ class ChangedFilesStore:
                     .where(TurnChangedFile.turn_id == turn_id)
                     .where(TurnChangedFile.repo_key == repo_key)
                     .where(TurnChangedFile.path == path)
+                    .where(*self._theirs(user_id))
                 ).first()
                 if row is None:
                     return None

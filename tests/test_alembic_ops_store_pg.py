@@ -22,7 +22,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0047_missed_dismissed"
+HEAD = "0048_gate_stopped_user"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -169,6 +169,7 @@ def test_the_recorded_revision_moves_to_the_new_table(make_db):
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version VALUES ('0017_ops_job_indexes')"))
+        revision_module("0004_gates").create_tables(conn)  # already there at 0017; 0048 adds a column
     assert alembic_state.upgrade_on_startup(engine) == HEAD
     tables = inspect(engine).get_table_names()
     assert "schema_revision" in tables and "alembic_version" not in tables

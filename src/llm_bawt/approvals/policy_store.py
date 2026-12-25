@@ -454,17 +454,20 @@ class ToolApprovalPolicyStore(DatabaseStore):
             session.add(row)
             session.commit()
 
-    def list_decisions(self, *, limit=50, offset=0):
+    def list_decisions(self, *, limit=50, offset=0, user_id=None):
+        """Newest first with the total; ``user_id`` keeps that person's."""
         if self.engine is None:
             raise ApprovalStoreUnavailable("Approval policy database unavailable")
         limit, offset = min(max(limit, 1), 200), max(offset, 0)
+        theirs = [ToolApprovalDecision.user_id == user_id] if user_id is not None else []
         with Session(self.engine) as session:
             total = session.exec(
-                select(func.count()).select_from(ToolApprovalDecision)
+                select(func.count()).select_from(ToolApprovalDecision).where(*theirs)
             ).one()
             rows = list(
                 session.exec(
                     select(ToolApprovalDecision)
+                    .where(*theirs)
                     .order_by(
                         ToolApprovalDecision.created_at.desc(), ToolApprovalDecision.id
                     )

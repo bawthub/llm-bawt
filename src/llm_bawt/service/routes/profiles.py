@@ -2,7 +2,7 @@
 
 from datetime import timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -13,7 +13,7 @@ from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
-from .service_auth import NO_STORE, require_service_token
+from .service_auth import NO_STORE, LimitedTo, require_service_token
 from .settings import signed_bot
 from .uploads import MAX_RAW_UPLOAD_BYTES, decode_data_url
 from ..schemas import (
@@ -42,6 +42,11 @@ def regenerate_user_profile_summary(request: ProfileSummaryRegenerateRequest, re
     """Regenerate a user's summary for the trusted caller that bound the subject."""
     response.headers.update(NO_STORE)
     return regenerate_summary(get_service(), request.entity_id)
+
+
+def _hidden(limited: str | None, entity_id) -> bool:
+    """Whether this user's profile is someone else's to a person kept to their own."""
+    return limited is not None and str(entity_id).strip().lower() != limited.strip().lower()
 
 
 def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: str) -> ProfileDetail:
@@ -86,8 +91,8 @@ def _normalize_entity_type(entity_type: str | None) -> str | None:
 
 
 @router.get("/v1/profiles", response_model=ProfileListResponse, tags=["Profiles"])
-def list_profiles(entity_type: str | None = None, entity_id: str | None = None):
-    """List profiles.
+def list_profiles(entity_type: str | None = None, entity_id: str | None = None, limited: LimitedTo = None):
+    """List profiles: every bot, and the users the caller may see (their own, or all for an admin).
 
     - /v1/profiles: list all user + bot profiles
     - /v1/profiles?entity_type=user|bot: list by type
@@ -114,6 +119,8 @@ def list_profiles(entity_type: str | None = None, entity_id: str | None = None):
         def _details(target_type, type_name: str) -> list[ProfileDetail]:
             # Reuse the listed rows and read all their attributes in one query.
             profiles = _kept(manager.list_profiles(target_type))
+            if target_type == EntityType.USER:
+                profiles = [p for p in profiles if not _hidden(limited, p.entity_id)]
             attributes = manager.get_live_attributes_by_entity(
                 target_type, [profile.entity_id for profile in profiles]
             )
@@ -151,6 +158,7 @@ def list_profile_attributes(
     min_confidence: float | None = Query(None, ge=0.0, le=1.0, description="Minimum confidence"),
     limit: int = Query(100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    limited: LimitedTo = None,
 ):
     """List profile attributes with filters and pagination."""
     service = get_service()
@@ -165,6 +173,9 @@ def list_profile_attributes(
         if normalized_entity_type:
             target_type = EntityType.USER if normalized_entity_type == "user" else EntityType.BOT
             conditions.append(ProfileAttribute.entity_type == target_type)
+        if limited is not None:
+            conditions.append(or_(ProfileAttribute.entity_type != EntityType.USER,
+                                  ProfileAttribute.entity_id == limited.strip().lower()))
         if entity_id:
             conditions.append(ProfileAttribute.entity_id == entity_id.strip().lower())
         if category:
@@ -209,7 +220,9 @@ def list_profile_attributes(
 
 
 @router.get("/v1/profiles/lookup", tags=["Profiles"])
-def lookup_profile_by_email(email: str = Query(..., description="Email address to look up")):
+def lookup_profile_by_email(
+    email: str = Query(..., description="Email address to look up"), limited: LimitedTo = None,
+):
     """Look up a user profile by email address. Returns entity_id mapping."""
     service = get_service()
 
@@ -217,7 +230,7 @@ def lookup_profile_by_email(email: str = Query(..., description="Email address t
         
         manager = get_profile_manager(service.config)
         profile = manager.get_profile_by_email(email)
-        if not profile:
+        if not profile or _hidden(limited, profile.entity_id):
             return {"found": False, "email": email, "entity_id": None}
 
         return {
@@ -231,7 +244,7 @@ def lookup_profile_by_email(email: str = Query(..., description="Email address t
 
 
 @router.get("/v1/profiles/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
-def get_profile(entity_id: str):
+def get_profile(entity_id: str, limited: LimitedTo = None):
     """Get one profile by ID (auto-detect user vs bot)."""
     service = get_service()
 
@@ -241,7 +254,7 @@ def get_profile(entity_id: str):
         manager = get_profile_manager(service.config)
 
         user_profile = manager.get_profile(EntityType.USER, entity_id)
-        if user_profile:
+        if user_profile and not _hidden(limited, entity_id):
             return _get_profile_detail(manager, EntityType.USER, "user", entity_id)
 
         bot_profile = manager.get_profile(EntityType.BOT, entity_id)
@@ -256,7 +269,7 @@ def get_profile(entity_id: str):
 
 
 @router.get("/v1/profiles/{entity_type}/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
-def get_typed_profile(entity_type: str, entity_id: str):
+def get_typed_profile(entity_type: str, entity_id: str, limited: LimitedTo = None):
     """Get one profile by explicit entity type and ID."""
     service = get_service()
 
@@ -269,6 +282,8 @@ def get_typed_profile(entity_type: str, entity_id: str):
 
         manager = get_profile_manager(service.config)
         target_type = EntityType.USER if normalized_entity_type == "user" else EntityType.BOT
+        if target_type == EntityType.USER and _hidden(limited, entity_id):
+            raise HTTPException(status_code=404, detail=f"User '{entity_id}' not found")
         return _get_profile_detail(manager, target_type, normalized_entity_type, entity_id)
     except HTTPException:
         raise

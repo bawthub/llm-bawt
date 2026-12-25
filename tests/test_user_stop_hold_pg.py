@@ -462,3 +462,77 @@ def test_a_failed_hold_never_fails_the_stop(gated, monkeypatch):
 
     assert deliveries.get(stopped.id).status == "CANCELLED"
     assert _live_hold(gated, bot) is None
+
+
+def _hold_after(gated, bot, *people):
+    from llm_bawt.delivery.user_stop_hold import hold_owner, open_or_extend
+
+    gated.owners.append(hold_owner(bot))
+    for person in people:
+        with gated.store.engine.begin() as conn:
+            open_or_extend(conn, bot, 600, person)
+
+
+@pytest.mark.integration
+def test_a_person_ends_only_the_hold_from_their_own_stop(gated):
+    from llm_bawt.delivery.user_stop_hold import NotYourHold, cancel_all, resume
+
+    # Two people's stops share one hold: it is neither's.
+    for people, allowed in ((["alice"], {"alice"}), (["alice", "alice"], {"alice"}), (["alice", "bob"], set()),
+                            (["alice", "bob", "alice"], set()), ([None], set())):
+        for action in (resume, cancel_all):
+            for person in ("alice", "bob"):
+                bot = gated.bot()
+                _hold_after(gated, bot, *people)
+                if person in allowed:
+                    action(gated.store.engine, bot, user_id=person)
+                    assert _live_hold(gated, bot) is None
+                else:
+                    with pytest.raises(NotYourHold):
+                        action(gated.store.engine, bot, user_id=person)
+                    assert _live_hold(gated, bot) is not None
+                    action(gated.store.engine, bot)  # an admin, a bot or a job
+                    assert _live_hold(gated, bot) is None
+
+
+@pytest.mark.integration
+def test_cancel_all_by_one_person_leaves_everyone_elses_rows(gated):
+    from llm_bawt.delivery.user_stop_hold import cancel_all
+
+    bot = gated.bot()
+    deliveries, theirs = _enqueue(gated, bot, "for the operator")
+    _, mine = _enqueue(gated, bot, "for alice")
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET payload_json=jsonb_set(payload_json, '{user}', '\"alice\"')"
+                             " WHERE id=:id"), {"id": mine.id})
+    _hold_after(gated, bot, "alice")
+
+    assert [record.id for record in cancel_all(gated.store.engine, bot, user_id="alice")] == [mine.id]
+    assert _row(deliveries, theirs.id)["status"] == "QUEUED"
+    assert _live_hold(gated, bot) is None
+
+
+@pytest.mark.integration
+def test_stop_records_whose_turn_the_hold_is_from_without_showing_it(gated):
+    from llm_bawt.bot_live_state import BotIdentity, BotLiveStateReader
+    from llm_bawt.delivery.gate_refusal import refusal_detail
+    from llm_bawt.delivery.turn_admission import SystemGateRefused
+    from llm_bawt.delivery.user_stop_hold import hold_owner
+
+    bot = gated.bot()
+    deliveries, stopped = _enqueue(gated, bot, "reserved, never started")
+    gated.owners.append(hold_owner(bot))
+    assert _claim(deliveries, bot).id == stopped.id
+    owner = gated.store.get_turn(stopped.turn_id).user_id
+    assert owner
+
+    _stop(gated, stopped.turn_id)
+
+    hold = _live_hold(gated, bot)
+    with gated.store.engine.begin() as conn:
+        assert conn.execute(sa_text("SELECT stopped_user_id FROM system_gates WHERE id=:id"),
+                            {"id": hold.id}).scalar_one() == owner
+    # Bots see the live state and the refusal; neither says whose turn it was.
+    identity = BotIdentity(slug=bot, bot_type="agent", agent_backend="claude-code")
+    assert BotLiveStateReader(gated.store.engine).read([identity])[bot]["gate"]["reason"] == "user_stop"
+    assert refusal_detail(SystemGateRefused(hold))["reason"] == "user_stop"

@@ -38,7 +38,8 @@ def fan(ops, monkeypatch):  # noqa: F811
     revisions = alembic_state._script()
     with ops.api.rig.engine.begin() as conn:
         conn.exec_driver_sql(revisions.get_revision("0024_approvals").module.TABLES[fanout.TABLE])
-        for revision in ("0004_gates", "0029_deliveries"):  # every claim asks the system gate
+        # Every claim asks the system gate.
+        for revision in ("0004_gates", "0029_deliveries", "0048_gate_stopped_user"):
             revisions.get_revision(revision).module.create_tables(conn)
     deliveries = inter_bot_delivery.InterBotDeliveryStore(Config())
     monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: NOTIFY)

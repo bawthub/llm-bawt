@@ -49,7 +49,7 @@ from ...utils.db import get_shared_engine
 from ..dependencies import get_media_generation_store, get_ops_service, get_service
 from ..http_errors import safe_error_text
 from .media_handoff import router as handoff_router
-from .service_auth import web_user
+from .service_auth import LimitedTo, web_user
 from .settings import signed_bot
 
 logger = logging.getLogger(__name__)
@@ -587,7 +587,7 @@ def list_generations(
 
 
 @router.delete("/v1/media/generations/{gen_id}")
-async def delete_generation(gen_id: str, request: Request):
+async def delete_generation(gen_id: str, request: Request, limited: LimitedTo = None):
     """Delete a media generation and its associated files.
 
     A picture a bot made in chat only leaves Studio: the chat still shows it.
@@ -596,6 +596,8 @@ async def delete_generation(gen_id: str, request: Request):
     storage = _get_storage()
 
     row = await asyncio.to_thread(_visible_row, gen_id, request)
+    if limited is not None and row.get("owner_user_id") != limited:
+        raise HTTPException(status_code=403, detail="Only the person who made this or an admin can delete it")
 
     # Cancel any active polling task
     poll_task = _poll_tasks.pop(gen_id, None)

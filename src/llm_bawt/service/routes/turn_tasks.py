@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ...turn_task import resolve_turn_tasks
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
+from .service_auth import LimitedTo
 
 router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -23,6 +24,7 @@ def turn_tasks(
     response: Response,
     hours: float = Query(24, gt=0, le=MAX_HOURS),
     bot: list[str] | None = Query(None),
+    limited: LimitedTo = None,
 ):
     """Turns open, started or ended in the last ``hours`` that resolve to a task.
 
@@ -34,7 +36,7 @@ def turn_tasks(
     try:
         engine = get_shared_engine(get_service().config)
         with engine.connect() as conn:
-            found = resolve_turn_tasks(conn, bots=bot or None, since=since)
+            found = resolve_turn_tasks(conn, bots=bot or None, since=since, user_id=limited)
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="Turn tasks unavailable", headers=_NO_STORE) from exc
     return {"since": since.isoformat(), "turns": [item.to_dict() for item in found]}

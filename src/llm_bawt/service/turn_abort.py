@@ -86,7 +86,7 @@ async def abort_turn(
     # The queue belongs to the main conversation: stopping a side chat leaves
     # it alone (TASK-3887).
     if getattr(turn, "lane", MAIN_LANE) != SIDE_LANE:
-        await _hold_queue(service, turn.bot_id, source)
+        await _hold_queue(service, turn, source)
     coordinator = TurnAbortCoordinator(store)
     # This transaction is the cancellation linearization point. It must happen
     # BEFORE an RPC can close the SDK stream and deliver EOF/ResultMessage.
@@ -162,7 +162,7 @@ async def _stop_reservation(
         with engine.begin() as conn:
             producer = revoke_reservation(engine, turn.id, disposition="user_stop", audit=audit, connection=conn)
             if producer is not None:
-                hold_quietly(conn, turn.bot_id, ttl)
+                hold_quietly(conn, turn.bot_id, ttl, turn.user_id)
             return producer
 
     try:
@@ -177,18 +177,19 @@ async def _stop_reservation(
     return "aborted:reserved"
 
 
-async def _hold_queue(service, bot_id: str | None, source: str) -> None:
-    """Open or extend ``bot_id``'s user-Stop queue hold; never fails the Stop."""
+async def _hold_queue(service, turn, source: str) -> None:
+    """Open or extend the user-Stop queue hold of ``turn``'s bot; never fails the Stop."""
     from ..delivery.user_stop_hold import hold_quietly, stop_hold_ttl
 
     engine = service._turn_log_store.engine
+    bot_id = turn.bot_id
 
     def hold():
         ttl = stop_hold_ttl(engine, getattr(service, "config", None), source)
         if not bot_id or ttl is None:
             return
         with engine.begin() as conn:
-            hold_quietly(conn, bot_id, ttl)
+            hold_quietly(conn, bot_id, ttl, turn.user_id)
 
     try:
         await asyncio.to_thread(hold)

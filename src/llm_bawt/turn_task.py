@@ -73,6 +73,7 @@ _RESOLVE = text(f"""
         SELECT id, bot_id, created_at, ended_at, task_ref, task_attribution_source FROM turn_logs
         WHERE (CAST(:turn_ids AS text[]) IS NULL OR id = ANY(CAST(:turn_ids AS text[])))
           AND (CAST(:bots AS text[]) IS NULL OR bot_id = ANY(CAST(:bots AS text[])))
+          AND (CAST(:user_id AS text) IS NULL OR user_id = CAST(:user_id AS text))
           AND (CAST(:since AS timestamptz) IS NULL
                OR created_at >= CAST(:since AS timestamptz) OR ended_at IS NULL
                OR ended_at >= CAST(:since AS timestamptz))
@@ -124,18 +125,20 @@ def resolve_turn_tasks(
     turn_ids: list[str] | None = None,
     bots: list[str] | None = None,
     since: datetime | None = None,
+    user_id: str | None = None,
 ) -> list[TurnTask]:
     """Every matching turn that resolves to a task, newest first.
 
-    Filters combine: ``turn_ids`` (exact turns), ``bots``, and ``since``
-    (turns started, ended or still open since then).
+    Filters combine: ``turn_ids`` (exact turns), ``bots``, ``since``
+    (turns started, ended or still open since then) and ``user_id`` (that
+    person's turns).
     """
     if turn_ids is not None and not turn_ids:
         return []
     if bots is not None and not bots:
         return []
     rows = conn.execute(_RESOLVE, {
-        "turn_ids": turn_ids, "bots": bots, "since": since,
+        "turn_ids": turn_ids, "bots": bots, "since": since, "user_id": user_id,
         "associating": list(ASSOCIATING_TOOLS), "linkable": list(LINKABLE_TOOLS),
         "mutating": list(MUTATING_TOOLS),
     }).mappings().all()
