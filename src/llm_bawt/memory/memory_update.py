@@ -343,13 +343,13 @@ def most_changes(kept: int) -> int:
 # ---------------------------------------------------------------------- apply
 
 def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list[dict[str, Any]], *,
-          now: float, next_try: float, allow_big_change: bool = False) -> Changes | None:
+          now: float, next_try: float, accept: str | None = None) -> Changes | None:
     """Make the reply's changes and finish the stretch, all in the caller's transaction.
 
     ``known`` is what the bot was shown, in order. A memory changed since then
     is left alone. None when the claim was lost meanwhile. A refused day changes
     no memory, says what it would have touched, and is read again at ``next_try``;
-    ``allow_big_change`` is the user having seen that and wanting it anyway.
+    ``accept`` is the id of the refused update the user has seen and wants anyway.
     """
     stretch = held.stretch
     if conn.execute(text(f"SELECT 1 FROM {TABLE} WHERE id = :id AND status = 'claimed' AND claim_token = :token"
@@ -380,7 +380,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
     earlier = _changed_that_day(conn, held)
     touched, allowed = len(revisions) + len(drops), most_changes(len(current) + len(earlier["retired"]))
     before = len(earlier["revised"]) + len(earlier["retired"])
-    if touched and touched + before > allowed and not allow_big_change:
+    if touched and touched + before > allowed and held.id != accept:
         changes = Changes(revised=list(revisions), retired=list(drops), refused=(
             f"It would have changed or retired {touched + before} of {len(current) + len(earlier['retired'])}"
             f" memories in one day, more than the {allowed} allowed, so nothing was applied."))
@@ -399,7 +399,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
         changes.retired.append(memory_id)
 
     taken = [m["what"] for m in current.values() if m["id"] not in revisions]
-    taken += _forgotten(conn, held)
+    taken += _taken_back(conn, held)
     said_now = [(what, cited) for _, what, cited, _ in revisions.values()]
     for item in reply["add"]:
         what, cited = _tidy(item.get("text")), _cited(item.get("from"), stretch)
@@ -441,12 +441,13 @@ def _changed_that_day(conn, held: Claim) -> dict[str, set[str]]:
     return out
 
 
-def _forgotten(conn, held: Claim) -> list[str]:
-    """What the user had the bot forget. It isn't written down again."""
-    return list(conn.execute(text(
-        f"SELECT what FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'retired'"
-        " AND retired_by = 'user'"),
-        {"b": held.bot_id, "u": memories.person_key(held.user_id)}).scalars())
+def _taken_back(conn, held: Claim) -> list[str]:
+    """What the user had the bot forget or corrected, in every wording it had. It isn't written down again."""
+    rows = conn.execute(text(
+        f"SELECT what, old_versions FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u"
+        " AND (user_edited OR (status = 'retired' AND retired_by = 'user'))"),
+        {"b": held.bot_id, "u": memories.person_key(held.user_id)})
+    return [said for row in rows for said in (row.what, *(old["what"] for old in row.old_versions))]
 
 
 # --------------------------------------------------------------------- status

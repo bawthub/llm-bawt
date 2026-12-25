@@ -51,12 +51,12 @@ def bots_due(service: Any) -> list[str]:
             if _due(service.config, engine, bot.slug) and can_ask(service, bot)]
 
 
-def run(service: Any, bot_id: str, *, now_too: bool = False, allow_big_change: bool = False) -> dict[str, Any]:
+def run(service: Any, bot_id: str, *, now_too: bool = False, accept: str | None = None) -> dict[str, Any]:
     """Go over what ``bot_id`` hasn't yet. The result counts changes and never quotes one.
 
     ``now_too`` is the user's Update now: it reads up to this moment and doesn't
-    wait for a retry's time. ``allow_big_change`` accepts the day that was
-    refused, not the ones after it.
+    wait for a retry's time. ``accept`` is the id of one refused update that may
+    change as much as it wants; every other day and person keeps the limit.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -69,8 +69,8 @@ def run(service: Any, bot_id: str, *, now_too: bool = False, allow_big_change: b
     with engine.connect() as conn:
         people = updates.people(conn, bot_id)
     for user in people:
-        for n in range(PER_RUN):
-            if not _one_stretch(service, engine, bot, user, result, now_too, allow_big_change and n == 0):
+        for _ in range(PER_RUN):
+            if not _one_stretch(service, engine, bot, user, result, now_too, accept):
                 break
     if result["failed"]:
         result["error"] = result["failed"][0]
@@ -78,7 +78,7 @@ def run(service: Any, bot_id: str, *, now_too: bool = False, allow_big_change: b
 
 
 def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str, Any], now_too: bool,
-                 allow_big_change: bool) -> bool:
+                 accept: str | None = None) -> bool:
     """Go over this person's next stretch. False when there is none, or it didn't finish."""
     from ..maintenance_health import safe_detail
 
@@ -102,7 +102,7 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
                          updates.build_prompt(bot.slug, user_name(service, user_id), stretch, known))
         with engine.begin() as conn:
             changes = updates.apply(conn, held, reply, known, now=time.time(),
-                                    next_try=night + updates.DAY_SECONDS, allow_big_change=allow_big_change)
+                                    next_try=night + updates.DAY_SECONDS, accept=accept)
     except Exception as error:  # noqa: BLE001 - it stays due and is retried
         # A database error can carry the conversation in its parameters.
         ours = isinstance(error, (updates.UpdateFailed, CannotAsk))
@@ -154,7 +154,7 @@ def status(service: Any, bot: Any) -> dict[str, Any]:
         "can_update": able, "cannot_update_reason": None if able else _CANT,
         "updating": any(r["status"] == "claimed" and now - r["tried_at"] < updates.LEASE_SECONDS for r in recent),
         "last_saved_at": _iso(saved),
-        "problem": stuck and {"kind": "refused" if stuck["status"] == "refused" else "failed",
+        "problem": stuck and {"update_id": stuck["id"], "kind": "refused" if stuck["status"] == "refused" else "failed",
                               "detail": stuck["last_error"], "since": _iso(stuck["failing_since"]),
                               "day": stuck["day"].isoformat(), "retry_at": _iso(stuck["retry_at"])},
         "updates": [{"id": r["id"], "user_id": r["user_id"], "day": r["day"].isoformat(), "status": r["status"],

@@ -53,8 +53,8 @@ class MomentPatch(BaseModel):
 
 
 class UpdateNow(BaseModel):
-    #: Go ahead with the day that was refused for changing too much.
-    allow_big_change: bool = False
+    #: Go ahead with this one update, refused for changing too much.
+    accept: str | None = Field(default=None, pattern=_ID)
 
 
 def _engine():
@@ -140,7 +140,9 @@ async def update_now(request: Request, bot_id: str = _BOT) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="Memory is off for this bot.")
     if not status["can_update"]:
         raise HTTPException(status_code=409, detail=status["cannot_update_reason"])
+    if body.accept and not any(u["id"] == body.accept and u["status"] == "refused" for u in status["updates"]):
+        raise HTTPException(status_code=409, detail="That update isn't waiting for your go-ahead.")
     if not status["updating"]:
         get_service().submit_task(create_memory_update_task(
-            bot_id, now_too=True, allow_big_change=body.allow_big_change))
+            bot_id, now_too=True, accept=body.accept))
     return {"bot_id": bot_id, "started": not status["updating"]}

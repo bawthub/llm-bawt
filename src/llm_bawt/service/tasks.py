@@ -156,7 +156,7 @@ def create_dreams_task(bot_id: str, user_id: str = "system") -> Task:
     return Task(task_type=TaskType.DREAMS, bot_id=bot_id, user_id=user_id, priority=-1, payload={})
 
 
-def create_memory_update_task(bot_id: str, user_id: str = "system", **payload: bool) -> Task:
+def create_memory_update_task(bot_id: str, user_id: str = "system", **payload: Any) -> Task:
     """Have one bot go over what it hasn't yet; ``payload`` as in ``jobs.memory_update.run``."""
     return Task(task_type=TaskType.MEMORY_UPDATE, bot_id=bot_id, user_id=user_id, priority=-1, payload=payload)
 

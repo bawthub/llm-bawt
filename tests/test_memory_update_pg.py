@@ -244,10 +244,29 @@ def test_a_day_that_would_change_too_much_changes_nothing_until_the_user_agrees(
     assert (result["refused"], result["retired"], result["added"]) == (1, 0, 0)
     assert len(chat.texts()) == 8 and not chat.due("11 12:00") and chat.due("12 03:00")
     status = job.status(chat.service, BotManager(chat.config).get_bot(chat.bot))
+    refused = status["problem"]["update_id"]
     assert status["problem"]["kind"] == "refused" and "4 of 8" in status["problem"]["detail"]
     assert len(status["updates"][0]["retired"]) == 4
-    result = chat.night("11 13:00", drops, now_too=True, allow_big_change=True)
-    assert (result["refused"], result["retired"], result["added"]) == (0, 4, 1)
+    # The go-ahead is for Sam's refused day only: Kim's own big change is still refused.
+    for n in range(8):
+        chat.keep(f"Kim fact {n} stands", user="kim")
+    chat.tell("11 12:00", "kim's own talk", sid=chat.session("kim"))
+    result = chat.night("11 13:00", drops, drops, now_too=True, accept=refused)
+    assert (result["refused"], result["retired"], result["added"]) == (1, 4, 1)
+    rows = chat.rows().values()
+    assert {m["user_id"] for m in rows if m["status"] == "retired"} == {"sam"}
+
+
+def test_wording_the_user_corrected_or_forgot_never_comes_back(chat):
+    wrong = chat.keep("Sam's sister Nora is a nurse in Dayton")
+    gone = chat.keep("Sam once failed a driving test")
+    chat.change(memories.edit, wrong, what="Nora teaches chemistry")
+    chat.change(memories.edit, gone, what="Something else entirely")
+    chat.change(memories.retire, gone, by="user")
+    chat.tell("10 12:00")
+    result = chat.night("11 03:00", {"add": [add("Sam's sister Nora is a nurse in Dayton.", 1),
+                                             add("Sam once failed a driving test.", 1)]})
+    assert result["added"] == 0 and chat.texts() == ["Nora teaches chemistry"]
 
 
 def test_a_day_cut_in_parts_shares_one_limit(chat, monkeypatch):
@@ -375,6 +394,7 @@ def test_the_page_refuses_bad_requests(page):
 def test_a_memory_shows_its_messages_and_update_now_reads_up_to_now(page):
     chat = page.chat
     said = chat.tell("10 12:00", "I fixed the gate!")
+    assert page.client.post(routes.UPDATE, json={"accept": "not-refused"}).status_code == 409
     assert page.client.post(routes.UPDATE, json={}).json() == {"bot_id": chat.bot, "started": True}
     [task] = page.submitted
     chat.night("10 12:05", {"add": [add("Sam fixed the gate.", 1)]}, **task.payload)
