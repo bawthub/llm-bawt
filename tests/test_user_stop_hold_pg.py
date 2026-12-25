@@ -529,7 +529,7 @@ def test_stop_records_whose_turn_the_hold_is_from_without_showing_it(gated):
 
     hold = _live_hold(gated, bot)
     with gated.store.engine.begin() as conn:
-        assert conn.execute(sa_text("SELECT stopped_user_id FROM system_gates WHERE id=:id"),
+        assert conn.execute(sa_text("SELECT user_id FROM user_stop_hold_owners WHERE gate_id=:id"),
                             {"id": hold.id}).scalar_one() == owner
     # Bots see the live state and the refusal; neither says whose turn it was.
     identity = BotIdentity(slug=bot, bot_type="agent", agent_backend="claude-code")
