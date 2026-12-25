@@ -2,7 +2,7 @@
 
 The executor owns everything job-level: the immutable request, the receipt and
 the mapping to job states. :class:`ContainerLauncher` owns only the worker's
-runtime: starting the one-shot ``worker.run`` for a published request, and
+runtime: starting the one-shot job container for a published request, and
 reporting whether that worker is still alive. The receipt is the only outcome.
 
 Every Docker job runs in its own deterministic, locked-down container from the
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .executor_types import ExecutorError
-from .worker import OPS_JOB_LABEL, atomic_json
+from .job_protocol import OPS_JOB_LABEL, atomic_json
 
 
 class Liveness(Enum):

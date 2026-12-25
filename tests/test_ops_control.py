@@ -418,7 +418,7 @@ NAMED_START = {"action": "start", "container_name": "anything"}
     (_snapshot(NAMED_START, gpu_target=None), None),
 ])
 def test_creation_target(rig, snapshot, expected):
-    assert rig.app._creation_gpu_target(snapshot) == expected
+    assert rig.app.gpu.creation_target(snapshot) == expected
 
 
 @pytest.mark.parametrize("snapshot", [
@@ -429,7 +429,7 @@ def test_creation_target(rig, snapshot, expected):
 ])
 def test_creation_target_refuses_what_it_cannot_trust(rig, snapshot):
     with pytest.raises(GpuGuardUnverifiable):
-        rig.app._creation_gpu_target(snapshot)
+        rig.app.gpu.creation_target(snapshot)
 
 
 def test_the_ops_service_reads_an_unrecorded_target_itself():
@@ -438,7 +438,7 @@ def test_the_ops_service_reads_an_unrecorded_target_itself():
             return ("bawthub", "tts")
 
     full = OpsService(ops_store(), executor=Labelled())
-    assert full._creation_gpu_target(_snapshot(NAMED_START)) == "tts"
+    assert full.gpu.creation_target(_snapshot(NAMED_START)) == "tts"
 
 
 # ── The reconciler wakes on job creation ────────────────────────────────────

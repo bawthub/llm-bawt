@@ -35,14 +35,15 @@ from .executor_types import OpsDispatchError
 from .freeze_executor import FreezeExecutor
 from .github_client import GitHubClient, GitHubWorkflowError
 from .image_deploy import parse_deployment
+from .job_protocol import OPS_JOB_LABEL
 from .models import JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES
 from .operator_run import operator_authority_matches
 from .release import ReleaseVerificationError
 from .release_spec import RELEASE_ACTION, RELEASE_EXECUTOR_KIND, release_request_id
 from .service import OpsService
 from .store import OpsStore
+from .test_run_executor import TestRunExecutor
 from .validation import canonical_json
-from .worker import OPS_JOB_LABEL
 from .worker_launch import container_worker_name
 
 logger = logging.getLogger(__name__)
@@ -513,6 +514,9 @@ def build_ops_service(config, store: OpsStore | None = None, *, approvals: Calla
     """
     service = OpsService(store or OpsStore(config))
     service.register_executor(ReleaseExecutor(service, service._resolve_executor("docker"), approvals))
+    # Only an installation that runs test suites has the test-runner image.
+    if TestRunExecutor.configured():
+        service.register_executor(TestRunExecutor())
     # TASK-1489: the operator freeze writes gates on the ops store's database.
     service.register_executor(FreezeExecutor(service.store.engine))
     return service

@@ -12,6 +12,7 @@ from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, HandoffConflict, _
 from llm_bawt.ops.app_config_reconcile import app_profile
 from llm_bawt.ops.compose_config import _gpu, _running_gpu, gpu_preflight, gpu_verify, translate
 from llm_bawt.ops.compose_render import ComposeError
+from llm_bawt.ops.gpu_admission import GpuAdmission
 from llm_bawt.ops.gpu_reconcile import is_gpu_reconcile, known_outcome, nested_gpu_reconcile, settle
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.source_state import SourceStateError, source_plan
@@ -336,11 +337,11 @@ def test_only_standalone_app_reconcile_is_gpu():
 
 
 def test_gpu_reconcile_refuses_quiesce_and_nesting():
-    from llm_bawt.ops.service import OpsDispatchError, OpsService
+    from llm_bawt.ops.service import OpsDispatchError
     spec = {"action": "reconcile_app_config", "gpu": True}
     for snapshot, code in (({"spec": spec, "quiesce": True}, "gpu_reconcile_quiesce_unsupported"),
                            ({"spec": {"action": "x"}, "sequence": {"steps": [{"snapshot": {"spec": spec}}]}}, "gpu_reconcile_nested")):
         with pytest.raises(OpsDispatchError) as err:
-            OpsService._gpu_reconcile_fence(snapshot, None, "k1", "slug")
+            GpuAdmission.reconcile_fence(snapshot, None, "k1", "slug")
         assert err.value.code == code
-    assert OpsService._gpu_reconcile_fence({"spec": spec}, None, "k1", "slug").kind == "gpu_reconcile"
+    assert GpuAdmission.reconcile_fence({"spec": spec}, None, "k1", "slug").kind == "gpu_reconcile"

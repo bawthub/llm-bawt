@@ -10,7 +10,6 @@ import urllib.parse
 import pytest
 
 from llm_bawt.ops import actions, seeds, test_run
-from tests.support.stores import ops_store
 
 SHA = "a" * 40
 
@@ -189,7 +188,6 @@ def _snapshot(args=None):
 def test_prefix_runs_fresh_and_pins_full_commit():
     api = FakeAPI({}, outputs={"export": f"resolved {SHA}\ntree0123\n".encode()})
     snapshot = _snapshot({"commit": SHA[:7], "suite": "gate"})
-    snapshot[test_run.REUSE_KEY] = {"job_id": "stale"}
     receipt = {}
     test_run.run_worker(api, snapshot, "job1", receipt)
     assert receipt["test_run"]["key"] == f"sample:{SHA}:gate"
@@ -419,84 +417,6 @@ def test_seeds_are_general_and_disabled_until_configured(monkeypatch):
     assert seeds._test_run_seed("bawthub")["enabled"] is True
     monkeypatch.delenv("LLM_BAWT_OPS_TEST_RUN_BAWTHUB_SOURCE")
     assert seeds._test_run_seed("bawthub")["enabled"] is False
-
-
-def test_reused_receipt_returns_without_any_container():
-    api, receipt = FakeAPI({}), {}
-    snap = {**_snapshot(), test_run.REUSE_KEY: {"job_id": "prior1", "finished_at": "t", "summary": "all green"}}
-    summary = test_run.run_worker(api, snap, "job2", receipt)
-    assert receipt["test_run"]["verdict"] == "PASSED" and receipt["test_run"]["reused_from_job"] == "prior1"
-    assert "reused job prior1" in summary and "all green" in summary
-    assert api.created == {} and api.calls == []
-
-
-def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id(monkeypatch):
-    import json as _json
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-    from sqlmodel import Session
-    from llm_bawt.ops.models import OpsJob
-    from llm_bawt.ops.validation import canonical_json
-
-    store = ops_store()
-    img_a, img_b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-    args = {"commit": SHA, "suite": "gate"}
-
-    def job(jid, *, version=2, a=args, image=img_a, state="succeeded", minute=0):
-        return OpsJob(id=jid, operation_id="op", operation_slug="sample.test-run", operation_version=version,
-                      args_json=canonical_json(a), state=state, idempotency_key=jid, output_tail=jid,
-                      finished_at=datetime(2026, 1, 1, 0, minute, tzinfo=timezone.utc),
-                      test_run_pin_json=_json.dumps({"image_id": image, "reuse": None}))
-
-    with Session(store.engine) as session:
-        # Older than any "latest 50" window: 60 newer non-matching rows follow it.
-        session.add(job("match", minute=0))
-        for i in range(60):
-            session.add(job(f"other{i}", a={**args, "commit": f"{i:040x}"}, minute=1))
-        session.add(job("old-version", version=1, minute=2))
-        session.add(job("other-image", image=img_b, minute=3))
-        session.add(job("failed", state="failed", minute=4))
-        session.add(OpsJob(id="new", operation_id="op", operation_slug="sample.test-run", operation_version=2,
-                           args_json=canonical_json(args), state="queued", idempotency_key="new"))
-        session.commit()
-
-    images = {"img": img_a}
-    action, svc = actions.find("test_run"), SimpleNamespace(store=store)
-    monkeypatch.setattr(action, "docker_api", lambda: SimpleNamespace(
-        request=lambda method, path, **kw: {"Id": images["img"]}))
-    snap = {"spec": _spec(), "resolved_args": args, "operation": {"version": 2}}
-    new = store.get_job("new")
-    pin = action.pin(svc, new, snap)
-    assert _json.loads(pin)["reuse"]["job_id"] == "match"
-    images["img"] = "sha256:" + "c" * 64  # tag moved to a new build: no reuse, new pin
-    moved = action.pin(svc, new, snap)
-    assert _json.loads(moved) == {"image_id": images["img"], "reuse": None}
-    assert _json.loads(action.pin(svc, new, {**snap, "operation": {"version": 3}}))["reuse"] is None
-    # Written once: a later pass never replaces the pin the worker request used.
-    pinned = store.pin_test_run("new", pin)
-    assert store.pin_test_run("new", moved).test_run_pin_json == pin
-    out = action.pinned_snapshot(pinned, snap)
-    assert out[test_run.IMAGE_ID_KEY] == img_a and out[test_run.REUSE_KEY]["job_id"] == "match"
-    assert action.pinned_snapshot(new, snap) == snap
-
-
-def test_app_never_resolves_toolchain_images():
-    import inspect
-    from llm_bawt.ops.service import OpsService
-
-    assert ".pin(" not in inspect.getsource(OpsService.dispatch_job)
-    assert ".pin(" in inspect.getsource(OpsService._dispatch_queued)
-
-
-def test_worker_runs_the_pinned_image_id_not_the_tag():
-    api = FakeAPI({})
-    pinned = "sha256:" + "d" * 64
-    try:
-        test_run.run_worker(api, {**_snapshot(), test_run.IMAGE_ID_KEY: pinned}, "job1", {}, host_cpus=8)
-    except Exception:
-        pass  # the verdict is irrelevant here; only which image was created
-    images = {b.get("Image") for b in api.created.values()}
-    assert _spec()["toolchain_image"] not in images and pinned in images
 
 
 def test_fence_blocks_new_mutations_and_settles_in_flight_calls():

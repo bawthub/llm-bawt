@@ -1,0 +1,11 @@
+# TASK-4174: runs one test-run job, apart from the ops worker that restarts and
+# recreates this installation's containers. Same rules as Dockerfile.ops-worker:
+# standard library only, no app imports, no network, a verified local Python base.
+ARG OPS_PYTHON_BASE
+FROM ${OPS_PYTHON_BASE}
+COPY src/llm_bawt/ops/test_runner.py src/llm_bawt/ops/job_protocol.py \
+     src/llm_bawt/ops/test_run.py src/llm_bawt/ops/test_host.py /ops/
+# Source revision (executor._check_worker_revision). Last, for the layer cache.
+ARG SOURCE_SHA=unknown
+LABEL org.opencontainers.image.revision="${SOURCE_SHA}"
+ENTRYPOINT ["python3", "-I", "/ops/test_runner.py"]

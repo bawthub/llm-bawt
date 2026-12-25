@@ -13,7 +13,7 @@ import threading
 import pytest
 
 from llm_bawt.ops import test_host, test_run
-from llm_bawt.ops.worker import DockerAPI
+from llm_bawt.ops.job_protocol import DockerAPI
 from tests.test_ops_test_run import SHA, FakeAPI, _spec
 
 HOST = {"name": "spare", "socket_dir": "/srv/test-host"}

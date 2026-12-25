@@ -13,6 +13,7 @@ import pytest
 
 from llm_bawt.ops import sequence, worker
 from llm_bawt.ops.executor import worker_request
+from llm_bawt.ops.job_protocol import atomic_json
 from llm_bawt.ops.restart_health import RestartUnhealthy
 from tests.test_ops_executor import JOB, setup as executor_setup
 from tests.test_ops_sequence_admission import prepare, rig, step
@@ -210,7 +211,7 @@ def test_reconciliation_retains_ledger_and_never_replays(tmp_path, monkeypatch, 
     ledger["state"] = "running"
     ledger["steps"][0].update(state="succeeded", exit=0, health={"state": "healthy"})
     ledger["steps"][1].update(state="running", started_at="2026-01-01T00:00:00Z")
-    worker.atomic_json(path.with_name("receipt.json"), {
+    atomic_json(path.with_name("receipt.json"), {
         "job_id": JOB, "request_hash": digest, "state": "running",
         "started_at": "2026-01-01T00:00:00Z", "sequence": ledger,
     })

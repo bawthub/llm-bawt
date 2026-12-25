@@ -26,7 +26,8 @@ from ..utils.database_store import DatabaseStore
 from ..utils.schema import SchemaBootstrapGuard
 from .events import append_job_transition, append_job_transition_by_id
 from . import actions
-from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
+from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, EXECUTOR_TEST_RUN,
+                     JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
                      JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
@@ -284,8 +285,8 @@ class OpsStore(DatabaseStore):
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{field} must be an integer in {low}..{high}")
         schema, defaults = validate_catalog(op.args_schema_json, op.args_defaults_json)
-        if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE):
-            raise ValueError("executor_kind must be 'docker', 'release' or 'freeze'")
+        if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE, EXECUTOR_TEST_RUN):
+            raise ValueError("executor_kind must be 'docker', 'release', 'freeze' or 'test_run'")
         if op.target_host or op.run_as_user or op.working_directory:
             raise ValueError("Operations do not support target_host/run_as_user/working_directory; no SSH or shell runner")
         spec = actions.validate_spec(op.command_script)
@@ -532,38 +533,6 @@ class OpsStore(DatabaseStore):
         with Session(self.engine) as session:
             return list(session.exec(select(OpsJob).where(*self._job_filters(operation_slug, state, releases))
                 .order_by(OpsJob.submitted_at.desc(), OpsJob.id.desc()).offset(offset).limit(limit)).all())
-
-    def find_succeeded_job(self, *, operation_slug, args_json, operation_version, image_id):
-        """Newest succeeded job of exactly this operation, version and args
-        whose reconciler-written test_run pin names ``image_id``. Keyed in
-        SQL; the pinned ID is confirmed on the parsed pin."""
-        if self.engine is None:
-            return None
-        with Session(self.engine) as session:
-            rows = session.exec(select(OpsJob).where(
-                OpsJob.operation_slug == operation_slug, OpsJob.state == JOB_SUCCEEDED,
-                OpsJob.args_json == args_json, OpsJob.operation_version == operation_version,
-                OpsJob.test_run_pin_json.contains(image_id))
-                .order_by(OpsJob.finished_at.desc(), OpsJob.id.desc())).all()
-        for row in rows:
-            try:
-                if json.loads(row.test_run_pin_json or "{}").get("image_id") == image_id:
-                    return row
-            except ValueError:
-                continue
-        return None
-
-    def pin_test_run(self, job_id, pin_json):
-        """Write a queued job's test_run pin once; an existing pin always wins
-        (a retried dispatch reuses it, so the worker request never changes)."""
-        if self.engine is None:
-            return None
-        with Session(self.engine) as session:
-            session.execute(update(OpsJob).where(
-                OpsJob.id == job_id, OpsJob.state == JOB_QUEUED, OpsJob.test_run_pin_json.is_(None))
-                .values(test_run_pin_json=pin_json).execution_options(synchronize_session=False))
-            session.commit()
-        return self.get_job(job_id)
 
     def count_jobs(self, *, operation_slug=None, state=None, releases=False):
         if self.engine is None:

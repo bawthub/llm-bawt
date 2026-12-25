@@ -514,7 +514,7 @@ def test_a_recorded_stop_target_must_agree_with_the_spec(world, recorded):
     add_stop_operation(world)
     snapshot = {**world.ops.prepare_invocation(STOP_TTS, {}), "gpu_stop_target": recorded}
     with pytest.raises(GpuGuardUnverifiable):
-        world.ops._gpu_stop_target(snapshot, live=False)
+        world.ops.gpu.stop_target(snapshot, live=False)
 
 
 def test_named_stop_relabelled_before_dispatch_keeps_the_job_unsubmitted(world):

@@ -20,7 +20,8 @@ from llm_bawt.ops.executor import DockerExecutor, Executor, ExecutorError, worke
 from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.ops.quiesce_settings import quiesce_binding, resolve_scope, validate_quiesce_settings
 from llm_bawt.ops.seeds import SEEDS
-from llm_bawt.ops.worker import atomic_json, fence_expired, run
+from llm_bawt.ops.job_protocol import atomic_json, fence_expired
+from llm_bawt.ops.worker import run
 from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_ops_executor import JOB, FakeAPI, FakeContainer, setup
 from tests.test_ops_service import _make, _op_data

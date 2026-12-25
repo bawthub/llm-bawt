@@ -3,8 +3,9 @@
 # they change and the image isn't rebuilt. Adding one is a deliberate choice:
 # prefer moving the import into the function that needs it, or dropping it.
 # tests/test_ops_outside_modules.py keeps the list exact, and
-# scripts/image-pin-drift reports delivery modules that changed since the
-# running ops image was built.
+# scripts/image-pin-drift reports modules marked "shared" that changed since the
+# running ops image was built. Mark one when the ops service writes tables with it
+# that the app writes too. The rest change often and never matter that way.
 llm_bawt.agent_context
 llm_bawt.api_auth
 llm_bawt.api_auth.keys
@@ -12,7 +13,7 @@ llm_bawt.api_auth.middleware
 llm_bawt.api_auth.mode
 llm_bawt.api_auth.playback
 llm_bawt.approval_events
-llm_bawt.approval_mcp_store
+llm_bawt.approval_mcp_store shared
 llm_bawt.approval_models
 llm_bawt.bot_identities
 llm_bawt.bot_profile_changes
@@ -21,22 +22,22 @@ llm_bawt.bot_tags.facade
 llm_bawt.bot_tags.vocabulary
 llm_bawt.bot_types
 llm_bawt.default_user
-llm_bawt.delivery
-llm_bawt.delivery.dispatcher_leadership
-llm_bawt.delivery.events
-llm_bawt.delivery.ledger
-llm_bawt.delivery.query
-llm_bawt.delivery.record
-llm_bawt.delivery.settle
-llm_bawt.delivery.state
-llm_bawt.delivery.steer_fence
-llm_bawt.delivery.store
-llm_bawt.delivery.turn_admission
-llm_bawt.delivery.turn_gates
+llm_bawt.delivery shared
+llm_bawt.delivery.dispatcher_leadership shared
+llm_bawt.delivery.events shared
+llm_bawt.delivery.ledger shared
+llm_bawt.delivery.query shared
+llm_bawt.delivery.record shared
+llm_bawt.delivery.settle shared
+llm_bawt.delivery.state shared
+llm_bawt.delivery.steer_fence shared
+llm_bawt.delivery.store shared
+llm_bawt.delivery.turn_admission shared
+llm_bawt.delivery.turn_gates shared
 llm_bawt.house_retirement
 llm_bawt.house_tenancy
 llm_bawt.inspection_admission
-llm_bawt.maintenance_delivery
+llm_bawt.maintenance_delivery shared
 llm_bawt.message_authorship
 llm_bawt.profiles
 llm_bawt.prompt_definitions
@@ -45,7 +46,7 @@ llm_bawt.prompt_synced_defaults
 llm_bawt.prompt_template_text
 llm_bawt.prompt_text
 llm_bawt.redis_clients
-llm_bawt.request_identity
+llm_bawt.request_identity shared
 llm_bawt.runtime_settings
 llm_bawt.secret_files
 llm_bawt.service
@@ -58,8 +59,8 @@ llm_bawt.service.providers.base
 llm_bawt.service.providers.crypto
 llm_bawt.service.providers.github_deploy
 llm_bawt.service.tasks
-llm_bawt.service.tool_call_store
-llm_bawt.service.turn_termination
+llm_bawt.service.tool_call_store shared
+llm_bawt.service.turn_termination shared
 llm_bawt.sessions
 llm_bawt.sessions.persistence
 llm_bawt.sessions.private_prompts
@@ -67,7 +68,8 @@ llm_bawt.settings_locations
 llm_bawt.shared
 llm_bawt.shared.logfmt
 llm_bawt.shared.rich_safe
-llm_bawt.system_events
+llm_bawt.statuses shared
+llm_bawt.system_events shared
 llm_bawt.utils
 llm_bawt.utils.alembic_state
 llm_bawt.utils.bot_identity

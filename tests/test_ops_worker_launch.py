@@ -8,16 +8,28 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from llm_bawt.ops.worker_launch import ContainerLauncher
 
 REPO = Path(__file__).resolve().parents[1]
 JOB = "a" * 32
 
 
-def test_every_module_in_the_worker_image_imports_with_only_the_others(tmp_path):
-    dockerfile = (REPO / "docker/Dockerfile.ops-worker").read_text()
-    names = sorted(set(re.findall(r"src/llm_bawt/ops/([a-z_]+)\.py", dockerfile)))
-    assert "worker" in names
+def _modules(dockerfile):
+    return sorted(set(re.findall(r"src/llm_bawt/ops/([a-z_]+)\.py", (REPO / "docker" / dockerfile).read_text())))
+
+
+def test_the_test_runner_image_cannot_act_on_this_installation():
+    assert _modules("Dockerfile.test-runner") == ["job_protocol", "test_host", "test_run", "test_runner"]
+    assert not {"test_host", "test_run", "test_runner"} & set(_modules("Dockerfile.ops-worker"))
+
+
+@pytest.mark.parametrize(("dockerfile", "entry"), [
+    ("Dockerfile.ops-worker", "worker"), ("Dockerfile.test-runner", "test_runner")])
+def test_every_module_in_a_job_image_imports_with_only_the_others(tmp_path, dockerfile, entry):
+    names = _modules(dockerfile)
+    assert entry in names
     for name in names:
         shutil.copy(REPO / f"src/llm_bawt/ops/{name}.py", tmp_path)
     code = f"import sys; sys.path.insert(0, {str(tmp_path)!r}); import {', '.join(names)}"

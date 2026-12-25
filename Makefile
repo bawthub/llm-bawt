@@ -174,7 +174,7 @@ restart: ## Restart containers
 	scripts/compose-secrets -- restart
 	@echo "$(GREEN)✓ Containers restarted$(NC)"
 
-ops-images: ## Build ops reconciler + worker from one landed SHA (SHA=..., WRITE_ENV=.env to pin)
+ops-images: ## Build ops reconciler + worker + test runner from one landed SHA (SHA=..., WRITE_ENV=.env to pin)
 	@test -n "$(SHA)" || { echo "usage: make ops-images SHA=<landed sha> [WRITE_ENV=.env]"; exit 2; }
 	scripts/build-ops-images $(SHA) $(if $(WRITE_ENV),--write-env $(WRITE_ENV))
 

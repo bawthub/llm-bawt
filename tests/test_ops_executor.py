@@ -12,7 +12,8 @@ import pytest
 from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.executor import DockerExecutor, ExecutorError, WorkerOutdated
 from llm_bawt.ops.seeds import SEEDS
-from llm_bawt.ops.worker import DockerAPI, atomic_json, run
+from llm_bawt.ops.job_protocol import atomic_json
+from llm_bawt.ops.worker import DockerAPI, run
 
 JOB = "a" * 32
 IMAGE = "sha256:" + "b" * 64

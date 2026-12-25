@@ -16,15 +16,16 @@ from .executor import DockerExecutor, Executor
 from .executor_types import (ConfigCheckError, ExecutorError, OpsDispatchError, ReleaseImagePulling,
                              WorkerOutdated)
 from .operation_revision import OperationChanged, changed_reason
-from .gpu_guard import (GPU_VOICE_SERVICES, STOP_ACTION, GpuGuardUnverifiable, gpu_voice_stop_target,
-                        gpu_voice_target, handoff_only_service)
-from .gpu_reconcile import is_gpu_reconcile, nested_gpu_reconcile
-from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, occupancy_reader, override_requested,
-                          recreate_houses, release_houses, reservations, reserve_houses)
+from .gpu_admission import GpuAdmission
+from .gpu_guard import (STOP_ACTION, GpuGuardUnverifiable, gpu_voice_stop_target, gpu_voice_target,
+                        handoff_only_service)
+from .gpu_reconcile import is_gpu_reconcile
+from .house_admission import HouseAdmission
+from .house_guard import house_targets
 from .self_target import SelfTargetError
 from .release import GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier
 from .models import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, JOB_QUEUED,
-                     JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsOperation)
+                     JOB_QUIESCING, JOB_RUNNING, JOB_TERMINAL_STATES, OpsOperation)
 from .quiesce import cancel_quiesce_job
 from .quiesce_settings import quiesce_binding
 from .quiesce_status import attach_members
@@ -67,15 +68,6 @@ def _timestamp(raw):
     return datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else None
 
 
-class _NoTargetReads:
-    """Stands in for an executor where no Docker read may happen: the GPU guard
-    then resolves a target only from the spec itself (TASK-1169 S3b)."""
-
-    @staticmethod
-    def target_compose_identity(spec, args):
-        raise ExecutorError("no Docker read is available here")
-
-
 class OpsService:
     def __init__(self, store: OpsStore, *, executor: Executor | None = None,
                  release_verifier: ReleaseVerifier | None = None,
@@ -94,8 +86,8 @@ class OpsService:
         self.quiesce_driver = quiesce_driver
         self.release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
-        # TASK-2100: ``house -> occupancy reasons``; tests inject one.
-        self._house_occupancy = house_occupancy
+        self.gpu = GpuAdmission(store, self._resolve_executor, admission_only=admission_only)
+        self.houses = HouseAdmission(store, house_occupancy)
         # TASK-3250: ``() -> published``, awaited before restart work dispatches.
         self._restart_announcer = restart_announcer
         if admission_only:
@@ -280,11 +272,8 @@ class OpsService:
             raise OpsDispatchError("gpu_guard_unverifiable", str(exc)) from exc
         # TASK-2100: never put an occupied house before an approver unless the
         # card itself asks to override; re-checked right before dispatch.
-        houses = house_targets(spec, merged)
-        if houses and not override_requested(merged):
-            occupied = self._occupied_houses(houses, OpsDispatchError)
-            if occupied:
-                raise OpsDispatchError("house_occupied", occupied)
+        if occupied := self.houses.occupied(spec, merged, OpsDispatchError):
+            raise OpsDispatchError("house_occupied", occupied)
         # TASK-1169 S4c: inspected here and again by every dispatch preflight.
         try:
             target = executor.self_target(snapshot)
@@ -372,8 +361,8 @@ class OpsService:
             raise OpsDispatchError("operation_changed", reason)
         op = OpsOperation(**{k: v for k, v in snapshot["operation"].items()
                              if k not in {"created_at", "updated_at", "soft_deleted_at"}})
-        self._require_gpu_handoff(snapshot, create_fence)
-        create_fence = self._gpu_reconcile_fence(snapshot, create_fence, key, operation_slug)
+        self.gpu.require_handoff(snapshot, create_fence)
+        create_fence = self.gpu.reconcile_fence(snapshot, create_fence, key, operation_slug)
         from ..media.gpu_handoff_store import HandoffConflict
 
         quiesce = bool(snapshot.get("quiesce"))
@@ -407,131 +396,6 @@ class OpsService:
         if not self.admission_only:
             self._dispatch_queued(job)
         return self.store.get_job(job.id).to_api()
-
-    def _gpu_voice_target(self, snapshot, *, live):
-        executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
-        return gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], executor, live=live,
-                                step_targets=actions.for_snapshot(snapshot).step_targets(snapshot))
-
-    def _creation_gpu_target(self, snapshot):
-        """The GPU voice service a job would start or recreate, for the creation
-        guard. Prepare records it as ``gpu_target`` (TASK-1169 S3b), which must
-        agree with whatever the spec alone proves. A snapshot from before that
-        field is resolved from the spec; one whose target needs a Docker read
-        refuses in a process without Docker, and reads it in the ops service."""
-        try:
-            from_spec = gpu_voice_target(snapshot["spec"], snapshot["resolved_args"], _NoTargetReads(),
-                                         live=False, step_targets=actions.for_snapshot(snapshot).step_targets(snapshot))
-            proven = True
-        except GpuGuardUnverifiable:
-            from_spec, proven = None, False
-        if "gpu_target" in snapshot:
-            recorded = snapshot["gpu_target"]
-            if recorded is not None and recorded not in GPU_VOICE_SERVICES:
-                raise GpuGuardUnverifiable(f"the snapshot records an unknown gpu_target {recorded!r}")
-            if proven and recorded != from_spec:
-                raise GpuGuardUnverifiable("the snapshot's gpu_target contradicts its spec")
-            return recorded
-        if proven:
-            return from_spec
-        if self.admission_only:
-            raise GpuGuardUnverifiable("the snapshot records no gpu_target and its target needs a Docker read; "
-                                       "prepare the operation again")
-        return self._gpu_voice_target(snapshot, live=False)
-
-    def _require_gpu_handoff(self, snapshot, create_fence):
-        """Creation point of the GPU voice guard (TASK-1171): a job that would
-        start or recreate a GPU voice service is created only under a fence the
-        handoff controller built, in the job-insert transaction."""
-        from ..media.gpu_handoff_store import GpuHandoffFence
-
-        try:
-            service = self._creation_gpu_target(snapshot)
-            stopped = self._gpu_stop_target(snapshot, live=False)
-        except GpuGuardUnverifiable as exc:
-            raise OpsDispatchError("gpu_guard_unverifiable", str(exc)) from exc
-        if service is not None and not isinstance(create_fence, GpuHandoffFence):
-            raise OpsDispatchError("gpu_handoff_required", (
-                f"this operation starts or recreates the GPU voice service {service!r}; "
-                "only a GPU handoff can run it"))
-        if stopped is not None and not (isinstance(create_fence, GpuHandoffFence)
-                                        and create_fence.kind in ("voice_stop", "tts_sleep")):
-            # TASK-1707: only a handoff can start it again, so only a handoff stops it.
-            # TASK-1678: a TTS sleep is such a stop; its wake is the handoff's start.
-            raise OpsDispatchError("gpu_handoff_required", (
-                f"this operation stops the GPU voice service {stopped!r}; only a GPU handoff "
-                "can run it, because only a handoff can start it again"))
-
-    @staticmethod
-    def _gpu_reconcile_fence(snapshot, create_fence, key, operation_slug):
-        """TASK-1844: a GPU-service reconcile reserves the GPU handoff row in
-        its job-insert transaction, after any approval fence. It runs only as
-        its own job: a plan or sequence carrying one refuses."""
-        from ..media.gpu_handoff_store import GpuHandoffFence
-
-        if nested_gpu_reconcile(snapshot):
-            raise OpsDispatchError("gpu_reconcile_nested", "a GPU service reconcile runs only as its own job")
-        if not is_gpu_reconcile(snapshot.get("spec")):
-            return create_fence
-        if snapshot.get("quiesce"):
-            # Quiesce terminal writes bypass mark_terminal's settlement, so a
-            # never-dispatched job would strand the reservation.
-            raise OpsDispatchError("gpu_reconcile_quiesce_unsupported",
-                                   "a GPU service reconcile cannot run behind a quiesce hold")
-        reserve = GpuHandoffFence.gpu_reconcile(key, operation_slug)
-        if create_fence is None:
-            return reserve
-
-        def fence(session):
-            create_fence(session)
-            reserve(session)
-        return fence
-
-    def _gpu_stop_target(self, snapshot, *, live):
-        """The GPU voice service a job would stop (TASK-1707), mirroring
-        :meth:`_creation_gpu_target`: at creation, prepare's recorded
-        ``gpu_stop_target`` must agree with whatever the spec alone proves; a
-        named target without that record is read only where Docker is. ``live``
-        (the dispatch re-check) always reads the container itself."""
-        spec, args = snapshot["spec"], snapshot["resolved_args"]
-        if spec.get("action") != STOP_ACTION:
-            return None
-        try:
-            from_spec, proven = gpu_voice_stop_target(spec, args, _NoTargetReads()), True
-        except GpuGuardUnverifiable:
-            from_spec, proven = None, False
-        if not live and "gpu_stop_target" in snapshot:
-            recorded = snapshot["gpu_stop_target"]
-            if recorded is not None and recorded not in GPU_VOICE_SERVICES:
-                raise GpuGuardUnverifiable(f"the snapshot records an unknown gpu_stop_target {recorded!r}")
-            if proven and recorded != from_spec:
-                raise GpuGuardUnverifiable("the snapshot's gpu_stop_target contradicts its spec")
-            return recorded
-        if proven:
-            return from_spec
-        if self.admission_only and not live:
-            raise GpuGuardUnverifiable("the snapshot records no gpu_stop_target and its target needs a "
-                                       "Docker read; prepare the operation again")
-        executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
-        return gpu_voice_stop_target(spec, args, executor)
-
-    def _check_gpu_handoff(self, job, snapshot):
-        """Dispatch point: re-run the guard against the live container and
-        require the handoff row to still admit this job. Raises ExecutorError,
-        so a refusal keeps the job queued with no worker, as any preflight."""
-        from ..media.gpu_handoff_store import GpuHandoffStore
-
-        if is_gpu_reconcile(snapshot.get("spec")) and not GpuHandoffStore(self.store.engine).admits(
-                job.idempotency_key, job.operation_slug):
-            raise ExecutorError("gpu_reconcile_unreserved: the GPU handoff no longer holds this reconcile")
-        try:
-            service = (self._gpu_voice_target(snapshot, live=True)
-                       or self._gpu_stop_target(snapshot, live=True))
-        except GpuGuardUnverifiable as exc:
-            raise ExecutorError(f"gpu_guard_unverifiable: {exc}") from exc
-        if service is not None and not GpuHandoffStore(self.store.engine).admits(
-                job.idempotency_key, job.operation_slug):
-            raise ExecutorError(f"gpu_handoff_required: no GPU handoff admits this {service!r} job")
 
     def _receipt_callback(self, snapshot, *, bot_id, user_id, session_id) -> str | None:
         """The receipt callback of a direct quiesce job whose scope covers its
@@ -581,11 +445,9 @@ class OpsService:
                 return  # Another pass is preflighting it, or one already claimed it.
             try:
                 executor.preflight(snapshot)
-                self._check_gpu_handoff(job, snapshot)
-                occupied = self._house_occupied_now(snapshot)
-                if current.test_run_pin_json is None and (pin := action.pin(self, current, snapshot)):
-                    current = self.store.pin_test_run(job.id, pin)  # Written once; a retry reuses it.
-                snapshot = action.pinned_snapshot(current, snapshot)
+                self.gpu.check_handoff(job, snapshot)
+                occupied = self.houses.occupied(snapshot.get("spec") or {}, snapshot.get("resolved_args") or {},
+                                                ExecutorError)
             except ReleaseImagePulling as exc:
                 # Progress, not a failure: shown, and never expires the job.
                 self.store.note_queued_progress(job.id, {"state": "waiting", "detail": str(exc)})
@@ -604,142 +466,21 @@ class OpsService:
                 self.store.mark_terminal(job.id, state=JOB_FAILED,
                     error_text=f"house_occupied: {occupied}; no action submitted")
                 return
-            recreated = recreate_houses(snapshot.get("spec") or {}, snapshot.get("resolved_args") or {})
-            if recreated:
-                # TASK-2406: a recreate holds the house against new assignments
-                # from here through its terminal receipt (released there).
-                try:
-                    refused = reserve_houses(self.store.engine, lambda h: self._house_reasons(h, ExecutorError),
-                                             recreated, hold_id(job.id))
-                except ExecutorError as exc:
-                    self.store.note_queued_error(job.id, str(exc))
-                    return
-                if refused:
-                    self.store.mark_terminal(job.id, state=JOB_FAILED,
-                        error_text=f"house_occupied: {refused}; no action submitted")
-                    return
+            # TASK-2406: a recreate holds the house against new assignments
+            # from here through its terminal receipt (released there).
+            try:
+                refused = self.houses.reserve(job.id, snapshot)
+            except ExecutorError as exc:
+                self.store.note_queued_error(job.id, str(exc))
+                return
+            if refused:
+                self.store.mark_terminal(job.id, state=JOB_FAILED,
+                    error_text=f"house_occupied: {refused}; no action submitted")
+                return
             if not self.store.claim_job(job.id, max_concurrent=snapshot["execution"].get("max_concurrent")):
-                if recreated:
-                    release_houses(self.store.engine, recreated, hold_id(job.id))
+                self.houses.unreserve(job.id, snapshot)
                 return
         self._submit(job, snapshot, executor)
-
-    def _settle_house_holds(self) -> None:
-        """TASK-2406: retry the release of any ops-owned house hold whose job
-        already reached a known outcome (the release after the terminal
-        commit is a second transaction and may have failed). Holds of active,
-        lost or unreadable jobs stay."""
-        try:
-            with self.store.engine.connect() as conn:
-                held = reservations(conn)
-            for owner in sorted(set(held.values())):
-                if not owner.startswith("ops-"):
-                    continue
-                job = self.store.get_job(owner[len("ops-"):])
-                if job is None or job.state not in (JOB_SUCCEEDED, JOB_FAILED) or not job.invocation_snapshot_json:
-                    continue
-                self._release_recreated(job.id, json.loads(job.invocation_snapshot_json), job.state)
-        except Exception:  # noqa: BLE001 - retried next cycle; holds fail closed
-            logger.exception("house hold settlement pass failed; holds stay")
-
-    def _settle_gpu_hold(self) -> None:
-        """Retry the release of a GPU reservation whose job already ended: it is
-        a second transaction, so a crash after the outcome was saved skips it."""
-        from ..media.gpu_handoff_store import GpuHandoffStore
-
-        try:
-            key = GpuHandoffStore(self.store.engine).status().reconcile_key
-            if key:
-                self.store.settle_gpu_reconcile(self.store.get_job_by_key(key))
-        except Exception:  # noqa: BLE001 - retried next cycle; the hold fails closed
-            logger.exception("GPU hold settlement pass failed; the hold stays")
-
-    def stuck_holds(self) -> list[dict[str, Any]]:
-        """Finished jobs that still reserve the GPU or a house, with what they
-        hold. ``release_job_holds`` frees one."""
-        from ..media.gpu_handoff_store import RECONCILE_PHASE, GpuHandoffStore
-
-        engine = self.store.engine
-        held: list[tuple[Any, str]] = []
-        gpu = GpuHandoffStore(engine).status()
-        if gpu.phase == RECONCILE_PHASE and gpu.reconcile_key:
-            held.append((self.store.get_job_by_key(gpu.reconcile_key), "gpu"))
-        with engine.connect() as conn:
-            houses = sorted(reservations(conn).items())
-        held.extend((self.store.get_job(owner.removeprefix("ops-")), f"house {house}")
-                    for house, owner in houses if owner.startswith("ops-"))
-        stuck: dict[str, dict[str, Any]] = {}
-        for job, name in held:
-            if job is None or job.state not in JOB_TERMINAL_STATES:
-                continue
-            row = stuck.setdefault(job.id, {"job": job.to_api(include_output=False), "held": []})
-            row["held"].append(name)
-        return list(stuck.values())
-
-    def release_job_holds(self, job_id: str, *, actor: str, reason: str | None = None):
-        """Drop the GPU and house reservations a finished job still holds, once
-        the operator has checked its target. Returns ``(outcome, job_api,
-        released)``: outcome is released | nothing_held | not_finished | missing."""
-        from ..media.gpu_handoff_store import GpuHandoffStore
-
-        job = self.store.get_job(job_id)
-        if job is None:
-            return "missing", None, []
-        if job.state not in JOB_TERMINAL_STATES:
-            return "not_finished", job.to_api(include_output=False), []
-        released = []
-        if GpuHandoffStore(self.store.engine).release_gpu_reconcile(job.idempotency_key):
-            released.append("gpu")
-        with self.store.engine.connect() as conn:
-            houses = sorted(h for h, owner in reservations(conn).items() if owner == hold_id(job.id))
-        if houses:
-            release_houses(self.store.engine, houses, hold_id(job.id))
-            released.extend(f"house {house}" for house in houses)
-        if released:
-            note = f"holds released by {actor} ({', '.join(released)})" + (f": {reason}" if reason else "")
-            logger.info("ops job %s: %s", job.id, note)
-            job = self.store.note_finished(job.id, "; ".join(filter(None, (job.error_text, note))))
-        return "released" if released else "nothing_held", job.to_api(include_output=False), released
-
-    def _release_recreated(self, job_id: str, snapshot: dict, state: str) -> None:
-        """TASK-2406: a known outcome (succeeded, or failed with nothing
-        changed / the previous container restored healthy) frees the house.
-        LOST or any other state keeps the reservation: the house may be down
-        or half-swapped, and the hold is the visible, actionable marker."""
-        houses = recreate_houses(snapshot.get("spec") or {}, snapshot.get("resolved_args") or {})
-        if not houses or state not in (JOB_SUCCEEDED, JOB_FAILED):
-            return
-        try:
-            release_houses(self.store.engine, houses, hold_id(job_id))
-        except Exception as exc:  # noqa: BLE001 - the receipt stands; the hold stays visible
-            logger.warning("ops job %s: house reservation not released: %s", job_id, type(exc).__name__)
-
-    def _occupied_houses(self, houses, error) -> str | None:
-        """Occupancy text over every house the target may denote, else None."""
-        parts = [f"house {house!r} is occupied ({'; '.join(reasons)})"
-                 for house in houses if (reasons := self._house_reasons(house, error))]
-        if not parts:
-            return None
-        return "; ".join(parts) + "; wait until it is vacated, or set override_occupied on the approval card"
-
-    def _house_reasons(self, house: str, error) -> list[str]:
-        """Occupancy reasons; unreadable occupancy raises ``error`` (fail closed)."""
-        reader = self._house_occupancy or occupancy_reader(getattr(self.store, "config", None),
-                                                           self.store.engine)
-        try:
-            return reader(house)
-        except HouseOccupancyUnverifiable as exc:
-            if error is OpsDispatchError:
-                raise OpsDispatchError("house_occupancy_unverifiable", str(exc)) from exc
-            raise error(f"house_occupancy_unverifiable: {exc}") from exc
-
-    def _house_occupied_now(self, snapshot) -> str | None:
-        """Dispatch point of the house guard: the occupancy text, else None.
-        Unreadable occupancy raises ExecutorError and keeps the job queued."""
-        houses = house_targets(snapshot.get("spec") or {}, snapshot.get("resolved_args") or {})
-        if not houses or override_requested(snapshot.get("resolved_args") or {}):
-            return None
-        return self._occupied_houses(houses, ExecutorError)
 
     def _submit(self, job, snapshot, executor, fence=None):
         """Submit a job already moved to DISPATCHING (claim or quiesce CAS)."""
@@ -772,7 +513,7 @@ class OpsService:
         if job.quiesce_gate_id is None:
             try:
                 executor.preflight(snapshot)
-                self._check_gpu_handoff(job, snapshot)
+                self.gpu.check_handoff(job, snapshot)
             except WorkerOutdated as exc:
                 # The approved snapshot pins a worker from another commit: it can
                 # never run this job, so fail it rather than wait for the deadline.
@@ -805,7 +546,6 @@ class OpsService:
                 self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy active job has no immutable snapshot; side effects unknown")
             else:
                 snapshot = json.loads(job.invocation_snapshot_json)
-                snapshot = actions.for_snapshot(snapshot).pinned_snapshot(job, snapshot)
                 executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
                 # A dispatcher may be between claim and Docker create. A grace
                 # interval prevents a concurrent status read declaring it lost.
@@ -831,7 +571,7 @@ class OpsService:
                                 output_tail=rec.output_tail, error_text=rec.error,
                                 started_at=_timestamp(rec.started_at), finished_at=_timestamp(rec.finished_at),
                                 sequence=rec.sequence)
-                            self._release_recreated(job.id, snapshot, rec.state)
+                            self.houses.release(job.id, snapshot, rec.state)
                         self._reconcile_failing.pop(job.id, None)
                         if job.error_text and rec.state not in JOB_TERMINAL_STATES:
                             self.store.note_active_error(job.id, None)
@@ -972,6 +712,6 @@ class OpsService:
         self._reap_finished_workers()
         if self.quiesce_driver is not None:
             self.quiesce_driver.release_terminal()
-        self._settle_house_holds()
-        self._settle_gpu_hold()
+        self.houses.settle()
+        self.gpu.settle()
         return len(jobs)

@@ -356,7 +356,7 @@ def test_a_directory_or_unreadable_overlay_input_is_refused(listed, status):
 def test_the_pump_settles_holds_of_known_outcome_jobs_only(engine):
     import json
     from types import SimpleNamespace
-    from llm_bawt.ops.service import OpsService
+    from llm_bawt.ops.house_admission import HouseAdmission
 
     def snap(service):
         return json.dumps({"spec": {**APP_SPEC, "container_name": f"llm-bawt-house-{service}",
@@ -366,9 +366,8 @@ def test_the_pump_settles_holds_of_known_outcome_jobs_only(engine):
             "d" * 32: ("running", "h4")}
     for job_id, (_state, house) in jobs.items():
         assert reserve_houses(engine, lambda h: [], [house], hold_id(job_id)) is None
-    service = OpsService.__new__(OpsService)
-    service.store = SimpleNamespace(engine=engine, get_job=lambda i: SimpleNamespace(
+    store = SimpleNamespace(engine=engine, get_job=lambda i: SimpleNamespace(
         id=i, state=jobs[i][0], invocation_snapshot_json=snap(jobs[i][1])) if i in jobs else None)
-    service._settle_house_holds()
+    HouseAdmission(store).settle()
     with engine.connect() as conn:
         assert reservations(conn) == {"h3": hold_id("c" * 32), "h4": hold_id("d" * 32)}

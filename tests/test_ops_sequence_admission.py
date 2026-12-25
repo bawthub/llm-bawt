@@ -15,7 +15,8 @@ from llm_bawt.ops.executor import DockerExecutor, ExecutorError
 from llm_bawt.ops.restart_health import has_health
 from tests.ops_install_rows import SEEDS, seed_all
 from llm_bawt.ops.sequence_approval import approval_text
-from llm_bawt.ops.worker import OPS_JOB_LABEL, target_selector
+from llm_bawt.ops.job_protocol import OPS_JOB_LABEL
+from llm_bawt.ops.worker import target_selector
 from tests.test_ops_image_deploy import _rehash
 from tests.test_ops_service import FakeExecutor, _op_data
 from tests.support.stores import ops_store

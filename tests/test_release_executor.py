@@ -20,7 +20,7 @@ from llm_bawt.ops.release_executor import ReleaseExecutor
 from llm_bawt.ops.release_spec import release_request_id
 from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.ops.worker import OPS_JOB_LABEL
+from llm_bawt.ops.job_protocol import OPS_JOB_LABEL
 from llm_bawt.service.routes import ops as routes
 from tests.approval_tables import approval_store
 from tests.ops_install_rows import SEEDS

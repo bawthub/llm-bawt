@@ -4,8 +4,8 @@ The kind is the ``action`` of a catalog row's spec. Its :class:`Action` holds
 all the service knows about it: which specs and arguments are valid, what an
 approval binds, how that binding is re-checked at dispatch, what the approval
 card says, and what it does to containers. Adding a kind means adding one class
-here, plus its worker entry in :mod:`.worker` when the worker runs it (the
-worker image carries standard-library modules only, so it can't import this).
+here, plus its worker entry in :mod:`.worker` when the worker runs it (the job
+images carry standard-library modules only, so they can't import this).
 
 ``ops`` in the hooks is the :class:`~.service.OpsService` calling them. This
 module imports no executor and no guard: they import it.
@@ -23,12 +23,12 @@ from .executor_types import ExecutorError, OpsDispatchError
 from .freeze_spec import FREEZE_ACTION, FREEZE_EXECUTOR_KIND, validate_freeze_spec
 from .image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION
 from .image_spec import validate_image_spec
-from .models import EXECUTOR_DOCKER, JOB_SUCCEEDED
+from .job_protocol import atomic_json
+from .models import EXECUTOR_DOCKER, EXECUTOR_TEST_RUN, JOB_SUCCEEDED
 from .release_spec import RELEASE_ACTION, RELEASE_EXECUTOR_KIND, validate_release_spec
 from .restart_health import HEALTH_KEYS, validate_health
 from .runtime_source import valid_runtime_binding, validate_runtime_args, validate_runtime_source
-from .validation import canonical_json, display_args
-from .worker import DockerAPI, atomic_json
+from .validation import display_args
 
 
 class Action:
@@ -107,14 +107,6 @@ class Action:
     def fetch_images(self, executor, snapshot: dict) -> None:
         """Have the images its worker needs on the daemon: a worker never pulls.
         No rendering here: a queued job is preflighted on every tick."""
-
-    def pin(self, ops, job, snapshot: dict) -> str | None:
-        """What the ops process resolves once, just before the first dispatch."""
-        return None
-
-    def pinned_snapshot(self, job, snapshot: dict) -> dict:
-        """The snapshot the worker runs: the stored one plus :meth:`pin`."""
-        return snapshot
 
     def on_finished(self, engine, job, snapshot: dict) -> None:
         """Runs once the job is terminal; a failure here is only logged."""
@@ -549,6 +541,7 @@ class TestRunAction(Action):
 
     __test__ = False  # Not a pytest class.
     kind = test_run.ACTION
+    executor_kind = EXECUTOR_TEST_RUN
     starts_container = touches_container = False
     wakes_caller = True
     cancellable = True
@@ -561,33 +554,6 @@ class TestRunAction(Action):
 
     def check_args(self, spec, args):
         test_run.validate_args(spec, args)
-
-    def pin(self, ops, job, snapshot):
-        """The toolchain image's immutable ID on the Docker host, and a PASSED
-        run to reuse: same operation, catalog version, arguments and image (a
-        keyed query, not a history scan). Only succeeded jobs count."""
-        image_id = test_run.toolchain_image_id(self.docker_api(), snapshot["spec"]["toolchain_image"])
-        reuse = None
-        # A prefix can become ambiguous between requests. Only the export
-        # container sees the Git object store, so prefixes always run fresh.
-        if image_id is not None and len(snapshot["resolved_args"]["commit"]) == 40:
-            prior = ops.store.find_succeeded_job(
-                operation_slug=job.operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
-                operation_version=snapshot["operation"].get("version"), image_id=image_id)
-            if prior is not None:
-                reuse = {"job_id": prior.id, "finished_at": str(prior.finished_at),
-                         "summary": (prior.output_tail or "")[-4096:]}
-        return canonical_json({"image_id": image_id, "reuse": reuse})
-
-    @staticmethod
-    def docker_api():
-        return DockerAPI(10)
-
-    def pinned_snapshot(self, job, snapshot):
-        pin = json.loads(job.test_run_pin_json) if job.test_run_pin_json else {}
-        extra = {key: pin[name] for key, name in ((test_run.IMAGE_ID_KEY, "image_id"), (test_run.REUSE_KEY, "reuse"))
-                 if pin.get(name)}
-        return {**snapshot, **extra}
 
     def stop(self, job, snapshot, *, bot_id, reason):
         # Claimed or running: the worker owns its containers and ledger units.
