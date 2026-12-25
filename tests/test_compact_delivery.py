@@ -163,7 +163,7 @@ def test_mcp_through_real_route_and_preflight(delivery_route, monkeypatch):
         enqueued = dispatcher.store.enqueue.call_args.kwargs
         message = enqueued["payload"]["messages"][0]["content"]
         bridge = SimpleNamespace(
-            _trigger_message_ids={},
+            _trigger_message_ids={}, _app_api_url="",
             _preprocess_new_command=AsyncMock(side_effect=lambda text, **kw: text),
         )
         prepared = await prepare_send(bridge, {

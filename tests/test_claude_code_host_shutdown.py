@@ -14,6 +14,7 @@ from agent_bridge.abort_contract import HOST_SHUTDOWN
 from agent_bridge.run_contract import UNATTEMPTED, TeardownReport
 from agent_bridge.session_queue import SessionQueue
 from claude_code_bridge.bridge import ClaudeCodeBridge
+from tests.claude_bridge_parts import tool_approvals
 from tests.test_claude_code_send_boundaries import (
     CANCELLED,
     SESSION,
@@ -116,7 +117,8 @@ def _bridge(order):
     bridge = ClaudeCodeBridge.__new__(ClaudeCodeBridge)
     bridge._session_queue = SessionQueue()
     bridge._run_terminals = {}
-    bridge._command_task = bridge._cleanup_task = bridge._approval_reload_task = None
+    bridge._command_task = bridge._cleanup_task = None
+    bridge.approvals = tool_approvals()
     bridge._publisher = Mock()
     bridge._publisher.close.side_effect = lambda: order.append("publisher.close")
     return bridge

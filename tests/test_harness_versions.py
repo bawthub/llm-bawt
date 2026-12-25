@@ -17,6 +17,7 @@ from agent_bridge.houses import HouseSlot, lease_key
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt import harness_versions as hv
 from llm_bawt.houses import watcher as hw
+from tests.claude_bridge_parts import tool_approvals
 
 VERSIONS = {"schema": 1, "harness": {"claude-agent-sdk": "0.2.180"}, "claude_cli": "2.1.317",
             "image": None, "started_at": "2026-01-01T00:00:00+00:00", "instance": "h:1"}
@@ -310,7 +311,8 @@ def test_mansion_republishes_after_redis_restart_through_the_claude_listener(mon
     bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     bridge._backend_name = "claude-code"
     bridge._session_queue = None
-    bridge._approval_reload_task = SimpleNamespace(done=lambda: False)
+    bridge.approvals = tool_approvals()
+    bridge.approvals.reload_task = SimpleNamespace(done=lambda: False)
 
     try:
         asyncio.run(bridge._consume_commands(redis, "redis://x"))
@@ -355,7 +357,8 @@ def test_mansion_republishes_after_nogroup_recovery_through_the_real_reader(monk
     bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     bridge._backend_name = "claude-code"
     bridge._session_queue = None
-    bridge._approval_reload_task = SimpleNamespace(done=lambda: False)
+    bridge.approvals = tool_approvals()
+    bridge.approvals.reload_task = SimpleNamespace(done=lambda: False)
 
     try:
         asyncio.run(bridge._consume_commands(redis, "redis://x"))

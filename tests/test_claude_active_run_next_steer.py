@@ -32,6 +32,7 @@ from claude_code_bridge.active_run import (
     ClaudeActiveRun,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
+from tests.claude_bridge_parts import proxy_runs
 
 DEFAULT_QUIESCE_REQUEST = shipped_body("ops.quiesce_request")
 
@@ -986,6 +987,7 @@ async def test_abort_sweeps_only_the_stopped_run_before_cancelling_it():
 
     ops = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     ops._run_teardowns = {}
+    ops.proxy = proxy_runs()
     ops._session_queue = _Queue(_Run())
     await ops._abort_request("s", "req-1")
     assert order == ["sweep", "stop:req-1"]

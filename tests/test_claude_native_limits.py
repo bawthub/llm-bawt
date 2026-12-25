@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from claude_code_bridge.native_limits import TurnNativeLimits, limits_from_native
 from claude_code_bridge.send_result import ClaudeResultMixin
 from claude_code_bridge.send_usage import ClaudeUsageMixin, LiveUsagePublisher
+from tests.claude_bridge_parts import proxy_runs
 
 MODEL = "claude-new-model"
 NATIVE = {
@@ -19,6 +20,7 @@ SNAPSHOT = {"input_tokens": 60_000, "output_tokens": 10}
 class _Harness(ClaudeUsageMixin, ClaudeResultMixin):
     def __init__(self):
         self.events = []
+        self.proxy = proxy_runs()
 
     def _model_provider_prefix(self, _model):
         return None

@@ -163,10 +163,10 @@ def test_terminal_cause_is_bound_to_active_request_even_with_phase_tracker():
 
     harness = _ProxyHarness()
     tracker, _, _ = _tracker()
-    harness._turn_phase_trackers = {"req_1": tracker}
-    harness.publish_proxy_status("req_1", {"state": "failed", "terminal_tool_error": "typed cause"})
-    harness.publish_proxy_status("inactive", {"state": "failed", "terminal_tool_error": "wrong turn"})
-    assert harness._proxy_tool_errors == {"req_1": "typed cause"}
+    harness.proxy.phases["req_1"] = tracker
+    harness.proxy.publish_status("req_1", {"state": "failed", "terminal_tool_error": "typed cause"})
+    harness.proxy.publish_status("inactive", {"state": "failed", "terminal_tool_error": "wrong turn"})
+    assert harness.proxy.tool_errors == {"req_1": "typed cause"}
 
 
 def test_typed_tool_failure_overrides_misleading_sdk_output_cap_only_on_proxy():

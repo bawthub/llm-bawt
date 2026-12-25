@@ -11,13 +11,14 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session as SqlSession, SQLModel, create_engine
 
 from agent_bridge.events import AgentEventKind
-from claude_code_bridge.approval_ops import ClaudeApprovalMixin
+from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
 from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
 from tests.service_stub import ServiceStub
+from tests.claude_bridge_parts import tool_approvals
 
 
 @pytest.fixture
@@ -41,13 +42,14 @@ def add(store, *, live=True, question_id="t1"):
     return deadline
 
 
-class FakeBridge(ClaudeApprovalMixin, ClaudeCommandMixin):
+class FakeBridge(ClaudeToolHooksMixin, ClaudeCommandMixin):
     _backend_name = "claude-code"
     _app_api_url = "http://app"
 
     def __init__(self, store):
         self.store = store
         self._pending_question_futures = {}
+        self.approvals = tool_approvals(publish_event=self._publish_event)
         self.events = []
 
     def _publish_event(self, request_id, session_key, seq, **kwargs):
@@ -295,7 +297,7 @@ def test_timeout_claim_wins_answer_race(store, app, monkeypatch):
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -335,7 +337,7 @@ def test_timeout_arbitration_failure_defers_without_raising(store, monkeypatch, 
                 raise ConnectionError("app restarting")
             return Response()
 
-    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -357,7 +359,7 @@ def test_timeout_failure_preserves_answer_already_in_future(store, monkeypatch):
             bridge._pending_question_futures["t1"][1].set_result("answer already delivered")
             raise ConnectionError("app restarting")
 
-    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -381,7 +383,7 @@ def test_unexpected_timeout_status_does_not_hang(store, monkeypatch):
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -410,7 +412,7 @@ def test_answer_claim_wins_bridge_timeout_without_redis_delivery(store, monkeypa
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
 
     async def scenario():
         # The bridge's live wait times out only after the answer claim, so the
@@ -425,7 +427,7 @@ def test_answer_claim_wins_bridge_timeout_without_redis_delivery(store, monkeypa
             raise asyncio.TimeoutError
 
         monkeypatch.setattr(
-            "claude_code_bridge.approval_ops.asyncio",
+            "claude_code_bridge.tool_hooks.asyncio",
             SimpleNamespace(**{**vars(asyncio), "wait_for": timeout_after_claim}),
         )
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=30)

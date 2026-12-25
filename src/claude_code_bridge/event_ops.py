@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
-
 
 from agent_bridge.bridge_events import BridgeEventMixin
-from agent_bridge.events import AgentEventKind
 from agent_bridge.house_move import HOUSE_TOOL, ends_turn
 from agent_bridge.tool_images import ToolImageMixin
 from agent_bridge.content_provenance import label_mcp_output
@@ -123,88 +120,3 @@ class ClaudeEventMixin(ToolImageMixin, BridgeEventMixin):
             }}
 
         return failed
-
-    def publish_proxy_egress(self, request_id: str, capture: dict) -> None:
-        """Ship one provider-bound proxy body to the app's turn log (TASK-502).
-
-        Serialized now, because adapters may keep mutating the dict after
-        send; posted in the background so capture never delays the model call.
-        """
-        if not self._app_api_url or not self._proxy_request_sessions.get(request_id):
-            return
-        import asyncio
-        import json
-
-        seqs = self.__dict__.setdefault("_proxy_egress_seq", {})
-        seqs[request_id] = seq = seqs.get(request_id, 0) + 1
-        payload = {
-            **{k: v for k, v in capture.items() if k != "body"},
-            "request_id": request_id,
-            "seq": seq,
-            "captured_at": datetime.now(timezone.utc).isoformat(),
-            "body_json": json.dumps(capture.get("body"), ensure_ascii=False, default=str),
-        }
-        task = asyncio.get_running_loop().create_task(self._post_proxy_egress(payload))
-        pending = self.__dict__.setdefault("_proxy_egress_tasks", set())
-        pending.add(task)
-        task.add_done_callback(pending.discard)
-
-    async def _post_proxy_egress(self, payload: dict) -> None:
-        import httpx
-        from agent_bridge.shared_tls import shared_tls
-
-        try:
-            async with httpx.AsyncClient(verify=shared_tls(), timeout=30) as client:
-                resp = await client.post(
-                    f"{self._app_api_url}/v1/turn-logs/egress", json=payload,
-                )
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Proxy egress capture rejected request_id=%s: %s %s",
-                    payload["request_id"], resp.status_code, resp.text[:200],
-                )
-        except Exception:
-            logger.warning(
-                "Proxy egress capture failed request_id=%s", payload["request_id"],
-                exc_info=True,
-            )
-
-    def publish_proxy_status(self, request_id: str, status: dict) -> None:
-        """Bridge an in-process proxy status onto the active Redis run."""
-        session_key = self._proxy_request_sessions.get(request_id)
-        if not session_key:
-            logger.debug(
-                "Dropping proxy status for inactive request_id=%s", request_id
-            )
-            return
-        if status.get("state") == "provider_cost":
-            # TASK-2751: provider-reported USD per upstream request, summed
-            # per turn and applied to the result's total_cost_usd.
-            costs = self.__dict__.setdefault("_proxy_reported_costs", {})
-            costs[request_id] = costs.get(request_id, 0.0) + float(status["cost_usd"])
-            return
-        cause = status.get("terminal_tool_error")
-        if isinstance(cause, str) and cause:
-            if not hasattr(self, "_proxy_tool_errors"):
-                self._proxy_tool_errors = {}
-            self._proxy_tool_errors[request_id] = cause
-        # TASK-1074: the request's phase tracker is the single owner of turn
-        # phase; it dedups and stamps phase/since on the same event kind.
-        tracker = getattr(self, "_turn_phase_trackers", {}).get(request_id)
-        if tracker is not None:
-            tracker.on_proxy_status(status)
-            return
-        if status.get("state") == "waiting":
-            # TASK-1079: only a phase tracker can use "a new request began";
-            # alone it is a no-op signal and would overwrite real status.
-            return
-        attempt = status.get("attempt")
-        seq = int(attempt) if isinstance(attempt, int) else 0
-        self._publish_event(
-            request_id,
-            session_key,
-            seq,
-            kind=AgentEventKind.UPSTREAM_STATUS,
-            text=str(status.get("message") or "Upstream status changed."),
-            extra_raw={"upstream_status": dict(status)},
-        )

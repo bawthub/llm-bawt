@@ -32,6 +32,7 @@ from claude_code_bridge.send_request import SendRequest
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from tests.test_claude_code_send_boundaries import SESSION, _SendHarness
 from tests.publish_eval_args import split_publish_eval
+from tests.claude_bridge_parts import proxy_runs
 
 PROXY_BASE = "http://127.0.0.1:12345"
 GATEWAY = f"{PROXY_BASE}/claude-oauth"
@@ -80,7 +81,7 @@ def parent_env(monkeypatch):
 
 def _bridge() -> ClaudeStreamMixin:
     bridge = ClaudeStreamMixin()
-    bridge._proxy_base_url = PROXY_BASE
+    bridge.proxy = proxy_runs(PROXY_BASE)
     return bridge
 
 
@@ -459,7 +460,7 @@ def test_mismatched_proxy_access_path_fails_the_turn_before_the_sdk(monkeypatch,
     from claude_code_bridge.bridge import ClaudeCodeBridge
 
     harness = _SendHarness()
-    harness._proxy_base_url = PROXY_BASE
+    harness.proxy = proxy_runs(PROXY_BASE)
     harness._model_provider_prefix = ClaudeCodeBridge._model_provider_prefix
     monkeypatch.setattr("claude_code_bridge.send_handler.ClaudeSDKClient",
                         lambda **_: pytest.fail("SDK must not start"))
@@ -490,7 +491,7 @@ def test_credential_failure_offers_claude_reconnect_only_on_subscription_routes(
 def test_api_key_tripwire_reaches_the_user_as_the_turn_error(monkeypatch, parent_env):
     """Strict anthropic-api with no broker key: the turn fails, naming the fix."""
     harness = _SendHarness()
-    harness._proxy_base_url = PROXY_BASE
+    harness.proxy = proxy_runs(PROXY_BASE)
     del harness._build_sdk_env  # use the real env builder
     Sources(monkeypatch, api_key=BrokerKeyNotInstalled("503"))
     monkeypatch.setattr("claude_code_bridge.send_handler.ClaudeSDKClient",

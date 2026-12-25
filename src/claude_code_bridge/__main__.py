@@ -127,8 +127,8 @@ def main() -> None:
         proxy_server = ProxyServer(
             host="127.0.0.1",
             port=proxy_port,
-            status_callback=bridge.publish_proxy_status,
-            egress_callback=bridge.publish_proxy_egress,
+            status_callback=bridge.proxy.publish_status,
+            egress_callback=bridge.proxy.publish_egress,
         )
 
     logger.info(
@@ -148,10 +148,10 @@ def main() -> None:
         # running a bridge that can't route to its proxy when needed.
         if proxy_server is not None:
             await proxy_server.start()
-            bridge.set_proxy_base_url(proxy_server.base_url)
-            bridge.set_proxy_request_controls(
-                proxy_server.cancel_request,
-                proxy_server.clear_request,
+            bridge.proxy.connect(
+                proxy_server.base_url,
+                cancel=proxy_server.cancel_request,
+                clear_cancel=proxy_server.clear_request,
             )
             logger.info("Anthropic-compat proxy active at %s", proxy_server.base_url)
 

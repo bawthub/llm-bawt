@@ -189,7 +189,7 @@ def test_claude_redelivery_during_teardown_keeps_the_live_runs_state():
         release = asyncio.Event()
 
         async def run_send(preflight, msg_id, redis, terminal):
-            harness._proxy_request_sessions["r1"] = SESSION
+            harness.proxy.sessions["r1"] = SESSION
             await release.wait()
 
         harness._run_send = AsyncMock(side_effect=run_send)
@@ -197,10 +197,10 @@ def test_claude_redelivery_during_teardown_keeps_the_live_runs_state():
         await until(lambda: harness._run_send.await_count == 1)
         harness._session_queue._tombstones.add(SESSION, "r1")
         await harness._handle_send(_claude_fields("r1"), "send-r1-copy", harness.redis)
-        assert harness._proxy_request_sessions == {"r1": SESSION}
+        assert harness.proxy.sessions == {"r1": SESSION}
         release.set()
         await first
-        assert harness._proxy_request_sessions == {}
+        assert harness.proxy.sessions == {}
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 

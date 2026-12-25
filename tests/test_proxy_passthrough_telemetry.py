@@ -11,6 +11,7 @@ from claude_code_bridge.proxy.adapters import anthropic_passthrough
 from claude_code_bridge.proxy.adapters.zai import ZaiAdapter
 from claude_code_bridge.proxy.passthrough_telemetry import PassthroughTelemetry
 from claude_code_bridge.proxy.request_context import ProxyRequestContext
+from tests.claude_bridge_parts import proxy_runs
 
 
 def frame(kind, **fields):
@@ -288,17 +289,12 @@ def test_openrouter_usage_cost_is_captured_and_invalid_ignored(bad):
 
 
 def test_provider_reported_cost_sums_per_turn_and_overrides_session_cost():
-    from claude_code_bridge.event_ops import ClaudeEventMixin
     from claude_code_bridge.send_usage import apply_provider_reported_cost
 
-    class Bridge(ClaudeEventMixin):
-        pass
-
-    b = Bridge.__new__(Bridge)
-    b._proxy_request_sessions = {"r1": "s"}
+    proxy = proxy_runs(sessions={"r1": "s"})
     for c in (0.25, 0.5):
-        b.publish_proxy_status("r1", {"state": "provider_cost", "cost_usd": c})
-    b.publish_proxy_status("gone", {"state": "provider_cost", "cost_usd": 9})
-    out = apply_provider_reported_cost(b, "r1", {"total_cost_usd": 33.0, "input_tokens": 1})
+        proxy.publish_status("r1", {"state": "provider_cost", "cost_usd": c})
+    proxy.publish_status("gone", {"state": "provider_cost", "cost_usd": 9})
+    out = apply_provider_reported_cost(proxy, "r1", {"total_cost_usd": 33.0, "input_tokens": 1})
     assert out == {"total_cost_usd": 0.75, "cost_source": "provider_reported", "input_tokens": 1}
-    assert apply_provider_reported_cost(b, "other", {"total_cost_usd": 1.0}) == {"total_cost_usd": 1.0}
+    assert apply_provider_reported_cost(proxy, "other", {"total_cost_usd": 1.0}) == {"total_cost_usd": 1.0}

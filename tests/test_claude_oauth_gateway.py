@@ -12,6 +12,7 @@ from starlette.requests import Request
 from claude_code_bridge.proxy import claude_oauth as gateway
 from claude_code_bridge.proxy.app import create_app
 from claude_code_bridge.send_stream import ClaudeStreamMixin
+from tests.claude_bridge_parts import proxy_runs
 
 
 class BytesStream(httpx.AsyncByteStream):
@@ -269,7 +270,7 @@ def test_native_sdk_env_retains_oauth_and_model_semantics(monkeypatch, base, bro
         monkeypatch.delenv("LLM_BAWT_API_URL", raising=False)
     monkeypatch.setattr("claude_code_bridge.native_auth._get_fresh_oauth_token", lambda **_: "a")
     harness = ClaudeStreamMixin()
-    harness._proxy_base_url = base
+    harness.proxy = proxy_runs(base)
     env = harness._build_sdk_env(
         use_proxy=False, model="claude-test", subagent_model=None, force_refresh=False,
         bot_id="snark", session_key="snark:test", thread_session_id="test", request_id="test",

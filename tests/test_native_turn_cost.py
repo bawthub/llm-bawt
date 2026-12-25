@@ -23,6 +23,7 @@ from claude_code_bridge.send_usage import (
     turn_session_ledger,
 )
 from claude_code_bridge.session_ops import ClaudeSessionMixin
+from tests.claude_bridge_parts import proxy_runs
 
 MODEL = "claude-opus-4-6"
 SID = "11111111-2222-3333-4444-555555555555"
@@ -31,6 +32,7 @@ SID = "11111111-2222-3333-4444-555555555555"
 class _NativeHarness(ClaudeResultMixin, ClaudeUsageMixin):
     def __init__(self):
         self.events = []
+        self.proxy = proxy_runs()
 
     @staticmethod
     def _model_provider_prefix(_model):

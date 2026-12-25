@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, STOP_SWEEP_BOUND_S, AbortState
 from agent_bridge.bridge_shell import BridgeShell
@@ -32,27 +31,6 @@ class ClaudeCommandMixin(BridgeShell):
     GROUP_START_ID = "0"
     PRIVATE_HOME = "claude"
 
-    # The request tombstone shared with the in-process proxy.
-    _proxy_cancel_request: Callable[[str], None] | None = None
-    _proxy_clear_request: Callable[[str], None] | None = None
-
-    def set_proxy_request_controls(
-        self,
-        cancel: Callable[[str], None],
-        clear: Callable[[str], None],
-    ) -> None:
-        """Wire the request tombstone shared with the in-process proxy."""
-        self._proxy_cancel_request = cancel
-        self._proxy_clear_request = clear
-
-    def _cancel_proxy_sampling(self, request_id: str) -> None:
-        if self._proxy_cancel_request is not None:
-            self._proxy_cancel_request(request_id)
-
-    def _clear_proxy_sampling_cancel(self, request_id: str) -> None:
-        if self._proxy_clear_request is not None:
-            self._proxy_clear_request(request_id)
-
     def _command_handlers(self) -> dict:
         return {
             **super()._command_handlers(),
@@ -64,12 +42,23 @@ class ClaudeCommandMixin(BridgeShell):
         }
 
     def _on_listening(self, redis_url: str) -> None:
-        # TASK-291: subscribe to approval-policy reload broadcasts so admin
-        # edits drop the cached bundle without a restart. Best-effort.
-        if self._approval_reload_task is None or self._approval_reload_task.done():
-            self._approval_reload_task = asyncio.create_task(
-                self._approval_reload_listener(redis_url)
-            )
+        self.approvals.listen_for_reloads(redis_url)
+
+    async def _handle_approval_grant(self, fields: dict, msg_id: str, async_redis) -> None:
+        """Store a one-shot allow from an approval.grant command, then ACK."""
+        try:
+            grant_key = (fields.get("grant_key") or "").strip()
+            ttl = float(fields.get("ttl_seconds") or "600")
+            if grant_key:
+                self.approvals.grant(
+                    grant_key, ttl,
+                    session_key=(fields.get("session_key") or "").strip(),
+                    request_id=(fields.get("request_id") or "").strip(),
+                )
+        except Exception:
+            logger.exception("Failed to handle approval.grant")
+        finally:
+            await self._ack(async_redis, msg_id)
 
     async def _handle_steer(
         self, fields: dict, msg_id: str, async_redis,
@@ -208,8 +197,8 @@ class ClaudeCommandMixin(BridgeShell):
         # Look up this request's teardown before yielding; a successor may own
         # the session by the time the teardown finishes. The cancel itself is
         # by request id, so the stop sweep's await below cannot retarget it.
-        teardown = getattr(self, "_run_teardowns", {}).get(target_request_id)
-        self._cancel_proxy_sampling(target_request_id)
+        teardown = self._run_teardowns.get(target_request_id)
+        self.proxy.cancel(target_request_id)
         # TASK-3406: withdraw this run's queued user steers first, so one the
         # CLI proves never started runs as the next turn, not "uncertain".
         run = self._session_queue.get_active_client(session_key)
@@ -221,7 +210,7 @@ class ClaudeCommandMixin(BridgeShell):
                 logger.exception("stop sweep failed: session=%s request=%s", session_key, target_request_id)
         cancelled = self._session_queue.stop_request(session_key, target_request_id)
         if not cancelled:
-            self._clear_proxy_sampling_cancel(target_request_id)
+            self.proxy.clear_cancel(target_request_id)
             detail = "no_active_task"
         elif teardown is None:
             # Cancelled before the SDK client existed: nothing to tear down.

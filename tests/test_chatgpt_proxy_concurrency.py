@@ -24,6 +24,7 @@ from claude_code_bridge.proxy.request_context import (
 )
 from claude_code_bridge.proxy.routes import _proxy_iter, messages
 from claude_code_bridge.send_stream import ClaudeStreamMixin
+from tests.claude_bridge_parts import proxy_runs
 
 
 def _run(coro):
@@ -191,7 +192,7 @@ def test_custom_header_channel_carries_only_opaque_metadata() -> None:
 
 def test_sdk_env_threads_durable_identity_into_proxy_headers() -> None:
     class Harness(ClaudeStreamMixin):
-        _proxy_base_url = "http://127.0.0.1:12345"
+        proxy = proxy_runs("http://127.0.0.1:12345")
 
     env = Harness()._build_sdk_env(
         use_proxy=True,
