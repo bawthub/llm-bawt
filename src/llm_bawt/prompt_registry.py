@@ -180,6 +180,18 @@ class PromptKeyTaken(Exception):
     """A create-only prompt write found its key already taken."""
 
 
+class PromptChanged(Exception):
+    """The stored prompt is not the text the caller's edit began from."""
+
+    def __init__(self, row: PromptTemplate) -> None:
+        super().__init__("This prompt changed since you opened it, so nothing was saved.")
+        self.detail = {
+            "code": "prompt_changed", "message": str(self), "current_body": row.body,
+            "updated_by": row.updated_by,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+
+
 def stage_prompt_upsert(
     session: Session,
     *,
@@ -195,6 +207,7 @@ def stage_prompt_upsert(
     updated_by: str | None = None,
     change_note: str | None = None,
     create_only: bool = False,
+    expected_body: str | None = None,
 ) -> PromptTemplate:
     """Stage one prompt write and its version row in ``session``; never commits.
 
@@ -204,6 +217,9 @@ def stage_prompt_upsert(
     ``create_only`` raises :class:`PromptKeyTaken` instead of overwriting a row
     that appeared after the caller chose the key; a concurrent insert of the
     same key still fails on the unique constraint at commit.
+    ``expected_body`` is the text the caller's edit began from: a stored row that
+    says something else raises :class:`PromptChanged`, so an editor left open
+    never overwrites a newer save unseen.
     """
     normalized_type, normalized_id = _normalize_scope(scope_type, scope_id)
     required_vars = [str(item) for item in (required_vars or []) if str(item).strip()]
@@ -214,10 +230,12 @@ def stage_prompt_upsert(
             PromptTemplate.key == key,
             PromptTemplate.scope_type == normalized_type,
             PromptTemplate.scope_id == normalized_id,
-        )
+        ).with_for_update()
     ).first()
     if create_only and row is not None:
         raise PromptKeyTaken(key)
+    if expected_body is not None and row is not None and row.body not in (expected_body, body):
+        raise PromptChanged(row)
     # All ordinary saves express tenant intent, including title-only/no-op saves.
     # Never trust tracking metadata returned by an older client. Only the seed
     # path below may write default-management provenance.
@@ -582,6 +600,7 @@ class PromptTemplateStore(DatabaseStore):
         metadata: dict[str, Any] | None = None,
         updated_by: str | None = None,
         change_note: str | None = None,
+        expected_body: str | None = None,
     ) -> PromptTemplate:
         if self.engine is None:
             raise RuntimeError("Prompt template DB unavailable")
@@ -590,6 +609,7 @@ class PromptTemplateStore(DatabaseStore):
                 session, key=key, body=body, scope_type=scope_type, scope_id=scope_id,
                 title=title, category=category, format=format, required_vars=required_vars,
                 metadata=metadata, updated_by=updated_by, change_note=change_note,
+                expected_body=expected_body,
             )
             session.commit()
             session.refresh(row)

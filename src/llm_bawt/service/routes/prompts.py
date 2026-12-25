@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from ...prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from ...prompt_registry import (
     COMPACT_SUMMARY_KEY,
+    PromptChanged,
     PromptResolver,
     PromptTemplate,
     extract_placeholders,
@@ -416,7 +417,10 @@ def upsert_prompt(key: str, request: PromptTemplateUpsertRequest):
             metadata=request.metadata,
             updated_by=request.updated_by,
             change_note=request.change_note,
+            expected_body=request.expected_body,
         )
+    except PromptChanged as e:
+        raise HTTPException(status_code=409, detail=e.detail) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

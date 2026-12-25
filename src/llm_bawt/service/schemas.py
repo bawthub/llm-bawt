@@ -824,6 +824,8 @@ class PromptTemplateUpsertRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     updated_by: str | None = None
     change_note: str | None = None
+    # The body the edit began from; a newer stored one is a 409 `prompt_changed`.
+    expected_body: str | None = None
 
 
 class PromptTemplateValidateRequest(BaseModel):

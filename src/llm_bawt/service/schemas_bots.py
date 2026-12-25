@@ -334,6 +334,8 @@ class BotTagInstructionsRequest(BaseModel):
 
     body: str
     updated_by: str | None = None
+    # The text the edit began from; newer stored instructions are a 409 `prompt_changed`.
+    expected_body: str | None = None
 
 
 class BotTagAssignmentRemovedResponse(BaseModel):
