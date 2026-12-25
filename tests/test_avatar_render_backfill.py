@@ -1,5 +1,6 @@
 """TASK-3686: bots created without a render get one filled in afterwards."""
 
+import gzip
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
@@ -77,6 +78,9 @@ def picture_host(monkeypatch):
         def do_GET(self):  # noqa: N802
             body = b"x" * (1000 if self.path == "/big.png" else 10)
             self.send_response(200)
+            if self.path == "/packed.png":
+                body = gzip.compress(body * 100)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -101,6 +105,13 @@ def test_an_oversized_picture_is_not_downloaded_whole(picture_host, monkeypatch)
     monkeypatch.setattr(avatar, "AVATAR_SOURCE_MAX_BYTES", 10)
     assert avatar._read_image_bytes(f"{base}/big.png") is None
     assert avatar._read_image_bytes(f"{base}/ok.png") == b"x" * 10
+
+
+def test_a_compressed_picture_is_never_unpacked(picture_host):
+    """TASK-4167: it could be small on the wire and fill memory here."""
+    base, trust = picture_host
+    trust()
+    assert avatar._read_image_bytes(f"{base}/packed.png") is None
 
 
 def test_an_avatar_address_on_the_home_network_is_never_requested(picture_host, monkeypatch):

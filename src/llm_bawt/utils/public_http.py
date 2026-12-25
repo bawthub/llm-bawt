@@ -17,6 +17,17 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 
+# For a size-limited download, with ``refuse_compressed`` and raw reads: httpx
+# unpacks a compressed body before a reader can count it, so a few bytes could
+# fill memory.
+UNCOMPRESSED = {"Accept-Encoding": "identity"}
+
+
+def refuse_compressed(response: httpx.Response) -> None:
+    if response.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+        raise ValueError("The server sent a compressed file, which can't be size-checked")
+
+
 class PrivateDestination(ValueError):
     """The host isn't on the public internet, or can't be resolved."""
 

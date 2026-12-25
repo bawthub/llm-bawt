@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -30,6 +31,9 @@ def reference_host():
             body = PNG * (10 if self.path == "/big.png" else 1)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
+            if self.path == "/packed.png":
+                body = gzip.compress(PNG * 1000)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -100,6 +104,16 @@ def test_reference_fetch_enforces_size_cap(reference_host, trusted, monkeypatch)
 
     with pytest.raises(ValueError, match="limit"):
         _resolve(f"{base}/big.png")
+
+
+def test_reference_fetch_never_unpacks_a_compressed_picture(reference_host, trusted):
+    """A small download that unpacks to a huge one would pass the size cap."""
+    base, seen = reference_host
+
+    with pytest.raises(ValueError, match="compressed"):
+        _resolve(f"{base}/packed.png")
+
+    assert seen[0]["accept-encoding"] == "identity"
 
 
 @pytest.mark.parametrize("url", ["/v1/files/x", "file:///etc/passwd", "ftp://host/x.png"])

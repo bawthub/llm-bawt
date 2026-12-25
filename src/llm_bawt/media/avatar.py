@@ -22,7 +22,7 @@ import urllib.request
 
 import httpx
 
-from ..utils.public_http import public_transport
+from ..utils.public_http import UNCOMPRESSED, public_transport, refuse_compressed
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +99,8 @@ def is_fetched(avatar: str) -> bool:
 
 def _image_client() -> httpx.Client:
     """Reaches public addresses only, so an avatar can't read a device at home (TASK-4167)."""
-    return httpx.Client(transport=public_transport(), timeout=_FETCH_TIMEOUT, follow_redirects=True)
+    return httpx.Client(transport=public_transport(), headers=UNCOMPRESSED,
+                        timeout=_FETCH_TIMEOUT, follow_redirects=True)
 
 
 def _read_image_bytes(value: str) -> bytes | None:
@@ -114,8 +115,9 @@ def _read_image_bytes(value: str) -> bytes | None:
             with _image_client() as http, http.stream("GET", value) as resp:
                 if resp.status_code != 200:
                     return None
+                refuse_compressed(resp)
                 data = b""
-                for chunk in resp.iter_bytes():
+                for chunk in resp.iter_raw():
                     data += chunk
                     if len(data) > AVATAR_SOURCE_MAX_BYTES:
                         log.warning("avatar: image at %r is over the size limit", value[:80])
