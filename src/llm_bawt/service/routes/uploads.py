@@ -84,7 +84,6 @@ from ...media.asset_kinds import (
     kind_for_mime,
     normalize_mime,
 )
-from ..dependencies import get_profile_manager, get_service
 from ..http_errors import internal_error
 from ..request_body import capped_route
 from .service_auth import web_user
@@ -580,26 +579,6 @@ def _serve_variant(
     return Response(content=data, media_type=mime, headers=headers)
 
 
-def _names_only_bots_use() -> list[str]:
-    """Bot slugs that name no person, so an attachment owned by one is that bot's.
-
-    An owner ID doesn't say which it is. A picture a bot shows someone is theirs
-    and also an ``agent_attachment``, but then they have a conversation here,
-    profile or not.
-    """
-    from sqlalchemy import text
-
-    from ...bots import BotManager
-    from ...profiles import EntityType
-
-    config = get_service().config
-    profiles = get_profile_manager(config)
-    people = {person.entity_id for person in profiles.list_profiles(EntityType.USER)}
-    with profiles.engine.connect() as conn:
-        people.update(conn.execute(text("SELECT DISTINCT user_id FROM sessions")).scalars())
-    return [bot.slug for bot in BotManager(config).list_bots() if bot.slug not in people]
-
-
 @router.get("/v1/uploads")
 def list_assets(
     q: str = Query(default="", max_length=200),
@@ -613,7 +592,7 @@ def list_assets(
 ):
     """The media library; deletion remains owner-scoped.
 
-    A signed-in person sees their own files and the bots', not other people's.
+    A signed-in person sees their own files and those with no owner.
     No S3 credentials or raw blob listing are exposed.
     """
     from ...media.serializers import asset_row_to_attachment_dict, public_urls
@@ -626,8 +605,7 @@ def list_assets(
     if since and until and since >= until:
         raise HTTPException(status_code=422, detail="'since' must be before 'until'")
     page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
-                           since=since, until=until, owner=signed_in,
-                           bots=_names_only_bots_use() if signed_in else ())
+                           since=since, until=until, owner=signed_in)
     page["items"] = [
         {**asset_row_to_attachment_dict(row),
          "source": row["source"], "owner_user_id": row.get("owner_user_id"),

@@ -20,7 +20,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from collections.abc import Collection
 from datetime import datetime
 from typing import Any, Optional
 
@@ -306,12 +305,12 @@ class MediaAssetStore:
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
         since: datetime | None = None, until: datetime | None = None,
-        owner: str | None = None, bots: Collection[str] = (),
+        owner: str | None = None,
     ) -> dict[str, Any]:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
-        With ``owner``, only that person's files, those with no owner and the
-        attachments ``bots`` made as themselves are listed or counted.
+        With ``owner``, only their files and those with no owner are listed or
+        counted. Bots' own files are left out: an owner ID doesn't prove it is a bot.
 
         Bound parameters and literal substring matching keep filenames containing
         SQL LIKE wildcards searchable. An image description matches when it holds
@@ -354,11 +353,8 @@ class MediaAssetStore:
             clauses.append("created_at < :until")
             params["until"] = until
         if owner is not None:
-            names = {f"bot{i}": bot for i, bot in enumerate(bots)}
-            made = (f" OR (source = 'agent_attachment' AND owner_user_id IN ({', '.join(f':{n}' for n in names)}))"
-                    if names else "")
-            clauses.append(f"(owner_user_id IS NULL OR owner_user_id = :owner{made})")
-            params.update(names, owner=owner)
+            clauses.append("(owner_user_id IS NULL OR owner_user_id = :owner)")
+            params["owner"] = owner
         where = " WHERE " + " AND ".join(clauses)
         with self.engine.connect() as conn:
             totals = conn.execute(text(
