@@ -71,8 +71,8 @@ def test_commit_request_and_ignore_reach_the_edit(store):  # noqa: F811
                                        turn_ids=["t", "t-other"]) == ("s", 1)
 
 
-def test_hidden_trigger_is_flagged_under_the_turns_own_bot_id():
-    from llm_bawt.service.routes.turn_logs import _hidden_trigger_ids
+def test_hidden_messages_are_flagged_under_the_turns_own_bot_id():
+    from llm_bawt.service.routes.turn_logs import _hidden_message_ids
 
     # ANY(array) is PostgreSQL-only; the stub keeps the id translation under test.
     seen = {}
@@ -82,12 +82,12 @@ def test_hidden_trigger_is_flagged_under_the_turns_own_bot_id():
         def __exit__(self, *_): return False
         def execute(self, _sql, params):
             seen.update(params)
-            return SimpleNamespace(all=lambda: [(STORED, "m1")])
+            return SimpleNamespace(all=lambda: [(STORED, "m1"), (STORED, "r2")])
 
-    turns = [SimpleNamespace(bot_id=SLUG, trigger_message_id=m) for m in ("m1", "m2")]
-    hidden = _hidden_trigger_ids(SimpleNamespace(engine=SimpleNamespace(connect=Conn)), turns)
+    turns = [SimpleNamespace(bot_id=SLUG, trigger_message_id=f"m{n}", assistant_message_id=f"r{n}") for n in (1, 2)]
+    hidden = _hidden_message_ids(SimpleNamespace(engine=SimpleNamespace(connect=Conn)), turns)
     assert seen["bots"] == [STORED]
-    assert hidden == {(SLUG, "m1")}
+    assert hidden == {(SLUG, "m1"), (SLUG, "r2")}
 
 
 def test_trigger_author_is_found_under_the_turns_own_bot_id():
