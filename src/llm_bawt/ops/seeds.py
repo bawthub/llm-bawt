@@ -949,7 +949,7 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
                  "focused": [{"name": "test-focused", "targets": ["test-focused"], "postgres": "private-socket",
                               "tests_var": "NODES", "memory_mb": 4096, "cpus": 4},
                              {"name": "rules", "targets": ["test-rules"], "postgres": "private-socket",
-                              "memory_mb": 4096, "cpus": 4, "warn_only": True}]},
+                              "memory_mb": 3072, "cpus": 4, "warn_only": True}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
         {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,

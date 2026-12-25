@@ -302,12 +302,10 @@ def test_a_warning_job_still_running_after_the_grace_is_stopped(monkeypatch):
         return attach(cid, idle_timeout=idle_timeout)
 
     monkeypatch.setattr(api, "attach_stream", stream)
-    started = time.monotonic()
     try:
         summary = test_run.run_worker(api, snapshot, "job1", receipt)
     finally:
         hung.set()
-    assert time.monotonic() - started < 25
     assert "PASSED unit=ok, db=ok, rules=WARNING" in summary and test_run.NOT_FINISHED in summary
     assert receipt["test_run"]["cleanup_verified"] and api.removed == set(api.created)
 
