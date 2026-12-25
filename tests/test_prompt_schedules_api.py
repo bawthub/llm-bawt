@@ -70,6 +70,25 @@ def test_round_trip_revision_pause_resume_cancel(client):
     assert client.post(url+"/resume?user=test").status_code == 409
 
 
+def test_every_change_is_published_and_reads_and_refusals_are_not(client, monkeypatch):
+    published = []
+
+    async def record(user, identifier):
+        published.append((user, identifier))
+
+    monkeypatch.setattr(routes, "publish_change", record)
+    item = create(client)
+    url = f"/v1/prompt-schedules/{item['id']}"
+    assert client.patch(url+"?user=test", json={"expected_revision": 1, "name": "Updated"}).status_code == 200
+    assert client.post(url+"/pause?user=test").status_code == 200
+    assert client.delete(url+"?user=test").status_code == 200
+    changes = [("test", None), *[("test", item["id"])] * 3]
+    assert published == changes
+    assert client.get(url+"?user=test").status_code == 200
+    assert client.patch(url+"?user=test", json={"expected_revision": 1, "name": "Stale"}).status_code == 409
+    assert published == changes
+
+
 def test_disabled_create_and_update_clear_due_pointer(client):
     paused = create(client, payload(enabled=False))
     assert paused["lifecycle"] == "paused" and paused["next_run_at"] is None

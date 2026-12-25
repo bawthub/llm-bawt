@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from llm_bawt.bot_access import BotAccessError
@@ -30,10 +30,12 @@ async def publish_change(user, identifier):
         logging.getLogger(__name__).warning("Schedule change event unavailable", exc_info=True)
 
 
-async def notify_mutations(request: Request, background: BackgroundTasks):
+async def notify_mutations(request: Request):
     yield
+    # This runs after the response and its background tasks, so a task added
+    # here would never run: publish directly.
     if request.method in {"POST", "PATCH", "DELETE"} and request.url.path.rsplit("/", 1)[-1] not in {"preview", "resolve-local"}:
-        background.add_task(publish_change, owner(request.query_params.get("user")), request.path_params.get("identifier"))
+        await publish_change(owner(request.query_params.get("user")), request.path_params.get("identifier"))
 
 
 router = APIRouter(prefix="/v1/prompt-schedules", tags=["Prompt schedules"],
