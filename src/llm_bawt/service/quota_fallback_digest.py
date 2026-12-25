@@ -99,8 +99,8 @@ def record_after_followup(ctx) -> bool:
         store = ctx.svc._turn_log_store
         return write_digest(store, failed_turn_id=failed_turn_id,
                             followup_row=store.get_turn(ctx.turn_log_id),
-                            reply=str(ctx.full_response_holder[0] or ""),
-                            tool_details=ctx.tool_call_details_holder)
+                            reply=str(ctx.progress.text or ""),
+                            tool_details=ctx.progress.tool_calls)
     except Exception:
         log.exception("Quota fallback digest failed for %s", getattr(ctx, "turn_log_id", "?"))
         return False

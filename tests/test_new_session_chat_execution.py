@@ -157,7 +157,7 @@ def test_claimed_chat_stream_uses_shared_finalizer_and_app_confirmation(monkeypa
     finalized = []
 
     def finalize(finalizer, *, prepared_messages):
-        finalized.append((finalizer.ctx.full_response_holder[0], prepared_messages))
+        finalized.append((finalizer.ctx.progress.text, prepared_messages))
 
     monkeypatch.setattr(TurnStreamFinalizer, "_finalize", finalize)
     request = _claimed(_request().model_copy(update={

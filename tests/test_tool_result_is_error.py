@@ -10,6 +10,7 @@ from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.loop import ToolLoop
 from llm_bawt.tools.parser import ToolCall, format_tool_result, tool_result_is_error
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
+from tests.support.turn_context import turn_context
 
 ERROR = format_tool_result("time", None, error="clock unavailable")
 OK = format_tool_result("time", "12:00")
@@ -85,11 +86,7 @@ def test_native_stream_flags_failed_tool_end(monkeypatch):
         profile_manager=None, search_client=None, ha_native_client=None,
         model_lifecycle=None, config=object(), user_id="u", bot_id="b",
     )
-    ctx = SimpleNamespace(
-        llm_bawt=llm, cancel_event=Event(), loop=object(), chunk_queue=object(),
-        turn_log_id="t", trigger_message_id="m", bot_id="b", user_id="u",
-        tool_call_details_holder=[], tool_context_holder=[""],
-    )
+    ctx = turn_context(llm_bawt=llm, is_agent_backend=False)
     items = list(NativeToolStream(ctx).stream([Message(role="user", content="time?")], {}))
     end = [i for i in items if isinstance(i, dict) and i["event"] == "tool_result"]
     assert [e["is_error"] for e in end] == [True]

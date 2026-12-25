@@ -22,6 +22,7 @@ from llm_bawt.service.system_prompt_pin import (
     pin_move_reason,
     prompt_sha256,
 )
+from tests.support.turn_context import turn_context
 
 PINNED = "pinned prompt"
 PIN = {"turn_id": "turn-pin", "sha256": prompt_sha256(PINNED)}
@@ -163,7 +164,7 @@ class _Client:
 
 
 def _ctx(binding=None, reset=None, prompt="hi"):
-    return SimpleNamespace(
+    return turn_context(
         svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())),
         bot_id="byte", user_prompt=prompt, bridge_reset_action=reset,
         thread_binding=binding if binding is not None else {
@@ -502,7 +503,7 @@ def test_bare_reset_stores_its_render_with_the_skill_facts(monkeypatch):
     assert mark["render"]["text"] == "<rc>\n\nbase" and mark["render"]["sections"] == WM
     assert mark["render"]["injected_skills"] == ["agent-system", "llm-bawt"]
     assert mark["skills"] == SEVERAL_FACTS
-    assert ctx.reset_skill_facts == SEVERAL_FACTS
+    assert ctx.progress.reset_skill_facts == SEVERAL_FACTS
     kwargs = pin_mod.pin_backend_kwargs(ctx, None, agent=True)
     assert kwargs[pin_mod.RESET_SKILLS_KWARG] == SEVERAL_FACTS
 
@@ -512,7 +513,7 @@ def test_bare_reset_forwards_no_facts_the_store_did_not_record(monkeypatch):
     ctx = _skill_ctx(*SEVERAL)
     apply_session_pin(ctx, _Client(), _messages(), turn_id="t")
     assert marks[0]["skills"] == SEVERAL_FACTS
-    assert getattr(ctx, "reset_skill_facts", None) is None
+    assert ctx.progress.reset_skill_facts is None
     assert pin_mod.RESET_SKILLS_KWARG not in pin_mod.pin_backend_kwargs(ctx, None, agent=True)
 
 
@@ -526,7 +527,7 @@ def test_bare_reset_without_a_render_claims_no_skills(monkeypatch):
     ctx = _skill_ctx(*SEVERAL)
     assert apply_session_pin(ctx, _Broken(), _messages(), turn_id="t")[1] is None
     assert (marks[0]["render"], marks[0]["skills"]) == (None, None)
-    assert getattr(ctx, "reset_skill_facts", None) is None
+    assert ctx.progress.reset_skill_facts is None
 
 
 def test_reset_follow_up_records_its_own_renders_skills(monkeypatch):
@@ -538,7 +539,7 @@ def test_reset_follow_up_records_its_own_renders_skills(monkeypatch):
     apply_session_pin(ctx, _Client(), _messages(), turn_id="turn-new")
     assert marks == []
     assert recorded == [{"session_id": "successor", "facts": {**SEVERAL_FACTS, "turn_id": "turn-new"}}]
-    assert ctx.reset_skill_facts == SEVERAL_FACTS
+    assert ctx.progress.reset_skill_facts == SEVERAL_FACTS
     assert captured["use_reset_render"] is False  # it pins its own render, which it names
 
 
@@ -556,7 +557,7 @@ def test_reset_records_an_empty_render_but_never_an_unknown_one(monkeypatch):
 
 def test_ordinary_turns_forward_no_reset_facts():
     ctx = _skill_ctx(*SEVERAL, reset=None)
-    ctx.reset_skill_facts = SEVERAL_FACTS  # stale facts never ride a non-reset turn
+    ctx.progress.reset_skill_facts = SEVERAL_FACTS  # stale facts never ride a non-reset turn
     assert pin_mod.RESET_SKILLS_KWARG not in pin_mod.pin_backend_kwargs(ctx, None, agent=True)
 
 
@@ -570,4 +571,4 @@ def test_reset_skill_record_failure_fails_open(monkeypatch):
     ctx = _skill_ctx(["x"], [("x", 1)], reset="reset_follow_up")
     messages = _messages()
     assert apply_session_pin(ctx, _Client(), messages, turn_id="t") == (messages, None)
-    assert len(resolved) == 1 and getattr(ctx, "reset_skill_facts", None) is None
+    assert len(resolved) == 1 and ctx.progress.reset_skill_facts is None

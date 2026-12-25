@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from rich.console import Console
 from rich.logging import RichHandler
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session
 
 from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
 from agent_bridge.events import AgentEvent, AgentEventKind
@@ -21,13 +21,14 @@ from llm_bawt.agent_backends import agent_bridge
 from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.turn_abort import abort_turn
 from llm_bawt.service.turn_execution import TurnExecution, turn_executions
-from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
+from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol, protocol_reservation_fields
 from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_termination import TurnAbortCoordinator
+from llm_bawt.service.turn_stream_context import TurnProgress
 from tests import virtual_clock
-from tests.sqlite_support import fast_sqlite_engine
+from tests.support.turn_context import stream_worker, turn_log_store
 from tests.test_turn_terminal_protocol import current_lease, end_turn, insert_turn
 
 # Hang guard for waits on this test's own threads: a broken path fails here
@@ -37,11 +38,8 @@ HANG_GUARD_S = 10.0
 
 @pytest.fixture
 def store(tmp_path):
-    engine = fast_sqlite_engine(tmp_path / "turns.db", check_same_thread=False)
-    SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
+    store = turn_log_store(tmp_path / "turns.db")
+    engine = store.engine
     with Session(engine) as session:
         for i, name in enumerate(("A", "B")):
             insert_turn(engine, id=name, bot_id="test", user_id="operator", expired_owner=False,
@@ -284,52 +282,16 @@ def test_abort_during_command_publication_is_sent_after_chat_send(store, monkeyp
     assert order == ["send", "abort"]
 
 
-def _real_native_worker(store, monkeypatch, stream):
-    """The real TurnStreamWorker over a native ``stream``, ending through its lease."""
-    from dataclasses import fields
-    from llm_bawt.service.turn_stream_context import TurnStreamContext
-    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context, lease_worker
-
-    ctx = TurnStreamContext(**{field.name: None for field in fields(TurnStreamContext)})
-    for key, value in vars(finalizer_context(store, monkeypatch)).items():
-        setattr(ctx, key, value)
-    ctx.turn_log_id = "A"
-    owner = execution(store, agent=False)
-    ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, False
-    ctx.done_event = threading.Event()
-    ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
-    ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
-                                  tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
-    ctx.llm_bawt = SimpleNamespace(
-        bot=SimpleNamespace(tts_mode=False, uses_tools=False),
-        client=SimpleNamespace(model_definition={"type": "test"}, stream_raw=stream),
-        prepare_messages_for_query=lambda *a, **kw: [],
-        _get_generation_kwargs=lambda: {},
-    )
-    ctx.full_response_holder = [""]
-    ctx.bot_id = "test"
-    ctx.loop = SimpleNamespace(call_soon_threadsafe=lambda fn, value: fn(value))
-    chunks, events = [], []
-    ctx.chunk_queue = SimpleNamespace(put_nowait=chunks.append)
-    # To the queue it is given: a late worker of another test ends into its own.
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.put_nowait(value))
-    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", lambda self, event: events.append(event))
-    return TurnStreamWorker(ctx), ctx, owner, chunks, events
-
-
 def test_non_voice_optimized_worker_keeps_visual_markdown_and_emits_clean_audio(store, monkeypatch):
     from llm_bawt.bots import StreamingTTSScrubber, should_scrub_for_tts
 
     raw = "## **Hello**\n\nSee [docs](https://example.com)."
     def stream(*args, **kwargs):
         yield raw
-    worker, ctx, _, chunks, events = _real_native_worker(store, monkeypatch, stream)
+    worker, ctx, chunks, events = stream_worker(store, monkeypatch, stream, execution(store, agent=False))
     ctx.llm_bawt.bot.voice_optimized = False
-    ctx.tts_scrub = should_scrub_for_tts(ctx.llm_bawt.bot)
-    ctx.tts_scrubber = StreamingTTSScrubber() if ctx.tts_scrub else None
+    assert should_scrub_for_tts(ctx.llm_bawt.bot)
+    ctx.tts_scrubber = StreamingTTSScrubber()
     worker._stream_to_queue()
     assert "".join(event["delta"] for event in events if event["_type"] == "text_delta") == raw
     speech = [event for event in events if event["_type"] == "tts_delta"]
@@ -367,7 +329,8 @@ def test_real_native_worker_finalizes_within_the_grace_and_stop_confirms_it(stor
             pytest.fail("continued native model after Stop")
         finally:
             closed.append(True)
-    worker, ctx, owner, chunks, events = _real_native_worker(store, monkeypatch, stream)
+    owner = execution(store, agent=False)
+    worker, ctx, chunks, events = stream_worker(store, monkeypatch, stream, owner)
     thread = threading.Thread(target=worker._stream_to_queue)
     thread.start()
     try:
@@ -406,7 +369,7 @@ def test_stop_from_inside_the_workers_own_stream_settles_on_the_fallback_and_kee
             pytest.fail("continued native model after Stop")
         finally:
             closed.append(True)
-    worker, ctx, _, chunks, events = _real_native_worker(store, monkeypatch, stream)
+    worker, ctx, chunks, events = stream_worker(store, monkeypatch, stream, execution(store, agent=False))
     worker._stream_to_queue()
     assert results == ["aborted:worker_unfinalized"]
     stop = json.loads(store.get_turn("A").request_json)["user_stop"]
@@ -416,41 +379,15 @@ def test_stop_from_inside_the_workers_own_stream_settles_on_the_fallback_and_kee
 
 def test_agent_worker_carries_the_bridge_abort_cause_to_the_turn_row(store, monkeypatch):
     """TASK-1231B: the worker's turn_cancelled branch passes the bridge's cause on."""
-    from dataclasses import fields
     from agent_bridge.abort_contract import HOST_SHUTDOWN
     from llm_bawt.delivery.retry import restart_abort_cause
-    from llm_bawt.service.turn_stream_context import TurnStreamContext
-    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context, lease_worker
 
-    ctx = TurnStreamContext(**{field.name: None for field in fields(TurnStreamContext)})
-    for key, value in vars(finalizer_context(store, monkeypatch)).items():
-        setattr(ctx, key, value)
-    ctx.turn_log_id = "A"
-    owner = execution(store)
-    ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, True
-    ctx.done_event = threading.Event()
-    ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    lease_worker(ctx, store, owner, monkeypatch, lambda event: None)
-    ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
-                                  tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
     def stream(*args, **kwargs):
         yield "partial"
         yield {"event": "turn_cancelled", "abort_cause": HOST_SHUTDOWN}
-    ctx.llm_bawt = SimpleNamespace(
-        bot=SimpleNamespace(tts_mode=False, uses_tools=False),
-        client=SimpleNamespace(model_definition={"type": "test"}, stream_raw=stream),
-        prepare_messages_for_query=lambda *a, **kw: [],
-        _get_generation_kwargs=lambda: {},
-    )
-    ctx.full_response_holder = [""]
-    ctx.bot_id = "test"
-    ctx.loop = SimpleNamespace(call_soon_threadsafe=lambda fn, value: fn(value))
-    ctx.chunk_queue = SimpleNamespace(put_nowait=lambda value: None)
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: None)
-    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", lambda self, event: None)
-    TurnStreamWorker(ctx)._stream_to_queue()
+
+    worker, *_ = stream_worker(store, monkeypatch, stream, execution(store))
+    worker._stream_to_queue()
     row = store.get_turn("A")
     assert (row.status, row.end_reason) == ("aborted", "aborted")
     assert restart_abort_cause(row) == HOST_SHUTDOWN
@@ -464,7 +401,7 @@ def test_native_stop_closes_iterator_without_draining_remaining_reply(store, mon
     owner = execution(store, agent=False)
     closed = []
     delivered = []
-    response = [""]
+    progress = TurnProgress()
     def source():
         try:
             yield "partial"
@@ -476,8 +413,8 @@ def test_native_stop_closes_iterator_without_draining_remaining_reply(store, mon
     loop = SimpleNamespace(call_soon_threadsafe=lambda fn, value: fn(value))
     queue = SimpleNamespace(put_nowait=delivered.append)
     assert consume_stream_chunks(source(), cancel_event=owner.cancel_event, loop=loop,
-                                 chunk_queue=queue, full_response_holder=response, stop_on_cancel=True)
-    assert delivered == ["partial"] and response == ["partial"] and closed == [True]
+                                 chunk_queue=queue, progress=progress, stop_on_cancel=True)
+    assert delivered == ["partial"] and progress.text == "partial" and closed == [True]
     stopped = store.get_turn("A")
     assert (stopped.status, stopped.end_reason) == ("aborted", "aborted")
     assert json.loads(stopped.request_json)["user_stop"]["bridge_state"] == "worker_unfinalized"

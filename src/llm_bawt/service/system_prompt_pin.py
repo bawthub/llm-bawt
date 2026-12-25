@@ -320,7 +320,7 @@ def pin_backend_kwargs(ctx, decision: PinDecision | None, *, agent: bool) -> dic
     injected = held_injected_skills(decision, ctx)
     if injected:
         kwargs[INJECTED_SKILLS_KWARG] = list(injected)
-    reset_skills = getattr(ctx, "reset_skill_facts", None)
+    reset_skills = ctx.progress.reset_skill_facts
     if reset_skills is not None and ctx.bridge_reset_action:
         kwargs[RESET_SKILLS_KWARG] = dict(reset_skills)
     return kwargs
@@ -392,7 +392,7 @@ def _record_reset_skills(ctx, *, session_id: str, turn_id: str) -> None:
     """Record a reset follow-up's injected skills for the /new receipt (TASK-1750).
 
     The follow-up is itself the new session's first model turn, so its
-    render is what the session gets. ``ctx.reset_skill_facts`` is set only
+    render is what the session gets. ``ctx.progress.reset_skill_facts`` is set only
     once the facts are stored, so the bridge ack and the receipt agree.
     """
     facts = fresh_injected_skill_facts(ctx)
@@ -405,7 +405,7 @@ def _record_reset_skills(ctx, *, session_id: str, turn_id: str) -> None:
             SystemPromptPinStore(ctx.svc._turn_log_store.engine).record_reset_skills,
             session_id=session_id, facts={**facts, "turn_id": turn_id},
         ):
-            ctx.reset_skill_facts = facts
+            ctx.progress.reset_skill_facts = facts
     except Exception:
         logger.warning("reset skill facts not recorded for session %s turn %s",
                        session_id, turn_id, exc_info=True)
@@ -442,7 +442,7 @@ def _mark_bare_reset(ctx, client, base: str, *, session_id: str, turn_id: str,
         )
         return
     if isinstance(mark, ResetMark) and mark.skills_recorded:
-        ctx.reset_skill_facts = facts
+        ctx.progress.reset_skill_facts = facts
 
 
 def apply_session_pin(

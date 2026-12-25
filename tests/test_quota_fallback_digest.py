@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace
 
 from llm_bawt.service import quota_fallback_digest as qd
+from tests.support.turn_context import turn_context
 
 
 class _Msg:
@@ -21,9 +22,9 @@ def test_digest_is_bounded_and_rendered_in_order():
 
 
 def _ctx(prompt="hello", thread="th1"):
-    return SimpleNamespace(user_prompt=prompt, bot_id="b1", user_id="u1", turn_log_id="t9",
-                           thread_binding={"thread_session_id": thread} if thread else None,
-                           svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())))
+    return turn_context(user_prompt=prompt, turn_log_id="t9",
+                        thread_binding={"thread_session_id": thread} if thread else None,
+                        svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())))
 
 
 def test_claim_is_thread_scoped_and_skipped_without_a_thread(monkeypatch):
@@ -78,10 +79,9 @@ def _followup(status="completed", metadata=None):
                             engine=SimpleNamespace(begin=lambda: _Conn(sink)))
     record = SimpleNamespace(metadata=metadata if metadata is not None else {"quota_fallback_of": "t1"})
     disp = SimpleNamespace(store=SimpleNamespace(get=lambda _id: record))
-    ctx = SimpleNamespace(
-        request=SimpleNamespace(inter_bot_delivery_id="d1"), turn_log_id="t2",
-        svc=SimpleNamespace(_turn_log_store=store, _inter_bot_dispatcher=disp),
-        full_response_holder=["fixed it"], tool_call_details_holder=[])
+    ctx = turn_context(
+        request=SimpleNamespace(inter_bot_delivery_id="d1"), turn_log_id="t2", text="fixed it",
+        svc=SimpleNamespace(_turn_log_store=store, _inter_bot_dispatcher=disp))
     return ctx, sink
 
 

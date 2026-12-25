@@ -34,12 +34,10 @@ def durable_rig(native_rig, monkeypatch):
     ])
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend", lambda: None)
     coordinator = ToolEventCoordinator(engine)
-    rig.ctx._tool_event_coordinator = coordinator
-    rig.ctx.tool_start_persist_failures = 0
-    rig.ctx.publish_lock = asyncio.Lock()
+    rig.ctx.tool_event_coordinator = coordinator
     async def publish(_bot, _user, event):
         rig.events.append(event)
-    rig.ctx._redis_sub = SimpleNamespace(publish_tool_event=publish)
+    rig.ctx.redis_sub = SimpleNamespace(publish_tool_event=publish)
     publisher = TurnStreamPublishMixin()
     publisher.ctx = rig.ctx
     monkeypatch.setattr(
@@ -119,7 +117,7 @@ def test_start_persistence_failure_is_logged_counted_and_never_blocks_tools(
 ):
     rig = durable_rig
     if not redis_enabled:
-        rig.ctx._redis_sub = None
+        rig.ctx.redis_sub = None
     failure = Mock(side_effect=RuntimeError("timeline unavailable"))
     monkeypatch.setattr(rig.coordinator.store, "save_start", failure)
     warning = Mock()
@@ -128,7 +126,7 @@ def test_start_persistence_failure_is_logged_counted_and_never_blocks_tools(
     requests = _requests(rig, outputs)
     assert list(rig.stream.stream(rig.messages, {})) == ["Completed"]
     assert rig.executor.execute.call_count == failure.call_count == 2
-    assert rig.ctx.tool_start_persist_failures == warning.call_count == 2
+    assert rig.ctx.progress.tool_start_persist_failures == warning.call_count == 2
     assert [call.args[-1] for call in warning.call_args_list] == [1, 2]
     assert all(call.kwargs["exc_info"] for call in warning.call_args_list)
     assert [m.content for m in requests[1] if m.role == "tool"] == outputs
@@ -160,4 +158,4 @@ def test_end_storage_failure_keeps_exact_continuation_and_bounded_unavailable_ev
     assert end["result_meta"]["available"] is False
     assert end["result_meta"]["record_id"] is None
     assert "tool_result_payload" not in end
-    assert rig.ctx.tool_start_persist_failures == 0
+    assert rig.ctx.progress.tool_start_persist_failures == 0

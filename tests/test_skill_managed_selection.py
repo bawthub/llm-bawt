@@ -27,6 +27,7 @@ from agent_bridge.skill_selection import (
 from llm_bawt.models.message import Message
 from llm_bawt.service import system_prompt_pin as pin_mod
 from llm_bawt.service.system_prompt_pin import PinDecision, apply_session_pin, pin_backend_kwargs
+from tests.support.turn_context import turn_context
 
 MANIFEST = {"harness": "claude-code", "manifest_sha": "a" * 64, "injected": [],
             "entries": [{"ref": "alpha", "mode": "available", "source": "ambient"},
@@ -201,7 +202,7 @@ def _resolution(manifest):
 
 
 def _ctx(resolution=None):
-    return SimpleNamespace(
+    return turn_context(
         svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())),
         bot_id="fixture-one", user_prompt="hi", bridge_reset_action=None,
         thread_binding={"thread_session_id": "sess", "thread_resume_id": "resume"},

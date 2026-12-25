@@ -6,17 +6,17 @@ from types import SimpleNamespace
 
 from llm_bawt.service.openai_stream import openai_stream
 from llm_bawt.service.turn_handle import TurnHandle
+from tests.support.turn_context import replaced_by_newer_message, turn_context
 
 
 def _turn(*items, agent=True, voice=False, replaced=False, **handle):
     queue = asyncio.Queue()
     for item in items:
         queue.put_nowait(item)
-    context = SimpleNamespace(
+    context = turn_context(
         chunk_queue=queue, is_agent_backend=agent, bot_id="nova", turn_log_id="turn-1",
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
-        animation_holder=[None], _upstream_model=["upstream"], full_response_holder=["Half"],
-        model_failure=None, replaced=replaced,
+        upstream_model="upstream", text="Half", **(replaced_by_newer_message() if replaced else {}),
     )
     return TurnHandle("alias", context=context, **handle)
 

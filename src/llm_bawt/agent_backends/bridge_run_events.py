@@ -122,7 +122,7 @@ class RunEventTranslator:
 
     def _reasoning_delta(self, event) -> list[StreamItem]:
         # Model reasoning ("thinking"), as a dict item and NOT a str, so
-        # downstream text accumulation (full_response_holder) never sees it
+        # downstream text accumulation (progress.text) never sees it
         # and it cannot leak into the saved message. It does not count as
         # answer text or as first-token latency (TASK-301).
         if not event.text:

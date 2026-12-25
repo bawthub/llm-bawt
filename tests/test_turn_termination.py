@@ -184,33 +184,6 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
     assert rpc.await_count == 1
 
 
-def finalizer_context(store, monkeypatch, *, partial="partial"):
-    svc = SimpleNamespace(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {},
-                          _extract_agent_backend_tool_calls=lambda **kwargs: [],
-                          _after_turn_ended=lambda **kwargs: None)
-    ctx = SimpleNamespace(svc=svc, turn_log_id="turn", bridge_reset_action=None, timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.append(value))
-    return ctx
-
-
-def lease_worker(ctx, store, owner, monkeypatch, publish):
-    """Give *ctx* the lease its admission would hold, and publish each ending it wins to *publish*."""
-    row = store.get_turn(owner.turn_id)
-    ctx.terminal_follower = TerminalFollower(
-        TurnTerminalProtocol(store),
-        FollowerLease(row.id, row.follower_owner, row.follower_lease_until, row.assistant_message_id), owner)
-    ctx.terminal_history_session_id = row.history_session_id
-
-    def project(protocol, turn_id, subscriber, loop, *, publish_lock=None):
-        snapshot = json.loads(store.get_turn(turn_id).terminal_snapshot_json)
-        if snapshot["tts_tail"]:
-            publish(snapshot["tts_tail"])
-        publish(snapshot["completion"])
-
-    monkeypatch.setattr(
-        "llm_bawt.service.turn_terminal_finalize.project_execution_terminal_from_worker", project)
-
-
 def test_response_and_error_logging_treat_markup_as_literal(monkeypatch):
     from llm_bawt.service import logging as logging_module
     from rich.logging import RichHandler

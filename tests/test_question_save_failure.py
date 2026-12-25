@@ -10,6 +10,7 @@ from llm_bawt.service import turn_stream_publish
 from llm_bawt.service.chat_pending_questions import PendingQuestionStore
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.utils.error_text import StoreUnavailable
+from tests.support.turn_context import turn_context
 
 CHUNK = {"tool_use_id": "q1", "tool_name": "AskUserQuestion", "arguments": {"questions": []},
          "provider": "claude-code"}
@@ -39,9 +40,8 @@ def ask(monkeypatch):
     def run(failures):
         store, events = Questions(failures), []
         publisher = turn_stream_publish.TurnStreamPublishMixin()
-        publisher.ctx = SimpleNamespace(
-            svc=SimpleNamespace(_pending_question_store=store), _await_handled=set(), bot_id="bot",
-            user_id="user", question_id_holder=[None], trigger_message_id="m1", turn_log_id="turn-1")
+        publisher.ctx = turn_context(
+            svc=SimpleNamespace(_pending_question_store=store), trigger_message_id="m1")
         publisher._publish_event_direct = events.append
         shown = publisher._persist_publish_await(CHUNK)
         return shown, publisher.ctx, store, [event["_type"] for event in events]
@@ -51,15 +51,15 @@ def ask(monkeypatch):
 
 def test_a_brief_outage_is_retried_and_the_form_is_shown(ask):
     shown, ctx, store, events = ask(failures=2)
-    assert shown is True and ctx.question_id_holder == ["q1"]
+    assert shown is True and ctx.progress.question_id == "q1"
     assert store.calls == ["save"] * 3 + ["supersede"]
     assert events == ["tool_await_resolved", "tool_await_result"]
 
 
 def test_an_unsaved_question_shows_no_form_and_keeps_the_older_one(ask):
     shown, ctx, store, events = ask(failures=99)
-    assert shown is False and ctx.question_id_holder == [None]
-    assert ctx.question_save_failed is True
+    assert shown is False and ctx.progress.question_id == None
+    assert ctx.progress.question_save_failed is True
     assert "supersede" not in store.calls and events == []
 
 
@@ -83,6 +83,5 @@ def test_only_a_known_live_answer_clears_the_question(row, answered):
         return row
 
     finalizer = TurnStreamFinalizer.__new__(TurnStreamFinalizer)
-    finalizer.ctx = SimpleNamespace(svc=SimpleNamespace(_pending_question_store=SimpleNamespace(get=get)),
-                                    turn_log_id="turn-1")
+    finalizer.ctx = turn_context(svc=SimpleNamespace(_pending_question_store=SimpleNamespace(get=get)))
     assert finalizer._answered_live("q1") is answered

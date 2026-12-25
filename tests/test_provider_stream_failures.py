@@ -8,6 +8,8 @@ from openai import APIConnectionError
 
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
+from llm_bawt.service.model_failure import ModelFailure
+from tests.support.turn_context import running_turn, stream_worker, turn_log_store
 
 
 def _openai(monkeypatch, *, partial=False, wrapped=False):
@@ -125,58 +127,27 @@ def test_responses_completed_text_control():
 
 
 @pytest.mark.parametrize("superseded", [False, True])
-def test_worker_records_partial_text_and_disconnect(monkeypatch, superseded):
-    """Exercise the real consumer and error handler without booting a worker."""
-    import ast
-    import inspect
-    import logging
-    import time
-    from threading import Event
-
-    from llm_bawt.service import turn_stream_worker
-    from llm_bawt.service.chat_stream_worker import consume_stream_chunks
-
+def test_worker_records_partial_text_and_disconnect(monkeypatch, tmp_path, superseded):
     client, failure = _openai(monkeypatch, partial=True)
-    source = ast.parse(inspect.getsource(turn_stream_worker))
-    handler = next(node for node in ast.walk(source)
-                   if isinstance(node, ast.ExceptHandler)
-                   and any(isinstance(call, ast.Attribute) and call.attr == "terminal_error_text"
-                           for call in ast.walk(node)))
-    body = ast.parse("consume()").body
-    harness = ast.parse("def run():\n    pass\n")
-    harness.body[0].body = [ast.Try(body=body, handlers=[handler], orelse=[], finalbody=[])]
-    ast.fix_missing_locations(harness)
-    holder = [""]
-    queued = []
-    queue = NS(put_nowait=queued.append)
-    loop = NS(call_soon_threadsafe=lambda callback, item: callback(item))
-    cancel = Event()
-    service = NS()
+    monkeypatch.setattr("llm_bawt.service.turn_stream_worker.explain_model_failure",
+                        lambda _bawt, error: ModelFailure("Model", f"explained: {error}"))
+    store = turn_log_store(tmp_path / "turns.db")
+    owner = running_turn(store, agent=False)
 
-    def consume():
+    def stream(*_args, **_kwargs):
         try:
-            consume_stream_chunks(client.stream_with_tools([]), cancel_event=cancel,
-                                  loop=loop, chunk_queue=queue, full_response_holder=holder)
+            yield from client.stream_with_tools([])
         except Exception:
             if superseded:
-                cancel.set()  # A newer message arrived while this one waited.
+                owner.cancel_event.set()  # A newer message arrived while this one waited.
             raise
 
-    ctx = NS(execution=None, model_failure=None, llm_bawt=NS(bot=None, client=None, config=None))
-    scope = dict(consume=consume, ctx=ctx, self=service,
-                 explain_model_failure=lambda _bawt, error: f"explained: {error}",
-                 _turn_was_aborted=lambda: False, cancelled_holder=[False],
-                 cancel_event=cancel, loop=loop, chunk_queue=queue,
-                 put_queue_item_threadsafe=turn_stream_worker.put_queue_item_threadsafe,
-                 time=time, timing_holder=[None], is_agent_backend=False,
-                 client_error_text=turn_stream_worker.client_error_text,
-                 turn_log_id="fixture-turn", full_response_holder=holder,
-                 _usage_so_far=lambda: None, log=logging.getLogger(__name__))
-    exec(compile(harness, turn_stream_worker.__file__, "exec"), scope)
-    scope["run"]()
-    assert queued == ["Partial answer"] + ([] if superseded else [failure])
-    # TASK-3843: the saved reply names the cause either way.
-    assert ctx.model_failure == f"explained: {failure}"
-    # The ending saves what this leaves behind.
-    assert holder == ["Partial answer"]
-    assert ctx.terminal_error_text
+    worker, _ctx, chunks, _events = stream_worker(store, monkeypatch, stream, owner)
+    worker._stream_to_queue()
+
+    assert chunks == ["Partial answer", *([] if superseded else [failure]), None]
+    row = store.get_turn("A")
+    assert (row.status, row.end_reason) == ("error", "upstream_error")
+    # TASK-3843: the saved reply keeps the partial text and names the cause either way.
+    assert row.response_text.startswith("Partial answer\n\n") and f"explained: {failure}" in row.response_text
+    assert row.error_text == str(failure)

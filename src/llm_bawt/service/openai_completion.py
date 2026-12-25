@@ -43,17 +43,17 @@ async def openai_completion(
         return turn.receipt
     failure = await turn.wait()
     ctx = turn.context
-    cancelled = bool(ctx.cancelled_holder[0])
+    cancelled = bool(ctx.progress.cancelled)
     if not cancelled:
         _raise_if_failed(ctx, failure)
 
-    text = ctx.full_response_holder[0] or ""
+    text = ctx.progress.text or ""
     if ctx.replaced and not text.strip():
         raise ReplyReplaced()
     # As when streaming: an agent's asterisks are markdown, not emotes.
     if getattr(ctx.llm_bawt.bot, "voice_optimized", False) and not ctx.is_agent_backend:
         text = strip_emotes(text)
-    usage = _usage(ctx.token_usage_holder[0], request, text)
+    usage = _usage(ctx.progress.token_usage, request, text)
     log.llm_response(text, tokens=usage.completion_tokens)
     return ChatCompletionResponse(
         model=turn.model,
@@ -88,13 +88,13 @@ def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:
     if ctx.execution is not None and ctx.execution.detached_exit:
         # The app is shutting down; the next process finishes this turn.
         raise FailedModelReply("The server is restarting; the reply will be in the chat history")
-    if ctx.model_failure is not None:
-        raise FailedModelReply(ctx.model_failure.message) from failure
-    if failure is not None and not ctx.timing_holder[0]:
+    if ctx.progress.model_failure is not None:
+        raise FailedModelReply(ctx.progress.model_failure.message) from failure
+    if failure is not None and not ctx.progress.started_at:
         raise failure
     if failure is not None:
         raise FailedModelReply(client_error_text(failure, "Turn failed", "Reply interrupted")) from failure
-    if ctx.terminal_error_text:
-        raise FailedModelReply(without_bridge_detail(ctx.terminal_error_text))
-    if ctx.empty_response and not ctx.full_response_holder[0]:
+    if ctx.progress.terminal_error_text:
+        raise FailedModelReply(without_bridge_detail(ctx.progress.terminal_error_text))
+    if ctx.progress.empty_response and not ctx.progress.text:
         raise FailedModelReply(EMPTY_RESPONSE_ERROR)

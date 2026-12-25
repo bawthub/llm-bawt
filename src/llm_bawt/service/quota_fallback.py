@@ -195,12 +195,12 @@ def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
     (``FallbackReconcilePump``) admits it once proof arrives.
     """
     try:
-        if getattr(ctx, "terminal_error_code", None) != USAGE_EXHAUSTED or cancelled:
+        if ctx.progress.terminal_error_code != USAGE_EXHAUSTED or cancelled:
             return None
         svc = ctx.svc
         row = svc._turn_log_store.get_turn(ctx.turn_log_id)
         return enqueue_for_turn(row, dispatcher=getattr(svc, "_inter_bot_dispatcher", None),
-                                config=svc.config, tool_details=ctx.tool_call_details_holder,
+                                config=svc.config, tool_details=ctx.progress.tool_calls,
                                 cancelled=cancelled,
                                 engine=getattr(svc._turn_log_store, "engine", None))
     except Exception:
