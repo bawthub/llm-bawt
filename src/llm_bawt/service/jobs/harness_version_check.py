@@ -1,4 +1,4 @@
-"""Weekly agent-harness version check (TASK-1975).
+"""Daily agent-harness version check (TASK-1975).
 
 Compares the harness packages pinned in ``docker/agent-bridge-constraints.txt``
 with their latest PyPI releases. When any pin is behind, it keeps exactly one
@@ -111,7 +111,7 @@ def collect(client: httpx.Client, pins: dict[str, str]) -> list[dict[str, Any]]:
 
 def describe(behind: list[dict[str, Any]]) -> str:
     lines = [
-        "The weekly harness version check found newer releases than the pins in "
+        "The daily harness version check found newer releases than the pins in "
         "`docker/agent-bridge-constraints.txt`:",
         "",
     ]
