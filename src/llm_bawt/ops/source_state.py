@@ -184,6 +184,8 @@ PRODUCT_ENV = {
     # lock: 0/false would let `uv run` resolve afresh, so they stay refused.
     "UV_COMPILE_BYTECODE": lambda v, _m: v in ("0", "1", "true", "false"),
     "UV_LOCKED": lambda v, _m: v in ("1", "true"),
+    # `uv run` executes the Python it finds here: the image's own, never a mount's.
+    "UV_PYTHON_INSTALL_DIR": _outside,
     # TASK-2134 (agent bridge): uv's cache on the dev filesystem so task
     # worktree venvs reflink instead of copying. Exactly this path: it sits on
     # the bridge's writable data mount, beside venvs and source the bots can

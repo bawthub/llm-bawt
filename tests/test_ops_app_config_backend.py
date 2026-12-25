@@ -408,6 +408,7 @@ def _plan(image_env, env=None):
 
 @pytest.mark.parametrize("entry", ["UV_COMPILE_BYTECODE=0", "UV_COMPILE_BYTECODE=1", "UV_COMPILE_BYTECODE=true",
                                    "UV_COMPILE_BYTECODE=false", "UV_LOCKED=1", "UV_LOCKED=true",
+                                   "UV_PYTHON_INSTALL_DIR=/opt/uv-python",
                                    "HOSTNAME=0.0.0.0", "HOSTNAME=backend.local", "HOSTNAME="])
 def test_the_backend_image_env_is_product_env(entry):
     assert _plan(["PATH=/usr/bin", entry])["classification"]["opaque_env"] == sorted(SPEC["env_names"])
@@ -415,7 +416,9 @@ def test_the_backend_image_env_is_product_env(entry):
 
 @pytest.mark.parametrize("entry", ["UV_LOCKED=0", "UV_LOCKED=false", "UV_LOCKED=", "UV_COMPILE_BYTECODE=yes",
                                    "HOSTNAME=a b", "HOSTNAME=$(id)", "UV_INDEX_URL=https://x.example/simple",
-                                   "UV_FROZEN=1", "UV_PROJECT_ENVIRONMENT=/tmp/v"])
+                                   "UV_FROZEN=1", "UV_PROJECT_ENVIRONMENT=/tmp/v",
+                                   "UV_PYTHON_INSTALL_DIR=", "UV_PYTHON_INSTALL_DIR=python",
+                                   "UV_PYTHON_INSTALL_DIR=/app/bawthub/python", "UV_PYTHON_INSTALL_DIR=/app"])
 def test_lock_dropping_and_other_uv_settings_still_refuse(entry):
     with pytest.raises(SourceStateError):
         _plan(["PATH=/usr/bin", entry])
