@@ -45,7 +45,7 @@ def test_a_list_read_after_a_change_is_newer_than_its_event(env, monkeypatch):  
 
 
 def test_private_files_are_announced_to_nobody(env, events, monkeypatch):  # noqa: F811
-    monkeypatch.setattr("llm_bawt.service.private_attachments.bot_is_private", lambda bot: bot == "quiet")
+    monkeypatch.setattr("llm_bawt.sessions.private_attachments.bot_is_private", lambda bot: bot == "quiet")
     for params in ({"made_by": "quiet"}, {"session_id": env.session(True)}):
         env.store.delete(env.add(**params).json()["asset_id"])
     assert events == []
