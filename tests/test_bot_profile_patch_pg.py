@@ -42,6 +42,18 @@ def test_description_saves_and_reloads_without_changing_the_prompt(api, descript
     assert api.store.get(BOT).description == description
 
 
+def test_every_profile_column_is_in_the_change_log_or_left_out_on_purpose():
+    """Audit F140: ``secondary_endpoint_id`` was added without either."""
+    from llm_bawt.bot_profile_changes import AUDITED_FIELDS
+    from llm_bawt.runtime_settings import BotProfile
+
+    not_edits = {"id", "slug", "last_session_id", "created_via", "created_at", "updated_at"}
+    derived = {"avatar_render"}
+    own_endpoint = {"nextcloud_config"}  # holds a secret; saved by its own route
+    left_out = not_edits | derived | own_endpoint
+    assert set(BotProfile.__table__.columns.keys()) == set(AUDITED_FIELDS) | left_out
+
+
 @pytest.mark.parametrize("backend, harness", [
     ("claude-code", "claude-code"), ("codex", "codex"), (None, "chat"),
 ])
