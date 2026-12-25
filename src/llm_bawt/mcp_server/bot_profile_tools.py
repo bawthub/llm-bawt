@@ -40,9 +40,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from typing import Any
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.task_turn_context import TaskTurnContextError
@@ -54,7 +54,7 @@ from .task_association import current_task_turn_context
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 _REASON_MAX = 1000
 

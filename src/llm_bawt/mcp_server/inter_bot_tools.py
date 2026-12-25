@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.bot_tags import BehaviorTag
@@ -36,7 +37,7 @@ from .task_api import path_id
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
-_APP_BASE_URL = "http://localhost:8642"
+_APP_BASE_URL = app_url()
 # bots_deliveries_list is a bounded diagnostic list (TASK-1239).
 _DELIVERY_LIST_DEFAULT_LIMIT = 10
 _DELIVERY_LIST_MAX_LIMIT = 50

@@ -33,7 +33,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.media.serializers import public_urls
 
-from .attachment_tools import _uploads_base
+from llm_bawt.service_urls import web_url
 from .registry import mcp
 from .tool_access import Access
 from .task_images import ImageRefError, parse_image_ref
@@ -101,7 +101,7 @@ def _read_source(asset_id: str) -> bytes:
 async def _fetch_task_upload(path: str) -> bytes:
     """A task-UI upload from BawtHub's internal serve route (no sign-in there)."""
     async with httpx.AsyncClient(verify=shared_tls(), timeout=60.0, follow_redirects=False) as client:
-        resp = await client.get(f"{_uploads_base()}{path}")
+        resp = await client.get(f"{web_url()}{path}")
     if resp.status_code == 404:
         raise PdfConvertError(f"no stored upload at {path}")
     if resp.status_code != 200:

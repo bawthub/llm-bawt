@@ -11,11 +11,12 @@ Logs carry the push id and an HTTP status or error type, never the pushed text.
 from __future__ import annotations
 
 import logging
-import os
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
+
+from ..service_urls import internal_url
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +25,9 @@ HISTORY_PATH = "/internal/notifications"
 _TIMEOUT = httpx.Timeout(5.0)
 
 
-def bell_base_url() -> str:
-    return (os.getenv("BAWTHUB_NOTIFICATIONS_INTERNAL_URL")
-            or os.getenv("BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL")
-            or "http://frontend-prod:3002").rstrip("/")
-
-
 def bell_http() -> httpx.AsyncClient:
     from llm_bawt.bawthub_auth import service_auth
-    return httpx.AsyncClient(verify=shared_tls(), base_url=bell_base_url(), timeout=_TIMEOUT, auth=service_auth())
+    return httpx.AsyncClient(verify=shared_tls(), base_url=internal_url(), timeout=_TIMEOUT, auth=service_auth())
 
 
 def delivered(result: str) -> bool:

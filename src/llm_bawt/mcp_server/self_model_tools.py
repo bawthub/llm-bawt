@@ -31,12 +31,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 from typing import Any, Literal
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import app_url
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
 from .bot_profile_api import http_error, read_profile, write_profile
@@ -45,7 +45,7 @@ from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 # Harnesses whose bots can move between each other via the server-side heal in
 # ``_validate_model_endpoint``; the picker offers the union for the same reason.
 _HARNESS_OPTIONS: dict[str, tuple[str, ...]] = {

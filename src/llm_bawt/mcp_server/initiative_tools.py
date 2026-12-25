@@ -7,12 +7,12 @@ scope; an unreadable tag snapshot refuses every write.
 from __future__ import annotations
 
 import asyncio
-import os
 from typing import Any, Literal
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import internal_url
 from ..bawthub_auth import service_auth
 from ..bot_tags import BotTags, TagSnapshot
 from .registry import mcp
@@ -21,9 +21,7 @@ from ..task_turn_context import require_conversation_authority
 from .task_association import current_task_turn_context
 from .task_api import path_id
 
-_INTERNAL_URL = os.getenv(
-    "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL", "http://frontend-prod:3002"
-).rstrip("/")
+_INTERNAL_URL = internal_url()
 
 
 def _run(tags: TagSnapshot) -> dict[str, Any]:

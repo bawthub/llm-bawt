@@ -59,7 +59,6 @@ Result payload
 from __future__ import annotations
 
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -68,6 +67,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from llm_bawt.service_urls import internal_url
 from ..http_errors import safe_error_text
 
 logger = logging.getLogger(__name__)
@@ -178,8 +178,7 @@ def collect_local_references(
 
 def _bawthub_url() -> str:
     # BawtHub's internal API (service token), as task associations use.
-    base = os.getenv("BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL", "http://frontend-prod:3002").rstrip("/")
-    return base + BAWTHUB_REFERENCES_PATH
+    return internal_url() + BAWTHUB_REFERENCES_PATH
 
 
 def parse_bawthub_references(payload: Any) -> tuple[set[str], int]:

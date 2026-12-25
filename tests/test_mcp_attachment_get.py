@@ -122,7 +122,7 @@ def test_fetch_uses_internal_base_and_rejects_non_images(monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(attachment_tools.httpx, "AsyncClient",
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    monkeypatch.setenv("BAWTHUB_UPLOADS_INTERNAL_URL", "http://internal:1/")
+    monkeypatch.setenv("LLM_BAWT_TASK_API_URL", "http://internal:1/")
     assert _run(attachment_tools._fetch_task_upload(SERVE)) == PNG
     assert seen == ["http://internal:1" + SERVE]
     with pytest.raises(ImageRefError):

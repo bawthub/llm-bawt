@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import threading
 import time
@@ -168,11 +167,10 @@ def board_rows(*, fresh: bool = False) -> list[dict]:
     import httpx
 
     from .bawthub_auth import service_auth
-    from .utils.config import DEFAULT_TASK_API_URL
+    from .service_urls import web_url
 
-    base = os.getenv("LLM_BAWT_TASK_API_URL", DEFAULT_TASK_API_URL)
     resp = httpx.get(
-        f"{base}/api/tasks/board",
+        f"{web_url()}/api/tasks/board",
         params={"view": "status", "rows": "active", "updated": "all"},  # no limit: every row
         auth=service_auth(), timeout=FRESH_BOARD_TIMEOUT_SECONDS if fresh else BOARD_TIMEOUT_SECONDS,
     )

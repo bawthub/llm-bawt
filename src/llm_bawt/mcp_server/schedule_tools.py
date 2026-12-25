@@ -26,7 +26,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Annotated, Any, Literal
@@ -34,6 +33,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
@@ -45,7 +45,7 @@ from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 _MISFIRE_GRACE_S = 604800
 _NAME_CHARS = 60

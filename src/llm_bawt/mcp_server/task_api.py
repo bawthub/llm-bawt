@@ -7,7 +7,6 @@ small and reuse one HTTP/error contract.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -17,13 +16,13 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
-from llm_bawt.utils.config import DEFAULT_TASK_API_URL
+from llm_bawt.service_urls import web_url
 
 from .inter_bot_sender import signed_actor
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = os.getenv("LLM_BAWT_TASK_API_URL", DEFAULT_TASK_API_URL)
+BASE_URL = web_url()
 API_PREFIX = "/api/tasks"
 TIMEOUT = 30.0
 

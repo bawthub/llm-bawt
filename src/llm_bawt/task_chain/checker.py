@@ -28,15 +28,14 @@ escalation, restore and event wake is also written to the card's activity.
 from __future__ import annotations
 
 import fnmatch
-import json
 import logging
-import os
 from collections.abc import Callable
 from functools import partial
 from typing import Any
 
 from sqlalchemy import text
 
+from ..service_urls import web_url
 from ..assigned_cards_notice import board_rows
 from ..bot_tags.capabilities import COORDINATE as COORDINATOR_CAPABILITY
 from ..bot_tags.grants import capability_holders
@@ -110,12 +109,6 @@ _SUCCEEDED_JOBS = text("""
 
 # -- BawtHub task API ------------------------------------------------------------
 
-def _task_api() -> str:
-    from ..utils.config import DEFAULT_TASK_API_URL
-
-    return os.getenv("LLM_BAWT_TASK_API_URL", DEFAULT_TASK_API_URL)
-
-
 def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
     """Record ``kind`` on the card's activity. Never raises: the notice already went."""
     import httpx
@@ -123,7 +116,7 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
     from ..bawthub_auth import service_auth
 
     try:
-        resp = httpx.post(f"{_task_api()}/api/tasks/tasks/{task_ref}/activity",
+        resp = httpx.post(f"{web_url()}/api/tasks/tasks/{task_ref}/activity",
                           json={"type": kind, "meta": meta}, auth=service_auth(),
                           headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                           timeout=BOARD_TIMEOUT_SECONDS)
@@ -138,7 +131,7 @@ def block_card(task_ref: str, reason: str) -> None:
 
     from ..bawthub_auth import service_auth
 
-    resp = httpx.patch(f"{_task_api()}/api/tasks/tasks/{task_ref}",
+    resp = httpx.patch(f"{web_url()}/api/tasks/tasks/{task_ref}",
                        json={"status": "BLOCKED", "blockedReason": reason}, auth=service_auth(),
                        headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                        timeout=BOARD_TIMEOUT_SECONDS)

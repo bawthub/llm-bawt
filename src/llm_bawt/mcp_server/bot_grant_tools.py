@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from typing import Any
 
+from llm_bawt.service_urls import app_url
 from ..task_turn_context import TASK_TURN_CONTEXT_HEADER
 from .registry import mcp
 from .tool_access import Access
@@ -26,7 +26,7 @@ from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 
 

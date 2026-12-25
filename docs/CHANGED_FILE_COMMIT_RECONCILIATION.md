@@ -34,7 +34,7 @@ the conversation query; all visible turn cards share its evidence.
 
 ## Deployment boundary
 
-- App setting: `BAWTHUB_COMMIT_EVIDENCE_URL`, default `http://frontend-prod:3002`.
+- App setting: `BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL`, BawtHub's internal listener, default `http://frontend-prod:3002`.
 - BawtHub setting: `CHANGED_FILES_CAPTURE_ROOTS`, colon-separated mount roots;
   defaults to `/home/bridge/dev:~/dev` in
   `frontend/server/routes/changed-file-evidence.ts`. Additional host roots belong

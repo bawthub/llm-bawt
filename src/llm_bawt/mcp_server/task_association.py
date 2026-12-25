@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from contextvars import ContextVar, Token
 from typing import Any
 
@@ -13,6 +12,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from agent_bridge.mcp_call_context import MCP_REQUEST_CONTEXT_HEADER
 
+from llm_bawt.service_urls import internal_url
 from ..bawthub_auth import service_auth
 from ..task_refs import short_task_ref
 from ..task_turn_context import (
@@ -29,10 +29,7 @@ logger = logging.getLogger(__name__)
 
 _HEADER_BYTES = TASK_TURN_CONTEXT_HEADER.lower().encode("ascii")
 _REQUEST_CONTEXT_HEADER_BYTES = MCP_REQUEST_CONTEXT_HEADER.lower().encode("ascii")
-_INTERNAL_URL = os.getenv(
-    "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL",
-    "http://frontend-prod:3002",
-).rstrip("/")
+_INTERNAL_URL = internal_url()
 _TIMEOUT = 10.0
 _current_capability: ContextVar[str | None] = ContextVar(
     "task_turn_context_capability",

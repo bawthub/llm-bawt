@@ -7,8 +7,8 @@ urllib. Rather than threading a header through each one, a process calls
 ``host:port`` is an app address, and to nothing else, so the key never leaves
 for a third-party host. A header the caller already set is left alone.
 
-App addresses: the built-ins below plus ``LLM_BAWT_API_KEY_HOSTS``
-(comma-separated ``host:port``). Installing is idempotent; with no key file the
+App addresses: the built-ins below, ``LLM_BAWT_APP_BASE_URL`` and
+``LLM_BAWT_API_KEY_HOSTS`` (comma-separated ``host:port``). Installing is idempotent; with no key file the
 hook adds nothing.
 """
 from __future__ import annotations
@@ -29,6 +29,9 @@ _installed = False
 
 def app_hosts() -> frozenset[str]:
     extra = {h.strip().lower() for h in (os.environ.get(HOSTS_ENV) or "").split(",") if h.strip()}
+    own = urlsplit((os.environ.get("LLM_BAWT_APP_BASE_URL") or "").strip())
+    if own.hostname:
+        extra.add(_hostport(own.scheme, own.hostname, own.port))
     return BUILTIN_HOSTS | extra
 
 
