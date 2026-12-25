@@ -10,12 +10,35 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from llm_bawt.media.object_store import BlobBackendUnavailable
+from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service.http_errors import install_error_handlers, internal_error
+from llm_bawt.service.routes import turn_logs
 from llm_bawt.service.session_lifecycle import bridge_reset
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.utils.error_text import StoreUnavailable, client_error_text, note_fallback, store_errors
 from llm_bawt.utils.history import HistoryManager
+
+
+@pytest.mark.parametrize("call", [
+    lambda b: b.get_message_by_id("m1"), lambda b: b.ignore_message_by_id("m1"),
+    lambda b: b.restore_ignored_messages(), lambda b: b.stats(),
+], ids=["look up", "forget", "restore", "stats"])
+def test_a_message_call_during_an_outage_is_not_a_missing_message(call) -> None:
+    backend = PostgreSQLMessageMixin()
+    backend.engine, backend.bot_id = create_engine("sqlite://"), "bot-a"
+    backend._messages_table_name, backend._forgotten_table_name = "missing", "missing_too"
+    with pytest.raises(StoreUnavailable):
+        call(backend)
+
+
+@pytest.mark.parametrize("read", [
+    lambda store: turn_logs._live_tool_call_counts(store, ["t1"]),
+    lambda store: turn_logs._turn_responses(store, [SimpleNamespace(id="t1")]),
+], ids=["tool counts", "responses"])
+def test_a_turn_never_lists_unreadable_work_as_none(read) -> None:
+    with pytest.raises(StoreUnavailable):
+        read(SimpleNamespace(engine=create_engine("sqlite://")))
 
 
 @store_errors("read the things")

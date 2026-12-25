@@ -13,6 +13,7 @@ from llm_bawt.memory.message_store import MESSAGE_STATE_COLUMNS
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.utils.error_text import StoreUnavailable
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
 pytestmark = pytest.mark.integration
@@ -135,5 +136,6 @@ def test_failed_forget_changes_nothing(backend, monkeypatch):
     before = _state(backend, backend._messages_table_name, mid)
     # A broken forgotten table makes the single move statement fail.
     monkeypatch.setattr(backend, "_forgotten_table_name", "forgotten_messages_p_missing")
-    assert backend.ignore_message_by_id(mid) is False
+    with pytest.raises(StoreUnavailable):
+        backend.ignore_message_by_id(mid)
     assert _state(backend, backend._messages_table_name, mid) == before

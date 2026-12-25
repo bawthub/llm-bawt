@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import text
 
 from ..message_authorship import AuthorReference
+from ..utils.error_text import store_errors
 from .read_scope import not_private_sql
 from .message_store import SessionOwnerConstraint, SessionOwnerDenied
 
@@ -280,6 +281,7 @@ class PostgreSQLMessageMixin:
         with self.engine.begin() as conn:
             return len(conn.execute(sql, params).fetchall())
 
+    @store_errors("look up the message")
     def get_message_by_id(
         self,
         message_id: str,
@@ -323,22 +325,19 @@ class PostgreSQLMessageMixin:
         match, wanted = (("id LIKE :id", f"{message_id}%") if len(message_id) < 36
                          else ("id = :id", message_id))
         with self.engine.connect() as conn:
-            try:
-                target = conn.execute(text(f"{select_sql}{match}{visible} LIMIT 1"),
-                                      {**scope, "id": wanted}).mappings().first()
-                if target is None:
-                    return None
-                if before == 0 and after == 0:
-                    return to_dict(target)
-                return {
-                    "before": neighbours(conn, target, count=before, op="<", order="DESC")[::-1],
-                    "message": to_dict(target),
-                    "after": neighbours(conn, target, count=after, op=">", order="ASC"),
-                }
-            except Exception as e:
-                logger.error(f"Failed to get message {message_id}: {e}")
+            target = conn.execute(text(f"{select_sql}{match}{visible} LIMIT 1"),
+                                  {**scope, "id": wanted}).mappings().first()
+            if target is None:
                 return None
+            if before == 0 and after == 0:
+                return to_dict(target)
+            return {
+                "before": neighbours(conn, target, count=before, op="<", order="DESC")[::-1],
+                "message": to_dict(target),
+                "after": neighbours(conn, target, count=after, op=">", order="ASC"),
+            }
 
+    @store_errors("forget the message")
     def ignore_message_by_id(self, message_id: str, *, user_id: str | None = None) -> bool:
         """Move a specific message to the forgotten table by its ID.
         
@@ -357,12 +356,7 @@ class PostgreSQLMessageMixin:
         else:
             where = f"id = :id{owner}"
             params["id"] = message_id
-        try:
-            forgotten = self._forget_where(where, params)
-        except Exception as e:
-            logger.error(f"Failed to forget message {message_id}: {e}")
-            return False
-        if not forgotten:
+        if not self._forget_where(where, params):
             logger.debug(f"Message {message_id} not found")
             return False
         logger.debug(f"Forgot message {message_id}")
@@ -415,6 +409,7 @@ class PostgreSQLMessageMixin:
 
         return " AND " + history_owner_clause(params, bot_id=self.bot_id, user_id=user_id), params
 
+    @store_errors("restore the messages")
     def restore_ignored_messages(self, *, user_id: str | None = None) -> int:
         """Restore forgotten messages back to the messages table.
         
@@ -441,16 +436,12 @@ class PostgreSQLMessageMixin:
             SELECT {cols} FROM moved
             RETURNING id
         """)
-        try:
-            with self.engine.begin() as conn:
-                restored = len(conn.execute(sql, params).fetchall())
-                kept = conn.execute(
-                    text(f"SELECT COUNT(*) FROM {self._forgotten_table_name} WHERE TRUE{owner}"),
-                    params,
-                ).scalar() or 0
-        except Exception as e:
-            logger.error(f"Failed to restore messages: {e}")
-            return 0
+        with self.engine.begin() as conn:
+            restored = len(conn.execute(sql, params).fetchall())
+            kept = conn.execute(
+                text(f"SELECT COUNT(*) FROM {self._forgotten_table_name} WHERE TRUE{owner}"),
+                params,
+            ).scalar() or 0
         if kept:
             logger.warning(
                 f"Kept {kept} forgotten messages whose ids are already in history"
@@ -504,38 +495,30 @@ class PostgreSQLMessageMixin:
             for row in reversed(rows)
         ]
 
-
+    @store_errors("count the messages")
     def stats(self, *, authority=None) -> dict:
         """Caller-scoped message counts for this bot's partition."""
         from .ownership import NO_MEMORY_AUTHORITY
 
         ownership = (authority or NO_MEMORY_AUTHORITY).scope(self.bot_id)
         with self.engine.connect() as conn:
-            try:
-                msg_row = conn.execute(text(f"""
-                    SELECT
-                        COUNT(*) as total,
-                        MIN(created_at) as oldest,
-                        MAX(created_at) as newest
-                    FROM {self._messages_table_name}
-                    WHERE {ownership.message_read_predicate}
-                """), ownership.params).first()
-                forgotten_count = 0
-                try:
-                    forgotten_count = conn.execute(text(f"""
-                        SELECT COUNT(*) FROM {self._forgotten_table_name}
-                        WHERE {ownership.message_read_predicate}
-                    """), ownership.params).scalar() or 0
-                except Exception:
-                    pass  # Table may not exist yet
-                return {
-                    "messages": {
-                        "total_count": msg_row.total if msg_row else 0,
-                        "forgotten_count": forgotten_count,
-                        "oldest_timestamp": msg_row.oldest.isoformat() if msg_row and msg_row.oldest else None,
-                        "newest_timestamp": msg_row.newest.isoformat() if msg_row and msg_row.newest else None,
-                    },
-                }
-            except Exception as e:
-                logger.error(f"Failed to get stats: {e}")
-                return {"error": str(e)}
+            msg_row = conn.execute(text(f"""
+                SELECT
+                    COUNT(*) as total,
+                    MIN(created_at) as oldest,
+                    MAX(created_at) as newest
+                FROM {self._messages_table_name}
+                WHERE {ownership.message_read_predicate}
+            """), ownership.params).one()
+            forgotten_count = conn.execute(text(f"""
+                SELECT COUNT(*) FROM {self._forgotten_table_name}
+                WHERE {ownership.message_read_predicate}
+            """), ownership.params).scalar() or 0
+        return {
+            "messages": {
+                "total_count": msg_row.total,
+                "forgotten_count": forgotten_count,
+                "oldest_timestamp": msg_row.oldest.isoformat() if msg_row.oldest else None,
+                "newest_timestamp": msg_row.newest.isoformat() if msg_row.newest else None,
+            },
+        }
