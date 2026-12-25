@@ -542,6 +542,17 @@ def test_schedule_saved_during_a_purge_waits_and_is_refused(db, monkeypatch, ret
         assert conn.exec_driver_sql("SELECT bot_id FROM scheduled_jobs").scalars().all() == ["dash"]
 
 
+def test_schedule_moves_to_a_live_bot_however_its_name_is_typed(db):
+    now = datetime.now(timezone.utc)
+    with db.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE job_runs, scheduled_jobs")
+    create_scheduler_tables(db)
+    moved = create_schedule(db, timing=PromptTiming(kind="once", once_at=now + timedelta(days=1)),
+                            now=now, bot_id="dash")
+    view = PromptManagement(db).update("owner", moved, {"expected_revision": 1, "bot_id": " SOURCE "}, ScheduleInput)
+    assert view["bot_id"] == "source"
+
+
 def test_run_recorded_after_the_snapshot_refuses_the_purge(db, monkeypatch):
     """A run that slipped in before the job row was locked is seen by its foreign key."""
     with db.begin() as conn:

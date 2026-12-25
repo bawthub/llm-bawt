@@ -68,6 +68,7 @@ def hold_target(session, bot_id):
     conn = session.connection()
     if conn.dialect.name != "postgresql":
         return
+    bot_id = bot_id.strip().lower()  # an update passes the request's own text
     lock_target(conn, bot_id)
     if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:bot"), {"bot": bot_id}).first() is None:
         raise HTTPException(422, f"Bot '{bot_id}' was deleted; choose another bot")
