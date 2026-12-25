@@ -93,9 +93,9 @@ async def _listed(provider: str, kind: str) -> list[ListedModel]:
         return await fetch_list(provider, kind)
     except (httpx.HTTPError, TimeoutError, ValueError) as exc:
         logger.warning("%s %s model list failed: %s", provider, kind, type(exc).__name__)
-        said = f" {provider_reason(exc)}" if isinstance(exc, httpx.HTTPStatusError) else ""
+        why = "its answer couldn't be read" if isinstance(exc, ValueError) else provider_reason(exc)
         raise HTTPException(
-            status_code=502, detail=f"Couldn't get the model list from {company(provider)}.{said}") from exc
+            status_code=502, detail=f"Couldn't get the model list from {company(provider)}: {why}.") from exc
 
 
 async def _listed_one(provider: str, body: MediaModelRef) -> ListedModel:
@@ -196,14 +196,10 @@ async def add_media_model(body: MediaModelAdd):
 
 @router.patch("/{row_id}", response_model=MediaModelLibraryResponse, dependencies=_SERVICE)
 async def change_media_model(row_id: int, body: MediaModelPatch):
-    store = MediaModelStore()
-    if body.display_name is not None:
-        name = body.display_name.strip()
-        if not name:
-            raise HTTPException(status_code=400, detail="Give the model a name.")
-        await _change(store.rename, row_id, name)
-    if body.is_default:
-        await _change(store.set_default, row_id)
+    name = body.display_name.strip() if body.display_name is not None else None
+    if name == "":
+        raise HTTPException(status_code=400, detail="Give the model a name.")
+    await _change(MediaModelStore().change, row_id, name=name, make_default=bool(body.is_default))
     return await publish_library()
 
 

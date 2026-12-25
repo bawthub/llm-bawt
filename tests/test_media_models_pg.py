@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt.media import availability, models
-from llm_bawt.media.clients import GrokMediaClient, OpenAIImageClient, media_provider_registry
+from llm_bawt.media.clients import GrokMediaClient, OpenAIImageClient, media_provider_registry, provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.service.routes import media, media_models
@@ -42,6 +42,7 @@ class Providers:
         self.openai = [{"id": "gpt-image-2"}, {"id": "gpt-image-2.6-sunburst"}, {"id": "gpt-image-2.6-flare"},
                        {"id": "gpt-image-9"}, {"id": "gpt-words", "shutdown_date": "2099-01-31"}]
         self.sent: list[httpx.Request] = []
+        self.refusal = (404, {"message": "no such picture model"})
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request)
@@ -52,7 +53,7 @@ class Providers:
             return httpx.Response(200, json={"data": self.openai})
         if path.endswith("/images/edits") and b"gpt-image-9" in request.content:
             return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
-        return httpx.Response(404, json={"error": {"message": "no such picture model"}})
+        return httpx.Response(self.refusal[0], json={"error": self.refusal[1]})
 
 
 @pytest.fixture
@@ -160,21 +161,66 @@ def test_an_openai_model_needs_one_passed_test_picture_and_only_one(rig):
 def test_a_model_that_makes_no_picture_is_not_added(rig):
     ref = {"kind": "image", "provider": "openai", "model_id": "gpt-words"}
     failed = rig.api.post("/v1/media/models/test", json=ref).json()
-    assert failed["ok"] is False and "no such picture model" in failed["message"]
+    assert failed["ok"] is False and "the provider doesn't offer it to this API key" in failed["message"]
     assert failed["message"].endswith("Nothing was added.")
     assert add(rig, **ref).status_code == 409
     assert add(rig, "image", "openai", "made-up").status_code == 404
 
 
-def test_a_dropped_default_says_so_and_nothing_switches(rig):
+def test_a_default_missing_from_the_list_is_warned_about_and_still_tried(rig):
     first = rig.store.pick("image")
-    rig.store.set_default(first.id)
+    rig.store.change(first.id, make_default=True)
     rig.providers.xai["image"] = [{"id": "something-else"}]
     assert rig.api.get("/v1/media/models").status_code == 200  # asks the provider after replying
     library = rig.events.await_args.args[0]
     assert named(library, first.model_id)["gone"] is True and library["defaults"]["image"] == first.id
+    assert rig.store.pick("image").id == first.id, "an incomplete list stops nothing"
+    listing = rig.api.get("/v1/media/providers?media_type=image").json()
+    grok = next(p for p in listing["providers"] if p["provider"] == "grok")
+    assert grok["default_models"]["image"] == first.model_id
+
+
+def test_a_model_past_its_shutdown_date_is_refused_and_cannot_be_the_default(rig):
+    first = rig.store.pick("image")
+    rig.store.change(first.id, make_default=True)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE media_models SET shutdown_date = '2026-01-01' WHERE id = :id"), {"id": first.id})
     with pytest.raises(models.MediaModelGone, match="xAI no longer offers Grok Imagine Image 2.0. Pick another picture"):
         rig.store.pick("image")
+    again = rig.api.patch(f"/v1/media/models/{first.id}", json={"display_name": "Mine", "is_default": True})
+    assert again.status_code == 410
+    assert rig.store.get(first.id).display_name == "Grok Imagine Image 2.0", "a refused change saves no part of itself"
+
+
+def test_adding_as_default_saves_both_or_neither(rig, monkeypatch):
+    def broken(self, conn, row_id):
+        raise models.MediaModelGone("no")
+
+    monkeypatch.setattr(models.MediaModelStore, "_make_default", broken)
+    assert add(rig, "video", "grok", "grok-imagine-video-9", make_default=True).status_code == 410
+    assert "grok-imagine-video-9" not in [m.model_id for m in rig.store.rows()]
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500])
+def test_the_providers_own_error_text_is_never_shown(rig, monkeypatch, status):
+    rig.providers.refusal = (status, {"message": "Incorrect API key provided: abcd****wxyz"})
+    ref = {"kind": "image", "provider": "openai", "model_id": "gpt-words"}
+    failed = rig.api.post("/v1/media/models/test", json=ref).json()
+    assert f"(error {status})" in failed["message"] and "wxyz" not in failed["message"]
+    monkeypatch.setattr(rig.providers, "answer",
+                        lambda request: httpx.Response(status, json={"error": rig.providers.refusal[1]}))
+    listing = rig.api.get("/v1/media/models/available?provider=openai&kind=image")
+    assert listing.status_code == 502 and f"(error {status})" in listing.text and "wxyz" not in listing.text
+
+
+def test_a_safety_refusal_is_not_taken_for_a_dropped_model(rig):
+    chosen = next(m for m in rig.store.rows() if m.model_id == "gpt-image-2")
+    rig.providers.openai = [{"id": "gpt-image-9"}]
+    refused = httpx.HTTPStatusError("no", request=httpx.Request("POST", "https://openai.test"), response=httpx.Response(
+        400, json={"error": {"code": "moderation_blocked", "message": "secret"}}))
+    asyncio.run(models.raise_if_dropped(chosen, refused))
+    assert rig.providers.sent == []
+    assert provider_reason(refused) == "the provider's safety check blocked it (error 400)"
 
 
 def test_a_generation_refused_because_the_model_is_gone_leaves_no_failed_picture(rig):

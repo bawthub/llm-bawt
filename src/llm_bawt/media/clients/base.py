@@ -78,19 +78,47 @@ class ListedModel:
     shutdown_date: date | None = None
 
 
-def provider_reason(error: Exception) -> str:
-    """What the provider said when it refused, not just its status code."""
-    if not isinstance(error, httpx.HTTPStatusError):
-        return str(error)
+#: Error codes for a prompt or photo the provider's safety check blocked.
+SAFETY_CODES = frozenset({"moderation_blocked", "content_policy_violation"})
+
+
+def blocked_by_safety(error: httpx.HTTPStatusError) -> bool:
     try:
         body = error.response.json()
     except (ValueError, httpx.ResponseNotRead):
-        return str(error)
+        return False
     said = body.get("error") if isinstance(body, dict) else None
-    said = said.get("message") if isinstance(said, dict) else said
-    if not isinstance(said, str) or not said.strip():
-        return str(error)
-    return f"the provider refused it ({error.response.status_code}): {said.strip()[:300]}"
+    code = said.get("code") if isinstance(said, dict) else None
+    return isinstance(code, str) and code in SAFETY_CODES
+
+
+def provider_reason(error: Exception) -> str:
+    """Why a provider call failed, in our own words.
+
+    Never the provider's: its error text can repeat part of the key it was sent.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        if status == 401:
+            why = "the provider refused the API key"
+        elif blocked_by_safety(error):
+            why = "the provider's safety check blocked it"
+        elif status == 403:
+            why = "this API key isn't allowed to use it"
+        elif status in (404, 410):
+            why = "the provider doesn't offer it to this API key"
+        elif status in (402, 429):
+            why = "the account is over its limit or out of credit"
+        elif status >= 500:
+            why = "the provider had a problem"
+        else:
+            why = "the provider didn't accept the request"
+        return f"{why} (error {status})"
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        return "the provider didn't answer in time"
+    if isinstance(error, httpx.HTTPError):
+        return "the provider couldn't be reached"
+    return str(error)
 
 
 class MediaClient(abc.ABC):

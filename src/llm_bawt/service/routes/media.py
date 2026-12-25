@@ -319,7 +319,7 @@ async def list_media_providers(media_type: str | None = Query(default=None)):
         if capability.provider == "local-video" and not await _get_video_client("local-video").reachable():
             reason = media_availability.LOCAL_VIDEO_OFF
         models = {kind: [row.model_id for row in rows
-                         if row.kind == kind and row.provider == capability.provider and not row.gone]
+                         if row.kind == kind and row.provider == capability.provider and not row.ended]
                   for kind in capability.media_types}
         providers.append(MediaProviderCapabilitiesResponse.model_validate({
             **capability.to_dict(), "configured": reason is None, "unavailable_reason": reason, "models": models,
