@@ -400,7 +400,7 @@ def test_agent_error_and_cancel_with_real_initial_write(history_runtime, real_st
             asyncio.run(service.chat_completion(request))
     else:
         response = asyncio.run(service.chat_completion(request))
-        assert response.choices[0].finish_reason == "cancelled"
+        assert response.choices[0].finish_reason == "length"  # OpenAI's value for a reply cut short
     assert len(measured) == 1
     owned_insert(measured[0])
     assert [ended["status"] for ended in service._turn_log_store.ended] == [
