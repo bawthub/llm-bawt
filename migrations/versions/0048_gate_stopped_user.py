@@ -19,10 +19,14 @@ branch_labels = None
 depends_on = None
 
 
+def create_tables(conn) -> None:
+    ensure_columns(conn, "system_gates", {"stopped_user_id": ("TEXT", None)})
+
+
 def upgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("0048_gate_stopped_user inspects the live catalog; run it online, not with --sql")
-    ensure_columns(op.get_bind(), "system_gates", {"stopped_user_id": ("TEXT", None)})
+    create_tables(op.get_bind())
 
 
 def downgrade() -> None:
