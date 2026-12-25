@@ -176,3 +176,35 @@ def test_a_move_that_fails_halfway_says_the_new_tag_was_saved(monkeypatch: pytes
     result = asyncio.run(task_tools.update_task("TASK-9", status="IN_PROGRESS", release="v0.1.145"))
     assert result["release"] == "v0.1.145" and "v0.1.145" in tags
     assert result["error"].startswith("Tagged v0.1.145, but its earlier planned release may still list the card")
+
+
+def _picked_board(monkeypatch: pytest.MonkeyPatch, tags: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The code of v0.1.144 is picked; v0.1.145 takes what lands from now on."""
+    _board(monkeypatch, tags)
+    card_releases = task_tools._api_get
+    picked = {"v0.1.144": "2026-12-02T15:00:00Z"}
+
+    async def fake_get(path: str, **kw: Any) -> Any:
+        if path == "/releases":
+            return {"next": {"name": "v0.1.144", "pickedAt": picked["v0.1.144"]},
+                    "planned": [{"name": "v0.1.145", "pickedAt": None}]}
+        page = await card_releases(path, **kw)
+        return {"releases": [{**row, "pickedAt": picked.get(row["name"])} for row in page["releases"]]}
+
+    monkeypatch.setattr(task_tools, "_api_get", fake_get)
+    return tags
+
+
+def test_next_skips_a_release_whose_code_is_picked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-4253: work landing after the pick missed that release."""
+    tags = _picked_board(monkeypatch, {})
+    result = asyncio.run(task_tools.update_task("TASK-9", release="next", release_components=["app"]))
+    assert result["release"] == "v0.1.145"
+    assert tags == {"v0.1.145": ["app"]}
+
+
+def test_next_leaves_a_card_the_picked_code_carries(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = _picked_board(monkeypatch, {"v0.1.144": ["app"]})
+    result = asyncio.run(task_tools.update_task("TASK-9", release="next", release_components=["frontend"]))
+    assert result["release"] == "v0.1.144"
+    assert tags == {"v0.1.144": ["app", "frontend"]}

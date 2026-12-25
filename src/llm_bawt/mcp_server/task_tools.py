@@ -942,10 +942,17 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
             await _untag(short, names)
             return {"ok": True, "release": None, "task": short, "components": [], "removedFrom": names}
         if ref.lower() == "next":
-            page = await _api_get("/releases")
-            nxt = page.get("next") if isinstance(page, dict) else None
-            if not isinstance(nxt, dict) or not nxt.get("name"):
-                return {"error": "no planned release; a coordinator creates the next one"}
+            # TASK-4253: "next" is the first release whose code isn't picked yet. Picking
+            # sorted the cards by commit, so one it left on the picked release stays there.
+            nxt = next((row for row in await _planned_tags(short) if row.get("pickedAt")), None)
+            if nxt is None:
+                page = await _api_get("/releases")
+                page = page if isinstance(page, dict) else {}
+                planned = [page.get("next"), *(page.get("planned") or [])]
+                nxt = next((row for row in planned if isinstance(row, dict) and row.get("name")
+                            and not row.get("pickedAt")), None)
+            if nxt is None:
+                return {"error": "no planned release is open; a coordinator creates the next one"}
             ref = str(nxt["name"])
         view = await _api_post(
             f"/releases/{path_id(ref)}/tasks",

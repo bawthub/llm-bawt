@@ -110,7 +110,19 @@ def test_refuses_writes(client, method):
     assert not SEEN
 
 
-def test_feedback_item_patch_is_the_one_relayed_write(client):
+def test_a_release_pick_is_relayed_but_no_other_release_write(client):
+    headers = {"X-LLM-Bawt-Task-Turn-Context": "good"}
+    res = client.post("/v1/bawthub/api/tasks/releases/v0.1.9/pick", json={"shipping": [], "later": []}, headers=headers)
+    assert res.status_code == 200
+    assert (SEEN[-1].method, str(SEEN[-1].url)) == ("POST", "http://hub.test:3000/api/tasks/releases/v0.1.9/pick")
+    assert SEEN[-1].headers["x-agent-bot-id"] == "examplebot"
+    SEEN.clear()
+    for path in ("releases", "releases/v0.1.9/ship", "releases/v0.1.9/tasks", "releases/a/b/pick"):
+        assert client.post(f"/v1/bawthub/api/tasks/{path}", json={}, headers=headers).status_code == 405
+    assert not SEEN
+
+
+def test_feedback_item_patch_is_a_relayed_write(client):
     res = client.patch("/v1/bawthub/api/feedback/fb1", json={"status": "fixed", "fixNote": "moved it"},
                        headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
     assert res.status_code == 200

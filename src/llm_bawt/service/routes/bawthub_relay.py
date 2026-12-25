@@ -7,8 +7,9 @@ call it: the service bearer plus ``X-Agent-Bot-Id`` naming the bot proven by
 the turn capability. ``RELAY_SCOPE``, the task/project reads those tools make,
 is always open, and only for reading: some BawtHub routes treat any verified
 service caller as privileged and some task writes (reorder) are UI-only, so
-task writes go through the MCP tools. One write is open too: PATCH
-``/api/feedback/<id>`` (TASK-3646), where a bot marks a feedback item fixed.
+task writes go through the MCP tools. Two writes are open too: PATCH
+``/api/feedback/<id>`` (TASK-3646), where a bot marks a feedback item fixed, and
+POST ``/api/tasks/releases/<name>/pick`` (TASK-4253), sent by ``release-pick``.
 
 Any other route must be listed in ``service/bot_admin_access.py``, and only
 while that setting is on (TASK-3840). For those the relay also sends the turn's
@@ -25,6 +26,8 @@ BawtHub's internal port instead of ``/api``.
   are refused.
 """
 from __future__ import annotations
+
+import re
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -113,7 +116,7 @@ async def _admit(turn: TaskTurnContext, target: str, request: Request, body: byt
 async def relay(path: str, request: Request) -> Response:
     """Forward to BawtHub ``/api/{path}`` as the calling bot (see module doc)."""
     raw = "/api/" + path.lstrip("/")
-    if request.method != "GET" and not _is_feedback_item(raw, request.method) and (
+    if request.method != "GET" and not _is_open_write(raw, request.method) and (
             relay_allowed(raw) or not await run_in_threadpool(bot_admin_access.is_enabled)):
         raise HTTPException(405, "this relay path is read-only; task and feedback writes go "
                             "through the MCP tools", headers={**NO_STORE, "Allow": "GET"})
@@ -156,10 +159,12 @@ async def resolve_task_associations(request: Request) -> Response:
                           await request.body())
 
 
-def _is_feedback_item(target: str, method: str) -> bool:
-    """TASK-3646: a bot marks one feedback item fixed."""
-    prefix, _, item = target.rpartition("/")
-    return method == "PATCH" and prefix == "/api/feedback" and bool(item)
+_OPEN_WRITES = (("PATCH", re.compile(r"/api/feedback/[^/]+")),
+                ("POST", re.compile(r"/api/tasks/releases/[^/]+/pick")))
+
+
+def _is_open_write(target: str, method: str) -> bool:
+    return any(method == verb and path.fullmatch(target) for verb, path in _OPEN_WRITES)
 
 
 for _method in ("GET", "POST", "PUT", "PATCH", "DELETE"):
