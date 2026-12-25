@@ -12,7 +12,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from .bot_types import durable_agent_backend
+from .bot_types import SECONDARY_PRIMARY_HARNESSES, durable_agent_backend
 
 CHAT = "chat"
 _FIELDS = ("agent_backend", "endpoint_id", "secondary_endpoint_id", "uses_tools", "agent_backend_config")
@@ -28,9 +28,14 @@ _CHANGES_SQL = text("""
 
 def _choice(state: Mapping[str, Any]) -> dict[str, Any]:
     config = state.get("agent_backend_config") or {}
+    # Old rows can hold a secondary the profile API now refuses, and switching
+    # back sends this choice through it.
+    secondary = state.get("secondary_endpoint_id")
+    if state["agent_backend"] not in SECONDARY_PRIMARY_HARNESSES or secondary == state["endpoint_id"]:
+        secondary = None
     return {
         "endpoint_id": state["endpoint_id"],
-        "secondary_endpoint_id": state.get("secondary_endpoint_id"),
+        "secondary_endpoint_id": secondary,
         "uses_tools": bool(state.get("uses_tools")),
         "agent_backend_config": {k: v for k, v in config.items() if not k.startswith(_SESSION_PREFIX)},
     }

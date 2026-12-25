@@ -45,6 +45,17 @@ def test_switching_away_and_back_remembers_each_runtimes_own_choice(save):
     assert runtime_snapshot(save.engine, chat)["agent_backend"] is None
 
 
+def test_a_fallback_the_profile_would_refuse_is_not_offered_again(save):
+    """A choice is sent back whole on a switch, so an old bad fallback blocked it (TASK-4168)."""
+    save(**CHAT, endpoint_id=1, secondary_endpoint_id=3)
+    save(**CLAUDE, endpoint_id=3, secondary_endpoint_id=3)
+    choices = last_choice_by_runtime(save.engine, save(**CLAUDE, description="changed"))
+    assert {runtime: c["secondary_endpoint_id"] for runtime, c in choices.items()} == {
+        "chat": None, "claude-code": None}
+    kept = save(**CLAUDE, endpoint_id=3, secondary_endpoint_id=4)
+    assert last_choice_by_runtime(save.engine, kept)["claude-code"]["secondary_endpoint_id"] == 4
+
+
 def test_a_bot_that_never_switched_has_only_its_current_runtime(save):
     assert _endpoints(save, save(**CHAT, endpoint_id=1)) == {"chat": 1}
 
