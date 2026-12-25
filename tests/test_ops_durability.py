@@ -13,7 +13,7 @@ import time
 import pytest
 from sqlmodel import Session
 
-from llm_bawt.ops.executor import DispatchResult, Executor, ReconcileResult
+from llm_bawt.ops.executor import DispatchResult, Executor, ExecutorError, ReconcileResult, ReleaseImagePulling
 from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.ops.validation import ArgValidationError, validate_args, validate_catalog
@@ -121,6 +121,28 @@ def test_atomic_claim_and_queued_replay_dispatch_once(system, monkeypatch):
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: dispatch(), range(2)))
     assert len(executor.calls) == 1
+
+
+def test_a_downloading_release_image_is_progress_not_a_blocked_job(system):
+    """TASK-4168: health and the blocked notice both read ``error_text``."""
+    store, service, executor, op = system
+    answers = [ReleaseImagePulling("downloading the release image"), ExecutorError("registry away"),
+               ReleaseImagePulling("downloading the release image"), None]
+
+    def preflight(_snapshot):
+        if (answer := answers.pop(0)) is not None:
+            raise answer
+
+    executor.preflight = preflight
+    downloading = {"state": "waiting", "detail": "downloading the release image"}
+    job = service.dispatch_job(operation_slug=op.slug, args={})
+    shown = [(job["state"], job["error_text"], job.get("progress"))]
+    for _ in range(3):
+        service._dispatch_queued(store.get_job(job["id"]))
+        row = store.get_job(job["id"]).to_api()
+        shown.append((row["state"], row["error_text"], row.get("progress")))
+    assert shown == [("queued", None, downloading), ("queued", "registry away", None),
+                     ("queued", None, downloading), ("accepted", None, None)]
 
 
 def test_concurrent_same_key_insert_has_single_job(system):

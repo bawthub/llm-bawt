@@ -600,7 +600,7 @@ class OpsService:
                 snapshot = action.pinned_snapshot(current, snapshot)
             except ReleaseImagePulling as exc:
                 # Progress, not a failure: shown, and never expires the job.
-                self.store.note_queued_error(job.id, str(exc))
+                self.store.note_queued_progress(job.id, {"state": "waiting", "detail": str(exc)})
                 return
             except ExecutorError as exc:
                 # No target action can have been submitted before the claim. Keep

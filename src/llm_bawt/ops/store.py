@@ -592,7 +592,8 @@ class OpsStore(DatabaseStore):
                 return False
             if slot_cap_reached(slot_holders(conn, job.operation_slug), max_concurrent):
                 return False
-            values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None)
+            values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None,
+                          progress_json=None)
             conditions = [OpsJob.id == job_id, OpsJob.state == JOB_QUEUED]
             result = session.execute(update(OpsJob).where(*conditions)
                 .values(**values).execution_options(synchronize_session=False))
@@ -675,7 +676,11 @@ class OpsStore(DatabaseStore):
             settle(self.engine, job)
 
     def note_queued_error(self, job_id, error):
-        return self._transition(job_id, (JOB_QUEUED,), {"error_text": error})
+        return self._transition(job_id, (JOB_QUEUED,), {"error_text": error, "progress_json": None})
+
+    def note_queued_progress(self, job_id, progress):
+        """What a queued job is doing before it can start. Nothing is wrong, so no error."""
+        return self._transition(job_id, (JOB_QUEUED,), {"error_text": None, "progress_json": canonical_json(progress)})
 
     def note_active_error(self, job_id, error):
         """Show why an open job can't be followed right now; None once it can."""
