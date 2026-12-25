@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-from llm_bawt.utils.history import Message
+from llm_bawt.memory.history import Message
 
 
 def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):

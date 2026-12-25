@@ -224,7 +224,7 @@ def test_dry_run_reports_and_changes_nothing(stores):
 def test_a_purged_cards_stored_resolution_and_tool_card_carry_the_cancelled_result(stores):
     """Vex C1: without a stored result, an undecided card stayed actionable and
     an approved ops_run awaiting admission showed "awaiting result" forever."""
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     undecided = _ops_run(stores, approved=False)
     awaiting = _ops_run(stores)

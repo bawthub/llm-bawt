@@ -66,7 +66,7 @@ async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_ht
     engine = getattr(store, "engine", None)
     if engine is None:
         return "no ops store"
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
     hub = getattr(service, "_commit_wake_hub", None)

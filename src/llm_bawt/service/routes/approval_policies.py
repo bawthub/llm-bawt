@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from agent_bridge.approval import _tool_tail, derive_subject, evaluate
 from ...approval_validation import candidate_policy
 from ...approval_mcp_store import _SENTINEL_IDENTITIES
-from ..approval_events import publish_approval_resolved
+from ...sessions.approval_events import publish_approval_resolved
 from ...approval_policies import ApprovalStoreUnavailable, CONT_DELIVERED, CONT_PENDING, CONT_DISPATCHING
 
 from ..approval_continuations import (

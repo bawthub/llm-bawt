@@ -15,7 +15,7 @@ from llm_bawt.service.http_errors import install_error_handlers, internal_error
 from llm_bawt.service.session_lifecycle import bridge_reset
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.utils.error_text import StoreUnavailable, client_error_text, note_fallback, store_errors
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 
 
 @store_errors("read the things")

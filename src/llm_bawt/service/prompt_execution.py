@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..delivery.prompt_capabilities import CHAT_EXECUTION
 from .request_model_execution import BoundAgentLLMBawt, build_bound_instance
-from ..utils.history import HistoryManager
+from ..memory.history import HistoryManager
 
 
 class PromptHistoryManager(HistoryManager):

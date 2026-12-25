@@ -197,7 +197,7 @@ async def associate_current_task(task_ref: str) -> dict[str, Any]:
     canonical = association.get("taskId") if isinstance(association, dict) else None
     if isinstance(canonical, str) and canonical:
         try:
-            from llm_bawt.service.turn_task_attribution import write_attribution
+            from llm_bawt.sessions.turn_task_attribution import write_attribution
             from llm_bawt.utils.config import Config
             from llm_bawt.utils.db import get_shared_engine
 

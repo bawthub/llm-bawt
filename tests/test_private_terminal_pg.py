@@ -11,8 +11,8 @@ from sqlmodel import SQLModel
 
 from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
 from llm_bawt.approval_models import ToolApprovalRequest
-from llm_bawt.service.chat_pending_questions import PendingQuestion
-from llm_bawt.service.tool_call_store import ToolCallRecord
+from llm_bawt.sessions.chat_pending_questions import PendingQuestion
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
 from llm_bawt.sessions import persistence

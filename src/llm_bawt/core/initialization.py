@@ -13,12 +13,12 @@ from ..bots import Bot, BotManager
 from ..clients import LLMClient
 from ..runtime_settings import RuntimeSettingsResolver
 from ..config_resolver import ConfigResolver
-from ..mcp_server.client import MemoryClient
+from ..memory.client import MemoryClient
 from ..integrations.ha_mcp.client import HomeAssistantNativeClient
 from ..integrations.newsapi.client import NewsAPIClient
 from ..search import get_search_client, SearchClient
 from ..utils.config import Config
-from ..utils.history import HistoryManager
+from ..memory.history import HistoryManager
 from ..adapters import get_adapter, ModelAdapter
 from .model_lifecycle import ModelLifecycleManager, get_model_lifecycle
 

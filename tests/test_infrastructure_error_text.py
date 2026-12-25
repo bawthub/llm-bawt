@@ -27,7 +27,7 @@ from llm_bawt.service.http_errors import (
     names_infrastructure,
     safe_error_text,
 )
-from llm_bawt.service.runtime_health import LoopHealth
+from llm_bawt.utils.background_loops import LoopHealth
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 

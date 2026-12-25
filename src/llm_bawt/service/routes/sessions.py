@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ...default_user import default_user_id
-from ...mcp_server.storage import get_storage
+from ...memory.storage import get_storage
 from ...sessions.first_message import fetch_first_messages
 from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag

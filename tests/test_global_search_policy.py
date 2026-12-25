@@ -13,8 +13,8 @@ import pytest
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver, TrustedCaller
 from llm_bawt.bot_access.context import bind_bot_access
-from llm_bawt.mcp_server import storage_search
-from llm_bawt.mcp_server.storage_search import StorageSearchMixin
+from llm_bawt.memory import storage_search
+from llm_bawt.memory.storage_search import StorageSearchMixin
 from llm_bawt.retrieval import ranked
 
 ROWS = [{"slug": "public-fixture", "include_in_global_search": True},

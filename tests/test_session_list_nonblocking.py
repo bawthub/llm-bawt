@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from llm_bawt.mcp_server import storage_sessions
-from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
+from llm_bawt.memory import storage_sessions
+from llm_bawt.memory.storage_sessions import StorageSessionsMixin
 from llm_bawt.bot_access import BotAccessError
 
 

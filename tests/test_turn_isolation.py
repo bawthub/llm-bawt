@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.service.core import ServiceLLMBawt
-from llm_bawt.utils.history import Message
+from llm_bawt.memory.history import Message
 from tests.test_bounded_agent_history import _bawt
 from tests.test_instance_cache_local_mode import _make_service
 

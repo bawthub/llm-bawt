@@ -17,7 +17,7 @@ from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.message_authorship import AuthorReference
 
 # Preserve the original logging namespace for existing filters and diagnostics.
-logger = logging.getLogger("llm_bawt.mcp_server.storage")
+logger = logging.getLogger("llm_bawt.memory.storage")
 
 
 def _operator_author(row: dict[str, Any], source: str) -> AuthorReference:

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
-from llm_bawt.mcp_server.client import MemoryClient
+from llm_bawt.memory.client import MemoryClient
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, PARENT_TABLES, PostgreSQLMemoryBackend, partition_name
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.routes import settings as settings_routes

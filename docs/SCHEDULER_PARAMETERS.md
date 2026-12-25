@@ -79,7 +79,7 @@ The scope rides only the persisted `new_session_intent.scheduler_parameters`
 snapshot. At `/new` preparation `NewSessionExecution.scheduled_history_scope`
 reads it from the delivery's own durable metadata, never from request fields.
 `prepare_agent` resolves one concrete scope per configured `/new` (the override,
-else the bot setting, read once via `utils.history.effective_history_scope`) and
+else the bot setting, read once via `memory.history.effective_history_scope`) and
 hands that same value to `_maybe_summarize_on_new`, `maybe_build_session_seed`,
 `build_context_seed` and the session continuity receipt, so a concurrent
 bot-setting edit cannot split them. Only `NewSessionLifecycle` stamps

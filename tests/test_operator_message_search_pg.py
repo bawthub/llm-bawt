@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.retrieval.ranked import CrossBotMessageSearcher, OperatorMessageScope
-from llm_bawt.mcp_server.storage import MemoryStorage
+from llm_bawt.memory.storage import MemoryStorage
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.utils import db
 from tests.bot_tag_fixtures import ensure_tag_tables

@@ -13,7 +13,7 @@ from llm_bawt.persona_markers import (
     is_persona_marker,
     render_marker,
 )
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 
 TEMPLATES = {
     CHANGE_PROMPT_KEY: "Now be {persona}:\n{persona_prompt}\nFollow it.",

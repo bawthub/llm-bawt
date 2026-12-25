@@ -13,7 +13,7 @@ from rich.console import Console
 from sqlmodel import Session, SQLModel, create_engine
 
 from agent_bridge.tool_results import ToolResultPayload
-from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import FollowerLease, TurnTerminalProtocol

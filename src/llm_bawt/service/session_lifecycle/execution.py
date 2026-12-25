@@ -386,7 +386,7 @@ class NewSessionExecution:
         reset_scope = None
         if plan and plan.continuity is not Continuity.CLEAN and not prompt_record:
             from ...setting_definitions import HISTORY_SCOPES
-            from ...utils.history import effective_history_scope
+            from ...memory.history import effective_history_scope
 
             if plan.continuity is Continuity.CONFIGURED:
                 reset_scope = NewSessionExecution.scheduled_history_scope(service, delivery_id)

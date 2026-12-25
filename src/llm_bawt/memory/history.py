@@ -1,4 +1,4 @@
-from .bot_identity import require_bot_id
+from ..utils.bot_identity import require_bot_id
 import os
 import hashlib
 import json
@@ -12,17 +12,17 @@ from typing import TYPE_CHECKING, Callable, Any
 from ..clients.base import LLMClient
 from ..models.message import Message
 from ..prompt_text import system_message
-from .config import Config
+from ..utils.config import Config
 from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
-from .error_text import StoreUnavailable, note_fallback
+from ..utils.error_text import StoreUnavailable, note_fallback
 from ..setting_definitions import HISTORY_SCOPES, setting_default
 from ..user_time_zone import spoken_time, user_time_zone
 
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
 
-    from ..memory.session_compaction import CompactionWindow
-    from ..memory.postgresql import PostgreSQLShortTermManager as ShortTermMemoryManager
+    from .session_compaction import CompactionWindow
+    from .postgresql import PostgreSQLShortTermManager as ShortTermMemoryManager
 
 logger = logging.getLogger(__name__)
 
@@ -494,7 +494,7 @@ class HistoryManager:
     def _seed_ceiling(self, max_tokens: int, compaction: "CompactionWindow | None") -> int | None:
         """The compaction target a /new size may not seed past, if there is one."""
         if compaction is None:
-            from ..memory.session_compaction import compaction_window
+            from .session_compaction import compaction_window
 
             try:
                 compaction = compaction_window(int(max_tokens or 0), self._setting)

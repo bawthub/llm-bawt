@@ -74,7 +74,7 @@ def test_delete_and_purge_removes_profile_tags_and_data_in_one_commit(db):
 
 
 def test_purge_takes_private_facts_captured_requests_and_unshared_result_files(db, monkeypatch):
-    from llm_bawt.service import tool_call_store
+    from llm_bawt.sessions import tool_call_store
 
     files = {"only-source": 1, "shared": 1}
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",

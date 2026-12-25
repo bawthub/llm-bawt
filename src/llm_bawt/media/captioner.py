@@ -258,7 +258,7 @@ async def run_captioner(service: Any) -> str:
     global _wake_event, _loop
     if os.environ.get("LLM_BAWT_CAPTIONER_DISABLED") == "1":
         return "switched off by LLM_BAWT_CAPTIONER_DISABLED"
-    from ..service.runtime_health import this_loop
+    from ..utils.background_loops import this_loop
     from .store import get_media_store
 
     _loop = asyncio.get_running_loop()

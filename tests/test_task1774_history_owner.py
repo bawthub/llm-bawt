@@ -14,7 +14,7 @@ import pytest
 from llm_bawt.models.message import Message
 from llm_bawt.service.routes import history_seed
 from llm_bawt.utils.error_text import StoreUnavailable
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 
 
 class _Console:
@@ -104,7 +104,7 @@ def test_userless_legacy_name_is_unchanged(tmp_path) -> None:
 
 
 def test_owner_key_encoding_is_pinned() -> None:
-    from llm_bawt.utils.history import owner_file_key
+    from llm_bawt.memory.history import owner_file_key
 
     assert owner_file_key("dash", "operator") == (
         "292073dea2ac022ac9d7f3f4af8e4a4c4d22f277241d2cf0ec339960726f78ce"

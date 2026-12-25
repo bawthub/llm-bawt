@@ -288,11 +288,11 @@ _PATH_FUNCTIONS = {
     "src/llm_bawt/service/approval_resolution.py": None,  # the whole module
     # TASK-1609: a grant holder's decision takes the same path.
     "src/llm_bawt/service/routes/ops_approvals.py": None,  # the whole module
-    "src/llm_bawt/service/approval_events.py": {"publish_approval_resolved"},
+    "src/llm_bawt/sessions/approval_events.py": {"publish_approval_resolved"},
     "src/llm_bawt/service/approval_continuations.py": {
         "dispatch_due_continuations_once", "_terminal_ops_result", "_admission_card_result",
         "_persist_terminal_ops_tool_result", "continuation_payload_from_row"},
-    "src/llm_bawt/service/tool_call_store.py": {"mark_approval_status", "resolve_approval_result"},
+    "src/llm_bawt/sessions/tool_call_store.py": {"mark_approval_status", "resolve_approval_result"},
     # The outbox's production ops-service lookup (Loopy r1 H2).
     "src/llm_bawt/service/dependencies.py": {
         "get_ops_service", "get_ops_store", "get_tool_approval_policy_store", "_get_or_build_store"},

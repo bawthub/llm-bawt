@@ -11,7 +11,7 @@ from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
 from llm_bawt.approval_models import ToolApprovalRequest
-from llm_bawt.service.chat_pending_questions import PendingQuestion
+from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.sessions import private_records, private_streams
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)

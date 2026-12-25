@@ -14,7 +14,7 @@ from .dependencies import (
 from .embedded_mcp import ensure_mcp_server
 from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
-from .runtime_health import LoopHealth, start_loop, stop_loops
+from ..utils.background_loops import LoopHealth, start_loop, stop_loops
 
 log = get_service_logger(__name__)
 

@@ -32,10 +32,10 @@ from ..approval_policies import (
 from ..mcp_server import registry as mcp_registry
 from ..mcp_server.approval_interceptor import ApprovedCallerContext
 from ..ops.approved_admission import OPS_FAILURE_STATES, TOOL_ERROR_RESULT
-from .approval_events import publish_approval_resolved
+from ..sessions.approval_events import publish_approval_resolved
 from .approval_execution import ApprovalExecutionLeaseLost, run_with_execution_lease
 from .dependencies import get_turn_log_store
-from .tool_call_store import ToolCallStore
+from ..sessions.tool_call_store import ToolCallStore
 
 log = logging.getLogger(__name__)
 

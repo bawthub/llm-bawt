@@ -16,7 +16,7 @@ from sqlmodel import Session, delete, select
 
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
-from .tool_call_store import ToolCallRecord, ToolCallStore
+from ..sessions.tool_call_store import ToolCallRecord, ToolCallStore
 from ..sessions.turn_log_schema import (  # noqa: F401 — re-exported for existing importers
     TERMINAL_TURN_STATUSES,
     TurnLog,

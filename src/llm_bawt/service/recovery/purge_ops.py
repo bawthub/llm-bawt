@@ -42,8 +42,8 @@ from ...approval_models import (
     decode_stored_mcp_result,
 )
 from ...ops.models import JOB_CANCELLED, JOB_TERMINAL_STATES, OpsJob
-from ..approval_events import publish_approval_resolved
-from ..tool_call_store import ToolCallStore
+from ...sessions.approval_events import publish_approval_resolved
+from ...sessions.tool_call_store import ToolCallStore
 from .audit import RunStamp
 
 log = logging.getLogger(__name__)

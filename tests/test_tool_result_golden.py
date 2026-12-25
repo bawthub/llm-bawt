@@ -328,7 +328,7 @@ async def _no_dreams(rows, *_, **__):
 def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.entity_presentation import EntityPresentationResolver
     from llm_bawt.mcp_server import server
-    from llm_bawt.mcp_server.storage import MemoryStorage
+    from llm_bawt.memory.storage import MemoryStorage
 
     storage = MemoryStorage.__new__(MemoryStorage)
     monkeypatch.setattr(storage, "_get_backend", lambda bot_id, **_: _MessageBackend(), raising=False)

@@ -120,7 +120,7 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
     listened was not heard. A failed connect retries after
     :data:`RECONNECT_SECONDS`.
     """
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
     dispatcher = getattr(service, "_inter_bot_dispatcher", None)

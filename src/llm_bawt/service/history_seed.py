@@ -53,7 +53,7 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
     if not budget or budget <= 0:
         return None
     from ..setting_definitions import setting_default
-    from ..utils.context_selection import raw_history_cap
+    from ..memory.context_selection import raw_history_cap
 
     try:
         setting = llm_bawt.history_manager._setting
@@ -199,7 +199,7 @@ def build_context_seed(
     # != "none"); history_scope decodes into two INDEPENDENT flags so the seed
     # can be recent-only, summary-only (dense), or both. delivery="seed" ->
     # system rows dropped (the SDK injects its own system prompt every turn).
-    from ..utils.history import effective_history_scope, scope_flags
+    from ..memory.history import effective_history_scope, scope_flags
 
     if history_scope is not None:
         # An invalid resolved scope is a caller bug; never degrade it to "both on".
@@ -425,7 +425,7 @@ def maybe_build_session_seed(
     # a race where /new arrived between the two writes and saw the old
     # "false" value. scope != "none" is the canonical truth; the mirror
     # is kept for legacy readers but no longer gates the seed.
-    from ..utils.history import effective_history_scope, scope_flags
+    from ..memory.history import effective_history_scope, scope_flags
 
     continuity_on = any(scope_flags(effective_history_scope(llm_bawt.config_resolver, history_scope)))
     if not continuity_on:

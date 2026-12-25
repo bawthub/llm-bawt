@@ -17,7 +17,7 @@ from llm_bawt.recall.ledger import PostgresLedger
 from llm_bawt.recall.postgres import RecallDatabase
 from llm_bawt.recall.task_source import TaskSource
 from llm_bawt.recall.tool_args import SEARCH_SQL, ToolArgSource
-from llm_bawt.service.tool_call_store import SEARCH_INDEX
+from llm_bawt.sessions.tool_call_store import SEARCH_INDEX
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config
 from tests.test_isolated_recall_pg import USER, Rig

@@ -78,7 +78,7 @@ def session_fk(request, rig):
 def supported_purge(native_runtime, rig, monkeypatch, record_property):
     from llm_bawt.prompt_registry import PromptTemplateStore
     from llm_bawt.service.routes import settings
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     # Real app-owned schema bootstrap, outside request/write SQL scopes.
     PromptTemplateStore(rig.config)

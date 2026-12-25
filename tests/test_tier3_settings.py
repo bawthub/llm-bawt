@@ -8,7 +8,7 @@ and that summary_count=0 yields a raw-only bot (no summaries) — the slice guar
 from types import SimpleNamespace
 
 from llm_bawt.models.message import Message
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS, setting_default
 from tests.context_rows import context_rows
 

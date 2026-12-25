@@ -56,12 +56,13 @@ llm_bawt.secret_files
 llm_bawt.service
 llm_bawt.service.logging
 llm_bawt.service.tasks
-llm_bawt.service.tool_call_store
 llm_bawt.service.turn_termination
 llm_bawt.sessions
 llm_bawt.sessions.persistence
 llm_bawt.sessions.private_attachments
 llm_bawt.sessions.private_prompts
+llm_bawt.sessions.tool_call_store
+llm_bawt.sessions.turn_log_schema
 llm_bawt.settings_locations
 llm_bawt.shared
 llm_bawt.shared.logfmt
@@ -70,8 +71,8 @@ llm_bawt.system_events
 llm_bawt.utils
 llm_bawt.utils.alembic_state
 llm_bawt.utils.bot_identity
-llm_bawt.utils.bot_partition
 llm_bawt.utils.bot_lock
+llm_bawt.utils.bot_partition
 llm_bawt.utils.commit_wake
 llm_bawt.utils.config
 llm_bawt.utils.database_store

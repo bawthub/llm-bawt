@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from llm_bawt.models.message import Message
 from llm_bawt.service.history_seed import binding_limit
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 from tests.context_rows import context_rows
 
 

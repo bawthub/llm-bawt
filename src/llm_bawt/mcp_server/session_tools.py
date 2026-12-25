@@ -6,7 +6,7 @@ import logging
 
 from .registry import mcp
 from .tool_access import Access
-from .storage import get_storage
+from ..memory.storage import get_storage
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)

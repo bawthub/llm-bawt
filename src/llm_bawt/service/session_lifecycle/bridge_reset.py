@@ -420,7 +420,7 @@ class BridgeSessionResetMixin:
             if thread_binding and thread_binding.get("explicit_thread"):
                 log.info("/new summarize skipped: explicit-thread turn (bot=%s)", bot_id)
                 return False
-            from ...utils.history import effective_history_scope, scope_flags
+            from ...memory.history import effective_history_scope, scope_flags
             try:
                 scope = effective_history_scope(llm_bawt.config_resolver, history_scope)
             except Exception:

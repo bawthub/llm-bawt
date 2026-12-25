@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import text as sa_text
 
 from ..utils import commit_wake
-from .runtime_health import LoopHealth, this_loop
+from ..utils.background_loops import LoopHealth, this_loop
 
 log = logging.getLogger(__name__)
 

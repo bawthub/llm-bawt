@@ -30,8 +30,8 @@ from .tool_access import Access
 from .bot_access_identity import BotAccessMiddleware
 from .agent_view import for_agent
 from .history_owner import history_caller_user
-from .storage import get_storage
-from .timestamps import parse_timestamp
+from ..memory.storage import get_storage
+from ..utils.timestamps import parse_timestamp
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)

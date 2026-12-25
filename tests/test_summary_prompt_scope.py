@@ -19,7 +19,7 @@ from llm_bawt.prompt_registry import (
 )
 from llm_bawt.service.routes import prompts
 from llm_bawt.service.schemas import PromptTemplateUpsertRequest
-from llm_bawt.utils.context_selection import compact_summary
+from llm_bawt.memory.context_selection import compact_summary
 
 
 @pytest.fixture

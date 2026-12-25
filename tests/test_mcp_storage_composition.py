@@ -8,10 +8,10 @@ from inspect import getattr_static
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from llm_bawt.mcp_server.storage import MemoryStorage, Message
-from llm_bawt.mcp_server.storage_admin import StorageAdminMixin
-from llm_bawt.mcp_server.storage_search import StorageSearchMixin
-from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
+from llm_bawt.memory.storage import MemoryStorage, Message
+from llm_bawt.memory.storage_admin import StorageAdminMixin
+from llm_bawt.memory.storage_search import StorageSearchMixin
+from llm_bawt.memory.storage_sessions import StorageSessionsMixin
 
 
 def test_facade_exposes_each_mixin_method_without_shadowing():

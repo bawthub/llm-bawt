@@ -9,7 +9,7 @@ from llm_bawt.memory.dream_recipe import DreamFailed, Scrap, make_dream, repeats
 from llm_bawt.memory.dreams import CONTEXT_MARK, Dream
 from llm_bawt.models.message import Message
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.utils.context_selection import ContextLimits, select_context
+from llm_bawt.memory.context_selection import ContextLimits, select_context
 
 
 @pytest.fixture(autouse=True)

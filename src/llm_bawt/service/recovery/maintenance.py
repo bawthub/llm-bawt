@@ -17,7 +17,8 @@ from ...approval_models import (
 )
 from ...delivery.turn_admission import peek_target
 from ..turn_logs import TurnLog
-from ..turn_termination import interrupt_unresolved_tools, merge_audit
+from ...sessions.tool_call_store import interrupt_unresolved_tools
+from ..turn_termination import merge_audit
 from .base import Plan, RecoveryStep, SweepScope
 
 

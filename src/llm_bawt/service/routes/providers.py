@@ -658,7 +658,7 @@ async def git_commit_receipt(body: CommitReceiptRequest, request: Request, respo
     """Bind a commit to its signed authoring turn, never caller-supplied identity."""
     from ...utils.config import Config
     from ...utils.db import get_shared_engine
-    from ..commit_authoring_turns import (
+    from ...sessions.commit_authoring_turns import (
         CommitAttributionConflict, record_commit, validate_commit,
     )
 

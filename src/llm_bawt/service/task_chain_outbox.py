@@ -38,7 +38,7 @@ def build_checker(service) -> ChainChecker | None:
 
 async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
     from ..utils.commit_wake import backstop, subscribe, wait_for_wake
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
 

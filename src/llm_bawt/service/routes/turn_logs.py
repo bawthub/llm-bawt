@@ -40,7 +40,7 @@ from ..tool_call_events import extract_trigger_message, message_id_matches, pars
 from ..llm_response_store import LlmResponseStore, serialize_responses
 from ..worker_lifecycle_store import WorkerLifecycleStore
 from ..trigger_authors import trigger_authors
-from ..tool_call_store import ToolCallRecord, ToolCallStore
+from ...sessions.tool_call_store import ToolCallRecord, ToolCallStore
 from ..turn_logs import MAX_TURN_IDENTITY_BATCH, MAX_TURN_IDENTITY_ID_LENGTH, TurnLogStore
 from ..turn_response_tail import response_tail
 

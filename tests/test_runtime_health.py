@@ -7,7 +7,8 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from llm_bawt.service.health_checks import collect
-from llm_bawt.service.runtime_health import LoopHealth, RuntimeHealthChecks
+from llm_bawt.service.runtime_health import RuntimeHealthChecks
+from llm_bawt.utils.background_loops import LoopHealth
 
 NOW = datetime(2026, 10, 18, 18, tzinfo=UTC)
 
@@ -324,11 +325,11 @@ def test_broken_capabilities_do_not_erase_remaining_report(monkeypatch):
 def loops():
     import asyncio
 
-    from llm_bawt.service import runtime_health
+    from llm_bawt.utils import background_loops
 
-    runtime_health._loops.clear()
-    yield runtime_health
-    asyncio.run(runtime_health.stop_loops())
+    background_loops._loops.clear()
+    yield background_loops
+    asyncio.run(background_loops.stop_loops())
 
 
 def test_a_loop_that_ends_or_dies_is_reported_down(loops, caplog):

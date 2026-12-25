@@ -100,7 +100,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
 
 def _stale_reason(card: dict | None, bot: str, kind: str) -> str | None:
     """Why ``bot`` no longer needs the notice; None to keep it, or when the card can't be read."""
-    from ..service.wakeup_staleness import stale_reason
+    from .wakeup_staleness import stale_reason
 
     if card is None:
         return None
@@ -122,7 +122,7 @@ def drop_stale(store, target: str, *, fetch: Callable[[str], dict | None] | None
     from ..delivery.store import InterBotDeliveryStore
     from ..delivery.turn_admission import peek_target
     from ..utils.bot_lock import lock_target
-    from ..service.wakeup_staleness import fetch_task
+    from .wakeup_staleness import fetch_task
 
     if getattr(store, "engine", None) is None:
         return []

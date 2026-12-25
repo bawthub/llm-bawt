@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from llm_bawt.media.asset_kinds import IMAGE_KIND, kind_by_name
 from llm_bawt.media.serializers import PUBLIC_UPLOADS_PREFIX, public_origin
 
-from .storage import get_storage
+from ..memory.storage import get_storage
 
 logger = logging.getLogger(__name__)
 

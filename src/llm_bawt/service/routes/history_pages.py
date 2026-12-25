@@ -338,7 +338,7 @@ class _WindowAnchorNotFound(LookupError):
 
 
 def _hydrate_window_authors(rows: list[dict], bot_id: str) -> list[dict]:
-    from ...mcp_server.storage import get_storage
+    from ...memory.storage import get_storage
 
     return get_storage().hydrate_message_authors(rows, bot_id=bot_id)
 

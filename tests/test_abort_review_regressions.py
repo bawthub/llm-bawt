@@ -24,7 +24,7 @@ from llm_bawt.service.turn_execution import TurnExecution, turn_executions
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol, protocol_reservation_fields
-from llm_bawt.service.tool_call_store import ToolCallRecord
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_termination import TurnAbortCoordinator
 from tests import virtual_clock
 from tests.sqlite_support import fast_sqlite_engine

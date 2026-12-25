@@ -31,10 +31,11 @@ from ..mcp_server.registry import tools_registration_complete
 from ..ops.approved_admission import ADMISSION_WINDOW_SECONDS
 from .http_errors import client_error_text
 from ..redis_clients import connect
+from ..utils.background_loops import check_loops
+from ..utils.health_status import DEGRADED, DOWN, OK, health_check
 
 logger = logging.getLogger(__name__)
 
-OK, DEGRADED, DOWN = "ok", "degraded", "down"
 _RANK = {OK: 0, DEGRADED: 1, DOWN: 2}
 
 # A queued job with no preflight error should be claimed within a few
@@ -46,40 +47,36 @@ ACTIVE_UNRECONCILED_SECONDS = 120
 ADMISSION_STALE_SECONDS = 60
 
 
-def _check(name: str, status: str, reason: str | None = None) -> dict:
-    return {"name": name, "status": status, "reason": reason}
-
-
 def overall(checks: Iterable[dict]) -> str:
     return max((c["status"] for c in checks), key=_RANK.__getitem__, default=OK)
 
 
 def check_database(engine) -> dict:
     if engine is None:
-        return _check("database", DOWN, "database engine unavailable")
+        return health_check("database", DOWN, "database engine unavailable")
     try:
         from sqlalchemy import text
 
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        return _check("database", OK)
+        return health_check("database", OK)
     except Exception as exc:  # noqa: BLE001 - reported, not raised
-        return _check("database", DOWN, client_error_text(
+        return health_check("database", DOWN, client_error_text(
             exc, "Health check: database unreachable", "Database unreachable"))
 
 
 def check_redis(url: str) -> dict:
     if not url:
-        return _check("redis", DOWN, "REDIS_URL is not configured")
+        return health_check("redis", DOWN, "REDIS_URL is not configured")
     try:
         client = connect(url)
         try:
             client.ping()
         finally:
             client.close()
-        return _check("redis", OK)
+        return health_check("redis", OK)
     except Exception as exc:  # noqa: BLE001
-        return _check("redis", DOWN, client_error_text(
+        return health_check("redis", DOWN, client_error_text(
             exc, "Health check: redis unreachable", "Redis unreachable"))
 
 
@@ -92,8 +89,8 @@ def check_ops_executors(ops) -> list[dict]:
     try:
         readiness = ops.executor_readiness()
     except OpsDispatchError as exc:
-        return [_check("ops.control", DOWN, str(exc))]
-    return [_check(f"ops.executor.{kind}", DOWN if reason else OK, reason)
+        return [health_check("ops.control", DOWN, str(exc))]
+    return [health_check(f"ops.executor.{kind}", DOWN if reason else OK, reason)
             for kind, reason in sorted(readiness.items())]
 
 
@@ -135,7 +132,7 @@ def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operat
     from ..ops.models import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, JOB_RUNNING
 
     if store.engine is None:
-        return _check("ops.queue", DOWN, "ops store database unavailable")
+        return health_check("ops.queue", DOWN, "ops store database unavailable")
     now = now or datetime.now(timezone.utc)
     problems: list[str] = []
     status = OK
@@ -168,40 +165,40 @@ def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operat
                 status = max(status, DEGRADED, key=_RANK.__getitem__)
                 problems.append(f"{job.operation_slug} {state} but not reconciled (is the reconciler running?)")
     lines = [text if n == 1 else f"{text} ({n} jobs)" for text, n in Counter(problems).items()]
-    return _check("ops.queue", status, "; ".join(lines) or None)
+    return health_check("ops.queue", status, "; ".join(lines) or None)
 
 
 def check_ops_admission(approvals, now: datetime | None = None) -> dict:
     """Approved ops_run requests the reconciler has not admitted (TASK-1220)."""
     if approvals is None or approvals.engine is None:
-        return _check("ops.admission", DOWN, "approval store database unavailable")
+        return health_check("ops.admission", DOWN, "approval store database unavailable")
     now = now or datetime.now(timezone.utc)
     age = _age_seconds(approvals.oldest_unadmitted_ops_resolved_at(), now)
     if age is None or age <= ADMISSION_STALE_SECONDS:
-        return _check("ops.admission", OK)
+        return health_check("ops.admission", OK)
     status = DOWN if age > ADMISSION_WINDOW_SECONDS else DEGRADED
-    return _check("ops.admission", status,
+    return health_check("ops.admission", status,
                   f"approved ops_run waiting {int(age)}s for admission (is the ops reconciler running?)")
 
 
 def check_mcp_tool_registry() -> dict:
     if tools_registration_complete():
-        return _check("mcp.tool_registry", OK)
-    return _check("mcp.tool_registry", DEGRADED,
+        return health_check("mcp.tool_registry", OK)
+    return health_check("mcp.tool_registry", DEGRADED,
                   "MCP tools were not registered at startup; approved MCP calls are refused")
 
 
 def check_system_events(service) -> dict:
     emitter = getattr(service, "_system_events", None)
     if emitter is None:
-        return _check("system.events", DOWN, "event ledger unavailable")
+        return health_check("system.events", DOWN, "event ledger unavailable")
     count, age = emitter.pending_health()
     failures = type(emitter).unrecovered_failures()
     if age > 60 or failures:
-        return _check("system.events", DEGRADED,
+        return health_check("system.events", DEGRADED,
                       f"{count} event(s) unpublished; oldest {int(age)}s; "
                       f"{failures} append failure(s) since the last successful append")
-    return _check("system.events", OK, f"{count} event(s) awaiting fan-out")
+    return health_check("system.events", OK, f"{count} event(s) awaiting fan-out")
 
 
 #: Age threshold for a managed default that has not picked up its shipped version.
@@ -215,7 +212,7 @@ def check_prompt_sync(config: Any, now: datetime | None = None) -> dict:
 
     resolver = PromptResolver(config)
     if resolver.store.engine is None:
-        return _check("prompts.sync", DEGRADED, "prompt template DB unavailable")
+        return health_check("prompts.sync", DEGRADED, "prompt template DB unavailable")
     definitions = resolver.definitions()
     rows = resolver.store.list_rows()
     stale = [
@@ -223,7 +220,7 @@ def check_prompt_sync(config: Any, now: datetime | None = None) -> dict:
         and row.body != definitions[row.key].default_body()
     ]
     if not stale:
-        return _check("prompts.sync", OK, "managed prompts follow shipped defaults; tenant overrides preserved")
+        return health_check("prompts.sync", OK, "managed prompts follow shipped defaults; tenant overrides preserved")
     now = now or datetime.now(timezone.utc)
     ages = [
         (now - (item.updated_at if item.updated_at.tzinfo
@@ -239,7 +236,7 @@ def check_prompt_sync(config: Any, now: datetime | None = None) -> dict:
     noun = "prompt" if len(stale) == 1 else "prompts"
     reason = (f"{len(stale)} managed {noun} behind shipped defaults; "
               f"oldest default update: {age}. Prompts: {keys}")
-    return _check("prompts.sync", DEGRADED if oldest > PROMPT_DRIFT_STALE_SECONDS else OK, reason)
+    return health_check("prompts.sync", DEGRADED if oldest > PROMPT_DRIFT_STALE_SECONDS else OK, reason)
 
 
 MEDIA_PROBE_TIMEOUT_SECONDS = 3.0
@@ -304,7 +301,7 @@ class _MediaProbe:
         with self._lock:
             if worker.is_alive():
                 stuck = time.monotonic() - self._started
-                return _check("media.storage", DOWN,
+                return health_check("media.storage", DOWN,
                               f"media directory {self._root} has not responded for {stuck:.0f}s")
             result, probed = self._result, self._root
         if result is None or probed != root:
@@ -315,11 +312,11 @@ class _MediaProbe:
             worker.join(timeout)
             with self._lock:
                 if worker.is_alive() or self._result is None or self._root != root:
-                    return _check("media.storage", DOWN,
+                    return health_check("media.storage", DOWN,
                                   f"media directory {root} did not respond within {timeout:g}s")
                 result = self._result
         status, reason = result
-        return _check("media.storage", status, reason)
+        return health_check("media.storage", status, reason)
 
 
 _media_probe = _MediaProbe()
@@ -339,13 +336,13 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
 
     if root is None:
         if _env_backend_kind() != "fs" and not _env_bool("LLM_BAWT_S3_FALLBACK_FS"):
-            return _check("media.storage", OK, "object storage; no local media directory")
+            return health_check("media.storage", OK, "object storage; no local media directory")
         root = resolve_media_root()
     return _media_probe.check(Path(root), timeout)
 
 
 def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
-    from .runtime_health import RuntimeHealthChecks, check_loops
+    from .runtime_health import RuntimeHealthChecks
 
     checks = [
         check_database(ops_store.engine),
@@ -375,6 +372,6 @@ def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
         try:
             checks.extend(probe())
         except Exception as exc:  # A broken capability must not hide the others.
-            checks.append(_check(name, DOWN, f"{type(exc).__name__}: " + client_error_text(
+            checks.append(health_check(name, DOWN, f"{type(exc).__name__}: " + client_error_text(
                 exc, f"Health check {name} failed", "Check failed")))
     return {"status": overall(checks), "checks": checks}

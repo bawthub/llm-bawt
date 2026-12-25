@@ -378,7 +378,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-2502: the lineage marker is model-only (outbound context_prefix);
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:
-            from .turn_task_attribution import stamp_turn_task
+            from ..sessions.turn_task_attribution import stamp_turn_task
             await stamp_turn_task(
                 self._turn_log_store, turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
             )

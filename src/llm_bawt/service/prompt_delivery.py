@@ -25,7 +25,7 @@ from .prompt_schedule_store import PromptScheduleStore
 from .reminder_alert import ReminderAlerts
 from .scheduler import ScheduledJob, JobRun
 from .wakeup_failure import FAILED_STATES, failed_notice, recipients
-from .wakeup_staleness import skipped_notice, wakeup_stale_reason
+from ..task_chain.wakeup_staleness import skipped_notice, wakeup_stale_reason
 
 logger = logging.getLogger(__name__)
 # TASK-3261: snapshot["card_session"] for a card wake-up left unpinned to run

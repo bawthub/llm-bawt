@@ -61,7 +61,7 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> str:
     backstop that only repairs a missed notification.
     """
     from ..utils.commit_wake import backstop, subscribe, wait_for_wake
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
 

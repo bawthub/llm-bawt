@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Callable
 
 from ..models.message import Message
 from ..persona_markers import is_persona_marker
-from .token_estimate import estimate_message_tokens
+from ..utils.token_estimate import estimate_message_tokens
 
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
 
-    from ..memory.dreams import Dream
-    from ..memory.session_compaction import CompactionWindow
+    from .dreams import Dream
+    from .session_compaction import CompactionWindow
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ def compact_summary(content: str, *, enabled: bool = True) -> str:
     if not lines:
         return text
 
-    from ..memory.summarization import compress_structured_summary_text, extract_summary_sections
+    from .summarization import compress_structured_summary_text, extract_summary_sections
 
     prefix_lines: list[str] = []
     sections = extract_summary_sections(compress_structured_summary_text(text))
@@ -197,7 +197,7 @@ def _with_dreams(rows: list, dreams: "list[Dream]", in_flight=None) -> list:
     A dream reads as the bot's own row that says it is one. It always comes
     before ``in_flight``, the message being answered.
     """
-    from ..memory.dreams import context_text
+    from .dreams import context_text
 
     merged = list(rows)
     for dream in dreams:
@@ -209,7 +209,7 @@ def _with_dreams(rows: list, dreams: "list[Dream]", in_flight=None) -> list:
 
 
 def _summary_view(msg: Message, compact: bool, dreams: "list[Dream]") -> Message:
-    from ..memory.dreams import gist_line
+    from .dreams import gist_line
 
     # TASK-3001: an absolute date, not "3 hours ago". A relative age changes
     # between turns and breaks the cached prompt prefix.

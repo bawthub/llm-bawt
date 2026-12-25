@@ -16,7 +16,7 @@ from .bot_profile_api import http_error, read_profile, write_profile
 from .history_owner import history_caller_user
 from .registry import mcp
 from .tool_access import Access
-from .storage import get_storage
+from ..memory.storage import get_storage
 
 logger = logging.getLogger(__name__)
 

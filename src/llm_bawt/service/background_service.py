@@ -95,7 +95,7 @@ class BackgroundService(
         # Persistent registry of in-flight AskUserQuestion pauses.  Lets the
         # chat UI hydrate open pickers on page load / second tab / after a
         # bridge restart instead of relying solely on the live SSE event.
-        from .chat_pending_questions import PendingQuestionStore
+        from ..sessions.chat_pending_questions import PendingQuestionStore
         self._pending_question_store = PendingQuestionStore(config)
 
         # TASK-290: durable registry + audit of approval-gated tool calls. Used

@@ -125,7 +125,7 @@ class JobScheduler:
         # TASK-2109: called after a maintenance run starts or finishes, so open
         # automation pages refresh (the app marks the `maintenance_jobs` topic).
         self.on_runs_changed = None
-        from .runtime_health import LoopHealth
+        from ..utils.background_loops import LoopHealth
         self.maintenance_health = LoopHealth("Maintenance scheduler")
         self.prompt_health = LoopHealth("Prompt scheduler")
     

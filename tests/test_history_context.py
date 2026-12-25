@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.models.message import Message
-from llm_bawt.utils.context_selection import (
+from llm_bawt.memory.context_selection import (
     ContextBudgetError,
     estimate_messages_tokens,
     is_tool_result_system,
 )
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 from tests.context_rows import context_rows
 
 

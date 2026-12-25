@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.mcp_server.storage import MemoryStorage
+from llm_bawt.memory.storage import MemoryStorage
 from llm_bawt.memory import ownership_migration as migration
 from llm_bawt.profiles import EntityType, ProfileManager
 from llm_bawt.runtime_settings import BotProfileStore

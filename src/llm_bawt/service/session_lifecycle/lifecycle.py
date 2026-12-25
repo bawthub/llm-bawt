@@ -353,7 +353,7 @@ class NewSessionLifecycle:
         from ...agent_context import capabilities_for_backend
         from ...config_resolver import ConfigResolver
         from ...setting_definitions import HISTORY_SCOPES
-        from ...utils.history import effective_history_scope
+        from ...memory.history import effective_history_scope
 
         caps = capabilities_for_backend(durable_agent_backend(bot))
         override = (

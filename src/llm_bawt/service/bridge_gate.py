@@ -275,7 +275,7 @@ class BridgeGates:
         return State.IDLE
 
     def health_checks(self) -> list[dict]:
-        from .health_checks import DEGRADED, OK, _check
+        from ..utils.health_status import DEGRADED, OK, health_check
 
         rows = []
         for gate in GATES:
@@ -295,7 +295,7 @@ class BridgeGates:
                     f"warning: {gate.slug} bridge gate is open and bridges send no token")
             else:
                 status, reason = OK, None
-            row = _check(f"bridge_gate.{gate.slug}", status, reason)
+            row = health_check(f"bridge_gate.{gate.slug}", status, reason)
             row.update(state=state.value, enforced=state is State.ENFORCED, counts=self.counts(gate))
             rows.append(row)
         return rows

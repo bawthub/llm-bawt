@@ -303,7 +303,7 @@ def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
 
 def _requeued(ctx, bot):
     """TASK-2142: an app restart requeued the notice before its run started."""
-    from llm_bawt.service.tool_call_store import ToolCallRecord
+    from llm_bawt.sessions.tool_call_store import ToolCallRecord
     ToolCallRecord.__table__.create(ctx.deliveries.engine, checkfirst=True)  # the settle checks tool rows
     claimed = _claim(ctx, bot)
     assert claimed is not None

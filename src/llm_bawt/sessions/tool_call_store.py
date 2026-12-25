@@ -15,11 +15,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, Integer, String, Text, text as sa_text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, Integer, String, Text, text as sa_text, update
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Field, SQLModel, Session, select
 
 from agent_bridge.tool_results import ToolResultPayload
+
+from .turn_log_schema import TurnLog
 
 if TYPE_CHECKING:
     from ..media.object_store import BlobBackend
@@ -378,8 +380,6 @@ class ToolCallStore:
             session.commit()
             record_id = row.id
         if turn_id and record_id is not None:
-            from .turn_termination import reconcile_finished_tool
-
             reconcile_finished_tool(self.engine, turn_id=turn_id, record_id=record_id)
         return record_id
 
@@ -772,3 +772,45 @@ class ToolCallStore:
                 sha256=payload.sha256,
                 partial=False,
             )
+
+
+def interrupt_unresolved_tools(session: Session, turn_id: str, ended_at: datetime) -> None:
+    session.execute(
+        update(ToolCallRecord)
+        .where(ToolCallRecord.turn_id == turn_id)
+        .where(ToolCallRecord.ended_at.is_(None))
+        .where(ToolCallRecord.result_text.is_(None))
+        .values(ended_at=ended_at.timestamp(), result_complete=False)
+    )
+
+
+def reconcile_finished_tool(engine, *, turn_id: str, record_id: int | None = None) -> None:
+    """Finish a start that raced its parent without locking the parent row.
+
+    A start commits before reading the terminal state; a terminal writer sweeps
+    again after its own commit. Whichever commits last observes the other. A
+    real result always wins over this provisional interrupted marker.
+    """
+    with Session(engine) as session:
+        ended_at = session.exec(select(TurnLog.ended_at).where(TurnLog.id == turn_id)).first()
+        if ended_at is None:
+            return
+        statement = (
+            update(ToolCallRecord)
+            .where(ToolCallRecord.turn_id == turn_id)
+            .where(ToolCallRecord.ended_at.is_(None))
+            .where(ToolCallRecord.result_text.is_(None))
+            .values(ended_at=ended_at.timestamp(), result_complete=False)
+        )
+        if record_id is not None:
+            statement = statement.where(ToolCallRecord.id == record_id)
+        session.execute(statement)
+        session.commit()
+
+
+def reconcile_finished_tool_safely(engine, *, turn_id: str) -> None:
+    """Reconcile after the terminal commit; never relabel that commit as failed."""
+    try:
+        reconcile_finished_tool(engine, turn_id=turn_id)
+    except Exception:
+        logger.exception("post-commit tool reconciliation failed for turn=%s", turn_id)

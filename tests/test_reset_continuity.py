@@ -15,7 +15,7 @@ from llm_bawt.service.session_lifecycle.intent import (
 )
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.setting_definitions import HISTORY_SCOPES
-from llm_bawt.utils.history import effective_history_scope
+from llm_bawt.memory.history import effective_history_scope
 
 
 def scheduled(parameters=None):

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.integration
 def schema_db(private_pg, monkeypatch):
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.service.chat_pending_questions import PendingQuestionStore
+    from llm_bawt.sessions.chat_pending_questions import PendingQuestionStore
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils import db
     from llm_bawt.utils.alembic_state import upgrade_on_startup

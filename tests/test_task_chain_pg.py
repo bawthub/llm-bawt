@@ -446,7 +446,7 @@ def test_queued_duplicates_collapse_to_the_latest(chain):
 def test_the_dispatcher_drops_a_stale_notice_before_it_claims(chain, monkeypatch):
     import asyncio
 
-    from llm_bawt.service import wakeup_staleness
+    from llm_bawt.task_chain import wakeup_staleness
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 
     chain.card(status="WAITING", waitingOn="RESTART")

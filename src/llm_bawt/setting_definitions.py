@@ -24,7 +24,7 @@ STORAGE_REQUEST_FLAG = "request_flag"               # per-turn request-only flag
 BOT_TYPES_ALL = ("chat", "agent")
 
 # The four canonical ``history_scope`` values: the full cross-product of the two
-# independent carry-bits decoded by ``utils.history.scope_flags``. Anything that
+# independent carry-bits decoded by ``memory.history.scope_flags``. Anything that
 # accepts a scope (e.g. a scheduled reset's continuity override) validates
 # against this tuple rather than restating it.
 HISTORY_SCOPES: tuple[str, ...] = ("inline+summaries", "inline", "summaries", "none")
@@ -100,7 +100,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     # type. It encodes TWO INDEPENDENT bits, substring-tested: include_history =
     # "inline" in scope, include_summaries = "summaries" in scope. The four
     # canonical values are the full cross-product; there is no coupling between
-    # the two axes (see utils.history.scope_flags).
+    # the two axes (see memory.history.scope_flags).
     "history_scope": SettingDefinition(
         key="history_scope",
         type="str",

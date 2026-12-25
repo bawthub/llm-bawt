@@ -240,7 +240,7 @@ def test_one_query_by_run_id_rebuilds_the_sweep_report(delivery_store, approvals
     and rows_for_run finds exactly those rows (a deleted reservation's stamp is
     on its producer)."""
     from llm_bawt.service.recovery.audit import rows_for_run
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     store, sender, target = delivery_store
     # Claim first: a delivery claim reserves only an idle target.
@@ -310,7 +310,7 @@ def test_a_purged_continuation_whose_claimant_went_quiet_is_suppressed(delivery_
 
 
 def test_open_tool_calls_on_an_ended_turn_are_interrupted(delivery_store):  # noqa: F811
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     store, _, target = delivery_store
     turn_id = _old_turn(store, target)
@@ -473,7 +473,7 @@ def _idle(store, target):
 
 def test_a_requeued_reservation_whose_delivery_was_cancelled_frees_the_queue(delivery_store):  # noqa: F811
     store, sender, target = delivery_store
-    from llm_bawt.service.tool_call_store import ToolCallRecord
+    from llm_bawt.sessions.tool_call_store import ToolCallRecord
     ToolCallRecord.__table__.create(store.engine, checkfirst=True)
     delivery, _ = _enqueue(store, sender, target, "claimed, never ran")
     assert store.claim_next(target, claim_owner="dead-app", steer_capable=False, lease_seconds=60)

@@ -26,7 +26,7 @@ class HomeAudioWorker:
         self.task: asyncio.Task | None = None
 
     def start(self):
-        from ..service.runtime_health import start_loop
+        from ..utils.background_loops import start_loop
 
         self.task = start_loop("home-audio", self.run())
 
@@ -40,7 +40,7 @@ class HomeAudioWorker:
 
     async def run(self):
         from ..utils.commit_wake import BACKSTOP_SECONDS, wait_for_wake
-        from ..service.runtime_health import this_loop
+        from ..utils.background_loops import this_loop
 
         health = this_loop()
 

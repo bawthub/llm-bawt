@@ -9,7 +9,7 @@ from agent_bridge.tool_results import payload_from_event
 
 from ..media.serializers import attachment_refs
 from .llm_response_store import LlmResponseStore
-from .tool_call_store import ToolCallStore
+from ..sessions.tool_call_store import ToolCallStore
 from .worker_lifecycle_store import WorkerLifecycleStore
 
 logger = logging.getLogger(__name__)

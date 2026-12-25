@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from agent_bridge.continuity import SeedFraming, continuity_digest
 from llm_bawt.memory.session_continuity import SessionContinuity
 from llm_bawt.models.message import Message
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 from llm_bawt.service.routes import session_continuity as routes
 from llm_bawt.service.routes import sessions
 

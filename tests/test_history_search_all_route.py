@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.mcp_server import storage as storage_module
+from llm_bawt.memory import storage as storage_module
 from llm_bawt.memory.read_scope import EffectiveAuthorRule
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.routes.history_search import router

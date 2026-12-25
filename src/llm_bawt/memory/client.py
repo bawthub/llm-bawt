@@ -18,7 +18,7 @@ from llm_bawt.utils.bot_identity import require_bot_id
 from llm_bawt.utils.config import Config
 
 if TYPE_CHECKING:
-    from llm_bawt.mcp_server.storage import MemoryStorage
+    from llm_bawt.memory.storage import MemoryStorage
     from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
 
 __all__ = ["MemoryClient", "get_memory_client"]
@@ -63,7 +63,7 @@ class MemoryClient:
             return self._manager
 
     def _get_storage(self) -> "MemoryStorage":
-        from llm_bawt.mcp_server.storage import get_storage
+        from llm_bawt.memory.storage import get_storage
 
         return get_storage()
 

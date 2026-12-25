@@ -104,7 +104,7 @@ async def search_all_history(
     """Cross-bot message search.
 
     Both modes run through
-    :meth:`llm_bawt.mcp_server.storage.MemoryStorage.search_messages_operator`
+    :meth:`llm_bawt.memory.storage.MemoryStorage.search_messages_operator`
     over the live public partitions (TASK-1301):
 
     * ``mode=fts`` (default) — words match by stem; identifiers (``TASK-241``,
@@ -123,8 +123,8 @@ async def search_all_history(
     provider.
     """
     from llm_bawt.bot_access import BotAccessError
-    from llm_bawt.mcp_server.storage import get_storage
-    from llm_bawt.mcp_server.timestamps import parse_timestamp
+    from llm_bawt.memory.storage import get_storage
+    from llm_bawt.utils.timestamps import parse_timestamp
 
     try:
         since_ts = parse_timestamp(since)

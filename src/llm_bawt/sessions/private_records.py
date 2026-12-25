@@ -98,7 +98,7 @@ def _sweep_approvals(session: Session, holds: Callable[[str, str | None], bool])
         CONT_NOT_NEEDED, CONT_PENDING, CONT_SUPPRESSED, EXEC_NOT_APPLICABLE, EXEC_SKIPPED,
         KIND_HARNESS, REQ_APPROVED, REQ_EXPIRED, REQ_PENDING, ToolApprovalRequest as Row, _utcnow,
     )
-    from ..service.approval_events import approval_resolved_event
+    from .approval_events import approval_resolved_event
     from ..system_events import SystemEventEmitter
 
     turn, private = _private_turns()
@@ -147,7 +147,7 @@ def _sweep_approvals(session: Session, holds: Callable[[str, str | None], bool])
 
 def _sweep_questions(session: Session, holds: Callable[[str, str | None], bool]) -> tuple[int, list[dict]]:
     from ..approval_models import _utcnow
-    from ..service.chat_pending_questions import PendingQuestion as Row
+    from .chat_pending_questions import PendingQuestion as Row
 
     turn, private = _private_turns()
     found = session.execute(

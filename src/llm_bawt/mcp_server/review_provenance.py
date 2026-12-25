@@ -173,7 +173,7 @@ def _requester(turn: Any, task_refs: list[str], notes: list[str]) -> dict:
 
 
 def commit_turns(revision: str) -> list[tuple[str, str]]:
-    from llm_bawt.service.commit_authoring_turns import authoring_turns
+    from llm_bawt.sessions.commit_authoring_turns import authoring_turns
 
     return authoring_turns(_engine(), revision)
 

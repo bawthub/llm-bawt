@@ -4,7 +4,7 @@ The MiniLM (``all-MiniLM-L6-v2``) model used to load in-process here; as of
 TASK-277 it lives in the local-model-bridge and is reached over HTTP, so the
 app process holds no local model. Public signatures are unchanged, so all
 callers (memory/postgresql.py, maintenance.py, migrations.py,
-service/animation_classifier.py, service/api.py warmup, mcp_server/storage.py)
+service/animation_classifier.py, service/api.py warmup, memory/storage.py)
 are untouched.
 
 This sits on the synchronous memory hot path (every store/recall), so:

@@ -9,7 +9,7 @@ from typing import Any
 
 from ..utils.commit_wake import WAKE_CHANNEL, hub_of
 from .gate_change_republisher import IDLE_WAIT_SECONDS, RECONNECT_SECONDS, GateChangeWaiter
-from .runtime_health import this_loop
+from ..utils.background_loops import this_loop
 
 
 async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=None) -> str:

@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from ...mcp_server.storage import get_storage
+from ...memory.storage import get_storage
 from ...memory.session_continuity import SessionContinuity
 from ...utils.bot_partition import sanitize_table_name
 from ..dependencies import get_effective_bot_id

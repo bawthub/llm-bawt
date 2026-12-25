@@ -1447,7 +1447,7 @@ def test_reservation_delete_lock_excludes_concurrent_tool_start(pg_turns):
     """A deleting reservation retains its stronger lock until commit."""
     from sqlmodel import Session
 
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
     from llm_bawt.delivery.turn_admission import _LockedReservation, _lock_open_reservation
 
     turns, bot = pg_turns
@@ -1489,15 +1489,15 @@ def _tool_calls(turns, turn_id):
 @pytest.mark.integration
 def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turns, monkeypatch):
     """The terminal post-commit sweep catches a start paused before recheck."""
-    from llm_bawt.service import turn_termination
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions import tool_call_store
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     turns, bot = pg_turns
     turn_id = _open(turns, bot)
     user_id = turns.get_turn(turn_id).user_id
     started = threading.Event()
     resume = threading.Event()
-    original = turn_termination.reconcile_finished_tool
+    original = tool_call_store.reconcile_finished_tool
 
     def paused_recheck(engine, *, turn_id, record_id=None):
         if record_id is not None:
@@ -1506,7 +1506,7 @@ def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turn
             assert resume.wait(10)
         return original(engine, turn_id=turn_id, record_id=record_id)
 
-    monkeypatch.setattr(turn_termination, "reconcile_finished_tool", paused_recheck)
+    monkeypatch.setattr(tool_call_store, "reconcile_finished_tool", paused_recheck)
     worker = threading.Thread(target=lambda: ToolCallStore(turns.engine).save_start(
         turn_id=turn_id, bot_id=bot, user_id=user_id, call_id="review-tool",
         tool_name="tasks_reviews_add",
@@ -1538,7 +1538,7 @@ def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turn
 @pytest.mark.integration
 def test_tool_start_after_parent_terminal_is_interrupted_by_recheck(pg_turns):
     """The start-side recheck catches a terminal before its insert."""
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     turns, bot = pg_turns
     turn_id = _open(turns, bot)

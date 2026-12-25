@@ -22,7 +22,7 @@ from itertools import combinations, islice
 from llm_bawt.memory.read_scope import PUBLIC_HISTORY_AUTHORITY
 from llm_bawt.retrieval.query import topic_terms
 from llm_bawt.retrieval.tool_call_scrub import scrub_text
-from llm_bawt.service.tool_call_store import (
+from llm_bawt.sessions.tool_call_store import (
     FILE_PATH_SQL, FILE_PATH_TOOLS_SQL, SEARCH_INDEX, SEARCH_TOOLS_SQL, SEARCH_VECTOR_SQL,
 )
 

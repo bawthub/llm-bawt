@@ -177,7 +177,7 @@ def _real_seed_fixture(monkeypatch, events):
 
     monkeypatch.setattr(history_seed, "build_context_seed",
                         lambda *_a, **_kw: {"messages": [{"role": "user", "content": "carried"}]})
-    monkeypatch.setattr("llm_bawt.utils.history.effective_history_scope",
+    monkeypatch.setattr("llm_bawt.memory.history.effective_history_scope",
                         lambda *_a, **_kw: "inline+summaries")
     monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
     return SimpleNamespace(

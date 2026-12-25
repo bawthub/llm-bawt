@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.memory.postgresql import PostgreSQLShortTermManager, PARENT_TABLES, partition_name
-from llm_bawt.mcp_server.storage import MemoryStorage
+from llm_bawt.memory.storage import MemoryStorage
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = pytest.mark.integration

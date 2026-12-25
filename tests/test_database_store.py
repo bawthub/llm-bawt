@@ -13,7 +13,7 @@ from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.prompt_registry import PromptTemplateStore
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
-from llm_bawt.service.chat_pending_questions import PendingQuestionStore
+from llm_bawt.sessions.chat_pending_questions import PendingQuestionStore
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.utils import database_store, db
 from llm_bawt.utils.database_store import RETRY_SECONDS, DatabaseStore

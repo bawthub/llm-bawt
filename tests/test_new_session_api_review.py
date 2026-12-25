@@ -43,7 +43,7 @@ def api(monkeypatch):
     subscriber = SimpleNamespace(send_rpc=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
     storage = SimpleNamespace(rotate_session=AsyncMock(return_value="legacy-successor"))
-    monkeypatch.setattr("llm_bawt.mcp_server.storage.get_storage", lambda: storage)
+    monkeypatch.setattr("llm_bawt.memory.storage.get_storage", lambda: storage)
     app = FastAPI()
     app.include_router(agent_context.router)
     app.include_router(chat.router)

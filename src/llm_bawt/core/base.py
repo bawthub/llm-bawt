@@ -26,8 +26,8 @@ from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
 from ..prompt_registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
-from ..utils.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
-from ..utils.history import HistoryManager, Message, scope_flags
+from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
+from ..memory.history import HistoryManager, Message, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin

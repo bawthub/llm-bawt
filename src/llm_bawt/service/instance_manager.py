@@ -322,7 +322,7 @@ class InstanceManagerMixin:
             if cache_key in self._memory_clients:
                 return self._memory_clients[cache_key]
             try:
-                from ..mcp_server.client import get_memory_client
+                from ..memory.client import get_memory_client
                 self._memory_clients[cache_key] = get_memory_client(
                     config=self.config,
                     bot_id=bot_id,

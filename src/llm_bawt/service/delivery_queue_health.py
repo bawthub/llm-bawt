@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 
 from ..delivery.preclaim import head_candidate, user_bypass_candidate
-from .health_checks import DEGRADED, OK, _check
+from ..utils.health_status import DEGRADED, OK, health_check
 from ..delivery.turn_admission import TargetState, classify_targets
 from ..delivery.turn_gates import GateActor, gate_blocks, live_gate_for_owner
 from ..delivery.user_stop_hold import hold_owner
@@ -142,7 +142,7 @@ class DeliveryQueueHealth:
             parts.append(_group(stuck, "delivery stuck", "deliveries stuck"))
         if normal:
             parts.append(_group(normal, "waiting as expected", "waiting as expected"))
-        result = _check(NAME, DEGRADED if stuck else OK, "; ".join(parts) or None)
+        result = health_check(NAME, DEGRADED if stuck else OK, "; ".join(parts) or None)
         if waits:
             result["items"] = [w.as_dict() for w in (stuck + normal)[:MAX_ITEMS]]
             result["item_count"] = len(waits)

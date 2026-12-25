@@ -15,8 +15,8 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from agent_bridge.tool_results import ToolResultPayload
-from llm_bawt.service import tool_call_store as tcs
-from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.sessions import tool_call_store as tcs
+from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

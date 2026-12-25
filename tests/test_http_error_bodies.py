@@ -160,7 +160,7 @@ def test_history_search_failure_hides_db_details(monkeypatch):
     async def fail(*_args, **_kwargs):
         raise RuntimeError(LEAK)
 
-    monkeypatch.setattr("llm_bawt.mcp_server.storage.get_storage",
+    monkeypatch.setattr("llm_bawt.memory.storage.get_storage",
                         lambda: SimpleNamespace(search_messages_operator=fail))
     app = FastAPI()
     app.include_router(history_search.router)

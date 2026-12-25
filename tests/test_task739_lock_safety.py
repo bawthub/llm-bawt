@@ -84,7 +84,7 @@ def test_cross_bot_search_closes_select_before_author_hydration() -> None:
 
 
 def test_cold_history_read_constructs_manager_without_schema_ddl(monkeypatch) -> None:
-    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.memory import storage as storage_module
     from llm_bawt.memory import postgresql
 
     provision_values: list[bool] = []
@@ -114,7 +114,7 @@ def test_cold_history_read_constructs_manager_without_schema_ddl(monkeypatch) ->
 def test_async_cross_bot_search_offloads_synchronous_database_work(monkeypatch) -> None:
     from llm_bawt.bot_access import BotPolicyResolver
     from llm_bawt.bot_access.context import bind_bot_access
-    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.memory import storage as storage_module
     from llm_bawt.retrieval import ranked
 
     worker_threads: list[int] = []
@@ -139,7 +139,7 @@ def test_async_cross_bot_search_offloads_synchronous_database_work(monkeypatch) 
 
 
 def test_read_backend_can_be_promoted_once_for_a_later_write(monkeypatch) -> None:
-    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.memory import storage as storage_module
 
     constructed: list[bool] = []
     ensured: list[str] = []

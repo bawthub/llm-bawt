@@ -73,7 +73,7 @@ def test_session_get_close_owner_is_bound_in_sql(rig):
 @pytest.mark.asyncio
 async def test_session_storage_refuses_a_userless_caller_and_filters_by_the_bound_user(rig):
     from llm_bawt.bot_access.context import bind_bot_access
-    from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
+    from llm_bawt.memory.storage_sessions import StorageSessionsMixin
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 
     with rig.engine.begin() as conn:

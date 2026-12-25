@@ -29,7 +29,7 @@ from . import approval_continuation_steer as steer_lanes
 from .approval_continuation_steer import notify_undelivered, request_steer, steer_lane
 from .ops_blocked_notification import OpsBlockedNotifier
 from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
-from .tool_call_store import ToolCallStore
+from ..sessions.tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
 from .run_stream_retention import shorten_settled_runs
 from ..delivery.turn_admission import RESERVED, TargetBusy, turn_request_extensions
@@ -613,7 +613,7 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
     backstop, which only repairs a missed notification.
     """
     from ..utils.commit_wake import backstop, subscribe, wait_for_wake
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
     wake = subscribe(service)

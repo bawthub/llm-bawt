@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from llm_bawt import task_turn_context as codec
-from llm_bawt.service import commit_authoring_turns as records
+from llm_bawt.sessions import commit_authoring_turns as records
 from llm_bawt.service.routes import providers
 
 

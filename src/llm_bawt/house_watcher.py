@@ -359,7 +359,7 @@ class HouseWatcher:
                 log.warning("house recreation reconciliation failed", exc_info=True)
 
     async def run(self) -> str:
-        from .service.runtime_health import this_loop
+        from .utils.background_loops import this_loop
 
         url = getattr(self.config, "REDIS_URL", None)
         if not url:
