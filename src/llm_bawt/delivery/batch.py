@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text as sa_text
 
@@ -29,6 +29,9 @@ from .ledger import DeliveryTransitionEvents
 from ..bot_types import normalize_bot_type
 from ..prompts.text import prompt_text
 from ..setting_definitions import SETTING_DEFINITIONS
+
+if TYPE_CHECKING:
+    from .record import DeliveryRecord
 
 SETTING_KEY = "inbox_batch"
 # TASK-4172: on a busy night a quarter of batches hit the old cap of 8 and left
@@ -208,6 +211,18 @@ def stage_followers(conn, head_id: str) -> None:
     """), {"id": head_id}).mappings().all()
     if rows:
         DeliveryTransitionEvents.stage(conn, *rows, reason_code="inbox_batch_settled")
+
+
+def followers_of(engine, head_id: str) -> list[DeliveryRecord]:
+    """The rows that rode, or last rode, ``head_id``'s turn, as they stand now."""
+    if engine is None:
+        return []
+    from .record import DeliveryRecord
+    with engine.connect() as conn:
+        rows = conn.execute(sa_text(
+            "SELECT * FROM inter_bot_deliveries WHERE batch_head_id=:id ORDER BY created_at, id"
+        ), {"id": head_id}).mappings().all()
+    return [DeliveryRecord.from_mapping(row) for row in rows]
 
 
 def hold(conn, head_id: str) -> None:

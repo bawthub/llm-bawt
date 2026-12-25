@@ -1162,6 +1162,24 @@ class InterBotDeliveryDispatcher:
         return isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in (408, 409, 425, 429)
 
     async def _emit(self, record: DeliveryRecord) -> None:
+        """Publish a row's lifecycle event, and those of the rows its turn carries.
+
+        A database trigger moves an inbox batch's followers with their head, so
+        no other code sees them change. Unannounced, each stayed in the chat as
+        a message still waiting (TASK-4269).
+        """
+        from ..delivery.batch import followers_of
+
+        await self._emit_one(record)
+        try:
+            followers = await self._db(followers_of, getattr(self.store, "engine", None), record.id)
+        except Exception:
+            logger.warning("could not read the batch of delivery %s", record.id, exc_info=True)
+            return
+        for follower in followers:
+            await self._emit_one(follower)
+
+    async def _emit_one(self, record: DeliveryRecord) -> None:
         # TASK-1308: logged before the Redis checks, so a missing or failing
         # subscriber can't drop it.
         log_delivery_event(record)

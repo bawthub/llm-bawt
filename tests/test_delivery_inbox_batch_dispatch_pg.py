@@ -197,3 +197,36 @@ def test_public_payload_cannot_supply_batch_audit_ids():
     assert "inter_bot_delivery_ids" not in turn_start_extensions(
         request, is_agent_backend=True, admission_claim=None,
     )
+
+
+def test_the_chat_hears_about_every_message_a_batch_carries(gated):  # noqa: F811
+    """TASK-4269: an unannounced follower stayed in the chat as still waiting."""
+    bot = gated.bot()
+    _opt_in(gated, bot)
+    deliveries, _ = _send(gated, bot, "A")
+    followers = [_send(gated, bot, message)[1].id for message in ("B", "C")]
+    published = []
+
+    async def publish(_bot, _user, event):
+        published.append((event["delivery_id"], event["status"], event["delivery_mode"]))
+
+    async def shorten(*_args, **_kwargs):
+        return None
+
+    dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
+    dispatcher.store = deliveries
+    dispatcher.service = SimpleNamespace(
+        config=SimpleNamespace(DEFAULT_USER="test-user"),
+        _redis_subscriber=SimpleNamespace(publish_tool_event=publish, shorten_run_streams=shorten))
+
+    head = _claim(deliveries, bot)
+    asyncio.run(dispatcher._emit(head))
+    assert published == [(head.id, "DISPATCHING", "turn"),
+                         *((id, "DISPATCHING", "batched") for id in followers)]
+
+    # Released with a requeued head, they are waiting again and say so.
+    published.clear()
+    queued = deliveries.requeue(head.id, head.claim_token, "busy", delay_seconds=0,
+                                clear_delivery_mode=True, refund_attempt=True)
+    asyncio.run(dispatcher._emit(queued))
+    assert published == [(id, "QUEUED", None) for id in (head.id, *followers)]
