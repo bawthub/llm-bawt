@@ -21,7 +21,7 @@ from tests.test_terminal_publish import private_redis
 from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
 __all__ = ["private_redis", "rig"]
-pytestmark = [pytest.mark.integration, pytest.mark.offline_integration]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
