@@ -749,9 +749,8 @@ services:
     restart: unless-stopped
 
   crawl4ai:
-    # Stays tag-based: llm-bawt.recreate-crawl4ai binds this exact tag
-    # (seeds image_tag). Digest-pinning needs that op to accept digests first.
-    image: unclecode/crawl4ai:latest
+    # llm-bawt.recreate-crawl4ai binds this exact tag (seeds image_tag); move both.
+    image: unclecode/crawl4ai:0.9.0
     container_name: llm-bawt-crawl4ai
     ports:
       - "${CRAWL4AI_PORT:-11235}:11235"

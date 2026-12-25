@@ -515,7 +515,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "working_directory": None,
     "command_script": _spec(
         action="reconcile_tagged_config", container_name="llm-bawt-crawl4ai",
-        compose_project=_LLM_BAWT_PROJECT, compose_service="crawl4ai", image_tag="unclecode/crawl4ai:latest",
+        compose_project=_LLM_BAWT_PROJECT, compose_service="crawl4ai", image_tag="unclecode/crawl4ai:0.9.0",
         compose_config={"renderer_image": _RENDERER_IMAGE},
         display_values={}, stat_paths=[], stop_grace_seconds=10, health_timeout_seconds=180,
         health_url="http://127.0.0.1:11235/health", health_field="status", health_value="ok",
