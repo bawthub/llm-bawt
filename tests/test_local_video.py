@@ -11,6 +11,7 @@ from llm_bawt.media.clients.local_video import LocalVideoClient
 from llm_bawt.media.clients.registry import media_provider_registry
 from llm_bawt.media.generation_service import MediaGenerationService
 from tests.gpu_tables import gpu_handoff_store
+from tests.media_library import Library, STOCK
 from local_model_bridge.video_models import VideoModelManager
 from local_model_bridge import video_server
 from local_model_bridge.video_server import VideoJobs, VideoRequest
@@ -32,11 +33,10 @@ def isolated_memory_admission(monkeypatch):
 def test_provider_is_visible_without_changing_default() -> None:
     capability = media_provider_registry.capabilities("local-video")
     assert capability.media_types == ("video",)
-    assert capability.default_models["video"] == "wan2.2-ti2v-5b"
-    assert MediaGenerationService().resolve_request(
+    assert MediaGenerationService(library=lambda: Library(*STOCK)).resolve_request(
         provider="local-video", media_type="video", model=None,
         aspect_ratio=None, resolution=None,
-    ) == ("local-video", "wan2.2-ti2v-5b", "16:9", "480p")
+    ) == (STOCK[3], "16:9", "480p")
     assert media_provider_registry.canonical_provider(None) == "grok"
 
 

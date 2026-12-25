@@ -10,7 +10,10 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from ..gpu_handoff_store import HandoffConflict
-from .base import GenerationResult, MediaClient
+from .base import GenerationResult, ListedModel, MediaClient
+
+#: The one model the GPU service can run; its routes carry the name.
+MODEL = "wan2.2-ti2v-5b"
 
 
 class LocalVideoClient(MediaClient):
@@ -23,8 +26,8 @@ class LocalVideoClient(MediaClient):
         aspect_ratio: str = "16:9", duration: float = 5, resolution: str = "480p", num_outputs: int = 1,
         calibration_generation: int | None = None, negative_prompt: str | None = None,
     ) -> GenerationResult:
-        if media_type != "video" or model != "wan2.2-ti2v-5b":
-            raise ValueError("Local video supports only wan2.2-ti2v-5b")
+        if media_type != "video" or model != MODEL:
+            raise ValueError(f"Local video supports only {MODEL}")
         response = await self._client.post("/videos", json={
             "prompt": prompt, "source_image": source_image, "aspect_ratio": aspect_ratio,
             "duration": duration, "resolution": resolution,
@@ -37,6 +40,9 @@ class LocalVideoClient(MediaClient):
         response.raise_for_status()
         data = response.json()
         return GenerationResult(provider_job_id=data["id"], status=data["status"], progress=data["progress"])
+
+    async def list_models(self, media_type: str) -> list[ListedModel]:
+        return [ListedModel(model_id=MODEL, display_name="Wan 2.2", image_input=True)]
 
     async def poll_status(self, provider_job_id: str) -> GenerationResult:
         response = await self._client.get(f"/videos/{provider_job_id}")
@@ -77,7 +83,7 @@ class LocalVideoClient(MediaClient):
         return True
 
     async def model_status(self) -> dict:
-        response = await self._client.get("/models/wan2.2-ti2v-5b")
+        response = await self._client.get(f"/models/{MODEL}")
         response.raise_for_status()
         return response.json()
 
@@ -87,12 +93,12 @@ class LocalVideoClient(MediaClient):
         return response.json()
 
     async def install_model(self) -> dict:
-        response = await self._client.post("/models/wan2.2-ti2v-5b/install")
+        response = await self._client.post(f"/models/{MODEL}/install")
         response.raise_for_status()
         return response.json()
 
     async def remove_model(self) -> dict:
-        response = await self._client.delete("/models/wan2.2-ti2v-5b")
+        response = await self._client.delete(f"/models/{MODEL}")
         response.raise_for_status()
         return response.json()
 

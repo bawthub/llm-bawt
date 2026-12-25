@@ -7,6 +7,8 @@ Endpoints:
   DELETE /v1/media/generations/{id}      — Delete generation + files (a chat picture stays in its chat)
   GET    /v1/media/generations/{id}/content   — Stream raw media file
   GET    /v1/media/generations/{id}/thumbnail — Serve poster frame
+
+The models themselves are in ``media_models.py``.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from ...media import availability as media_availability
 from ...media.asset_kinds import image_format
 from ...media.db import MediaGenerationStore, Viewer, new_generation_id
 from ...media.generation_service import MediaGenerationService
+from ...media.models import MediaModelGone, MediaModelStore, raise_if_dropped
 from ...media.gpu_handoff_store import (
     TTS_RESTART_KEY_PREFIX,
     TTS_SLEEP_KEY_PREFIX,
@@ -49,6 +52,8 @@ from ...utils.db import get_shared_engine
 from ..dependencies import get_media_generation_store, get_ops_service, get_service
 from ..http_errors import safe_error_text
 from .media_handoff import router as handoff_router
+from .media_models import publish_library
+from .media_models import router as models_router
 from .service_auth import LimitedTo, web_user
 from .settings import signed_bot
 
@@ -56,6 +61,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Media"])
 router.include_router(handoff_router)
+router.include_router(models_router)
 
 # Module-level non-DB helpers initialised lazily
 _storage: MediaStorage | None = None
@@ -304,17 +310,28 @@ async def list_media_providers(media_type: str | None = Query(default=None)):
     listed with ``configured=False`` and the plain-words ``unavailable_reason``,
     so Studio can say why it is off.
     """
+    store = MediaModelStore()
+    rows = await asyncio.to_thread(store.rows)
+    defaults = {kind: await asyncio.to_thread(store.default, kind, rows) for kind in ("image", "video")}
     providers = []
     for capability in media_provider_registry.list_capabilities(media_type):
         reason = await asyncio.to_thread(media_availability.unavailable_reason, capability.provider)
         if capability.provider == "local-video" and not await _get_video_client("local-video").reachable():
             reason = media_availability.LOCAL_VIDEO_OFF
-        providers.append(MediaProviderCapabilitiesResponse.model_validate(
-            {**capability.to_dict(), "configured": reason is None, "unavailable_reason": reason}
-        ))
-    # Prefer the historical Grok default, then another keyed provider, then local.
+        models = {kind: [row.model_id for row in rows
+                         if row.kind == kind and row.provider == capability.provider and not row.gone]
+                  for kind in capability.media_types}
+        providers.append(MediaProviderCapabilitiesResponse.model_validate({
+            **capability.to_dict(), "configured": reason is None, "unavailable_reason": reason, "models": models,
+            "default_models": {
+                kind: chosen.model_id if (chosen := defaults[kind]) and chosen.model_id in names else names[0]
+                for kind, names in models.items() if names},
+        }))
+    # The default model's provider when it can run, else a keyed one, else local.
     ready = {p.provider for p in providers if p.configured}
-    default = next((p for p in (*media_availability.PROVIDER_KEYS, *sorted(ready)) if p in ready), "grok")
+    preferred = defaults["video" if media_type == "video" else "image"]
+    order = (*([preferred.provider] if preferred else []), *media_availability.PROVIDER_KEYS, *sorted(ready))
+    default = next((p for p in order if p in ready), "grok")
     return MediaProviderListResponse(providers=providers, default_provider=default)
 
 
@@ -455,7 +472,8 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        provider, model, aspect_ratio, resolution = _generation_service.resolve_request(
+        chosen, aspect_ratio, resolution = await asyncio.to_thread(
+            _generation_service.resolve_request,
             provider=request.provider,
             media_type=request.media_type,
             model=request.model,
@@ -465,6 +483,7 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    provider, model = chosen.provider, chosen.model_id
 
     if provider == "local-video":
         ledger = await asyncio.to_thread(GpuHandoffStore, get_shared_engine(get_service().config))
@@ -534,19 +553,23 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
             _poll_tasks[gen_id] = task
         else:
             client = _get_video_client(provider)
-            result = await client.generate(
-                prompt=request.prompt,
-                media_type="video",
-                model=model,
-                source_image=source_image,
-                aspect_ratio=aspect_ratio,
-                duration=request.duration or 5,
-                resolution=resolution,
-                num_outputs=request.num_outputs,
-                **({"calibration_generation": request.calibration_generation}
-                   if request.calibration_generation is not None else {}),
-                **({"negative_prompt": negative_prompt} if negative_prompt else {}),
-            )
+            try:
+                result = await client.generate(
+                    prompt=request.prompt,
+                    media_type="video",
+                    model=model,
+                    source_image=source_image,
+                    aspect_ratio=aspect_ratio,
+                    duration=request.duration or 5,
+                    resolution=resolution,
+                    num_outputs=request.num_outputs,
+                    **({"calibration_generation": request.calibration_generation}
+                       if request.calibration_generation is not None else {}),
+                    **({"negative_prompt": negative_prompt} if negative_prompt else {}),
+                )
+            except httpx.HTTPStatusError as exc:
+                await raise_if_dropped(chosen, exc)
+                raise
             await asyncio.to_thread(store.update, gen_id, {
                 # Finished already? The file still has to be fetched.
                 "status": "processing" if result.status == "completed" else result.status,
@@ -557,6 +580,11 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
             })
             if result.status != "failed":
                 _follow_video_job(gen_id, provider)
+    except MediaModelGone as exc:
+        # Nothing was made: say so in the form instead of leaving a failed tile.
+        await asyncio.to_thread(store.delete, gen_id)
+        await publish_library()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Failed to submit generation %s", gen_id)
         await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(exc)})

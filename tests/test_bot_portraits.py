@@ -7,7 +7,7 @@ import base64
 import io
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -26,6 +26,7 @@ from llm_bawt.service.routes import profiles
 from llm_bawt.tools.parser import format_tool_result
 from llm_bawt.tools.tool_round import native_call, run_round
 from tests.full_store_fixture import full_store_db  # noqa: F401  (pytest fixture)
+from tests.media_library import Library, STOCK
 
 ASSET = "ma_" + "0" * 26
 
@@ -114,7 +115,7 @@ def studio(store, monkeypatch):
     """generate_image with the provider and the media store faked; ``bot`` calls it."""
     made = SimpleNamespace(data=picture("green"), provider="grok", model="m",
                            result=SimpleNamespace(revised_prompt=None))
-    service = MagicMock(generate_image=AsyncMock(return_value=made))
+    service = MagicMock(generate_image=AsyncMock(return_value=made), library=lambda: Library(*STOCK))
     media = MagicMock()
     media.upload.return_value = SimpleNamespace(id=ASSET)
     media.stat.return_value = None
@@ -157,7 +158,7 @@ def test_a_picture_is_listed_in_studio_and_never_lost_to_that(studio):
     link = studio.gallery.link_picture.call_args
     assert link.args == (studio.media.upload.return_value,)
     assert link.kwargs == {"prompt": "on a pier", "provider": "grok", "model": "m", "revised_prompt": None,
-                           "aspect_ratio": "2:3", "resolution": None, "turn_id": "turn-1"}
+                           "aspect_ratio": "2:3", "resolution": None, "turn_id": "turn-1", "started_at": ANY}
     studio.gallery.link_picture.side_effect = RuntimeError("database down")
     assert _make()[1]["asset_id"] == ASSET
 

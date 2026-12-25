@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from .base import GenerationResult, MediaClient, resolve_media_api_key
+from .base import GenerationResult, ListedModel, MediaClient, resolve_media_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,8 @@ XAI_BASE_URL = "https://api.x.ai/v1"
 DEFAULT_TIMEOUT = 60.0
 # Images come back in the response itself: about 20-30 s on grok-imagine-image-2.0.
 IMAGE_TIMEOUT = 180.0
+# xAI's list gives prices in the same unit as its charges: 1 USD = 10^10.
+PRICE_UNITS_PER_USD = 10**10
 
 
 NO_XAI_KEY = f"An xAI API key is required for the grok media provider (connect xAI in {MODELS_SETTINGS})"
@@ -109,6 +111,20 @@ class GrokMediaClient(MediaClient):
                 resolution=resolution,
                 num_outputs=num_outputs,
             )
+
+    async def list_models(self, media_type: str) -> list[ListedModel]:
+        """xAI keeps a list per kind. It gives no shutdown date, shapes or lengths, and no video price."""
+        response = await self._client.get(f"/{media_type}-generation-models")
+        response.raise_for_status()
+        listed = []
+        for row in response.json().get("models") or []:
+            price = row.get("image_price")
+            listed.append(ListedModel(
+                model_id=row["id"], aliases=tuple(row.get("aliases") or ()),
+                image_input="image" in row["input_modalities"] if row.get("input_modalities") else None,
+                price_usd=price / PRICE_UNITS_PER_USD if price else None,
+            ))
+        return listed
 
     async def poll_status(self, provider_job_id: str) -> GenerationResult:
         """Poll the status of a video generation job."""

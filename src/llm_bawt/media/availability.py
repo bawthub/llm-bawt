@@ -92,7 +92,9 @@ def configured_providers(media_type: str) -> list[str]:
             if provider_configured(cap.provider)]
 
 
-def no_image_provider_reason() -> str:
-    """The reason given when no image provider has a key."""
-    labels = " or ".join(f"an {key.connection_label} key" for key in PROVIDER_KEYS.values())
-    return f"Image generation needs {labels}. Add one in {KEY_SETTINGS_LABEL}."
+def no_provider_reason(media_type: str) -> str:
+    """The reason given when no provider of ``media_type`` has its key."""
+    labels = " or ".join(f"an {PROVIDER_KEYS[cap.provider].connection_label} key"
+                         for cap in media_provider_registry.list_capabilities(media_type)
+                         if cap.provider in PROVIDER_KEYS)
+    return f"{media_type.capitalize()} generation needs {labels}. Add one in {KEY_SETTINGS_LABEL}."

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from dataclasses import dataclass
+from datetime import date
 from urllib.parse import unquote_to_bytes
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from .base import GenerationResult, MediaClient, resolve_media_api_key
+from .base import GenerationResult, ListedModel, MediaClient, resolve_media_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
 from llm_bawt.utils.public_http import UNCOMPRESSED, async_public_transport, refuse_compressed
 
@@ -21,15 +23,21 @@ DEFAULT_TIMEOUT = 180.0
 # Reference images are fetched without provider credentials (TASK-2263).
 SOURCE_IMAGE_MAX_BYTES = 25 * 1024 * 1024
 SOURCE_IMAGE_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-# OpenAI's published standard rates, USD per 1M tokens (2026-12-25). It returns
-# token counts, never a dollar cost. No rate is published for text output, so an
-# answer that reports some stays unpriced instead of guessed.
-_GPT_IMAGE_RATES = {"input": 5, "image_input": 8, "image_output": 30}
-IMAGE_PRICING: dict[str, dict] = {
-    "gpt-image-2": _GPT_IMAGE_RATES,
-    "gpt-image-2.6-sunburst": _GPT_IMAGE_RATES,
-    "gpt-image-2.6-flare": _GPT_IMAGE_RATES,
-}
+
+
+def _token_rates(model: str) -> dict | None:
+    """The library's rates for a model. OpenAI returns token counts, never a dollar cost.
+
+    None leaves the picture unpriced rather than guessed: OpenAI's model list has
+    no prices, and no rate is published for text output.
+    """
+    from ..models import MediaModelStore  # noqa: PLC0415 - the library imports the clients
+
+    try:
+        return MediaModelStore().token_rates("openai", model)
+    except Exception:  # noqa: BLE001 - bookkeeping must not lose a picture that was paid for
+        logger.exception("Could not read the rates for %s", model)
+        return None
 
 
 @dataclass(frozen=True)
@@ -99,7 +107,7 @@ class OpenAIImageClient(MediaClient):
                 response.status_code,
                 response.text[:500],
             )
-        await self.record_spend("openai-api", model, response, pricing=IMAGE_PRICING.get(model))
+        await self.record_spend("openai-api", model, response, pricing=await asyncio.to_thread(_token_rates, model))
         response.raise_for_status()
         payload = response.json()
         items = payload.get("data") or []
@@ -133,6 +141,21 @@ class OpenAIImageClient(MediaClient):
             revised_prompt=revised_prompt,
             extra={"urls": urls, "size": size},
         )
+
+    async def list_models(self, media_type: str) -> list[ListedModel]:
+        """Every model the key can use: OpenAI's list doesn't say which ones make pictures."""
+        del media_type
+        response = await self._client.get("/models")
+        response.raise_for_status()
+        return [ListedModel(model_id=row["id"], shutdown_date=self._date(row.get("shutdown_date")))
+                for row in sorted(response.json().get("data") or [], key=lambda row: row["id"])]
+
+    @staticmethod
+    def _date(value: object) -> date | None:
+        try:
+            return date.fromisoformat(str(value)[:10]) if value else None
+        except ValueError:
+            return None
 
     async def poll_status(self, provider_job_id: str) -> GenerationResult:
         raise ValueError("OpenAI image generation is synchronous and cannot be polled")

@@ -29,9 +29,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
-import httpx
 from mcp.server.mcpserver import Image
 from pydantic import Field
 
@@ -41,6 +41,7 @@ from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_
 from llm_bawt.media import availability
 from llm_bawt.media.asset_kinds import image_format
 from llm_bawt.media.bot_portraits import portrait_store
+from llm_bawt.media.clients import provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.sessions.private_attachments import bot_is_private
@@ -57,21 +58,6 @@ _generation_service = MediaGenerationService()
 
 # Source tag recorded on the stored asset (one of media.store.ALLOWED_SOURCES).
 _SOURCE = "tool_generated"
-
-
-def _provider_reason(error: Exception) -> str:
-    """What the provider said when it refused, not just its status code."""
-    if not isinstance(error, httpx.HTTPStatusError):
-        return str(error)
-    try:
-        body = error.response.json()
-    except (ValueError, httpx.ResponseNotRead):
-        return str(error)
-    said = body.get("error") if isinstance(body, dict) else None
-    said = said.get("message") if isinstance(said, dict) else said
-    if not isinstance(said, str) or not said.strip():
-        return str(error)
-    return f"the provider refused it ({error.response.status_code}): {said.strip()[:300]}"
 
 
 def _caller_bot() -> str | None:
@@ -113,7 +99,7 @@ async def _send_to_phone(bot_id: str | None, line: str, asset_id: str) -> str:
     name="generate_image",
     access=Access.NOT_HISTORY,
     description=(
-        "Generate or edit an image; provider: grok|openai, or omit for the first with a key. "
+        "Generate or edit an image; omit provider (grok|openai) and model to use the user's default. "
         "reference_asset_id reuses an image; use_my_portrait makes a selfie. "
         "phone_text also sends it to the user's phone like a picture text, with that short line. "
         "Returns the image and asset_id."
@@ -138,8 +124,8 @@ async def generate_image(
     chat automatically.
 
     To refine a previous image, pass its ``reference_asset_id`` and a prompt
-    describing the change. Omit ``provider`` to use Grok when its xAI key is
-    connected, else OpenAI; set it explicitly to compare providers.
+    describing the change. Omit ``provider`` and ``model`` to use the default
+    picture model the user chose; name them only when asked for another one.
 
     For a selfie, or any picture of yourself, pass ``use_my_portrait=true``: the
     picture starts from the portrait in your own profile. Describe the scene,
@@ -147,8 +133,8 @@ async def generate_image(
 
     Args:
         prompt: What to draw, or how to change the referenced image.
-        provider: Stable provider ID: ``grok`` or ``openai``; the first with a key when omitted.
-        model: Optional provider model; provider default is used when omitted.
+        provider: Stable provider ID: ``grok`` or ``openai``; the user's default when omitted.
+        model: A model from the user's library; the default when omitted.
         reference_asset_id: Optional prior generated asset used as image input.
         aspect_ratio: Provider-supported aspect ratio; provider default if omitted.
         resolution: Provider-supported resolution; provider default if omitted.
@@ -186,12 +172,15 @@ async def generate_image(
 
     # A provider without its API key can only fail; say why instead (TASK-3682).
     ready = await asyncio.to_thread(availability.configured_providers, "image")
-    if provider is None:
-        if not ready:
-            return [{"error": availability.no_image_provider_reason()}]
-        provider = "grok" if "grok" in ready else ready[0]
-    reason = (await asyncio.to_thread(availability.unavailable_reason, provider)
-              if provider not in ready else None)
+    if not ready:
+        return [{"error": availability.no_provider_reason("image")}]
+    try:
+        chosen = await asyncio.to_thread(
+            _generation_service.library().pick, "image", provider=provider, model=model)
+    except ValueError as e:
+        return [{"error": str(e)}]
+    reason = (await asyncio.to_thread(availability.unavailable_reason, chosen.provider)
+              if chosen.provider not in ready else None)
     if reason:
         return [{"error": f"{reason} Image providers with a key: {', '.join(ready) or 'none'}."}]
 
@@ -224,11 +213,12 @@ async def generate_image(
             }]
 
     # 2) Generate and download through the same provider service as Studio.
+    started_at = datetime.now(timezone.utc)
     try:
         generated = await _generation_service.generate_image(
             prompt=prompt,
-            provider=provider,
-            model=model,
+            provider=chosen.provider,
+            model=chosen.model_id,
             source_image=source_image,
             aspect_ratio=aspect_ratio,
             resolution=resolution,
@@ -237,7 +227,7 @@ async def generate_image(
         result = generated.result
     except Exception as e:
         logger.exception("generate_image: provider generation error")
-        return [{"error": f"Image generation error: {_provider_reason(e)}"}]
+        return [{"error": f"Image generation error: {provider_reason(e)}"}]
 
     fmt = image_format(raw) or "png"
     private_bot_id = bot_id if bot_id and await asyncio.to_thread(bot_is_private, bot_id) else None
@@ -260,7 +250,7 @@ async def generate_image(
     await asyncio.to_thread(
         _list_in_studio, asset, prompt=prompt, revised_prompt=result.revised_prompt,
         provider=generated.provider, model=generated.model,
-        aspect_ratio=aspect_ratio, resolution=resolution,
+        aspect_ratio=aspect_ratio, resolution=resolution, started_at=started_at,
     )
 
     info = {

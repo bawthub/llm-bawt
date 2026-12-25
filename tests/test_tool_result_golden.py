@@ -61,6 +61,7 @@ from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
+from tests.media_library import Library, STOCK
 from tests.store_tables import create_store_tables
 from tests.storage_stub import storage_stub, unconnected_storage
 
@@ -627,6 +628,7 @@ def _seed_image(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tools, "resolve_user_id", lambda user: "sample-user")
     monkeypatch.setattr(tools, "get_media_store", lambda: store)
     monkeypatch.setattr(tools._generation_service, "generate_image", AsyncMock(return_value=generated))
+    monkeypatch.setattr(tools._generation_service, "library", lambda: Library(*STOCK))
 
 
 def _seed_house(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,16 +7,17 @@ import json
 import httpx
 import pytest
 
+from llm_bawt.media import availability, models
 from llm_bawt.media.clients.base import GenerationResult, MediaClient
 from llm_bawt.media.clients.grok_media import GrokMediaClient
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
 from llm_bawt.media.clients.registry import (
     MediaProviderCapabilities,
     MediaProviderRegistry,
-    media_provider_registry,
 )
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.service.routes.media import _row_to_response
+from tests.media_library import Library, model
 
 
 class FakeImageClient(MediaClient):
@@ -33,6 +34,9 @@ class FakeImageClient(MediaClient):
             media_url="data:image/png;base64,aW1hZ2U=",
         )
 
+    async def list_models(self, media_type):
+        return []
+
     async def poll_status(self, provider_job_id: str) -> GenerationResult:
         raise AssertionError("synchronous image provider should not be polled")
 
@@ -43,6 +47,20 @@ class FakeImageClient(MediaClient):
         self.closed = True
 
 
+FAKE_MODEL = model(1, "image", "fake", "fake-image")
+
+
+def FAKE_LIBRARY() -> Library:  # noqa: N802 - stands in for the class
+    return Library(FAKE_MODEL)
+
+
+def _use(monkeypatch, registry: MediaProviderRegistry) -> MediaProviderRegistry:
+    """The library checks a named provider against the shared registry."""
+    monkeypatch.setattr(models, "media_provider_registry", registry)
+    monkeypatch.setattr(availability, "media_provider_registry", registry)
+    return registry
+
+
 def _fake_registry(client: FakeImageClient) -> MediaProviderRegistry:
     registry = MediaProviderRegistry()
     registry.register(
@@ -50,8 +68,6 @@ def _fake_registry(client: FakeImageClient) -> MediaProviderRegistry:
             provider="fake",
             label="Fake",
             media_types=("image",),
-            default_models={"image": "fake-image"},
-            models={"image": ("fake-image",)},
             image_input=True,
             aspect_ratios={"image": ("1:1",)},
             resolutions={"image": ("1k",)},
@@ -88,9 +104,9 @@ def test_studio_is_told_which_pictures_were_made_in_chat(asset_id) -> None:
     assert response.made_in_chat is bool(asset_id)
 
 
-def test_registry_alias_and_provider_defaults() -> None:
+def test_registry_alias_and_provider_defaults(monkeypatch) -> None:
     client = FakeImageClient()
-    service = MediaGenerationService(_fake_registry(client))
+    service = MediaGenerationService(_use(monkeypatch, _fake_registry(client)), FAKE_LIBRARY)
 
     assert service.resolve_request(
         provider="legacy-fake",
@@ -98,11 +114,11 @@ def test_registry_alias_and_provider_defaults() -> None:
         model=None,
         aspect_ratio=None,
         resolution=None,
-    ) == ("fake", "fake-image", "1:1", "1k")
+    ) == (FAKE_MODEL, "1:1", "1k")
 
 
-def test_registry_rejects_unsupported_capabilities() -> None:
-    service = MediaGenerationService(_fake_registry(FakeImageClient()))
+def test_registry_rejects_unsupported_capabilities(monkeypatch) -> None:
+    service = MediaGenerationService(_use(monkeypatch, _fake_registry(FakeImageClient())), FAKE_LIBRARY)
 
     with pytest.raises(ValueError, match="aspect ratio"):
         service.resolve_request(
@@ -114,9 +130,9 @@ def test_registry_rejects_unsupported_capabilities() -> None:
         )
 
 
-def test_generation_service_dispatches_and_closes_client() -> None:
+def test_generation_service_dispatches_and_closes_client(monkeypatch) -> None:
     client = FakeImageClient()
-    service = MediaGenerationService(_fake_registry(client))
+    service = MediaGenerationService(_use(monkeypatch, _fake_registry(client)), FAKE_LIBRARY)
 
     generated = asyncio.run(service.generate_image(prompt="draw a dog", provider="fake"))
 
@@ -237,32 +253,17 @@ def test_grok_sends_a_reference_image_to_the_endpoint_that_reads_it(source, path
     }
 
 
-def test_image_models_on_offer() -> None:
-    grok = media_provider_registry.capabilities("grok")
-    assert grok.default_models["image"] == "grok-imagine-image-2.0"
-    assert "grok-imagine-image" in grok.models["image"]
-    openai = media_provider_registry.capabilities("openai")
-    assert openai.default_models["image"] == "gpt-image-2"
-    assert {"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} < set(openai.models["image"])
-
-
-def test_every_openai_image_model_has_a_price() -> None:
-    from llm_bawt.media.clients.openai_images import IMAGE_PRICING
-
-    assert set(media_provider_registry.capabilities("openai").models["image"]) == set(IMAGE_PRICING)
-
-
 @pytest.mark.parametrize("media_type", ["image", "video"])
-def test_a_provider_that_cannot_use_a_reference_says_so(media_type) -> None:
+def test_a_provider_that_cannot_use_a_reference_says_so(media_type, monkeypatch) -> None:
     registry = MediaProviderRegistry()
     registry.register(
         MediaProviderCapabilities(
             provider="words-only", label="Words only", media_types=("image", "video"),
-            default_models={"image": "m", "video": "m"}, models={}, image_input=False,
+            image_input=False,
         ),
         FakeImageClient,
     )
     with pytest.raises(ValueError, match="can't use a reference image"):
-        MediaGenerationService(registry).resolve_request(
+        MediaGenerationService(_use(monkeypatch, registry), lambda: Library(model(1, media_type, "words-only", "m"))).resolve_request(
             provider="words-only", media_type=media_type, model=None,
             aspect_ratio=None, resolution=None, has_source_image=True)
