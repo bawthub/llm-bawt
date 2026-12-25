@@ -1018,6 +1018,16 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="BawtHub tools offered",
         help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
     ),
+    # TASK-4246: read when a call starts, by calls/live_voice and the voice backend.
+    "live_voice_model": SettingDefinition(
+        key="live_voice_model",
+        type="str",
+        default=None,  # unset: the bot answers its own calls
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Live voice model for calls",
+        help="A live speech model that talks on this bot's calls and hands the work to the bot. Unset, the bot answers itself.",
+    ),
     # Which role capability allows an action; see bot_tags.capabilities.
     "ops_grant_manager_capability": SettingDefinition(
         key="ops_grant_manager_capability",
