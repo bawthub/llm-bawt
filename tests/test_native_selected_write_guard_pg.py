@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from llm_bawt.memory.message_store import SessionOwnerDenied, SessionOwnerConstraint
 from llm_bawt.message_authorship import AuthorReference
 from tests.bot_purge_rows import purge_rows
-from tests.test_message_native_upsert import FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, one_upsert, row
+from tests.support.message_rows import FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, one_upsert, row
 from tests.test_message_native_upsert_pg import history_runtime, real_storage
 from tests.test_native_selected_owner_pg import _body, _record, native_runtime, rig
 

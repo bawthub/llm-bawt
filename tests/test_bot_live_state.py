@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import create_engine, event, text as sa_text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt import approval_request_store, bot_session_state
+from llm_bawt import approval_request_store, bot_session_state, turn_task
 from llm_bawt.delivery import query as inter_bot_delivery_query
 from llm_bawt.bot_live_state import BotIdentity, BotLiveStateReader
 from llm_bawt.delivery import turn_admission, turn_gates
@@ -64,6 +64,8 @@ def sources(monkeypatch):
     monkeypatch.setattr(approval_request_store, "pending_counts_by_bot",
                         fake("approvals", {"fixture-busy": 1}))
     monkeypatch.setattr(turn_gates, "covering_gates", fake("gate", {}))
+    monkeypatch.setattr(BotLiveStateReader, "_last_turns", staticmethod(lambda conn, slugs: {}))
+    monkeypatch.setattr(turn_task, "resolve_turn_tasks", lambda conn, **_kw: {})
     monkeypatch.setattr(bot_session_state.BotSessionState, "resolve_many",
                         staticmethod(fake("session", {"fixture-busy": None, "fixture-idle": None})))
     return calls
@@ -135,21 +137,6 @@ def test_every_source_is_called_once_for_all_bots(engine, sources):
     assert {name: len(calls) for name, calls in sources.items()} == {
         "queue": 1, "approvals": 1, "gate": 1, "session": 1}
     assert all(calls[0] == sorted(BOTS) for calls in sources.values())
-
-
-def test_last_turn_portable_query_picks_the_newest_ended_row(engine, sources):
-    _turn(engine, "t-1", "fixture-idle", status="error", ended="2026-10-24T08:00:00",
-          end_reason="error")
-    _turn(engine, "t-2", "fixture-idle", status="ok", ended="2026-10-24T09:00:00",
-          end_reason="complete")
-    _turn(engine, "t-open", "fixture-idle")
-
-    states = _read(engine)
-
-    assert states["fixture-idle"]["last_turn"] == {
-        "turn_id": "t-2", "ended_at": "2026-10-24T09:00:00+00:00", "status": "ok",
-        "end_reason": "complete", "task": None}
-    assert states["fixture-busy"]["last_turn"] is None
 
 
 def test_a_failed_turn_source_is_unavailable_never_idle(engine, sources, monkeypatch):

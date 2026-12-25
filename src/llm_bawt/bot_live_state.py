@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import DateTime, bindparam, text
+from sqlalchemy import text
 
 from .utils.temporal import iso_utc
 
@@ -43,15 +43,6 @@ _LAST_TURNS = text("""
         ORDER BY ended_at DESC LIMIT 1
     ) AS t ON true
 """)
-# Portable fallback (SQLite fixtures): same answer, no LATERAL.
-_LAST_TURNS_PORTABLE = text("""
-    SELECT t.bot_id, t.id, t.ended_at, t.status, t.end_reason FROM turn_logs AS t
-    WHERE t.bot_id IN :bots AND t.id = (
-        SELECT t2.id FROM turn_logs AS t2
-        WHERE t2.bot_id = t.bot_id AND t2.lane = 'main' AND t2.ended_at IS NOT NULL
-        ORDER BY t2.ended_at DESC, t2.id DESC LIMIT 1
-    )
-""").bindparams(bindparam("bots", expanding=True)).columns(ended_at=DateTime())
 
 
 @dataclass(frozen=True)
@@ -124,8 +115,7 @@ class BotLiveStateReader:
 
     @staticmethod
     def _last_turns(conn, slugs: list[str]) -> Mapping[str, Any]:
-        query = _LAST_TURNS if conn.dialect.name == "postgresql" else _LAST_TURNS_PORTABLE
-        rows = conn.execute(query, {"bots": slugs}).mappings().all()
+        rows = conn.execute(_LAST_TURNS, {"bots": slugs}).mappings().all()
         return {
             row["bot_id"]: {
                 "turn_id": row["id"],
@@ -139,8 +129,6 @@ class BotLiveStateReader:
     @staticmethod
     def _tasks(conn, results: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any]:
         """``{turn_id: {task_ref, source}}`` for the turns already read."""
-        if conn.dialect.name != "postgresql":
-            return {}
         from .turn_task import resolve_turn_tasks
 
         turn_ids = [

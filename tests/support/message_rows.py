@@ -1,31 +1,47 @@
-"""Stable-id native-upsert contract, shared with real partitioned PG tests."""
+"""A real message partition, SQL receipts and the stable-id write contract for its tests."""
 from __future__ import annotations
 
 from contextlib import contextmanager
+import uuid
 
 import pytest
-from sqlalchemy import event, select, update
+from sqlalchemy import event, select, text, update
 
 from llm_bawt.memory.message_store import SessionOwnerDenied
+from llm_bawt.memory.postgresql import PARENT_TABLES, PostgreSQLMemoryBackend, partition_name
 from llm_bawt.message_authorship import AuthorReference
-from tests.test_message_row_timestamp import rows
 
-__all__ = ["rows"]
+ROW_SESSIONS = ("thread", "pinned-session", "other")
+
+
+@pytest.fixture
+def message_rows(private_app_pg):
+    """The message store of a throwaway bot, with the threads its rows may name."""
+    bot = f"testrows{uuid.uuid4().hex}"
+    store = PostgreSQLMemoryBackend(private_app_pg, bot_id=bot)._message_rows
+    with store.engine.begin() as conn:
+        conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status) "
+                          "VALUES (:id, :bot, 'test-user', 'archived')"),
+                     [{"id": name, "bot": bot} for name in ROW_SESSIONS])
+    yield store
+    with store.engine.begin() as conn:
+        for parent in PARENT_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {partition_name(parent, bot)}"))
+        conn.execute(text("DELETE FROM sessions WHERE bot_id = :bot"), {"bot": bot})
 
 
 class SQLReceipt(list):
     """Application statements plus separately visible driver pre-ping reads."""
 
-    def __init__(self, dialect):
+    def __init__(self):
         super().__init__()
-        self.dialect = dialect
         self.pool_ping_sql = []
         self.all_statements = []
 
 
 @contextmanager
 def capture_sql(engine):
-    statements = SQLReceipt(engine.dialect.name)
+    statements = SQLReceipt()
 
     def capture(_conn, _cursor, statement, *_args):
         statements.append(statement)
@@ -43,8 +59,7 @@ def capture_sql(engine):
         return original_ping(connection)
 
     event.listen(engine, "before_cursor_execute", capture)
-    if statements.dialect == "postgresql":
-        engine.dialect.do_ping = ping
+    engine.dialect.do_ping = ping
     try:
         yield statements
     finally:
@@ -56,9 +71,8 @@ def one_upsert(statements):
     assert len(statements) == 1, statements
     assert statements[0].lstrip().startswith("INSERT INTO"), statements
     assert "ON CONFLICT" in statements[0], statements
-    expected_ping = ["SELECT 1"] if statements.dialect == "postgresql" else []
-    assert statements.pool_ping_sql == expected_ping, statements.all_statements
-    assert len(statements.all_statements) == 1 + len(expected_ping)
+    assert statements.pool_ping_sql == ["SELECT 1"], statements.all_statements
+    assert len(statements.all_statements) == 2
 
 
 def row(store, message_id="stable"):
@@ -66,7 +80,7 @@ def row(store, message_id="stable"):
         return dict(conn.execute(select(store.table).where(store.table.c.id == message_id)).mappings().one())
 
 
-def check_retry_contract(store, stored_role, first_session="first-session"):
+def check_retry_contract(store, stored_role, first_session):
     with capture_sql(store.engine) as sql:
         store.upsert(message_id="stable", role=stored_role, content="first", timestamp=10,
                      session_id=first_session, attachments=[{"asset_id": "old"}], reasoning="thought",
@@ -96,17 +110,12 @@ def check_retry_contract(store, stored_role, first_session="first-session"):
         assert row(store) == final
 
 
-@pytest.mark.parametrize("stored_role", ["user", "assistant", "system", "summary"])
-def test_retry_preserves_immutable_and_absent_optional_fields(rows, stored_role):
-    check_retry_contract(rows, stored_role)
-
-
 FALSY_METADATA = [None, False, 0, 0.0, "", [], {}]
 INVALID_METADATA = [True, 1, "invalid", ["invalid"]]
 OBJECT_METADATA = [{"nested": {"keep": True}, "other": None}]
 
 
-def check_metadata_contract(store, metadata, session="thread"):
+def check_metadata_contract(store, metadata, session):
     """A content retry never rewrites stored summary metadata, whatever its shape."""
     store.upsert(message_id="stable", role="assistant", content="first", timestamp=10,
                  session_id=session)
@@ -118,8 +127,3 @@ def check_metadata_contract(store, metadata, session="thread"):
                      session_id=session)
     one_upsert(sql)
     assert row(store) == {**first, "content": "retry", "timestamp": 20}
-
-
-@pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + OBJECT_METADATA)
-def test_retry_preserves_stored_summary_metadata(rows, metadata):
-    check_metadata_contract(rows, metadata)

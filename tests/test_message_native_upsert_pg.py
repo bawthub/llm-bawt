@@ -23,7 +23,7 @@ from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
 from tests.session_lifecycle_pg_fixtures import rig
-from tests.test_message_native_upsert import (
+from tests.support.message_rows import (
     FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, check_metadata_contract,
     check_retry_contract, one_upsert, row,
 )
