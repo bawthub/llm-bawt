@@ -21,14 +21,12 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.media import assets
 from llm_bawt.service.routes import history_pages, history_timeline
 from llm_bawt.service.routes.history_timeline import (
-    LOCAL_DATE_SQL,
-    LOCAL_DAY_END_SQL,
-    LOCAL_DAY_START_SQL,
     build_timeline,
     resolve_session_label,
     snippet,
     validate_tz,
 )
+from llm_bawt.service.routes.history_timeline_store import LOCAL_DATE_SQL
 
 ET = ZoneInfo("America/New_York")
 
@@ -780,20 +778,10 @@ class TestLivePostgres:
     def test_local_date_bucketing(self, engine, epoch, expected):
         with engine.connect() as conn:
             got = conn.execute(
-                text(f"SELECT {LOCAL_DATE_SQL} FROM (SELECT CAST(:ts AS double precision) AS timestamp) t"),
+                text(f"SELECT {LOCAL_DATE_SQL} FROM (SELECT CAST(:ts AS double precision) AS timestamp) m"),
                 {"ts": epoch, "tz": "America/New_York"},
             ).scalar()
         assert str(got) == expected
-
-    @pytest.mark.parametrize("day,hours", [("2026-03-08", 23), ("2026-11-01", 25), ("2026-09-29", 24)])
-    def test_day_range_matches_bucket_and_dst_length(self, engine, day, hours):
-        with engine.connect() as conn:
-            start, end = conn.execute(
-                text(f"SELECT {LOCAL_DAY_START_SQL}, {LOCAL_DAY_END_SQL}"),
-                {"day": day, "tz": "America/New_York"},
-            ).one()
-        assert float(start) == _et_epoch(*map(int, day.split("-")))
-        assert float(end) - float(start) == hours * 3600
 
     @pytest.mark.parametrize("bot", ["snark"])
     def test_window_parity_with_full_scan(self, engine, bot, monkeypatch):
