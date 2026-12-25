@@ -32,10 +32,9 @@ def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-4073: the signed caller's own watch
     description=(
-        "Read or change the news report you give your user. No arguments reads it. Starting needs "
-        "topic and local_time (HH:MM, in the user's own time zone unless you give timezone); the first "
-        "report comes right away. The app collects "
-        "the news and posts it itself: never write one yourself. state=on|paused|stopped."
+        "Read (no arguments) or change your user's news report. Starting needs topic and local_time "
+        "(HH:MM, their time zone by default); the first comes right away. The app writes and posts "
+        "it: never write one yourself."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )

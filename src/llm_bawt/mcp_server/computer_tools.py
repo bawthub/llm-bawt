@@ -125,9 +125,8 @@ class AccessRequestResult(BaseModel):
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-4073: puts a card in the caller's own chat; changes nothing
     description=(
-        "While computer access is off, ask the user to turn it on: puts a card in their chat. "
-        "purpose: one plain line on what the task needs the computer for. End your turn after "
-        "asking; their answer comes as a message. Only they can turn it on."
+        "Computer access off? Puts a card in chat asking the user to turn it on. purpose: one "
+        "plain line on what for. Then end your turn; their answer comes as a message."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )

@@ -345,6 +345,7 @@ def ops_gate(system, monkeypatch):
     from tests.approval_tables import approval_store
     from llm_bawt.mcp_server import ops_tools, registry, task_association
 
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     store, service, executor, op = system
     approvals = approval_store(store.engine)
     service.approval_store = approvals

@@ -1083,6 +1083,7 @@ def _generate(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def test_tool_results_match_the_committed_golden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     generated = _generate(monkeypatch)
     rendered = json.dumps({"cases": generated}, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
     if os.environ.get("LLM_BAWT_UPDATE_TOOL_GOLDEN") == "1":
