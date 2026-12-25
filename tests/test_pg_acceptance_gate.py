@@ -1,6 +1,5 @@
 """Gate contracts: an absent DB or zero executed private tests cannot turn green."""
 
-from collections import defaultdict
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -43,15 +42,3 @@ def test_xdist_worker_leaves_whole_run_gates_to_the_controller(monkeypatch):
     conftest.pytest_sessionfinish(session, 0)
     assert session.exitstatus is None
     uninstall.assert_called_once()
-
-
-def test_acceptance_gate_rejects_deselected_private_suite():
-    config = Mock()
-    config.getoption.return_value = True
-    config._task780_surviving_by_file = defaultdict(int)
-    session = SimpleNamespace(config=config, items=[
-        SimpleNamespace(nodeid="tests/test_session_search_pg.py::test_search", path="search"),
-        SimpleNamespace(nodeid="tests/test_session_continuity_pg.py::test_continuity", path="continuity"),
-    ])
-    with pytest.raises(BaseException, match="missing selected suites"):
-        conftest.pytest_collection_finish(session)

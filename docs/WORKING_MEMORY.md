@@ -362,7 +362,7 @@ Test: concurrent writers in one namespace get consecutive `ns_version`s in commi
 **Slice 1: store, trusted MCP tools, REST owner path. No prompt change.**
 
 - Tables: items, changes, namespaces (OI-1). Additive.
-- Gates: PG suites registered in `tests/suite_manifest.py`; MCP catalog caps; protected-bot refusals; idempotency and CAS.
+- Gates: PG suites; MCP catalog caps; protected-bot refusals; idempotency and CAS.
 - Independent of TASK-1318.
 - Rollback: unregister tools and routes. Tables stay.
 

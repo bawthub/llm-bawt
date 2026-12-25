@@ -19,13 +19,14 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from tests.suite_manifest import PG_SELECTORS, RULE_CHECKS
+from tests.suite_manifest import RULE_CHECKS
 from scripts.heavy_guard import in_bridge, queue_message
 from scripts.heavy_slot import heavy_slot
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = "not integration and not service and not llm_call and not external"
-PG = "integration and not service and not llm_call and not external and not offline_integration"
+PG = ("integration and not service and not llm_call and not external and not offline_integration "
+      "and not sdk_probe")
 LOCAL = "integration and offline_integration and not service and not llm_call and not external"
 SDK = "integration and sdk_probe and not service and not llm_call and not external"
 OFFLINE = "not service and not llm_call and not external and not sdk_probe"
@@ -77,7 +78,7 @@ def verify_offline_partition() -> None:
     # The four collections are independent read-only pytest processes; run them concurrently.
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(collect, OFFLINE), pool.submit(collect, UNIT),
-                   pool.submit(collect, PG, *PG_SELECTORS), pool.submit(collect, LOCAL)]
+                   pool.submit(collect, PG), pool.submit(collect, LOCAL)]
         all_nodes, unit, pg, local = (future.result() for future in futures)
     selections = (unit, pg, local)
     duplicate = (unit & pg) | (unit & local) | (pg & local)
@@ -224,22 +225,12 @@ def _files_of(nodes: set[str]) -> tuple[str, ...]:
 def stress_plan(files: list[str]) -> list[StressPart]:
     """The offline gate's partitions, narrowed to ``files``. Each test runs in
     the partition (and with the gate flags) it gets in ``make test-all``."""
-    wanted = set(files)
-    pg_selectors = tuple(s for s in PG_SELECTORS if s.split("::", 1)[0] in wanted)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        every = pool.submit(collect, OFFLINE, *files, allow_empty=True)
-        unit = pool.submit(collect, UNIT, *files, allow_empty=True)
-        pg = pool.submit(collect, PG, *pg_selectors, allow_empty=True) if pg_selectors else None
-        local = pool.submit(collect, LOCAL, *files, allow_empty=True)
-        every_nodes, unit_nodes, local_nodes = every.result(), unit.result(), local.result()
-        pg_nodes = pg.result() if pg else set()
-    missing = every_nodes - unit_nodes - pg_nodes - local_nodes
-    if missing:
-        raise RuntimeError("changed integration tests aren't in a gate suite (register them in "
-                           f"tests/suite_manifest.py): {sorted(missing)}")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        unit_nodes, pg_nodes, local_nodes = pool.map(
+            lambda marker: collect(marker, *files, allow_empty=True), (UNIT, PG, LOCAL))
     parts = [
         StressPart("unit", UNIT, _files_of(unit_nodes), UNIT_GATE, "load"),
-        StressPart("private-pg", PG, pg_selectors if pg_nodes else (), ("--require-no-skips",), "loadscope"),
+        StressPart("private-pg", PG, _files_of(pg_nodes), ("--require-no-skips",), "loadscope"),
         StressPart("local-integration", LOCAL, _files_of(local_nodes), ("--require-no-skips",), "load"),
     ]
     return [part for part in parts if part.selectors]
@@ -250,7 +241,7 @@ def full_plan() -> list[StressPart]:
     verify_offline_partition()
     return [
         StressPart("unit", UNIT, ("tests",), UNIT_GATE, "load"),
-        StressPart("private-pg", PG, PG_SELECTORS, ("--require-pg-acceptance",), "loadscope"),
+        StressPart("private-pg", PG, ("tests",), ("--require-pg-acceptance",), "loadscope"),
         StressPart("local-integration", LOCAL, ("tests",), ("--require-no-skips",), "load"),
     ]
 
@@ -420,19 +411,19 @@ def main(argv: list[str] | None = None) -> int:
             if args.suite == "offline":
                 verify_offline_partition()
                 run(UNIT, *UNIT_GATE, *parallel("load"))
-                run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
+                run(PG, "--require-pg-acceptance", *parallel("loadscope"))
                 run(LOCAL, "--require-no-skips", *parallel("load"))
             elif args.suite == "stress":
                 stress(args.stress_base, args.repeat, args.node, args.everything)
             elif args.suite == "integration":
                 verify_offline_partition()
-                run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
+                run(PG, "--require-pg-acceptance", *parallel("loadscope"))
                 run(LOCAL, "--require-no-skips", *parallel("load"))
             elif args.suite == "unit":
                 run(UNIT, *UNIT_GATE, *parallel("load"))
             elif args.suite == "pg":
                 verify_offline_partition()
-                run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
+                run(PG, "--require-pg-acceptance", *parallel("loadscope"))
             elif args.suite == "offline-integration":
                 run(LOCAL, "--require-no-skips", *parallel("load"))
             elif args.suite == "sdk-probe":

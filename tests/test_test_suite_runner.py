@@ -242,12 +242,10 @@ def _collect_from(nodes):
 
 def test_a_stress_plan_runs_each_changed_test_in_its_gate_partition(monkeypatch):
     nodes = {
-        suite.OFFLINE: {"tests/test_u.py::a", "tests/test_p.py::b", "tests/test_l.py::c"},
         suite.UNIT: {"tests/test_u.py::a"},
         suite.PG: {"tests/test_p.py::b"},
         suite.LOCAL: {"tests/test_l.py::c"},
     }
-    monkeypatch.setattr(suite, "PG_SELECTORS", ("tests/test_p.py", "tests/test_other_pg.py"))
     monkeypatch.setattr(suite, "collect", _collect_from(nodes))
     plan = suite.stress_plan(["tests/test_l.py", "tests/test_p.py", "tests/test_u.py"])
     assert [(part.name, part.selectors, part.gate) for part in plan] == [
@@ -256,14 +254,6 @@ def test_a_stress_plan_runs_each_changed_test_in_its_gate_partition(monkeypatch)
         ("local-integration", ("tests/test_l.py",), ("--require-no-skips",)),
     ]
     assert [part.name for part in suite.stress_plan(["tests/test_u.py"])] == ["unit"]
-
-
-def test_a_changed_integration_test_outside_every_gate_suite_fails_the_plan(monkeypatch):
-    nodes = {suite.OFFLINE: {"tests/test_p.py::b"}, suite.UNIT: set(), suite.PG: set(), suite.LOCAL: set()}
-    monkeypatch.setattr(suite, "PG_SELECTORS", ())
-    monkeypatch.setattr(suite, "collect", _collect_from(nodes))
-    with pytest.raises(RuntimeError, match=r"register them in tests/suite_manifest.py.*test_p.py::b"):
-        suite.stress_plan(["tests/test_p.py"])
 
 
 def _stress_harness(monkeypatch, fail_at=None):

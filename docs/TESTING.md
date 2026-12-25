@@ -135,9 +135,9 @@ are untouched. A snapshot left by a killed run is removed by the next run.
 
 The required offline gate compares pytest's safe collection with the union of
 three disjoint suites and reports selected counts before executing any test.
-`tests/suite_manifest.py` owns the SQL selectors used by both pytest's
-`--require-pg-acceptance` guard and the runner. Unknown new integration tests
-make the gate fail until assigned to a suite. `service`, `llm_call`, and
+Markers alone decide the suite, so a new test needs no registration: `integration`
+runs on the private PostgreSQL cluster, `integration` plus `offline_integration`
+runs without one, and anything else is a unit test. `service`, `llm_call`, and
 `external` are excluded; optional `sdk_probe` cases run with `make test-sdk-probe`
 using fake local providers and never run implicitly. The unit gate now requires
 zero skips; its former ten skips were opt-in SDK probes misclassified as units.

@@ -28,7 +28,6 @@ from pathlib import Path
 from scripts.heavy_guard import guard_pytest
 from tests import git_env_guard
 from tests import pg_connection_guard
-from tests.suite_manifest import PG_ACCEPTANCE_SUITES, unregistered_pg_files
 
 # Root conftest is imported before nested conftests and test modules; a
 # pytest_configure hook would be too late for their import-time side effects.
@@ -41,7 +40,7 @@ pytest_plugins = ("tests.hang_watchdog", "tests.private_postgres", "tests.sessio
 
 def pytest_addoption(parser):
     parser.addoption("--require-pg-acceptance", action="store_true", default=False,
-                     help="fail if any private-cluster acceptance suite is absent or skipped")
+                     help="private PostgreSQL clusters only; fail when nothing passes or anything skips")
     parser.addoption("--require-no-skips", action="store_true", default=False,
                      help="fail when any selected test skips or xfails")
 
@@ -51,10 +50,6 @@ def _require_pg_acceptance(config):
 
 
 def pytest_configure(config):
-    # Every run checks this, so a focused run catches it before the change lands.
-    if unregistered := unregistered_pg_files(Path(__file__).parent):
-        raise pytest.UsageError("add these PostgreSQL test files to PG_ACCEPTANCE_SUITES in "
-                                f"tests/suite_manifest.py: {', '.join(unregistered)}")
     guard_pytest(config.args, Path(config.invocation_params.dir), Path(__file__).resolve().parents[1])
     if config.getoption("--require-pg-acceptance"):
         pg_connection_guard.require_private_only()
@@ -92,12 +87,6 @@ def pytest_collection_finish(session):
     # and make the diff useless. Use this hook instead.)
     for item in session.items:
         session.config._task780_surviving_by_file[str(item.path)] += 1
-    if _require_pg_acceptance(session.config):
-        selected = [item.nodeid for item in session.items]
-        missing = [suite for suite in PG_ACCEPTANCE_SUITES
-                   if not any(suite in nodeid for nodeid in selected)]
-        if missing:
-            pytest.exit(f"PostgreSQL acceptance gate missing selected suites: {missing}", returncode=1)
 
 
 def pytest_sessionfinish(session, exitstatus):
