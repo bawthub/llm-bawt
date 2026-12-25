@@ -11,8 +11,8 @@ change (any code path): head DELIVERED -> followers DELIVERED; head QUEUED,
 or FAILED pending a restart retry -> followers released to QUEUED; any other
 FAILED or CANCELLED -> followers take the same terminal status.
 
-Opt-in per bot through the ``inbox_batch`` runtime setting (default off).
-Only plain rows join a batch; a waited send, steer-only, reset, scheduled,
+On by default for agent bots (TASK-4172); the ``inbox_batch`` runtime setting
+turns it off per bot or globally. Only plain rows join a batch; a waited send, steer-only, reset, scheduled,
 routed, approval, voice, Send-now or control row ends the batch, as does a
 different user or a non-text message. The head is always admitted.
 """
@@ -26,10 +26,14 @@ from sqlalchemy import text as sa_text
 
 from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
+from ..bot_types import normalize_bot_type
 from ..prompt_text import prompt_text
+from ..setting_definitions import setting_default
 
 SETTING_KEY = "inbox_batch"
-MAX_ROWS = 8
+# TASK-4172: on a busy night a quarter of batches hit the old cap of 8 and left
+# about 8 more messages behind, well under MAX_CHARS.
+MAX_ROWS = 20
 MAX_CHARS = 24_000
 
 # Metadata keys that mark a row as needing its own turn.
@@ -49,7 +53,8 @@ _SOLO_PAYLOAD = (
 def enabled(conn, target: str) -> bool:
     """The bot's ``inbox_batch`` runtime setting, read in the claim transaction.
 
-    Off when the settings table doesn't exist yet (a store that never
+    With no saved value, an agent bot gets the setting's default and any other
+    bot is off. Off when the settings table doesn't exist yet (a store that never
     bootstrapped runtime settings), so the claim never fails on it.
     """
     if conn.execute(sa_text("SELECT to_regclass('runtime_settings')")).scalar() is None:
@@ -67,7 +72,13 @@ def enabled(conn, target: str) -> bool:
             return False
         if value is not None:
             return value is True
-    return False
+    if setting_default(SETTING_KEY) is not True:
+        return False
+    profile = conn.execute(sa_text(
+        "SELECT bot_type, agent_backend FROM bot_profiles WHERE slug=:bot"
+    ), {"bot": target}).mappings().first()
+    return profile is not None and normalize_bot_type(
+        profile["bot_type"], profile["agent_backend"]) == "agent"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:

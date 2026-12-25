@@ -431,7 +431,7 @@ class _Claim:
         )
         NewSessionLifecycle.bind_wait_predecessor(conn, head, bot_id=self.target, user_id=user_id)
         user_prompt = head["message"]
-        # TASK-1252 S1: an idle opted-in bot drains the plain rows
+        # TASK-1252 S1: an idle bot with batching on drains the plain rows
         # behind this head in the same turn. The head keeps owning it.
         if not message.forced and batch.enabled(conn, self.target):
             followers = batch.take_followers(
