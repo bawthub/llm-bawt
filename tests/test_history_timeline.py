@@ -79,7 +79,7 @@ def window_db(monkeypatch):
                 "INSERT INTO messages_p_bot (id, role, content, timestamp, session_id) "
                 "VALUES (:id, :role, :content, :timestamp, :session_id)"
             ), r)
-    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, bot_id: rows)
     service = SimpleNamespace(config=SimpleNamespace())
     yield service, rows
@@ -761,7 +761,7 @@ class TestLivePostgres:
     def engine(self):
         from tests.pg_isolation import require_test_db_config
 
-        engine = assets._build_engine(require_test_db_config())
+        engine = get_shared_engine(require_test_db_config())
         if engine is None:
             pytest.skip("no database")
         return engine
@@ -810,7 +810,7 @@ class TestLivePostgres:
                 pytest.skip(f"no partition for {bot}")
         if len(all_rows) < 50:
             pytest.skip("not enough history")
-        monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+        monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
         monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, bot_id: rows)
         service = SimpleNamespace(config=None)
         picks = [0, 1, len(all_rows) // 3, len(all_rows) // 2, len(all_rows) - 2, len(all_rows) - 1]

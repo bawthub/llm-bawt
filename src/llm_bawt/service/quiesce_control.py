@@ -49,7 +49,7 @@ from ..delivery.control_lane import (
 )
 from ..steer_capabilities import NEXT, encode_caps
 from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
-from ..delivery.turn_admission import lock_target
+from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import REVOKED_UNSTARTED
 
 log = logging.getLogger(__name__)

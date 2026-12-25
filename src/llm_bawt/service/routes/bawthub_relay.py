@@ -23,7 +23,6 @@ user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
 """
 from __future__ import annotations
 
-import os
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -38,7 +37,7 @@ from ...task_turn_context import (
     TaskTurnContextError,
     open_task_turn_context,
 )
-from ...utils.config import DEFAULT_TASK_API_URL
+from ...bawthub_auth.task_api import task_api_url
 from .. import bot_admin_access
 from ..request_body import capped_route
 from .service_auth import NO_STORE
@@ -49,10 +48,6 @@ router = APIRouter(tags=["BawtHub relay"],
 TIMEOUT = 60.0
 PASS_REQUEST = ("content-type", "accept")
 PASS_RESPONSE = ("content-type", "cache-control", "content-disposition")
-
-
-def bawthub_base_url() -> str:
-    return os.getenv("LLM_BAWT_TASK_API_URL", DEFAULT_TASK_API_URL).rstrip("/")
 
 
 def relay_turn(capability: str | None) -> TaskTurnContext:
@@ -127,7 +122,7 @@ async def relay(path: str, request: Request) -> Response:
     if not relay_allowed(target):
         await _admit(turn, target, request, body)
         headers["X-Agent-Turn-User"] = turn.user_id
-    url = httpx.URL(bawthub_base_url() + target, params=list(request.query_params.multi_items()))
+    url = httpx.URL(task_api_url() + target, params=list(request.query_params.multi_items()))
     try:
         upstream = await get_client().request(request.method, url, headers=headers,
                                               content=body or None)

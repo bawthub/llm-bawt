@@ -1,7 +1,7 @@
 """TASK-2836: the bridge ERROR code reaches the app as structured evidence."""
 
 from llm_bawt.agent_backends.bridge_run_events import AgentTurnError
-from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.sessions.turn_log_schema import TurnLog
 
 
 def test_agent_turn_error_keeps_code_and_provider():

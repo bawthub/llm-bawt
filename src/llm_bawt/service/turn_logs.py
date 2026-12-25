@@ -17,7 +17,7 @@ from sqlmodel import Session, delete, select
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 from .tool_call_store import ToolCallRecord, ToolCallStore
-from .turn_log_schema import (  # noqa: F401 — re-exported for existing importers
+from ..sessions.turn_log_schema import (  # noqa: F401 — re-exported for existing importers
     TERMINAL_TURN_STATUSES,
     TurnLog,
     _extract_trigger_id,
@@ -33,12 +33,12 @@ from ..delivery.turn_admission import (
     MAIN_LANE,
     classify_target,
     fence_consumption,
-    lock_target,
     lane_of,
     peek_target,
     release_reservation,
     reserve_turn,
 )
+from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import GateActor, gate_blocks, pin_member_request
 
 logger = logging.getLogger(__name__)

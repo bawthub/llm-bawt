@@ -39,7 +39,7 @@ CLAIM_ERROR_BACKOFF_SECONDS = 5
 
 def note_claim_error(store, target: str, delivery_id: str, exc: Exception) -> None:
     """Count a failed claim on its row; fail the row once it has had enough."""
-    from .turn_admission import lock_target
+    from ..utils.bot_lock import lock_target
 
     error = f"{type(exc).__name__}: {exc}"[:500]
     with store.engine.begin() as conn:
@@ -88,7 +88,7 @@ def claim_next(
     if store.engine is None:
         return None
     from .control_lane import ControlClaim
-    from .turn_admission import lock_target
+    from ..utils.bot_lock import lock_target
 
     target = target_bot_id.strip().lower()
     claim = None

@@ -26,7 +26,7 @@ def fixture(monkeypatch):
             "CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT)",
         ]:
             conn.execute(text(ddl))
-    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda config: engine)
     service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="alice"), _default_bot="bot")
     calls = []
     event.listen(engine, "before_cursor_execute", lambda conn, cursor, sql, params, context, many: calls.append((sql, params)))
@@ -141,7 +141,7 @@ def test_page_only_bounded_queries_no_n_plus_one(fixture):
 
 def test_empty_nonuser_or_missing_owner_skips_engine(fixture, monkeypatch):
     _, service, _ = fixture
-    monkeypatch.setattr(assets, "_build_engine", lambda config: pytest.fail("should not access engine"))
+    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda config: pytest.fail("should not access engine"))
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", []) == {}
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", [{"id": "a", "role": "assistant"}]) == {}
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", [{"id": "u", "role": "user"}], " ") == {}

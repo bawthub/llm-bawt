@@ -103,7 +103,7 @@ class CancelNoticePump(NoticePump):
 
     def _decide(self, candidate: dict[str, Any]) -> DeliveryRecord | bool:
         """Stamp one row and notify its sender, in one transaction."""
-        from .turn_admission import lock_target  # turn_admission imports the delivery store
+        from ..utils.bot_lock import lock_target  # turn_admission imports the delivery store
 
         with self.engine.begin() as conn:
             for bot_id in sorted({candidate["target_bot_id"], candidate["sender_bot_id"]}):

@@ -18,7 +18,7 @@ from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidId
 from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 from .owned_thread import run_in_thread
-from ..delivery.turn_admission import lock_target
+from ..utils.bot_lock import lock_target
 
 
 class MaintenanceQueue:

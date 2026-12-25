@@ -11,7 +11,7 @@ from agent_bridge.events import AgentEventKind
 from ..approval_models import ToolApprovalRequest
 from .chat_pending_questions import PendingQuestion
 from .tool_call_store import ToolCallRecord
-from .turn_log_schema import TurnLog
+from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_fold import ReplayContent
 from .turn_terminal_protocol import FollowerFenceLost, OBSERVATION_STATES, _db_now
 

@@ -157,10 +157,10 @@ async def resolve_task_aliases(task_id: str | None, *, timeout: float = 0.5) -> 
         from agent_bridge.shared_tls import shared_tls
 
         from ..bawthub_auth import service_auth
-        from ..mcp_server.task_api import API_PREFIX, BASE_URL
+        from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 
         async with asyncio.timeout(timeout):
-            async with httpx.AsyncClient(verify=shared_tls(), base_url=BASE_URL, timeout=timeout,
+            async with httpx.AsyncClient(verify=shared_tls(), base_url=task_api_url(), timeout=timeout,
                                          auth=service_auth()) as client:
                 response = await client.get(f"{API_PREFIX}/refs", params={"ref": ref})
                 response.raise_for_status()

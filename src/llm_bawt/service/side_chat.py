@@ -18,7 +18,8 @@ from uuid import uuid4
 
 from sqlalchemy import bindparam, text
 
-from ..delivery.turn_admission import SIDE_LANE, classify_target, lock_target
+from ..delivery.turn_admission import SIDE_LANE, classify_target
+from ..utils.bot_lock import lock_target
 from ..utils.temporal import iso_utc
 from ..prompt_text import prompt_text
 

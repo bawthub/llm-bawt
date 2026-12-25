@@ -63,10 +63,10 @@ def stale_reason(snapshot: dict, task: dict | None) -> str | None:
 
 def fetch_task(task_ref: str) -> dict | None:
     """The task from BawtHub, or None when it can't be read (fail open)."""
-    from ..mcp_server.task_api import API_PREFIX, BASE_URL
+    from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 
     try:
-        with httpx.Client(base_url=BASE_URL, timeout=_LOOKUP_TIMEOUT_S, auth=service_auth()) as client:
+        with httpx.Client(base_url=task_api_url(), timeout=_LOOKUP_TIMEOUT_S, auth=service_auth()) as client:
             response = client.get(f"{API_PREFIX}/tasks/{quote(task_ref, safe='')}")
         if response.status_code != 200:
             return None

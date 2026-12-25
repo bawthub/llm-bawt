@@ -85,11 +85,11 @@ async def stamp_turn_task(store, *, turn_id, bot_id, user_id):
             if ref:
                 source = "delivery"
             else:
-                from ..mcp_server.task_api import API_PREFIX, BASE_URL
+                from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 
                 async with httpx.AsyncClient(
                     verify=shared_tls(),
-                    base_url=BASE_URL, timeout=0.5, auth=service_auth(),
+                    base_url=task_api_url(), timeout=0.5, auth=service_auth(),
                 ) as client:
                     response = await client.get(f"{API_PREFIX}/tasks", params={
                         "agentBotId": bot_id, "status": "IN_PROGRESS",

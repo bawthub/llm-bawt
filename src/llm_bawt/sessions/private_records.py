@@ -87,7 +87,7 @@ def sweep(engine: Any = None, *, holds: Callable[[str, str | None], bool] | None
 
 
 def _private_turns() -> tuple[Any, Any]:
-    from ..service.turn_log_schema import TurnLog
+    from .turn_log_schema import TurnLog
 
     return TurnLog, table("sessions", column("id"), column("is_private"))
 

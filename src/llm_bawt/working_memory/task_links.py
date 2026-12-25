@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import httpx
 
 from ..bawthub_auth import service_auth
-from ..mcp_server.task_api import API_PREFIX, BASE_URL
+from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 from .contracts import TaskServiceUnreachable, WorkingMemoryError, normalize_task_ref
 
 
@@ -28,7 +28,7 @@ class TaskCatalog:
     def get(self, ref: str) -> TaskInfo:
         ref = normalize_task_ref(ref)
         try:
-            with httpx.Client(base_url=BASE_URL, timeout=2, auth=service_auth()) as client:
+            with httpx.Client(base_url=task_api_url(), timeout=2, auth=service_auth()) as client:
                 response = client.get(f"{API_PREFIX}/tasks/{ref}")
                 response.raise_for_status()
                 row = response.json()

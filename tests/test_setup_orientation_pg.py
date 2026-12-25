@@ -27,7 +27,7 @@ from llm_bawt.service.setup_orientation import (
     ORIENTATION_PROMPT_KEY, SETTING_KEY, profile_name_line, record_choice,
 )
 from llm_bawt.service.system_prompt_pin import COMPACTION, SystemPromptPinStore, apply_session_pin
-from llm_bawt.delivery.turn_admission import lock_target
+from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.task_turn_context import TaskTurnContext
 from llm_bawt.working_memory.service import WorkingMemoryService

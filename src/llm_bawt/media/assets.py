@@ -27,6 +27,7 @@ from sqlalchemy import Column, DateTime, Integer, text
 from sqlmodel import Field, SQLModel
 
 from ..utils.config import Config
+from ..utils.db import get_shared_engine
 from ..utils.error_text import store_errors
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,6 @@ def new_asset_id() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _build_engine(config: Config):
-    """Return the process-wide shared SQLAlchemy engine (TASK-202)."""
-    from ..utils.db import get_shared_engine
-    return get_shared_engine(config)
-
-
 class MediaAssetStore:
     """CRUD operations for the ``media_assets`` table.
 
@@ -93,7 +88,7 @@ class MediaAssetStore:
     """
 
     def __init__(self, config: Config):
-        self.engine = _build_engine(config)
+        self.engine = get_shared_engine(config)
         if self.engine is None:
             logger.warning(
                 "MediaAssetStore initialized with no engine — Postgres credentials missing"

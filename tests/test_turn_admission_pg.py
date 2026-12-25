@@ -979,7 +979,7 @@ def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatc
 
 @pytest.mark.integration
 def test_ordinary_start_can_commit_or_rollback_with_its_admission_connection(pg_turns):
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     store, bot = pg_turns
     turn_id = f"turn-{uuid.uuid4().hex}"
@@ -1133,7 +1133,7 @@ def test_delivery_consumption_fence_rejects_reclaimed_claim_on_postgres(pg_turns
 @pytest.mark.integration
 def test_delivery_enqueue_can_share_the_admission_transaction(pg_turns):
     from llm_bawt.delivery.store import InterBotDeliveryStore
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)
@@ -1168,7 +1168,7 @@ def test_delivery_enqueue_can_share_the_admission_transaction(pg_turns):
 def test_delivery_claim_fence_locks_out_concurrent_requeue(pg_turns):
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.inter_bot_claims import turn_admission_claim
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)

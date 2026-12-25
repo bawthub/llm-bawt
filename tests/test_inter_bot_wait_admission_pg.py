@@ -13,7 +13,7 @@ from llm_bawt.delivery.wait_admission import (
     WAIT_WOULD_DEADLOCK,
     WaitAdmissionRefused,
 )
-from llm_bawt.delivery.turn_admission import lock_target
+from llm_bawt.utils.bot_lock import lock_target
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import gated  # noqa: F401
 

@@ -114,7 +114,7 @@ def cancel_pending_controls(conn, *, gate_ids: Iterable[int]) -> int:
     """
     from ..delivery.control_lane import NOT_NEEDED
     from ..delivery.system_gate_admission import LIVE_MEMBER_SQL
-    from ..delivery.turn_admission import lock_target
+    from ..utils.bot_lock import lock_target
 
     ids = sorted({int(i) for i in gate_ids})
     if not ids:

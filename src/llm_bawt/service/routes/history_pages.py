@@ -310,9 +310,9 @@ def _load_sorted_visible_messages(
         # Match the timeline/around owner rule without changing the legacy
         # unscoped history contract. Do not infer ownership from message author.
         from sqlalchemy import text
-        from ...media.assets import _build_engine
+        from ...utils.db import get_shared_engine
 
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             raise HTTPException(status_code=503, detail="Session ownership unavailable")
         with engine.connect() as conn:
@@ -371,10 +371,10 @@ def _load_window_via_sql(
     database collation. Authors are hydrated for the returned page only.
     """
     from sqlalchemy import text
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
 
-    engine = _build_engine(service.config)
+    engine = get_shared_engine(service.config)
     if engine is None:
         return None
 

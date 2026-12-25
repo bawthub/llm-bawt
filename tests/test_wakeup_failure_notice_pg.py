@@ -16,7 +16,7 @@ from sqlmodel import Session
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.prompt_delivery import PromptDeliveryWorker, _notifies_after_commit
-from llm_bawt.delivery.turn_admission import lock_target
+from llm_bawt.utils.bot_lock import lock_target
 from tests.pg_isolation import isolated_pg_store
 
 pytest_plugins = ("tests.private_postgres",)

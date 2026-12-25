@@ -1520,6 +1520,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     from llm_bawt import bots
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
     from llm_bawt.service.turn_abort import abort_turn
 
     store, sender, target = delivery_store
@@ -1530,7 +1531,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     reserved = turns.get_turn(original.turn_id)
     assert reserved.status == "reserved"
 
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
     consumed = []
 
     def consume_then_lock(conn, bot_id):
@@ -1540,6 +1541,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
             consumed.append(True)
         real_lock_target(conn, bot_id)
 
+    monkeypatch.setattr(bot_lock, "lock_target", consume_then_lock)
     monkeypatch.setattr(turn_admission, "lock_target", consume_then_lock)
     rpc = AsyncMock(return_value={
         "backend": "claude-code", "boot_id": "boot-1", "request_id": f"req_{original.id}",

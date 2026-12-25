@@ -6,7 +6,7 @@ import logging
 from sqlalchemy import select
 
 from ..message_authorship import AuthorReference
-from .turn_log_schema import TurnLog
+from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_protocol import FollowerFenceLost
 
 log = logging.getLogger(__name__)

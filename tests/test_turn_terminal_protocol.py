@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
-from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.sessions.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_protocol import (
     FollowerFenceLost, FollowerLease, PUBLICATION_HORIZON,
     TurnTerminalProtocol, protocol_insert_fields,

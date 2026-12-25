@@ -56,6 +56,7 @@ from .turn_gates import (
     insert_member,
 )
 from ..service.turn_termination import request_payload_with_audit
+from ..utils.bot_lock import lock_target
 
 log = logging.getLogger(__name__)
 
@@ -216,15 +217,6 @@ class TargetState:
     def describe(self) -> str:
         ids = ", ".join(str(row["id"]) for row in self.rows[:3])
         return f"{self.kind} ({ids})" if ids else self.kind
-
-
-def lock_target(conn, bot_id: str) -> None:
-    """The shared per-bot admission lock (no-op off PostgreSQL)."""
-    if conn.dialect.name == "postgresql":
-        conn.execute(
-            sa_text("SELECT pg_advisory_xact_lock(hashtext(:target))"),
-            {"target": bot_id},
-        )
 
 
 _OPEN_TARGET_ROWS = sa_text(
@@ -610,7 +602,7 @@ def _lock_open_reservation(
     an open reservation, or isn't ``owner``'s; ``_PRODUCER_CHANGED`` when its
     producer changed between the unlocked head read and the lock.
     """
-    from ..service.turn_log_schema import TurnLog
+    from ..sessions.turn_log_schema import TurnLog
 
     head = conn.execute(sa_text(
         "SELECT bot_id, request_json FROM turn_logs"

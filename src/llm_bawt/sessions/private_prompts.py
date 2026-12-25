@@ -18,7 +18,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable
 
-from ..service.private_attachments import InlineAttachmentLost
+from .private_attachments import InlineAttachmentLost
 from .persistence import PRIVATE_IDLE_SECONDS
 
 #: The payload field naming a held prompt.

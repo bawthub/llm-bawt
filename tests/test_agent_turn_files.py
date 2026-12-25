@@ -253,7 +253,7 @@ def test_requested_assets_that_no_longer_exist_are_named_unavailable():
 
 
 def test_private_files_survive_admission_vault_and_second_prep():
-    from llm_bawt.service import private_attachments as pa
+    from llm_bawt.sessions import private_attachments as pa
     from llm_bawt.service.ordinary_turn_queue import payload_has_media
 
     for extra in ([], [{"type": "text", "text": "read"}],

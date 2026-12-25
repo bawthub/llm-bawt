@@ -204,7 +204,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _notify(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Record the pair and enqueue its request notice, or record why not."""
-        from ..delivery.turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)
@@ -234,7 +234,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _settle(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Close one open pair: revoke, withdraw, or follow up with the decision."""
-        from ..delivery.turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)

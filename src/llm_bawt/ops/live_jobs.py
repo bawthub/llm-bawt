@@ -34,9 +34,9 @@ def _short_id(ref: str) -> str | None:
         import httpx
 
         from ..bawthub_auth import service_auth
-        from ..mcp_server.task_api import API_PREFIX, BASE_URL
+        from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 
-        response = httpx.get(f"{BASE_URL}{API_PREFIX}/refs", params={"ref": ref},
+        response = httpx.get(f"{task_api_url()}{API_PREFIX}/refs", params={"ref": ref},
                              auth=service_auth(), timeout=0.5)
         response.raise_for_status()
         match = (response.json().get("tasks") or {}).get(ref)

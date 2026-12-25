@@ -873,7 +873,7 @@ class InterBotDeliveryDispatcher:
 
     async def _dispatch(self, record: DeliveryRecord) -> None:
         from ..sessions.private_prompts import PRIVATE_PROMPTS
-        from .private_attachments import InlineAttachmentLost, restore_inline_data
+        from ..sessions.private_attachments import InlineAttachmentLost, restore_inline_data
 
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id)

@@ -508,7 +508,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         target_bot = self.bot_id if bot_id is None else bot_id
         target_user = self.user_id if user_id is None else user_id
         with self._backend.engine.begin() as conn:
-            from ..delivery.turn_admission import lock_target
+            from ..utils.bot_lock import lock_target
 
             lock_target(conn, target_bot)
             owned = conn.execute(

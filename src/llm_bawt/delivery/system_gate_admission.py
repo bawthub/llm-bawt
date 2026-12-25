@@ -30,7 +30,8 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from fastapi import HTTPException
 
-from .turn_admission import SystemGateRefused, lock_target
+from .turn_admission import SystemGateRefused
+from ..utils.bot_lock import lock_target
 from .turn_gates import DENY, GateActor, GateBlock, gate_blocks, job_hold_gate_ids, room_gate_ids
 
 if TYPE_CHECKING:

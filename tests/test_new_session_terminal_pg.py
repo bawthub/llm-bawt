@@ -20,7 +20,7 @@ from agent_bridge.continuity import RESET_CONFIRMATION
 from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 from llm_bawt.service.session_lifecycle.reset_proof import ReceiptPending
 from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
-from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.sessions.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_observe import RunObservation
 from llm_bawt.service.turn_terminal_protocol import protocol_insert_fields
 from tests.test_new_session_typed_pg import _admit, _dispatcher

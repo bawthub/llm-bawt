@@ -212,10 +212,10 @@ def build_timeline(
 
 
 def _engine_and_table(bot_id: str):
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
 
-    engine = _build_engine(get_service().config)
+    engine = get_shared_engine(get_service().config)
     if engine is None:
         raise HTTPException(status_code=503, detail="Memory service unavailable")
     return engine, partition_name(MESSAGES_PARENT, bot_id)

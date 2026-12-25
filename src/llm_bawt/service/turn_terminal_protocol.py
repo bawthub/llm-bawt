@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
 
-from .turn_log_schema import TERMINAL_TURN_STATUSES, TurnLog
+from ..sessions.turn_log_schema import TERMINAL_TURN_STATUSES, TurnLog
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +259,7 @@ class TurnTerminalProtocol:
         """
         if not session_id or session_id != session_id.strip() or len(session_id) > 36:
             raise ValueError("history binding requires a canonical session ID")
-        from ..delivery.turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with Session(self.engine) as session:
             bot_id = session.exec(select(TurnLog.bot_id).where(TurnLog.id == lease.turn_id)).first()

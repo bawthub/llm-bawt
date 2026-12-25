@@ -10,6 +10,7 @@ from sqlalchemy import bindparam, text
 
 from ..default_user import default_user_id
 from ..utils.bot_partition import sanitize_table_name
+from ..utils.db import get_shared_engine
 from .logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -66,9 +67,7 @@ def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
     if not message_ids:
         return {}
     try:
-        from ..media.assets import _build_engine
-
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return {}
         origins = {}

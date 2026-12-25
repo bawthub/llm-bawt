@@ -371,6 +371,6 @@ def test_history_badges_are_read_for_the_named_user_or_the_owner(owner, monkeypa
     engine = MagicMock()
     execute = engine.connect.return_value.__enter__.return_value.execute
     execute.return_value.mappings.return_value.all.return_value = []
-    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: engine)
     assert hydrate(SimpleNamespace(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
     assert execute.call_args.args[1]["owner"] == expected

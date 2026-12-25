@@ -39,7 +39,7 @@ from sqlalchemy import bindparam, text
 
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION
 
-from ..turn_log_schema import CONTEXT_ACTION_SQL
+from ...sessions.turn_log_schema import CONTEXT_ACTION_SQL
 
 MAX_DAYS = 30
 TOP_N = 20

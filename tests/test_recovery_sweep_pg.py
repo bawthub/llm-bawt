@@ -380,8 +380,9 @@ def _consume_inside_the_lock_window(monkeypatch, store, turn_id):
     read and before its target lock: the window only the under-lock
     re-check of ``_lock_open_reservation`` closes (Loopy S2)."""
     from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
 
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
     consumed = []
 
     def lock_target(conn, bot_id):
@@ -392,6 +393,7 @@ def _consume_inside_the_lock_window(monkeypatch, store, turn_id):
             consumed.append(turn_id)
         real_lock_target(conn, bot_id)
 
+    monkeypatch.setattr(bot_lock, "lock_target", lock_target)
     monkeypatch.setattr(turn_admission, "lock_target", lock_target)
     return consumed
 

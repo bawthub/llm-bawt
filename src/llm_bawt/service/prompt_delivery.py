@@ -129,7 +129,7 @@ class PromptDeliveryWorker:
         # Dispatch takes target -> job -> delivery; this transaction now takes
         # target before the job row and shares its connection with enqueue.
         with Session(self.engine) as session, session.begin():
-            from ..delivery.turn_admission import lock_target
+            from ..utils.bot_lock import lock_target
 
             # claim_next takes target -> schedule row. Match that order before
             # _rows locks the schedule; enqueue joins this same transaction.
@@ -444,7 +444,7 @@ class PromptDeliveryWorker:
                     scope = (f"occurrence:{run_id}" if snapshot["clear_context"] else
                              f"schedule:{job.id}:bot:{snapshot['bot_id']}:owner:{snapshot['owner_user_id']}"
                              + (f":model:{model}" if snapshot.get("target_mode") == "auto" else ""))
-                    from ..delivery.turn_admission import lock_target
+                    from ..utils.bot_lock import lock_target
 
                     # Both card names are fetched before the target lock.
                     aliases = (None if occurrence.session_id or not snapshot.get("task_id")

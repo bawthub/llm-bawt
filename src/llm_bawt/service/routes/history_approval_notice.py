@@ -43,9 +43,9 @@ def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[
     if not message_ids:
         return {}
     try:
-        from ...media.assets import _build_engine
+        from ...utils.db import get_shared_engine
 
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return {}
         with engine.connect() as conn:

@@ -14,7 +14,8 @@ import threading
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.delivery.turn_admission import activate_hold, lock_target
+from llm_bawt.delivery.turn_admission import activate_hold
+from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.delivery.turn_gates import (
     OWNER_OPERATOR,
     GateActor,

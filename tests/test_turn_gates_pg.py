@@ -23,8 +23,8 @@ from llm_bawt.delivery.turn_admission import (
     SystemGateRefused,
     TargetBusy,
     activate_hold,
-    lock_target,
 )
+from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.delivery.turn_gates import (
     GateActor,
     GateScope,
@@ -105,7 +105,7 @@ def _activate(store, spec):
 
 
 def _blocks(store, bot, kind="save_turn", turn_id=None):
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     with store.engine.begin() as conn:
         lock_target(conn, bot)
@@ -406,7 +406,7 @@ def test_b4_hold_of_a_rearmed_delivery_releases_only_its_reservation(gated):
 
 @pytest.mark.integration
 def test_activation_takes_target_locks_in_sorted_order(gated):
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     store = gated.store
     first_bot, second_bot = gated.bot(), gated.bot()

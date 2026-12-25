@@ -41,7 +41,7 @@ def page_db(monkeypatch):
     statements = []
     event.listen(engine, "before_cursor_execute",
                  lambda conn, cursor, sql, params, context, many: statements.append((sql, params)))
-    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors",
                         lambda page, bot: hydrated.append(page) or page)
     yield SimpleNamespace(config=None), rows, statements, hydrated
@@ -116,5 +116,5 @@ def test_unlimited_legacy_contract_falls_back_without_query(page_db, limit):
 
 
 def test_unavailable_engine_falls_back(monkeypatch):
-    monkeypatch.setattr(assets, "_build_engine", lambda config: None)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: None)
     assert load_history_page(SimpleNamespace(config=None), "bot", 10, None, None, None, None) is None

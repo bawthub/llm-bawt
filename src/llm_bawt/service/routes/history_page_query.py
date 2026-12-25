@@ -18,13 +18,13 @@ def load_history_page(
     """
     if limit <= 0:
         return None  # Preserve the legacy unlimited-read contract.
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.read_scope import not_private_sql
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
     from .history_pages import _resolve_cursor, _hydrate_window_authors, log
 
     try:
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return None
         table = partition_name(MESSAGES_PARENT, bot_id)

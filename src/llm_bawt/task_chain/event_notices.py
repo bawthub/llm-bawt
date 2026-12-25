@@ -66,7 +66,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
     Returns the notice and whether it already existed. Events the bot was
     already told about are not sent again. The caller announces the notice.
     """
-    from ..delivery.turn_admission import lock_target
+    from ..utils.bot_lock import lock_target
 
     key = card_key(card)
     with store.engine.begin() as conn:
@@ -120,7 +120,8 @@ def drop_stale(store, target: str, *, fetch: Callable[[str], dict | None] | None
     still waiting under a new owner takes its notice along.
     """
     from ..delivery.store import InterBotDeliveryStore
-    from ..delivery.turn_admission import lock_target, peek_target
+    from ..delivery.turn_admission import peek_target
+    from ..utils.bot_lock import lock_target
     from ..service.wakeup_staleness import fetch_task
 
     if getattr(store, "engine", None) is None:

@@ -609,17 +609,18 @@ def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(deliver
     """Codex TASK-1258 SHOULD_FIX: FAILED commits before the retry transaction.
     A DB error there leaves the pending marker, and the next sweep retries."""
     from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
 
     store, slug = delivery
     original = submit(store, slug)
     end_turn(store, original, audit=SHUTDOWN)
     _lease_expired(store, original)
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
 
     def lost_connection(conn, target_bot_id):
         raise RuntimeError("server closed the connection unexpectedly")
 
-    monkeypatch.setattr(turn_admission, "lock_target", lost_connection)
+    monkeypatch.setattr(bot_lock, "lock_target", lost_connection)
     store.recover_expired()
 
     failed = store.get(original.id)
@@ -628,7 +629,7 @@ def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(deliver
     assert not _children(store, original.id)
 
     assert failed.metadata["restart_retry_deferrals"] == 1
-    monkeypatch.setattr(turn_admission, "lock_target", real_lock_target)
+    monkeypatch.setattr(bot_lock, "lock_target", real_lock_target)
     store.recover_expired()
     assert not _children(store, original.id)  # still backing off
     _expire_restart_retry_backoff(store, original.id)

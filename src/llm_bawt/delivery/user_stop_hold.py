@@ -31,7 +31,8 @@ from sqlalchemy import text as sa_text
 
 from .record import DeliveryRecord
 from ..utils.db import is_postgresql
-from .turn_admission import activate_hold, lock_target
+from .turn_admission import activate_hold
+from ..utils.bot_lock import lock_target
 from .turn_gates import (
     HOLD,
     OWNER_OPERATOR,

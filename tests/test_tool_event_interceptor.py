@@ -13,7 +13,7 @@ from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
 from llm_bawt.service import tool_event_interceptor as tei
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor, js_len
 from llm_bawt.service.turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
-from llm_bawt.service.upstream_status import TurnCompactions
+from llm_bawt.agent_backends.upstream_status import TurnCompactions
 
 
 class _Tts:

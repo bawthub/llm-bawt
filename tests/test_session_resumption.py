@@ -264,7 +264,7 @@ def test_history_enrichment_does_not_bootstrap_missing_table(db, monkeypatch):
 
     with db.begin() as conn:
         conn.exec_driver_sql("DROP TABLE session_resumption_receipts")
-    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: db)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: db)
     statements = []
     event.listen(db, "before_cursor_execute", lambda _c, _cur, stmt, *_: statements.append(stmt))
     assert hydrate_resumptions_for_page(SimpleNamespace(config=None), "fixture", [{"id": "prompt", "role": "user"}]) == {}
@@ -277,7 +277,7 @@ def test_shared_history_builder_keeps_receipt_on_exact_user_anchor(db, monkeypat
     receipt = accept(db)
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO messages VALUES ('prompt','fixture','old','user')")
-    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: db)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: db)
     for name in ("_hydrate_attachments_for_page", "_hydrate_reasoning_for_page", "_hydrate_turn_meta_for_page",
                  "_hydrate_interrupt_anchors_for_page", "hydrate_scheduler_for_page", "hydrate_approver_notices_for_page"):
         monkeypatch.setattr(pages, name, lambda *_a: {})

@@ -339,7 +339,7 @@ async def upload_asset(
     if target_bot:
         # TASK-3360: the destination's current tags, read now, decide. A
         # stale client roster can't put a private bot's file in storage.
-        from ..private_attachments import bot_is_private
+        from ...sessions.private_attachments import bot_is_private
 
         if await asyncio.to_thread(bot_is_private, target_bot):
             raise HTTPException(status_code=409, detail="private_target")

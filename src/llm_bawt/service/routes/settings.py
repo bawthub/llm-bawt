@@ -294,12 +294,12 @@ async def _end_voice_calls(service, slug: str) -> None:
     from agent_bridge.shared_tls import shared_tls
 
     from ...bawthub_auth import service_auth
-    from ...mcp_server.task_api import BASE_URL
+    from ...bawthub_auth.task_api import task_api_url
 
     try:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             response = await http.post(
-                BASE_URL.rstrip("/") + f"/api/v1/internal/voice/bots/{slug}/end-calls",
+                task_api_url() + f"/api/v1/internal/voice/bots/{slug}/end-calls",
                 # The proxy admits /v1/internal only for a verified service caller.
                 headers={"X-Agent-Cron": "bot-delete"},
                 timeout=3, auth=service_auth())
@@ -334,9 +334,9 @@ async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = Fals
     from urllib.parse import quote
 
     from ...bawthub_auth import service_auth
-    from ...mcp_server.task_api import BASE_URL
+    from ...bawthub_auth.task_api import task_api_url
 
-    url = BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted"
+    url = task_api_url() + f"/api/system/bots/{quote(slug, safe='')}/deleted"
     params = {"before": before, **({"keep_data": "1"} if keep_data else {})}
     error = "unknown"
     for delay in _BAWTHUB_CLEANUP_DELAYS:
@@ -460,11 +460,11 @@ async def _provision_bot_storage(service, slug: str) -> None:
     read. Idempotent. The profile row is already committed, so a failure is
     logged and the bot's first backend write still provisions.
     """
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import ensure_bot_partitions
 
     def provision() -> None:
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return
         with engine.begin() as conn:

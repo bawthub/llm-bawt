@@ -33,7 +33,7 @@ def fan(ops, monkeypatch):  # noqa: F811
     # The delivery store on the rig's database, beside the approval rows.
     monkeypatch.setattr(inter_bot_delivery, "get_shared_engine", lambda _config: ops.api.rig.engine)
     # Enqueue stamps the target's latest turn (maintenance barrier); the rig has no turn log.
-    from llm_bawt.service.turn_log_schema import TurnLog
+    from llm_bawt.sessions.turn_log_schema import TurnLog
     TurnLog.__table__.create(ops.api.rig.engine, checkfirst=True)
     revisions = alembic_state._script()
     with ops.api.rig.engine.begin() as conn:
@@ -244,7 +244,7 @@ def test_history_marks_notice_rows_and_stubs_them_once_ineligible(fan, monkeypat
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user'), ('m-plain', :b, 's1', 'user')"),
                      {"m": message_id, "b": sanitize_table_name(HOLDER)})
-    monkeypatch.setattr(assets, "_build_engine", lambda _config: fan.deliveries.engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: fan.deliveries.engine)
     service = SimpleNamespace(config=None)
     page = [{"id": message_id, "role": "user"}, {"id": "m-plain", "role": "user"}]
 
@@ -293,7 +293,7 @@ def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
         conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS messages (id text, bot_id text, session_id text, role text)")
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user')"), {"m": message_id, "b": sanitize_table_name(HOLDER)})
-    monkeypatch.setattr(assets, "_build_engine", lambda _config: fan.deliveries.engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: fan.deliveries.engine)
 
     [card] = hydrate_approver_notices_for_page(
         SimpleNamespace(config=None), HOLDER, [{"id": message_id, "role": "user"}], USER).values()

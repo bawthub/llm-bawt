@@ -143,7 +143,7 @@ class FailureNoticePump(NoticePump):
             """), {**_PARAMS, "limit": _SETTLE_BATCH}).rowcount
 
     def _decide(self, candidate) -> DeliveryRecord | bool:
-        from .turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with self.store.engine.begin() as conn:
             for bot in sorted({candidate["sender_bot_id"], candidate["target_bot_id"]}):

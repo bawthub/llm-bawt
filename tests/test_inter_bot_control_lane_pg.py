@@ -28,7 +28,7 @@ from llm_bawt.delivery.system_gate_admission import (
     SteerGateRefused,
     check_steer,
 )
-from llm_bawt.delivery.turn_admission import lock_target
+from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.steer_capabilities import LEGACY_STEER_CAPS
 from tests.test_ops_quiesce_pg import rig  # noqa: F401
 

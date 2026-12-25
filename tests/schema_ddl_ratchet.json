@@ -26,7 +26,7 @@
   "llm_bawt/service/prompt_schedule_models.py": 2,
   "llm_bawt/service/scheduler.py": 2,
   "llm_bawt/service/tool_call_store.py": 2,
-  "llm_bawt/service/turn_log_schema.py": 1,
+  "llm_bawt/sessions/turn_log_schema.py": 1,
   "llm_bawt/service/worker_lifecycle_store.py": 1,
   "llm_bawt/skills/store.py": 1,
   "llm_bawt/utils/alembic_state.py": 1,
