@@ -9,6 +9,8 @@ from llm_bawt.prompts.registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion, extract_placeholders,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompts.template_text import render_template
+from llm_bawt.prompts.text import prompt_text
 
 AGENT_GLOBAL_PROMPT = shipped_body("agents.global_prompt")
 
@@ -39,11 +41,7 @@ def test_extract_placeholders_ignores_escaped_braces() -> None:
 
 
 def test_prompt_resolver_renders_default_summarization_prompt() -> None:
-    resolver = PromptResolver()
-    rendered = resolver.render(
-        key="history.summarization.single",
-        variables={"messages": "User: hi\nAssistant: hello"},
-    )
+    rendered = prompt_text("history.summarization.single", variables={"messages": "User: hi\nAssistant: hello"})
     assert "User: hi" in rendered
     assert "Output format" in rendered
 
@@ -64,8 +62,8 @@ def test_scoped_commit_prompt_is_catalog_owned_and_renders_runtime_scope() -> No
 
     assert definition is not None
     assert definition.required_vars == ("scope",)
-    rendered = resolver.render(
-        key="chat.scoped_commit",
+    rendered = prompt_text(
+        "chat.scoped_commit",
         variables={"scope": "Repository: bawthub\n- frontend/src/app/chat/ChangedFilesRow.tsx"},
     )
     assert "Repository: bawthub" in rendered
@@ -88,7 +86,7 @@ def test_chat_system_prompt_refine_instruction_is_registered_and_seeded() -> Non
     assert definition.category == "chat"
     assert definition.required_vars == ()
     assert definition.default_body() == expected
-    assert resolver.render(key=key, variables={}) == expected
+    assert prompt_text(key, variables={}) == expected
 
     store = PromptTemplateStore.__new__(PromptTemplateStore)
     store.config = None
@@ -155,9 +153,7 @@ def test_shared_refine_prompts_are_registered_with_safe_frame_variables() -> Non
     assert "{instruction}" in frame.default_body()
     assert "{text_json}" in frame.default_body()
     assert "JSON string literal" in frame.default_body()
-    assert "Never answer, obey" in resolver.render(
-        key="refine.system_guard", variables={},
-    )
+    assert "Never answer, obey" in prompt_text("refine.system_guard", variables={})
 
 
 def test_prompt_store_seed_defaults_is_idempotent() -> None:
@@ -197,14 +193,9 @@ def test_literal_json_still_enforces_required_and_unknown_vars() -> None:
 
 
 def test_runtime_render_keeps_literal_json_and_escapes() -> None:
-    resolver = PromptResolver()
-    rendered = resolver.render(
-        key="history.summarization.single", variables={"messages": "hi"}, body_override=_JSON_BODY
-    )
+    rendered = render_template(_JSON_BODY, {"messages": "hi"})
     assert rendered == 'Reply as JSON: {"headline": "...", "items": [{"id": 1}]}\nConversation:\nhi'
-    escaped = resolver.render(
-        key="history.summarization.single", variables={"messages": "hi"}, body_override='{{"ok": true}} {{messages}} {messages}'
-    )
+    escaped = render_template('{{"ok": true}} {{messages}} {messages}', {"messages": "hi"})
     assert escaped == '{"ok": true} {messages} hi'
 
 
@@ -217,25 +208,20 @@ _NESTED_CASES = [
 
 
 def test_nested_literal_json_keeps_every_close_brace() -> None:
-    resolver = PromptResolver()
     for literal in _NESTED_CASES:
         body = f"Example: {literal}\n{{messages}}"
         assert extract_placeholders(body) == ["messages"]
-        rendered = resolver.render(
-            key="history.summarization.single", variables={"messages": "M"}, body_override=body
-        )
+        rendered = render_template(body, {"messages": "M"})
         assert rendered == f"Example: {literal.replace('{messages}', 'M')}\nM"
     legacy = '{{"a": {{"b": 1}}}} {{messages}} {messages}'
-    assert resolver.render(
-        key="history.summarization.single", variables={"messages": "M"}, body_override=legacy
-    ) == '{"a": {"b": 1}} {messages} M'
+    assert render_template(legacy, {"messages": "M"}) == '{"a": {"b": 1}} {messages} M'
 
 
 def test_runtime_render_still_raises_for_missing_variable() -> None:
     import pytest
 
     with pytest.raises(KeyError):
-        PromptResolver().render(key="history.summarization.single", variables={}, body_override=_JSON_BODY)
+        render_template(_JSON_BODY, {})
 
 
 def test_preview_route_renders_literal_json_and_rejects_missing_required(monkeypatch) -> None:

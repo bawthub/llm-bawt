@@ -23,6 +23,7 @@ from llm_bawt.prompts.sync import (
 )
 from llm_bawt.prompts.synced_defaults import body_sha256, load_manifest
 from llm_bawt.prompts.template_text import extract_placeholders
+from llm_bawt.prompts.text import prompt_text
 from tests.prompt_fixtures import FixturePrompt
 from tests.store_tables import create_store_tables
 
@@ -426,12 +427,13 @@ def test_fresh_repos_defaults_seed_render_and_fallback_use_one_body(monkeypatch)
     assert s.seed_defaults()["created"] == 0
     resolver = registry.PromptResolver.__new__(registry.PromptResolver)
     resolver.store = s
+    monkeypatch.setattr(registry, "get_prompt_resolver", lambda *_config: resolver)
     for key, definition in definitions.items():
         resolved = resolver.resolve(key)
         assert resolved.provenance == "product_default"
         assert resolved.body == prompt_synced_defaults.synced_body(key)
         variables = {name: f"fixture {name}" for name in definition.required_vars}
-        assert "fixture scope" in resolver.render(key=key, variables=variables)
+        assert "fixture scope" in prompt_text(key, variables=variables)
         assert s.reset(key)
         assert resolver.resolve(key).body == resolved.body
         assert resolver.resolve(key).default_version == resolved.default_version

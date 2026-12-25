@@ -14,6 +14,7 @@ from llm_bawt.memory.summarization import (
     summarize_session_with_client,
 )
 from llm_bawt.memory.summarization_batch import summarize_sessions_with_client
+from llm_bawt.prompts.text import prompt_text
 from llm_bawt.prompts.registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
 )
@@ -33,8 +34,7 @@ def resolver(monkeypatch):
     result = PromptResolver.__new__(PromptResolver)
     result.store = store
     result.config = None
-    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", lambda cfg: result)
-    monkeypatch.setattr("llm_bawt.memory.summarization_batch.PromptResolver", lambda cfg: result)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda *_config: result)
     monkeypatch.setattr(prompts, "PromptResolver", lambda cfg: result)
     monkeypatch.setattr(prompts, "get_service", lambda: SimpleNamespace(config=None))
     yield result
@@ -149,7 +149,7 @@ def test_scoped_listing_author_versions_and_reset_leave_global_untouched(resolve
     ("history.summarization.batch.system", "You are a helpful assistant that summarizes conversations with strict JSON output."),
 ])
 def test_registered_system_defaults_preserve_previous_bytes(resolver, key, expected):
-    assert resolver.render(key=key, variables={}, scope_type="bot", scope_id="unconfigured-bot") == expected
+    assert prompt_text(key, "unconfigured-bot", {}) == expected
 
 
 @pytest.mark.parametrize("marker", ["N/A", "None", "None stated", "not applicable", "Not stated.", " - N/A"])
