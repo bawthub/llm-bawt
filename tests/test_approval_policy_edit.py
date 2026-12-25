@@ -3,9 +3,25 @@
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
+from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.approval_policies import PolicyUpsert
 
 from tests.approval_tables import approval_store
+
+
+def test_every_rule_answer_says_when_codex_is_not_covered(monkeypatch):
+    store = approval_store(create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}))
+    monkeypatch.setattr(routes, "_store", lambda: store)
+    body = {"tool_name": "Bash", "matcher_type": "exact", "pattern": "x"}
+
+    everywhere = routes.create_policy(PolicyUpsert(**body))
+    assert everywhere["note"] == routes.CODEX_NOT_COVERED
+    assert routes.get_policy(everywhere["id"])["note"] == routes.CODEX_NOT_COVERED
+    assert [p["note"] for p in routes.list_policies()["policies"]] == [routes.CODEX_NOT_COVERED]
+    assert "note" not in routes.policy_revisions(everywhere["id"])["revisions"][0]["policy"]
+
+    claude_only = routes.update_policy(everywhere["id"], PolicyUpsert(backend_scope="claude-code"))
+    assert claude_only["note"] is None
 
 
 def test_null_clears_optional_text_and_other_fields_stay():
