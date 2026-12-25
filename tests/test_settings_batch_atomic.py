@@ -123,3 +123,27 @@ def test_failed_batch_does_not_invalidate_caches(env):
         ))
     assert env.invalidated == []
     assert env.store.get_scope_settings("bot", "examplebot") == {}
+
+
+@pytest.mark.parametrize("key, value", [
+    ("request_output_reserve", "4k"),
+    ("request_output_reserve", True),
+    ("history_scope", "sometimes"),
+])
+def test_a_setting_takes_only_its_own_type(env, key, value):
+    """Audit F143: a bad global number failed every chat bot's turns."""
+    with pytest.raises(HTTPException) as refused:
+        settings_routes.upsert_runtime_setting(RuntimeSettingUpsertRequest(
+            scope_type="global", key=key, value=value))
+    assert refused.value.status_code == 400
+    assert key not in _global(env)
+
+
+def test_a_setting_of_its_own_type_an_unset_one_and_an_unregistered_one_are_saved(env):
+    settings_routes.batch_upsert_runtime_settings(_batch(
+        {"scope_type": "global", "key": "request_output_reserve", "value": 8192},
+        {"scope_type": "global", "key": "history_scope", "value": None},
+        {"scope_type": "global", "key": "ui_color", "value": 7},
+    ))
+    saved = _global(env)
+    assert (saved["request_output_reserve"], saved["history_scope"], saved["ui_color"]) == (8192, None, 7)

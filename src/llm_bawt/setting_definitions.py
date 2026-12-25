@@ -55,6 +55,16 @@ SETTING_GROUPS: tuple[str, ...] = (
 )
 
 
+_FITS_TYPE = {
+    "bool": lambda v: isinstance(v, bool),
+    "int": lambda v: type(v) is int,
+    "float": lambda v: type(v) in (int, float),
+    "str": lambda v: isinstance(v, str),
+    "string_list": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
+    "json": lambda v: isinstance(v, (dict, list)),
+}
+
+
 @dataclass(frozen=True)
 class SettingDefinition:
     """One typed setting."""
@@ -76,6 +86,10 @@ class SettingDefinition:
     # Topic the Tuning page groups this setting under (TASK-3195): one of
     # SETTING_GROUPS. Every definition declares one.
     group: str = ""
+
+    def accepts(self, value: object) -> bool:
+        """Whether ``value`` may be stored. A bad one would fail every turn that reads it."""
+        return _FITS_TYPE[self.type](value) and (self.key != "history_scope" or value in HISTORY_SCOPES)
 
 
 # Canonical typed settings. Keyed by setting key.

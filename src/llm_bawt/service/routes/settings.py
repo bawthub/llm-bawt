@@ -30,6 +30,7 @@ from ...runtime_settings import (
     cleanup_orphaned_bot_data,
 )
 from ...bot_create_transaction import BotCreateTransaction
+from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
 from ...orphan_partitions import PartitionExecutionHalted
@@ -153,11 +154,15 @@ def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]],
 
     ``working_memory_enabled`` (TASK-1281, docs/WORKING_MEMORY.md 7) is bot-scoped;
     true needs a non-protected claude-code bot. Credential keys are refused
-    outright (TASK-1520).
+    outright (TASK-1520). A registered setting takes only its own type; null is
+    a stored "unset".
     """
     for scope_type, scope_id, key, value in writes:
         _refuse_setting_identity_length(scope_id, key)
         _refuse_credential_key(key)
+        definition = SETTING_DEFINITIONS.get(key)
+        if definition and value is not None and not definition.accepts(value):
+            raise HTTPException(status_code=400, detail=f"Invalid value for {key}: expected {definition.type}")
     policy = WorkingMemoryPolicy(engine)
     for scope_type, scope_id, key, value in writes:
         if key in RETIRED_BALANCE_SETTINGS:
@@ -238,7 +243,6 @@ def _bot_profile_setting_keys() -> frozenset[str]:
     inherited. That registry also declares a few global-only policies (for
     example ``summarization_job``); they are not secrets, so they may appear.
     """
-    from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
     from ...utils.config import RuntimeTunables
 
     registry = {key for key, definition in SETTING_DEFINITIONS.items()
