@@ -227,7 +227,7 @@ async def generate_image(
         result = generated.result
     except Exception as e:
         logger.exception("generate_image: provider generation error")
-        return [{"error": f"Image generation error: {provider_reason(e)}"}]
+        return [{"error": f"Image generation error: {provider_reason(e, quote=True)}"}]
 
     fmt = image_format(raw) or "png"
     private_bot_id = bot_id if bot_id and await asyncio.to_thread(bot_is_private, bot_id) else None

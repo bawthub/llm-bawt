@@ -199,6 +199,14 @@ def test_a_refusal_carries_the_providers_words(studio, body):
     assert "Content violates the rules." in _make()[0]["error"]
 
 
+def test_a_refusal_about_the_api_key_is_not_quoted(studio):
+    response = httpx.Response(400, json={"error": "Incorrect API key provided: abcd****wxyz"},
+                              request=httpx.Request("POST", "https://api.example/images"))
+    studio.service.generate_image.side_effect = httpx.HTTPStatusError("400", request=response.request, response=response)
+    error = _make()[0]["error"]
+    assert "(error 400)" in error and "wxyz" not in error
+
+
 def test_another_bot_cannot_open_or_reuse_a_private_picture(studio, monkeypatch):
     studio.media.stat.return_value = SimpleNamespace(private_bot_id="quiet")
     studio.media.read_variant.return_value = (b"x", "image/webp")
