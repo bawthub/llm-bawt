@@ -1,35 +1,40 @@
 """Any MCP tool module can be imported first, without ``server.py`` (TASK-3993)."""
 
 import ast
-import subprocess
+import importlib
 import sys
 from pathlib import Path
 
-import llm_bawt.mcp_server
+import llm_bawt
+import llm_bawt.mcp_server.server  # noqa: F401 - loads the heavy third-party imports before any test is timed
 
+PACKAGE = "llm_bawt.mcp_server"
 ROOT = Path(llm_bawt.mcp_server.__file__).parent
 TOOL_MODULES = sorted(path.stem for path in ROOT.glob("*_tools.py"))
 
-# Heavy third-party imports load once; only the package's own modules reload, so
-# each tool module starts from the state a fresh process would give it.
-PROBE = """
-import importlib, sys
-for name in sys.argv[1:]:
-    for loaded in [m for m in sys.modules if m.startswith("llm_bawt.mcp_server")]:
-        del sys.modules[loaded]
-    try:
-        importlib.import_module("llm_bawt.mcp_server." + name)
-    except Exception as exc:
-        print(name, "failed:", repr(exc))
-    if "llm_bawt.mcp_server.server" in sys.modules:
-        print(name, "imports server.py")
-"""
+
+def _unload() -> dict:
+    return {name: sys.modules.pop(name) for name in list(sys.modules)
+            if name == PACKAGE or name.startswith(PACKAGE + ".")}
 
 
 def test_every_tool_module_imports_on_its_own():
-    out = subprocess.run([sys.executable, "-c", PROBE, *TOOL_MODULES],
-                         capture_output=True, text=True, timeout=120, check=True)
-    assert out.stdout == ""
+    """Each module starts with none of the package loaded, as in a fresh process."""
+    package, loaded, problems = llm_bawt.mcp_server, _unload(), []
+    try:
+        for name in TOOL_MODULES:
+            _unload()
+            try:
+                importlib.import_module(f"{PACKAGE}.{name}")
+            except Exception as exc:
+                problems.append(f"{name} failed: {exc!r}")
+            if f"{PACKAGE}.server" in sys.modules:
+                problems.append(f"{name} imports server.py")
+    finally:
+        _unload()
+        sys.modules.update(loaded)
+        llm_bawt.mcp_server = package
+    assert problems == []
 
 
 def test_only_entry_points_import_server():

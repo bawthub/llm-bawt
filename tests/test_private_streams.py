@@ -386,8 +386,9 @@ def test_a_private_runs_entries_are_deleted_as_they_are_read(redis, private):
     assert (MARKER in dump(redis)) is not private
 
 
-def test_a_window_that_was_away_is_told_it_missed_something(redis):
+def test_a_window_that_was_away_is_told_it_missed_something(redis, monkeypatch):
     """Deleted entries can't be replayed, so the window has to refresh."""
+    monkeypatch.setattr("agent_bridge.ui_stream.READ_BLOCK_MS", 20)  # an idle read ends each verdict
 
     async def verdict(resume):
         client = fakeredis.FakeAsyncRedis(server=redis.server, decode_responses=True)

@@ -27,6 +27,7 @@ def homes(tmp_path, monkeypatch):
     return root
 
 
+@pytest.mark.real_process(reason="imports each bridge in a fresh Python interpreter")
 @pytest.mark.parametrize("module", ["claude_code_bridge.__main__", "codex_bridge.__main__"])
 def test_bridges_import_without_a_writable_temp_folder(module):
     """The pre-restart import check runs in a container with no writable folder."""

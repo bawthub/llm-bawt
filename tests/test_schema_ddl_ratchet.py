@@ -11,7 +11,12 @@ from __future__ import annotations
 import ast
 import json
 import re
+from functools import cache
 from pathlib import Path
+
+import pytest
+
+from tests.test_no_bot_slug_literals import SHARDS, partition
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 RATCHET = Path(__file__).with_name("schema_ddl_ratchet.json")
@@ -45,12 +50,21 @@ def test_every_kind_of_runtime_schema_change_is_counted():
     assert count_ddl('text("SELECT a FROM t"); note = "create table later"') == 0
 
 
-def test_no_new_schema_changes_outside_migrations():
-    found = {
-        path.relative_to(SRC).as_posix(): count
-        for path in sorted(SRC.rglob("*.py")) if (count := count_ddl(path.read_text()))
-    }
-    allowed = json.loads(RATCHET.read_text())
+@cache
+def _src_shards() -> list[list[Path]]:
+    return partition(SRC, SHARDS)
+
+
+def test_the_ratchet_names_only_files_that_exist():
+    gone = [name for name in json.loads(RATCHET.read_text()) if not (SRC / name).is_file()]
+    assert not gone, f"delete these lines from {RATCHET.name}: {gone}"
+
+
+@pytest.mark.parametrize("shard", range(SHARDS))
+def test_no_new_schema_changes_outside_migrations(shard: int):
+    counts = {path.relative_to(SRC).as_posix(): count_ddl(path.read_text()) for path in _src_shards()[shard]}
+    found = {name: count for name, count in counts.items() if count}
+    allowed = {name: n for name, n in json.loads(RATCHET.read_text()).items() if name in counts}
     grew = {name: (allowed.get(name, 0), n) for name, n in found.items() if n > allowed.get(name, 0)}
     assert not grew, f"schema changes belong in migrations/ (allowed, found): {grew}"
     shrank = {name: (n, found.get(name, 0)) for name, n in allowed.items() if found.get(name, 0) < n}

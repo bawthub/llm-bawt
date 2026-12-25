@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 import asyncio
+import time
 from datetime import datetime, timezone
 import threading
 from types import SimpleNamespace
@@ -26,6 +27,14 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_execution import turn_executions
 from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 from tests.store_tables import create_store_tables
+
+
+def _assert_turn_removed(turn_id: str = "turn-delivery-test") -> None:
+    """The worker thread removes the turn just after it hands back the reply."""
+    deadline = time.monotonic() + 2
+    while turn_executions.get(turn_id) is not None and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert turn_executions.get(turn_id) is None
 
 
 def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundService:
@@ -836,7 +845,7 @@ def test_protocol_nonstream_pins_post_reset_session_before_user_history(monkeypa
     assert order == ["reset", "bind", "user-history"]
     llm.history_manager._db_backend.get_or_create_active_session.assert_not_called()
     assert llm.client.stream_raw.call_args.kwargs["turn_execution"].turn_id == "turn-delivery-test"
-    assert turn_executions.get("turn-delivery-test") is None
+    _assert_turn_removed()
     service._end_generation.assert_called_once()
 
 
@@ -854,7 +863,7 @@ def test_protocol_nonstream_returns_only_the_terminal_winner(monkeypatch):
     assert response.choices[0].finish_reason == "cancelled"
     events = _published(service)
     assert not any(event["_type"] == "turn_complete" for event in events)
-    assert turn_executions.get("turn-delivery-test") is None
+    _assert_turn_removed()
 
 
 def test_protocol_nonstream_inference_error_commits_before_raising(monkeypatch):
@@ -957,7 +966,7 @@ def test_protocol_setup_failure_closes_early_owner_before_any_user_write(monkeyp
 
     with pytest.raises(ValueError, match="reset failed"):
         asyncio.run(run())
-    assert turn_executions.get("turn-delivery-test") is None
+    _assert_turn_removed()
     llm.prepare_messages_for_query.assert_not_called()
     llm.client.stream_raw.assert_not_called()
     protocol.bind_history_session.assert_not_called()
@@ -1006,7 +1015,7 @@ def test_protocol_stream_worker_preserves_canonical_native_pin(monkeypatch):
         service._persist_turn_log.return_value, session_id="canonical-native",
     )
     llm.client.stream_raw.assert_not_called()
-    assert turn_executions.get("turn-delivery-test") is None
+    _assert_turn_removed()
 
 
 def test_only_a_streaming_callers_reply_is_read_aloud(monkeypatch, _isolate):
