@@ -56,7 +56,7 @@ clients remain outside a universal bridge hook.
 
 **Where it lives (all in `llm-bawt`):**
 - Engine (pure, the matching semantics): `src/agent_bridge/approval.py`
-- Storage + request audit + seed defaults: `src/llm_bawt/approval_policies.py`
+- Storage + request audit + seed defaults: `src/llm_bawt/approvals/policy_store.py`
 - Admin/resolve routes: `src/llm_bawt/service/routes/approval_policies.py`
 - Rules table: **`tool_approval_policies`** in the llm-bawt database
   (`pgq llm-bawt`). Audit log of every gated call: `tool_approval_requests`.

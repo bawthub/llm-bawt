@@ -6,7 +6,7 @@ A bot can swap its base system prompt for a **persona** on the fly (e.g. make
 a bot a therapist) without ever mutating its stored prompt.
 
 - **Storage:** personas are rows in the **prompt registry** (`prompt_templates`,
-  `src/llm_bawt/prompt_registry.py`) with `category='persona'`,
+  `src/llm_bawt/prompts/registry.py`) with `category='persona'`,
   `scope_type='global'` — so they are **global / shareable across bots** and get
   append-only versioning (`prompt_template_versions`) on every edit. `key` is
   `persona.<slug>`.
