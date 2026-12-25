@@ -86,8 +86,9 @@ def new_asset_id() -> str:
 # ---------------------------------------------------------------------------
 
 
-#: The library's rows changed: ``{change: "added"|"removed", item}`` with the item
+#: The library's rows changed: ``{change: "added"|"removed", item, at}`` with the item
 #: as ``GET /v1/uploads`` lists it, so windows edit their list without a refetch.
+#: ``at`` (ms) against that list's ``as_of`` says whether the list already counts it.
 LIBRARY_EVENT = "media_library_changed"
 
 
@@ -125,7 +126,8 @@ class MediaAssetStore:
 
         # Every signed-in user sees the whole library, so this goes to all of them.
         publish_ui_event("system", "__config__", {
-            "_type": LIBRARY_EVENT, "change": change, "item": asset_row_to_library_item(row)}, self.config)
+            "_type": LIBRARY_EVENT, "change": change, "item": asset_row_to_library_item(row),
+            "at": int(time.time() * 1000)}, self.config)
 
     # ------------------------------------------------------------------
     # Insert
@@ -383,6 +385,7 @@ class MediaAssetStore:
             clauses.append("(owner_user_id IS NULL OR owner_user_id = :owner)")
             params["owner"] = owner
         where = " WHERE " + " AND ".join(clauses)
+        as_of = int(time.time() * 1000)
         with self.engine.connect() as conn:
             totals = conn.execute(text(
                 f"SELECT COUNT(*) AS total, COALESCE(SUM(size_bytes), 0) AS total_bytes "
@@ -393,7 +396,7 @@ class MediaAssetStore:
                 "ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset"
             ), params).mappings().all()
         return {"items": [dict(row) for row in rows], "total": totals["total"],
-                "total_bytes": totals["total_bytes"], "limit": limit, "offset": offset}
+                "total_bytes": totals["total_bytes"], "limit": limit, "offset": offset, "as_of": as_of}
 
     # ------------------------------------------------------------------
     # Delete

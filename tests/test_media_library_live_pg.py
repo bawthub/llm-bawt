@@ -15,6 +15,7 @@ def events(monkeypatch):
 
     def publish(bot_id, user_id, event, config=None):
         assert (bot_id, user_id, event["_type"]) == ("system", "__config__", "media_library_changed")
+        assert isinstance(event["at"], int)
         sent.append((event["change"], event["item"]))
         return True
 
@@ -32,6 +33,15 @@ def test_an_added_and_a_deleted_file_carry_the_row_the_list_shows(env, events): 
     assert reply.status_code == 204
     assert events[1:] == [("removed", listed[0])]
     assert env.db.delete(asset_id) is False and len(events) == 2
+
+
+def test_a_list_read_after_a_change_is_newer_than_its_event(env, monkeypatch):  # noqa: F811
+    at: list[int] = []
+    monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event",
+                        lambda bot, user, event, config=None: at.append(event["at"]))
+    before = env.db.browse()["as_of"]
+    env.add()
+    assert before <= at[0] <= env.db.browse()["as_of"]
 
 
 def test_private_files_are_announced_to_nobody(env, events, monkeypatch):  # noqa: F811
