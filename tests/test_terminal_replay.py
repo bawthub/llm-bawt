@@ -16,7 +16,7 @@ from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.publisher import RUN_STREAM_PREFIX
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from agent_bridge.terminal_replay import ReplayDisposition, read_retained_run
-from tests.test_terminal_publish import private_redis  # noqa: F401
+from tests.support.private_redis import private_redis  # noqa: F401
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
@@ -290,9 +291,16 @@ async def list_media_providers(media_type: str | None = Query(default=None)):
     return MediaProviderListResponse(providers=providers, default_provider=default)
 
 
+async def _local_video_model(action: str) -> dict:
+    try:
+        return await getattr(_get_video_client("local-video"), action)()
+    except httpx.TransportError as exc:
+        raise HTTPException(status_code=503, detail=media_availability.LOCAL_VIDEO_OFF) from exc
+
+
 @router.get("/v1/media/local-video/model")
 async def local_video_model_status():
-    return await _get_video_client("local-video").model_status()
+    return await _local_video_model("model_status")
 
 
 def _fence_request_id(key: str | None, prefix: str) -> str | None:
@@ -330,7 +338,6 @@ async def local_video_gpu_status():
         model = None
     calibration = await asyncio.to_thread(ledger.calibration)
     calibration_generation = await asyncio.to_thread(ledger.calibration_reservation)
-    import httpx
     from agent_bridge.shared_tls import shared_tls
     async with httpx.AsyncClient(verify=shared_tls()) as http:
         def operations():
@@ -358,12 +365,12 @@ async def local_video_gpu_status():
 
 @router.post("/v1/media/local-video/model/install")
 async def install_local_video_model():
-    return await _get_video_client("local-video").install_model()
+    return await _local_video_model("install_model")
 
 
 @router.delete("/v1/media/local-video/model")
 async def remove_local_video_model():
-    return await _get_video_client("local-video").remove_model()
+    return await _local_video_model("remove_model")
 
 
 def _original_prompt(request: MediaGenerationRequest) -> str | None:

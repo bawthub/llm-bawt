@@ -17,7 +17,7 @@ from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
 from llm_bawt.sessions import persistence
 from tests.session_lifecycle_pg_fixtures import rig
-from tests.test_terminal_publish import private_redis
+from tests.support.private_redis import private_redis
 from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
 __all__ = ["private_redis", "rig"]

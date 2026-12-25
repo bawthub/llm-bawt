@@ -16,7 +16,7 @@ from llm_bawt.service import turn_terminal_recovery as recovery
 from llm_bawt.service.turn_terminal_projection import terminal_message_rows
 from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
 from tests.test_terminal_projection import history_rows
-from tests.test_terminal_publish import private_redis  # noqa: F401
+from tests.support.private_redis import private_redis  # noqa: F401
 from tests.test_terminal_replay import done, event
 from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
