@@ -15,20 +15,20 @@ In a Playground HTML page with `<meta name="bawthub-styles" content="app">`, `<b
 
 | Tag | Attributes and content |
 |---|---|
-| `bh-page` | `note`, `title` (Playground already shows the artifact's title, so usually omit it), `only="phone"` or `"desktop"`. Shows its content in a 390 and a 1440 frame. Content outside a `bh-state` appears in every state. |
-| `bh-state` | `name`. Inside `bh-page`; two or more get a picker. |
-| `bh-top-bar` | `route`: the page whose section is lit. States on different pages each need their own. |
-| `bh-composer` | `bot`, `context="84k of 200k"` (the context ring; without it there is none, as before a first reply); content is the draft. Pin it as the app does: wrap it in `<div class="fixed inset-x-0 bottom-0">`, with no padding (it brings its own margin). |
-| `bh-message` | `from="user"` or a bot slug, `model`, `seconds`, `streaming`; content is Markdown |
-| `bh-tool-card` | `tool`, one of `command` / `file` / `args` (JSON), `seconds`, `status="running"` or `"failed"`, `view="expanded"` or `"minimal"`; content is the output |
-| `bh-bot-chip` | `bot`, `name`, `in-turn`, `size` (xs sm md inline row card hero), `variant` (tint outline solid plain) |
-| `bh-select` | `bot` for the bot picker, else `options="A\|B"` and `value`; `placeholder`, `label`, `size` (sm md), `disabled`, `error` |
-| `bh-row` | `label`, `description`, `warning`; content is the control |
-| `bh-switch` | `label`, `on` |
-| `bh-button` | `variant` (primary secondary ghost danger warning accent icon), `size` (sm md lg), `loading`, `disabled`; content is the label |
-| `bh-badge` | `tone` (good warn bad neutral stale info), `size` (sm md); content is the label |
+| `<bh-page>` | `note`, `title` (Playground already shows the artifact's title, so usually omit it), `only="phone"` or `"desktop"`. Shows its content in a 390 and a 1440 frame. Content outside a `<bh-state>` appears in every state. |
+| `<bh-state>` | `name`. Inside `<bh-page>`; two or more get a picker. |
+| `<bh-top-bar>` | `route`: the page whose section is lit. States on different pages each need their own. |
+| `<bh-composer>` | `bot`, `context="84k of 200k"` (the context ring; without it there is none, as before a first reply); content is the draft. Pin it as the app does: wrap it in `<div class="fixed inset-x-0 bottom-0">`, with no padding (it brings its own margin). |
+| `<bh-message>` | `from="user"` or a bot slug, `model`, `seconds`, `streaming`; content is Markdown |
+| `<bh-tool-card>` | `tool`, one of `command` / `file` / `args` (JSON), `seconds`, `status="running"` or `"failed"`, `view="expanded"` or `"minimal"`; content is the output |
+| `<bh-bot-chip>` | `bot`, `name`, `in-turn`, `size` (xs sm md inline row card hero), `variant` (tint outline solid plain) |
+| `<bh-select>` | `bot` for the bot picker, else `options="A\|B"` and `value`; `placeholder`, `label`, `size` (sm md), `disabled`, `error` |
+| `<bh-row>` | `label`, `description`, `warning`; content is the control |
+| `<bh-switch>` | `label`, `on` |
+| `<bh-button>` | `variant` (primary secondary ghost danger warning accent icon), `size` (sm md lg), `loading`, `disabled`; content is the label |
+| `<bh-badge>` | `tone` (good warn bad neutral stale info), `size` (sm md); content is the label |
 
 - `id`, `class`, `style`, `data-*`, `aria-*` and `on*` land on the drawn component, so your page's script can reach it.
 - A mistyped tag or value shows a red note in its place.
-- Drawings are still pictures: `bh-select` shows the closed control, not its menu, and the desktop frame leaves room for the bot rail without drawing it. `bh-message` replies have less space under the bot's name and fewer actions and details below than real ones, so don't judge that layout from them.
-- Something used often has no tag? Add it in `frontend/src/lib/mockupTags/tags.tsx`, by mapping attributes onto the real component.
+- Drawings are still pictures: `<bh-select>` shows the closed control, not its menu, and the desktop frame leaves room for the bot rail without drawing it. `<bh-message>` replies have less space under the bot's name and fewer actions and details below than real ones, so don't judge that layout from them.
+- Something used often has no tag? Add it in `frontend/src/app/mockupTags/tags.tsx`, by mapping attributes onto the real component.

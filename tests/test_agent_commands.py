@@ -61,6 +61,8 @@ def test_the_image_build_checks_everything_a_bot_reads():
     ("```tsx\ntool --flag\n```", set()),
     ("The `flex-wrap gap-2` class, `a -> b`, `the llm-bawt-app container`.", set()),
     ("Files under /tmp/bawt-thing/x and llm-bawt-thing.", set()),
+    ("The `<bh-thing>` tag.\n```html\n<bh-thing name=\"x\"></bh-thing>\n```", set()),
+    ("```bash\nbh-thing <bh-other>\n```", {"bh-thing"}),
 ])
 def test_what_counts_as_naming_a_command(text, expected, tmp_path):
     (tmp_path / "page.md").write_text(text)

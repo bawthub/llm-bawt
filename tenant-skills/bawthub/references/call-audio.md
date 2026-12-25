@@ -18,8 +18,8 @@ Each reply has exactly one speaker, and the route changes only when Android's ca
 
 ## Order and hang-up
 
-- A call never drops a reply silently. Once free it speaks what came after the chat's newest spoken turn, so the answer to the latest question goes first, then what was missed, oldest first (`handler._next_delivered`). `call_turns.py` keeps, per user and bot, when that newest turn began (`is_out_of_order`): compare turn start times, not when a reply finished or arrived. Chat voice, outside a call, still leaves an out-of-order reply as text.
-- At most `MAX_WAITING_REPLIES` are read; older ones stay in the chat, with an on-screen notice and the log line "Leaving N older waiting replies as text".
+- A call never speaks a reply older than one the caller has already heard, even partly (`handler._heard_up_to`). Once free it speaks the waiting ones oldest first (`_next_delivered`). A reply that was talked over or landed mid-speech is therefore still spoken when nothing newer was heard first. Compare turn start times, not when a reply finished or arrived. Chat voice, outside a call, goes by `is_out_of_order` in `call_turns.py`: the newest turn the user started or reply the call spoke.
+- At most `MAX_WAITING_REPLIES` are read. Every reply left out stays in the chat, with an on-screen notice and the log line "Leaving N older waiting replies as text".
 - Talking over an agent before any of its answer was heard, or in the quiet while it works, releases the unheard part back to the same call (`_keep_unheard`, log line "Talked over before it was heard"). Unheard text written before the caller's words joined the turn leads into that answer (`Reply.lead_in`). A reply cut off mid-speech stays cut, Stop talking drops it, and a chat bot's own answer gives way to the caller's next words.
 - A reply the call hasn't started speaking when it ends is released (`release_from_call`), and `held_turns.py` lets chat voice read it once from its start. A call ended in the quiet while a bot works releases only what is written after that quiet began. If a new call opens first, that call speaks it. A reply cut off while it is speaking stays stopped.
 

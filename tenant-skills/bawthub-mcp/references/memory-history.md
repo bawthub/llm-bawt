@@ -89,15 +89,22 @@ llm-bawt `docs/WORKING_MEMORY.md`.
 - **Refusals are tool errors** with `{"error": code, ...}` JSON text. `unavailable` means storage
   failed. It is NOT an empty list: don't conclude you have no items.
 
-## Companion memory (TASK-2808)
+## Companion memory
 
-`<mcp>companion_memory_search(query, kind, since, limit)` searches your own
-companion memory of the user: significant moments and weekly/monthly digests.
-No bot argument; it answers only when your `companion_memory` setting is on
-(`companion_memory_off` otherwise).
-Muted and forgotten moments never come back; resolved ones carry
-`status: resolved`. An empty query lists your most significant moments. It is
-read-only: searching doesn't count as bringing a moment up.
+A chat bot's memories of its user. Once a night, after 3 AM on the user's clock,
+the bot's own model reads what was said that day and adds, revises or retires
+memories. It never uses another model, so bots on a subscription sign-in get no
+nightly update. On by default for chat bots (`companion_memory` setting); both
+tools answer `companion_memory_off` when it is off, and neither takes a bot
+argument.
+
+- `<mcp>companion_memory_search(query, since, limit)`: read-only word search over
+  active memories, including those that didn't fit in the prompt. An empty query
+  lists the most important. Muted, retired and forgotten ones never come back.
+- `<mcp>companion_remember(what, follow_up_after)`: keep one sentence right now,
+  when the user asks or it can't wait for the night.
+
+Forgetting a memory never deletes chat history.
 
 ## Profiles and maintenance
 

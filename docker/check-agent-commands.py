@@ -9,7 +9,8 @@ the agent-bridge image builds, against the files that image carries.
 
 A command counts as named when it is
   - one of our own helpers (bh-*, bawt-*), in a code span or block, or anywhere
-    in our Python source, where tool text names helpers without backticks; or
+    in our Python source, where tool text names helpers without backticks (a
+    mockup tag written <bh-name> is markup, not a helper); or
   - the first word of a code span or shell line, followed by a flag or a
     <placeholder> (prose, class names and code snippets never look like that).
 """
@@ -22,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 TEXT = {".md", ".txt", ".py"}
-OWN = re.compile(r"(?<![\w/.$-])(?:bh|bawt)-[a-z][a-z-]*[a-z](?![\w/.-])")
+OWN = re.compile(r"(?<![\w/.$<-])(?:bh|bawt)-[a-z][a-z-]*[a-z](?![\w/.-])")
 FENCE = re.compile(r"^[ \t]*```(\w*)[^\n]*\n(.*?)^[ \t]*```", re.S | re.M)
 SPAN = re.compile(r"(`{1,2})([^`\n]+)\1")
 SHELLS = {"bash", "sh", "shell", "console"}

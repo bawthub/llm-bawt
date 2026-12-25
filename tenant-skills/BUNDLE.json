@@ -1,6 +1,6 @@
 {
   "source": "agent-skills",
-  "revision": "870f71b52d214baabed52b66be4cc62ca06596d9",
+  "revision": "67e3b1afaf3f9ec56ff7257401a661e3ec335946",
   "dirty": false,
   "skills": [
     "agent-system",

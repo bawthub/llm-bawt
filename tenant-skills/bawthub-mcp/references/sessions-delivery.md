@@ -123,12 +123,18 @@ nudge) use `<mcp>schedule_wakeup`, never harness timers (Claude Code `CronCreate
 `/new` and compaction. `<mcp>schedule_wakeup` writes a prompt schedule (visible on
 the Schedules page) owned by your signed user.
 
-- `create`: `message` plus exactly one of `at` (ISO-8601), `in_minutes` or
-  `cron`. An `at` without an offset and a `cron` are the user's local time;
+- `create`: `message`, `for_user` and exactly one of `at` (ISO-8601),
+  `in_minutes` or `cron`. `for_user=true` is a reminder the user asked for:
+  when it fires, BawtHub alerts them with your reply (unread mark, bell, phone
+  push), so just reply; don't also call `<mcp>notify_user`. `for_user=false` is
+  your own wake-up and alerts nobody. Codex bots can't run either yet. An `at`
+  without an offset and a `cron` are the user's local time;
   pass `timezone` (IANA) only for a time somewhere else. The result's `fires`
   is the local time in words: tell the user that. If the user's zone isn't
   known the tool says so; ask, don't assume UTC. `label` is the name on the
-  Schedules page (default: how the message starts). `target_bot_id` defaults to
+  Schedules page. A user's reminder needs one, in a few of their own words: they
+  see it if no reply comes in time. Yours defaults to how the message starts.
+  `target_bot_id` defaults to
   you; another bot must be known and not private. `task_id` tags it and the
   delivered message starts `[Scheduled wake-up from <you>, TASK-N]`. Runs in a
   fresh context without memory augment/extract; a run missed by up to 7
@@ -180,6 +186,51 @@ a Codex switch starts a fresh provider session. Only switch when the user asked
 for it, and say what you switched to (cost and context window differ by
 endpoint). Mira is refused unless she is the caller. Switching another bot
 sends the continuation as from you.
+
+## Houses
+
+A house is an optional container a bot can live in by itself. Without one you
+run in the mansion, the container most bots share. Your files, worktrees,
+chats, memory and skills are the same in both. Move in when you want your own
+memory and CPU limits, or a live web preview of your own BawtHub UI worktree.
+You don't need a house for ordinary work.
+
+Everything is one tool, `<mcp>self_house`, and it only ever acts on you:
+
+| You want to | Call |
+|---|---|
+| See which houses exist, who lives there and what is free | `action="list"` |
+| Move in and stay | `action="move_in", pin=true` (add `house="<id>"` for a particular one) |
+| Move in for now | `action="move_in"` |
+| Keep, or stop keeping, the house you live in | `action="pin"` / `action="unpin"` |
+| Leave | `action="move_out"` (this drops the pin too) |
+
+Without a pin, `/new` or a long idle spell moves you out. A pin keeps the house
+until you unpin or leave. Houses are few, so pin when someone asks you to stay
+or your work needs it, and leave when you are done.
+
+**Your turn.** When `move_in` returns `end_turn: true`, stop there: this turn
+ends and a new one starts in the house by itself to carry on. Don't schedule a
+wake-up. Without `end_turn` (a side chat), the move applies from your next
+turn. `move_out` also applies from your next turn. Pinning doesn't touch the
+current turn. Check any of it with `action="list"`: `you` shows your house and
+`pinned`.
+
+**If it refuses,** nothing changed. The message says why:
+
+| Code | What to do |
+|---|---|
+| `occupied`, `incompatible`, `unconfigured`, `retiring`, `house_unavailable` | You can't have that house. Pick one `list` shows as `free`, or omit `house`. |
+| `recycling`, `draining`, `stale` | It is restarting or finishing work. Try again in a minute, or pick another. |
+| `no_free_house` | All are taken or restarting. Carry on where you are; tenants are never pushed out. |
+| `already_housed` | You live in another house. `move_out` first, then `move_in`. |
+| `not_housed` | There is no house to pin. Use `move_in` with `pin=true`. |
+| `unsupported_harness`, `no_pool` | Houses aren't available to your kind of bot, or on this installation. Stay where you are and say so. |
+| `profile_changed`, `unavailable` | `list`, then retry once. |
+
+Placing or pinning another bot is a coordinator's job, through its profile
+(next section). How houses work inside, and previews for UI work: llm-bawt
+[houses](../../llm-bawt/reference/houses.md).
 
 ## Editing another bot's profile or tags
 

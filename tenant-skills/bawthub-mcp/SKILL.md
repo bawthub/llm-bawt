@@ -9,9 +9,9 @@ Use MCP for normal tool operations. Do not substitute direct HTTP/DB writes or
 shell scripts when a supported tool exists. If the tool is unavailable, report
 that failure; an approval denial is never permission for a fallback.
 
-**User asks for a password:** run `bw-secret --show 'NAME or username'` by itself, with no
-check first (if it isn't found: `command | bawt-secret --show LABEL [USERNAME]`), then say
-the card is up. Until v0.1.222 the card shows on the dev surface only, so say that too.
+**User asks for a password:** if your skill list has one for this installation's password
+vault, load it and run its show command by itself, with no check first. Otherwise run
+`some-command | bawt-secret --show LABEL [USERNAME]`. Then say the card is up.
 
 ## No tool for it: bh api before pgq
 
@@ -68,7 +68,7 @@ verify. Do not bypass approvals, billing controls, or access restrictions.
 |---|---|
 | Tasks, steps, projects, activity | [references/tasks.md](references/tasks.md) |
 | Memory, messages, profiles, recall | [references/memory-history.md](references/memory-history.md) |
-| Sessions, inter-bot delivery, context, persona, editing another bot's profile/tags | [references/sessions-delivery.md](references/sessions-delivery.md) |
+| Sessions, inter-bot delivery, context, persona, houses (moving into one, pinning, leaving), editing another bot's profile/tags | [references/sessions-delivery.md](references/sessions-delivery.md) |
 | Ops, media library, image generation, search | [references/ops-media.md](references/ops-media.md) |
 
 Tool descriptions supply the selection rule and immediate hazards. Typed schemas

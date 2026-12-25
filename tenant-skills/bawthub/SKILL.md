@@ -42,7 +42,7 @@ To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="a
 | Task data models, dispatch, `/api/tasks/*` routes | [references/task-system.md](references/task-system.md) |
 | Task ↔ conversation association | references/task-conversation.md (not included in this install) |
 | Auth headers, user switcher, Playwright's default identity, Personas UI (backend is llm-bawt) | [references/auth-and-personas.md](references/auth-and-personas.md) |
-| Prisma schema change: tenants apply only committed migrations, so a change needs its migration, a regenerated `tenant-expected-catalog.json` (`--write-catalog`) and a `tenant-migration-audit.json` entry; run `check-tenant-migrations.mjs` against an empty DB before handoff | repo `deploy/README.md` (tenant migrations), `frontend/scripts/check-tenant-migrations.mjs` |
+| Prisma schema change: tenants apply only committed migrations, so a change needs its migration and a regenerated `tenant-expected-catalog.json` (`--write-catalog`); run `check-tenant-migrations.mjs` against an empty DB before handoff | repo `deploy/README.md` (tenant migrations), `frontend/scripts/check-tenant-migrations.mjs` |
 | Mobile keyboard/scroll/layout | [references/mobile-troubleshooting.md](references/mobile-troubleshooting.md) |
 | Dictation, call speech or review countdown writing into the composer | [references/voice-input.md](references/voice-input.md) |
 | Replies spoken twice, call audio jumping headset/speaker, who plays what | [references/call-audio.md](references/call-audio.md) |

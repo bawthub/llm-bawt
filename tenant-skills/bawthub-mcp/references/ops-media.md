@@ -177,21 +177,21 @@ it yourself. One command or call puts a card in chat, and Show or Copy there sen
 the value from the encrypted store straight to their browser. The label says what it
 is; the username is shown as plain text.
 
-- In the bots' vault: `bw-secret --show 'NAME or username'`. Don't check for the command
-  first; "command not found" means this installation has no bots' vault.
+- In this installation's password vault: the show command from that vault's skill, if your
+  skill list has one.
 - Kept elsewhere (another vault, a file): `some-command | bawt-secret --show LABEL [USERNAME]`.
 - Already a bot secret: `<mcp>secret_show(name, label, username="")`.
 
 Run the command alone: its whole output is the card, so anything else printed with it
 leaves plain text instead. The copy expires after 60 minutes; an expired card needs a
 new run. `not_stored` means nothing is saved under that name. Then say the card is up,
-without repeating anything from it. The card shows on the dev surface only until v0.1.222.
+without repeating anything from it.
 
 ## Speech and home audio
 
 `<mcp>home_audio_devices()` lists allowlisted Home Assistant targets and a voice-catalog
-URL. Entity IDs matter: the Basement Speaker currently has the legacy entity ID
-`media_player.bathroom_speaker`. Never infer a target or broadcast to All by default.
+URL. Use the listed entity ID exactly: an old ID can name a different room than the
+speaker is in now. Never infer a target or broadcast to All by default.
 
 - `<mcp>speech_generate(text, bot_id, voice?)` renders a durable PCM WAV without playing
   it. Omitted voice uses that bot's configured default; missing/unavailable voices
