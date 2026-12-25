@@ -32,6 +32,29 @@ class SummarizerSetup:
     settings: RuntimeSettingsResolver | None = None
 
 
+def saved_job_settings(service: Any, bot_id: str) -> dict:
+    """What the scheduled summary job would run ``bot_id`` with; empty when there is no job."""
+    from sqlmodel import Session, select
+
+    from ..bot_identities import WILDCARD_BOT_ID
+    from ..utils.config import has_database_credentials
+    from .dependencies import get_profile_manager
+    from .job_parameters import JobParameterRegistry
+    from .scheduler import JobType, ScheduledJob
+
+    if not has_database_credentials(service.config):
+        return {}
+    with Session(get_profile_manager(service.config).engine) as session:
+        saved = dict(session.exec(select(ScheduledJob.bot_id, ScheduledJob.config_json).where(
+            ScheduledJob.job_type == JobType.HISTORY_SUMMARIZATION,
+            ScheduledJob.bot_id.in_([bot_id, WILDCARD_BOT_ID]))).all())
+    if not saved:
+        return {}
+    return JobParameterRegistry.resolve(
+        JobType.HISTORY_SUMMARIZATION, saved.get(bot_id, saved.get(WILDCARD_BOT_ID)),
+        config=service.config).model_dump(mode="json")
+
+
 def build_history_summarizer(
     service: Any,
     bot_id: str,
