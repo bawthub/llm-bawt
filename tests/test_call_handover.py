@@ -120,8 +120,8 @@ NAMES = {"alpha": "Alpha", "beta": "Beta", "hidden": "Hidden"}
 
 @pytest.fixture
 def tool(monkeypatch):
-    state = SimpleNamespace(private=frozenset({"hidden"}), sent=[], answer={"moved": True}, message_id="m1")
-    monkeypatch.setattr(call_tools, "signed_caller", lambda bot: SimpleNamespace(bot_id=bot, user_id="sample"))
+    state = SimpleNamespace(private=frozenset({"hidden"}), sent=[], answer={"moved": True}, message_id="m1", caller="alpha")
+    monkeypatch.setattr(call_tools, "signed_caller", lambda: SimpleNamespace(bot_id=state.caller, user_id="sample"))
     monkeypatch.setattr(call_tools, "current_turn_trigger_message_id", lambda *_: state.message_id)
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: None)
     monkeypatch.setattr(call_tools, "turn_messages", lambda _engine, _bot, trigger: [trigger, "m2"])
@@ -143,7 +143,7 @@ def tool(monkeypatch):
 
     monkeypatch.setattr(call_tools, "BotPolicyResolver", Resolver)
     monkeypatch.setattr(call_tools, "_request_switch", send)
-    state.call = lambda **args: asyncio.run(call_tools.call_switch(**{"bot_id": "alpha", "to_bot": "Beta", **args}))
+    state.call = lambda **args: asyncio.run(call_tools.call_switch(**{"to_bot": "Beta", **args}))
     return state
 
 
@@ -161,7 +161,8 @@ def test_the_tool_sends_the_note_and_the_message_that_asked(tool):
 
 @pytest.mark.parametrize("caller,target", [("alpha", "hidden"), ("hidden", "beta")])
 def test_no_note_passes_to_or_from_a_private_bot(tool, caller, target):
-    assert tool.call(bot_id=caller, to_bot=target, note=NOTE)["moved"]
+    tool.caller = caller
+    assert tool.call(to_bot=target, note=NOTE)["moved"]
     ticket = _opened(tool.sent[0])
     assert ticket.note is None and ticket.from_name is None
 
@@ -188,7 +189,7 @@ def test_nothing_moves_for_itself_an_unsigned_turn_or_an_unverified_caller(tool,
     tool.message_id = None
     assert not tool.call()["moved"]
 
-    def refuse(_bot):
+    def refuse():
         raise BotAccessError("caller_unverified")
 
     monkeypatch.setattr(call_tools, "signed_caller", refuse)

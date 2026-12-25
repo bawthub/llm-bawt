@@ -229,6 +229,16 @@ def test_discovered_tool_defaults_omitted_bot_id_to_the_caller(client):
     assert client.calls[-1][3] == ("messages_find", {})
 
 
+@pytest.mark.parametrize("taken,sent", [(False, "fixture-bot"), (True, "Walter")])
+def test_a_bots_own_display_name_as_bot_id_means_itself(client, monkeypatch, taken, sent):
+    bots = {"fixture-bot": SimpleNamespace(name="Walter"), **({"walter": SimpleNamespace(name="Walt")} if taken else {})}
+    monkeypatch.setattr("llm_bawt.bots.get_bot", bots.get)
+    executor = _executor(client)
+    executor.execute(ToolCall(name="tool_search", arguments={"query": "select:memory_search"}, raw_text=""))
+    executor.execute(ToolCall(name="memory_search", arguments={"query": "dogs", "bot_id": "Walter"}, raw_text=""))
+    assert client.calls[-1][3] == ("memory_search", {"query": "dogs", "bot_id": sent})
+
+
 def test_select_loads_exact_names_and_reports_no_match(client):
     executor = _executor(client)
     executor.execute(ToolCall(name="tool_search",

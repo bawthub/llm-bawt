@@ -75,11 +75,12 @@ async def _request_switch(body: dict) -> dict:
         "confirmed; if unclear or unknown, ask, don't guess. note: 1-2 sentences on your discussion."
     ),
 )
-async def call_switch(bot_id: str, to_bot: str, note: str | None = None) -> dict:
+async def call_switch(to_bot: str, note: str | None = None) -> dict:
     """Hand the user's live voice call to another bot."""
-    bot_id = (bot_id or "").strip().lower()
     try:
-        caller = signed_caller(bot_id)
+        # No bot_id to fill in: a chat bot isn't told its own slug and guesses.
+        caller = signed_caller()
+        bot_id = caller.bot_id
         message_id = current_turn_trigger_message_id(bot_id, caller.user_id)
         if not caller.user_id or not message_id:
             return {"moved": False, "message": _REFUSED["not_on_call"]}
@@ -106,4 +107,6 @@ async def call_switch(bot_id: str, to_bot: str, note: str | None = None) -> dict
         return {"moved": False, "message": _UNKNOWN}
     if not answer.get("moved"):
         return {"moved": False, "message": _REFUSED.get(str(answer.get("reason")), _UNKNOWN)}
-    return {"moved": True, "message": "The call has moved. Write nothing more; anything you write now is not spoken."}
+    # Told to write nothing, a bot leaves filler ("No response requested.") in its chat.
+    return {"moved": True, "message": "The call has moved; what you write now is not spoken. End with just: "
+                                      f"\"Passed the call to {to_bot.strip()}.\""}

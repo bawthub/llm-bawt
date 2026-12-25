@@ -455,18 +455,28 @@ class ToolExecutor:
         return (mcp is not None and name not in self._handlers
                 and mcp.allows(name, self.turn_capability))
 
+    def _is_own_name(self, given: object) -> bool:
+        """This bot's display name, unless it is another bot's slug."""
+        from ..bots import get_bot
+
+        name = str(given).strip().lower()
+        own = get_bot(self.bot_id) if name != self.bot_id else None
+        return own is not None and name == own.name.strip().lower() and get_bot(name) is None
+
     def _execute_bawthub_mcp(self, tool_call: ToolCall) -> str:
         from ..integrations.bawthub_mcp.client import BawtHubMcpToolError
 
         arguments = {k: v for k, v in (tool_call.arguments or {}).items() if v is not None}
         # Agents are told their slug in the prompt; a regular bot isn't, so
-        # default an omitted bot_id to the caller. The server still authorizes.
+        # default an omitted bot_id to the caller, and read its own display name
+        # ("Walter" for walter-2) as itself. The server still authorizes.
         # A core tool (TASK-3194) is callable without a tool_search load.
         cached = getattr(self.bawthub_mcp, "cached_catalog", None)
         loaded = self.mcp_loaded.get(tool_call.name) or next(
             (t for t in (cached() if cached else []) if t.name == tool_call.name), None)
-        if (self.bot_id and "bot_id" not in arguments and loaded is not None
-                and "bot_id" in (loaded.input_schema.get("properties") or {})):
+        if (self.bot_id and loaded is not None
+                and "bot_id" in (loaded.input_schema.get("properties") or {})
+                and ("bot_id" not in arguments or self._is_own_name(arguments["bot_id"]))):
             arguments["bot_id"] = self.bot_id
         if tool_call.name == "profile" and not arguments.get("entity_id"):
             # "My profile" is this bot's; the user's is this turn's user.
