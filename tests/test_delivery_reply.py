@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from llm_bawt.service.routes import inter_bot_deliveries
 from llm_bawt.service.delivery_reply import (
     DeliveryReplyMismatch, resolve_delivery_reply, resolve_direct_turn_reply,
-    wait_for_delivery_reply, wait_for_direct_turn_reply,
+    resolve_message_reply, wait_for_delivery_reply, wait_for_direct_turn_reply,
 )
 
 
@@ -242,6 +242,45 @@ def test_reply_route_only_exposes_matching_finished_turn(monkeypatch):
         inter_bot_deliveries.get_delivery_reply(
             "delivery-test", bot_id="bot", user_id="other", user_message_id="message"
         )
+    assert error.value.status_code == 404
+
+
+class MessageStore(Store):
+    def id_for_message(self, user_message_id):
+        return "delivery-test" if self.record and user_message_id == "message" else None
+
+
+class MessageTurns(Turns):
+    def turn_id_for_message(self, user_message_id, *, bot_id):
+        found = self.turn and (user_message_id, bot_id) == ("message", "bot")
+        return "turn-test" if found else None
+
+
+@pytest.mark.parametrize("record,saved,expected", [
+    (delivery("DELIVERED"), turn(), "DELIVERED"),  # Queued: an agent bot.
+    (delivery("QUEUED", turn_id=None), None, "QUEUED"),
+    (None, turn(), "DELIVERED"),  # Started directly: a chat bot, no receipt.
+    (None, turn(ended_at=None), "IN_FLIGHT"),
+    (None, None, None),  # Not admitted yet.
+])
+def test_reply_is_found_by_message_id_for_either_kind_of_bot(record, saved, expected):
+    result = resolve_message_reply(MessageStore(record), MessageTurns(saved), "message",
+                                   bot_id="bot", user_id="owner")
+    assert (result and result["status"]) == expected
+    assert ((result or {}).get("response_text") == "Actual reply") == (expected == "DELIVERED")
+
+
+@pytest.mark.parametrize("record", [delivery("DELIVERED"), None], ids=["queued", "direct"])
+@pytest.mark.parametrize("who", [{"bot_id": "other"}, {"user_id": "other"}])
+def test_message_reply_route_hides_other_peoples_messages(monkeypatch, record, who):
+    monkeypatch.setattr(inter_bot_deliveries, "_dispatcher",
+                        lambda: SimpleNamespace(store=MessageStore(record)))
+    monkeypatch.setattr(inter_bot_deliveries, "get_service",
+                        lambda: SimpleNamespace(_turn_log_store=MessageTurns(turn())))
+    mine = {"bot_id": "bot", "user_id": "owner"}
+    assert inter_bot_deliveries.get_message_reply("message", **mine)["response_text"] == "Actual reply"
+    with pytest.raises(HTTPException) as error:
+        inter_bot_deliveries.get_message_reply("message", **{**mine, **who})
     assert error.value.status_code == 404
 
 

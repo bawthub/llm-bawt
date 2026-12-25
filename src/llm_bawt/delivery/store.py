@@ -342,6 +342,16 @@ class InterBotDeliveryStore:
             ).mappings().first()
         return DeliveryRecord.from_mapping(row) if row else None
 
+    def id_for_message(self, user_message_id: str) -> str | None:
+        """The delivery that carries this message, if it was queued as one."""
+        if self.engine is None:
+            return None
+        with self.engine.connect() as conn:
+            return conn.execute(
+                sa_text("SELECT id FROM inter_bot_deliveries WHERE user_message_id=:id"),
+                {"id": user_message_id},
+            ).scalar_one_or_none()
+
     def is_call_message(self, user_message_id: str) -> bool:
         """Whether this message was spoken in a voice call."""
         if self.engine is None:

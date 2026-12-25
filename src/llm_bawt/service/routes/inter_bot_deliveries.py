@@ -25,7 +25,7 @@ from ...delivery.send import (  # noqa: F401  (re-exported for importers and tes
 )
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
-from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply
+from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply, resolve_message_reply
 from ..delivery_wait_reason import annotate_rows
 from ..held_messages import held_messages
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
@@ -123,6 +123,26 @@ def get_delivery_reply(
         raise HTTPException(status_code=404, detail="Delivery not found") from exc
     if reply is None:
         raise HTTPException(status_code=404, detail="Delivery not found")
+    return reply
+
+
+@router.get("/v1/chat/replies/{user_message_id}", tags=["Inter-Bot Deliveries"])
+def get_message_reply(
+    user_message_id: str,
+    bot_id: str = Query(..., min_length=1),
+    user_id: str = Query(..., min_length=1),
+):
+    """The reply to a message, by the id its sender chose (TASK-4247).
+
+    Works for every bot, whether its turn was queued or started directly. 404
+    until the message has a turn or delivery, which can take a few seconds.
+    """
+    reply = resolve_message_reply(
+        _dispatcher().store, get_service()._turn_log_store, user_message_id,
+        bot_id=bot_id, user_id=user_id,
+    )
+    if reply is None:
+        raise HTTPException(status_code=404, detail="No reply for this message")
     return reply
 
 

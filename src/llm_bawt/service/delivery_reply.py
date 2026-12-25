@@ -272,6 +272,29 @@ def resolve_direct_turn_reply(
     return _with_reply({"turn_id": turn_id, "status": "DELIVERED"}, turns, turn)
 
 
+def resolve_message_reply(
+    deliveries: Any, turns: Any, user_message_id: str, *, bot_id: str, user_id: str,
+) -> dict[str, Any] | None:
+    """The reply to one message, by the id its sender chose (TASK-4247).
+
+    The one handle every ordinary chat request has: an agent bot's turn is
+    queued with a delivery, a chat bot's starts directly and gives no receipt.
+    None until either exists, and for a message this bot and user don't own.
+    """
+    try:
+        delivery_id = deliveries.id_for_message(user_message_id) if deliveries is not None else None
+        if delivery_id:
+            return resolve_delivery_reply(deliveries, turns, delivery_id, bot_id=bot_id,
+                                          user_id=user_id, user_message_id=user_message_id)
+        turn_id = turns.turn_id_for_message(user_message_id, bot_id=bot_id)
+        if not turn_id:
+            return None
+        return resolve_direct_turn_reply(turns, turn_id, bot_id=bot_id, user_id=user_id,
+                                         user_message_id=user_message_id)
+    except DeliveryReplyMismatch:
+        return None
+
+
 async def _wait_exact_reply(
     resolve: Callable[..., dict[str, Any] | None], args: tuple[Any, ...],
     *, bot_id: str, user_id: str, user_message_id: str,

@@ -471,6 +471,17 @@ class TurnLogStore(DatabaseStore):
                 .order_by(TurnLog.created_at.desc())
             ).first()
 
+    def turn_id_for_message(self, user_message_id: str, *, bot_id: str) -> str | None:
+        """The latest turn this message started on ``bot_id``."""
+        if self.engine is None or not user_message_id:
+            return None
+        with Session(self.engine) as session:
+            return session.exec(
+                select(TurnLog.id)
+                .where(TurnLog.trigger_message_id == user_message_id, TurnLog.bot_id == bot_id)
+                .order_by(TurnLog.created_at.desc())
+            ).first()
+
     def reserve_idle_turn(self, **kwargs) -> bool:
         """Fenced idle reservation (see ``turn_admission.reserve_turn``).
 
