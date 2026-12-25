@@ -29,6 +29,7 @@ GLOBAL_READ_KEYS = (
     "maintenance_fallback_cooldown_seconds",
     "model_context_window_default",
     "max_output_tokens",
+    "call_max_effort",
 )
 
 

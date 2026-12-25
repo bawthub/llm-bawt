@@ -47,7 +47,7 @@ def replaced_by_newer_message() -> dict:
 def stream_request(**values):
     """The request fields the stream worker reads, all switched off."""
     return SimpleNamespace(**{**dict(
-        client_system_context=None, ha_mode=False, include_summaries=False, tts_mode=False,
+        client_system_context=None, ha_mode=False, include_summaries=False, tts_mode=False, voice_input=False,
         inject_user_prefix=False, session_id=None, animations=[], avatar_visible=False,
         inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None,
     ), **values})

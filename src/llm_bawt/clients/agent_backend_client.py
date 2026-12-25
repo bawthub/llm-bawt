@@ -269,7 +269,9 @@ class AgentBackendClient(LLMClient):
         # Extract system prompt from messages for backends that support it
         # (e.g. claude-code bridge). Merge into config so the backend can
         # pass it through in the Redis command.
-        config = self._with_turn_settings(dict(self._bot_config))
+        config = self._with_turn_settings(
+            dict(self._bot_config), spoken_in_call=bool(kwargs.pop("spoken_in_call", False)),
+        )
         config["ordered_steer_events"] = bool(kwargs.pop("ordered_steer_events", False))
         config.update(self._system_prompt_config(messages, system_prompt_pin))
         config.update(self._history_config(messages))
@@ -365,7 +367,9 @@ class AgentBackendClient(LLMClient):
     # Internal
     # ------------------------------------------------------------------
 
-    def _with_turn_settings(self, config: dict[str, Any]) -> dict[str, Any]:
+    def _with_turn_settings(
+        self, config: dict[str, Any], *, spoken_in_call: bool = False,
+    ) -> dict[str, Any]:
         """Apply per-turn runtime settings to this Claude Code turn's private config.
 
         Read from the DB every turn (a fresh resolver, so no cache) so a change
@@ -375,6 +379,7 @@ class AgentBackendClient(LLMClient):
             return config
         from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
 
+        from ..agent_backends.call_effort import effort_in_call
         from ..runtime_setting_resolution import (
             resolve_bot_runtime_setting,
             resolve_global_runtime_setting,
@@ -385,6 +390,12 @@ class AgentBackendClient(LLMClient):
         ttl = normalize_prompt_cache_ttl(raw_ttl)
         if raw_ttl not in (None, "") and ttl is None:
             logger.warning("Ignoring invalid prompt_cache_ttl for bot %s", bot_id)
+        if spoken_in_call:
+            config = {**config, "effort": effort_in_call(
+                config.get("effort"),
+                resolve_global_runtime_setting(self.config, "call_max_effort"),
+                config.get("access_path"),
+            )}
         return {
             **config,
             "question_answer_wait_seconds": int(resolve_global_runtime_setting(

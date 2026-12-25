@@ -924,6 +924,21 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "(device names, apps, places). Bot and model names are added automatically."
         ),
     ),
+    # TASK-4250: global only; a ceiling, applied by clients/agent_backend_client.
+    "call_max_effort": SettingDefinition(
+        key="call_max_effort",
+        type="str",
+        default="medium",
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
+        label="Most thinking effort in a call",
+        help=(
+            "Agent bots answer what you say in a call with at most this much thinking, so "
+            "they start talking sooner: low, medium, high, xhigh or max. A bot set lower "
+            "stays lower. off always uses the bot's own effort."
+        ),
+    ),
     "question_answer_wait_seconds": SettingDefinition(
         key="question_answer_wait_seconds",
         type="int",

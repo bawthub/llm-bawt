@@ -204,7 +204,7 @@ def test_agent_client_reset_action_is_request_local(stream):
     client = AgentBackendClient.__new__(AgentBackendClient)
     client._backend = Backend()
     client._bot_config = {"bot_id": "test"}
-    client._with_turn_settings = lambda config: config
+    client._with_turn_settings = lambda config, **_: config
     if stream:
         assert list(client.stream_raw(
             [Message(role="user", content="Do task")],
@@ -230,7 +230,7 @@ def test_stream_client_forwards_reset_skills_with_the_reset():
     client = AgentBackendClient.__new__(AgentBackendClient)
     client._backend = Backend()
     client._bot_config = {"bot_id": "test"}
-    client._with_turn_settings = lambda config: config
+    client._with_turn_settings = lambda config, **_: config
     list(client.stream_raw([Message(role="user", content="/new")],
                            bridge_reset_action="reset_only", reset_skills=SKILLS))
     list(client.stream_raw([Message(role="user", content="hi")], reset_skills=SKILLS))

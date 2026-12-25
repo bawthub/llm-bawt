@@ -370,6 +370,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     # TASK-701: opaque current-turn authority. The client/backend
                     # forwards this request-locally; it is never model-visible.
                     extra_kwargs["task_turn_capability"] = task_turn_capability
+                if is_agent_backend and request.voice_input:
+                    extra_kwargs["spoken_in_call"] = True
                 if is_agent_backend and request.inter_bot_bridge_request_id:
                     # Validated server-owned continuation identity. Dropping it
                     # creates a random bridge request that cannot consume the
