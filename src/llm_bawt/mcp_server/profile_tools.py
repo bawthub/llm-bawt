@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from .registry import mcp
 from .tool_access import Access
@@ -65,6 +66,11 @@ async def profile(
     return await asyncio.to_thread(_profile, action, entity_type, entity_id, category, key, value)
 
 
+def _refused(reason: str) -> str:
+    """The error shape the server reports as a failed call."""
+    return json.dumps({"error": reason})
+
+
 def _profile(action: str, entity_type: str, entity_id: str | None, category: str | None,
              key: str | None, value: str | None) -> str:
     from llm_bawt.bots import BotManager, refresh_bots
@@ -74,17 +80,17 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
 
     entity_id = (entity_id or "").strip() or (current_user_id() if entity_type == "user" else "")
     if not entity_id:
-        return f"Error: entity_id is required for entity_type '{entity_type}'."
+        return _refused(f"entity_id is required for entity_type '{entity_type}'.")
 
     if action in ("set", "delete", "list", "get"):
         manager = _get_profile_manager()
         refresh_bots()
         if entity_type == "bot" and not BotManager(Config()).get_bot(entity_id):
-            return f"Error: '{entity_id}' is not a valid bot. Check the bot slug."
+            return _refused(f"'{entity_id}' is not a valid bot. Check the bot slug.")
         if entity_type == "user":
             existing = manager.get_profile(EntityType.USER, entity_id)
             if not existing and BotManager(Config()).get_bot(entity_id):
-                return f"Error: '{entity_id}' is a bot, not a user. Use entity_type=\"bot\"."
+                return _refused(f"'{entity_id}' is a bot, not a user. Use entity_type=\"bot\".")
 
     categories = [
         AttributeCategory.FACT,
@@ -118,7 +124,7 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
         )
     if action == "get":
         if not key:
-            return "Error: 'key' is required for action='get'."
+            return _refused("'key' is required for action='get'.")
         attr = manager.get_attribute(entity, entity_id, category, key, viewer) if category else None
         if attr is None:
             for candidate in categories:
@@ -131,7 +137,7 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
         )
     if action == "set":
         if not key or value is None:
-            return "Error: 'key' and 'value' are required for action='set'."
+            return _refused("'key' and 'value' are required for action='set'.")
         selected = category or AttributeCategory.FACT
         # Link the trait to the turn that set it, so wiping that turn removes it (TASK-3469).
         manager.set_attribute(entity, entity_id, selected, key, value,
@@ -145,7 +151,7 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
         return f"Set [{selected}] {key} = {value}"
     if action == "delete":
         if not key:
-            return "Error: 'key' is required for action='delete'."
+            return _refused("'key' is required for action='delete'.")
         deleted = manager.delete_attribute(entity, entity_id, category, key) if category else False
         if not category:
             for candidate in categories:
@@ -153,4 +159,4 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
                     deleted = True
                     break
         return f"Deleted: {deleted}"
-    return f"Unknown action: {action}. Valid: summary, list, get, set, delete."
+    return _refused(f"Unknown action: {action}. Valid: summary, list, get, set, delete.")

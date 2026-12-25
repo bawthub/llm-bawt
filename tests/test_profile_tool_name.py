@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.pool import StaticPool
@@ -77,6 +78,21 @@ def test_blank_display_name_counts_as_empty(manager):
     assert manager.fill_display_name_if_empty(U, "sample", "Avery") is True
     assert manager.fill_display_name_if_empty(U, "sample", "Other") is False
     assert manager.get_profile(U, "sample").display_name == "Avery"
+
+
+@pytest.mark.parametrize("args", [
+    {"action": "rename"}, {"action": "get"}, {"action": "set", "key": "name"}, {"action": "delete"},
+])
+def test_a_refused_call_is_reported_as_a_failure(manager, monkeypatch, args):
+    from mcp.types import TextContent
+
+    from llm_bawt import bots
+    from llm_bawt.mcp_server.catalog import reports_failure
+
+    monkeypatch.setattr(bots, "refresh_bots", lambda: None)
+    monkeypatch.setattr(bots, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _slug: None))
+    answer = asyncio.run(profile_tools.profile(entity_id="sample", **args))
+    assert reports_failure([TextContent(type="text", text=answer)])
 
 
 def test_other_keys_and_categories_leave_display_name_alone(manager):

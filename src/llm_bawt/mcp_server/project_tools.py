@@ -5,6 +5,7 @@ Imported by server.py to register the project/context tool group.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -215,8 +216,8 @@ async def get_project_context(
 
     Returns:
         Markdown text with the project name as an H1 heading and the
-        contextPrompt under a "## Context" section. Returns an error
-        string if the project is not found.
+        contextPrompt under a "## Context" section, or ``{"error": ...}``
+        if the project is not found.
     """
     logger.debug("MCP tool invoked: tools/get_project_context id=%s", project_id)
     client = _get_client()
@@ -226,7 +227,7 @@ async def get_project_context(
         resp.raise_for_status()
         return resp.text
     except httpx.HTTPStatusError as e:
-        return f"Error fetching project context: HTTP {e.response.status_code}"
+        return json.dumps({"error": f"Could not fetch project context: HTTP {e.response.status_code}"})
 
 
 @mcp.tool(
