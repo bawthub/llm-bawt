@@ -306,11 +306,12 @@ class MediaAssetStore:
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
         since: datetime | None = None, until: datetime | None = None,
-        owners: Collection[str] | None = None,
+        owner: str | None = None, bots: Collection[str] = (),
     ) -> dict[str, Any]:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
-        With ``owners``, only their files and those with no owner are listed or counted.
+        With ``owner``, only that person's files, those with no owner and the
+        attachments ``bots`` made as themselves are listed or counted.
 
         Bound parameters and literal substring matching keep filenames containing
         SQL LIKE wildcards searchable. An image description matches when it holds
@@ -352,11 +353,12 @@ class MediaAssetStore:
         if until is not None:
             clauses.append("created_at < :until")
             params["until"] = until
-        if owners is not None:
-            names = {f"owner{i}": owner for i, owner in enumerate(owners)}
-            clauses.append("(owner_user_id IS NULL OR owner_user_id IN ("
-                           + ", ".join(f":{name}" for name in names) + "))")
-            params.update(names)
+        if owner is not None:
+            names = {f"bot{i}": bot for i, bot in enumerate(bots)}
+            made = (f" OR (source = 'agent_attachment' AND owner_user_id IN ({', '.join(f':{n}' for n in names)}))"
+                    if names else "")
+            clauses.append(f"(owner_user_id IS NULL OR owner_user_id = :owner{made})")
+            params.update(names, owner=owner)
         where = " WHERE " + " AND ".join(clauses)
         with self.engine.connect() as conn:
             totals = conn.execute(text(

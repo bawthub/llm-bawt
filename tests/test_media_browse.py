@@ -134,12 +134,20 @@ def test_each_person_sees_their_own_files_and_the_bots(store, monkeypatch):
         for asset_id, owner in [("a", "alice"), ("b", "bob")]:
             conn.execute(text("UPDATE media_assets SET owner_user_id=:o WHERE id=:id"), {"o": owner, "id": asset_id})
         conn.execute(text("INSERT INTO media_assets (id, filename, kind, source, size_bytes, created_at, owner_user_id)"
-                          " VALUES ('d', 'drawn.png', 'image', 'tool_generated', 5, '2026-09-24', 'helper'),"
-                          " ('e', 'old.png', 'image', 'chat_upload', 7, '2026-09-24', 'no-profile')"))
+                          " VALUES ('d', 'drawn.png', 'image', 'agent_attachment', 5, '2026-09-24', 'helper'),"
+                          " ('e', 'old.png', 'image', 'chat_upload', 7, '2026-09-24', 'no-profile'),"
+                          # People whose name a bot has too: an upload, and pictures shown in their chats.
+                          " ('f', 'own.png', 'image', 'chat_upload', 7, '2026-09-24', 'helper'),"
+                          " ('g', 'shot.png', 'image', 'agent_attachment', 7, '2026-09-24', 'chatted'),"
+                          " ('h', 'shot.png', 'image', 'agent_attachment', 7, '2026-09-24', 'profiled')"))
+        conn.execute(text("CREATE TABLE sessions (user_id TEXT)"))
+        conn.execute(text("INSERT INTO sessions VALUES ('alice'), ('chatted'), ('chatted')"))
     monkeypatch.setattr(uploads, "_store", lambda: SimpleNamespace(db=store))
     monkeypatch.setattr(uploads, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _config: SimpleNamespace(
-        list_bots=lambda: [SimpleNamespace(slug="helper")]))
+        list_bots=lambda: [SimpleNamespace(slug=slug) for slug in ("helper", "chatted", "profiled")]))
+    monkeypatch.setattr(uploads, "get_profile_manager", lambda _config: SimpleNamespace(
+        engine=store.engine, list_profiles=lambda _kind: [SimpleNamespace(entity_id="profiled")]))
 
     def listed(person, **params):
         page = uploads.list_assets(**{"q": "", "limit": 48, "offset": 0, "since": None, "until": None, **params},
@@ -150,7 +158,8 @@ def test_each_person_sees_their_own_files_and_the_bots(store, monkeypatch):
     assert listed("bob") == ({"b", "c", "d"}, 3, 85)
     for owner in ("bob", "no-profile"):
         assert listed("alice", q=owner) == (set(), 0, 0)
-    assert listed(None)[1] == 5 # a bot or internal caller, as before
+    assert listed("chatted")[0] == {"c", "d", "g"}
+    assert listed(None)[1] == 8 # a bot or internal caller, as before
 
 
 @pytest.mark.parametrize("query", ["since=2026-10-01&until=2026-09-01", "since=not-a-date", "limit=101", "offset=-1", "kind=video", "source=unknown", "q=" + "x"*201])
