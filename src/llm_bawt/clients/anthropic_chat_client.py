@@ -180,10 +180,13 @@ class AnthropicChatClient(AnthropicMessagesClient):
         **kwargs: Any,
     ) -> Iterator[str | dict]:
         system, turns = self._chat_turns(messages)
-        requested = int(kwargs.get("max_tokens") or self.effective_max_tokens or 0)
+        max_tokens = int(kwargs.get("max_tokens") or self.effective_max_tokens or 0)
+        # A limit the model's catalog entry sets is one the provider enforces.
+        if (self.config.resolve_model(self.model_alias, default={}) or {}).get("max_tokens") is None:
+            max_tokens = max(max_tokens, MIN_MAX_TOKENS)
         payload: dict[str, Any] = {
             "model": self.api_model,
-            "max_tokens": max(requested, MIN_MAX_TOKENS),
+            "max_tokens": max_tokens,
             "messages": turns,
         }
         if system:
