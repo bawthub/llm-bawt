@@ -294,7 +294,8 @@ async def schedule_wakeup(
         max_length=80, description="Required with for_user=true: what to remind them of, in a few of "
                                    "their own words.")] = None,
     ring: Annotated[bool, Field(
-        description="Ring their phone as a call. Only when the user asked to be called.")] = False,
+        description="Ring their phone as a call. Only when the user asked to be called; "
+                    "to call right now, use notify_user ring.")] = False,
     idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
     schedule_id: Annotated[str | None, Field(max_length=64)] = None,
 ) -> str:
