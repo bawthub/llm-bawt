@@ -10,8 +10,11 @@ import sys
 from llm_bawt.service.startup_imports import load_app_modules
 load_app_modules()
 before = set(sys.modules)
-import pkgutil, llm_bawt
-own = {m.name for m in pkgutil.walk_packages(llm_bawt.__path__, "llm_bawt.")}
+import pathlib, llm_bawt
+# From the files: walking the packages skips a folder without an __init__.py, as the loader does.
+root = pathlib.Path(llm_bawt.__file__).parent
+own = {".".join(("llm_bawt", *f.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
+       for f in root.rglob("*.py")}
 print(sorted(m for m in own - before if not m.endswith("__main__")))
 from llm_bawt.service.core import ServiceLLMBawt
 from openai import OpenAI
