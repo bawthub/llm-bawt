@@ -398,6 +398,87 @@ def test_a_staged_deletion_does_not_stop_tracking(repo: Path) -> None:
     assert [(Path(f["path"]).name, f["change_kind"]) for f in files] == [("b.txt", "modified")]
 
 
+def test_a_file_untracked_and_now_ignored_does_not_stop_tracking(repo: Path) -> None:
+    git(repo, "rm", "-q", "--cached", "a.txt")
+    (repo / "a.txt").write_text("private now\n")
+    (repo / ".gitignore").write_text("ignored/\na.txt\n")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "sed b.txt", repo)
+    (repo / "b.txt").write_text("changed\n")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert [(Path(f["path"]).name, f["change_kind"]) for f in files] == [("b.txt", "modified")]
+    # The ignored file's content never became a Git object.
+    blob = git(repo, "hash-object", "a.txt")
+    assert subprocess.run(("git", "-C", str(repo), "cat-file", "-e", blob), capture_output=True).returncode != 0
+
+
+def test_edits_to_a_tracked_file_that_matches_gitignore_are_kept(repo: Path) -> None:
+    (repo / ".gitignore").write_text("ignored/\na.txt\n")
+    (repo / "a.txt").write_text("before the turn\n")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "sed a.txt b.txt", repo)
+    (repo / "a.txt").write_text("during the turn, longer\n")
+    (repo / "b.txt").write_text("changed\n")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    found = by_path(files)
+    assert set(found) == {"a.txt", "b.txt"}
+    assert base64.b64decode(found["a.txt"]["before_b64"]) == b"before the turn\n"
+    assert base64.b64decode(found["a.txt"]["after_b64"]) == b"during the turn, longer\n"
+
+
+def test_files_and_folders_can_trade_places(repo: Path) -> None:
+    (repo / "d").mkdir()
+    (repo / "d" / "x.txt").write_text("x\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "folder")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "mv things", repo)
+    (repo / "a.txt").unlink()
+    (repo / "a.txt").mkdir()
+    (repo / "a.txt" / "inner.txt").write_text("in\n")
+    (repo / "d" / "x.txt").unlink()
+    (repo / "d").rmdir()
+    (repo / "d").write_text("a file now\n")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert {(str(Path(f["path"]).relative_to(repo)), f["change_kind"]) for f in files} == {
+        ("a.txt", "deleted"), ("a.txt/inner.txt", "added"), ("d/x.txt", "deleted"), ("d", "added"),
+    }
+
+
+def test_a_folder_replaced_by_a_symlink_does_not_stop_tracking(repo: Path) -> None:
+    (repo / "d").mkdir()
+    (repo / "d" / "x.txt").write_text("x\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "folder")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "mv d e && ln -s e d", repo)
+    (repo / "d").rename(repo / "e")
+    (repo / "d").symlink_to("e")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert {(str(Path(f["path"]).relative_to(repo)), f["change_kind"]) for f in files} == {
+        ("d/x.txt", "deleted"), ("d", "added"), ("e/x.txt", "added"),
+    }
+
+
+def test_a_snapshot_with_nothing_left_to_add_still_works(repo: Path) -> None:
+    (repo / "d").mkdir()
+    (repo / "d" / "x.txt").write_text("x\n")
+    (repo / ".gitignore").write_text("ignored/\n/d\n/e\n")
+    git(repo, "add", "-f", ".gitignore", "d/x.txt")
+    git(repo, "commit", "-q", "-m", "folder")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "mv d e && ln -s e d", repo)
+    (repo / "d").rename(repo / "e")
+    (repo / "d").symlink_to("e")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert [(Path(f["path"]).name, f["change_kind"]) for f in files] == [("x.txt", "deleted")]
+
+
 def test_marker_from_previous_bridge_process_is_dead(repo: Path) -> None:
     import json
     import socket

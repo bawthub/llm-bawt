@@ -572,6 +572,11 @@ class TurnSnapshotObserver:
                 continue
             code, raw = entry[:2], entry[3:]
             rel = raw.decode("utf-8", "surrogateescape")
+            if code == b"D ":
+                # Already gone from the index. If the file is still on disk it
+                # has its own `??` entry, unless it is ignored: then its
+                # content must stay out of the snapshot.
+                continue
             if code == b"??":
                 try:
                     if (root / rel).stat().st_size > MAX_UNTRACKED_BYTES:
@@ -590,7 +595,7 @@ class TurnSnapshotObserver:
             temp_index = Path(tmp) / "index"
             if base_tree is None and real_index.exists():
                 temp_index.write_bytes(real_index.read_bytes())
-            env = {"GIT_INDEX_FILE": str(temp_index), "GIT_LITERAL_PATHSPECS": "1"}
+            env = {"GIT_INDEX_FILE": str(temp_index)}
             if base_tree is not None:
                 _git(root, "read-tree", base_tree, env=env)
             indexed = {
@@ -611,24 +616,34 @@ class TurnSnapshotObserver:
                 p for p in paths
                 if p not in state.sensitive_paths
                 and not is_sensitive_path(p, tracked=p in state.tracked_paths)
-                # A staged deletion is in neither place, and `add` fails on it.
-                and (p in indexed or os.path.lexists(root / p))
+                and not p.endswith("/")  # a nested repository, not file content
             ]
             if paths:
                 # Git compares cached stat times to the second, so a same-size
-                # edit within the second of the cached entry looks clean to
-                # `add` even though status listed it. Dropping the entries of
-                # paths still on disk makes `add` hash their content.
-                present = [p for p in paths if p in indexed and os.path.lexists(root / p)]
-                if present:
+                # edit within the second of the cached entry looks clean even
+                # though status listed it. Dropping the entries of listed files
+                # makes git hash their content. Directories stay: git itself
+                # tells a submodule from a file that became a folder.
+                stale = [
+                    p for p in paths
+                    if p in indexed and (os.path.islink(root / p) or not os.path.isdir(root / p))
+                ]
+                if stale:
                     _git(
                         root, "update-index", "--force-remove", "-z", "--stdin", env=env,
-                        input_bytes=b"\0".join(p.encode("utf-8", "surrogateescape") for p in present) + b"\0",
+                        input_bytes=b"\0".join(p.encode("utf-8", "surrogateescape") for p in stale) + b"\0",
                     )
-                spec = b"\0".join(p.encode("utf-8", "surrogateescape") for p in paths)
+                # A file whose folder became a symlink is gone, and git
+                # refuses to look it up through the link.
+                paths = [
+                    p for p in paths
+                    if not any(os.path.islink(root / parent) for parent in Path(p).parents[:-1])
+                ]
+                # Not `git add`: it fails the whole snapshot when a listed
+                # path matches .gitignore, as a tracked file may.
                 _git(
-                    root, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
-                    env=env, input_bytes=spec,
+                    root, "update-index", "--add", "--remove", "--replace", "-z", "--stdin", env=env,
+                    input_bytes=b"".join(p.encode("utf-8", "surrogateescape") + b"\0" for p in paths),
                 )
             return _git_text(root, "write-tree", env=env)
 
