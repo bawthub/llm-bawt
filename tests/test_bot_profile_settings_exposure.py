@@ -99,11 +99,15 @@ def test_get_profile_route_returns_filtered_settings(service, monkeypatch):
     monkeypatch.setattr(settings, "get_bot_profile_store",
                         lambda _config: SimpleNamespace(engine=object(), get=lambda _slug: profile))
     monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {})
+    monkeypatch.setattr(settings, "last_choice_by_runtime", lambda _engine, _profile: {"chat": {"endpoint_id": 42}})
     monkeypatch.setattr(settings, "_to_profile_response",
-                        lambda _profile, settings, tags=None: captured.setdefault("settings", settings))
+                        lambda _profile, settings, tags=None: captured.setdefault(
+                            "response", SimpleNamespace(settings=settings)))
 
-    settings.get_bot_profile("probe")
+    response = settings.get_bot_profile("probe")
 
+    captured["settings"] = response.settings
+    assert response.last_choice_by_runtime == {"chat": {"endpoint_id": 42}}
     _assert_safe(captured["settings"])
     assert captured["settings"]["top_p"] == 0.7
 
