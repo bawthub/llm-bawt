@@ -26,10 +26,7 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
-    # TASK-3270: no cpu_shares here. The ops config reconcile models no CPU
-    # weight key and refuses a service that declares one; the release runner's
-    # slice is weighted down on the host instead (host-monitoring skill).
-    # No swap: build page-cache churn otherwise pages idle parts of the live
+    # TASK-3270: no swap: build page-cache churn otherwise pages idle parts of the live
     # app out, and paging them back in stalls requests. The cap is far above
     # normal use (about 2 GB); with memswap_limit equal it only disables swap.
     mem_limit: 16g
@@ -328,8 +325,7 @@ services:
     image: redis:7-alpine
     container_name: llm-bawt-redis
     # TASK-3270: live transport gets 4x the default CPU weight (only matters
-    # under contention). Redis has no enabled config reconcile; one would need
-    # a cpu_shares-aware profile first, see app.
+    # under contention).
     cpu_shares: 4096
     mem_limit: 4g  # no swap, see app; redis caps itself at 3 GB of data
     memswap_limit: 4g
