@@ -19,8 +19,10 @@ class PromptPurgeGuard:
     def guard(self, bot_ids):
         # Every writer that starts or edits a run locks its job row first, so
         # holding these bots' job rows until the enclosing purge ends keeps new
-        # runs out without stalling other bots. One that committed just before
-        # fails the job's DELETE on its foreign key. No transport cancellation.
+        # runs out without stalling other bots. A run that committed just before
+        # fails the job's DELETE on its foreign key. A new or retargeted schedule
+        # waits on the bot's admission lock, which the purge also holds
+        # (``hold_target``). No transport cancellation.
         if self.conn.dialect.name == "postgresql" and "scheduled_jobs" in self.tables:
             for bot_id in sorted(bot_ids):
                 self.conn.execute(text("SELECT id FROM scheduled_jobs WHERE bot_id=:bot ORDER BY id FOR UPDATE"),

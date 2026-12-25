@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
 
 from llm_bawt import bot_purge_execute as ex
 from llm_bawt import bot_purge_preview as preview
+from llm_bawt.service.prompt_schedule_management import PromptManagement
+from llm_bawt.service.prompt_timing import PromptTiming
+from llm_bawt.service.routes.prompt_schedules import ScheduleInput
 from tests.message_schema_fixture import create_ownership_activations
+from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.test_bot_data_purge_pg import purge_db, seed  # noqa: F401 (shared isolated fixture)
 
 pytestmark = pytest.mark.integration
@@ -499,6 +504,42 @@ def test_rows_that_never_stop_changing_are_busy_not_partial(db, monkeypatch):
     assert refused.value.code == "busy" and len(calls) == ex.SNAPSHOT_ATTEMPTS
     assert_untouched(db)
     assert advisory_locks(db) == 0
+
+
+@pytest.mark.parametrize("retarget", [False, True])
+def test_schedule_saved_during_a_purge_waits_and_is_refused(db, monkeypatch, retarget):
+    """No foreign key ties a job to its bot, so a late save would outlive the bot."""
+    now = datetime.now(timezone.utc)
+    timing = PromptTiming(kind="once", once_at=now + timedelta(days=1))
+    with db.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE job_runs, scheduled_jobs")
+    create_scheduler_tables(db)
+    kept = create_schedule(db, timing=timing, now=now, bot_id="dash")
+    errors, original = [], ex.delete_scoped_rows
+
+    def save():
+        try:
+            if retarget:
+                PromptManagement(db).update("owner", kept, {"expected_revision": 1, "bot_id": "source"}, ScheduleInput)
+            else:
+                create_schedule(db, timing=timing, now=now, bot_id="source")
+        except Exception as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    worker = threading.Thread(target=save)
+
+    def save_midway(conn, slug, tables):
+        worker.start()
+        worker.join(0.5)
+        assert worker.is_alive()  # waiting for the purge, nothing saved
+        return original(conn, slug, tables)
+
+    monkeypatch.setattr(ex, "delete_scoped_rows", save_midway)
+    assert run(db)["profile_deleted"] is True
+    worker.join(10)
+    assert [getattr(e, "status_code", e) for e in errors] == [422]
+    with db.connect() as conn:
+        assert conn.exec_driver_sql("SELECT bot_id FROM scheduled_jobs").scalars().all() == ["dash"]
 
 
 def test_run_recorded_after_the_snapshot_refuses_the_purge(db, monkeypatch):

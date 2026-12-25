@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
+from ..delivery.turn_admission import lock_target
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import db_utc, occurrence_snapshot
 from .scheduler import JobRun, JobType, ScheduledJob
@@ -56,6 +57,20 @@ def schedule_view(job, schedule, last_run=None):
                     "owner_user_id", "creator_bot_id", "for_user", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
                     "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
+
+
+def hold_target(session, bot_id):
+    """Keep the target bot from being deleted until this schedule commits.
+
+    A purge holds the same lock, and nothing else ties a job to its bot, so a
+    schedule saved meanwhile would outlive the bot. Take it before the job row.
+    """
+    conn = session.connection()
+    if conn.dialect.name != "postgresql":
+        return
+    lock_target(conn, bot_id)
+    if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:bot"), {"bot": bot_id}).first() is None:
+        raise HTTPException(422, f"Bot '{bot_id}' was deleted; choose another bot")
 
 
 class PromptManagement:
@@ -128,6 +143,8 @@ class PromptManagement:
             due = data.timing.next_after(now)
             if due is None:
                 raise HTTPException(422, "Schedule has no future execution")
+            if data.target_mode == "specific":
+                hold_target(session, data.bot_id)
             job = ScheduledJob(id=identifier, job_type=JobType.SEND_PROMPT,
                                bot_id=data.bot_id if data.target_mode == "specific" else "*",
                                enabled=data.enabled, next_run_at=due if data.enabled else None)
@@ -144,6 +161,8 @@ class PromptManagement:
     def update(self, owner, identifier, changes, validate):
         now = now_utc()
         with Session(self.engine) as session, session.begin():
+            if changes.get("bot_id"):
+                hold_target(session, changes["bot_id"])
             job, schedule = self._owned(session, owner, identifier, True)
             if changes.pop("expected_revision") != schedule.revision:
                 raise HTTPException(409, "Schedule changed; reload before saving")
