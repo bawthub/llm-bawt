@@ -95,7 +95,8 @@ def test_names_and_provenance():
 def test_a_turn_resolves_servers_only_when_used(remote):
     turn = remote.for_turn()
     executor = _executor(turn)
-    _run(executor, "search", query="x")  # an unrelated local tool
+    # An unrelated local tool: no query, so its handler answers without searching the web.
+    assert "Missing required parameter: query" in _run(executor, "search")
     assert remote.fake.resolved == 0
     assert turn.allows("docs__search_docs") and not turn.allows("other__search_docs")
     assert turn.allows("files__read_file")
