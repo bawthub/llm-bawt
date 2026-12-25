@@ -674,7 +674,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "System prompt for /v1/llm/transcript-cleanup (TASK-3031): one fast "
             "utility call per spoken message before it is sent. The user prompt is "
-            "JSON {recent, transcript}; the reply must be only the corrected "
+            "JSON {names, recent, transcript}; the reply must be only the corrected "
             "transcript. Replies much longer than the transcript are discarded."
         )},
     ),

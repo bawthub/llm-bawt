@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 
 STT_CLEANUP_PROMPT_KEY = "voice.stt_cleanup.system"
 
@@ -58,12 +59,16 @@ def resolve_cleanup_prompt() -> str:
     return prompt_text(STT_CLEANUP_PROMPT_KEY)
 
 
-def cleanup_input(transcript: str, recent: list[dict[str, str]]) -> str:
+def cleanup_input(
+    transcript: str, recent: list[dict[str, str]], names: Sequence[str] = ()
+) -> str:
     context = [
         {"role": m["role"], "content": m["content"][-MAX_CONTEXT_CHARS:]}
         for m in recent[-MAX_CONTEXT_MESSAGES:]
     ]
-    return json.dumps({"recent": context, "transcript": transcript}, ensure_ascii=False)
+    return json.dumps(
+        {"names": list(names), "recent": context, "transcript": transcript}, ensure_ascii=False
+    )
 
 
 DROP = "DROP"

@@ -44,7 +44,11 @@ def test_model_drop_of_a_short_real_reply_is_ignored() -> None:
 def test_input_carries_only_the_last_two_messages() -> None:
     recent = [{"role": "user", "content": str(i)} for i in range(5)]
     sent = json.loads(cleanup_input("hi", recent))
-    assert sent == {"recent": recent[-2:], "transcript": "hi"}
+    assert sent == {"names": [], "recent": recent[-2:], "transcript": "hi"}
+
+
+def test_input_carries_the_names_the_speaker_uses() -> None:
+    assert json.loads(cleanup_input("ask babel", [], ["Fable"]))["names"] == ["Fable"]
 
 
 @pytest.mark.parametrize(
@@ -90,18 +94,20 @@ def test_primary_down_sends_raw_text_at_once(monkeypatch) -> None:
     settings = {"stt_cleanup_enabled": True, "stt_cleanup_model": None, "stt_cleanup_use_backup": None}
 
     def fake_complete(request, **kwargs):
-        seen.update(kwargs)
+        seen.update(kwargs, prompt=request.prompt)
         raise HTTPException(status_code=503, detail=PRIMARY_DOWN_DETAIL)
 
     monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(route, "resolve_global_runtime_setting",
-                        lambda _c, key, default=None: settings[key] if settings[key] is not None else default)
+                        lambda _c, key, default=None: settings.get(key) if settings.get(key) is not None else default)
+    monkeypatch.setattr(route, "_vocabulary", lambda _service: ["Fable"])
     monkeypatch.setattr(route, "complete_utility", fake_complete)
     # No wall-clock check: the fake fails at once, so "no 3 s wait" is proven by
     # the cleanup returning the raw text with use_backup=False below.
     out = asyncio.run(route.transcript_cleanup(route.TranscriptCleanupRequest(text="i think its fine")))
     assert out["text"] == "i think its fine" and out["reason"] == "primary_down" and not out["cleaned"]
     assert seen["use_backup"] is False
+    assert json.loads(seen["prompt"])["names"] == ["Fable"]
     settings["stt_cleanup_use_backup"] = True
     asyncio.run(route.transcript_cleanup(route.TranscriptCleanupRequest(text="i think its fine")))
     assert seen["use_backup"] is True
