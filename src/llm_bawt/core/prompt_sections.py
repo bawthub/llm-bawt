@@ -297,22 +297,27 @@ class PromptSectionsMixin:
             )
 
     def _sec_selfie_guidance(self, builder: PromptBuilder, prompt: str) -> None:
-        """That the bot can send selfies (registry ``chat.selfie_guidance``, TASK-4121).
+        """Whether the bot can send selfies (TASK-4121).
 
-        Only for a bot with a portrait that is offered ``generate_image`` this
-        turn, which it isn't without a connected image provider.
+        ``chat.selfie_guidance`` for a bot with a portrait, else
+        ``chat.no_portrait_guidance``: told nothing, a bot makes up a face and
+        calls it its own. Neither without a connected image provider, which
+        leaves ``generate_image`` out of the bot's tools.
         """
-        if not (self._has_portrait() and self._offers_tool("generate_image")):
+        portrait = self._has_portrait()
+        if not self._offers_tool("generate_image", or_search=not portrait):
             return
         resolved = self.config_resolver.resolve_body(
-            "chat.selfie_guidance", scope_type="bot", scope_id=self.bot_id
+            "chat.selfie_guidance" if portrait else "chat.no_portrait_guidance",
+            scope_type="bot", scope_id=self.bot_id,
         )
         if resolved and resolved.body and resolved.body.strip():
             builder.add_section(
                 "selfie_guidance",
                 resolved.body,
                 position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                metadata={"source": f"registry:{resolved.source}", "gate": "has a portrait"},
+                metadata={"source": f"registry:{resolved.source}",
+                          "gate": "has a portrait" if portrait else "has no portrait"},
             )
 
     def _sec_tts_output(self, builder: PromptBuilder, prompt: str) -> None:

@@ -807,13 +807,17 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             for i, msg in enumerate(history)
         ]
 
-    def _offers_tool(self, name: str) -> bool:
+    def _offers_tool(self, name: str, *, or_search: bool = False) -> bool:
         """Whether this turn's own tool loop gives the bot tool ``name``.
 
         Prompt text about a tool goes in only when it does (TASK-3762).
+        ``or_search`` also counts a tool the bot can load with ``tool_search``.
         """
-        return uses_tool_loop(self, is_agent_backend=self._prompt_bot_type == "agent") and any(
-            tool.name == name for tool in self._get_tool_definitions())
+        if not uses_tool_loop(self, is_agent_backend=self._prompt_bot_type == "agent"):
+            return False
+        if any(tool.name == name for tool in self._get_tool_definitions()):
+            return True
+        return or_search and name in self.advertised_tools["tool_search_lists"]
 
     def _has_portrait(self) -> bool:
         """Whether this bot has a portrait to make selfies from (TASK-4121)."""

@@ -255,7 +255,7 @@ def test_only_removing_it_or_deleting_the_profile_takes_the_portrait(full_store_
 
 
 @pytest.mark.parametrize("portrait, provider", [(True, True), (False, True), (True, False)])
-def test_only_a_bot_with_a_portrait_and_a_provider_is_told(store, portrait, provider):
+def test_a_bot_that_can_make_pictures_is_told_whether_it_has_a_portrait(store, portrait, provider):
     from llm_bawt.core.prompt_builder import PromptBuilder
     from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition
 
@@ -267,13 +267,15 @@ def test_only_a_bot_with_a_portrait_and_a_provider_is_told(store, portrait, prov
         bot_id="pixel", config=None, _db_available=True, bot=SimpleNamespace(uses_tools=True), tool_format="native",
         _prompt_bot_type="chat", model_definition={},
         bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
-        config_resolver=SimpleNamespace(resolve_body=lambda *a, **k: SimpleNamespace(body="Selfies!", source="default")))
+        config_resolver=SimpleNamespace(resolve_body=lambda key, **k: SimpleNamespace(body=f"<{key}>", source="default")))
     for name in ("_has_portrait", "_get_tool_definitions", "_offers_tool"):
         setattr(bot, name, getattr(BaseLLMBawt, name).__get__(bot))
     builder = PromptBuilder()
     BaseLLMBawt._sec_selfie_guidance(bot, builder, "hi")
     names = [t.name for t in bot._get_tool_definitions()]
-    assert ("Selfies!" in builder.build()) == ("generate_image" in names) == (portrait and provider)
+    prompt = builder.build()
+    assert ("<chat.selfie_guidance>" in prompt) == ("generate_image" in names) == (portrait and provider)
+    assert ("<chat.no_portrait_guidance>" in prompt) == (provider and not portrait)
     # Without a portrait the tool is still there to be searched for.
     assert ("generate_image" in bot.advertised_tools["tool_search_lists"]) == (provider and not portrait)
 
