@@ -572,7 +572,10 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Agent turn timeout (s)",
-        help="Longest a single agent turn may run before it is stopped.",
+        help=(
+            "Longest an agent turn may go without any activity before it is stopped. "
+            "Every event restarts it, so a busy turn can run much longer."
+        ),
         legacy_keys=("timeout_seconds",),
     ),
     # --- identity: keep in the blob/column, but typed so the UI knows it ------
