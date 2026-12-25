@@ -1,20 +1,26 @@
-"""Companion Memories panel routes (TASK-2725 step 7).
+"""The Memories page: what a bot remembers, how its updates went, and the user's changes.
 
-List, edit, mute ("don't bring this up again") and forget one bot's companion
-moments. Paths sit under ``/v1/memory`` so BawtHub's voice proxy admits them
-for operators only; mutations take the same service-token switch as other
-memory writes.
+Edit, mute ("don't bring this up"), forget, restore, see the messages one came
+from, or have the bot update now. Forgetting retires a memory; nothing here
+deletes one, or any chat history. Paths sit under ``/v1/memory`` so BawtHub's
+voice proxy admits them for operators only; mutations take the same
+service-token switch as other memory writes.
+
+Every change is also sent to open windows as a ``companion_memory`` event with
+the changed memories and the new status (``jobs.memory_update.publish``).
 """
 from __future__ import annotations
 
-import asyncio
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
-from ...memory import companion_moments as moments
+from ...memory import companion_memories as memories
 from ..dependencies import get_service
+from ..jobs import memory_update as job
 from .service_auth import read_body, require_mutation_service_token
 
 router = APIRouter()
@@ -22,11 +28,12 @@ _MUTATION = [Depends(require_mutation_service_token)]
 _BOT = Query(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 _ID = r"^[A-Za-z0-9-]{1,36}$"
 BASE = "/v1/memory/companion/moments"
+UPDATE = "/v1/memory/companion/update"
 
 
 class MomentPatch(BaseModel):
     what: str | None = Field(default=None, max_length=500)
-    status: Literal["active", "muted", "resolved"] | None = None
+    status: Literal["active", "muted"] | None = None
 
     @field_validator("what")
     @classmethod
@@ -45,6 +52,11 @@ class MomentPatch(BaseModel):
         return self
 
 
+class UpdateNow(BaseModel):
+    #: Go ahead with the day that was refused for changing too much.
+    allow_big_change: bool = False
+
+
 def _engine():
     from ...utils.db import get_shared_engine
 
@@ -54,43 +66,81 @@ def _engine():
     return engine
 
 
-def _json(row: dict[str, Any]) -> dict[str, Any]:
-    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+def _bot(bot_id: str):
+    from ...bots import BotManager
+
+    bot = BotManager(get_service().config).get_bot(bot_id)
+    if bot is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    return bot
 
 
-def _moment_id(moment_id: str) -> str:
-    import re
-
+def _known_id(moment_id: str) -> str:
     if not re.fullmatch(_ID, moment_id):
-        raise HTTPException(status_code=404, detail="Moment not found")
+        raise HTTPException(status_code=404, detail="Memory not found")
     return moment_id
+
+
+def _change(bot_id: str, moment_id: str, make) -> dict[str, Any]:
+    """Make the user's change to one memory, show it in open windows and return it."""
+    moment_id = _known_id(moment_id)
+    with _engine().begin() as conn:
+        row = make(conn, bot_id, moment_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    job.publish(get_service(), _bot(bot_id), row["user_id"], [row])
+    return job.for_json(row)
 
 
 @router.get(BASE, tags=["Memory"])
 def list_moments(bot_id: str = _BOT) -> dict[str, Any]:
+    status = job.status(get_service(), _bot(bot_id))
     with _engine().connect() as conn:
-        rows = moments.list_for_panel(conn, bot_id)
-    return {"bot_id": bot_id, "moments": [_json(r) for r in rows]}
+        rows = [job.for_json(r) for r in memories.for_page(conn, bot_id)]
+    return {"bot_id": bot_id, "status": status,
+            "moments": [r for r in rows if r["status"] != "retired"],
+            "retired": [r for r in rows if r["status"] == "retired"]}
+
+
+@router.get(BASE + "/{moment_id}/sources", tags=["Memory"])
+def moment_sources(moment_id: str, bot_id: str = _BOT) -> dict[str, Any]:
+    """The messages it came from that are still in the history."""
+    with _engine().connect() as conn:
+        found = memories.sources(conn, bot_id, _known_id(moment_id))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {"id": moment_id, "messages": found}
 
 
 @router.patch(BASE + "/{moment_id}", tags=["Memory"], dependencies=_MUTATION)
 async def patch_moment(moment_id: str, request: Request, bot_id: str = _BOT) -> dict[str, Any]:
-    moment_id = _moment_id(moment_id)
     body = await read_body(request, MomentPatch)
-    def _update():
-        with _engine().begin() as conn:
-            return moments.update(conn, bot_id, moment_id, what=body.what, status=body.status)
-
-    row = await asyncio.to_thread(_update)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Moment not found")
-    return _json(row)
+    return await run_in_threadpool(_change, bot_id, moment_id, lambda conn, bot, mid: memories.edit(
+        conn, bot, mid, what=body.what, status=body.status))
 
 
 @router.delete(BASE + "/{moment_id}", tags=["Memory"], dependencies=_MUTATION)
 def forget_moment(moment_id: str, bot_id: str = _BOT) -> dict[str, Any]:
-    moment_id = _moment_id(moment_id)
-    with _engine().begin() as conn:
-        if not moments.forget(conn, bot_id, moment_id):
-            raise HTTPException(status_code=404, detail="Moment not found")
-    return {"success": True, "id": moment_id}
+    return _change(bot_id, moment_id, lambda conn, bot, mid: memories.retire(conn, bot, mid, by="user"))
+
+
+@router.post(BASE + "/{moment_id}/restore", tags=["Memory"], dependencies=_MUTATION)
+def restore_moment(moment_id: str, bot_id: str = _BOT) -> dict[str, Any]:
+    return _change(bot_id, moment_id, memories.restore)
+
+
+@router.post(UPDATE, tags=["Memory"], status_code=202, dependencies=_MUTATION)
+async def update_now(request: Request, bot_id: str = _BOT) -> dict[str, Any]:
+    """Have the bot go over everything said until now. Progress arrives as ``companion_memory`` events."""
+    from ..tasks import create_memory_update_task
+
+    body = await read_body(request, UpdateNow)
+    status = await run_in_threadpool(lambda: job.status(get_service(), _bot(bot_id)))
+    if not status["on"]:
+        raise HTTPException(status_code=409, detail="Memory is off for this bot.")
+    if not status["can_update"]:
+        raise HTTPException(status_code=409, detail=status["cannot_update_reason"])
+    if not status["updating"]:
+        get_service().submit_task(create_memory_update_task(
+            bot_id, now_too=True, allow_big_change=body.allow_big_change))
+    return {"bot_id": bot_id, "started": not status["updating"]}

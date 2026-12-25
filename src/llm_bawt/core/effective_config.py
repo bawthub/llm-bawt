@@ -96,7 +96,7 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
                 "appended_by": "core/base.py",
                 "char_len": len(turn_context),
                 "content": turn_context,
-                "note": "Gap note, recalled moments and companion modules, before the user message.",
+                "note": "Gap note, follow-ups due and the note for an upset user, before the user message.",
             }
         )
     if is_agent:

@@ -364,11 +364,11 @@ def test_route_serves_aggregator_shape(monkeypatch):
     assert payload["checks"][0]["status"] == "down"
 
 
-def test_route_rings_for_companion_turns_left_unread(monkeypatch):
-    """TASK-2935: a companion bot whose turns went unread gets a down row."""
+def test_route_rings_for_a_memory_update_failing_two_nights(monkeypatch):
+    """TASK-4089: one down row per bot, with why."""
     from contextlib import nullcontext
 
-    from llm_bawt.memory import companion_moments
+    from llm_bawt.memory import memory_update
     from llm_bawt.service import maintenance_fallback as mf
     from llm_bawt.service.routes import health as health_route
     from llm_bawt.utils import db
@@ -377,16 +377,16 @@ def test_route_rings_for_companion_turns_left_unread(monkeypatch):
     monkeypatch.setattr(mf, "default_store", lambda _config: mf.MemoryExhaustionStore())
     monkeypatch.setattr(health_route, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(db, "get_shared_engine", lambda _config: SimpleNamespace(connect=nullcontext))
-    monkeypatch.setattr(companion_moments, "lagging_bots", lambda conn, now: [
-        {"bot_id": "dash", "oldest_unread": "2026-12-08T10:00:00+00:00", "cursor": None}])
-    rows = [c for c in health_route.get_maintenance_health()["checks"] if c["name"].startswith("companion")]
-    assert rows == [{"name": "companion_moments:dash", "status": "down", "reason":
-                     "dash's conversation since 2026-12-08T10:00:00+00:00 hasn't been read for "
-                     "companion memories; check the history_summarization job"}]
+
+    def rows():
+        return [c for c in health_route.get_maintenance_health()["checks"] if c["name"].startswith("memory_update")]
+    monkeypatch.setattr(memory_update, "failing", lambda conn, now: [
+        {"bot_id": "al", "user_id": who, "last_error": "the model sent a blank reply"} for who in ("sam", "kim")])
+    assert rows() == [{"name": "memory_update:al", "status": "down", "reason":
+                       "al couldn't update its memory two nights running: the model sent a blank reply"}]
 
     def broken(conn, now):
         raise RuntimeError("db down")
-    monkeypatch.setattr(companion_moments, "lagging_bots", broken)
-    rows = [c for c in health_route.get_maintenance_health()["checks"] if c["name"].startswith("companion")]
-    assert rows == [{"name": "companion_moments", "status": "degraded",
-                     "reason": "couldn't check companion memory extraction: RuntimeError"}]
+    monkeypatch.setattr(memory_update, "failing", broken)
+    assert rows() == [{"name": "memory_update", "status": "degraded",
+                       "reason": "couldn't check the nightly memory updates: RuntimeError"}]

@@ -643,16 +643,27 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         legacy_keys=("EXTRACTION_MODEL",),
         ui_widget="model",
     ),
-    # TASK-2725: companion memory (third memory type) for chat bots.
+    # TASK-4089: what a chat bot remembers about each person.
     "companion_memory": SettingDefinition(
         key="companion_memory",
+        type="bool",
+        default=True,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
+        label="Memory",
+        help="Remember what matters about you. The bot goes over the day around 3 AM your time, if you "
+             "talked. Bots on a subscription sign-in only remember what you ask them to.",
+    ),
+    "companion_style": SettingDefinition(
+        key="companion_style",
         type="bool",
         default=False,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
-        label="Companion memory",
-        help="Talk like a companion and remember significant moments from past conversations.",
+        label="Companion style",
+        help="Talk like someone who knows you: short, warm replies, and a check-in after something big.",
     ),
     # TASK-4061, TASK-4106: at most one dream a night.
     "dreams": SettingDefinition(

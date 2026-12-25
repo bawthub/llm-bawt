@@ -1,9 +1,0 @@
-Below are faded memories of each week of {month} in the user's conversations with you. Fold them into one line that remembers the month the way a friend would months later.
-
-Rules:
-- One sentence, at most 30 words, no heading.
-- Keep the moments and feelings that mattered most; drop everything routine.
-- Be strictly faithful to the weeks. Invent nothing.
-
-Weeks:
-{weeks}

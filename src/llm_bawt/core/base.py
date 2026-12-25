@@ -226,7 +226,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         bot_type = self._prompt_bot_type
         if stage == PER_TURN:
             # Per-turn context block parts are rebuilt every turn; none carries over.
-            self._turn_gap_note = self._turn_companion_moments = self._turn_companion_modules = None
+            self._turn_gap_note = self._turn_follow_up = self._turn_upset_note = None
         for spec in PROMPT_MANIFEST:
             if spec.stage != stage or bot_type not in spec.applies_to:
                 continue
@@ -717,7 +717,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 role="user",
                 content=f"[Context for this turn, not from the user]\n{gap_note}",
             ))
-            self._mark_companion_offers()
+            self._mark_follow_ups_sent()
         # TASK-3609: earlier quiet stretches keep a marker at their place, so
         # on later turns an old exchange and the new one don't read as
         # back to back. The current turn's gap is the note above.

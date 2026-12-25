@@ -20,11 +20,8 @@ COMPACT_SUMMARY_KEY = "agents.compaction_summary"
 # this turn.
 COMPANION_MODULE_TITLES = {
     "companion.user_upset": "Companion: User Upset",
-    "companion.tender_memory": "Companion: Tender Memory",
     "companion.resumed": "Companion: Resumed",
     "companion.follow_up": "Companion: Follow Up",
-    "companion.anniversary": "Companion: Anniversary",
-    "companion.open_thread": "Companion: Open Thread",
 }
 
 
@@ -216,9 +213,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=(),
         metadata={
             "notes": (
-                "Added to chat bots whose companion_memory setting is on "
-                "(TASK-2725). Override per bot to tune how a companion talks "
-                "and uses what it remembers."
+                "Added to chat bots whose Companion style setting is on. "
+                "Override per bot to tune how a companion talks."
             ),
         },
     ),
@@ -270,41 +266,29 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     },
     "companion.memory_tools": PromptDefinition(
         key="companion.memory_tools",
-        title="Companion Memory Tools",
+        title="Memory: Tools",
         category="chat",
         required_vars=(),
         metadata={
             "notes": (
-                "Follows Companion Behaviour, only on turns where the bot has "
-                "the companion memory tools."
+                "Follows companion.memory_guidance, only on turns where the bot has "
+                "the memory tools."
             ),
         },
     ),
-    "companion.digest.weekly": PromptDefinition(
-        key="companion.digest.weekly",
-        title="Companion Weekly Digest",
-        category="summarization",
-        required_vars=("week", "summaries"),
-        metadata={"notes": "Folds a companion bot's older summaries into one faded "
-                           "memory per week (TASK-2725)."},
+    "companion.memory_guidance": PromptDefinition(
+        key="companion.memory_guidance",
+        title="Memory: How It Works",
+        category="chat",
+        metadata={"notes": "Added to chat bots whose Memory setting is on."},
     ),
-    "companion.digest.monthly": PromptDefinition(
-        key="companion.digest.monthly",
-        title="Companion Monthly Digest",
-        category="summarization",
-        required_vars=("month", "weeks"),
-        metadata={"notes": "Folds a companion bot's weekly digests of an old month "
-                           "into one line (TASK-2725)."},
-    ),
-    "companion.moments.extract": PromptDefinition(
-        key="companion.moments.extract",
-        title="Companion Moment Extraction",
+    "companion.nightly_update": PromptDefinition(
+        key="companion.nightly_update",
+        title="Memory: Nightly Update",
         category="memory",
-        required_vars=("today", "known", "conversation"),
-        metadata={"notes": "Picks out significant moments (loss, milestones, open threads) "
-                           "from a companion bot's new turns, skipping ones already held, "
-                           "plus lasting user facts that go to profile curation as "
-                           "candidates (TASK-2725, TASK-2935)."},
+        required_vars=("user", "today", "known", "conversation"),
+        metadata={"notes": "Asks a chat bot, on its own model, to go over a day and update what it "
+                           "remembers. Code reads the JSON reply, so keep its shape."},
     ),
     "chat.response_style.tldr": PromptDefinition(
         key="chat.response_style.tldr",

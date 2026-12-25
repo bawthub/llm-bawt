@@ -64,6 +64,7 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     SectionSpec("global_instructions", PER_TURN, "_sec_global_instructions"),
     # TASK-2725: registry-backed companion behaviour, same position; after it.
     SectionSpec("companion_base", PER_TURN, "_sec_companion_base", applies_to=("chat",)),
+    SectionSpec("memory_guidance", PER_TURN, "_sec_memory_guidance", applies_to=("chat",)),
     # TASK-4061: only for a bot that has had a dream with this user.
     SectionSpec("dream_guidance", PER_TURN, "_sec_dream_guidance", applies_to=("chat",)),
     SectionSpec("selfie_guidance", PER_TURN, "_sec_selfie_guidance", applies_to=("chat",)),
@@ -72,13 +73,9 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # them into an agent system prompt duplicates and contradicts the harness.
     SectionSpec("tools", PER_TURN, "_sec_tools", applies_to=("chat",)),
     SectionSpec("client_context", PER_TURN, "_sec_client_context"),
-    # TASK-2725 step 3: faded digests share MEMORY_CONTEXT, before recalled memories.
-    SectionSpec("companion_digests", PER_TURN, "_sec_companion_digests", applies_to=("chat",)),
-    # TASK-2725 step 5: recalled moments, after the faded digests.
-    SectionSpec("companion_moments", PER_TURN, "_sec_companion_moments", applies_to=("chat",)),
-    # TASK-2725 step 6: modules read this turn's moments, so they walk after
-    # them; GLOBAL_INSTRUCTIONS places them after companion_base.
-    SectionSpec("companion_modules", PER_TURN, "_sec_companion_modules", applies_to=("chat",)),
+    # TASK-4089: what the bot remembers about this person.
+    SectionSpec("companion_memories", PER_TURN, "_sec_companion_memories", applies_to=("chat",)),
+    SectionSpec("companion_upset", PER_TURN, "_sec_companion_upset", applies_to=("chat",)),
     SectionSpec("tts_output", PER_TURN, "_sec_tts_output", applies_to=("chat",)),
     # TASK-2722: companion time-gap note + opener. Chat-only; it appears only on
     # the first turn after a gap, at the tail so the cached prefix is untouched.

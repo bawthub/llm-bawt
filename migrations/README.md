@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **the migrations own every shared table (TASK-3977).** Head is `0044_finish_drops`.
+Status: **the migrations own every shared table (TASK-3977).** Head is `0045_memory_update`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -66,6 +66,9 @@ filled from its turn logs, and a balance kept in the `anthropic_api_balance_anch
 `0043_bot_portraits` adds `bot_portraits`, the picture a bot makes selfies from, and `media_assets.private_bot_id`.
 `0044_finish_drops` retries the index and column drops `0020` and `0037` skip while their table is busy, and
 clears quota fallbacks whose endpoint is gone.
+`0045_memory_update` owns `companion_memory_updates`, one row per stretch of conversation a bot's nightly memory
+update went over, and the columns on `companion_moments` that keep the user's edits, old wordings and retirements.
+It also gives every scope that had `companion_memory` on the new `companion_style` setting.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

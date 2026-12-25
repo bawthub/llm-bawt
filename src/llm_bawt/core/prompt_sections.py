@@ -168,124 +168,108 @@ class PromptSectionsMixin:
             )
 
     def _companion_memory_on(self) -> bool:
-        return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory", False) is True
+        return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory", True) is True
 
-    def _sec_companion_digests(self, builder: PromptBuilder, prompt: str) -> None:
-        """TASK-2725 step 3: faded weekly/monthly digests of older conversations."""
+    def _companion_style_on(self) -> bool:
+        return self._resolve_setting("companion_style", False) is True
+
+    def _sec_companion_memories(self, builder: PromptBuilder, prompt: str) -> None:
+        """What the bot remembers about this person (TASK-4089): the most
+        important, always here. One to ask about now rides the per-turn context
+        block on the current user message (``_turn_context_block``)."""
+        self._due_follow_ups = []
+        self._turn_follow_up = None
         if not (self._db_available and self._companion_memory_on()):
             return
         try:
-            from ..memory import companion_digests
+            from datetime import UTC, datetime
+            from zoneinfo import ZoneInfo
+
+            from ..memory import companion_memories
+            from ..user_time_zone import user_time_zone
             from ..utils.db import get_shared_engine
-            body = companion_digests.load_section(
-                get_shared_engine(self.config), self.bot_id, self.user_id)
+            with get_shared_engine(self.config).connect() as conn:
+                kept = companion_memories.kept(conn, self.bot_id, self.user_id)
+            zone = user_time_zone(self.config, self.user_id)
+            today = datetime.now(ZoneInfo(zone) if zone else UTC).date()
+            self._due_follow_ups = companion_memories.follow_ups(kept, today)
+            body = companion_memories.render_kept(kept)
         except Exception:
-            logger.warning("companion digests unavailable; section skipped", exc_info=True)
+            logger.warning("companion memories unavailable; section skipped", exc_info=True)
             return
         if body:
             builder.add_section(
-                "companion_digests",
+                "companion_memories",
                 body,
                 position=SectionPosition.MEMORY_CONTEXT,
-                metadata={"source": "companion_digests", "gate": "companion_memory & requires_memory"},
+                metadata={"source": "companion_moments", "gate": "companion_memory & requires_memory"},
             )
+        if self._due_follow_ups:
+            resolved = self.config_resolver.resolve_body(
+                "companion.follow_up", scope_type="bot", scope_id=self.bot_id)
+            ask = resolved.body.strip() if resolved and resolved.body else ""
+            if ask:
+                self._turn_follow_up = "\n".join([ask, *(f"- {m['what']}" for m in self._due_follow_ups)])
 
-    def _sec_companion_moments(self, builder: PromptBuilder, prompt: str) -> None:
-        """TASK-2725 step 5: at most two significant moments, triggered by the
-        user's message or a due follow-up/anniversary. Offers feed the modules.
-        Rides the per-turn context block on the current user message
-        (``_turn_context_block``), not the system prompt."""
-        self._companion_offers = []
-        self._turn_companion_moments = None
-        if not (self._db_available and self._companion_memory_on()):
+    def _mark_follow_ups_sent(self) -> None:
+        """Record that this turn carried them, so the bot asks once."""
+        if not getattr(self, "_turn_follow_up", None):
             return
         try:
-            from datetime import UTC, datetime
-
-            from ..memory import companion_recall
+            from ..memory import companion_memories
             from ..utils.db import get_shared_engine
-            now = datetime.now(UTC).replace(tzinfo=None)
-            offers = companion_recall.recall(
-                get_shared_engine(self.config), self.bot_id, self.user_id, prompt or "", now)
+            with get_shared_engine(self.config).begin() as conn:
+                companion_memories.mark_mentioned(conn, self.bot_id, [m["id"] for m in self._due_follow_ups])
         except Exception:
-            logger.warning("companion moments unavailable; section skipped", exc_info=True)
-            return
-        self._companion_offers = offers
-        body = companion_recall.render(offers)
-        if body:
-            self._turn_companion_moments = body
-            logger.info("companion_moments: bot=%s reasons=%s", self.bot_id, [o.reasons for o in offers])
+            logger.warning("follow-ups could not be marked as sent", exc_info=True)
 
-    def _mark_companion_offers(self) -> None:
-        """Record that this turn's moments were sent, so a follow-up is asked once."""
-        if not getattr(self, "_turn_companion_moments", None):
-            return
-        try:
-            from datetime import UTC, datetime
-
-            from ..memory import companion_recall
-            from ..utils.db import get_shared_engine
-            companion_recall.mark_offered(
-                get_shared_engine(self.config), self.bot_id,
-                [offer.moment["id"] for offer in self._companion_offers],
-                datetime.now(UTC).replace(tzinfo=None))
-        except Exception:
-            logger.warning("companion moments could not be marked as offered", exc_info=True)
-
-    def _sec_companion_modules(self, builder: PromptBuilder, prompt: str) -> None:
-        """TASK-2725 step 6: companion modules whose condition holds this turn.
+    def _sec_companion_upset(self, builder: PromptBuilder, prompt: str) -> None:
+        """TASK-2725 step 6: a companion's note for a turn that sounds upset.
         Rides the per-turn context block, not the system prompt."""
-        self._turn_companion_modules = None
-        if not self._companion_memory_on():
+        from ..memory.companion_mood import sounds_upset
+
+        self._turn_upset_note = None
+        if not (self._companion_style_on() and sounds_upset(prompt)):
             return
-        from ..memory import companion_modules
-        keys = companion_modules.select(prompt or "", getattr(self, "_companion_offers", []))
-        bodies, sources = [], []
-        for key in keys:
-            try:
-                resolved = self.config_resolver.resolve_body(key, scope_type="bot", scope_id=self.bot_id)
-            except Exception:
-                logger.warning("companion module %s unavailable; skipped", key, exc_info=True)
-                continue
-            if resolved and resolved.body and resolved.body.strip():
-                bodies.append(resolved.body.strip())
-                sources.append(f"{key}:{resolved.source}")
-        if bodies:
-            self._turn_companion_modules = "\n\n".join(bodies)
-            logger.info("companion_modules: bot=%s modules=%s", self.bot_id, ",".join(sources))
+        resolved = self.config_resolver.resolve_body(
+            "companion.user_upset", scope_type="bot", scope_id=self.bot_id)
+        if resolved and resolved.body and resolved.body.strip():
+            self._turn_upset_note = resolved.body.strip()
 
     def _turn_context_block(self) -> str | None:
         """Per-turn context stamped onto the outbound copy of the current user
-        message (TASK-2722's block): the gap note, then this turn's recalled
-        moments and companion modules (TASK-2725). Stable background stays in
-        the system prompt."""
+        message (TASK-2722's block): the gap note, then what to ask about now
+        and the note for an upset turn. Stable background stays in the system
+        prompt."""
         parts = [
             getattr(self, name, None)
-            for name in ("_turn_gap_note", "_turn_companion_moments", "_turn_companion_modules")
+            for name in ("_turn_gap_note", "_turn_follow_up", "_turn_upset_note")
         ]
         parts = [p for p in parts if p]
         return "\n\n".join(parts) or None
 
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
-        """TASK-2725: companion behaviour (registry ``companion.base``, bot-overridable)."""
-        if not self._companion_memory_on():
-            return
-        resolved = self.config_resolver.resolve_body(
-            "companion.base", scope_type="bot", scope_id=self.bot_id
-        )
-        body = resolved.body if resolved else None
-        if body and body.strip():
+        """TASK-2725: talking like a companion (registry ``companion.base``, bot-overridable)."""
+        if self._companion_style_on():
+            self._add_registry_section(builder, "companion_base", ["companion.base"], "companion_style")
+
+    def _sec_memory_guidance(self, builder: PromptBuilder, prompt: str) -> None:
+        """How the bot's memory works, and its tools on turns that offer them."""
+        if self._companion_memory_on():
+            keys = ["companion.memory_guidance"]
             if self._offers_tool("companion_remember"):
-                tools = self.config_resolver.resolve_body(
-                    "companion.memory_tools", scope_type="bot", scope_id=self.bot_id
-                )
-                if tools and tools.body and tools.body.strip():
-                    body = f"{body.rstrip()}\n{tools.body}"
+                keys.append("companion.memory_tools")
+            self._add_registry_section(builder, "memory_guidance", keys, "companion_memory & requires_memory")
+
+    def _add_registry_section(self, builder: PromptBuilder, name: str, keys: list[str], gate: str) -> None:
+        found = [self.config_resolver.resolve_body(key, scope_type="bot", scope_id=self.bot_id) for key in keys]
+        bodies = [r.body.strip() for r in found if r and r.body and r.body.strip()]
+        if bodies:
             builder.add_section(
-                "companion_base",
-                body,
+                name,
+                "\n".join(bodies),
                 position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                metadata={"source": f"registry:{resolved.source}", "gate": "companion_memory & requires_memory"},
+                metadata={"source": "registry:" + next(r.source for r in found if r), "gate": gate},
             )
 
     def _sec_dream_guidance(self, builder: PromptBuilder, prompt: str) -> None:
@@ -399,7 +383,7 @@ class PromptSectionsMixin:
         if opener and opener.body and opener.body.strip():
             parts.append(opener.body.strip())
             sources.append(f"opener:{opener.source}")
-        if self._companion_memory_on():
+        if self._companion_style_on():
             # TASK-2725 M6: companion.resumed joins this note rather than
             # adding a second, system-prompt one.
             resumed = self.config_resolver.resolve_body(

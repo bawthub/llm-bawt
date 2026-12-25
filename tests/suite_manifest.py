@@ -223,6 +223,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_thread_auto_archive_pg.py::",
     "test_dreams_pg.py::",
     "test_computer_access_pg.py::",
+    "test_memory_update_pg.py::",
     "test_dreams_shown_pg.py::",
     "test_task_chain_pg.py::",
     "test_quota_fallback_reconcile_pg.py::",

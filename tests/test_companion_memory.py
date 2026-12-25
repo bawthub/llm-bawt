@@ -1,4 +1,4 @@
-"""TASK-2725: companion memory (companion.base, tone kept)."""
+"""TASK-2725, TASK-4089: talking like a companion, and what a bot is told of its memory."""
 
 from types import SimpleNamespace
 
@@ -22,7 +22,7 @@ class _Resolver:
 
 
 class _Bot(PromptSectionsMixin):
-    def __init__(self, *, companion, history=10, requires_memory=True, body="COMPANION v1",
+    def __init__(self, *, companion=True, memory=True, history=10, requires_memory=True, body="COMPANION v1",
                  tools=()):
         self.bot = SimpleNamespace(requires_memory=requires_memory)
         self.bot_id = "fixture"
@@ -31,7 +31,7 @@ class _Bot(PromptSectionsMixin):
         self.memory = object()
         self._ha_mode = False
         self.history_manager = SimpleNamespace(messages=[None] * history)
-        self._settings = {"companion_memory": companion}
+        self._settings = {"companion_memory": memory, "companion_style": companion}
         self._prompt_bot_type = "chat"
         self.tools = tools
 
@@ -52,8 +52,9 @@ def test_companion_base_registered_and_chat_only():
     spec = next(s for s in PROMPT_MANIFEST if s.name == "companion_base")
     assert spec.applies_to == ("chat",)
     assert "companion" in DEFAULT_PROMPT_DEFINITIONS["companion.base"].default_body().lower()
-    setting = SETTING_DEFINITIONS["companion_memory"]
-    assert setting.default is False and setting.applies_to == ("chat",)
+    for key, default in (("companion_memory", True), ("companion_style", False)):
+        setting = SETTING_DEFINITIONS[key]
+        assert setting.default is default and setting.applies_to == ("chat",)
 
 
 def test_companion_base_only_when_setting_on_and_bot_scoped():
@@ -62,7 +63,7 @@ def test_companion_base_only_when_setting_on_and_bot_scoped():
     assert section.content == "COMPANION v1"
     assert on.config_resolver.calls == [("companion.base", "bot", "fixture")]
     assert _sections(_Bot(companion=False), "_sec_companion_base") == {}
-    assert _sections(_Bot(companion=True, requires_memory=False), "_sec_companion_base") == {}
+    assert "companion_base" in _sections(_Bot(memory=False), "_sec_companion_base")
     assert _sections(_Bot(companion=True, body="  "), "_sec_companion_base") == {}
 
 
@@ -79,15 +80,17 @@ def test_summary_tone_kept_in_prompt():
 
 
 # TASK-3762: prompt text names a memory tool only on turns that have it.
-def test_companion_prompt_names_memory_tools_only_when_offered():
+def test_memory_guidance_names_its_tools_only_when_offered():
     bodies = {key: DEFAULT_PROMPT_DEFINITIONS[key].default_body()
-              for key in ("companion.base", "companion.memory_tools")}
-    without, having = _Bot(companion=True), _Bot(companion=True, tools=("companion_remember",))
+              for key in ("companion.memory_guidance", "companion.memory_tools")}
+    without, having = _Bot(companion=False), _Bot(companion=False, tools=("companion_remember",))
     without.config_resolver.bodies = having.config_resolver.bodies = bodies
-    text = _sections(without, "_sec_companion_base")["companion_base"].content
-    assert "companion_" not in text and "Never claim you saved" in text
-    text = _sections(having, "_sec_companion_base")["companion_base"].content
+    text = _sections(without, "_sec_memory_guidance")["memory_guidance"].content
+    assert text and "companion_" not in text
+    text = _sections(having, "_sec_memory_guidance")["memory_guidance"].content
     assert "companion_remember" in text and "companion_memory_search" in text
+    assert _sections(_Bot(memory=False), "_sec_memory_guidance") == {}
+    assert _sections(_Bot(requires_memory=False), "_sec_memory_guidance") == {}
 
 
 def test_recall_and_working_memory_guidance_need_their_tools():

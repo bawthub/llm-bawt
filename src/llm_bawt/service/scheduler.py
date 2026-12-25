@@ -117,8 +117,7 @@ class JobScheduler:
         # Do not consume billable occurrences into an unconsumed outbox on upgrade.
         self._prompt_sweep = prompt_sweep
         self._prompt_task: Optional[asyncio.Task] = None
-        self._dreams_task: Optional[asyncio.Task] = None
-        self._topic_reports_task: Optional[asyncio.Task] = None
+        self._night_tasks: list[asyncio.Task] = []
         # Each due job runs as its own task, so a slow one holds up only itself.
         self._running_jobs: dict[str, asyncio.Task] = {}
         self._job_slots = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
@@ -139,17 +138,23 @@ class JobScheduler:
         self._task = asyncio.create_task(self._run_loop())
         if self._prompt_sweep is not None:
             self._prompt_task = asyncio.create_task(self._run_prompt_loop(), name="prompt-scheduler")
+        from .jobs import dreams, memory_update
         from .runtime_health import start_loop
+        from .tasks import create_dreams_task, create_memory_update_task
 
-        self._dreams_task = start_loop("dreams", self._run_dreams_loop())
-        self._topic_reports_task = start_loop("topic-reports", self._run_topic_reports_loop())
+        self._night_tasks = [
+            start_loop("dreams", self._run_night_loop(
+                dreams.bots_owed_a_dream, create_dreams_task, dreams.CHECK_SECONDS)),
+            start_loop("memory-update", self._run_night_loop(
+                memory_update.bots_due, create_memory_update_task, memory_update.CHECK_SECONDS)),
+            start_loop("topic-reports", self._run_topic_reports_loop()),
+        ]
         logger.debug(f"Scheduler started (check interval: {self.check_interval}s)")
     
     async def stop(self) -> None:
         """Stop the scheduler loop gracefully."""
         self._running = False
-        tasks = [task for task in (self._task, self._prompt_task, self._dreams_task, self._topic_reports_task,
-                                   *self._running_jobs.values())
+        tasks = [task for task in (self._task, self._prompt_task, *self._night_tasks, *self._running_jobs.values())
                  if task is not None]
         for task in tasks:
             task.cancel()
@@ -183,23 +188,21 @@ class JobScheduler:
         failed = result is not None and result.status is TaskStatus.FAILED
         return (result.error or "Task failed") if failed else None
 
-    async def _run_dreams_loop(self) -> None:
-        """Dreams keep their own time; ``jobs.dreams`` says why they have no job row."""
-        from .jobs.dreams import CHECK_SECONDS, bots_owed_a_dream
+    async def _run_night_loop(self, owed, make_task, every: int) -> None:
+        """Work bots do on their own time; ``jobs.dreams`` says why it has no job row."""
         from .runtime_health import this_loop
-        from .tasks import create_dreams_task
 
         health = this_loop()
         while self._running:
             try:
-                failures = [await self._task_failure(create_dreams_task(bot_id))
-                            for bot_id in await asyncio.to_thread(bots_owed_a_dream, self.task_processor)]
+                failures = [await self._task_failure(make_task(bot_id))
+                            for bot_id in await asyncio.to_thread(owed, self.task_processor)]
                 if failure := next(filter(None, failures), None):
                     raise RuntimeError(failure)
                 health.succeeded()
             except Exception as exc:
                 health.failed(exc)
-            await asyncio.sleep(CHECK_SECONDS)
+            await asyncio.sleep(every)
 
     async def _run_topic_reports_loop(self) -> None:
         """Each report has its own time of day, and no job row for the reason dreams have none."""
@@ -610,35 +613,6 @@ class JobScheduler:
         count = len(summarizer.preview_summarizable_sessions())
         return count > 0, count
 
-    def _companion_work_waiting(self, bot_id: str) -> str | None:
-        """Why the companion memory passes should run without new messages, if they should.
-
-        Only for a bot with companion memory on: the job skips those passes
-        otherwise, so the work would never clear and the job would rerun forever.
-        """
-        if self.engine is None:
-            return None
-        from ..memory import companion_digests, companion_moments
-        from ..memory.message_store import MESSAGES_PARENT
-        from ..memory.postgresql import partition_name
-        from ..setting_definitions import setting_default
-
-        try:
-            settings = RuntimeSettingsResolver(config=self.task_processor.config, bot_id=bot_id)
-            if settings.resolve("companion_memory", False) is not True:
-                return None
-            with self.engine.connect() as conn:
-                if companion_moments.has_unread(conn, bot_id, now=datetime.now(timezone.utc)):
-                    return "Companion moments have unread turns"
-                if companion_digests.first_roll_up_due(
-                    conn, partition_name(MESSAGES_PARENT, bot_id), bot_id,
-                    keep_recent=int(settings.resolve("summary_count", setting_default("summary_count", 5))),
-                ):
-                    return "Companion digests have not been written yet"
-        except Exception as e:  # noqa: BLE001 - the gate falls back to activity only
-            logger.warning("Companion memory check failed for bot %s: %s", bot_id, e)
-        return None
-
     def _heuristic_summaries_waiting(self, bot_id: str, job_config: dict) -> bool:
         """Whether a model could still replace a stored heuristic summary."""
         if self.engine is None:
@@ -683,8 +657,6 @@ class JobScheduler:
                     return False, "No eligible sessions yet"
                 if latest_ts > last_run_at.timestamp():
                     return True, "New conversation activity detected"
-                if companion_reason := self._companion_work_waiting(job.bot_id):
-                    return True, companion_reason
                 if self._heuristic_summaries_waiting(job.bot_id, config):
                     return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
