@@ -71,3 +71,45 @@ def test_read_routes_answer(stopped_app):
     assert failed.pop("/v1/media/local-video/model") == (503, json.dumps(
         {"detail": LOCAL_VIDEO_OFF}, separators=(",", ":")))
     assert not failed
+
+
+def test_a_deleted_thread_leaves_the_list_and_can_be_restored(stopped_app, rig):
+    thread, scope = f"/v1/sessions/{rig.session_id}", {"bot_id": rig.bot, "user": rig.user}
+
+    def listed(client):
+        return [row["id"] for row in client.get("/v1/sessions", params=scope).json()["sessions"]]
+
+    with stopped_app as client:
+        assert listed(client) == [rig.session_id]
+        assert client.delete(thread, params={**scope, "user": "someone-else"}).status_code == 404
+        for _ in range(2):  # a repeated tap is not an error
+            assert client.delete(thread, params=scope).json()["deleted"] is True
+        assert listed(client) == []
+        assert client.get(thread, params=scope).status_code == 410
+        assert client.patch(thread, params=scope, json={"status": "archived"}).status_code == 200
+        assert client.get(thread, params=scope).json()["status"] == "archived"
+
+
+def test_the_queue_hold_after_stop_can_be_read_cancelled_and_resumed(stopped_app, rig):
+    from llm_bawt.delivery.store import InterBotDeliveryStore
+    from llm_bawt.delivery.user_stop_hold import open_or_extend
+
+    path = f"/v1/bots/{rig.bot}/queue-hold"
+
+    def stop():
+        with rig.engine.begin() as conn:
+            return open_or_extend(conn, rig.bot, 600)
+
+    with stopped_app as client:
+        assert client.get(path).json()["hold"] is None
+        assert client.post(f"{path}/cancel-all").status_code == 409
+        stop()
+        record, _ = InterBotDeliveryStore(rig.config).enqueue(
+            sender_bot_id="someone", target_bot_id=rig.bot, message="held",
+            payload={"messages": [{"role": "user", "content": "held"}], "bot_id": rig.bot})
+        assert [row["id"] for row in client.get(path).json()["hold"]["queued"]] == [record.id]
+        assert client.post(f"{path}/cancel-all").json()["cancelled"] == [record.id]
+        assert client.get(path).json()["hold"] is None
+        gate = stop()
+        assert client.post(f"{path}/resume").json()["released_gate_ids"] == [gate.id]
+        assert client.get(path).json()["hold"] is None
