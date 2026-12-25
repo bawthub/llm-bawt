@@ -33,7 +33,7 @@ from ..bots import BotManager, scrub_for_tts
 from ..service_urls import app_url
 from ..statuses import DELIVERY_REPLY_PENDING
 from ..utils.bot_identity import MissingBotIdentity, configured_default_bot_id
-from .task_api import NotJsonResponse, WriteUnconfirmed, api_get, api_post
+from .task_api import NOT_SENT, NotJsonResponse, WriteUnconfirmed, api_get, api_post
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +41,6 @@ PATH = VOICE_PREFIX + "/mcp"
 # How long one call may hold the assistant's turn before it says "working on it".
 ANSWER_WAIT_SECONDS = 10.0
 CHECK_SECONDS = 1.0
-# After the chat request ends, its saved reply can take a moment to appear.
-SETTLE_SECONDS = 5.0
 # The request is read to its end in the background; the turn outlives it anyway.
 STREAM_SECONDS = 600.0
 MAX_SPOKEN_CHARS = 900
@@ -72,17 +70,16 @@ class Question:
     bot: str
     message_id: str
     request: asyncio.Task | None = None  # None when asked before a restart or elsewhere
-    ended_at: float | None = None
+    refused: bool = False  # the app said no, or was never reached: safe to ask again
 
     @property
     def id(self) -> str:
         return f"{self.bot}.{self.message_id}"
 
     @property
-    def never_arrived(self) -> bool:
-        """With no saved turn: its request is over, long enough for one to show."""
-        return self.request is None or (
-            self.ended_at is not None and time.monotonic() - self.ended_at > SETTLE_SECONDS)
+    def in_doubt(self) -> bool:
+        """With no saved turn: nobody here can tell whether the message arrived."""
+        return self.request is None or self.request.done()
 
 
 def spoken(text: str) -> str:
@@ -197,16 +194,17 @@ class Chat:
                     headers={"X-LLM-Bawt-Admission-Events": "comment"},
                 ) as response:
                     if response.status_code >= 400:
+                        # A server error can follow a message it already took.
+                        question.refused = response.status_code < 500
                         logger.warning("voice question to %s refused: http %s",
                                        question.bot, response.status_code)
                         return
                     async for _ in response.aiter_bytes():
                         pass
         except (httpx.HTTPError, TimeoutError) as error:
+            question.refused = isinstance(error, NOT_SENT)
             logger.warning("voice question to %s: stream ended early (%s)",
                            question.bot, type(error).__name__)
-        finally:
-            question.ended_at = time.monotonic()
 
     async def reply(self, question: Question, user_id: str) -> dict | None:
         """The saved reply's state, or None while nothing is known of the message."""
@@ -231,12 +229,15 @@ class Chat:
             else:
                 if state is not None and state.get("status") not in DELIVERY_REPLY_PENDING:
                     return state
-                if state is None and question.never_arrived:
+                if state is None and question.refused:
                     raise Refusal("That question didn't go through. Ask it again.")
             left = deadline - time.monotonic()
             if left <= 0:
                 if unreachable:  # It may well have arrived, so don't invite a repeat.
                     raise Refusal("I can't reach your bots right now. Ask me for the answer in a minute.")
+                if state is None and question.in_doubt:
+                    raise Refusal("I can't tell whether that question got through. "
+                                  "Check the chat before asking it again.")
                 return None
             await asyncio.sleep(min(CHECK_SECONDS, left))
 

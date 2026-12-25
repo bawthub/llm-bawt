@@ -41,6 +41,8 @@ class App:
             self.asked.append(json.loads(request.content))
             if self.hold:
                 await self.hold.wait()
+            if isinstance(self.chat_status, Exception):
+                raise self.chat_status
             return httpx.Response(self.chat_status, content=b"data: [DONE]\n\n")
         mid, bot = request.url.path.rsplit("/", 1)[1], request.url.params["bot_id"]
         known = [a for a in self.asked if a["user_message_id"] == mid and a["bot_id"] == bot
@@ -55,7 +57,6 @@ class App:
 def rig(monkeypatch):
     monkeypatch.setattr(vr, "ANSWER_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(vr, "CHECK_SECONDS", 0.01)
-    monkeypatch.setattr(vr, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(vr, "BotManager", lambda config: SimpleNamespace(
         list_bots=lambda: [SimpleNamespace(slug=s, name=n) for s, n in BOTS.items()]))
     default = SimpleNamespace(slug="helper")
@@ -185,9 +186,6 @@ async def test_questions_belong_to_the_person_and_app_that_asked(rig):
 @pytest.mark.asyncio
 async def test_failures_are_said_plainly(rig):
     async with connect(rig) as c:
-        rig.app.chat_status = 503
-        assert "didn't go through" in await c.call("ask_bot", message="hi")
-        rig.app.chat_status = 200
         rig.app.replies["helper"] = {"status": "FAILED", "error": "Traceback: internal"}
         assert await c.call("ask_bot", message="hi") == "Helper couldn't answer that. The details are in the chat."
         rig.app.replies["helper"] = {"status": "FAILED", "stopped": True, "response_text": "Half"}
@@ -245,3 +243,26 @@ async def test_an_unreachable_board_is_a_sentence_not_an_error(rig, monkeypatch)
     async with connect(rig) as c:
         assert "couldn't reach the task board" in await c.call("whats_new")
         assert "may have been added" in await c.call("add_task", title="Buy filters")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome,safe", [
+    (422, True), (httpx.ConnectError("no"), True),  # Refused, or never sent.
+    (503, False), (httpx.ReadError("dropped"), False), (200, False),  # It may have been taken.
+])
+async def test_only_a_question_that_cannot_have_arrived_is_offered_again(rig, outcome, safe):
+    rig.app.chat_status = outcome
+    async with connect(rig) as c:
+        said = await c.call("ask_bot", message="hi")
+        assert ("Ask it again." in said) is safe
+        assert ("Check the chat before asking it again." in said) is not safe
+        if not safe:  # The turn shows up after all.
+            rig.app.replies["helper"] = delivered("Here.")
+            assert await c.call("get_answer") == "Helper says: Here."
+
+
+@pytest.mark.asyncio
+async def test_a_question_from_before_a_restart_is_not_offered_again(rig):
+    async with connect(rig) as c:
+        said = await c.call("get_answer", question_id="helper.00000000-0000-4000-8000-000000000000")
+    assert "Check the chat before asking it again." in said
