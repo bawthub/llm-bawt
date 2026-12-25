@@ -149,8 +149,8 @@ class Chat:
         self._recent: OrderedDict[tuple[str, str], deque[Question]] = OrderedDict()
 
     def _client(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=app_url(), timeout=timeout, transport=self._transport,
-                                 verify=shared_tls())
+        return httpx.AsyncClient(verify=shared_tls(), base_url=app_url(), timeout=timeout,
+                                 transport=self._transport)
 
     def _mine(self) -> deque[Question]:
         caller = current_oauth_caller()
