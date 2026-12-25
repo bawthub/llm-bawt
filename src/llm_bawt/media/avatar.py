@@ -36,6 +36,7 @@ AVATAR_WEBP_QUALITY = 82
 AVATAR_SOURCE_MAX_BYTES = 25 * 1024 * 1024
 
 _FETCH_TIMEOUT = 8  # socket timeout, not a whole-lookup deadline
+_MAX_REDIRECTS = 5
 
 #: The stock coordinator's ♖ has no Twemoji file (TASK-3686), so we draw our
 #: own on Twemoji's 36-unit grid, in its light grays so it reads on dark UI.
@@ -100,7 +101,37 @@ def is_fetched(avatar: str) -> bool:
 def _image_client() -> httpx.Client:
     """Reaches public addresses only, so an avatar can't read a device at home (TASK-4167)."""
     return httpx.Client(transport=public_transport(), headers=UNCOMPRESSED,
-                        timeout=_FETCH_TIMEOUT, follow_redirects=True)
+                        timeout=_FETCH_TIMEOUT)
+
+
+def _download(url: str) -> bytes | None:
+    """The picture at ``url``, or None when it isn't there or is too big.
+
+    Redirects are followed here because httpx reads and unpacks each redirect's
+    body, with no limit, when it follows them itself.
+    """
+    with _image_client() as http:
+        request = http.build_request("GET", url)
+        for _hop in range(_MAX_REDIRECTS + 1):
+            resp = http.send(request, stream=True)
+            try:
+                if resp.next_request is not None:
+                    request = resp.next_request
+                    continue
+                if resp.status_code != 200:
+                    return None
+                refuse_compressed(resp)
+                data = b""
+                for chunk in resp.iter_raw():
+                    data += chunk
+                    if len(data) > AVATAR_SOURCE_MAX_BYTES:
+                        log.warning("avatar: image at %r is over the size limit", url[:80])
+                        return None
+                return data
+            finally:
+                resp.close()
+    log.warning("avatar: image at %r redirects too many times", url[:80])
+    return None
 
 
 def _read_image_bytes(value: str) -> bytes | None:
@@ -112,17 +143,7 @@ def _read_image_bytes(value: str) -> bytes | None:
                 return base64.b64decode(payload)
             return urllib.parse.unquote_to_bytes(payload)
         if is_fetched(value):
-            with _image_client() as http, http.stream("GET", value) as resp:
-                if resp.status_code != 200:
-                    return None
-                refuse_compressed(resp)
-                data = b""
-                for chunk in resp.iter_raw():
-                    data += chunk
-                    if len(data) > AVATAR_SOURCE_MAX_BYTES:
-                        log.warning("avatar: image at %r is over the size limit", value[:80])
-                        return None
-                return data
+            return _download(value)
     except Exception as e:
         log.warning("avatar: image fetch failed for %r: %s", value[:80], e)
     return None

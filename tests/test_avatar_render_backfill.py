@@ -76,6 +76,14 @@ def picture_host(monkeypatch):
     """A local picture server; ``trust()`` lets the public-address check pass."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
+            if self.path in ("/moved.png", "/loop.png"):
+                self.send_response(302)
+                self.send_header("Location", "/ok.png" if self.path == "/moved.png" else "/loop.png")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", "1000000000")
+                self.end_headers()
+                self.wfile.write(b"not gzip, and shorter than promised")
+                return
             body = b"x" * (1000 if self.path == "/big.png" else 10)
             self.send_response(200)
             if self.path == "/packed.png":
@@ -112,6 +120,14 @@ def test_a_compressed_picture_is_never_unpacked(picture_host):
     base, trust = picture_host
     trust()
     assert avatar._read_image_bytes(f"{base}/packed.png") is None
+
+
+def test_a_redirect_is_followed_without_reading_its_body(picture_host):
+    """TASK-4167: the body here can't be read or unpacked, so reading it fails."""
+    base, trust = picture_host
+    trust()
+    assert avatar._read_image_bytes(f"{base}/moved.png") == b"x" * 10
+    assert avatar._read_image_bytes(f"{base}/loop.png") is None
 
 
 def test_an_avatar_address_on_the_home_network_is_never_requested(picture_host, monkeypatch):
