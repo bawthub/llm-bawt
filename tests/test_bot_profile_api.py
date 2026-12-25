@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 
-from llm_bawt.bot_access import TrustedCaller
-from llm_bawt.mcp_server import bot_access_identity
 from llm_bawt.mcp_server import bot_profile_api as api
 from llm_bawt.mcp_server import self_model_tools, self_tools, task_association
-from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
+from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, mint_task_turn_context
 
 PROFILE = {"slug": "sample", "endpoint_id": 1, "default_model": "a", "harness": "chat",
            "system_prompt": "old prompt"}
@@ -30,10 +30,12 @@ def app(monkeypatch):
                         lambda **_: client(transport=httpx.MockTransport(handle)))
     handle.reply = httpx.Response(200, json=PROFILE)
     handle.seen = seen
-    # The self tools write only for the bot whose turn this is.
-    monkeypatch.setattr(bot_access_identity, "trusted_caller",
-                        lambda: TrustedCaller("sample", "user_a", "turn"))
-    binding = task_association.set_current_task_turn_capability("fixture-capability")
+    monkeypatch.setenv("LLM_BAWT_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr("llm_bawt.service.providers.crypto._fernet", None)
+    handle.capability = mint_task_turn_context(
+        session_id=str(uuid.uuid4()), turn_id=f"turn-{uuid.uuid4().hex}", trigger_message_id=str(uuid.uuid4()),
+        bot_id="sample", user_id="sam")
+    binding = task_association.set_current_task_turn_capability(handle.capability)
     yield handle
     task_association.reset_current_task_turn_capability(binding)
 
@@ -46,7 +48,7 @@ def _body(request: httpx.Request) -> dict:
 def test_the_signed_turn_is_forwarded_so_the_route_records_the_bot(app):
     """TASK-1610: the route derives ``bot:<id>`` from this header, not the body."""
     asyncio.run(api.request_profile("PATCH", "sample", {"description": "x"}))
-    assert app.seen[0].headers[TASK_TURN_CONTEXT_HEADER] == "fixture-capability"
+    assert app.seen[0].headers[TASK_TURN_CONTEXT_HEADER] == app.capability
 
 
 def test_self_tools_write_signed_and_pinned_to_what_they_read(app, monkeypatch):
@@ -60,7 +62,7 @@ def test_self_tools_write_signed_and_pinned_to_what_they_read(app, monkeypatch):
         {"system_prompt": "new prompt", "expected_fields": {"system_prompt": "old prompt"}},
         {"endpoint_id": 2, "expected_fields": {"endpoint_id": 1}},
     ]
-    assert {r.headers[TASK_TURN_CONTEXT_HEADER] for r in writes} == {"fixture-capability"}
+    assert {r.headers[TASK_TURN_CONTEXT_HEADER] for r in writes} == {app.capability}
 
 
 def test_a_conflicting_edit_says_so_without_echoing_the_other_prompt(app):
