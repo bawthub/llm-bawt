@@ -86,6 +86,19 @@ def new_asset_id() -> str:
 # ---------------------------------------------------------------------------
 
 
+#: The library's rows changed: ``{change: "added"|"removed", item}`` with the item
+#: as ``GET /v1/uploads`` lists it, so windows edit their list without a refetch.
+LIBRARY_EVENT = "media_library_changed"
+
+
+def is_listed(row: Any) -> bool:
+    """Whether the library shows this row; :meth:`MediaAssetStore.browse` in Python.
+
+    A private bot's or private session's file is listed for nobody.
+    """
+    return not row.get("private_bot_id") and not (row.get("storage_key") or "").startswith(PRIVATE_PREFIX)
+
+
 class MediaAssetStore:
     """CRUD operations for the ``media_assets`` table.
 
@@ -93,12 +106,26 @@ class MediaAssetStore:
     every Store via ``get_shared_engine`` so this is cheap.
     """
 
+    config: Config | None = None
+
     def __init__(self, config: Config):
+        self.config = config
         self.engine = get_shared_engine(config)
         if self.engine is None:
             logger.warning(
                 "MediaAssetStore initialized with no engine — Postgres credentials missing"
             )
+
+    def _announce(self, change: str, row: Any) -> None:
+        """Tell open windows about a committed row, unless the library hides it."""
+        if not is_listed(row):
+            return
+        from ..redis_clients import publish_ui_event
+        from .serializers import asset_row_to_library_item
+
+        # Every signed-in user sees the whole library, so this goes to all of them.
+        publish_ui_event("system", "__config__", {
+            "_type": LIBRARY_EVENT, "change": change, "item": asset_row_to_library_item(row)}, self.config)
 
     # ------------------------------------------------------------------
     # Insert
@@ -190,6 +217,7 @@ class MediaAssetStore:
             row = conn.execute(insert_sql, params).mappings().first()
             conn.commit()
         if row:
+            self._announce("added", row)
             return dict(row)
         # A concurrent upload of the same bytes inserted first; return its row.
         existing = self.reuse(sha256)
@@ -219,10 +247,14 @@ class MediaAssetStore:
                     size_bytes = EXCLUDED.size_bytes, filename = EXCLUDED.filename,
                     source = EXCLUDED.source, owner_user_id = EXCLUDED.owner_user_id,
                     expires_at = NULL
-                RETURNING *
+                RETURNING *, (xmax = 0) AS inserted
             """), {"id": new_asset_id(), "storage_key": storage_key, **metadata}).mappings().one()
             write_blob()
-            return dict(row)
+        saved = dict(row)
+        # New bytes in an existing slot keep its place in the library.
+        if saved.pop("inserted", False):
+            self._announce("added", saved)
+        return saved
 
     # ------------------------------------------------------------------
     # Query
@@ -372,11 +404,14 @@ class MediaAssetStore:
         """Hard-delete a row. Caller is responsible for removing the
         on-disk blob first (see :class:`MediaStorage`). Returns True if a
         row was removed."""
-        sql = text(f"DELETE FROM {TABLE_NAME} WHERE id = :id")
+        sql = text(f"DELETE FROM {TABLE_NAME} WHERE id = :id RETURNING *")
         with self.engine.connect() as conn:
-            result = conn.execute(sql, {"id": asset_id})
+            row = conn.execute(sql, {"id": asset_id}).mappings().first()
             conn.commit()
-            return result.rowcount > 0
+        if row is None:
+            return False
+        self._announce("removed", row)
+        return True
 
 
 # ---------------------------------------------------------------------------

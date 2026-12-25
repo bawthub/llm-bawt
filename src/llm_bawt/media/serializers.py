@@ -182,6 +182,18 @@ def asset_row_to_attachment_dict(row: dict[str, Any]) -> dict:
     )
 
 
+def asset_row_to_library_item(row: Any) -> dict[str, Any]:
+    """One entry of the media library, in ``GET /v1/uploads`` and its live event."""
+    created = row["created_at"]
+    return {
+        **asset_row_to_attachment_dict(row),
+        "source": row["source"], "owner_user_id": row.get("owner_user_id"),
+        "created_at": created.isoformat() if hasattr(created, "isoformat") else created,
+        "storage_key": row.get("storage_key"),
+        "public_url": public_urls(row["id"], row.get("kind") or "image").get("url"),
+    }
+
+
 def _abs_url(path: str, origin: str) -> str:
     """Prefix a relative ``/v1/uploads/...`` path with ``origin``.
 

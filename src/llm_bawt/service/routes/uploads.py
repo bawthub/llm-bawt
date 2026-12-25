@@ -577,7 +577,7 @@ def list_assets(
     A signed-in person sees their own files and those with no owner.
     No S3 credentials or raw blob listing are exposed.
     """
-    from ...media.serializers import asset_row_to_attachment_dict, public_urls
+    from ...media.serializers import asset_row_to_library_item
 
     store = _store()
     if store.db is None or getattr(store.db, "engine", None) is None:
@@ -588,13 +588,7 @@ def list_assets(
         raise HTTPException(status_code=422, detail="'since' must be before 'until'")
     page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
                            since=since, until=until, owner=signed_in)
-    page["items"] = [
-        {**asset_row_to_attachment_dict(row),
-         "source": row["source"], "owner_user_id": row.get("owner_user_id"),
-         "created_at": row["created_at"], "storage_key": row.get("storage_key"),
-         "public_url": public_urls(row["id"], row.get("kind") or "image").get("url")}
-        for row in page["items"]
-    ]
+    page["items"] = [asset_row_to_library_item(row) for row in page["items"]]
     return page
 
 
