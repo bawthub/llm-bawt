@@ -43,6 +43,12 @@ ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_res
 # importing Pillow-backed code.
 ALLOWED_KINDS = ("image", "file")
 
+#: ``storage_key`` prefix of a private session's own files,
+#: ``private/<session_id>/<asset_id>`` (TASK-4167). They are never listed,
+#: captioned or shared, and are deleted when the session ends
+#: (``sessions/private_media.py``).
+PRIVATE_PREFIX = "private/"
+
 # ---------------------------------------------------------------------------
 # ID generation
 # ---------------------------------------------------------------------------
@@ -181,7 +187,8 @@ class MediaAssetStore:
             "expires_at": expires_at,
             # TASK-3611: new images queue for a caption (media.captioner).
             "caption_status": ("pending" if kind == "image" and source != "tts_response"
-                               and not private_bot_id else None),
+                               and not private_bot_id
+                               and not (storage_key or "").startswith(PRIVATE_PREFIX) else None),
             "private_bot_id": private_bot_id,
         }
         with self.engine.connect() as conn:
@@ -275,6 +282,24 @@ class MediaAssetStore:
             row = conn.execute(sql, {"sha": sha256}).mappings().first()
             return dict(row) if row else None
 
+    @store_errors("look up the file")
+    def private_copy(self, session_id: str, sha256: str) -> dict[str, Any] | None:
+        """The asset holding these bytes for one private session, or None."""
+        sql = text(f"SELECT * FROM {TABLE_NAME} WHERE sha256 = :sha AND storage_key LIKE :prefix "
+                   "ORDER BY id LIMIT 1")
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                sql, {"sha": sha256, "prefix": f"{PRIVATE_PREFIX}{session_id}/%"}).mappings().first()
+            return dict(row) if row else None
+
+    @store_errors("list the files")
+    def private_assets(self) -> list[dict[str, Any]]:
+        """Every private session's files, for the sweep that ends them."""
+        sql = text(f"SELECT id, storage_key, source, created_at FROM {TABLE_NAME} "
+                   "WHERE storage_key LIKE :prefix ORDER BY id")
+        with self.engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql, {"prefix": PRIVATE_PREFIX + "%"}).mappings()]
+
     @store_errors("list the files")
     def browse(
         self, *, q: str = "", kind: str | None = None,
@@ -287,7 +312,7 @@ class MediaAssetStore:
         SQL LIKE wildcards searchable. An image description matches when it holds
         every word of ``q``, in any order. Stable ordering breaks timestamp ties.
         ``since`` is inclusive and ``until`` exclusive, so adjacent ranges
-        never share an asset.
+        never share an asset. A private session's files are never listed.
         """
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Invalid pagination")
@@ -297,8 +322,9 @@ class MediaAssetStore:
             raise ValueError("Invalid asset kind")
         if source is not None and source not in ALLOWED_SOURCES:
             raise ValueError("Invalid asset source")
-        clauses = ["private_bot_id IS NULL"]
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        clauses = ["private_bot_id IS NULL",
+                   "(storage_key IS NULL OR storage_key NOT LIKE :private)"]
+        params: dict[str, Any] = {"limit": limit, "offset": offset, "private": PRIVATE_PREFIX + "%"}
         if q.strip():
             def like(column: str, name: str, needle: str) -> str:
                 escaped = needle.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")

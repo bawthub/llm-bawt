@@ -116,6 +116,35 @@ def test_upload_data_url_returns_canonical_envelope(monkeypatch) -> None:
     assert captured["headers"] == {"X-Entity-Id": "operator"}
     assert captured["json"]["filename"] == "image-toolu_shot.png"
 
+    asyncio.run(bridge._upload_data_url(
+        "data:image/png;base64,aW1hZ2U=", "operator", "toolu_shot", "loopy", "private-1"
+    ))
+    assert captured["params"] == {
+        "source": "agent_attachment", "made_by": "loopy", "session_id": "private-1"}
+
+
+def test_a_private_sessions_screenshot_is_uploaded_as_its_own() -> None:
+    bridge = _bridge()
+    sessions: list[str | None] = []
+
+    async def persist(content, session_key, tool_use_id, private_session=None):
+        sessions.append(private_session)
+        return []  # a failed first upload is tried again at TOOL_END
+
+    bridge._persist_screenshot_artifacts = persist  # type: ignore[method-assign]
+    bridge._publish_event = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    cached: dict[str, list[dict]] = {}
+    hook = bridge._make_post_tool_use_hook(
+        session_key="loopy:operator", screenshot_artifacts_by_tool_use_id=cached, private_session="private-1")
+    asyncio.run(hook(_hook_input(), "toolu_shot", {"signal": None}))
+    asyncio.run(bridge._on_user_message_tool_results(
+        UserMessage(content=[ToolResultBlock(
+            tool_use_id="toolu_shot", content=_hook_input()["tool_response"]["content"])]),
+        request_id="req", session_key="loopy:operator", seq=0,
+        tool_names_by_id={"toolu_shot": "mcp__playwright__browser_take_screenshot"},
+        turn_screenshot_assets=[], screenshot_artifacts_by_tool_use_id=cached, private_session="private-1"))
+    assert sessions == ["private-1", "private-1"]
+
 
 def test_upload_data_url_rejects_response_without_asset_id(monkeypatch) -> None:
     bridge = _bridge()
@@ -152,7 +181,7 @@ def test_post_tool_hook_returns_curlable_urls_and_preserves_output() -> None:
     artifacts_by_tool: dict[str, list[dict]] = {}
     uploads: list[tuple[list, str, str | None]] = []
 
-    async def persist(content, session_key, tool_use_id):
+    async def persist(content, session_key, tool_use_id, private_session=None):
         uploads.append((content, session_key, tool_use_id))
         return [_artifact()]
 
@@ -182,7 +211,7 @@ def test_post_tool_hook_returns_curlable_urls_and_preserves_output() -> None:
 def test_post_tool_hook_failure_is_model_visible_without_fake_urls() -> None:
     bridge = _bridge()
 
-    async def persist(content, session_key, tool_use_id):
+    async def persist(content, session_key, tool_use_id, private_session=None):
         return []
 
     bridge._persist_screenshot_artifacts = persist  # type: ignore[method-assign]
@@ -222,7 +251,7 @@ def test_tool_end_reuses_cached_upload_and_deduplicates_turn_refs() -> None:
     uploads = 0
     published: list[dict] = []
 
-    async def persist(content, session_key, tool_use_id):
+    async def persist(content, session_key, tool_use_id, private_session=None):
         nonlocal uploads
         uploads += 1
         return [_artifact("ma_unexpected")]
@@ -263,7 +292,7 @@ def test_tool_end_retries_after_post_tool_upload_failure() -> None:
     bridge = _bridge()
     uploads = 0
 
-    async def persist(content, session_key, tool_use_id):
+    async def persist(content, session_key, tool_use_id, private_session=None):
         nonlocal uploads
         uploads += 1
         return [_artifact()]

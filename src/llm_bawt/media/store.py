@@ -97,7 +97,7 @@ from .asset_kinds import (  # noqa: F401  (constants re-exported for back-compat
     normalize_mime,
     shard_key,
 )
-from .assets import MediaAsset, MediaAssetStore, new_asset_id
+from .assets import PRIVATE_PREFIX, MediaAsset, MediaAssetStore, new_asset_id
 
 # NFS ESTALE helpers + the blob-backend abstraction are canonical in
 # ``object_store``. We re-export the helpers here for back-compat — older
@@ -167,15 +167,21 @@ class MediaRegistryUnavailable(BlobBackendUnavailable):
 # ---------------------------------------------------------------------------
 
 
-#: ``storage_key`` prefixes. A named slot's bytes can be replaced; a library
-#: item's never change. Cleanup and dedup skip every row with a storage key.
+#: ``storage_key`` prefixes (with ``PRIVATE_PREFIX``). A named slot's bytes can
+#: be replaced; a library item's or private file's never change. Cleanup and
+#: dedup skip every row with a storage key.
 NAMED_PREFIX = "named/"
 LIBRARY_PREFIX = "library/"
 
 
 def is_mutable(storage_key: str | None) -> bool:
     """Whether the bytes behind this asset can be replaced in place."""
-    return bool(storage_key) and not storage_key.startswith(LIBRARY_PREFIX)
+    return bool(storage_key) and not storage_key.startswith((LIBRARY_PREFIX, PRIVATE_PREFIX))
+
+
+def is_private(storage_key: str | None) -> bool:
+    """Whether this asset belongs to a private session and ends with it."""
+    return (storage_key or "").startswith(PRIVATE_PREFIX)
 
 
 def _row_blob_key(row: dict, variant: str) -> str:
@@ -257,15 +263,20 @@ class MediaStore:
         kind: AssetKind | str | None = None,
         replace_key: str | None = None,
         private_bot_id: str | None = None,
+        private_session: str | None = None,
     ) -> MediaAsset:
         """Prepare, deduplicate, and persist an upload of any kind.
+
+        ``private_session`` keeps the file as that private session's own copy:
+        shared with nothing outside it and deleted when it ends.
 
         ``replace_key`` explicitly opts file uploads into one mutable named slot:
         successive uploads replace its bytes and reuse its asset ID/row. Callers
         must serialize usage (including consumers); normal uploads stay immutable.
 
         ``private_bot_id`` keeps a private bot's picture to that bot: its own
-        row and blobs, whoever else stored the same bytes.
+        row and blobs, whoever else stored the same bytes. With both, the
+        picture is that bot's and still ends with the session.
 
         ``kind`` defaults to :func:`kind_for_mime` — the four Pillow-safe
         image MIMEs take the normalising image pipeline, everything else is
@@ -285,6 +296,21 @@ class MediaStore:
             )
         self._check_registry()
         strategy = self._resolve_kind(kind, original_mime)
+        if private_session:
+            if replace_key is not None:
+                raise ValueError("A private session's file can't fill a named slot")
+            if self.db is None:
+                raise MediaRegistryUnavailable()
+            prepared = strategy.prepare(raw_bytes, original_mime)
+            if private_bot_id:
+                prepared = strategy.owned_by(prepared, private_bot_id)
+            existing = self.db.private_copy(private_session, prepared.sha256)
+            if existing is not None:
+                return _row_to_asset(existing)
+            return self._store_own_copy(
+                prepared, strategy, original_mime, f"{PRIVATE_PREFIX}{private_session}/",
+                source=source, owner_user_id=owner_user_id, filename=filename, expires_at=expires_at,
+                private_bot_id=private_bot_id)
         if replace_key is not None:
             # Internal opt-in, never accepted from the public upload route.
             # Namespace prevents overwriting immutable content-addressed blobs.
@@ -410,8 +436,13 @@ class MediaStore:
             raise MediaRegistryUnavailable()
         kind = kind_for_mime(mime_type)
         prepared = (FULL_SIZE_IMAGE_KIND if kind is IMAGE_KIND else kind).prepare(raw_bytes, mime_type)
+        return self._store_own_copy(prepared, kind, mime_type, LIBRARY_PREFIX,
+                                    source="chat_upload", owner_user_id=owner_user_id, filename=filename)
+
+    def _store_own_copy(self, prepared, kind: AssetKind, original_mime: str, prefix: str, **fields) -> MediaAsset:
+        """Store an asset that owns its bytes, at ``<prefix><asset_id>``."""
         asset_id = new_asset_id()
-        location = {"storage_key": LIBRARY_PREFIX + asset_id}
+        location = {"storage_key": prefix + asset_id}
         written: list[str] = []
         try:
             for blob in prepared.blobs:
@@ -420,9 +451,8 @@ class MediaStore:
                 self.backend.put(key, blob.data, blob.mime)
             return _row_to_asset(self.db.insert(
                 asset_id=asset_id, sha256=prepared.sha256, mime_type=prepared.mime_type,
-                original_mime_type=normalize_mime(mime_type) or None, size_bytes=prepared.size_bytes,
-                width=prepared.width, height=prepared.height, source="chat_upload",
-                owner_user_id=owner_user_id, kind=kind.name, filename=filename, **location,
+                original_mime_type=normalize_mime(original_mime) or None, size_bytes=prepared.size_bytes,
+                width=prepared.width, height=prepared.height, kind=kind.name, **location, **fields,
             ))
         except Exception:
             # No row points at these, so nothing else would ever remove them.
@@ -430,7 +460,7 @@ class MediaStore:
                 try:
                     self.backend.delete(key)
                 except Exception as error:
-                    logger.warning("could not remove unsaved library blob %s: %s", key, error)
+                    logger.warning("could not remove unsaved blob %s: %s", key, error)
             raise
 
     def upload_file(
@@ -442,6 +472,7 @@ class MediaStore:
         *,
         filename: Optional[str] = None,
         expires_at: Optional[datetime] = None,
+        private_session: str | None = None,
     ) -> MediaAsset:
         """Store bytes verbatim as a ``file`` asset regardless of MIME (TASK-847)."""
         return self.upload(
@@ -452,6 +483,7 @@ class MediaStore:
             expires_at,
             filename=filename,
             kind=FILE_KIND,
+            private_session=private_session,
         )
 
     # ------------------------------------------------------------------

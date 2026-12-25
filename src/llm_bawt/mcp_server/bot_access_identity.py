@@ -18,18 +18,21 @@ _raw_turn_capability: ContextVar[str | None] = ContextVar("mcp_raw_turn_capabili
 local_model_turn: ContextVar[bool] = ContextVar("mcp_local_model_turn", default=False)
 
 
-def _current_turn(bot_id: str, user_id: str | None):
-    """The calling turn, if this call carries one for that bot/user."""
+def calling_turn():
+    """The turn this call carries, or None. Raises when its proof doesn't open."""
     raw = _raw_turn_capability.get()
     if raw is None:
         raw = current_task_turn_capability()
-    if raw is None:
-        return None
+    return None if raw is None else open_task_turn_context(raw)
+
+
+def _current_turn(bot_id: str, user_id: str | None):
+    """The calling turn, if this call carries one for that bot/user."""
     try:
-        turn = open_task_turn_context(raw)
+        turn = calling_turn()
     except Exception:
         return None
-    return turn if turn.bot_id == bot_id and turn.user_id == user_id else None
+    return turn if turn and turn.bot_id == bot_id and turn.user_id == user_id else None
 
 
 def current_turn_id(bot_id: str, user_id: str | None) -> str | None:

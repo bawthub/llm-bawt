@@ -6,7 +6,7 @@ import asyncio
 
 from agent_bridge.events import AgentEventKind
 from codex_bridge.bridge import CodexBridge
-from codex_bridge.event_ops import TURN_IMAGES_KEY
+from codex_bridge.event_ops import PRIVATE_SESSION_KEY, TURN_IMAGES_KEY
 
 
 def _bridge(upload_ids: list[str | None]) -> CodexBridge:
@@ -19,7 +19,7 @@ def _bridge(upload_ids: list[str | None]) -> CodexBridge:
     bridge._publish_run_event_with_changed_file = lambda request_id, event: bridge.emitted.append(event)
     ids = iter(upload_ids)
 
-    async def upload(data_url, user_id, tool_use_id, bot_id=""):
+    async def upload(data_url, user_id, tool_use_id, bot_id="", private_session=None):
         bridge.uploads.append((data_url[:22], user_id, tool_use_id))
         asset_id = next(ids)
         return {"asset_id": asset_id} if asset_id else None
@@ -87,7 +87,7 @@ def test_code_mode_json_wrapped_image_is_unwrapped_and_base64_stripped():
     item = {"type": "mcpToolCall", "id": "w", "tool": "browser_take_screenshot",
             "result": {"content": [{"type": "text", "text": json.dumps(inner)}]}}
 
-    async def upload(data_url, user_id, tool_use_id, bot_id=""):
+    async def upload(data_url, user_id, tool_use_id, bot_id="", private_session=None):
         return {"asset_id": "ma_w", "urls": {"original": "/v1/uploads/ma_w"}}
 
     bridge = _bridge([])
@@ -100,6 +100,20 @@ def test_code_mode_json_wrapped_image_is_unwrapped_and_base64_stripped():
     assert big[:200] not in (event.tool_result or "")
     assert big[:200] not in json.dumps(published.get("tool_result_payload"))
     assert "http://app:8642/v1/uploads/ma_w" in json.dumps(published.get("tool_result_payload"))
+
+
+def test_a_private_sessions_image_is_uploaded_as_its_own():
+    sessions = []
+
+    async def upload(data_url, user_id, tool_use_id, bot_id="", private_session=None):
+        sessions.append(private_session)
+        return {"asset_id": "ma_p"}
+
+    bridge = _bridge([])
+    bridge._upload_data_url = upload
+    _complete(bridge, _item("a"), {PRIVATE_SESSION_KEY: "private-1"})
+    _complete(bridge, _item("b"), {})
+    assert sessions == ["private-1", None]
 
 
 def test_sdk_model_result_is_dumped_before_extraction():

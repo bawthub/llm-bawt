@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..sessions.persistence import is_private_session
 from .agent_turn_files import (
     bound_turn_bytes, missing_attachments, stored_files, take_private_files, takes_files)
 from .chat_turn_files import refused_private_files
@@ -32,9 +33,11 @@ class TurnAttachments:
     async def resolve(cls, request: Any, *, client: Any, bot_id: str, user_id: str,
                       log: Any, prepare: Any = prepare_stream_request_attachments) -> TurnAttachments:
         # TASK-3360: a private bot's attachments arrive inline and are never stored.
+        # The same goes for inline ones in a private session (TASK-4167).
         # Text-only turns skip the tag read (TASK-3379: keeps the hot path's SQL flat).
-        private = requests_no_store(request) or (
-            has_attachments(request) and await asyncio.to_thread(bot_is_private, bot_id))
+        private = requests_no_store(request) or (has_attachments(request) and (
+            await asyncio.to_thread(is_private_session, getattr(request, "session_id", None))
+            or await asyncio.to_thread(bot_is_private, bot_id)))
         turn = cls(*await prepare(
             request, user_id=user_id, log=log, **({"private": True} if private else {}),
         ))

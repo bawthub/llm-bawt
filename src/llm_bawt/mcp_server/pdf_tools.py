@@ -143,17 +143,22 @@ def _cached(key: str) -> dict[str, Any] | None:
 def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str | None) -> dict[str, Any]:
     from llm_bawt.media import get_media_store
 
+    from .turn_user import current_private_session
+
     store = get_media_store()
+    private_session = current_private_session()
     figures: list[dict[str, Any]] = []
     for index, figure in enumerate(result.get("figures") or [], start=1):
         entry: dict[str, Any] = {"index": index, "page": figure.get("page"), "caption": figure.get("caption")}
         if figure.get("png_base64"):
-            asset = store.upload(base64.b64decode(figure["png_base64"]), "image/png", _SOURCE, owner)
+            asset = store.upload(base64.b64decode(figure["png_base64"]), "image/png", _SOURCE, owner,
+                                 private_session=private_session)
             entry.update(_links(asset.id, "image"))
         figures.append(entry)
 
     markdown = _link_figures(result.get("markdown") or "", result.get("figure_mark") or "", figures)
-    md_asset = store.upload_file(markdown.encode("utf-8"), "text/markdown", _SOURCE, owner, filename=filename)
+    md_asset = store.upload_file(markdown.encode("utf-8"), "text/markdown", _SOURCE, owner, filename=filename,
+                                 private_session=private_session)
     manifest = {
         "markdown": {**_links(md_asset.id, "file"), "chars": len(markdown)},
         "figures": figures,
@@ -164,8 +169,9 @@ def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str
         "errors": result.get("errors") or [],
         "converted_at": time.time(),
     }
-    store.upload(json.dumps(manifest).encode("utf-8"), "application/json", _SOURCE, owner,
-                 kind="file", filename="pdf-convert-manifest.json", replace_key=key)
+    if not private_session:  # a private result ends with its session, so it is never reused
+        store.upload(json.dumps(manifest).encode("utf-8"), "application/json", _SOURCE, owner,
+                     kind="file", filename="pdf-convert-manifest.json", replace_key=key)
     return manifest
 
 

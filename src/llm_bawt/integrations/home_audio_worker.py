@@ -99,6 +99,7 @@ class HomeAudioWorker:
 
     async def _perform(self, owner: str, job: dict):
         from llm_bawt.media import get_media_store
+        from llm_bawt.media.store import is_mutable
 
         settings = await asyncio.to_thread(HomeAudioSettings.load, self.config)
         request = job["request"]
@@ -110,7 +111,7 @@ class HomeAudioWorker:
             asset_id = request.get("asset_id")
             if asset_id:
                 source_asset = await asyncio.to_thread(store.stat, asset_id)
-                if source_asset is not None and source_asset.storage_key:
+                if source_asset is not None and is_mutable(source_asset.storage_key):
                     raise ValueError("Playback slots are replaceable, not saved clips; enqueue text or a speech_generate asset")
                 raw, mime = await asyncio.to_thread(store.read_variant, asset_id, "original")
                 if mime not in {"audio/wav", "audio/x-wav"}:

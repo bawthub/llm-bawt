@@ -253,6 +253,7 @@ class SendAttempt:
                 worker_liveness=self._workers,
                 remote_mcp=req.remote_mcp,
                 screenshot_artifacts_by_tool_use_id=turn.screenshot_artifacts,
+                private_session=req.private_session,
             ),
             stderr=self._log_stderr,
             task_turn_capability=req.task_turn_capability,
@@ -515,6 +516,7 @@ class SendAttempt:
             screenshot_artifacts_by_tool_use_id=turn.screenshot_artifacts,
             usage_ledger=self._subagents,
             liveness=self._workers,
+            private_session=self.req.private_session,
         )
         # The watchdog observed this message before returning it, so
         # active_tools is current.

@@ -5,7 +5,7 @@ from __future__ import annotations
 from llm_bawt.bot_access import BotAccessError
 
 from ..default_user import default_user_id
-from .bot_access_identity import matching_caller
+from .bot_access_identity import calling_turn, matching_caller
 
 
 def current_user_id() -> str:
@@ -19,6 +19,17 @@ def current_user_id() -> str:
     except BotAccessError:
         caller = None
     return (caller.user_id if caller else None) or default_user_id()
+
+
+def current_private_session() -> str | None:
+    """The private session the calling turn runs in, whose files must end with
+    it (TASK-4167). None for an ordinary turn or a client without one. Raises
+    when it can't be told, so nothing is stored by mistake. Blocking.
+    """
+    from llm_bawt.sessions.private_media import private_session_of
+
+    context = calling_turn()
+    return private_session_of(context) if context is not None else None
 
 
 def resolve_user_id(user_id: str | None) -> str:

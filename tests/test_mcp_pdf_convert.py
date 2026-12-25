@@ -57,11 +57,12 @@ class FakeStore:
             raise FileNotFoundError(asset_id)
         return self.blobs[asset_id], self.rows[asset_id]["mime_type"]
 
-    def upload(self, raw, mime, source, owner, expires_at=None, *, filename=None, kind=None, replace_key=None):
+    def upload(self, raw, mime, source, owner, expires_at=None, *, filename=None, kind=None, replace_key=None,
+               private_session=None):
         assert source == "tool_generated"
         return self._add(raw, mime, filename=filename, storage_key=f"named/{replace_key}" if replace_key else None)
 
-    def upload_file(self, raw, mime, source, owner, *, filename=None, expires_at=None):
+    def upload_file(self, raw, mime, source, owner, *, filename=None, expires_at=None, private_session=None):
         return self._add(raw, mime, filename=filename)
 
 
@@ -118,6 +119,17 @@ def test_converts_stores_links_and_then_hits_the_cache(store, converter):
     assert converter == [pdf_tools.DEFAULT_MAX_PAGES]
     assert second["cached"] is True
     assert second["markdown"] == first["markdown"] and second["figures"] == first["figures"]
+
+
+def test_a_private_sessions_result_is_its_own_and_never_reused(store, converter, monkeypatch):
+    monkeypatch.setattr("llm_bawt.mcp_server.turn_user.current_private_session", lambda: "private-1")
+    uploads = []
+    for name in ("upload", "upload_file"):
+        real = getattr(store, name)
+        monkeypatch.setattr(store, name, lambda *a, _real=real, **k: uploads.append(k) or _real(*a, **k))
+    for _ in range(2):
+        assert asyncio.run(pdf_tools.pdf_convert(SOURCE))["cached"] is False
+    assert len(uploads) == 4 and all(k["private_session"] == "private-1" for k in uploads)
 
 
 def test_text_from_returns_the_markdown_in_chunks(store, converter, monkeypatch):

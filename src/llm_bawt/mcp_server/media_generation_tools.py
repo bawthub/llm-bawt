@@ -36,7 +36,7 @@ from mcp.server.mcpserver import Image
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media import get_media_store
-from llm_bawt.mcp_server.turn_user import resolve_user_id
+from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_id
 from llm_bawt.media import availability
 from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.generation_service import MediaGenerationService
@@ -165,6 +165,7 @@ async def generate_image(
     # Resolve the owner before generating, so a missing user never discards output.
     try:
         owner = await asyncio.to_thread(resolve_user_id, user_id)
+        private_session = await asyncio.to_thread(current_private_session)
     except ValueError as e:
         return [{"error": str(e)}]
     store = await asyncio.to_thread(get_media_store)
@@ -237,6 +238,7 @@ async def generate_image(
             source=_SOURCE,
             owner_user_id=owner,
             private_bot_id=private_bot_id,
+            private_session=private_session,
         )
     except Exception as e:
         logger.exception("generate_image: media store upload failed")

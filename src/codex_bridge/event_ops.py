@@ -22,6 +22,8 @@ logger = logging.getLogger("codex_bridge.bridge")
 
 #: item_buffers key collecting the turn's persisted image refs (TASK-1324).
 TURN_IMAGES_KEY = "__turn_images__"
+#: item_buffers key naming the turn's private session, when it has one.
+PRIVATE_SESSION_KEY = "__private_session__"
 
 
 class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
@@ -654,7 +656,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             content = inner
         try:
             artifacts = await self._persist_screenshot_artifacts(
-                content, session_key, item_id or None,
+                content, session_key, item_id or None, item_buffers.get(PRIVATE_SESSION_KEY),
             )
             refs = self._artifact_refs(artifacts)
         except Exception:

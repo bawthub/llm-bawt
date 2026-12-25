@@ -10,7 +10,7 @@ from pydantic import Field
 
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
 from llm_bawt.integrations.home_audio_store import HomeAudioStore
-from llm_bawt.mcp_server.turn_user import resolve_user_id
+from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_id
 from llm_bawt.utils.config import Config
 from .registry import mcp
 from .tool_access import Access
@@ -71,6 +71,7 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
     if not text.strip():
         raise ValueError("Speech text must not be blank")
     owner = await asyncio.to_thread(resolve_user_id, user_id)  # before rendering, so no output is lost
+    private_session = await asyncio.to_thread(current_private_session)
     config = Config()
     resolved = await asyncio.to_thread(_voice, bot_id, voice)
     settings = await asyncio.to_thread(HomeAudioSettings.load, config)
@@ -79,7 +80,8 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
         raw = await client.render(text, resolved)
         asset = await asyncio.to_thread(get_media_store().upload, raw_bytes=raw,
                                        original_mime="audio/wav", source="tool_generated",
-                                       owner_user_id=owner, filename="speech.wav")
+                                       owner_user_id=owner, filename="speech.wav",
+                                       private_session=private_session)
         return {"asset_id": asset.id, "voice": resolved, "duration_seconds": wav_duration(raw),
                 # For a person: BawtHub's signed-in route, not the server's own
                 # address, which a browser can't authenticate to. The fragment

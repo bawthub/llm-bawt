@@ -119,6 +119,12 @@ class PrivatePromptStore:
                                 if isinstance(part, dict) and part.get("type") == "text")
         return content if isinstance(content, str) else None
 
+    def waiting(self, session_id: str) -> bool:
+        """Whether a message of this session is still held for its dispatch."""
+        with self._lock:
+            self._sweep()
+            return any(held[0] == session_id for held in self._held.values())
+
     def end(self, session_id: str | None) -> None:
         with self._lock:
             for key in [k for k, held in self._held.items() if held[0] == session_id]:
@@ -147,20 +153,27 @@ PRIVATE_PROMPTS = PrivatePromptStore()
 
 
 def turn_is_private(engine: Any, turn_id: str) -> bool:
-    """Whether a turn belongs to a private session: by the sink it bound, or
-    after a restart by the conversation its own row or its queue row names."""
+    """Whether a turn belongs to a private session."""
+    return private_session_of_turn(engine, turn_id) is not None
+
+
+def private_session_of_turn(engine: Any, turn_id: str) -> str | None:
+    """A turn's private session: by the sink it bound, or after a restart (or in
+    another process) by the conversation its own row or its queue row names."""
     from sqlalchemy import text
 
     from .persistence import persistence_for_turn
 
-    if persistence_for_turn(turn_id).private:
-        return True
+    sink = persistence_for_turn(turn_id)
+    if sink.private:
+        return sink.session_id
     with engine.connect() as conn:
         sessions = conn.execute(text(
             "SELECT payload_json->>'session_id' FROM inter_bot_deliveries WHERE turn_id=:id"
             " UNION SELECT CAST(request_json AS jsonb)->>'session_id' FROM turn_logs WHERE id=:id"
+            " UNION SELECT history_session_id FROM turn_logs WHERE id=:id"
         ), {"id": turn_id}).scalars().all()
-        return any(session_is_private(conn, sid) for sid in sessions)
+        return next((sid for sid in sessions if session_is_private(conn, sid)), None)
 
 
 def session_is_private(conn, session_id: str | None) -> bool:

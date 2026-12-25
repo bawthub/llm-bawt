@@ -9,7 +9,9 @@ Endpoints
         body: multipart `file=...`  OR
               application/json {"data_url": "...", "filename": "..."}
         query: ?source=chat_upload | tool_generated | agent_attachment
-        auth:  X-Entity-Id header (owner scoping)
+               &session_id=<conversation> (or the signed turn header): a
+               private conversation's files are deleted when it ends
+        auth: X-Entity-Id header (owner scoping)
         returns: asset metadata + variant URLs + public_url (see
                  ``asset_to_upload_response_dict``).
 
@@ -73,7 +75,8 @@ from ...media import (
     asset_to_upload_response_dict,
     get_media_store,
 )
-from ...media.store import is_mutable
+from ...media.store import is_mutable, is_private
+from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
 from ...media.asset_kinds import (
     IMAGE_KIND,
     IMAGE_MIME_TYPES,
@@ -195,6 +198,25 @@ def _require_entity_id(x_entity_id: Optional[str]) -> str:
             detail="X-Entity-Id header is required",
         )
     return x_entity_id.strip()
+
+
+def _private_session(session_id: Optional[str], turn_context: Optional[str]) -> Optional[str]:
+    """The private session an upload belongs to: the one it names, or the one
+    the signed turn sending it runs in (TASK-4167)."""
+    from ...sessions.persistence import is_private_session
+    from ...sessions.private_media import private_session_of
+
+    session_id = (session_id or "").strip()
+    if is_private_session(session_id):
+        return session_id
+    if not turn_context:
+        return None
+    try:
+        context = open_task_turn_context(turn_context)
+    except TaskTurnContextError as e:
+        # It can't be told whether that turn is private, so nothing is stored.
+        raise HTTPException(status_code=401, detail=str(e)) from e
+    return private_session_of(context)
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +362,12 @@ async def upload_asset(
         default=None,
         description="The bot that made this picture; a private bot's stays out of the library and other bots' reach",
     ),
+    session_id: Optional[str] = Query(
+        default=None,
+        description="Conversation the upload belongs to; a private one's files are deleted when it ends",
+    ),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
+    turn_context: Optional[str] = Header(default=None, alias=TASK_TURN_CONTEXT_HEADER),
     file: Optional[UploadFile] = File(default=None),
 ):
     """Accept an image upload via multipart or JSON-with-data-URL.
@@ -370,6 +397,7 @@ async def upload_asset(
         # stale client roster can't put a private bot's file in storage.
         if await asyncio.to_thread(bot_is_private, target_bot):
             raise HTTPException(status_code=409, detail="private_target")
+    private_session = await asyncio.to_thread(_private_session, session_id, turn_context)
 
     content_type = (request.headers.get("content-type") or "").lower()
 
@@ -442,6 +470,7 @@ async def upload_asset(
                 filename=filename,
                 kind=kind,
                 private_bot_id=private_bot_id,
+                private_session=private_session,
             )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
@@ -505,9 +534,10 @@ def _serve_variant(
     asset = store.stat(asset_id)
     etag = f'"{asset.sha256}"' if asset is not None else None
 
-    mutable = asset is not None and is_mutable(asset.storage_key)
-    cache_control = "no-store" if mutable else CACHE_CONTROL
-    if not mutable and etag and _etag_matches(if_none_match, etag):
+    # A private session's file must not outlive it in the browser's cache.
+    uncached = asset is not None and (is_mutable(asset.storage_key) or is_private(asset.storage_key))
+    cache_control = "no-store" if uncached else CACHE_CONTROL
+    if not uncached and etag and _etag_matches(if_none_match, etag):
         mime = _response_mime(asset.mime_type if variant == "original" else RESPONSE_MIME)
         disposition = "attachment" if download or normalize_mime(mime) not in INLINE_MIME_TYPES else "inline"
         return Response(
@@ -544,7 +574,7 @@ def _serve_variant(
             disposition, _display_filename(asset, mime, variant)
         ),
     }
-    if etag and not mutable:
+    if etag and not uncached:
         headers["ETag"] = etag
 
     return Response(content=data, media_type=mime, headers=headers)

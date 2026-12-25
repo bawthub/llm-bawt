@@ -40,7 +40,8 @@ def no_default_user(monkeypatch):
 
 
 @pytest.fixture
-def casey_turn(no_default_user):
+def casey_turn(no_default_user, monkeypatch):
+    monkeypatch.setattr("llm_bawt.sessions.private_prompts.private_session_of_turn", lambda _engine, _turn: None)
     # identity_only is what regular (non-agent) chat bots send.
     token = set_current_task_turn_capability(mint_task_turn_context(
         session_id=str(uuid.uuid4()), turn_id=f"turn-{uuid.uuid4().hex}", trigger_message_id=str(uuid.uuid4()),
@@ -119,8 +120,9 @@ def test_home_audio_belongs_to_the_turn_user(casey_turn, monkeypatch):
     assert store.enqueue.call_args.args[0]["user_id"] == "casey"
 
 
-@pytest.mark.parametrize("origin", ["", "https://app.example.test"])
-def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin):
+@pytest.mark.parametrize("origin,private", [("", None), ("https://app.example.test", "private-1")])
+def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin, private):
+    monkeypatch.setattr(home_audio_tools, "current_private_session", lambda: private)
     client = MagicMock(render=AsyncMock(return_value=b"wav"))
     media = MagicMock()
     monkeypatch.setattr(home_audio_tools, "_voice", lambda bot_id, voice: "voice")
@@ -132,6 +134,7 @@ def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin):
     monkeypatch.setattr(home_audio_tools, "Config", lambda: SimpleNamespace(PUBLIC_ORIGIN=origin))
     result = asyncio.run(home_audio_tools.speech_generate(text="hi", bot_id="helper"))
     assert media.upload.call_args.kwargs["owner_user_id"] == "casey"
+    assert media.upload.call_args.kwargs["private_session"] == private
     # The user opens the signed-in route; bots download from the server.
     assert result["playback_url"] == f"{origin}/api/chat/uploads/ma_1#speech.wav"
     assert result["download_path"] == "/v1/uploads/ma_1"

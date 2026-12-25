@@ -13,7 +13,7 @@ from sqlmodel import Session
 from llm_bawt.approval_models import ToolApprovalRequest
 from llm_bawt.service.chat_pending_questions import PendingQuestion
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
-from llm_bawt.sessions import private_records, private_streams
+from llm_bawt.sessions import private_media, private_records, private_streams
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -142,13 +142,14 @@ def test_a_turn_that_never_bound_its_session_is_found_by_its_caller(rows):
     assert not rows.says(ToolApprovalRequest, private) and rows.says(ToolApprovalRequest, ordinary)
 
 
-def test_one_sweep_failing_does_not_stop_the_other(monkeypatch):
+def test_one_sweep_failing_does_not_stop_the_others(monkeypatch):
     ran = []
 
     def down():
         raise ConnectionError("redis")
 
     monkeypatch.setattr(private_streams, "sweep", down)
-    monkeypatch.setattr(private_records, "sweep", lambda: ran.append(1))
+    monkeypatch.setattr(private_records, "sweep", lambda: ran.append("records") or down())
+    monkeypatch.setattr(private_media, "sweep", lambda: ran.append("media"))
     private_streams.sweep_quietly()
-    assert ran == [1]
+    assert ran == ["records", "media"]
