@@ -49,8 +49,8 @@ UNTRUSTED_WARNING = ("Its tool descriptions come from outside, so while one of t
                      "a chat bot can't save memories.")
 #: Tools that refuse every bot without this standing, so they aren't offered to it.
 APPROVER_TOOLS = frozenset({"ops_approvals_list", "ops_approvals_get", "ops_approval_resolve"})
-GATE_REASONS = {"_companion_memory_on": "Memories of you are off for this bot.",
-                "_chat_working_memory_on": "Its to-do list is off for this bot."}
+GATE_REASONS = {"_companion_memory_on": "Companion memory is off for this bot.",
+                "_chat_working_memory_on": "Working memory is off for this bot."}
 LOOKUP_DAYS = 30
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
