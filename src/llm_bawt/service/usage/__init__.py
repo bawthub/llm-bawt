@@ -134,7 +134,8 @@ register(OpenRouterUsageAdapter())
 # access paths. Both register unconditionally (TASK-1552): the key may live
 # only in the credential store, so it is resolved when the card is fetched,
 # and the all-cards view lists only providers with a catalog model on their
-# path, so a Kimi-only install shows no Moonshot card.
+# path or a connected pay-per-token key, so a Kimi-only install shows no
+# Moonshot card.
 register(MoonshotUsageAdapter())
 register(KimiCodingUsageAdapter())
 
@@ -370,9 +371,27 @@ def providers_with_models(catalog: Any) -> list[str]:
     ]
 
 
+def _key_connected(adapter: UsageAdapter) -> bool:
+    try:
+        return adapter.key_connected()
+    except Exception as exc:  # noqa: BLE001 — one unreadable key must not hide every card
+        logger.warning("Key check failed for %s: %s", adapter.provider, type(exc).__name__)
+        return False
+
+
+def providers_with_keys() -> list[str]:
+    """Providers whose pay-per-token key is connected. Reads the credential store."""
+    return [provider for provider, adapter in list(_REGISTRY.items()) if _key_connected(adapter)]
+
+
 async def get_all(*, force: bool = False, catalog: Any = None) -> AllUsage:
-    """Fetch every provider with a catalog model concurrently (the all-backends view)."""
-    providers = providers_with_models(catalog)
+    """The all-backends view: every provider with a catalog model or a connected API key.
+
+    A connected key can spend without a chat model (OpenAI pictures), so its
+    balance shows either way (TASK-4128).
+    """
+    listed = {*providers_with_models(catalog), *await asyncio.to_thread(providers_with_keys)}
+    providers = [provider for provider in _REGISTRY if provider in listed]
     results = await asyncio.gather(
         *(get_usage(p, force=force) for p in providers),
         return_exceptions=False,

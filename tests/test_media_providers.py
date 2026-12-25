@@ -236,6 +236,12 @@ def test_image_models_on_offer() -> None:
     assert {"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} < set(openai.models["image"])
 
 
+def test_every_openai_image_model_has_a_price() -> None:
+    from llm_bawt.media.clients.openai_images import IMAGE_PRICING
+
+    assert set(media_provider_registry.capabilities("openai").models["image"]) == set(IMAGE_PRICING)
+
+
 @pytest.mark.parametrize("media_type", ["image", "video"])
 def test_a_provider_that_cannot_use_a_reference_says_so(media_type) -> None:
     registry = MediaProviderRegistry()

@@ -62,6 +62,25 @@ def test_provider_hides_again_after_its_last_model_is_removed(probe):
     assert _listed(ModelCatalog([_endpoint(2, "other-path")])) == []
 
 
+def test_a_connected_key_shows_without_a_model(probe, monkeypatch):
+    monkeypatch.setattr(_Probe, "key_connected", lambda _self: True)
+    assert _listed(None) == ["probe"]
+    assert _listed(ModelCatalog([_endpoint(1, "probe-path")])) == ["probe"]
+
+
+def test_an_unreadable_key_does_not_hide_the_other_cards(probe, monkeypatch):
+    class Broken(_Probe):
+        provider = "broken"
+
+        def key_connected(self):
+            raise RuntimeError("store down")
+
+    monkeypatch.setitem(usage._REGISTRY, "broken", Broken())
+    assert _listed(ModelCatalog([_endpoint(1, "probe-path")])) == ["probe", "broken"]
+    monkeypatch.setattr(_Probe, "key_connected", lambda _self: True)
+    assert _listed(None) == ["probe"]
+
+
 def test_usage_route_filters_by_the_installed_catalog(probe, monkeypatch):
     catalog = ModelCatalog([_endpoint(1, "probe-path")])
     service = SimpleNamespace(config=SimpleNamespace(ensure_model_catalog=lambda: catalog))

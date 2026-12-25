@@ -7,13 +7,19 @@ maintenance.
 """
 from __future__ import annotations
 
+import asyncio
+import base64
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from sqlalchemy import text
 
+from llm_bawt.media.clients.grok_media import GrokMediaClient
+from llm_bawt.media.clients.openai_images import OpenAIImageClient
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 from llm_bawt.service.usage.balance import ApiBalanceStore, anchored_balance
@@ -129,3 +135,97 @@ def test_daily_spend_splits_chat_from_maintenance(rig):
     assert len(days) == 1
     assert (days[0].chat_usd, days[0].maintenance_usd, days[0].unpriced_calls) == (0.5, 1.0, 1)
     assert days[0].date == today.strftime("%Y-%m-%d")
+
+
+# -- pictures and videos (TASK-4128) -------------------------------------------
+
+PNG = base64.b64encode(b"png").decode()
+# Usage as OpenAI returned it for gpt-image-2 on 2026-12-25.
+PLAIN = {"input_tokens": 13, "input_tokens_details": {"image_tokens": 0, "text_tokens": 13},
+         "output_tokens": 196, "output_tokens_details": {"image_tokens": 196, "text_tokens": 0}}
+WITH_PHOTO = {**PLAIN, "input_tokens": 1037, "input_tokens_details": {"image_tokens": 1024, "text_tokens": 13}}
+
+
+@pytest.fixture
+def app_engine(rig, monkeypatch):
+    from llm_bawt.service.usage import usage_push
+
+    monkeypatch.setattr("llm_bawt.service.dependencies.get_service",
+                        lambda: SimpleNamespace(_turn_log_store=rig[0]))
+    monkeypatch.setattr(usage_push, "request_usage_push", lambda _path: None)
+
+
+def _openai_picture(body, *, status=200, model="gpt-image-2", source=None):
+    async def run():
+        client = OpenAIImageClient(api_key="test", base_url="https://openai.test/v1")
+        client._client._transport = httpx.MockTransport(lambda _r: httpx.Response(status, json=body))
+        try:
+            return await client.generate("a dog", "image", model, source_image=source)
+        finally:
+            await client.close()
+
+    return asyncio.run(run())
+
+
+def _openai_counter(rig):
+    row = rig[1].read("openai_api")
+    return row.spent_usd, row.unpriced_turns
+
+
+@pytest.mark.parametrize("usage,source,cost", [
+    (PLAIN, None, "0.005945"),  # 13 x $5 + 196 x $30, per million
+    (WITH_PHOTO, f"data:image/png;base64,{PNG}", "0.014137"),  # plus 1024 x $8
+])
+def test_each_openai_picture_charges_its_cost_once(rig, app_engine, usage, source, cost):
+    rig[1].set_anchor("openai_api", Decimal("50"))
+    body = {"data": [{"b64_json": PNG}], "usage": usage}
+    _openai_picture(body, source=source)
+    assert _openai_counter(rig) == (Decimal(cost), 0)
+    _openai_picture(body, source=source)  # identical answer, but a second picture
+    assert _openai_counter(rig) == (Decimal(cost) * 2, 0)
+
+
+@pytest.mark.parametrize("body,model", [
+    ({"data": [{"b64_json": PNG}]}, "gpt-image-2"),  # no usage
+    ({"data": [{"b64_json": PNG}], "usage": PLAIN}, "gpt-image-unknown"),  # no known price
+    ({"data": [{"b64_json": PNG}], "usage": {
+        **PLAIN, "output_tokens": 206, "output_tokens_details": {"image_tokens": 196, "text_tokens": 10}}},
+     "gpt-image-2"),  # text output has no published rate
+])
+def test_a_picture_without_a_known_price_is_unpriced_not_free(rig, app_engine, body, model):
+    rig[1].set_anchor("openai_api", Decimal("50"))
+    _openai_picture(body, model=model)
+    assert _openai_counter(rig) == (Decimal(0), 1)
+
+
+def test_a_failed_picture_is_charged_only_when_openai_reports_usage(rig, app_engine):
+    rig[1].set_anchor("openai_api", Decimal("50"))
+    with pytest.raises(httpx.HTTPStatusError):
+        _openai_picture({"error": {"message": "refused"}}, status=400)
+    assert _openai_picture({"data": []}).status == "failed"
+    assert _openai_counter(rig) == (Decimal(0), 0)
+    assert _openai_picture({"data": [], "usage": PLAIN}).status == "failed"
+    assert _openai_counter(rig) == (Decimal("0.005945"), 0)
+
+
+def test_grok_pictures_and_videos_charge_the_cost_xai_reports(rig, app_engine):
+    rig[1].set_anchor(PROVIDER, Decimal("50"))
+    cost = {"usage": {"cost_in_usd_ticks": 500_000_000}}  # $0.05
+
+    def answer(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"status": "done", "video": {"url": "https://x.test/v.mp4"}, **cost})
+        return httpx.Response(200, json={"data": [{"url": "https://x.test/1.jpg"}], **cost})
+
+    async def run():
+        client = GrokMediaClient(api_key="test", base_url="https://xai.test/v1")
+        client._client._transport = httpx.MockTransport(answer)
+        try:
+            await client.generate("a dog", "image", "grok-imagine-image-2.0", resolution="1k")
+            await client.poll_status("job-1")
+            await client.poll_status("job-1")  # a repeated check of one finished video
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert _counter(rig) == (Decimal("0.1"), 0)

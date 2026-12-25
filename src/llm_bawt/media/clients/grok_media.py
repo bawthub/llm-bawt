@@ -140,6 +140,7 @@ class GrokMediaClient(MediaClient):
         )
 
         if status == "completed":
+            await self.record_spend("xai-chat", data.get("model") or "grok video", resp, job_id=provider_job_id)
             # xAI nests video info under data["video"]
             video_obj = data.get("video") or {}
             result.media_url = (
@@ -272,6 +273,7 @@ class GrokMediaClient(MediaClient):
                 "xAI image generation failed: status=%s body=%s",
                 resp.status_code, resp.text[:500],
             )
+        await self.record_spend("xai-chat", model, resp)  # xAI reports the dollar cost itself
         resp.raise_for_status()
         data = resp.json()
 

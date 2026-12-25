@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import abc
+import asyncio
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Optional
 
+import httpx
+
 from ...utils.error_text import note_fallback
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_media_api_key(
@@ -64,6 +70,43 @@ class MediaClient(abc.ABC):
     Each provider (xAI, OpenAI, Stability, etc.) implements this interface
     to provide a unified media generation API.
     """
+
+    async def record_spend(
+        self,
+        access_path: str,
+        model: str,
+        response: httpx.Response,
+        *,
+        pricing: dict | None = None,
+        job_id: str | None = None,
+    ) -> None:
+        """Charge one provider answer to that key's balance (TASK-4128).
+
+        Call it exactly once per billed answer, before judging the answer: the
+        provider bills whatever it reports usage for, even if we reject the
+        output. Finished media without usage is counted as unpriced; a failure
+        without usage cost nothing. ``job_id`` makes a repeated poll charge
+        once. Never raises: bookkeeping must not lose a picture that was paid for.
+        """
+        try:
+            payload = response.json()
+        except ValueError:
+            return
+        if not isinstance(payload, dict):
+            return
+        usage = payload.get("usage")
+        finished = response.is_success and bool(payload.get("data") or payload.get("video"))
+        if not usage and not finished:
+            return
+        logger.info("Media spend: path=%s model=%s usage=%s", access_path, model, usage)
+        try:
+            from ...service.usage.background_spend import BackgroundSpendRecorder  # noqa: PLC0415 — keep media imports light
+
+            recorder = BackgroundSpendRecorder(
+                {"access_path": access_path, "model_id": model, "pricing": pricing})
+            await asyncio.to_thread(recorder, {"id": job_id or payload.get("id"), "usage": usage})
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not record media spend on %s (%s)", access_path, model)
 
     @abc.abstractmethod
     async def generate(

@@ -19,7 +19,6 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from ..balance import BALANCE_PROVIDER
-from ..base import UsageAdapter
 from ..canonical import (
     STATUS_ERROR,
     STATUS_OK,
@@ -27,7 +26,7 @@ from ..canonical import (
     STATUS_UNAUTHORIZED,
     UsageBalance,
 )
-from .api_key_balance import utc_datetime
+from .api_key_balance import ApiKeyBalanceAdapter
 from .stored_key import stored_api_key
 
 logger = logging.getLogger(__name__)
@@ -37,7 +36,7 @@ CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 _TIMEOUT = httpx.Timeout(connect=10.0, read=15.0, write=10.0, pool=10.0)
 
 
-class OpenRouterUsageAdapter(UsageAdapter):
+class OpenRouterUsageAdapter(ApiKeyBalanceAdapter):
     """OpenRouter API key: account credit read from the provider."""
 
     provider = "openrouter"
@@ -49,13 +48,6 @@ class OpenRouterUsageAdapter(UsageAdapter):
     connection_id = "openrouter"
     # Not a timer: collapses a burst of post-turn refetches into one request.
     report_ttl = 10.0
-
-    def credential_connected_at(self):
-        from ...dependencies import get_service
-        from ...providers.base import CredentialStore
-
-        record = CredentialStore(get_service().config).load(self.connection_id)
-        return utc_datetime(record.connected_at) if record else None
 
     def _fail(self, status: str, error: str):
         return self._base(available=False, status=status, error=error, limits=[])

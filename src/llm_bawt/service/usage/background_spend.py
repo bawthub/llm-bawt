@@ -10,7 +10,8 @@ installs a :class:`BackgroundSpendRecorder` as the client's ``usage_observer``,
 and every client hands it each completed response. The recorder normalizes the
 provider usage, prices the call (provider-reported cost when present, else the
 endpoint's catalog pricing, else unpriced) and charges it through
-``balance.charge_ledger_entry`` with ``source='maintenance'``.
+``balance.charge_ledger_entry`` with ``source='maintenance'``. Media clients
+(pictures, videos) charge through the same recorder: ``MediaClient.record_spend``.
 
 An entry id is derived from the provider's response id, so a replayed response
 never charges twice. ``_recount`` sums the whole ledger, so a recount neither
@@ -105,6 +106,12 @@ def normalize_usage(response: Any) -> dict | None:
             "output_tokens": output_tokens,
             "reasoning_tokens": _int(details_out.get("reasoning_tokens")),
         })
+        # Pictures: billed at their own rates, and still counted in the totals above.
+        image_in, image_out = _int(details_in.get("image_tokens")), _int(details_out.get("image_tokens"))
+        if image_in:
+            usage["image_input_tokens"] = min(image_in, input_tokens)
+        if image_out:
+            usage["image_output_tokens"] = min(image_out, output_tokens)
     reported = None
     ticks = _decimal(raw.get("cost_in_usd_ticks"))
     if ticks is not None:
@@ -120,14 +127,22 @@ def catalog_cost(usage: dict, pricing: Any) -> Decimal | None:
     """Cost from the endpoint's catalog rates (USD per 1M tokens), or None.
 
     Every token class the call used must have a rate; a partial rate card is
-    not a price. Reasoning tokens are billed inside ``output_tokens``.
+    not a price. Reasoning tokens are billed inside ``output_tokens``. Picture
+    tokens use ``image_input``/``image_output`` when the card has them, else
+    they stay at the plain input/output rate.
     """
     if not isinstance(pricing, dict) or "input_tokens" not in usage:
         return None  # no recognized token counts: unpriced, never $0
+    tokens_by_rate = {"input": usage.get("input_tokens") or 0, "output": usage.get("output_tokens") or 0,
+                      "cache_read": usage.get("cache_read_tokens") or 0,
+                      "cache_write": usage.get("cache_write_tokens") or 0}
+    for side in ("input", "output"):
+        if f"image_{side}" in pricing:
+            image_tokens = usage.get(f"image_{side}_tokens") or 0
+            tokens_by_rate[side] -= image_tokens
+            tokens_by_rate[f"image_{side}"] = image_tokens
     total = Decimal(0)
-    for tokens_key, rate_key in (("input_tokens", "input"), ("output_tokens", "output"),
-                                 ("cache_read_tokens", "cache_read"), ("cache_write_tokens", "cache_write")):
-        tokens = usage.get(tokens_key) or 0
+    for rate_key, tokens in tokens_by_rate.items():
         if not tokens:
             continue
         rate = _decimal(pricing.get(rate_key))

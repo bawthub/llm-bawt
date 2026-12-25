@@ -44,7 +44,7 @@ class ApiKeyBalanceAdapter(UsageAdapter):
 
         return CredentialStore(get_service().config).load(self.connection_id)
 
-    def _key_configured(self) -> bool:
+    def key_connected(self) -> bool:
         from ...providers.base import STATUS_CONNECTED
 
         record = self._connection()
@@ -55,7 +55,7 @@ class ApiKeyBalanceAdapter(UsageAdapter):
         return utc_datetime(record.connected_at) if record else None
 
     async def fetch(self):
-        if not await asyncio.to_thread(self._key_configured):
+        if not await asyncio.to_thread(self.key_connected):
             return self._base(available=False, status=STATUS_UNAUTHORIZED, limits=[],
                               error=f"No {self.display_name} key connected.")
         return self._base(available=True, status=STATUS_OK, limits=[])

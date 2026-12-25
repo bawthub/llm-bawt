@@ -20,6 +20,15 @@ DEFAULT_TIMEOUT = 180.0
 # Reference images are fetched without provider credentials (TASK-2263).
 SOURCE_IMAGE_MAX_BYTES = 25 * 1024 * 1024
 SOURCE_IMAGE_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+# OpenAI's published standard rates, USD per 1M tokens (2026-12-25). It returns
+# token counts, never a dollar cost. No rate is published for text output, so an
+# answer that reports some stays unpriced instead of guessed.
+_GPT_IMAGE_RATES = {"input": 5, "image_input": 8, "image_output": 30}
+IMAGE_PRICING: dict[str, dict] = {
+    "gpt-image-2": _GPT_IMAGE_RATES,
+    "gpt-image-2.6-sunburst": _GPT_IMAGE_RATES,
+    "gpt-image-2.6-flare": _GPT_IMAGE_RATES,
+}
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,7 @@ class OpenAIImageClient(MediaClient):
                 response.status_code,
                 response.text[:500],
             )
+        await self.record_spend("openai-api", model, response, pricing=IMAGE_PRICING.get(model))
         response.raise_for_status()
         payload = response.json()
         items = payload.get("data") or []

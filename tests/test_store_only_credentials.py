@@ -103,4 +103,4 @@ def test_usage_does_not_report_env_only_credentials_as_connected(monkeypatch, us
         monkeypatch.setenv(name, "retired-env-key")
     record = None if state == "missing" else ConnectionRecord(provider=usage_cls.connection_id, status="disconnected")
     monkeypatch.setattr(usage_cls, "_connection", lambda _self: record)
-    assert usage_cls()._key_configured() is False
+    assert usage_cls().key_connected() is False
