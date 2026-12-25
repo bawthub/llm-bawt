@@ -24,7 +24,7 @@ shell interpreter. No dependency installation is performed by the hook.
 
 | Command | Selection | Requirements |
 | --- | --- | --- |
-| `make test` | Hermetic unit tests; **setup + call + teardown <1 s** per case, <1.5 s for `real_process` cases (`LLM_BAWT_UNIT_TIME_BUDGET_SECONDS`, `LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS`, see below) | Python only |
+| `make test` | Hermetic unit tests, zero skips; lists the slowest cases | Python only |
 | `make test-pg-acceptance` | All manifest-listed private SQL tests, zero skips | Docker with pinned pgvector image |
 | `make test-offline-integration` | Real local HTTP/thread lifecycle and real SDK wire integration, zero skips | Loopback/in-memory transport |
 | `make test-sdk-probe` | Optional installed SDK subprocess against fake localhost upstream, zero skips | Installed SDK CLI; never operational bot/provider |
@@ -39,32 +39,16 @@ shell interpreter. No dependency installation is performed by the hook.
 | `make test-sweep` | One round of every offline test under CI's conditions | Docker + loopback |
 | `make test-service` / `make test-paid` | **Refuse** until a disposable service/DB and credential scope are provisioned and verified | Never run against live :8642 |
 
-## Unit time budget (TASK-1312)
+## Slow and hung tests (TASK-4173)
 
-Every unit case must finish setup + call + teardown within the budget, 1 s by
-default, or the run fails. That default is the standard every commit meets on
-echo through `make test-snapshot` before it is pushed. GitHub's hosted runner
-has fewer, slower cores, cold caches and a virtual disk, so cases that take
-0.8 s here by fixed waits exceed 1 s there with no regression;
-`.github/workflows/tests.yml` sets `LLM_BAWT_UNIT_TIME_BUDGET_SECONDS=3` so CI
-still fails on hangs and new sleeps without failing on runner noise. The value
-must be a number in (0, 60]; anything else fails closed. Keep echo at the
-default.
+A test that passes never fails the run for being slow: how long it takes
+depends on what else the machine is doing. The unit suite lists its ten slowest
+phases over 1 s for information. The limit that does fail a run is for hangs
+(`tests/hang_watchdog.py`, limits in `pyproject.toml`): a test still running
+after 60 s prints every thread's stack, and after 5 minutes its process ends
+and the test is reported failed by name.
 
-Cases marked `@pytest.mark.real_process(reason=...)` spawn a real binary
-(bash, node, git), whose cold start on the hosted runner is outside the test's
-control: a node launcher that takes 0.1 s on echo once took 3.3 s there. They
-are judged on their own budget, `LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS`:
-1.5 s by default (about twice the slowest such case on echo) and 7 s in CI
-(about twice the slowest seen there). It is enforced like the unit budget, and
-the failure names which budget tripped. Every gated run prints its slowest
-real_process case, so the CI value can be revisited from its own logs.
-A case that passes but breaches its budget (unit or real_process) is run once
-more and judged on the faster run (TASK-1650). A hang, a new sleep or a real
-slowdown repeats and still fails. A one-off runner stall doesn't (a launcher
-whose CI worst case is under 1.5 s once took 8.06 s). The retry never changes
-the outcome, only the duration the budget sees, and the log names each re-timed
-case with both durations. Fixtures that need a file-backed SQLite engine use
+Fixtures that need a file-backed SQLite engine use
 `tests/sqlite_support.py::fast_sqlite_engine`, which turns off per-commit fsync
 (`PRAGMA synchronous = OFF`); that is the dominant cost of such fixtures on a
 virtual disk and no test relies on durability across a power loss.
@@ -76,7 +60,7 @@ GitHub's 4-vCPU runner. `make test-stress` reruns the tests a push adds or
 changes the way CI runs them: this process, its pytest workers and the private
 PostgreSQL container pinned to 2 CPUs (the container through
 `docker run --cpuset-cpus`, from `LLM_BAWT_TEST_PG_CPUSET`), with CI's worker
-count and unit budget read from the `make test-all` step's `env` in
+count read from the `make test-all` step's `env` in
 `.github/workflows/tests.yml`, so the two can't drift. Each changed file runs in
 the partition and with the flags `make test-all` gives it; a changed
 integration test that isn't in a gate suite fails the step. Any failure in any

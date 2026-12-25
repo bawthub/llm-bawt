@@ -173,6 +173,9 @@ addopts = "-m 'not service and not llm_call and not integration'"
 # names itself instead of silently burning the gate deadline (TASK-2975).
 # Never faulthandler_timeout: it can segfault Python (tests/hang_watchdog.py).
 hang_dump_seconds = 60
+# Past 5 minutes it is a hang: the process ends and the run fails. This is the
+# only time limit; a slow pass is reported, never failed (TASK-4173).
+hang_fail_seconds = 300
 markers = [
     "service: requires the llm-bawt service running at :8642",
     "llm_call: makes real LLM API calls (slow, uses API credits)",

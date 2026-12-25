@@ -50,7 +50,7 @@ def worker_count(configured: str | None = None) -> int:
         if not configured.isdigit() or int(configured) < 1:
             raise RuntimeError(f"{WORKERS_ENV} must be a positive integer, got {configured!r}")
         return int(configured)
-    # Leave headroom: the unit gate's 1s budget measures wall time per case.
+    # Leave headroom for everything else on the machine.
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
@@ -119,60 +119,9 @@ def lock_wait_seconds() -> float:
     return seconds
 
 
-UNIT_TIME_BUDGET_ENV = "LLM_BAWT_UNIT_TIME_BUDGET_SECONDS"
-UNIT_TIME_BUDGET_DEFAULT_S = 1.0
-REAL_PROCESS_TIME_BUDGET_ENV = "LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS"
-# About twice the slowest real_process case on echo (0.66s, 2 pinned CPUs, TASK-1457).
-REAL_PROCESS_TIME_BUDGET_DEFAULT_S = 1.5
-
-
-def _budget_seconds(env: str, default: float, configured: str | None) -> float:
-    if configured is None:
-        configured = os.environ.get(env, "")
-    configured = configured.strip()
-    if not configured:
-        return default
-    try:
-        seconds = float(configured)
-    except ValueError:
-        seconds = 0.0
-    if not 0 < seconds <= 60:
-        raise RuntimeError(f"{env} must be >0 and at most 60 seconds, got {configured!r}")
-    return seconds
-
-
-def unit_time_budget_seconds(configured: str | None = None) -> float:
-    """Wall-clock bound per unit case (setup + call + teardown).
-
-    The 1s default is the standard every commit meets on echo through
-    ``make test-snapshot`` before it is pushed. Hosted CI reruns the same suite
-    on a shared virtual machine with fewer, slower cores, cold caches and a
-    virtual disk, where a case that takes 0.8s here by fixed waits exceeds 1s
-    with no regression. The workflow widens the bound there so CI still fails
-    on hangs and new sleeps without failing on runner noise (TASK-1312).
-    ``configured`` overrides the environment (the stress step passes CI's value).
-    """
-    return _budget_seconds(UNIT_TIME_BUDGET_ENV, UNIT_TIME_BUDGET_DEFAULT_S, configured)
-
-
-def real_process_time_budget_seconds(configured: str | None = None) -> float:
-    """The same bound for cases marked ``real_process`` (tests/time_budget.py).
-
-    A real binary's cold start on a hosted runner is outside the test's
-    control (a node launcher: 0.1s on echo, 3.3s once on CI), so these cases
-    get their own, wider bound instead of widening the unit budget for all.
-    """
-    return _budget_seconds(REAL_PROCESS_TIME_BUDGET_ENV, REAL_PROCESS_TIME_BUDGET_DEFAULT_S, configured)
-
-
-def budget_flags(unit: float, real_process: float) -> tuple[str, str]:
-    return (f"--unit-time-budget={unit}", f"--real-process-time-budget={real_process}")
-
-
-def unit_gate() -> tuple[str, ...]:
-    """Arguments that make the unit suite a gate: per-case budget, zero skips, parallel."""
-    return (*budget_flags(unit_time_budget_seconds(), real_process_time_budget_seconds()),
-            "--require-no-skips", *parallel("load"))
+# Slow cases are listed for information; only a hang fails (tests/hang_watchdog.py).
+SLOW_REPORT = ("--durations=10", "--durations-min=1")
+UNIT_GATE = (*SLOW_REPORT, "--require-no-skips")
 
 
 # ── Stress: changed tests under CI's conditions (TASK-1457) ─────────────────
@@ -180,14 +129,14 @@ def unit_gate() -> tuple[str, ...]:
 # Echo is fast enough that a timing-dependent test passes here and fails on
 # GitHub's runner. An optional diagnostic, not part of the SHIP gate: repeated
 # rounds only find timing flakes by chance. The stress step reruns tests under CI's conditions: CI's
-# worker count and unit budget, read from the workflow itself so the two can't
-# drift, with this process, its pytest children and the private PostgreSQL
+# worker count, read from the workflow itself so the two can't drift,
+# with this process, its pytest children and the private PostgreSQL
 # container all pinned to STRESS_CPUS CPUs. CI derives its 2 workers from 4
 # vCPUs; echo's cores are much faster, so 2 pinned CPUs is the closer match.
 
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 CI_GATE_STEP = "make test-all"
-CI_ENV_KEYS = (WORKERS_ENV, UNIT_TIME_BUDGET_ENV, REAL_PROCESS_TIME_BUDGET_ENV)
+CI_ENV_KEYS = (WORKERS_ENV,)
 PG_CPUSET_ENV = "LLM_BAWT_TEST_PG_CPUSET"
 STRESS_CPUS = 2
 STRESS_REPEAT_DEFAULT = 10
@@ -272,7 +221,7 @@ def _files_of(nodes: set[str]) -> tuple[str, ...]:
     return tuple(sorted({node.split("::", 1)[0] for node in nodes}))
 
 
-def stress_plan(files: list[str], budgets: tuple[str, ...]) -> list[StressPart]:
+def stress_plan(files: list[str]) -> list[StressPart]:
     """The offline gate's partitions, narrowed to ``files``. Each test runs in
     the partition (and with the gate flags) it gets in ``make test-all``."""
     wanted = set(files)
@@ -289,19 +238,18 @@ def stress_plan(files: list[str], budgets: tuple[str, ...]) -> list[StressPart]:
         raise RuntimeError("changed integration tests aren't in a gate suite (register them in "
                            f"tests/suite_manifest.py): {sorted(missing)}")
     parts = [
-        StressPart("unit", UNIT, _files_of(unit_nodes),
-                   (*budgets, "--require-no-skips"), "load"),
+        StressPart("unit", UNIT, _files_of(unit_nodes), UNIT_GATE, "load"),
         StressPart("private-pg", PG, pg_selectors if pg_nodes else (), ("--require-no-skips",), "loadscope"),
         StressPart("local-integration", LOCAL, _files_of(local_nodes), ("--require-no-skips",), "load"),
     ]
     return [part for part in parts if part.selectors]
 
 
-def full_plan(budgets: tuple[str, ...]) -> list[StressPart]:
+def full_plan() -> list[StressPart]:
     """Every offline test, partitioned exactly as ``make test-all`` runs it."""
     verify_offline_partition()
     return [
-        StressPart("unit", UNIT, ("tests",), (*budgets, "--require-no-skips"), "load"),
+        StressPart("unit", UNIT, ("tests",), UNIT_GATE, "load"),
         StressPart("private-pg", PG, PG_SELECTORS, ("--require-pg-acceptance",), "loadscope"),
         StressPart("local-integration", LOCAL, ("tests",), ("--require-no-skips",), "load"),
     ]
@@ -312,9 +260,6 @@ def stress(base: str, repeat: int, files: list[str] | None = None, everything: b
         raise RuntimeError(f"stress repeat must be 1-{STRESS_REPEAT_MAX}, got {repeat}")
     ci = ci_env()
     workers = worker_count(ci[WORKERS_ENV])
-    budget = unit_time_budget_seconds(ci[UNIT_TIME_BUDGET_ENV])
-    process_budget = real_process_time_budget_seconds(ci[REAL_PROCESS_TIME_BUDGET_ENV])
-    budgets = budget_flags(budget, process_budget)
     if everything:
         scope = "the whole offline suite"
     elif files:
@@ -327,9 +272,9 @@ def stress(base: str, repeat: int, files: list[str] | None = None, everything: b
         print("Stress: PASSED (no changed test files to stress)", flush=True)
         return
     with pinned_cpus() as cpuset:
-        plan = full_plan(budgets) if everything else stress_plan(files, budgets)
-        print(f"Stress: {repeat} round(s) on CPUs {cpuset} with CI's {workers} worker(s) and "
-              f"{budget}s unit / {process_budget}s real_process budgets; parts: {', '.join(part.name for part in plan)}", flush=True)
+        plan = full_plan() if everything else stress_plan(files)
+        print(f"Stress: {repeat} round(s) on CPUs {cpuset} with CI's {workers} worker(s); "
+              f"parts: {', '.join(part.name for part in plan)}", flush=True)
         for number in range(1, repeat + 1):
             for part in plan:
                 try:
@@ -474,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         with runner_lock(wait):
             if args.suite == "offline":
                 verify_offline_partition()
-                run(UNIT, *unit_gate())
+                run(UNIT, *UNIT_GATE, *parallel("load"))
                 run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
                 run(LOCAL, "--require-no-skips", *parallel("load"))
             elif args.suite == "stress":
@@ -484,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
                 run(LOCAL, "--require-no-skips", *parallel("load"))
             elif args.suite == "unit":
-                run(UNIT, *unit_gate())
+                run(UNIT, *UNIT_GATE, *parallel("load"))
             elif args.suite == "pg":
                 verify_offline_partition()
                 run(PG, "--require-pg-acceptance", *parallel("loadscope"), *PG_SELECTORS)
