@@ -28,7 +28,7 @@ from typing import Any
 from ..approval_models import KIND_MCP, REQ_APPROVED
 from ..service.providers.github_deploy import GitHubReleaseDispatchAdapter
 from ..utils.config import Config
-from . import actions
+from . import actions, call_guard
 from . import release_view as view
 from .actions import IGNORE_LIVE_CALL
 from .executor import DispatchResult, Executor, ExecutorError, ReconcileResult
@@ -431,7 +431,7 @@ class ReleaseExecutor(Executor):
             child = self.ops.store.get_job(child.id)
         if child.state not in JOB_TERMINAL_STATES:
             if waiting := child.error_text or _loads(child.progress_json).get("detail"):
-                raise _Later("deploy_waiting", waiting)
+                raise _Later("live_call" if waiting == call_guard.WAITING else "deploy_waiting", waiting)
             return
         self._deploy_ended(child, approved)
 

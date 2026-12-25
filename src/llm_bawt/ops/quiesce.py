@@ -13,8 +13,8 @@ moves it forward one bounded step at a time:
 2. **Open.** No gate yet: a disabled operation fails the job (no action
    submitted); a job still unopened ``quiesce_timeout_seconds`` after
    submission fails ``quiesce_timeout`` (a preflight that keeps failing, noted
-   by :meth:`QuiesceDriver.note_unopened`, or a slot that never frees; time
-   spent in :meth:`QuiesceDriver.wait_for_call` doesn't count); a
+   by :meth:`QuiesceDriver.note_unopened`, or a slot that never frees; a live
+   call, :meth:`QuiesceDriver.wait_for_call`, starts that time again when it ends); a
    reached concurrency cap waits with a visible note; otherwise
    ``activate_hold`` opens a job-owned hold gate (id = generation) and the
    quiesce deadline starts on the DB clock.
@@ -47,7 +47,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
 from sqlalchemy import text
@@ -60,7 +60,7 @@ from ..delivery.turn_gates import (GateScope, GateSpec, extend_gate, gate_drain_
                                   release_gates)
 from .events import append_job_transition_by_id
 from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES,
-                     call_wait_seconds)
+                     open_budget_start)
 from .quiesce_prompts import END_TURN_NEW_TURN_KEY, END_TURN_NO_RECEIPT_KEY
 from .store import (lock_snapshot_operations, sequence_conflict, slot_cap_reached, slot_holders,
                     snapshot_changed_reason)
@@ -432,11 +432,10 @@ class QuiesceDriver:
         """A job that has not opened its hold within ``quiesce_timeout_seconds``
         of submission fails: nothing else bounds a preflight that keeps failing
         or a slot that never frees, and its caller waits for the receipt."""
-        waited = call_wait_seconds(json.loads(job["quiesce_json"] or "{}"))
         return bool(conn.execute(text(
             "SELECT clock_timestamp() >= CAST(:submitted AS timestamptz) + (:timeout * interval '1 second')"
-        ), {"submitted": job["submitted_at"],
-            "timeout": snapshot["quiesce"]["timeout_seconds"] + waited}).scalar())
+        ), {"submitted": open_budget_start(job["submitted_at"], json.loads(job["quiesce_json"] or "{}")),
+            "timeout": float(snapshot["quiesce"]["timeout_seconds"])}).scalar())
 
     def _fail_unopened(self, conn, job, note: str | None, *, receipt=None) -> StepResult:
         detail = f"; last: {note}" if note else ""
@@ -460,20 +459,28 @@ class QuiesceDriver:
             return StepResult("preflight_blocked")
 
     def wait_for_call(self, job_id: str, *, note: str, limit_seconds: float, gave_up: str) -> StepResult:
-        """Keep the hold unopened while a call is live, so no bot is held
-        meanwhile; fail once calls have kept it waiting ``limit_seconds``."""
+        """Hold no bot while a call is live: keep the hold unopened, or release
+        one whose turns are still ending (it opens again after the call). Fail
+        once calls have kept the job waiting ``limit_seconds`` in total."""
         with self.engine.begin() as conn:
             job = self._claim(conn, job_id)
             if job is None:
                 return StepResult("not_owner")
-            if job["quiesce_gate_id"] is not None:
-                return StepResult("opened")
-            receipt, now = self._receipt(job), _utc_iso(job["db_now"])
-            receipt["call_wait"] = {"since": now, **receipt.get("call_wait", {}), "until": now}
-            if call_wait_seconds(receipt) >= limit_seconds:
+            receipt, now = self._receipt(job), job["db_now"]
+            waited = 0.0
+            if wait := receipt.get("call_wait"):
+                waited = wait["seconds"]
+                if receipt["phase"]["name"] == "waiting_call":  # The same call as on the last pass.
+                    waited += (now - datetime.fromisoformat(wait["until"])).total_seconds()
+            receipt["call_wait"] = {"seconds": waited, "until": _utc_iso(now)}
+            if waited >= limit_seconds:
                 return self._fail(conn, job, gave_up, receipt=receipt)
+            if job["quiesce_gate_id"] is not None:
+                release_job_gates(conn, job["id"])
+                receipt["roster"] = []
             self._phase(job, receipt, "waiting_call")
-            self._write(conn, job["id"], {"error_text": note, "quiesce_json": json.dumps(receipt)})
+            self._write(conn, job["id"], {"error_text": note, "quiesce_json": json.dumps(receipt),
+                                          "quiesce_gate_id": None, "quiesce_deadline_at": None})
             return StepResult("waiting_call")
 
     def refuse_unopened(self, job_id: str, error: str) -> StepResult:
@@ -498,9 +505,12 @@ class QuiesceDriver:
             self._write(conn, job["id"], {"error_text": "waiting for a concurrency slot before quiescing",
                                           "quiesce_json": json.dumps(receipt)})
             return StepResult("waiting_slot")
-        activated = self.gates.activate(conn, self._spec(job, snapshot), None)
-        job = self._observe(conn, job)
         receipt = self._receipt(job)
+        # An earlier hold was released for a call: a turn it saw end without a
+        # confirmed exit may still run, so carry it over.
+        predecessor = receipt["generations"][-1] if receipt["generations"] else None
+        activated = self.gates.activate(conn, self._spec(job, snapshot), predecessor)
+        job = self._observe(conn, job)
         receipt["generations"].append(activated.gate.id)
         receipt["roster"] = [{"turn_id": m.turn_id, "drained": None, "reason": None}
                              for m in activated.members]

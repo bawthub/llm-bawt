@@ -561,12 +561,13 @@ def _quiesce_phase(job: "OpsJob", receipt: dict[str, Any]) -> dict[str, Any]:
             "total": len(roster), "observed_at": receipt.get("observed_at")}
 
 
-def call_wait_seconds(receipt: dict[str, Any]) -> float:
-    """How long a live call kept this quiesce job from opening its hold (TASK-4244)."""
+def open_budget_start(submitted_at: datetime, receipt: dict[str, Any]) -> datetime:
+    """When a quiesce job's time to open its hold starts: at submission, or
+    again at the end of the last live call it waited for (TASK-4244)."""
     wait = receipt.get("call_wait")
-    if not wait:
-        return 0.0
-    return (datetime.fromisoformat(wait["until"]) - datetime.fromisoformat(wait["since"])).total_seconds()
+    if wait:
+        return datetime.fromisoformat(wait["until"])
+    return submitted_at if submitted_at.tzinfo else submitted_at.replace(tzinfo=timezone.utc)
 
 
 def _open_deadline(job: "OpsJob") -> str | None:
@@ -574,12 +575,11 @@ def _open_deadline(job: "OpsJob") -> str | None:
     if job.state != JOB_QUIESCING or job.quiesce_gate_id is not None or job.submitted_at is None:
         return None
     try:
-        timeout = (int(json.loads(job.invocation_snapshot_json)["quiesce"]["timeout_seconds"])
-                   + call_wait_seconds(json.loads(job.quiesce_json or "{}")))
+        timeout = int(json.loads(job.invocation_snapshot_json)["quiesce"]["timeout_seconds"])
+        start = open_budget_start(job.submitted_at, json.loads(job.quiesce_json or "{}"))
     except (json.JSONDecodeError, TypeError, KeyError, ValueError):
         return None  # no readable snapshot: the driver fails the job; nothing to count down
-    submitted = job.submitted_at if job.submitted_at.tzinfo else job.submitted_at.replace(tzinfo=timezone.utc)
-    return iso_utc(submitted + timedelta(seconds=timeout))
+    return iso_utc(start + timedelta(seconds=timeout))
 
 
 def _quiesce_api(job: "OpsJob") -> dict[str, Any] | None:

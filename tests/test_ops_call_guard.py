@@ -210,6 +210,7 @@ def test_a_release_builds_during_the_call_and_deploys_after_it():
     job = rig.poll(job_id, 3)
     assert len(rig.docker.builds) == 1 and rig.docker.dispatches == []
     assert (job["state"], job["release"]["state"], job["release"]["error_text"]) == ("running", "deploying", WAITING)
+    assert job["release"]["error_code"] == "live_call"
     rig.docker.live = 0
     assert rig.poll(job_id)["release"]["state"] == "deployed" and len(rig.docker.dispatches) == 1
 

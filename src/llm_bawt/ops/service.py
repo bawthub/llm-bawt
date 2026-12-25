@@ -544,11 +544,12 @@ class OpsService:
             return
         snapshot = json.loads(job.invocation_snapshot_json)
         executor = self._executor_for(snapshot)
+        # Every pass: a call can also start while the held turns are ending.
+        if call_guard.call_live(executor, snapshot):
+            self.quiesce_driver.wait_for_call(job.id, note=call_guard.WAITING, gave_up=call_guard.GAVE_UP,
+                                              limit_seconds=call_guard.LIMIT_SECONDS)
+            return
         if job.quiesce_gate_id is None:
-            if call_guard.call_live(executor, snapshot):
-                self.quiesce_driver.wait_for_call(job.id, note=call_guard.WAITING, gave_up=call_guard.GAVE_UP,
-                                                  limit_seconds=call_guard.LIMIT_SECONDS)
-                return
             try:
                 executor.preflight(snapshot)
                 self.gpu.check_handoff(job, snapshot)

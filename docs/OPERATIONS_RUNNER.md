@@ -51,12 +51,14 @@ Reading a job never changes it; only the reconciler does.
 A job that stops or replaces the app, the voice server or a web app doesn't start
 while a call is live. It says "waiting for a call to end" (`progress.detail`, or
 the `waiting_call` phase of a quiesce job, which holds no bots meanwhile) and runs
-by itself afterwards. After 30 minutes it fails with `live_call`. A release waits
+by itself afterwards. If a call starts while a quiesce job is still waiting for
+turns to end, it lets the bots go and holds them again after the call.
+After 30 minutes it fails with `live_call`. A release waits
 the same way before its deploy. If the calls can't be counted, the job goes ahead.
 For an emergency, pass `ignore_live_call: true`: every such operation takes it,
 though its row doesn't list it, and the approval card says the call will be cut
-off. The wait happens before the job starts, so a call that begins in the few
-seconds after that is still cut. The rules are in `ops/call_guard.py`.
+off. The wait happens before the job starts, so a call that begins after that is
+still cut, including during the earlier steps of a sequence. The rules are in `ops/call_guard.py`.
 
 ### Quiesce
 

@@ -817,32 +817,83 @@ def test_a_created_job_notifies_and_a_rolled_back_one_does_not(rig):
 
 # -- a live call (TASK-4244) --------------------------------------------------
 
-def test_a_live_call_keeps_the_hold_unopened_and_does_not_count_against_it(rig, monkeypatch):
+@pytest.fixture
+def call(monkeypatch):
     from llm_bawt.ops import call_guard
 
-    live = {"call": True}
-    monkeypatch.setattr(call_guard, "call_live", lambda executor, snapshot: live["call"])
+    state = SimpleNamespace(live=True, note=call_guard.WAITING, gave_up=call_guard.GAVE_UP)
+    monkeypatch.setattr(call_guard, "call_live", lambda executor, snapshot: state.live)
+    return state
+
+
+def _phase_of(rig, job_id):
+    job = rig.service.get_job_status(job_id)
+    return job["state"], job["quiesce"]["phase"]["name"]
+
+
+def _age_call(rig, job_id, seconds):
+    """The last sighting of the call, and the submission before it, were this long ago."""
+    rig.sql("UPDATE ops_jobs SET submitted_at = submitted_at - :s * interval '1 second', quiesce_json ="
+            " jsonb_set(quiesce_json::jsonb, '{call_wait,until}', to_jsonb((now() - :s * interval '1 second')"
+            "::text))::text WHERE id = :id", s=seconds, id=job_id)
+
+
+def test_a_live_call_keeps_the_hold_unopened_and_does_not_count_against_it(rig, call):
     job_id = rig.job()
-    waiting = rig.service.get_job_status(job_id)
-    assert (waiting["state"], waiting["quiesce"]["phase"]["name"]) == ("quiescing", "waiting_call")
-    assert waiting["error_text"] == call_guard.WAITING and not rig.held() and not rig.gates_of(job_id)
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call")
+    assert rig.row(job_id)["error_text"] == call.note and not rig.held() and not rig.gates_of(job_id)
 
-    def waited(seconds):
-        rig.sql("UPDATE ops_jobs SET submitted_at = now() - :s * interval '1 second', quiesce_json ="
-                " jsonb_set(quiesce_json::jsonb, '{call_wait,since}', to_jsonb((now() - :s * interval '1 second')"
-                "::text))::text WHERE id = :id", s=seconds, id=job_id)
-
-    waited(1000)  # Far past its 300 s to open, all of it spent on the call.
-    assert rig.service.get_job_status(job_id)["state"] == "quiescing"
-    live["call"] = False
+    _age_call(rig, job_id, 1000)  # Far past its 300 s to open, all of it spent on the call.
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call")
+    call.live = False
     assert rig.service.get_job_status(job_id)["state"] in ("quiescing", "accepted")
     assert rig.gates_of(job_id)
 
 
-def test_a_call_that_never_ends_fails_a_quiesce_job(rig, monkeypatch):
-    from llm_bawt.ops import call_guard
+def test_a_call_that_starts_while_turns_end_releases_the_bots_until_it_is_over(rig, call):
+    call.live = False
+    turn_id, job_id = rig.turn(), rig.job()
+    assert _phase_of(rig, job_id) == ("quiescing", "draining") and rig.held()
 
-    monkeypatch.setattr(call_guard, "call_live", lambda executor, snapshot: True)
-    monkeypatch.setattr(call_guard, "LIMIT_SECONDS", 0)
-    job = rig.service.get_job_status(rig.job())
-    assert (job["state"], job["error_text"]) == ("failed", call_guard.GAVE_UP) and not rig.held()
+    call.live = True
+    rig.end(turn_id, exited=False)  # Its exit is not confirmed: it may still be running.
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call")
+    assert not rig.held() and rig.executor.dispatch_calls == []
+    assert rig.row(job_id)["quiesce_deadline_at"] is None
+
+    _age_call(rig, job_id, 1000)
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call")
+    call.live = False
+    assert _phase_of(rig, job_id) == ("quiescing", "draining") and rig.held()
+    rig.service.get_job_status(job_id)
+    assert rig.executor.dispatch_calls == []  # The unconfirmed turn came along into the new hold.
+    first, second = [gate["id"] for gate in rig.gates_of(job_id)]
+    assert rig.gates.predecessors == [None, first] and rig.row(job_id)["quiesce_gate_id"] == second
+
+    rig.end(turn_id)
+    assert rig.service.get_job_status(job_id)["state"] == JOB_ACCEPTED
+
+
+def test_a_call_that_connects_as_the_last_turn_ends_still_holds_the_job(rig, call):
+    call.live = False
+    turn_id, job_id = rig.turn(), rig.job()
+    rig.service.get_job_status(job_id)
+    rig.end(turn_id)
+    call.live = True
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call") and rig.executor.dispatch_calls == []
+
+
+def test_only_time_on_calls_counts_towards_giving_up(rig, call):
+    job_id = rig.job()
+    rig.service.get_job_status(job_id)
+    _age_call(rig, job_id, 1000)
+    rig.service.get_job_status(job_id)
+    call.live = False
+    rig.turn()
+    assert _phase_of(rig, job_id) == ("quiescing", "draining")
+    _age_call(rig, job_id, 1000)  # No call in this time.
+    call.live = True
+    assert _phase_of(rig, job_id) == ("quiescing", "waiting_call")
+    _age_call(rig, job_id, 900)
+    job = rig.service.get_job_status(job_id)
+    assert (job["state"], job["error_text"]) == ("failed", call.gave_up) and not rig.held()
