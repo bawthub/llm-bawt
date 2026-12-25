@@ -1,69 +1,88 @@
 """Starter approval policy catalog."""
+import hashlib
 from typing import Any
 
-# Match literal shell words as units, so separators/flags inside quoted data do
-# not become command positions. Possessive repetition prevents splitting a word
-# (or exponential backtracking) when a later command does not match.
-_SHELL_WORD = r"""(?:[^\s'"\\;&|()<>#]|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])++"""
-_COMMAND_SEPARATOR = r"(?:&&|\|\||[;|&\n])"
+# The release, rm and sudo rules read a command the way a shell splits it: quoted
+# text, escapes and comments are skipped whole, so a separator inside them never
+# starts a command. Every token has one parse (possessive or atomic), so a long
+# command that doesn't match fails fast. This is not a shell parser: expansions
+# inside double quotes, heredocs and dynamically built commands are outside it.
+_BLANK = r"(?:[ \t]|\\\n)"  # a backslash-newline continues the line
+_GAP = rf"{_BLANK}++"
 _BIN_PATH = r"(?:/(?:usr/)?bin/)?"
-_SSH = (
-    rf"{_BIN_PATH}ssh[ \t]+"
-    r"(?:(?:-[46AaCfGgKkMNnqsTtVvXxYy]+|-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'\";&|]+)[ \t]+)*"
-    r"[^\s'\"\\;&|()\-][^\s'\"\\;&|()]*[ \t]+"
-)
-_WRAPPER = (
-    rf"(?:{_BIN_PATH}(?:command(?:[ \t]+--)?|exec)[ \t]+|"
-    rf"{_BIN_PATH}env[ \t]+(?:[A-Za-z_][A-Za-z_0-9]*={_SHELL_WORD}[ \t]+)*|"
-    rf"{_BIN_PATH}sudo[ \t]+(?:(?:-[nEHPS]+|-[ug][ \t]+{_SHELL_WORD})[ \t]+)*|{_SSH})"
-)
+_COMMAND_START = r"[;&|\n(`]"
+# Where a word ends. Quotes count: they close a quoted name or an sh -c payload.
+_WORD_END = r"""(?=[\s;&|()<>`'"\\]|\Z)"""
 
 
 def _shell_command_pattern(command: str) -> str:
     """Anchor a starter rule at literal commands, not arbitrary text.
 
-    Supports command lists, common transparent wrappers and literal SSH/sh -c
-    payloads. This is deliberately not a general shell parser (expansions,
-    heredocs and dynamically constructed commands are outside this grammar).
+    ``command`` may use ``{gap}`` (blanks), ``{word}``, ``{arg}`` (one argument
+    or redirection), ``{args}`` (any run of them), ``{end}`` (end of a word) and
+    ``{copy}`` (keeps a group name unique: the rule appears twice).
+    The command may follow anything that starts one (a separator, bracket or
+    keyword), transparent wrappers, and a literal ssh or sh -c payload's quote.
     """
-    def prefix(word: str) -> str:
-        preceding = rf"{word}(?:[ \t]+{word})*[ \t]*{_COMMAND_SEPARATOR}[ \t]*"
-        assignment = rf"[A-Za-z_][A-Za-z_0-9]*=(?:{word})?[ \t]+"
-        # These programs execute a following argv. Consume only their options,
-        # not arbitrary arguments (which would turn echo/grep data into code).
-        xargs_option = (
-            rf"(?:--(?:arg-file|delimiter|eof|max-lines|max-args|max-procs|replace|max-chars)"
-            rf"(?:=|[ \t]+){word}|--[a-z-]+|-[adEILnPs](?:[ \t]*{word})|-[0oprtx]+)"
+    def body(payload: bool) -> str:
+        """The rule for a whole command, or for the text of a quoted payload."""
+        if payload:  # opened by group q, whose quote also ends it
+            quoted = r"""(?!(?P=q))(?:'[^'"]*+'|"[^'"]*+")|\\"[^"\\]*+\\\""""
+            escaped, comment = r"""\\[^\n'"]""", r"#(?:(?!(?P=q)).)*+"
+        else:
+            quoted = r"""'[^']*+'|"(?:\\[\s\S]|[^"\\])*+\""""
+            escaped, comment = r"\\[^\n]", r"#[^\n]*+"
+        word = rf"""(?!#)(?:[^\s'"\\;&|()<>`]|{quoted}|{escaped}|(?<=\$)\([^()]*+\)|`[^`]*+`)++"""
+        redirect = rf"[0-9]*(?:&>>?|[<>]{{1,3}}[&|]?){_BLANK}*+{word}"
+        arg = rf"(?>{_BLANK}*+{redirect}|{_GAP}{word})"
+        # Everything up to the command; a separator is where one can start.
+        skipped = (
+            rf"""(?:{quoted}|{escaped}|\\\n|(?<![^\s;&|(`'"]){comment}"""
+            rf"""|(?<=[^\s;&|(`'"])#|[^'"\\#])"""
         )
-        timeout_option = rf"(?:--(?:signal|kill-after)(?:=|[ \t]+){word}|-[sk][ \t]*{word}|--[a-z-]+|-[v]+)"
-        argv_wrapper = (
-            rf"{_BIN_PATH}(?:"
-            rf"xargs[ \t]+(?:{xargs_option}[ \t]+)*(?:--[ \t]+)?|"
-            rf"timeout[ \t]+(?:{timeout_option}[ \t]+)*(?:--[ \t]+)?[0-9]+(?:\.[0-9]+)?[smhd]?[ \t]+|"
-            rf"nice[ \t]+(?:(?:-n[ \t]*[+-]?[0-9]+|--adjustment(?:=|[ \t]+)[+-]?[0-9]+|-[0-9]+)[ \t]+)?(?:--[ \t]+)?|"
-            rf"(?:nohup|time)[ \t]+(?:-p[ \t]+)?(?:--[ \t]+)?|"
-            rf"stdbuf[ \t]+(?:(?:-[ioe][ \t]*{word}|--(?:input|output|error)(?:=|[ \t]+){word})[ \t]+)+(?:--[ \t]+)?"
-            rf")"
+        gap = _GAP
+        ssh = (
+            rf"{_BIN_PATH}ssh{gap}"
+            rf"(?:(?:-[46AaCfGgKkMNnqsTtVvXxYy]+|-[BbcDEeFIiJLlmOopQRSWw]{_BLANK}*+[^\s'\";&|]+){gap})*"
+            rf"[^\s'\"\\;&|()\-][^\s'\"\\;&|()]*{gap}"
         )
-        find_exec = rf"{_BIN_PATH}find[ \t]+(?:{word}[ \t]+)*?-(?:exec|execdir)[ \t]+"
-        syntax = r"(?:\([ \t]*|\{[ \t]+|(?:do|then|else|elif)[ \t]+)"
-        return rf"[ \t]*(?:{preceding}|{_WRAPPER}|{assignment}|{argv_wrapper}|{find_exec}|{syntax})*"
+        # These programs run a following argv. Consume only their options, not
+        # arbitrary arguments (which would turn echo/grep data into code).
+        wrapper = (
+            rf"(?:{_BIN_PATH}(?:command(?:{gap}--)?|exec){gap}"
+            rf"|{_BIN_PATH}env{gap}(?:-i{gap})?"
+            rf"|{_BIN_PATH}sudo{gap}(?:(?:-[nEHPS]+|-[ug]{gap}{word}){gap})*"
+            rf"|{ssh}"
+            rf"|[A-Za-z_]\w*=(?:{word})?{gap}"
+            rf"|{redirect}{gap}"
+            rf"|{_BIN_PATH}xargs{gap}(?:(?:"
+            rf"--(?:arg-file|delimiter|eof|max-lines|max-args|max-procs|replace|max-chars)(?:=|{gap}){word}"
+            rf"|--[a-z-]+|-[adEILnPs](?:{_BLANK}*+{word})|-[0oprtx]+){gap})*(?:--{gap})?"
+            rf"|{_BIN_PATH}timeout{gap}(?:(?:--(?:signal|kill-after)(?:=|{gap}){word}"
+            rf"|-[sk]{_BLANK}*+{word}|--[a-z-]+|-v+){gap})*(?:--{gap})?[0-9]+(?:\.[0-9]+)?[smhd]?{gap}"
+            rf"|{_BIN_PATH}nice{gap}(?:(?:-n{_BLANK}*+[+-]?[0-9]+"
+            rf"|--adjustment(?:=|{gap})[+-]?[0-9]+|-[0-9]+){gap})?(?:--{gap})?"
+            rf"|{_BIN_PATH}(?:nohup|time){gap}(?:-p{gap})?(?:--{gap})?"
+            rf"|{_BIN_PATH}stdbuf{gap}(?:(?:-[ioe]{_BLANK}*+{word}"
+            rf"|--(?:input|output|error)(?:=|{gap}){word}){gap})+(?:--{gap})?"
+            # a nested find isn't an argument, or each level would double the work
+            rf"|{_BIN_PATH}find{gap}(?>(?:-i?name{gap}|(?!{_BIN_PATH}find{gap})){word}{gap})*?-exec(?:dir)?{gap}"
+            rf"|(?:[{{!]|do|then|else|elif|if|while|until){gap})"
+        )
+        position = rf"(?:{skipped}*?{_COMMAND_START})?{_BLANK}*+{wrapper}*"
+        rule = command.replace("{gap}", gap).replace("{args}", arg + "*?").replace("{arg}", arg).replace(
+            "{word}", word).replace("{end}", _WORD_END).replace("{copy}", str(int(payload)))
+        if payload:
+            return position + rule
+        shell = rf"{_BIN_PATH}(?:ba)?sh{gap}(?:-[a-z]+{gap})*-[a-z]*c{gap}"
+        return position + rf"(?:{rule}|(?:{ssh}|{shell})(?P<q>['\"]){body(payload=True)})"
 
-    def body(word: str, end: str) -> str:
-        return prefix(word) + command.format(word=word, end=end)
+    return r"\A" + body(payload=False)
 
-    end = rf"(?=[ \t]|{_COMMAND_SEPARATOR}|\Z)"
-    direct = body(_SHELL_WORD, end)
-    # A quoted remote payload is shell code; a quoted echo/grep argument isn't.
-    # Only literal payloads are handled here, without escaped outer quotes.
-    remote = rf"(?:{_SSH}|{_BIN_PATH}(?:ba)?sh[ \t]+-[a-z]*c[ \t]+)"
-    quoted = []
-    for quote in ("'", '"'):
-        other = '"' if quote == "'" else "'"
-        word = rf"""(?:[^\s'"\\;&|()<>#]|{other}[^{other}{quote}]*{other})++"""
-        quoted.append(remote + quote + body(word, rf"(?=[ \t]|{_COMMAND_SEPARATOR}|{quote})"))
-    # The same command-list/wrapper prefix applies before the quoted wrapper.
-    return rf"\A(?:{direct}|{prefix(_SHELL_WORD)}(?:{'|'.join(quoted)}))"
+
+def _name(names: str) -> str:
+    """One of ``names`` as a whole argument, bare or quoted."""
+    return rf"""[\\'"]*+(?:{names}){{end}}"""
 
 
 # `docker`/`docker compose` options before the subcommand. Only the listed ones
@@ -72,9 +91,11 @@ def _shell_command_pattern(command: str) -> str:
 # `docker inspect stop x` never reads `stop` as the subcommand. Prefixes keep the
 # finished pattern within the store's size limit.
 _DOCKER_OPTIONS = (
-    r"(?:(?:co(?:mpose|ntainer)|"
-    r"(?:-(?:[cHlfp]|-(?:con|ho|log|tls[ck]|fi|pro|env|pa|an)[a-z-]*)[ \t]+(?!-)|-){word})[ \t]+)*"
+    r"(?:(?>co(?:mpose|ntainer)|"
+    rf"(?P<prod{{copy}}>--profile(?:=|{{gap}}){_name('prod')}['\"]?)|"
+    r"(?:-(?:[cHlfp]|-(?:con|ho|log|tls[ck]|fi|pro|env|pa|an)[a-z-]*){gap}(?!-)|-){word}){gap})*"
 )
+_DOCKER_CHANGE = r"(?:up|down|stop|start|restart|rm|kill|build)"
 
 # Conservative default rule set (TASK-296). High/critical, shell-destructive only.
 _STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
@@ -82,16 +103,17 @@ _STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
         "id": "seed-agent-deny-local-prod-build",
         "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
         "pattern": _shell_command_pattern(
-            rf"{_BIN_PATH}make[ \t]+(?:{{word}}[ \t]+)*?(?:rebuild-prod|snapshot-rebuild){{end}}"),
+            rf"{_BIN_PATH}make{{args}}{{gap}}{_name('rebuild-prod|snapshot-rebuild')}"),
         "action": "deny", "severity": "critical", "category": "deploy", "order": 1,
     },
     {
         "id": "seed-agent-deny-direct-prod-container-mutation",
         "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
         "pattern": _shell_command_pattern(
-            rf"{_BIN_PATH}docker[ \t]+{_DOCKER_OPTIONS}"
-            r"(?:up|down|stop|start|restart|rm|kill|build)[ \t]+"
-            r"(?:{word}[ \t]+)*?(?:bawthub-frontend-prod-1|frontend-prod){end}"),
+            rf"{_BIN_PATH}docker(?:-compose)?{{gap}}{_DOCKER_OPTIONS}{_DOCKER_CHANGE}"
+            rf"(?:{{args}}{{gap}}{_name('bawthub-frontend-prod-1|frontend-prod')}"
+            # the prod profile with no service named acts on all of it
+            r"|(?(prod{copy})(?:{gap}(?:-{word}|[0-9]+(?![0-9<>])))*+[ \t]*+(?=[0-9]*[;&|\n)<>'\"]|\Z)|(?!)))"),
         "action": "deny", "severity": "critical", "category": "deploy", "order": 2,
     },
 ]
@@ -104,7 +126,7 @@ _RM_OPTION = r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)"
 # Bots routinely amend and force-push their own task branches. The match stays
 # inside the `git push` segment, so a later `tail -f` or `rm -f` can't trip it.
 # --force-with-lease is still a history rewrite and is treated like --force.
-# Compact on purpose: the shared command-position helper alone nearly fills the
+# Compact on purpose: the shared command-position helper takes most of the
 # 8192-character pattern limit, so this anchors at a word start instead and
 # would also prompt on a quoted `echo 'git push -f origin main'`.
 _GIT_WORD = r"[^\s;&|()<>]++"
@@ -145,9 +167,8 @@ _DEFAULT_POLICIES: list[dict[str, Any]] = [
     {
         "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
         "pattern": _shell_command_pattern(
-            rf"{_BIN_PATH}rm[ \t]+"
-            r"(?:(?!(?:--|'--'|\"--\"){end}){word}[ \t]+)*"
-            rf"(?:{_RM_OPTION}|'{_RM_OPTION}'|\"{_RM_OPTION}\"){{end}}"
+            rf"{_BIN_PATH}rm(?:(?!{{gap}}['\"]?--['\"]?(?:{_BLANK}|\Z)){{arg}})*?"
+            rf"{{gap}}['\"]?{_RM_OPTION}{{end}}"
         ),
         "action": "require_approval", "severity": "high", "category": "filesystem",
         "approval_prompt": "This will recursively/forcibly delete files. Approve?",
@@ -188,16 +209,29 @@ _DEFAULT_POLICIES: list[dict[str, Any]] = [
 ]
 
 
-# Starter patterns replaced by a later default, mapped to their replacement.
-# seed_defaults upgrades a row only while it still holds the old text exactly.
-_SUPERSEDED_DEFAULT_PATTERNS: dict[str, str] = {
-    # TASK-3021: `.*` crossed into later commands and every branch prompted.
-    r"git\s+push\b.*(--force|-f)\b": next(
-        p["pattern"] for p in _DEFAULT_POLICIES if p["category"] == "git"
-    ),
-    # TASK-3999: matched only at the start of a command or after one `cd ... &&`.
-    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?make\s+(?:-o\s+version-release\s+)?(?:rebuild-prod|snapshot-rebuild)\b":
-        _STABLE_SHELL_DEFAULT_POLICIES[0]["pattern"],
-    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?docker\s+(?:(?:container\s+)?(?:stop|start|restart|rm|kill)\s+[^;&|]*\bbawthub-frontend-prod-1\b|compose\s+(?:-f\s+[^\s]+\s+)*(?:up|down|stop|restart|rm|build)\s+[^;&|]*\bfrontend-prod\b)":
-        _STABLE_SHELL_DEFAULT_POLICIES[1]["pattern"],
-}
+# SHA-256 of every starter pattern a later default replaced. An untouched seeded
+# row still holding one gets the current pattern of the same starter rule. The
+# first rm and sudo patterns are left out on purpose: they are stricter than
+# today's, and an update must never loosen a rule somebody relies on.
+_SUPERSEDED_DEFAULT_PATTERNS = frozenset({
+    "df39309a84e83bf739f409b50179ff3dd2d4cf047a16eae1da86a337434c9c35",  # deny-local-prod-build
+    "15d053c27a973e4b9e65cb853d1b8065ef47727dbf7a7a0dfffd158522336c44",  # deny-direct-prod-container-mutation
+    "801a46a3df027316252fa3da40597dbdcac7da4f0c58be565defae46ce85349c",  # deny-local-prod-build
+    "a4b508e66a3f5968d3889e8dc44a0843e154f86029a44883eebc39f25f3673aa",  # deny-direct-prod-container-mutation
+    "08ae159ce118606e0ed1bfc2572bf0fc9e726d8b71f6943655ac265f7f7f02ce",  # deny-direct-prod-container-mutation
+    "09463b681f9a4550281399f82a919552c9f76460dbcc6ffe46b8c1de969f7543",  # filesystem
+    "7c35bdec308baf049fddbba8f19e8274eecad7d60eed7c472fed0297f5e23412",  # privilege
+    "b653c321c8e3fbdf42b0473309ae7bf2bf7d46e8f63480b8ef9f759b8a4f784f",  # git
+    "623382228702f199fe75095ddaec0cd4e60f3110f6332a75d51c663a9efd0c2d",  # git
+    "812152e5cb699fed0fc988ee7bb79a037da75bea1291d8016d386ad00034f3ac",  # git
+})
+
+
+def current_default_pattern(policy_id: str, category: str | None, pattern: str) -> str | None:
+    """The pattern replacing a superseded starter rule's, or None to leave it."""
+    if hashlib.sha256(pattern.encode()).hexdigest() not in _SUPERSEDED_DEFAULT_PATTERNS:
+        return None
+    for default in (*_STABLE_SHELL_DEFAULT_POLICIES, *_DEFAULT_POLICIES):
+        if default["id"] == policy_id if "id" in default else default["category"] == category:
+            return default["pattern"]
+    return None

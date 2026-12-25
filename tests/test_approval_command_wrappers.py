@@ -34,6 +34,11 @@ WRAPPERS = [
     "cd /tmp && FOO=1 timeout 5 nice -n 2 {command}",
     "ssh host 'FOO=1 timeout 5 {command}'",
     "bash -c 'find . | xargs {command}'",
+    "cd /tmp 2>/dev/null && {command}",
+    "# note\n{command}",
+    "x=$({command})",
+    "while {command}; do :; done",
+    "find . -name find -exec {command} \\;",
 ]
 
 
