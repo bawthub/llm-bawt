@@ -21,6 +21,7 @@ from ...bot_types import durable_agent_backend
 from ...bots import BotManager
 from ...delivery.settle import FAILED, QUEUED, settle
 from ...delivery.record import DeliveryRecord
+from ...delivery.store import fail_reserved_turn
 from ..jobs.cache_reset_protection import CACHE_WRITE_HOLD
 from ..jobs.idle_context_candidates import IdleContextCandidates
 from ...delivery.turn_admission import SIDE_LANE, classify_target, lock_target
@@ -281,6 +282,8 @@ class NewSessionLifecycle:
         released_key = {"idempotency_key": None} if reason == CACHE_WRITE_HOLD else {}
         settle(conn, head["id"], FAILED, expect=QUEUED, error=reason,
                metadata={"new_session_skip_reason": reason}, reason_code="stale_reset", **released_key)
+        # An expired lease requeues the row with the turn its first claim reserved.
+        fail_reserved_turn(conn, head["turn_id"], reason)
         return True
 
     def _admit(self, intent: NewSessionIntent) -> tuple[DeliveryRecord | None, str | None]:
