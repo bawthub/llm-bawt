@@ -33,8 +33,8 @@ def _validated(monkeypatch, backend, config):
 
 
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
-def test_a_save_drops_the_retired_codex_transport(monkeypatch, backend):
-    saved = _validated(monkeypatch, backend, {"codex_transport": "exec", "effort": "high"})
+def test_a_save_drops_retired_keys(monkeypatch, backend):
+    saved = _validated(monkeypatch, backend, {"codex_transport": "exec", "timeout_seconds": 300, "effort": "high"})
     assert saved == {"effort": "high"}
 
 

@@ -20,6 +20,10 @@ from ..schemas import BotCreateRequest, BotProfileUpsertRequest
 
 logger = logging.getLogger(__name__)
 
+# codex_transport: every Codex turn runs on app-server (TASK-3990).
+# timeout_seconds: now the agent turn timeout setting (TASK-3996).
+_RETIRED_CONFIG_KEYS = frozenset({"codex_transport", "timeout_seconds"})
+
 
 def _request_to_profile_payload(
     slug: str,
@@ -90,10 +94,9 @@ def _validate_profile_payload(payload: dict[str, object]) -> None:
         # Skill bundles were retired (TASK-2196); fail loudly instead of
         # storing a setting nothing reads. Use skill assignments instead.
         raise HTTPException(status_code=400, detail="skill_bundle is no longer supported; use skill assignments")
-    if isinstance(config, dict) and "codex_transport" in config:
-        # Retired (TASK-3990): every Codex turn runs on app-server. Saved
-        # profiles still carry it, so drop it rather than refuse the save.
-        payload["agent_backend_config"] = {k: v for k, v in config.items() if k != "codex_transport"}
+    if isinstance(config, dict):
+        # Saved profiles still carry retired keys, so drop them rather than refuse the save.
+        payload["agent_backend_config"] = {k: v for k, v in config.items() if k not in _RETIRED_CONFIG_KEYS}
     if "house" in payload:
         from agent_bridge.houses import normalize_house
         try:

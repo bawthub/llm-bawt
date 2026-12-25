@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_tags.catalog import STARTER_ROLES
 from llm_bawt.houses.retirement import RESERVATIONS
-from llm_bawt.runtime_settings import BotProfile
+from llm_bawt.runtime_settings import BotProfile, RuntimeSettingsStore
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
 from tests.test_alembic_ops_store_pg import HEAD, make_db  # noqa: F401
@@ -128,3 +128,20 @@ def test_an_old_last_session_that_is_gone_does_not_stop_the_update(existing):
         conn.exec_driver_sql("UPDATE bot_profiles SET last_session_id = 'gone' WHERE slug = 'orphan'")
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert _column(existing, "SELECT last_session_id FROM bot_profiles WHERE slug = 'orphan'") == ["gone"]
+
+
+def test_a_bots_old_turn_timeout_becomes_its_setting_unless_it_has_one(existing):
+    """TASK-3996: only the setting is read now, so 300 would silently have become 600."""
+    configs = {"number": '{"timeout_seconds": 300}', "words": '{"timeout_seconds": "900"}',
+               "chosen": '{"timeout_seconds": 300}', "junk": '{"timeout_seconds": "soon"}',
+               "zero": '{"timeout_seconds": 0}', "none": '{"effort": "high"}'}
+    with existing.begin() as conn:
+        for slug, config in configs.items():
+            conn.exec_driver_sql(INSERT_BOT.format(slug))
+            conn.exec_driver_sql("UPDATE bot_profiles SET agent_backend_config = %s::jsonb WHERE slug = %s", (config, slug))
+        conn.exec_driver_sql("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)"
+                             " VALUES ('bot', 'chosen', 'timeout_seconds', '1200', now())")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    settings = RuntimeSettingsStore.on_engine(existing)
+    assert {slug: settings.get_scope_settings("bot", slug).get("timeout_seconds") for slug in configs} == {
+        "number": 300, "words": 900, "chosen": 1200, "junk": None, "zero": None, "none": None}
