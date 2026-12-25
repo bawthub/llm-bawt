@@ -509,7 +509,10 @@ def test_cancel_all_by_one_person_leaves_everyone_elses_rows(gated):
 
 
 @pytest.mark.integration
-def test_stop_records_whose_turn_the_hold_is_from(gated):
+def test_stop_records_whose_turn_the_hold_is_from_without_showing_it(gated):
+    from llm_bawt.bot_live_state import BotIdentity, BotLiveStateReader
+    from llm_bawt.delivery.gate_refusal import refusal_detail
+    from llm_bawt.delivery.turn_admission import SystemGateRefused
     from llm_bawt.delivery.user_stop_hold import hold_owner
 
     bot = gated.bot()
@@ -521,4 +524,11 @@ def test_stop_records_whose_turn_the_hold_is_from(gated):
 
     _stop(gated, stopped.turn_id)
 
-    assert _live_hold(gated, bot).reason == f"user_stop:{owner}"
+    hold = _live_hold(gated, bot)
+    with gated.store.engine.begin() as conn:
+        assert conn.execute(sa_text("SELECT stopped_user_id FROM system_gates WHERE id=:id"),
+                            {"id": hold.id}).scalar_one() == owner
+    # Bots see the live state and the refusal; neither says whose turn it was.
+    identity = BotIdentity(slug=bot, bot_type="agent", agent_backend="claude-code")
+    assert BotLiveStateReader(gated.store.engine).read([identity])[bot]["gate"]["reason"] == "user_stop"
+    assert refusal_detail(SystemGateRefused(hold))["reason"] == "user_stop"

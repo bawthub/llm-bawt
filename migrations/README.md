@@ -72,6 +72,7 @@ update went over, and the columns on `companion_moments` that keep the user's ed
 It also gives every scope that had `companion_memory` on the new `companion_style` setting.
 `0046_studio_links` lets a `media_generations` row point at a picture a bot made, and links the ones made before.
 `0047_missed_dismissed` adds `prompt_occurrences.missed_dismissed_at`.
+`0048_gate_stopped_user` adds `system_gates.stopped_user_id`, whose turn a queue hold is from.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.
