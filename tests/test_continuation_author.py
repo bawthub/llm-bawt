@@ -130,5 +130,5 @@ def test_inter_bot_author_still_wins():
 
 def test_the_chat_writer_uses_the_continuation_author():
     source = (SRC / "chat_streaming.py").read_text()
-    assert ("user_author = inter_bot_author or continuation_author(request) "
-            "or AuthorReference.user(user_id)") in source
+    chain = " ".join(source.split("user_author = ", 1)[1][:300].split())
+    assert "inter_bot_author or continuation_author(request) or AuthorReference.user(user_id)" in chain
