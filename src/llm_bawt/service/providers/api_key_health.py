@@ -144,7 +144,7 @@ def _record_observation(store: CredentialStore, provider: str, key: str, meta: d
             value_json=json.dumps(value, ensure_ascii=False), updated_at=now,
         )).rowcount == 1
     if changed:
-        from ..health_changes import publish
+        from ...utils.health_changes import publish
 
         publish(f"credential observation: {provider}")
     return changed

@@ -128,7 +128,7 @@ class JobState:
 
 def _publish(reason: str) -> None:
     """A job's row appeared or flipped: wake BawtHub's health (TASK-2105 S3)."""
-    from .health_changes import publish
+    from ..utils.health_changes import publish
 
     publish(reason)
 

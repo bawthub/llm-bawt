@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..service.commit_wake import notify_in_transaction
+from ..utils.commit_wake import notify_in_transaction
 from ..utils.config import Config
 
 logger = logging.getLogger(__name__)

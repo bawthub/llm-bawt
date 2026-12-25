@@ -22,7 +22,7 @@ def stored(monkeypatch):
     monkeypatch.setattr(base.crypto, "encrypt", lambda text: text)
     monkeypatch.setattr(base.crypto, "decrypt", lambda text: text)
     events = []
-    monkeypatch.setattr("llm_bawt.service.health_changes.publish", events.append)
+    monkeypatch.setattr("llm_bawt.utils.health_changes.publish", events.append)
 
     def settings(*_args):
         with engine.connect() as conn:

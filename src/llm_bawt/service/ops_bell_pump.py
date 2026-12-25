@@ -19,7 +19,7 @@ import httpx
 from ..integrations.notify_bell import bell_http
 from ..ops import bell
 from . import state_events
-from .commit_wake import BACKSTOP_SECONDS, wait_for_wake
+from ..utils.commit_wake import BACKSTOP_SECONDS, wait_for_wake
 
 logger = logging.getLogger(__name__)
 

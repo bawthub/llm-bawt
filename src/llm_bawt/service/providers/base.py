@@ -233,7 +233,7 @@ class CredentialStore:
         """Stamp ``record`` and build the stored row JSON (secret encrypted)."""
         record.updated_at = _now()
         # Every credential write builds its row here (TASK-2105 S3).
-        from ..health_changes import publish
+        from ...utils.health_changes import publish
 
         publish(f"credential write: {record.provider}")
         from ...ops.secret_exports import credential_changed
@@ -388,7 +388,7 @@ class CredentialStore:
             return False
         removed = self._store.delete_value("global", "*", self._key(provider))
         if removed:
-            from ..health_changes import publish
+            from ...utils.health_changes import publish
 
             publish(f"credential delete: {provider}")
             from ...ops.secret_exports import credential_changed

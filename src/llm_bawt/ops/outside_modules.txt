@@ -49,7 +49,6 @@ llm_bawt.request_identity
 llm_bawt.runtime_settings
 llm_bawt.secret_files
 llm_bawt.service
-llm_bawt.service.commit_wake
 llm_bawt.service.logging
 llm_bawt.service.private_attachments
 llm_bawt.service.providers
@@ -72,6 +71,7 @@ llm_bawt.utils
 llm_bawt.utils.alembic_state
 llm_bawt.utils.bot_identity
 llm_bawt.utils.bot_partition
+llm_bawt.utils.commit_wake
 llm_bawt.utils.config
 llm_bawt.utils.database_store
 llm_bawt.utils.db

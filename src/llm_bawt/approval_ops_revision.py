@@ -11,7 +11,7 @@ from .approval_models import (
     REQ_SUPERSEDED, ToolApprovalRequest, _utcnow,
 )
 from .ops.operation_revision import changed_reason
-from .service.commit_wake import notify_in_transaction
+from .utils.commit_wake import notify_in_transaction
 
 
 def invalidate_request(session, row, operation, events=None):

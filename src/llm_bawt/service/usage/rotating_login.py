@@ -215,7 +215,7 @@ class RotatingLogin(ABC):
             self._error, self._error_at = error[:300], now
         if was_failing != (error is not None):
             # Provider health reads this without a credential write: publish the flip.
-            from ..health_changes import publish
+            from ...utils.health_changes import publish
 
             publish("refresh-outcome")
 

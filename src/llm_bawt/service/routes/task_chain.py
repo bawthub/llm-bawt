@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from ..commit_wake import notify_in_transaction
+from ...utils.commit_wake import notify_in_transaction
 
 router = APIRouter()
 

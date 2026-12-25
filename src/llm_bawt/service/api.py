@@ -187,7 +187,8 @@ async def lifespan(app):
     set_service(service)
     service.start_worker()
     # TASK-2108: committed work wakes the outbox loops via LISTEN; their timers are backstops.
-    from .commit_wake import WakeHub, run_commit_wake_listener
+    from ..utils.commit_wake import WakeHub
+    from .commit_wake_listener import run_commit_wake_listener
     service._commit_wake_hub = WakeHub()
     # One committed ledger feeds both the bounded read API and Redis outbox.
     # Bootstrap off-loop; a schema outage keeps history visibly unavailable.

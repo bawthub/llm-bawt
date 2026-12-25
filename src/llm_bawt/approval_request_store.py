@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from .approval_events import append_approval_transition
 from .approval_mcp_store import McpApprovalStoreMixin
 from .approval_ops_revision import invalidate_request
-from .service.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
+from .utils.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
 from .approval_orchestration_store import OrchestrationApprovalStoreMixin
 from .approval_models import (
     ApprovalPersistError,

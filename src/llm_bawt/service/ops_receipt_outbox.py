@@ -60,7 +60,7 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> str:
     TASK-2108: woken when an ops job's terminal row commits; the timer is a
     backstop that only repairs a missed notification.
     """
-    from .commit_wake import backstop, subscribe, wait_for_wake
+    from ..utils.commit_wake import backstop, subscribe, wait_for_wake
     from .runtime_health import this_loop
 
     health = this_loop()

@@ -159,7 +159,7 @@ class JobScheduler:
         the trigger. TASK-2108: a committed delivery transition or gate change
         also wakes it, so an occurrence's terminal state reconciles at once.
         """
-        from .commit_wake import wait_for_wake
+        from ..utils.commit_wake import wait_for_wake
 
         wake = self.wake_hub.subscribe() if self.wake_hub is not None else None
         while self._running:

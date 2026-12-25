@@ -17,7 +17,7 @@ from .approval_models import (
     _new_id,
     _utcnow,
 )
-from .service.commit_wake import notify_in_transaction
+from .utils.commit_wake import notify_in_transaction
 from .system_events import SystemEventEmitter
 from .utils.config import Config
 from .utils.database_store import DatabaseStore

@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .approval_events import append_approval_transition
-from .service.commit_wake import notify_in_transaction
+from .utils.commit_wake import notify_in_transaction
 from .approval_models import (
     ApprovalDuplicatePending,
     ApprovalPersistError,

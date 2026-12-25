@@ -26,7 +26,7 @@ from ...task_turn_context import (
 )
 from .. import bridge_gate
 from ..dependencies import get_service
-from ..health_changes import health_changes, publish
+from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
 from ..providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED

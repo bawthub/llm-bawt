@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from ..service.commit_wake import notify_in_transaction
+from ..utils.commit_wake import notify_in_transaction
 from ..utils.config import Config, has_database_credentials
 from .release_models import (ReleaseEvent, ReleaseRun,
                              RELEASE_BUILD_COMPLETE, RELEASE_DEPLOYING, RELEASE_DEPLOYED,

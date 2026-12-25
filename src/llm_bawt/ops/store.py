@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from ..service.commit_wake import notify_in_transaction
+from ..utils.commit_wake import notify_in_transaction
 from ..system_events import SystemEventEmitter
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore

@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import create_engine
 
-from llm_bawt.service import commit_wake
-from llm_bawt.service.commit_wake import WakeHub, notify_in_transaction, wait_for_wake
+from llm_bawt.utils import commit_wake
+from llm_bawt.utils.commit_wake import WakeHub, notify_in_transaction, wait_for_wake
 
 
 def run(coro):

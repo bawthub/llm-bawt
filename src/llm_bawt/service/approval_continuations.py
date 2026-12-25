@@ -612,7 +612,7 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
     otherwise it sleeps until the next retry/lease expiry is due, at most the
     backstop, which only repairs a missed notification.
     """
-    from .commit_wake import backstop, subscribe, wait_for_wake
+    from ..utils.commit_wake import backstop, subscribe, wait_for_wake
     from .runtime_health import this_loop
 
     health = this_loop()

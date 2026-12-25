@@ -55,7 +55,7 @@ async def get_health_changes(seen: str):
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import JSONResponse
 
-    from ..health_changes import health_changes
+    from ...utils.health_changes import health_changes
 
     if not seen.isdigit() or len(seen) > 18:
         return JSONResponse({"error": "not found"}, status_code=404)

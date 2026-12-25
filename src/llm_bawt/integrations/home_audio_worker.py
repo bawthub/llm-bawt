@@ -39,7 +39,7 @@ class HomeAudioWorker:
                 pass
 
     async def run(self):
-        from ..service.commit_wake import BACKSTOP_SECONDS, wait_for_wake
+        from ..utils.commit_wake import BACKSTOP_SECONDS, wait_for_wake
         from ..service.runtime_health import this_loop
 
         health = this_loop()

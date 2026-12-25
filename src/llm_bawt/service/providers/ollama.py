@@ -83,7 +83,7 @@ def _store_probe(root: str, key: str | None, result: tuple[str | None, str | Non
         _health_cache.clear()  # one server URL at a time; drop stale entries
         _health_cache[(root, key)] = (time.monotonic(), result)
     if previous is not None and _state_of(previous) != _state_of(result):
-        from ..health_changes import publish  # noqa: PLC0415
+        from ...utils.health_changes import publish  # noqa: PLC0415
 
         publish(f"ollama {_state_of(previous)} -> {_state_of(result)}")
 

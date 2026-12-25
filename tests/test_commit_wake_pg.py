@@ -12,7 +12,8 @@ from sqlalchemy import text
 
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.service.commit_wake import WAKE_CHANNEL, WakeHub, run_commit_wake_listener, wait_for_wake
+from llm_bawt.service.commit_wake_listener import run_commit_wake_listener
+from llm_bawt.utils.commit_wake import WAKE_CHANNEL, WakeHub, wait_for_wake
 from llm_bawt.system_events import CommitStagedAppends
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

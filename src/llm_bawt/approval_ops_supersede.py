@@ -11,7 +11,7 @@ from .approval_models import (
     CONT_NOT_NEEDED, CONT_PENDING, EXEC_SKIPPED, KIND_MCP, OPS_RUN_TOOL,
     REQ_PENDING, REQ_SUPERSEDED, ToolApprovalRequest, _utcnow,
 )
-from .service.commit_wake import notify_in_transaction
+from .utils.commit_wake import notify_in_transaction
 
 
 def singleton_target(snapshot):

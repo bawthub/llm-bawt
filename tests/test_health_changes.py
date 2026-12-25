@@ -7,8 +7,8 @@ import time
 
 import httpx
 
-from llm_bawt.service import health_changes as hc
-from llm_bawt.service.health_changes import HealthChanges
+from llm_bawt.utils import health_changes as hc
+from llm_bawt.utils.health_changes import HealthChanges
 from llm_bawt.service.maintenance_health import MaintenanceHealth
 from llm_bawt.service.providers import ollama
 

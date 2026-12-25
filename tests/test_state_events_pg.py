@@ -15,7 +15,7 @@ from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.release_store import ReleaseStore
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.service.commit_wake import WAKE_CHANNEL
+from llm_bawt.utils.commit_wake import WAKE_CHANNEL
 from llm_bawt.service.state_events import StateWatcher
 from llm_bawt.delivery.user_stop_hold import open_or_extend, resume
 
@@ -111,7 +111,7 @@ def test_rolled_back_write_does_not_notify(stores):
     def write():
         try:
             with stores.engine.connect() as conn:
-                from llm_bawt.service.commit_wake import notify_in_transaction
+                from llm_bawt.utils.commit_wake import notify_in_transaction
                 notify_in_transaction(conn)
                 conn.rollback()
         except Exception:

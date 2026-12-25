@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 
 from ..message_authorship import AuthorReference
-from .commit_wake import notify_in_transaction
+from ..utils.commit_wake import notify_in_transaction
 from .prompt_schedule_models import NONTERMINAL
 from .prompt_schedule_store import db_utc
 from .scheduler import JobStatus
