@@ -113,8 +113,12 @@ def publish_topic_report(bot_id: str, user_id: str, report: dict[str, Any],
     })
 
 
-def publish_call_line(bot_id: str, user_id: str, message: dict[str, Any]) -> None:
-    """A line of a live-voice call was saved (TASK-4246). Carries the chat message."""
+def publish_call_line(bot_id: str, user_id: str, message: dict[str, Any], **private: Any) -> None:
+    """A line of a live-voice call was saved (TASK-4246). Carries the chat message.
+
+    ``private`` marks a private session's line, with the turn its removal goes by.
+    """
     publish_ui_event(bot_id, user_id, {
-        "_type": "call_line", "bot_id": bot_id, "user_id": user_id, "message": message, "ts": time.time(),
+        "_type": "call_line", "bot_id": bot_id, "user_id": user_id, "message": message, **private,
+        "ts": time.time(),
     })

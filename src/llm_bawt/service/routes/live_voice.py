@@ -20,6 +20,8 @@ from llm_bawt.calls import live_voice
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
 from llm_bawt.service.usage.live_voice import charge_call
+from llm_bawt.sessions.persistence import persistence_for_session
+from llm_bawt.sessions.private_streams import NotListed, writing_turn
 
 from .service_auth import read_body, require_service_token
 
@@ -72,13 +74,18 @@ async def start(request: Request):
 async def save_line(request: Request):
     line = await read_body(request, CallLine)
     scope = await _checked(line)
+    sink = await run_in_threadpool(persistence_for_session, scope["session_id"])
     try:
-        saved = await run_in_threadpool(lambda: live_voice.save_line(
-            get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
-            timestamp=min(line.timestamp, time.time()), after=line.after))
+        async with writing_turn(sink, live_voice.call_turn(scope["session_id"])) as is_open:
+            if is_open:  # a private session that has ended keeps nothing more
+                await run_in_threadpool(lambda: live_voice.save_line(
+                    get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
+                    timestamp=min(line.timestamp, time.time()), after=line.after))
     except SessionOwnerDenied:
         raise HTTPException(404, "Session not found") from None
-    return {"id": saved}
+    except NotListed:
+        raise HTTPException(503, "Try again") from None
+    return {"id": line.id}
 
 
 @router.post("/usage")

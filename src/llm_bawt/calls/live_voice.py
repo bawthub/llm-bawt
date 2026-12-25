@@ -69,17 +69,24 @@ def recent_lines(rows: list[Any]) -> list[dict[str, str]]:
     return out[-HISTORY_LINES:]
 
 
+def call_turn(session_id: str | None) -> str:
+    """What a private session's call is listed as among its turns, so the session's end removes its lines."""
+    return f"live:{session_id}"
+
+
 def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) -> dict[str, Any] | None:
     """What a live voice needs to answer as this bot, or None when it isn't switched on."""
     from ..bots import BotManager
     from ..runtime_settings import RuntimeSettingsResolver
-    from ..sessions.persistence import PRIVATE_HISTORY, is_private_session
+    from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
 
     model = RuntimeSettingsResolver(service.config, bot_id=bot_id).resolve(SETTING_KEY)
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None or not isinstance(model, str) or not model.strip():
         return None
     if is_private_session(session_id):
+        # As for a turn: lines are kept only in a session that something opened.
+        bind_turn_for_session(call_turn(session_id), session_id, bot_id, user_id)
         rows = PRIVATE_HISTORY.owned_messages(session_id, bot_id, user_id) or []
     else:
         client = service.get_memory_client(bot_id, user_id)
@@ -105,8 +112,9 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
 
     ``after`` is a message this line follows. A turn's message is timed when the
     bot takes it, which can be later than the "let me check" said meanwhile.
+    A private session's line needs ``writing_turn`` held around this.
     """
-    from ..sessions.persistence import persistence_for_session
+    from ..sessions.persistence import persistence_for_session, private_turn_fields
     from ..sessions.session_events import publish_call_line
 
     client = service.get_memory_client(bot_id, user_id)
@@ -118,14 +126,18 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
                                  {"id": after, "partition": sanitize_table_name(bot_id)}).scalar()
         timestamp = max(timestamp, float(asked) + 0.001) if asked is not None else timestamp
     author = ("user", user_id) if role == "user" else ("bot", bot_id)
-    saved = persistence_for_session(session_id).add_memory_message(
-        client, role, content, session_id, timestamp, message_id, None, None, *author)
+    sink = persistence_for_session(session_id)
+    turn = call_turn(session_id) if sink.private else None
+    saved = sink.add_memory_message(
+        client, role, content, session_id, timestamp, message_id, None, None, *author,
+        **({"turn_id": turn} if turn else {}))
     if session_id is None:  # the chat it landed in
         with service._turn_log_store.engine.connect() as conn:
             session_id = conn.execute(text("SELECT session_id FROM messages WHERE id = :id AND bot_id = :partition"),
                                       {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
     publish_call_line(bot_id, user_id, {"id": message_id, "role": role, "content": content,
-                                        "timestamp": timestamp, "session_id": session_id})
+                                        "timestamp": timestamp, "session_id": session_id},
+                      **({"line_turn_id": turn, **private_turn_fields(turn)} if turn else {}))
     return saved
 
 
