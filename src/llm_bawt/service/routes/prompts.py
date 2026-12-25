@@ -15,6 +15,7 @@ from ...prompts.registry import (
     extract_placeholders,
     prompts_read_once,
 )
+from ...prompts.template_text import render_template
 from ..dependencies import get_service
 from ..schemas import (
     PersonaCreateRequest,
@@ -445,7 +446,7 @@ def validate_prompt(key: str, request: PromptTemplateValidateRequest):
     rendered_preview = None
     if validation["valid"] and request.variables:
         try:
-            rendered_preview = resolver.render(key=key, variables=request.variables, body_override=body)
+            rendered_preview = render_template(body, request.variables)
         except KeyError as e:
             validation["valid"] = False
             validation["errors"].append(f"Missing preview variable: {e.args[0]}")
@@ -495,7 +496,7 @@ def preview_prompt(
         )
 
     try:
-        preview = resolver.render(key=key, variables=request.variables, body_override=body)
+        preview = render_template(body, request.variables)
     except KeyError as e:
         return PromptTemplateValidateResponse(
             valid=False,

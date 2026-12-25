@@ -28,7 +28,7 @@ from .sync import (
     SYNC_METADATA_KEY, is_following, prompt_provenance,
 )
 from .synced_defaults import body_sha256
-from .template_text import extract_placeholders, render_template  # noqa: F401
+from .template_text import extract_placeholders
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 
@@ -815,33 +815,6 @@ class PromptResolver:
             "unknown_placeholders": unknown_placeholders,
             "errors": errors,
         }
-
-    def render(
-        self,
-        *,
-        key: str,
-        variables: dict[str, Any],
-        scope_type: str = "global",
-        scope_id: str | None = None,
-        body_override: str | None = None,
-    ) -> str:
-        definition = self.definition_for(key)
-        body = body_override
-        source = "override"
-        if body is None:
-            resolved = self.resolve(key, scope_type, scope_id)
-            if resolved is None:
-                raise KeyError(f"Unknown prompt key '{key}'")
-            body = resolved.body
-            source = resolved.source
-
-        try:
-            return render_template(body, variables)
-        except KeyError:
-            if source != "code_default" and definition is not None and body_override is None:
-                logger.warning("Prompt '%s' DB override failed to render; falling back to code default", key)
-                return render_template(definition.default_body(), variables)
-            raise
 
 
 _DEFAULT_PROMPT_RESOLVER: PromptResolver | None = None

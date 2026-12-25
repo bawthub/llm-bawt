@@ -627,12 +627,9 @@ def split_session_into_chunks(
 
 def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = None) -> str:
     """System instruction for a summarization call, resolved from the registry."""
-    from ..prompts.registry import PromptResolver
+    from ..prompts.text import prompt_text
 
-    return PromptResolver(config).render(
-        key="history.summarization.system", variables={},
-        scope_type="bot" if bot_id else "global", scope_id=bot_id,
-    )
+    return prompt_text("history.summarization.system", bot_id, {}, config=config)
 
 
 class SummaryModelUnavailable(RuntimeError):
@@ -669,15 +666,11 @@ def summarize_session_with_client(
     if client is None:
         return None
     from ..models.message import Message
-    from ..prompts.registry import PromptResolver
+    from ..prompts.text import prompt_text
 
     conversation_text = format_session_for_summarization(session)
-    prompt = PromptResolver(config).render(
-        key="history.summarization.single",
-        variables={"messages": conversation_text},
-        scope_type="bot" if bot_id else "global",
-        scope_id=bot_id,
-    )
+    prompt = prompt_text(
+        "history.summarization.single", bot_id, {"messages": conversation_text}, config=config)
     # Conservative budget to reduce context overflows on smaller models.
     if estimate_tokens(prompt) > max_prompt_tokens:
         logger.warning(

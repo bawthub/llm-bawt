@@ -32,9 +32,7 @@ def test_call_sites_have_no_inline_system_instruction(path, needle):
 def test_summarize_with_client_resolves_system_at_call_time(monkeypatch):
     from llm_bawt.memory.summarization import Session, summarize_session_with_client
 
-    resolver = MagicMock()
-    resolver.render.side_effect = lambda key, variables, **scope: f"<{key}>"
-    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", lambda cfg: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.text.prompt_text", lambda key, *_, **__: f"<{key}>")
     client = MagicMock()
     client.query.return_value = "Summary: ok"
     session = Session(session_id="s1", start_timestamp=0, end_timestamp=1,

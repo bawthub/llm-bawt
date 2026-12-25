@@ -12,7 +12,7 @@ import logging
 from typing import Any
 
 from ..models.message import Message
-from ..prompts.registry import PromptResolver
+from ..prompts.text import prompt_text
 from ..utils.token_estimate import estimate_tokens
 from .summarization import (
     Session,
@@ -31,14 +31,11 @@ def _batch_messages(sessions: list[Session], config: Any, bot_id: str) -> list[M
         f"CONVERSATION:\n{format_session_for_summarization(session)}"
         for idx, session in enumerate(sessions, start=1)
     )
-    prompts = PromptResolver(config)
     return [
-        Message(role="system", content=prompts.render(
-            key="history.summarization.batch.system", variables={},
-            scope_type="bot", scope_id=bot_id)),
-        Message(role="user", content=prompts.render(
-            key="history.summarization.batch", variables={"sessions_blob": blob},
-            scope_type="bot", scope_id=bot_id)),
+        Message(role="system", content=prompt_text(
+            "history.summarization.batch.system", bot_id, {}, config=config)),
+        Message(role="user", content=prompt_text(
+            "history.summarization.batch", bot_id, {"sessions_blob": blob}, config=config)),
     ]
 
 
