@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -65,7 +65,7 @@ from ..schemas import (
     RuntimeSettingsResponse,
     RuntimeSettingUpsertRequest,
 )
-from .service_auth import require_service_token
+from .service_auth import LimitedTo, require_service_token
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
     _request_to_profile_payload,
@@ -743,8 +743,9 @@ def list_all_runtime_settings(
     key_prefix: str | None = Query(None, description="Filter by key prefix"),
     limit: int = Query(200, ge=1, le=1000, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    limited: LimitedTo = None,
 ):
-    """List runtime settings across all scopes."""
+    """List runtime settings across all scopes, without other people's own ones."""
     service = get_service()
     store = get_runtime_settings_store(service.config)
     if store.engine is None:
@@ -763,6 +764,9 @@ def list_all_runtime_settings(
         ~func.lower(func.trim(RuntimeSetting.key)).startswith(prefix)
         for prefix in CREDENTIAL_SETTING_PREFIXES
     ]
+    if limited is not None:
+        conditions.append(or_(RuntimeSetting.scope_type != "user",
+                              RuntimeSetting.scope_id == limited.strip().lower()))
     if normalized_scope_type:
         conditions.append(RuntimeSetting.scope_type == normalized_scope_type)
     if normalized_scope_id:

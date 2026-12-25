@@ -9,9 +9,9 @@ parsing (parse bodies in the handler, not as declared parameters).
 
 from __future__ import annotations
 
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
-from fastapi import Header, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -26,6 +26,7 @@ from llm_bawt.task_turn_context import (
 
 NO_STORE = {"Cache-Control": "no-store"}
 WEB_USER_HEADER = "X-BawtHub-User"
+WEB_ADMIN_HEADER = "X-BawtHub-Admin"
 
 Body = TypeVar("Body", bound=BaseModel)
 
@@ -40,6 +41,20 @@ def web_user(request: Request) -> str | None:
         return None
     named = request.headers.getlist(WEB_USER_HEADER)
     return (named[0].strip() or None) if len(named) == 1 else None
+
+
+def limited_to(request: Request) -> str | None:
+    """The one person whose records this request may reach; None is not limited.
+
+    A signed-in person is kept to their own records unless BawtHub says they are
+    an admin. Bots and internal callers are not signed-in people (``web_user``).
+    """
+    user = web_user(request)
+    return None if user and request.headers.getlist(WEB_ADMIN_HEADER) == ["1"] else user
+
+
+#: The ``limited_to`` person, as a route parameter: ``limited: LimitedTo = None``.
+LimitedTo = Annotated[str | None, Depends(limited_to)]
 
 
 def check_service_bearer(authorization: str | None) -> None:
@@ -98,5 +113,5 @@ async def read_body(request: Request, model: type[Body]) -> Body:
 
 
 __all__ = [
-    "NO_STORE", "check_service_bearer", "read_body", "require_mutation_service_token", "require_service_token",
+    "NO_STORE", "LimitedTo", "check_service_bearer", "limited_to", "read_body", "require_mutation_service_token", "require_service_token",
 ]

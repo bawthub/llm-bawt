@@ -675,7 +675,14 @@ class ChangedFilesStore:
             ).all())
         return rows[:limit], len(rows) > limit
 
-    def summaries_for_turns(self, turn_ids: list[str]) -> dict[str, dict[str, Any]]:
+    @staticmethod
+    def _theirs(user_id: str | None) -> list:
+        """Keep only ``user_id``'s rows; None keeps everyone's."""
+        return [TurnChangedFile.user_id == user_id] if user_id is not None else []
+
+    def summaries_for_turns(
+        self, turn_ids: list[str], *, user_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Return {turn_id: summary} for the given turns (empty if none)."""
         if self.engine is None or not turn_ids:
             return {}
@@ -685,6 +692,7 @@ class ChangedFilesStore:
                 rows = session.exec(
                     select(TurnChangedFile)
                     .where(TurnChangedFile.turn_id.in_(turn_ids))  # type: ignore[attr-defined]
+                    .where(*self._theirs(user_id))
                     .order_by(TurnChangedFile.repo_key, TurnChangedFile.path)
                 ).all()
             for r in rows:
@@ -694,7 +702,9 @@ class ChangedFilesStore:
             return {}
         return {tid: build_turn_summary(tid, rws) for tid, rws in out.items()}
 
-    def summaries_for_triggers(self, message_ids: list[str]) -> dict[str, dict[str, Any]]:
+    def summaries_for_triggers(
+        self, message_ids: list[str], *, user_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Return {trigger_message_id: summary} keyed by user message id."""
         if self.engine is None or not message_ids:
             return {}
@@ -704,6 +714,7 @@ class ChangedFilesStore:
                 rows = session.exec(
                     select(TurnChangedFile)
                     .where(TurnChangedFile.trigger_message_id.in_(message_ids))  # type: ignore[attr-defined]
+                    .where(*self._theirs(user_id))
                     .order_by(TurnChangedFile.repo_key, TurnChangedFile.path)
                 ).all()
             for r in rows:
@@ -723,8 +734,8 @@ class ChangedFilesStore:
         reconcile_files([file for summary in summaries.values() for file in summary["files"]])
         return summaries
 
-    def summary_for_turn(self, turn_id: str) -> dict[str, Any]:
-        return self.summaries_for_turns([turn_id]).get(
+    def summary_for_turn(self, turn_id: str, *, user_id: str | None = None) -> dict[str, Any]:
+        return self.summaries_for_turns([turn_id], user_id=user_id).get(
             turn_id, build_turn_summary(turn_id, [])
         )
 
@@ -1002,7 +1013,7 @@ class ChangedFilesStore:
         return output
 
     def get_file_content(
-        self, *, turn_id: str, repo_key: str, path: str
+        self, *, turn_id: str, repo_key: str, path: str, user_id: str | None = None,
     ) -> tuple[FileContent, FileContent] | None:
         """Resolve (before, after) text content for one changed file.
 
@@ -1018,6 +1029,7 @@ class ChangedFilesStore:
                     .where(TurnChangedFile.turn_id == turn_id)
                     .where(TurnChangedFile.repo_key == repo_key)
                     .where(TurnChangedFile.path == path)
+                    .where(*self._theirs(user_id))
                 ).first()
                 if row is None:
                     return None

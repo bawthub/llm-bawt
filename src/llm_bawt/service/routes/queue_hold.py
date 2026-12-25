@@ -7,7 +7,8 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 
 from ..dependencies import get_service
-from ...delivery.user_stop_hold import cancel_all, resume, snapshot
+from .service_auth import LimitedTo
+from ...delivery.user_stop_hold import NotYourHold, cancel_all, resume, snapshot
 
 router = APIRouter()
 
@@ -21,6 +22,14 @@ def _engine():
 
 def _bot(bot_id: str) -> str:
     return bot_id.strip().lower()
+
+
+async def _change(action, bot_id: str, limited: str | None):
+    try:
+        return await asyncio.to_thread(action, _engine(), _bot(bot_id), user_id=limited)
+    except NotYourHold:
+        raise HTTPException(
+            status_code=403, detail="Only the person who stopped this bot or an admin can do this") from None
 
 
 def _wake(bot_id: str) -> None:
@@ -37,17 +46,20 @@ async def get_queue_hold(bot_id: str):
 
 
 @router.post("/v1/bots/{bot_id}/queue-hold/resume", tags=["Inter-Bot Deliveries"])
-async def resume_queue_hold(bot_id: str):
+async def resume_queue_hold(bot_id: str, limited: LimitedTo = None):
     """Release the hold; the held rows dispatch in FIFO order."""
-    released = await asyncio.to_thread(resume, _engine(), _bot(bot_id))
+    released = await _change(resume, bot_id, limited)
     _wake(_bot(bot_id))
     return {"bot_id": _bot(bot_id), "released_gate_ids": released}
 
 
 @router.post("/v1/bots/{bot_id}/queue-hold/cancel-all", tags=["Inter-Bot Deliveries"])
-async def cancel_all_queue_hold(bot_id: str):
-    """Cancel every held row, then release the hold (409 when no hold is live)."""
-    cancelled = await asyncio.to_thread(cancel_all, _engine(), _bot(bot_id))
+async def cancel_all_queue_hold(bot_id: str, limited: LimitedTo = None):
+    """Cancel every held row, then release the hold (409 when no hold is live).
+
+    Without admin, only the caller's own rows are cancelled; the rest run.
+    """
+    cancelled = await _change(cancel_all, bot_id, limited)
     if cancelled is None:
         raise HTTPException(status_code=409, detail="No live queue hold")
     dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)

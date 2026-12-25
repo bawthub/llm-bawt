@@ -14,6 +14,9 @@ hold is an ordinary operator HOLD gate (``turn_gates``) owned by exactly
   every other gate still applies in full.
 * Ends on Resume (release), Cancel all (cancel the held rows, then release)
   or expiry (``user_stop_queue_hold_seconds``; 0 disables the hold).
+* Whose: the gate's reason names whose turn was stopped. A caller limited to
+  one person (``user_id``) can end only a hold that names them, and Cancel all
+  then cancels only their rows (TASK-4204).
 
 Open-or-extend, Resume and Cancel all each run in one transaction under
 ``lock_target(bot)``, and every liveness read and new lease after that lock
@@ -89,29 +92,48 @@ def stop_hold_ttl(engine, config: Any, source: str) -> int | None:
     return ttl if ttl > 0 else None
 
 
-def hold_spec(bot_id: str, ttl_seconds: int) -> GateSpec:
+class NotYourHold(Exception):
+    """The live hold isn't (only) from a Stop on this person's turn."""
+
+
+def _reason(user_id: str | None) -> str:
+    return f"{HOLD_REASON}:{user_id}" if user_id else HOLD_REASON
+
+
+def _require_own(gate: GateBlock | None, user_id: str | None) -> None:
+    if user_id is not None and gate is not None and gate.reason != _reason(user_id):
+        raise NotYourHold
+
+
+def hold_spec(bot_id: str, ttl_seconds: int, user_id: str | None = None) -> GateSpec:
     return GateSpec(
         owner_kind=OWNER_OPERATOR, owner_id=hold_owner(bot_id), mode=HOLD,
         scope=GateScope.for_bots(bot_id), ttl_seconds=ttl_seconds,
-        reason=HOLD_REASON, allow_actors=HOLD_ALLOW_ACTORS,
+        reason=_reason(user_id), allow_actors=HOLD_ALLOW_ACTORS,
     )
 
 
-def open_or_extend(conn, bot_id: str, ttl_seconds: int) -> GateBlock:
+def open_or_extend(conn, bot_id: str, ttl_seconds: int, user_id: str | None = None) -> GateBlock:
     """Extend the bot's live hold, or open a new generation (caller's transaction).
 
     Never stacks: one live ``user_stop:<bot>`` gate at a time. A lapsed gate
-    is never revived; its successor is a new generation.
+    is never revived; its successor is a new generation. A hold two people's
+    stops share names neither, so only an admin or its expiry ends it.
     """
     owner = hold_owner(bot_id)
     lock_target(conn, bot_id)
     live = live_gate_for_owner(conn, owner, fresh=True)
     if live is not None and extend_gate(conn, live.id, owner_id=owner, ttl_seconds=ttl_seconds, fresh=True):
+        if live.reason not in (HOLD_REASON, _reason(user_id)):
+            conn.execute(sa_text("UPDATE system_gates SET reason=:reason WHERE id=:id"),
+                         {"reason": HOLD_REASON, "id": live.id})
         return live_gate_for_owner(conn, owner, fresh=True) or live
-    return activate_hold(conn, hold_spec(bot_id, ttl_seconds), fresh_clock=True).gate
+    return activate_hold(conn, hold_spec(bot_id, ttl_seconds, user_id), fresh_clock=True).gate
 
 
-def hold_quietly(conn, bot_id: str | None, ttl_seconds: int | None) -> GateBlock | None:
+def hold_quietly(
+    conn, bot_id: str | None, ttl_seconds: int | None, user_id: str | None = None,
+) -> GateBlock | None:
     """``open_or_extend`` in a savepoint: a failed hold is logged, never raised.
 
     Stop always stops; the caller's transaction (a reservation revoke) commits
@@ -121,7 +143,7 @@ def hold_quietly(conn, bot_id: str | None, ttl_seconds: int | None) -> GateBlock
         return None
     try:
         with conn.begin_nested():
-            return open_or_extend(conn, bot_id, ttl_seconds)
+            return open_or_extend(conn, bot_id, ttl_seconds, user_id)
     except Exception:
         log.exception("user-Stop queue hold failed for %s; Stop proceeds without it", bot_id)
         return None
@@ -181,14 +203,15 @@ def live_hold_counts(conn) -> tuple[tuple[str, int, str, int], ...]:
     return tuple(out)
 
 
-def resume(engine, bot_id: str) -> list[int]:
+def resume(engine, bot_id: str, *, user_id: str | None = None) -> list[int]:
     """Release the bot's hold; the gate ids released (empty when none was live)."""
     with engine.begin() as conn:
         lock_target(conn, bot_id)
+        _require_own(live_gate_for_owner(conn, hold_owner(bot_id), fresh=True), user_id)
         return release_gates(conn, owner_id=hold_owner(bot_id))
 
 
-def cancel_all(engine, bot_id: str) -> list[DeliveryRecord] | None:
+def cancel_all(engine, bot_id: str, *, user_id: str | None = None) -> list[DeliveryRecord] | None:
     """Cancel every held row, then release the hold; None when no hold is live.
 
     Each row goes through the store's one request-cancel rule
@@ -200,11 +223,15 @@ def cancel_all(engine, bot_id: str) -> list[DeliveryRecord] | None:
 
     with engine.begin() as conn:
         lock_target(conn, bot_id)
-        if live_gate_for_owner(conn, hold_owner(bot_id), fresh=True) is None:
+        gate = live_gate_for_owner(conn, hold_owner(bot_id), fresh=True)
+        if gate is None:
             return None
+        _require_own(gate, user_id)
         rows = conn.execute(sa_text(
-            f"SELECT * {_HELD_ROWS} ORDER BY ordinal ASC FOR UPDATE"
-        ), {"bot": bot_id}).mappings().all()
+            f"SELECT * {_HELD_ROWS}"
+            " AND (CAST(:user_id AS text) IS NULL OR payload_json->>'user' = CAST(:user_id AS text))"
+            " ORDER BY ordinal ASC FOR UPDATE"
+        ), {"bot": bot_id, "user_id": user_id}).mappings().all()
         cancelled = []
         for row in rows:
             done = InterBotDeliveryStore.cancel_queued_locked(conn, dict(row), HOLD_CANCEL_REASON)

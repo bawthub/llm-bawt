@@ -207,3 +207,19 @@ def test_earlier_pictures_are_linked_once(studio):
     assert rows["one"]["created_at"].startswith("2026-01-02")
     studio.asking.bot = "pixel"
     assert "two" not in {item["prompt"] for item in listed(studio)}
+
+
+def test_a_picture_is_deleted_only_by_its_maker_or_an_admin(studio, monkeypatch):
+    from llm_bawt.service.routes import service_auth
+
+    monkeypatch.setattr(service_auth, "web_user", lambda request: studio.asking.user)
+    make(studio)
+    make(studio)
+    studio.asking.user = "ana"
+    first, second = (f"/v1/media/generations/{item['id']}" for item in listed(studio))
+    assert studio.api.delete(first).status_code == 403
+    assert studio.api.get(first).status_code == 200  # Studio stays shared
+    assert studio.api.delete(first, headers={service_auth.WEB_ADMIN_HEADER: "1"}).status_code == 200
+    studio.asking.user = "sam"
+    assert studio.api.delete(second).status_code == 200
+    assert listed(studio) == []

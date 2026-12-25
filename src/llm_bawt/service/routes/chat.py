@@ -23,6 +23,7 @@ from ...delivery.gate_steer_escalation import SendNow
 from ..logging import get_service_logger, request_summary
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
+from .service_auth import LimitedTo
 from ...prompt_text import prompt_text
 from ...user_time_zone import save_user_time_zone
 from ...statuses import TURN_RUNNING
@@ -106,13 +107,17 @@ class ChatAbortResponse(BaseModel):
 
 
 @router.post("/v1/chat/abort", tags=["OpenAI Compatible"])
-async def chat_abort(request: ChatAbortRequest, http_request: Request) -> ChatAbortResponse:
+async def chat_abort(
+    request: ChatAbortRequest, http_request: Request, limited: LimitedTo = None,
+) -> ChatAbortResponse:
     """Persist cancellation before requesting teardown of the exact bridge run."""
     service = get_service()
     store = service._turn_log_store
     turn = await asyncio.to_thread(store.get_turn, request.turn_id)
     if not turn:
         raise HTTPException(status_code=404, detail="Turn not found")
+    if limited is not None and turn.user_id != limited:
+        raise HTTPException(status_code=403, detail="Only the person who started this reply or an admin can stop it")
 
     from ..turn_abort import abort_turn, stop_provenance
 

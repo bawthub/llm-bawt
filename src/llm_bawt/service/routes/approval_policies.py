@@ -33,7 +33,7 @@ from ..approval_continuations import (
     build_continuation_prompt,
     build_respond_prompt,
 )
-from .service_auth import require_service_token
+from .service_auth import LimitedTo, require_service_token
 from ..dependencies import (
     get_service,
     get_tool_approval_policy_store,
@@ -251,9 +251,9 @@ def policy_revisions(policy_id: str, limit: int = 50, offset: int = 0):
 
 
 @router.get("/v1/tool-approval-decisions", tags=["Approval Policies"])
-def list_decisions(limit: int = 50, offset: int = 0):
+def list_decisions(limit: int = 50, offset: int = 0, limited: LimitedTo = None):
     limit, offset = min(max(limit, 1), 200), max(0, offset)
-    rows, total = _store().list_decisions(limit=limit, offset=offset)
+    rows, total = _store().list_decisions(limit=limit, offset=offset, user_id=limited)
     return {"decisions": [row.to_api() for row in rows], "total": total, "limit": limit, "offset": offset}
 
 
