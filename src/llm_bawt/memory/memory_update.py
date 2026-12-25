@@ -395,7 +395,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
                         source_message_ids=_message_ids(cited, stretch), update_id=held.id)
         changes.revised.append(memory["id"])
     for memory_id, why in drops.items():
-        memories.retire(conn, held.bot_id, memory_id, by="bot", why=why)
+        memories.retire(conn, held.bot_id, held.user_id, memory_id, by="bot", why=why)
         changes.retired.append(memory_id)
 
     taken = [m["what"] for m in current.values() if m["id"] not in revisions]
@@ -452,23 +452,24 @@ def _taken_back(conn, held: Claim) -> list[str]:
 
 # --------------------------------------------------------------------- status
 
-def recent(conn, bot_id: str, limit: int = 30) -> list[dict[str, Any]]:
-    """The newest updates for the Memories page: what each changed, or why it didn't."""
+def recent(conn, bot_id: str, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
+    """This person's newest updates for the Memories page: what each changed, or why it didn't."""
     return [dict(r) for r in conn.execute(text(
         f"SELECT id, user_id, day, status, attempts, tried_at, retry_at, failing_since, last_error,"
-        f" added, revised, retired, finished_at FROM {TABLE} WHERE bot_id = :b AND NOT"
+        f" added, revised, retired, finished_at FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u AND NOT"
         "  (status = 'done' AND from_ts = 0 AND added = '[]'::jsonb)"
-        " ORDER BY tried_at DESC, from_ts DESC LIMIT :n"), {"b": bot_id, "n": limit}).mappings()]
+        " ORDER BY tried_at DESC, from_ts DESC LIMIT :n"),
+        {"b": bot_id, "u": memories.person_key(user_id), "n": limit}).mappings()]
 
 
-def last_saved(conn, bot_id: str) -> float | None:
-    """When the bot last put something in its memory, at night or when told to."""
+def last_saved(conn, bot_id: str, user_id: str) -> float | None:
+    """When the bot last put something about this person in its memory, at night or when told to."""
     return conn.execute(text(f"""
         SELECT greatest(
-            (SELECT max(finished_at) FROM {TABLE} WHERE bot_id = :b AND status = 'done'
+            (SELECT max(finished_at) FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u AND status = 'done'
                 AND NOT (added = '[]'::jsonb AND revised = '[]'::jsonb AND retired = '[]'::jsonb)),
-            (SELECT EXTRACT(EPOCH FROM max(created_at)) FROM {memories.TABLE} WHERE bot_id = :b))
-    """), {"b": bot_id}).scalar()
+            (SELECT EXTRACT(EPOCH FROM max(created_at)) FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u))
+    """), {"b": bot_id, "u": memories.person_key(user_id)}).scalar()
 
 
 def failing(conn, *, now: float) -> list[dict[str, Any]]:

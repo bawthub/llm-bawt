@@ -45,7 +45,7 @@ class Nightly(Chat):
         monkeypatch.setattr(job, "user_time_zone", lambda _config, _user: ZONE)
         monkeypatch.setattr(type(config), "resolve_context_budget", lambda _self, _ref: (0, 0, 100_000))
         monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event",
-                            lambda bot, user, event, _config: self.events.append(event))
+                            lambda bot, user, event, _config: self.events.append({**event, "to": user}))
         self.service = SimpleNamespace(config=config, _get_background_client=self._client,
                                        _resolve_request_model=lambda *_: ("own-model", []))
 
@@ -85,16 +85,16 @@ class Nightly(Chat):
                                    importance=importance, follow_up_after=follow_up, source_message_ids=[],
                                    origin="nightly")
 
-    def rows(self):
+    def rows(self, user="sam"):
         with self.engine.connect() as conn:
-            return {m["id"]: m for m in memories.for_page(conn, self.bot)}
+            return {m["id"]: m for m in memories.for_page(conn, self.bot, user)}
 
     def texts(self, status="active"):
         return sorted(m["what"] for m in self.rows().values() if m["status"] == status)
 
     def change(self, make, *args, **kw):
         with self.engine.begin() as conn:
-            return make(conn, self.bot, *args, **kw)
+            return make(conn, self.bot, "sam", *args, **kw)
 
     def setting(self, key, value):
         RuntimeSettingsStore(self.config).set_value("bot", self.bot, key, value)
@@ -203,7 +203,7 @@ def test_a_changed_date_is_one_memory_not_two(chat):
     assert memories.day_told(row, ZONE) == date(2026, 11, 10)  # not the day the update ran
     assert row["old_versions"][0]["what"] == "Sam's surgery is on November 12." and not row["user_edited"]
     with chat.engine.connect() as conn:
-        assert [m["id"] for m in memories.sources(conn, chat.bot, old)] == [said]
+        assert [m["id"] for m in memories.sources(conn, chat.bot, "sam", old)] == [said]
 
 
 def test_nothing_is_kept_without_a_message_behind_it_or_twice(chat):
@@ -243,7 +243,7 @@ def test_a_day_that_would_change_too_much_changes_nothing_until_the_user_agrees(
     result = chat.night("11 03:00", drops)
     assert (result["refused"], result["retired"], result["added"]) == (1, 0, 0)
     assert len(chat.texts()) == 8 and not chat.due("11 12:00") and chat.due("12 03:00")
-    status = job.status(chat.service, BotManager(chat.config).get_bot(chat.bot))
+    status = job.status(chat.service, BotManager(chat.config).get_bot(chat.bot), "sam")
     refused = status["problem"]["update_id"]
     assert status["problem"]["kind"] == "refused" and "4 of 8" in status["problem"]["detail"]
     assert len(status["updates"][0]["retired"]) == 4
@@ -357,7 +357,7 @@ def page(chat, monkeypatch):
     app.include_router(routes.router)
     app.dependency_overrides[routes.require_mutation_service_token] = lambda: None
     with TestClient(app) as client:
-        client.params = {"bot_id": chat.bot}
+        client.params = {"bot_id": chat.bot, "user_id": "sam"}
         yield SimpleNamespace(client=client, chat=chat, submitted=submitted)
 
 
@@ -379,6 +379,45 @@ def test_the_page_edits_mutes_forgets_and_restores(page):
     assert page.client.post(one + "/restore").status_code == 404
     assert [e["memories"][0]["status"] for e in chat.events] == ["active", "muted", "retired", "active"]
     assert all(e["_type"] == "companion_memory" and e["status"]["on"] for e in chat.events)
+
+
+def test_nobody_sees_or_changes_what_a_bot_remembers_about_someone_else(page):
+    chat, client, base = page.chat, page.client, routes.BASE
+    chat.tell("10 12:00", "I fixed the gate!")
+    chat.night("11 03:00", {"add": [add("Sam fixed the gate.", 1)]})
+    [mid] = chat.rows()
+    [forgotten] = [chat.keep("Sam's old job")]
+    chat.change(memories.retire, forgotten, by="user")
+    before = chat.rows()
+    chat.events.clear()
+    kim = {"bot_id": chat.bot, "user_id": "kim"}
+    seen = client.get(base, params=kim).json()
+    assert seen["moments"] == seen["retired"] == seen["status"]["updates"] == []
+    assert seen["status"]["last_saved_at"] is None
+    one = f"{base}/{mid}"
+    for answer in (client.get(one + "/sources", params=kim), client.patch(one, params=kim, json={"what": "x"}),
+                   client.delete(one, params=kim), client.post(f"{base}/{forgotten}/restore", params=kim)):
+        assert answer.status_code == 404
+    assert chat.rows() == before and chat.events == []
+    for call in (client.get(base, params={"user_id": " "}), client.delete(one, params={"user_id": ""})):
+        assert call.status_code == 422
+    # However the sign-in spells the name, it's the same person, and their windows are told.
+    assert client.patch(one, params={"user_id": "Sam"}, json={"status": "muted"}).status_code == 200
+    assert [e["to"] for e in chat.events] == ["Sam"]
+
+
+def test_update_now_reads_only_the_persons_own_conversations(page):
+    chat = page.chat
+    theirs = chat.session(user="kim")
+    chat.tell("10 12:00", "I fixed the gate!")
+    chat.tell("10 12:01", "I sold my car", sid=theirs)
+    assert page.client.post(routes.UPDATE, params={"user_id": "kim"}, json={}).status_code == 202
+    [task] = page.submitted
+    chat.night("10 12:05", {"add": [add("Kim sold the car.", 1)]}, **task.payload)
+    assert len(chat.asked) == 1 and "sold my car" in chat.asked[0] and "gate" not in chat.asked[0]
+    assert chat.texts() == [] and [m["what"] for m in chat.rows("kim").values()] == ["Kim sold the car."]
+    assert {e["to"] for e in chat.events} == {"kim"}
+    assert page.client.get(routes.BASE).json()["status"]["updates"] == []
 
 
 def test_the_page_refuses_bad_requests(page):

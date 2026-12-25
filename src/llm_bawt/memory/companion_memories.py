@@ -175,7 +175,7 @@ def remember(conn, bot_id: str, user_id: str, what: str, *, follow_up_after: dat
     for row in conn.execute(text(f"SELECT id, what, status FROM {TABLE} WHERE bot_id = :b AND user_id = :u"),
                             {"b": bot_id, "u": person_key(user_id)}).all():
         if " ".join(re.findall(r"[a-z0-9]+", row.what.lower())) == said:
-            return row.id, row.status == "retired" and restore(conn, bot_id, row.id) is not None
+            return row.id, row.status == "retired" and restore(conn, bot_id, user_id, row.id) is not None
     return insert(conn, bot_id, user_id, what, told_at=utc_now(), importance=TOLD_IMPORTANCE,
                   follow_up_after=follow_up_after, source_message_ids=source_message_ids, origin="told"), True
 
@@ -200,21 +200,22 @@ def revise(conn, bot_id: str, memory_id: str, what: str, *, told_at: datetime, i
            "by": "bot", "update": update_id})
 
 
-def retire(conn, bot_id: str, memory_id: str, *, by: str, why: str | None = None) -> dict[str, Any] | None:
+def retire(conn, bot_id: str, user_id: str, memory_id: str, *, by: str,
+           why: str | None = None) -> dict[str, Any] | None:
     """Take a memory out of the bot's head. It stays listed, and :func:`restore` brings it back."""
-    return _changed(conn, bot_id, memory_id,
+    return _changed(conn, bot_id, user_id, memory_id,
                     "status = 'retired', retired_at = :now, retired_by = :by, retired_why = :why",
                     "status <> 'retired'", by=by, why=why)
 
 
-def restore(conn, bot_id: str, memory_id: str) -> dict[str, Any] | None:
+def restore(conn, bot_id: str, user_id: str, memory_id: str) -> dict[str, Any] | None:
     """Bring a retired memory back. One the bot had retired is now the user's call, so it is locked."""
-    return _changed(conn, bot_id, memory_id,
+    return _changed(conn, bot_id, user_id, memory_id,
                     "status = 'active', user_edited = user_edited OR retired_by = 'bot',"
                     " retired_at = NULL, retired_by = NULL, retired_why = NULL", "status = 'retired'")
 
 
-def edit(conn, bot_id: str, memory_id: str, *, what: str | None = None,
+def edit(conn, bot_id: str, user_id: str, memory_id: str, *, what: str | None = None,
          status: str | None = None) -> dict[str, Any] | None:
     """The user's change to a kept memory: its wording, or whether the bot may bring it up."""
     sets, params = [], {}
@@ -224,30 +225,37 @@ def edit(conn, bot_id: str, memory_id: str, *, what: str | None = None,
     if status is not None:
         sets.append("status = :status")
         params["status"] = status
-    return _changed(conn, bot_id, memory_id, ", ".join(sets), "status <> 'retired'", **params)
+    return _changed(conn, bot_id, user_id, memory_id, ", ".join(sets), "status <> 'retired'", **params)
 
 
-def _changed(conn, bot_id: str, memory_id: str, sets: str, where: str, **params: Any) -> dict[str, Any] | None:
+def _changed(conn, bot_id: str, user_id: str, memory_id: str, sets: str, where: str,
+             **params: Any) -> dict[str, Any] | None:
+    """Change one of this person's memories; None when they have no such memory to change."""
     row = conn.execute(text(
-        f"UPDATE {TABLE} SET {sets}, updated_at = :now WHERE bot_id = :b AND id = :id AND {where}"
-        f" RETURNING {_PANEL}"), {"b": bot_id, "id": memory_id, "now": utc_now(), **params}).mappings().first()
+        f"UPDATE {TABLE} SET {sets}, updated_at = :now WHERE bot_id = :b AND user_id = :u AND id = :id AND {where}"
+        f" RETURNING {_PANEL}"), {"b": bot_id, "u": person_key(user_id), "id": memory_id, "now": utc_now(),
+                                    **params}).mappings().first()
     return dict(row) if row else None
 
 
 # ----------------------------------------------------------------------- page
 
-def for_page(conn, bot_id: str, ids: list[str] | None = None) -> list[dict[str, Any]]:
-    """The bot's memories of everyone, newest first, retired ones included; or only ``ids``."""
+def for_page(conn, bot_id: str, user_id: str, ids: list[str] | None = None) -> list[dict[str, Any]]:
+    """The bot's memories of this person, newest first, retired ones included; or only ``ids``."""
     return [dict(r) for r in conn.execute(text(
-        f"SELECT {_PANEL} FROM {TABLE} WHERE bot_id = :b"
+        f"SELECT {_PANEL} FROM {TABLE} WHERE bot_id = :b AND user_id = :u"
         " AND (CAST(:ids AS text[]) IS NULL OR id = ANY(:ids)) ORDER BY told_at DESC, id"),
-        {"b": bot_id, "ids": ids}).mappings()]
+        {"b": bot_id, "u": person_key(user_id), "ids": ids}).mappings()]
 
 
-def sources(conn, bot_id: str, memory_id: str) -> list[dict[str, Any]] | None:
-    """The messages a memory came from that are still in the history, oldest first; None if no such memory."""
-    row = conn.execute(text(f"SELECT source_message_ids AS ids FROM {TABLE} WHERE bot_id = :b AND id = :id"),
-                       {"b": bot_id, "id": memory_id}).first()
+def sources(conn, bot_id: str, user_id: str, memory_id: str) -> list[dict[str, Any]] | None:
+    """The messages this person's memory came from that are still in the history, oldest first.
+
+    None if they have no such memory.
+    """
+    row = conn.execute(text(f"SELECT source_message_ids AS ids FROM {TABLE}"
+                            " WHERE bot_id = :b AND user_id = :u AND id = :id"),
+                       {"b": bot_id, "u": person_key(user_id), "id": memory_id}).first()
     if row is None:
         return None
     return [dict(r) for r in conn.execute(text(

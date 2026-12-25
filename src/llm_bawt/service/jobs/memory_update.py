@@ -51,12 +51,14 @@ def bots_due(service: Any) -> list[str]:
             if _due(service.config, engine, bot.slug) and can_ask(service, bot)]
 
 
-def run(service: Any, bot_id: str, *, now_too: bool = False, accept: str | None = None) -> dict[str, Any]:
+def run(service: Any, bot_id: str, *, person: str | None = None, now_too: bool = False,
+        accept: str | None = None) -> dict[str, Any]:
     """Go over what ``bot_id`` hasn't yet. The result counts changes and never quotes one.
 
-    ``now_too`` is the user's Update now: it reads up to this moment and doesn't
-    wait for a retry's time. ``accept`` is the id of one refused update that may
-    change as much as it wants; every other day and person keeps the limit.
+    ``person`` keeps it to one person's conversations. ``now_too`` is their Update
+    now: it reads up to this moment and doesn't wait for a retry's time.
+    ``accept`` is the id of one refused update that may change as much as it
+    wants; every other day and person keeps the limit.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -67,7 +69,8 @@ def run(service: Any, bot_id: str, *, now_too: bool = False, accept: str | None 
         return {"skipped": True, "reason": "Memory is off"}
     result: dict[str, Any] = {"days": 0, "added": 0, "revised": 0, "retired": 0, "refused": 0, "failed": []}
     with engine.connect() as conn:
-        people = updates.people(conn, bot_id)
+        people = [user for user in updates.people(conn, bot_id)
+                  if person is None or memories.person_key(user) == memories.person_key(person)]
     for user in people:
         for _ in range(PER_RUN):
             if not _one_stretch(service, engine, bot, user, result, now_too, accept):
@@ -140,13 +143,13 @@ _CANT = ("This bot's model runs on a subscription sign-in, which can't be used o
          " nightly update. It still remembers what you ask it to.")
 
 
-def status(service: Any, bot: Any) -> dict[str, Any]:
-    """Whether memory is on, when it last saved, what each update changed and what is wrong."""
+def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
+    """For one person: whether memory is on, when it last saved, what each update changed and what is wrong."""
     from ...utils.db import get_shared_engine
 
     now = time.time()
     with get_shared_engine(service.config).connect() as conn:
-        recent, saved = updates.recent(conn, bot.slug), updates.last_saved(conn, bot.slug)
+        recent, saved = updates.recent(conn, bot.slug, user_id), updates.last_saved(conn, bot.slug, user_id)
     able = can_ask(service, bot)
     stuck = next((r for r in recent if r["status"] in ("waiting", "refused")), None)
     return {
@@ -174,19 +177,19 @@ def for_json(memory: dict[str, Any]) -> dict[str, Any]:
 
 
 def publish(service: Any, bot: Any, user_id: str, changed: list[dict[str, Any]]) -> None:
-    """Send open Memories pages the new status and the memories that changed."""
+    """Send this person's open Memories pages the new status and the memories that changed."""
     from ...redis_clients import publish_ui_event
 
     publish_ui_event(bot.slug, user_id, {
         "_type": "companion_memory", "bot_id": bot.slug, "user_id": user_id, "ts": time.time(),
-        "status": status(service, bot), "memories": [for_json(m) for m in changed]}, service.config)
+        "status": status(service, bot, user_id), "memories": [for_json(m) for m in changed]}, service.config)
 
 
 def _show(service: Any, engine, bot: Any, user_id: str, ids: list[str] | None = None) -> None:
     changed: list[dict[str, Any]] = []
     if ids:
         with engine.connect() as conn:
-            changed = memories.for_page(conn, bot.slug, ids)
+            changed = memories.for_page(conn, bot.slug, user_id, ids)
     try:
         publish(service, bot, user_id, changed)
     except Exception:  # noqa: BLE001 - the saved update stands; pages catch up on resync
