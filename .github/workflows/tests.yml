@@ -45,6 +45,20 @@ jobs:
           fi
           echo "covered=$covered" >> "$GITHUB_OUTPUT"
 
+  # Runs even when a gate note covers the push: the note says tests ran, not lint.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.10.8  # tests/test_version_pins.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: make lint
+
   offline:
     needs: gate-note
     if: ${{ !cancelled() && needs.gate-note.outputs.covered != 'true' }}
@@ -58,7 +72,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: make lint
       - run: docker pull pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
       # Same serialized, fail-closed entrypoint as local development. No live
       # service, operational credentials, remote DB, or paid LLM invocation.

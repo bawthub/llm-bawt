@@ -26,6 +26,9 @@ def test_the_offline_suite_is_skipped_only_behind_a_passed_gate_note():
     assert offline["needs"] == "gate-note"
     # A skipped note job (pull requests) or a failed one runs the suite.
     assert offline["if"] == "${{ !cancelled() && needs.gate-note.outputs.covered != 'true' }}"
+    # The note says tests ran, not lint, so lint never waits on it.
+    assert not {"needs", "if"} & jobs["lint"].keys()
+    assert jobs["lint"]["steps"][-1] == {"run": "make lint"}
 
 
 def test_the_note_check_reads_only_a_passed_note(tmp_path):
