@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..approvals.models import ApprovalPersistError
+from ..integrations.approval_push import push_approval
 from ..media.assets import MediaAssetStore
 from ..media.serializers import enrich_attachments_for_messages
 from ..utils.error_text import StoreUnavailable
@@ -197,7 +198,7 @@ class TurnStreamPublishMixin:
             }
 
         if persist_failure is None:
-            self._publish_event_direct({
+            card = {
                 "_type": "tool_approval_required",
                 "turn_id": turn_log_id,
                 "trigger_message_id": trigger_message_id,
@@ -214,7 +215,10 @@ class TurnStreamPublishMixin:
                 "session_key": chunk.get("session_key", ""),
                 "provider": chunk.get("provider", ""),
                 "ts": time.time(),
-            })
+            }
+            self._publish_event_direct(card)
+            # Only a person decides a harness tool's card, so it is always pushed.
+            asyncio.run_coroutine_threadsafe(push_approval(ctx.svc.config, card), ctx.loop)
         else:
             progress.approval_persist_failure = persist_failure
             log.error(

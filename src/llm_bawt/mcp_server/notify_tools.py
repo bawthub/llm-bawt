@@ -115,10 +115,10 @@ async def _record_bell(receipt: dict, *, bot_id: str, user_id: str, message: str
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Push to the user's phone. Only for: an approval waiting on the user, a "
-        "release/deploy finished or failed, or a decision blocking work. Never routine "
-        "progress. high passes quiet hours. Rate limited; dedupe_key collapses repeats. "
-        "link: app path for a card/approval; omitted, it opens this turn's message in your "
+        "Push to the user's phone. Only for: a release/deploy finished or "
+        "failed, or a decision blocking work. Never routine progress, nor an approval "
+        "(BawtHub pushes those). high passes quiet hours. Rate limited; dedupe_key collapses "
+        "repeats. link: app path for a card; omitted, it opens this turn's message in your "
         "chat (calls with no turn must pass one)."
     ),
 )

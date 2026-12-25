@@ -170,6 +170,7 @@ class ApprovalAwareFastMCP(MCPServer):
         self._approval_publisher = approval_publisher
         self._operations_requester = operations_requester
         self._tools_registered = False
+        self._pushes: set[asyncio.Task] = set()
 
     def add_tool(self, fn, name=None, *args, **kwargs):
         return super().add_tool(_v1_tool_semantics(fn), name, *args, **kwargs)
@@ -200,10 +201,17 @@ class ApprovalAwareFastMCP(MCPServer):
             if inspect.isawaitable(result):
                 await result
             return
+        from ..integrations.approval_push import push_approval
+        from ..utils.config import Config
+
+        config = getattr(self, "_approval_config", None)
+        # In the background: a slow phone never holds up the tool's reply.
+        push = asyncio.create_task(push_approval(config or Config(), payload))
+        self._pushes.add(push)
+        push.add_done_callback(self._pushes.discard)
         # The DB row is authoritative. Redis is a live fanout optimization and
         # may be unavailable during exactly the restart scenarios ops exists for.
-        await asyncio.to_thread(publish_ui_event, payload["bot_id"], payload["user_id"], payload,
-                                getattr(self, "_approval_config", None))
+        await asyncio.to_thread(publish_ui_event, payload["bot_id"], payload["user_id"], payload, config)
 
     async def call_approved_tool(
         self,

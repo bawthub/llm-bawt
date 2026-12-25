@@ -16,6 +16,12 @@ from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMi
 CONFIG = SimpleNamespace(REDIS_URL="redis://unused")
 
 
+@pytest.fixture(autouse=True)
+def no_phone_push(monkeypatch):
+    """The push that goes with an approval has its own tests (test_approval_push.py)."""
+    monkeypatch.setattr("llm_bawt.integrations.approval_push.push_approval", AsyncMock())
+
+
 def subscriber(client):
     sub = RedisSubscriber.__new__(RedisSubscriber)
     sub._redis = client
