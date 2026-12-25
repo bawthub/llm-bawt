@@ -18,7 +18,7 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from .notify import Notifier
-from .notify_store import NotifyStore
+from .notify_store import NotifyStore, message_hash
 from ..utils.db import get_shared_engine
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,9 @@ async def push_approval(config, card: dict[str, Any]) -> None:
             await Notifier(config, NotifyStore(get_shared_engine(config)), http).notify(
                 card["bot_id"], approval_message(card),
                 link=approval_link(card["bot_id"], card["request_id"]),
-                dedupe_key=f"approval-{card['request_id']}", user_id=card["user_id"])
+                dedupe_key=f"approval-{card['request_id']}", user_id=card["user_id"],
+                # A bot waits on each one (TASK-4274): no rate limit drops it, and
+                # the bot's next push doesn't replace it on the phone.
+                requested=True, tag=f"approval-{message_hash(card['request_id'])[:32]}")
     except Exception:
         logger.exception("Could not push approval %s", card.get("request_id"))

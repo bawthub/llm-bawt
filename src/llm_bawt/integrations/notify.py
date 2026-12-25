@@ -239,11 +239,14 @@ class Notifier:
     async def notify(self, bot_id: str, message: str, *, title: str | None = None,
                      urgency: str = "normal", link: str | None = None,
                      dedupe_key: str | None = None, user_id: str | None = None,
-                     requested: bool = False, picture: PushPicture | None = None) -> dict:
+                     requested: bool = False, picture: PushPicture | None = None,
+                     tag: str | None = None) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
-        app's default recipients. ``requested`` is a push the user asked for at
-        this time (a reminder): rate limits don't apply to it. ``picture`` is
-        shown by web push only; Home Assistant gets the text."""
+        app's default recipients. ``requested`` is a push the user asked for (a
+        reminder, an approval only they can give): rate limits don't apply to
+        it. ``picture`` is shown by web push only; Home Assistant gets the
+        text. A web push replaces the shown one with its ``tag``, by default
+        the bot's last."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -290,7 +293,7 @@ class Notifier:
         services = list(settings.services)
         outcomes = await asyncio.gather(
             self.web_push(web_push_body(payload, message=message, bot_id=bot_id, urgency=urgency,
-                                        url=url, user_id=user_id, picture=picture)),
+                                        url=url, user_id=user_id, picture=picture, tag=tag)),
             *(ha(service) for service in services))
         results = {"web_push": outcomes[0], **dict(zip(services, outcomes[1:]))}
         attempted = {k: v for k, v in results.items() if v not in ABSENT}

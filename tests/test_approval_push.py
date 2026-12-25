@@ -62,6 +62,17 @@ def test_a_person_only_approval_pushes_once_and_opens_itself(pushes):
     assert SECRET not in json.dumps(body)
 
 
+def test_every_approval_gets_through_after_other_pushes(pushes):
+    """TASK-4274: past both rate limits, each once, none replacing another on the phone."""
+    log = pushes.store
+    for i in range(8):
+        log.record("fixture-bot", "normal", f"selfie {i}", None, "sent")
+    for request_id in ("req-1", "req-2", "req-2", "req-3"):
+        asyncio.run(approval_push.push_approval(CONFIG, _card(request_id=request_id)))
+    assert [body["url"].rpartition("=")[2] for body in pushes.sent] == ["req-1", "req-2", "req-3"]
+    assert len({body["tag"] for body in pushes.sent} | {"bawthub-fixture-bot"}) == 4
+
+
 def test_two_approvals_from_one_bot_link_to_their_own_card():
     assert approval_push.approval_link("a b", "x/1&y") == "/chat/a%20b?approval=x%2F1%26y"
 

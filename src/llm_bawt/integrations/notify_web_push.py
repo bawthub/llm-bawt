@@ -42,11 +42,12 @@ class PushPicture:
 
 
 def web_push_body(payload: dict, *, message: str, bot_id: str, urgency: str, url: str | None,
-                  user_id: str | None, picture: PushPicture | None = None) -> dict:
+                  user_id: str | None, picture: PushPicture | None = None,
+                  tag: str | None = None) -> dict:
     """The internal route's body. Tapping opens the link, else the bot's chat."""
     body = {"userId": user_id, "botId": bot_id, "title": payload["title"],
             "body": payload["message"],
-            "url": bell_link(url) or f"/chat/{bot_id}", "tag": f"bawthub-{bot_id}",
+            "url": bell_link(url) or f"/chat/{bot_id}", "tag": f"bawthub-{tag or bot_id}",
             "urgency": urgency}
     if picture:
         # Its own tag: the next push from this bot doesn't wipe an unseen picture.
