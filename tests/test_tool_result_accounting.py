@@ -193,3 +193,48 @@ def test_event_preview_matches_the_payload_preview():
     stored = ToolResultPayload.from_value("x" * 5000).to_dict()
     for payload, result in ((stored, "ignored"), (None, "y" * 5000), (None, {"a": [1, 2]}), (None, None)):
         assert preview_from_event(payload, result) == payload_from_event(payload, result).preview
+
+
+def _shell(item_id, **done):
+    return {"type": "commandExecution", "id": item_id, "command": f"run {item_id}", **done}
+
+
+def test_codex_calls_that_overlap_keep_their_own_results():
+    """Audit F139: without ids the app gave the first result to the latest call."""
+    from llm_bawt.agent_backends.bridge_run_events import RunEventTranslator
+
+    bridge, buffers = _bridge(), {}
+    for item_id in ("a", "b"):
+        bridge._emit_tool_start(_shell(item_id), "req", "bot:user", 0, buffers)
+    bridge._emit_tool_end(_shell("a", aggregated_output="first", exit_code=2), "req", "bot:user", 0, buffers, [])
+    bridge._emit_tool_end(_shell("b", aggregated_output="second", exit_code=0), "req", "bot:user", 0, buffers, [])
+
+    app = RunEventTranslator("codex", "req")
+    ends = [item for event in bridge.emitted for item in app.translate(event) if item["event"] == "tool_result"]
+    assert [(end["arguments"]["command"], end["is_error"]) for end in ends] == [("run a", True), ("run b", False)]
+    assert "first" in ends[0]["result"] and "second" in ends[1]["result"]
+
+
+def test_codex_file_change_gives_each_file_its_own_id():
+    bridge, buffers = _bridge(), {}
+    item = {"type": "fileChange", "id": "f", "status": "completed",
+            "changes": [{"path": "a.py", "kind": "add"}, {"path": "b.py", "kind": "update"}]}
+    bridge._emit_tool_start(item, "req", "bot:user", 0, buffers)
+    bridge._emit_tool_end(item, "req", "bot:user", 0, buffers, [])
+
+    ids = {kind: [e.tool_use_id for e in bridge.emitted if e.kind == kind]
+           for kind in (AgentEventKind.TOOL_START, AgentEventKind.TOOL_END)}
+    assert ids[AgentEventKind.TOOL_START] == ids[AgentEventKind.TOOL_END] == ["f:0", "f:1"]
+
+
+@pytest.mark.parametrize("done, failed", [
+    ({"exit_code": 0, "status": "completed"}, False),
+    ({"exit_code": 1}, True),
+    ({"status": "declined"}, True),
+    ({"success": False}, True),
+    ({"error": {"message": "no"}}, True),
+    ({"result": {"isError": True, "content": []}}, True),
+    ({"result": {"content": []}, "error": None}, False),
+])
+def test_codex_reports_which_calls_failed(done, failed):
+    assert CodexBridge._tool_failed(done) is failed
