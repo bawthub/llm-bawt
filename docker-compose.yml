@@ -214,8 +214,11 @@ services:
       - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
       - LLM_BAWT_REDDIT_CLIENT_SECRET_FILE=/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
     ports:
-      - "${MCP_PORT:-8001}:8001"
-      - "${SERVICE_PORT:-8642}:8642"
+      # .env.docker sets the prefix to loopback for a new install. Unset stays
+      # every interface: a loopback default here would cut other devices off an
+      # existing install the next time it updates.
+      - "${APP_PUBLISH_PREFIX:-}${MCP_PORT:-8001}:8001"
+      - "${APP_PUBLISH_PREFIX:-}${SERVICE_PORT:-8642}:8642"
     volumes:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.

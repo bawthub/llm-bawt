@@ -98,6 +98,8 @@ curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.s
 
 See [Installing, updating and removing](https://github.com/bawthub/bawthub/blob/main/docs/INSTALL.md). The Compose files in this repo belong to the project's own source installation. They expect its database, secret files, skills checkout and NVIDIA GPU, so they are not a way to try BawtHub.
 
+For a source installation, copy `.env.docker` to `.env` and fill in your values. It turns login checks on and publishes the API (8642) and the bot tool server (8001) on this computer only. Keep those lines: without them both ports are open to your whole network with no login. See [API authentication](docs/API_AUTH.md).
+
 API keys and logins are connected in Settings → Providers and stored encrypted in the database. A provider with no stored key may still use an older environment variable such as `ZAI_API_KEY`, and logs a warning when it does. The remaining settings and their defaults are in [.env.docker](.env.docker).
 
 ## Develop
