@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -62,7 +63,7 @@ def _bridge(tmp_path):
     bridge.__class__ = Bridge
     bridge._cwd = str(tmp_path)
     bridge._request_timeout = HANG_GUARD_S
-    bridge._build_prompt_input = lambda message, attachments, system_prompt=None: (
+    bridge._build_prompt_input = lambda message, attachments, **_kwargs: (
         [{"type": "text", "text": message, "text_elements": []}], [])
     bridge._rollout_usage = SimpleNamespace(resolve=AsyncMock(return_value=None))
     return bridge
@@ -322,7 +323,7 @@ def test_a_steer_accepted_but_never_shown_is_uncertain(tmp_path, fake_codex):
 
 def _stub_run(**state):
     stub = type("Client", (), {"add_observer": lambda self, fn: None, "request": AsyncMock()})()
-    run = CodexAppServerRun(stub, request_id="active", thread_id="thr-1")
+    run = CodexAppServerRun(stub, request_id="active", thread_id="thr-1", image_dir=Path("unused"))
     run.set_turn("turn-1")
     for name, value in state.items():
         setattr(run, name, value)

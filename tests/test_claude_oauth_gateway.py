@@ -9,6 +9,7 @@ import httpx
 import pytest
 from starlette.requests import Request
 
+from claude_code_bridge.native_auth import GATEWAY_LOGIN
 from claude_code_bridge.proxy import claude_oauth as gateway
 from claude_code_bridge.proxy.app import create_app
 from claude_code_bridge.send_stream import ClaudeStreamMixin
@@ -274,7 +275,8 @@ def test_native_sdk_env_retains_oauth_and_model_semantics(monkeypatch, base, bro
         use_proxy=False, model="claude-test", subagent_model=None, force_refresh=False,
         bot_id="snark", session_key="snark:test", thread_session_id="test", request_id="test",
     )
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "a"
+    # TASK-4167: behind the gateway a bot's shell never sees the login.
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == (GATEWAY_LOGIN if base and broker_configured else "a")
     assert "ANTHROPIC_AUTH_TOKEN" not in env
     assert "CLAUDE_CODE_SUBAGENT_MODEL" not in env
     assert env.get("ANTHROPIC_BASE_URL") == (

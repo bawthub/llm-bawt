@@ -10,7 +10,7 @@ from typing import Any
 from agent_bridge import computer_lock
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env, files_root
-from agent_bridge.turn_files import prepare_turn_files, with_note
+from agent_bridge.turn_files import prepare_turn_files, turn_dir, with_note
 from agent_bridge.user_scope import session_bot, session_user
 from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
@@ -193,8 +193,9 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 # TASK-3368: every attachment is saved for the agent's file tools;
                 # only images go to the model inline, the rest is just a path.
                 private_session = (fields.get(PRIVATE_FIELD) or "").strip() or None
-                attachments, files_note = await prepare_turn_files(
-                    attachments, request_id, files_root("codex", bot_slug, private_session))
+                turn_files_root = files_root("codex", bot_slug, private_session)
+                attachments, files_note = await prepare_turn_files(attachments, request_id, turn_files_root)
+                image_dir = turn_dir(request_id, turn_files_root)
                 message = with_note(message, files_note)
 
                 if reset_evidence is not None and reset_evidence.clean_start:
@@ -357,6 +358,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         message,
                         attachments,
                         system_prompt=attempt_system_prompt,
+                        image_dir=image_dir,
                     )
 
                     aborted = False
@@ -370,6 +372,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         seq, aborted = await self._run_app_server_turn(
                             app_server,
                             prompt_input=prompt_input,
+                            image_dir=image_dir,
                             resume_id=resume_id,
                             model=model,
                             cancel_event=cancel_event,

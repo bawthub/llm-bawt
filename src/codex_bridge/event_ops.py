@@ -42,12 +42,15 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         attachments: list[dict],
         *,
         system_prompt: str | None = None,
+        image_dir: Path,
     ) -> tuple[list[dict], list[str]]:
         """Compose app-server turn input from text + image attachments.
 
         Returns ``(input, tmp_paths)`` where ``tmp_paths`` are temp image
         files the caller must clean up after the turn completes: codex takes
-        images as local files, so attachments are decoded into a tempdir.
+        images as local files, so attachments are decoded into ``image_dir``,
+        the turn's own attachment directory (``turn_files.turn_dir``). If the
+        bridge dies mid-turn they go with that directory.
 
         ``system_prompt``, when supplied, is prepended to ``message``. The
         codex CLI has no separate system-prompt slot, so this is the only
@@ -76,8 +79,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 ext = ".gif"
             elif "webp" in mime:
                 ext = ".webp"
+            image_dir.mkdir(parents=True, exist_ok=True)
             tmp = tempfile.NamedTemporaryFile(
-                suffix=ext, prefix="codex_img_", delete=False
+                suffix=ext, prefix="codex_img_", dir=image_dir, delete=False
             )
             try:
                 tmp.write(raw)

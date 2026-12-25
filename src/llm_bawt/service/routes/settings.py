@@ -1264,7 +1264,7 @@ async def delete_bot_profile(
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
     Needs BawtHub's service token, except that a bot in its own signed turn may
-    delete a throwaway (``?throwaway=true``, or a test bot as below).
+    delete a test bot (below), never one a person made.
 
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
     Without either, only the profile goes and its data is kept, except for a
@@ -1279,9 +1279,11 @@ async def delete_bot_profile(
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
     signed = signed_bot(http_request)
-    if purge is None and not throwaway and signed:
-        throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
-    if not (signed and throwaway):
+    test_bot = bool(signed) and (throwaway or purge is None) and await asyncio.to_thread(
+        _is_disposable, service.config, normalized_slug)
+    if purge is None and test_bot:
+        throwaway = True
+    if not (test_bot and throwaway):
         await require_service_token(http_request, http_request.headers.get("authorization"))
     purge_result = None
     # Before the purge: BawtHub rows older than this are the deleted bot's.

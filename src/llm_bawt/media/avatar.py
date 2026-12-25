@@ -20,6 +20,10 @@ import logging
 import urllib.parse
 import urllib.request
 
+import httpx
+
+from ..utils.public_http import public_transport
+
 log = logging.getLogger(__name__)
 
 #: Same Twemoji release the frontend used, so the look is unchanged.
@@ -93,6 +97,11 @@ def is_fetched(avatar: str) -> bool:
     return avatar.strip().startswith("http")
 
 
+def _image_client() -> httpx.Client:
+    """Reaches public addresses only, so an avatar can't read a device at home (TASK-4167)."""
+    return httpx.Client(transport=public_transport(), timeout=_FETCH_TIMEOUT, follow_redirects=True)
+
+
 def _read_image_bytes(value: str) -> bytes | None:
     """Fetch/decode raw image bytes from an http(s) URL or a data: URL."""
     try:
@@ -102,13 +111,15 @@ def _read_image_bytes(value: str) -> bytes | None:
                 return base64.b64decode(payload)
             return urllib.parse.unquote_to_bytes(payload)
         if is_fetched(value):
-            with urllib.request.urlopen(value, timeout=_FETCH_TIMEOUT) as resp:
-                if getattr(resp, "status", 200) != 200:
+            with _image_client() as http, http.stream("GET", value) as resp:
+                if resp.status_code != 200:
                     return None
-                data = resp.read(AVATAR_SOURCE_MAX_BYTES + 1)
-                if len(data) > AVATAR_SOURCE_MAX_BYTES:
-                    log.warning("avatar: image at %r is over the size limit", value[:80])
-                    return None
+                data = b""
+                for chunk in resp.iter_bytes():
+                    data += chunk
+                    if len(data) > AVATAR_SOURCE_MAX_BYTES:
+                        log.warning("avatar: image at %r is over the size limit", value[:80])
+                        return None
                 return data
     except Exception as e:
         log.warning("avatar: image fetch failed for %r: %s", value[:80], e)

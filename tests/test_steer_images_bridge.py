@@ -112,12 +112,12 @@ async def test_escalation_replays_the_swept_commands_images():
 
 
 @pytest.mark.anyio
-async def test_codex_steer_adds_local_images_and_tracks_temp_files():
+async def test_codex_steer_adds_local_images_and_tracks_temp_files(tmp_path):
     from codex_bridge.app_server import CodexAppServerRun
 
     client = AsyncMock()
     client.add_observer = lambda _fn: None
-    run = CodexAppServerRun(client, request_id="r", thread_id="th")
+    run = CodexAppServerRun(client, request_id="r", thread_id="th", image_dir=tmp_path)
     run.set_turn("t1")
     await run.steer("look", message_id=None, origin="user", steer_rpc_id=None, images=[IMAGE])
     method, params = client.request.await_args.args[:2]

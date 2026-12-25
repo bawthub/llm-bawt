@@ -229,11 +229,12 @@ def requests(monkeypatch):
 def test_context_tools_and_self_model_act_for_the_turn_user(owner, sam_turn, requests):
     asyncio.run(inter_bot_tools.agent_context_health(bot_id="helper"))
     asyncio.run(inter_bot_tools.agent_context_reset(bot_id="helper", session_policy="clean"))
-    asyncio.run(inter_bot_tools.agent_context_reset(
-        bot_id="helper", user_id="riley", session_policy="clean"))
+    with pytest.raises(ValueError, match="not the person this turn serves"):  # TASK-4167
+        asyncio.run(inter_bot_tools.agent_context_reset(
+            bot_id="helper", user_id="riley", session_policy="clean"))
     asyncio.run(self_model_tools._get_active_session("helper"))
     assert requests == [("/v1/agent-context/health", "sam"), ("/v1/agent-context/reset", "sam"),
-                        ("/v1/agent-context/reset", "riley"), ("/v1/sessions/active", "sam")]
+                        ("/v1/sessions/active", "sam")]
 
 
 def test_context_tools_and_self_model_fall_back_to_the_owner(owner, requests):

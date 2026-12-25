@@ -91,6 +91,7 @@ class CodexAppServerMixin:
         client: JsonRpcStdioClient,
         *,
         prompt_input: list[dict],
+        image_dir: Path,
         resume_id: str | None,
         model: str,
         cancel_event: asyncio.Event | None,
@@ -146,7 +147,8 @@ class CodexAppServerMixin:
             )
             session_persisted = session_persisted or persisted
 
-            run = CodexAppServerRun(client, request_id=request_id, thread_id=thread_id)
+            run = CodexAppServerRun(client, request_id=request_id, thread_id=thread_id,
+                                    image_dir=image_dir)
             # The server may execute input even if its reply is lost. Only
             # thread open/resume failures before this boundary are replay-safe.
             item_buffers["__replay_unsafe__"] = True

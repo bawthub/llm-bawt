@@ -104,6 +104,16 @@ def test_an_optional_secret_left_blank_still_reads_back(manager, store):
     assert result is not None and result.meta == {"url": "http://gpu.example:8089"} and result.secret == {}
 
 
+def test_saving_again_keeps_an_optional_secret_the_server_cannot_read(manager, store, monkeypatch):
+    """TASK-4167: a blank box keeps the stored key, readable or not."""
+    manager.configure("moshi", VALID["moshi"])
+    right = crypto._get_fernet
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
+    manager.configure("moshi", {"url": VALID["moshi"]["url"], "api_key": ""})
+    monkeypatch.setattr(crypto, "_get_fernet", right)
+    assert store.load("moshi").secret == {"api_key": SECRET}
+
+
 @pytest.mark.parametrize("integration_id", list(VALID))
 def test_saved_credentials_read_back_through_the_internal_contract(manager, store, integration_id):
     descriptor = manager.configure(integration_id, VALID[integration_id])

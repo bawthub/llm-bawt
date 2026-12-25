@@ -70,6 +70,11 @@ def sweep(root: Path = ROOT, *, now: float | None = None) -> None:
             continue
 
 
+def turn_dir(turn: str, root: Path | None = None) -> Path:
+    """Where one turn's files go, under ``root`` or the shared one."""
+    return (root or ROOT) / (re.sub(r"[^\w.-]", "_", str(turn or "turn"))[:80] or "turn")
+
+
 def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT) -> tuple[list[dict], str]:
     """Write a turn's attachments to disk.
 
@@ -86,7 +91,7 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
     attachments = [a for a in attachments if not a.get("skip_save")]
     if not attachments:
         return images, ""
-    turn_dir = root / (re.sub(r"[^\w.-]", "_", str(turn or "turn"))[:80] or "turn")
+    directory = turn_dir(turn, root)
     lines: list[str] = []
     taken: set[str] = set()
     for index, att in enumerate(attachments):
@@ -97,8 +102,8 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
             continue
         try:
             raw = base64.b64decode(att.get("content") or "", validate=True)
-            turn_dir.mkdir(parents=True, exist_ok=True)
-            path = turn_dir / name
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / name
             path.write_bytes(raw)
         except (binascii.Error, ValueError, OSError) as exc:
             logger.warning("TASK-3368: attachment %d not saved: %s", index + 1, type(exc).__name__)

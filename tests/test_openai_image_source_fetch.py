@@ -10,6 +10,7 @@ import pytest
 
 from llm_bawt.media.clients import openai_images
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
+from llm_bawt.utils import public_http
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
@@ -57,7 +58,23 @@ def _resolve(url: str):
     return asyncio.run(run())
 
 
-def test_reference_fetch_sends_no_provider_authorization(reference_host):
+@pytest.fixture
+def trusted(monkeypatch):
+    """Lets the public-address check pass for the local test server."""
+    monkeypatch.setattr(public_http, "public_addresses", lambda _host: ["127.0.0.1"])
+
+
+def test_reference_fetch_refuses_a_home_network_address(reference_host):
+    """TASK-4167: nothing is requested from it."""
+    base, seen = reference_host
+
+    with pytest.raises(public_http.PrivateDestination):
+        _resolve(f"{base}/ref.png")
+
+    assert seen == []
+
+
+def test_reference_fetch_sends_no_provider_authorization(reference_host, trusted):
     base, seen = reference_host
 
     image = _resolve(f"{base}/ref.png")
@@ -68,7 +85,7 @@ def test_reference_fetch_sends_no_provider_authorization(reference_host):
     assert not any("SYNTHETIC" in v for v in seen[0].values())
 
 
-def test_reference_fetch_does_not_follow_redirects(reference_host):
+def test_reference_fetch_does_not_follow_redirects(reference_host, trusted):
     base, seen = reference_host
 
     with pytest.raises(Exception):
@@ -77,7 +94,7 @@ def test_reference_fetch_does_not_follow_redirects(reference_host):
     assert len(seen) == 1
 
 
-def test_reference_fetch_enforces_size_cap(reference_host, monkeypatch):
+def test_reference_fetch_enforces_size_cap(reference_host, trusted, monkeypatch):
     base, _seen = reference_host
     monkeypatch.setattr(openai_images, "SOURCE_IMAGE_MAX_BYTES", len(PNG) * 2)
 

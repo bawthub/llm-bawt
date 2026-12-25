@@ -17,6 +17,7 @@ from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge import native_auth
 from claude_code_bridge.native_auth import (
+    GATEWAY_LOGIN,
     ANTHROPIC_API_BASE_URL,
     AUTH_ENV_KEYS,
     AnthropicApiKeyRoute,
@@ -157,7 +158,7 @@ def test_oauth_route_overrides_every_inherited_value(monkeypatch, parent_env):
     assert _effective(env) == {
         "ANTHROPIC_API_KEY": "",
         "ANTHROPIC_AUTH_TOKEN": "",
-        "CLAUDE_CODE_OAUTH_TOKEN": "broker-oauth-token",
+        "CLAUDE_CODE_OAUTH_TOKEN": GATEWAY_LOGIN,
         "ANTHROPIC_BASE_URL": GATEWAY,
         "CLAUDE_CODE_USE_BEDROCK": "",
         "CLAUDE_CODE_USE_VERTEX": "",
@@ -204,12 +205,13 @@ def test_oauth_retry_forces_a_broker_refresh(monkeypatch, parent_env):
 
 
 @pytest.mark.parametrize("gateway", [True, False])
-def test_legacy_route_is_unchanged(monkeypatch, parent_env, gateway):
+def test_legacy_route_uses_the_credentials_file(monkeypatch, parent_env, gateway):
     if not gateway:
         monkeypatch.delenv("LLM_BAWT_API_URL")
     sources = Sources(monkeypatch)
     env = _sdk_env(None)  # no access_path → legacy
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "credentials-file-token"
+    # TASK-4167: behind the gateway the shell gets a placeholder, not the login.
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == (GATEWAY_LOGIN if gateway else "credentials-file-token")
     assert env.get("ANTHROPIC_BASE_URL") == (GATEWAY if gateway else None)
     # The CLI still gets the bridge's own values, which legacy never replaced.
     for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
@@ -269,7 +271,7 @@ def _app_publishes(monkeypatch, bot_config: dict) -> dict[str, str]:
 
 @pytest.mark.parametrize(("access_path", "credential"), [
     ("anthropic-api", ("ANTHROPIC_API_KEY", "broker-api-key")),
-    ("anthropic-oauth", ("CLAUDE_CODE_OAUTH_TOKEN", "broker-oauth-token")),
+    ("anthropic-oauth", ("CLAUDE_CODE_OAUTH_TOKEN", GATEWAY_LOGIN)),
 ])
 def test_access_path_reaches_sdk_env_end_to_end(monkeypatch, parent_env, access_path, credential):
     fields = _app_publishes(monkeypatch, {"access_path": access_path})

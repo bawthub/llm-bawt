@@ -57,6 +57,22 @@ def test_a_turn_acts_only_for_its_own_user(casey_turn, monkeypatch):
         turn_user.resolve_user_id("sam")
 
 
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("get_active_session", {}),
+    ("rotate_session", {}),
+    ("agent_context_health", {}),
+    ("agent_context_reset", {"session_policy": "reset_retain_history"}),
+])
+def test_session_tools_refuse_another_persons_thread(casey_turn, tool, arguments):
+    """TASK-4167: naming someone else is refused before anything is read or changed."""
+    from llm_bawt.mcp_server import server  # noqa: F401 - session_tools registers on its mcp
+    from llm_bawt.mcp_server import inter_bot_tools, session_tools
+
+    call = getattr(session_tools, tool, None) or getattr(inter_bot_tools, tool)
+    with pytest.raises(ValueError, match="not the person this turn serves"):
+        asyncio.run(call(bot_id="helper", user_id="sam", **arguments))
+
+
 def test_an_approved_call_belongs_to_the_person_who_approved_it(monkeypatch):
     monkeypatch.setattr(turn_user, "default_user_id", lambda: "owner")
     monkeypatch.setattr(bot_access_identity, "current_approved_caller_context",

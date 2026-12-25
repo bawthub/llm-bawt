@@ -18,7 +18,6 @@ import hashlib
 import ipaddress
 import logging
 import secrets
-import socket
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -35,6 +34,7 @@ from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_serv
 
 from ..connections import IntegrationError, IntegrationStore, RowSnapshot, digest
 from ...service.providers.base import ConnectionRecord
+from ...utils.public_http import PrivateDestination, PublicBackend, public_addresses
 from .store import McpServer
 
 logger = logging.getLogger(__name__)
@@ -87,50 +87,34 @@ def _json(response: httpx.Response) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
-def _addresses(host: str) -> list[str]:
-    """Every address ``host`` resolves to (patched in tests)."""
-    return [info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
-
-
 def _origin(url: str) -> tuple[str, int]:
     parts = urlsplit(url)
     return (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80)
 
 
-def public_addresses(host: str) -> list[str]:
-    """``host``'s addresses, provided every one is public; else destination_not_allowed."""
+def _allowed_addresses(host: str) -> list[str]:
     try:
-        addresses = [ipaddress.ip_address(a.split("%")[0]) for a in _addresses(host)]
-    except (OSError, ValueError) as exc:
+        return public_addresses(host)
+    except PrivateDestination as exc:
         raise IntegrationError("destination_not_allowed") from exc
-    if not addresses or not all(a.is_global for a in addresses):
-        raise IntegrationError("destination_not_allowed")
-    return [str(a) for a in addresses]
 
 
-class _PolicyBackend(httpcore.SyncBackend):
+class _PolicyBackend(PublicBackend):
     """Enforces the egress policy on the connection itself, not on a separate lookup.
 
     The configured server's exact origin (host and port) connects as the
-    operator chose it, private or not. Any other destination is resolved
-    here, once, and the socket goes only to an address that passed; TLS still
-    verifies the certificate against the URL's hostname (httpcore sends the
-    request host as SNI, not the address).
+    operator chose it, private or not. Any other destination must be public.
     """
+
+    resolve = staticmethod(_allowed_addresses)
 
     def __init__(self, allowed: tuple[str, int]):
         self._allowed = allowed
 
     def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
         if (host.lower(), port) == self._allowed:
-            return super().connect_tcp(host, port, timeout, local_address, socket_options)
-        error: Exception | None = None
-        for address in public_addresses(host):
-            try:
-                return super().connect_tcp(address, port, timeout, local_address, socket_options)
-            except httpcore.ConnectError as exc:
-                error = exc
-        raise error or httpcore.ConnectError("no address")
+            return httpcore.SyncBackend.connect_tcp(self, host, port, timeout, local_address, socket_options)
+        return super().connect_tcp(host, port, timeout, local_address, socket_options)
 
 
 def policy_transport(server_url: str) -> httpx.HTTPTransport:
@@ -158,7 +142,7 @@ def check_destination(url: str, server_url: str) -> str:
             or any(ord(c) < 0x21 or ord(c) == 0x7F for c in url)):
         raise IntegrationError("oauth_metadata_invalid")
     if _origin(url) != _origin(server_url):
-        public_addresses(parts.hostname)
+        _allowed_addresses(parts.hostname)
     return url
 
 
@@ -441,7 +425,8 @@ class McpOAuth:
             return
         flagged = ConnectionRecord(provider=record.provider, status=record.status, auth_method=record.auth_method,
                                    meta={**record.meta, "reauth_required": True}, secret=dict(record.secret),
-                                   connected_at=record.connected_at)
+                                   connected_at=record.connected_at,
+                                   unreadable_secret=record.unreadable_secret)
         try:
             if not self.store.replace(sid, failed, flagged):
                 return  # the failing credential was already replaced; the newer one decides the state

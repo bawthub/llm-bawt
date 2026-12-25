@@ -31,7 +31,7 @@ from .tool_access import Access
 from .storage import get_storage
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
-from .turn_user import current_user_id
+from .turn_user import current_user_id, resolve_user_id
 from .task_api import path_id
 from mcp.types import ToolAnnotations
 
@@ -794,11 +794,11 @@ async def agent_context_health(
     user_id: str | None = None,
 ) -> dict:
     """Inspect resident context estimate, headroom, thresholds, and capabilities."""
-    user = user_id or await asyncio.to_thread(current_user_id)
+    user_id = await asyncio.to_thread(resolve_user_id, user_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/agent-context/health",
-            params={k: v for k, v in {"bot_id": bot_id, "user": user}.items() if v},
+            params={"bot_id": bot_id, "user": user_id},
             timeout=10.0,
         )
         response.raise_for_status()
@@ -820,12 +820,13 @@ async def agent_context_reset(
     user_id: str | None = None,
 ) -> dict:
     """Safely reset an idle agent session without deleting durable history."""
+    user_id = await asyncio.to_thread(resolve_user_id, user_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(
             f"{_APP_BASE_URL}/v1/agent-context/reset",
             json={
                 "bot_id": bot_id,
-                "user": user_id or await asyncio.to_thread(current_user_id) or None,
+                "user": user_id,
                 "session_policy": session_policy,
                 "reason": reason,
             },
