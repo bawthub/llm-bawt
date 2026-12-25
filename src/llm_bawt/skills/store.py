@@ -85,8 +85,7 @@ class SkillAssignmentStore:
         """Replace the adopt-era table with ``rows``, inside :meth:`write`.
 
         The caller re-checks :meth:`pending` under the write lock. The CHECK
-        swap is the done marker; the vocab CHECK accepts both vocabularies for
-        one release. ``skill_managed_bots`` is emptied, not dropped.
+        swap is the done marker. ``skill_managed_bots`` is emptied, not dropped.
         """
         conn.execute(text(f"""
             ALTER TABLE skill_assignments

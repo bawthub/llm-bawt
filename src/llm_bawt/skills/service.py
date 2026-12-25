@@ -29,7 +29,6 @@ from .resolver import (
     BotFacts,
     Caps,
     SkillResolution,
-    canonical_mode,
     legacy_rows,
     newly_over_cap,
     resolve,
@@ -167,7 +166,7 @@ class SkillService:
         global_mode: dict[str, str] = {}
         for row in rows:
             if row.scope_type == GLOBAL:
-                global_mode[row.skill_ref] = canonical_mode(row.mode) or row.mode
+                global_mode[row.skill_ref] = row.mode
                 continue
             bucket = counts.setdefault(row.skill_ref, {"bot": 0, "tag": 0})
             bucket[row.scope_type] += 1
@@ -266,8 +265,6 @@ class SkillService:
 
     def put(self, scope_type: str, scope_id: str, ref: str, mode: str, position: int,
             actor: str | None) -> dict:
-        # Legacy names are accepted for one release (an older UI may still send them).
-        mode = canonical_mode(mode) or mode
         row = Assignment(scope_type, scope_id, ref, mode, position, actor)
 
         def validate(world: _World) -> list[str]:

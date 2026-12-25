@@ -113,16 +113,12 @@ def test_bot_rows_need_a_writable_bot_and_valid_values(world):
                  ("bot", "fixture-one", "alpha", "inject", 10_001, None),
                  ("bot", "fixture-one", "alpha", "inject", True, None),
                  ("bot", "fixture-one", "missing", "inject", 0, None),
+                 ("bot", "fixture-one", "alpha", "injected", 0, None),
                  ("team", "fixture-one", "alpha", "inject", 0, None)]:
         assert _status(put, *args)[0] == 422, args
     put("bot", "fixture-one", "alpha", "disable", 0, None)
     assert _entries(world, "fixture-one")["alpha"]["applied"] is True
     assert world.service.effective("fixture-one")["manifest"] is not None
-
-
-def test_a_legacy_mode_name_is_stored_under_its_new_name(world):
-    assert world.service.put("bot", "fixture-one", "alpha", "injected", 0, None)["mode"] == "inject"
-    assert _rows(world)[("bot", "fixture-one", "alpha")] == "inject"
 
 
 def test_an_over_cap_write_is_refused_and_rolled_back(world):
@@ -265,11 +261,6 @@ def test_the_migration_keeps_every_bots_effective_skills(world):
     assert _legacy_checks(world) == set()
     with world.rig.engine.begin() as conn:
         assert conn.execute(text("SELECT count(*) FROM skill_managed_bots")).scalar_one() == 0
-        # Both vocabularies stay writable for one release; the reader maps the old one.
-        conn.execute(text("INSERT INTO skill_assignments (scope_type, scope_id, skill_ref, mode)"
-                          " VALUES ('bot', 'fixture-two', 'alpha', 'available')"))
-    alpha = _entries(world, "fixture-two")["alpha"]
-    assert (alpha["mode"], alpha["origin"]) == ("enable", "bot")
     # A global row changes every bot it reaches; removing it restores the
     # set every bot had exactly.
     before = {slug: _effective_set(world.service, slug) for slug in _ADOPT_ERA_EFFECTIVE}

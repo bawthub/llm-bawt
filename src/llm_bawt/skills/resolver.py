@@ -35,8 +35,7 @@ BOT, TAG, GLOBAL = "bot", "tag", "global"
 GLOBAL_ID = "*"
 #: Scope precedence: a lower number wins.
 _SCOPE_RANK = {BOT: 0, TAG: 1, GLOBAL: 2}
-#: The adopt-era vocabulary, still accepted on read for one release so rows an
-#: older process writes during a rolling restart resolve the same way.
+#: The adopt-era vocabulary, renamed by :func:`legacy_rows` when a v0.1.87 table is converted.
 LEGACY_MODES = {"available": ENABLE, "off": DISABLE, "injected": INJECT}
 #: Among tag rows the lowest rank wins: a disable sticks across tags.
 _TAG_RANK = {DISABLE: 0, INJECT: 1, ENABLE: 2}
@@ -48,13 +47,6 @@ SOURCE_MISSING = "source_missing"
 OVER_CAP = "over_cap"
 NO_EFFECT = "no_effect"  # an enable with no disable under it
 CATALOG_UNREADABLE = "catalog_unreadable"
-
-
-def canonical_mode(mode: str) -> str | None:
-    """The current name for ``mode`` (legacy names map), or None if unknown."""
-    if mode in MODES:
-        return mode
-    return LEGACY_MODES.get(mode)
 
 
 @dataclass(frozen=True)
@@ -173,12 +165,9 @@ def _effective_rows(facts: BotFacts, rows: Iterable[Assignment]
     """One winning row per ref for this bot (bot > tag > global), and for each
     ref a lower layer disables, the rank of the lowest such layer."""
     layers: dict[str, dict[str, Assignment]] = {BOT: {}, TAG: {}, GLOBAL: {}}
-    for raw in rows:
-        mode = canonical_mode(raw.mode)
-        if mode is None:
+    for row in rows:
+        if row.mode not in MODES:
             continue
-        row = raw if mode == raw.mode else Assignment(
-            raw.scope_type, raw.scope_id, raw.skill_ref, mode, raw.position, raw.updated_by)
         if row.scope_type == BOT and row.scope_id == facts.slug:
             layers[BOT][row.skill_ref] = row
         elif row.scope_type == GLOBAL and row.scope_id == GLOBAL_ID:
@@ -284,7 +273,7 @@ def legacy_rows(rows: Iterable[Assignment], managed: frozenset[str],
       applies them.
     """
     renamed = [Assignment(r.scope_type, r.scope_id, r.skill_ref,
-                          canonical_mode(r.mode) or r.mode, r.position, r.updated_by)
+                          LEGACY_MODES.get(r.mode, r.mode), r.position, r.updated_by)
                for r in rows]
     tag_rows = [r for r in renamed if r.scope_type == "tag"]
     facts = {f.slug: f for f in bots}
