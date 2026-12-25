@@ -71,8 +71,7 @@ def turn_log_store(path):
     """An empty turn log in a file, so worker threads can use it too."""
     engine = fast_sqlite_engine(path, check_same_thread=False)
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine, store.ttl_hours = engine, None
+    store = TurnLogStore.on_engine(engine)
     return store
 
 

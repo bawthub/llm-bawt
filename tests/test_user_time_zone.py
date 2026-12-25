@@ -22,8 +22,7 @@ def db(monkeypatch):
     RuntimeSetting.__table__.create(engine)
 
     def store(config):
-        made = object.__new__(RuntimeSettingsStore)
-        made.engine = engine
+        made = RuntimeSettingsStore.on_engine(engine)
         return made
 
     monkeypatch.setattr(runtime_settings, "RuntimeSettingsStore", store)

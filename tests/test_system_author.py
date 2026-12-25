@@ -26,7 +26,7 @@ def test_presentation_uses_typed_profile_without_runnable_bot():
 
 @pytest.mark.parametrize("slug", ["system", " System ", "*"])
 def test_reserved_author_cannot_become_runnable_bot(slug):
-    store = object.__new__(BotProfileStore)
-    store.engine = object()  # Validation must fail before opening a connection.
+    # Validation must fail before opening a connection.
+    store = BotProfileStore.on_engine(object())
     with pytest.raises(ValueError, match="reserved for system actions"):
         store.upsert({"slug": slug, "name": "No inference identity"})

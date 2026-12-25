@@ -10,7 +10,7 @@ import urllib.parse
 import pytest
 
 from llm_bawt.ops import actions, seeds, test_run
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 
 SHA = "a" * 40
 
@@ -434,16 +434,11 @@ def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id(monkeypatch)
     import json as _json
     from datetime import datetime, timezone
     from types import SimpleNamespace
-    from sqlalchemy import create_engine
-    from sqlalchemy.pool import StaticPool
     from sqlmodel import Session
     from llm_bawt.ops.models import OpsJob
-    from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.validation import canonical_json
 
-    store = object.__new__(OpsStore)
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    create_ops_tables(store.engine)
+    store = ops_store()
     img_a, img_b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     args = {"commit": SHA, "suite": "gate"}
 

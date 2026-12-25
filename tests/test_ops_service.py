@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import json
 
-from sqlmodel import create_engine
-from sqlalchemy.pool import StaticPool
 
 from llm_bawt.ops import (
     JOB_DISPATCHING,
@@ -26,21 +24,9 @@ from llm_bawt.ops import (
     JOB_SUCCEEDED,
     OpsDispatchError,
     OpsService,
-    OpsStore,
 )
 from llm_bawt.ops.executor import DispatchResult, Executor, ExecutorError, ReconcileResult
-from tests.ops_tables import create_ops_tables
-
-
-def _store():
-    store = object.__new__(OpsStore)
-    store.engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    create_ops_tables(store.engine)
-    return store
+from tests.support.stores import ops_store
 
 
 class FakeExecutor(Executor):
@@ -112,7 +98,7 @@ def _make(store):
 
 
 def test_dispatch_unknown_operation_raises():
-    store = _store()
+    store = ops_store()
     service, _ = _make(store)
     try:
         service.dispatch_job(
@@ -125,7 +111,7 @@ def test_dispatch_unknown_operation_raises():
 
 
 def test_dispatch_disabled_operation_raises():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(enabled=False))
     service, _ = _make(store)
     try:
@@ -140,7 +126,7 @@ def test_dispatch_disabled_operation_raises():
 
 
 def test_dispatch_invalid_args_raises_with_reason():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, _ = _make(store)
     try:
@@ -168,7 +154,7 @@ class MissingTargetExecutor(FakeExecutor):
 def test_prepare_invocation_rejects_missing_target_before_approval():
     # TASK-1002: the snapshot is built BEFORE the approval card; a target the
     # executor cannot reach must fail here, not as a 404 after approval.
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     executor = MissingTargetExecutor()
     service = OpsService(store, executor=executor)
@@ -184,7 +170,7 @@ def test_prepare_invocation_rejects_missing_target_before_approval():
 
 
 def test_dispatch_without_snapshot_also_checks_target():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     executor = MissingTargetExecutor()
     service = OpsService(store, executor=executor)
@@ -200,7 +186,7 @@ def test_dispatch_without_snapshot_also_checks_target():
 
 
 def test_dispatch_success_records_dispatching_and_unit_name():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     result = service.dispatch_job(
@@ -217,7 +203,7 @@ def test_dispatch_success_records_dispatching_and_unit_name():
 
 
 def test_dispatch_idempotent_on_key():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     first = service.dispatch_job(
@@ -234,7 +220,7 @@ def test_dispatch_idempotent_on_key():
 
 
 def test_dispatch_marks_job_failed_when_executor_unavailable():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     executor._available = False
@@ -253,7 +239,7 @@ def test_dispatch_marks_job_failed_when_executor_unavailable():
 
 
 def test_dispatch_marks_job_failed_when_executor_raises():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     executor._dispatch_error = "ssh: connection refused"
@@ -270,7 +256,7 @@ def test_dispatch_marks_job_failed_when_executor_raises():
 
 
 def test_get_job_status_reconciles_running_to_succeeded():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     dispatched = service.dispatch_job(
@@ -289,7 +275,7 @@ def test_get_job_status_reconciles_running_to_succeeded():
 
 
 def test_get_job_status_no_status_file_keeps_state():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     dispatched = service.dispatch_job(
@@ -306,7 +292,7 @@ def test_get_job_status_no_status_file_keeps_state():
 
 
 def test_get_job_status_terminal_is_no_op():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     dispatched = service.dispatch_job(
@@ -323,13 +309,13 @@ def test_get_job_status_terminal_is_no_op():
 
 
 def test_get_job_status_unknown_returns_none():
-    store = _store()
+    store = ops_store()
     service, _ = _make(store)
     assert service.get_job_status("nope") is None
 
 
 def test_list_operations_for_agent_hides_disabled():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(slug="live", enabled=True))
     store.create_operation(_op_data(slug="dark", enabled=False))
     service, _ = _make(store)

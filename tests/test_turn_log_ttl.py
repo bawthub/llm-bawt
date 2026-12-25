@@ -23,8 +23,7 @@ from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 ])
 def test_short_telemetry_ttl_preserves_unfinished_protocol_work(state, history_done, removed):
     now = datetime.now(timezone.utc)
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = create_engine("sqlite://")
+    store = TurnLogStore.on_engine(create_engine("sqlite://"))
     store.ttl_hours = 1
     TurnLog.__table__.create(store.engine)
     with Session(store.engine) as session:

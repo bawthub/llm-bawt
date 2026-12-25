@@ -9,12 +9,13 @@ from sqlalchemy.exc import OperationalError
 from llm_bawt.ops import JOB_ACCEPTED, JOB_FAILED, JOB_LOST, JOB_QUEUED, JOB_RUNNING
 from llm_bawt.ops.executor import ExecutorError, ReconcileResult
 from tests.gpu_tables import gpu_handoff_store
-from tests.test_ops_service import _make, _op_data, _store
+from tests.test_ops_service import _make, _op_data
+from tests.support.stores import ops_store
 
 
 @pytest.fixture
 def rig():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     return store, service, executor

@@ -124,9 +124,7 @@ def test_tool_calls_api_rehydrates_each_card_once(engine, assets, monkeypatch):
     _end(coordinator, "c2", [_envelope("ma_b"), _envelope("ma_gone")])
     _end(coordinator, "c3", None, is_error=True)  # failed image call: no media
 
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
+    store = TurnLogStore.on_engine(engine)
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: store)
 
     response = routes.get_tool_call_events(

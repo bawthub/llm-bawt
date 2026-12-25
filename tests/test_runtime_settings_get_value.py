@@ -24,8 +24,7 @@ def _store():
                 scope_type=scope_type, scope_id=scope_id, key=key,
                 value_json=value, updated_at=datetime.now(timezone.utc),
             ))
-    store = object.__new__(RuntimeSettingsStore)
-    store.engine = engine
+    store = RuntimeSettingsStore.on_engine(engine)
     return store, engine
 
 

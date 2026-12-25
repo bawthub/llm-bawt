@@ -170,8 +170,7 @@ def test_stale_stream_cannot_consume_successor_reservation(monkeypatch):
     def sqlite_without_row_lock(conn, cursor, statement, parameters, context, executemany):
         return statement.replace(" FOR UPDATE", ""), parameters
 
-    turns = object.__new__(TurnLogStore)
-    turns.engine = engine
+    turns = TurnLogStore.on_engine(engine)
     monkeypatch.setattr(turns, "_cleanup_expired_if_due", lambda: None)
     monkeypatch.setattr(turns, "_encode_token_usage", lambda *args: None)
     with pytest.raises(AdmissionFenceLost):

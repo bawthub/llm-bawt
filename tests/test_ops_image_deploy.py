@@ -19,10 +19,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
-from sqlalchemy.pool import StaticPool
-from sqlmodel import create_engine
 
-from llm_bawt.ops import OpsDispatchError, OpsService, OpsStore
+from llm_bawt.ops import OpsDispatchError, OpsService
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, RENDER_PATH
 from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.executor import (ConfigCheckError, DispatchResult, DockerExecutor, Executor, ExecutorError,
@@ -32,7 +30,7 @@ from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeploye
 from llm_bawt.ops.release import (GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
                                   binding_matches_args)
 from tests.ops_install_rows import SEEDS
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 from llm_bawt.ops.validation import canonical_json
 from llm_bawt.ops.worker import run as worker_run
 
@@ -784,9 +782,7 @@ class FakeVerifier(ReleaseVerifier):
 
 
 def _service(verifier=None, *, enable=True):
-    store = object.__new__(OpsStore)
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    create_ops_tables(store.engine)
+    store = ops_store()
     for slug in ("bawthub.deploy-prod-image", "bawthub.rollback-prod-image"):
         store.create_operation({**SEED[slug], "enabled": enable})
     executor = FakeExecutor()

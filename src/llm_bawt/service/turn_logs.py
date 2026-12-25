@@ -58,13 +58,13 @@ class TurnLogStore(DatabaseStore):
     """DB access helper for persistent turn logs."""
 
     store_label = "Turn logs"
-    config: Config | None = None
+    # None disables expiry entirely: turn logs are retained forever.
+    ttl_hours: int | None = None
     _last_cleanup_at: float = 0.0
     _cleanup_interval_seconds: float = 300.0
 
     def __init__(self, config: Config, ttl_hours: int | None = None):
         self.config = config
-        # None disables expiry entirely — turn logs are retained forever.
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
         self._open(config)
 

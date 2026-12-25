@@ -14,14 +14,15 @@ import pytest
 from llm_bawt.mcp_server import ops_tools
 from llm_bawt.ops import JOB_QUEUED, OpsDispatchError
 from llm_bawt.service.routes import ops as ops_routes
-from tests.test_ops_service import _make, _op_data, _store
+from tests.test_ops_service import _make, _op_data
+from tests.support.stores import ops_store
 
 
 @pytest.fixture
 def queued():
     """A job left QUEUED by a failed preflight; its executor is then healthy,
     so any reconciling read would dispatch it."""
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, executor = _make(store)
     executor._available = False

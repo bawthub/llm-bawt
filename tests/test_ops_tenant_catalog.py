@@ -3,13 +3,11 @@
 import json
 
 import pytest
-from sqlalchemy.pool import StaticPool
-from sqlmodel import create_engine
 
-from llm_bawt.ops import OpsStore, tenant_catalog
+from llm_bawt.ops import tenant_catalog
 from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.seeds import seed_all
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 
 
 def services(project):
@@ -18,11 +16,7 @@ def services(project):
 
 
 def _store():
-    store = object.__new__(OpsStore)
-    store.events = None
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
-                                 poolclass=StaticPool)
-    create_ops_tables(store.engine)
+    store = ops_store()
     seed_all(store)
     return store
 
@@ -82,11 +76,7 @@ def test_soft_deleted_row_is_reported_missing():
 def test_main_seeds_a_fresh_catalog_before_classifying(monkeypatch, capsys):
     # A fresh tenant has no rows until first-run setup; the installer step must
     # still enable the restarts (found on the TASK-2128 fresh-VM run).
-    store = object.__new__(OpsStore)
-    store.events = None
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
-                                 poolclass=StaticPool)
-    create_ops_tables(store.engine)
+    store = ops_store()
     assert store.get_operation_by_slug("llm-bawt.restart-app") is None
     monkeypatch.setattr("llm_bawt.ops.store.OpsStore", lambda _config: store)
     monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: None)

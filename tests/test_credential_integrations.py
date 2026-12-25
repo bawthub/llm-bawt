@@ -13,9 +13,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlalchemy import text
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.integrations.credential_integrations import (
@@ -23,12 +21,12 @@ from llm_bawt.integrations.credential_integrations import (
     CREDENTIAL_INTEGRATIONS,
     CredentialIntegrations,
 )
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, FieldSpec, read_connection
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import STATUS_CONNECTED, ConnectionRecord
 from llm_bawt.service.routes import integrations as routes
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.support.stores import settings_store
 
 SECRET = "fixture-secret-do-not-echo"
 VALID = {
@@ -47,11 +45,7 @@ VALID = {
 def store(monkeypatch):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.config = None
-    runtime.engine = engine
+    runtime = settings_store()
     made = object.__new__(IntegrationStore)
     made._store = runtime
     return made

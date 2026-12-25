@@ -21,8 +21,7 @@ def make_store(monkeypatch, rows=()):
         statements.append(statement) or SimpleNamespace(all=lambda: list(rows))
     )
     monkeypatch.setattr(store_module, "Session", lambda engine: fake_session)
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = object()
+    store = TurnLogStore.on_engine(object())
     store.get_turn = Mock(side_effect=AssertionError("No full-debug turn read"))
     store.list_turns = Mock(side_effect=AssertionError("No full-debug turn list"))
     return store, statements

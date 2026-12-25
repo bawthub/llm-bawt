@@ -106,8 +106,7 @@ def test_a_renamed_system_author_keeps_its_name(existing):
 
 
 def test_settings_save_on_a_new_install(fresh):
-    store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
-    store.config, store.engine = None, fresh
+    store = RuntimeSettingsStore.on_engine(fresh)
     store.set_value("global", "*", "default_voice", "calm")
     store.set_value("global", "*", "default_voice", "bright")
     assert store.get_scope_settings("global", "*") == {"default_voice": "bright"}

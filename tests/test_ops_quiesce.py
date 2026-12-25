@@ -23,7 +23,8 @@ from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import atomic_json, fence_expired, run
 from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_ops_executor import JOB, FakeAPI, FakeContainer, setup
-from tests.test_ops_service import _make, _op_data, _store
+from tests.test_ops_service import _make, _op_data
+from tests.support.stores import ops_store
 from llm_bawt.service.routes.service_auth import require_service_token
 
 BRIDGE_MAP = {"claude-code-bridge": "claude-code", "codex-bridge": "codex"}
@@ -123,7 +124,7 @@ def test_restart_bridge_seed_scopes_the_named_bridge_and_starts_disabled():
 
 
 def test_store_rejects_bad_settings_and_round_trips_good_ones():
-    store = _store()
+    store = ops_store()
     with pytest.raises(ValueError, match="quiesce"):
         store.create_operation(_op_data(quiesce_enabled=True, quiesce_scope_json="{}"))
     row = store.create_operation(_op_data(quiesce_enabled=True, quiesce_timeout_seconds=90,
@@ -138,7 +139,7 @@ def test_patch_route_edits_quiesce_settings_as_a_revision(monkeypatch):
     from fastapi.testclient import TestClient
 
     from llm_bawt.service.routes import ops as routes
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(executor_kind="docker"))
     monkeypatch.setattr(routes, "_store", lambda: store)
     app = FastAPI()
@@ -163,7 +164,7 @@ def test_patch_route_edits_quiesce_settings_as_a_revision(monkeypatch):
 # -- snapshot binding ----------------------------------------------------------
 
 def test_ordinary_snapshot_has_no_quiesce_entry():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     service, _ = _make(store)
     snapshot = service.prepare_invocation("test.restart-thing", {"target": "a"})
@@ -171,7 +172,7 @@ def test_ordinary_snapshot_has_no_quiesce_entry():
 
 
 def _quiesce_service():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(quiesce_enabled=True, quiesce_timeout_seconds=120,
                                     quiesce_scope_json='{"bots": ["byte"]}'))
     return _make(store)

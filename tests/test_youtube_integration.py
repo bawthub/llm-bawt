@@ -9,16 +9,14 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.integrations.connections import (
     KEEP_SCOPE, YOUTUBE_ANALYTICS_SCOPE, YOUTUBE_READONLY_SCOPE, YOUTUBE_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore,
     callback_path, keep_failure_code,
 )
 from llm_bawt.integrations.youtube import YouTube, snippet_fields, thumbnail_bytes
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
+from tests.support.stores import settings_store
 
 ORIGIN = "https://dev.example.com"
 CLIENT_ID = "test.apps.googleusercontent.com"
@@ -26,10 +24,7 @@ CLIENT_ID = "test.apps.googleusercontent.com"
 
 @pytest.fixture
 def manager(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = settings_store()
     store = object.__new__(IntegrationStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())

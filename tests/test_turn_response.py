@@ -38,8 +38,7 @@ def make_store(monkeypatch, **overrides):
 
     session.exec.side_effect = execute
     monkeypatch.setattr(store_module, "Session", lambda engine: session)
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = object()
+    store = TurnLogStore.on_engine(object())
     for method in ("get_turn", "list_turns", "turn_identities", "_cleanup_expired_if_due"):
         setattr(store, method, Mock(side_effect=AssertionError(f"No heavy read: {method}")))
     return store, statements, session

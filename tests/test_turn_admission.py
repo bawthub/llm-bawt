@@ -300,8 +300,7 @@ def test_no_turn_starts_without_a_database(stream, admission):
     from llm_bawt.delivery.turn_admission import AdmissionUnavailable
     from llm_bawt.service.turn_logs import TurnLogStore
 
-    store = object.__new__(TurnLogStore)
-    store.engine = None
+    store = TurnLogStore.on_engine(None)
     claim = AdmissionClaim(owner="test-owner", fence=lambda conn: True) if admission == "claimed" else None
     payload = {"messages": [], "admission": "idle_only" if admission == "idle_only" else "start"}
     kwargs = dict(
@@ -327,8 +326,7 @@ def sqlite_turns(monkeypatch):
 
     approvals = _store()
     TurnLog.__table__.create(approvals.engine, checkfirst=True)
-    turns = object.__new__(TurnLogStore)
-    turns.engine = approvals.engine
+    turns = TurnLogStore.on_engine(approvals.engine)
     monkeypatch.setattr(turns, "_cleanup_expired_if_due", lambda: None)
     monkeypatch.setattr(turns, "_encode_token_usage", lambda *args: None)
     return approvals, turns

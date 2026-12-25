@@ -16,9 +16,7 @@ from tests.test_turn_terminal_protocol import protocol, insert_turn, read, expir
 
 @pytest.fixture
 def store(protocol, monkeypatch):  # noqa: F811
-    value = TurnLogStore.__new__(TurnLogStore)
-    value.engine = protocol.engine
-    value.ttl_hours = None
+    value = TurnLogStore.on_engine(protocol.engine)
     monkeypatch.setattr("llm_bawt.service.turn_logs.pin_member_request", Mock())
     return value
 

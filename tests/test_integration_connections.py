@@ -9,15 +9,13 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlmodel import SQLModel, create_engine
-from sqlalchemy.pool import StaticPool
 
 from llm_bawt.integrations.connections import (
     CALLBACK_PATH, KEEP_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore, keep_failure_code,
 )
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import integrations as routes
+from tests.support.stores import settings_store
 
 ORIGIN = "https://dev.bawthub.com"
 CLIENT_ID = "test.apps.googleusercontent.com"
@@ -25,10 +23,7 @@ CLIENT_ID = "test.apps.googleusercontent.com"
 
 @pytest.fixture
 def manager(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = settings_store()
     store = object.__new__(IntegrationStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())

@@ -15,7 +15,8 @@ from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.validation import validate_args
 from llm_bawt.service.routes.ops import DISPATCH_ERROR_STATUS
 
-from tests.test_ops_service import FakeExecutor, _store
+from tests.test_ops_service import FakeExecutor
+from tests.support.stores import ops_store
 
 SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.restart-house")
 SPEC = validate_spec(SEED["command_script"])
@@ -141,7 +142,7 @@ class Occupancy:
 
 
 def _service(occupancy=None, **row_over):
-    store = _store()
+    store = ops_store()
     row = {k: v for k, v in SEED.items() if k in {
         "slug", "title", "description", "executor_kind", "target_host", "working_directory",
         "command_script", "args_schema_json", "args_defaults_json", "timeout_seconds",

@@ -5,12 +5,13 @@ import pytest
 from pydantic import ValidationError
 
 from llm_bawt.service.routes.ops import OperationUpsert
-from tests.test_ops_store import _op_data, _store
+from tests.test_ops_store import _op_data
+from tests.support.stores import ops_store
 
 
 @pytest.mark.parametrize("risk", ["low", "medium", "high", "critical"])
 def test_catalog_approval_defaults_required_at_every_risk(risk):
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(risk_level=risk))
     assert row.approval_required is True
     assert row.to_api()["approval_required"] is True
@@ -19,7 +20,7 @@ def test_catalog_approval_defaults_required_at_every_risk(risk):
 
 
 def test_explicit_catalog_free_setting_is_versioned_and_preserved():
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(approval_required=False, risk_level="high"))
     assert row.to_api()["approval_required"] is False
     updated = store.update_operation(row.id, {"approval_required": True})
@@ -31,7 +32,7 @@ def test_explicit_catalog_free_setting_is_versioned_and_preserved():
 
 @pytest.mark.parametrize("value", [None, "false", 0, 1])
 def test_catalog_store_refuses_nonboolean_approval_setting(value):
-    store = _store()
+    store = ops_store()
     with pytest.raises(ValueError, match="approval_required must be boolean"):
         store.create_operation(_op_data(approval_required=value))
 
@@ -46,7 +47,7 @@ def test_direct_admission_refuses_required_catalog_even_for_low_risk():
     from llm_bawt.ops.service import OpsDispatchError
     from tests.test_ops_service import _make
 
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(risk_level="low"))
     service, executor = _make(store)
     with pytest.raises(OpsDispatchError) as error:
@@ -60,7 +61,7 @@ def test_free_catalog_flag_change_is_fenced_under_job_insertion(monkeypatch):
     from llm_bawt.ops.service import OpsDispatchError
     from tests.test_ops_service import _make
 
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(approval_required=False))
     service, executor = _make(store)
     insert = store.create_job
@@ -79,7 +80,7 @@ def test_free_catalog_flag_change_is_fenced_under_job_insertion(monkeypatch):
 def test_free_catalog_existing_key_replay_stays_a_read_after_setting_change():
     from tests.test_ops_service import _make
 
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(approval_required=False))
     service, executor = _make(store)
     first = service.dispatch_job(operation_slug=row.slug, args={}, idempotency_key="stable",
@@ -95,7 +96,7 @@ def test_ops_preview_uses_catalog_not_draft_policy_and_redacts_secrets(monkeypat
     from llm_bawt.service.routes import approval_policies, ops
     from tests.test_ops_service import _make
 
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(
         approval_required=required, risk_level="critical",
         approval_prompt_prefix="A catalog-owned prompt",
@@ -118,7 +119,7 @@ def test_ops_preview_uses_catalog_not_draft_policy_and_redacts_secrets(monkeypat
 def test_ops_policies_cannot_be_authored(tool):
     from tests.approval_tables import approval_store
 
-    store = approval_store(_store().engine)
+    store = approval_store(ops_store().engine)
     with pytest.raises(ValueError, match="not policy-evaluated"):
         store.create({"tool_name": tool, "action": "allow"})
 
@@ -128,7 +129,7 @@ def test_existing_ops_policy_can_be_retired_without_being_reseeded():
     from llm_bawt.approval_models import ToolApprovalPolicy
     from tests.approval_tables import approval_store
 
-    store = approval_store(_store().engine)
+    store = approval_store(ops_store().engine)
     # A pre-upgrade row, not a newly authored policy.
     with Session(store.engine) as session:
         session.add(ToolApprovalPolicy(id="seed-ops-run-require-approval",

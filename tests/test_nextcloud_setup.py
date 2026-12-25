@@ -9,8 +9,6 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.integrations.nextcloud.setup import (
     INTEGRATION_ID, NextcloudSetup, NextcloudSetupStore, SetupError, canonical_instance, pinned_url,
@@ -18,10 +16,10 @@ from llm_bawt.integrations.nextcloud.setup import (
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.integrations.nextcloud import setup_bindings
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import nextcloud_setup as routes
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.support.stores import settings_store
 
 INSTANCE = "https://cloud.example.test"
 APP_PASSWORD = "synthetic-app-password"
@@ -30,10 +28,7 @@ POLL_TOKEN = "synthetic-poll-token"
 
 @pytest.fixture
 def setup(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = settings_store()
     store = object.__new__(NextcloudSetupStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())

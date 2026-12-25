@@ -12,12 +12,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlalchemy import text
 
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.routes import settings as settings_routes
+from tests.support.stores import settings_store
 from llm_bawt.service.schemas import (
     RuntimeSettingBatchItem,
     RuntimeSettingBatchUpsertRequest,
@@ -29,10 +27,8 @@ LONG_KEY = "k" * 129
 
 @pytest.fixture
 def env(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
+    store = settings_store()
+    engine = store.engine
     # A real database error on one key, standing in for a constraint the
     # route cannot see in advance.
     with engine.begin() as conn:
@@ -40,9 +36,6 @@ def env(monkeypatch):
             "CREATE TRIGGER refuse_boom BEFORE INSERT ON runtime_settings "
             "WHEN NEW.key = 'boom' BEGIN SELECT RAISE(ABORT, 'boom refused'); END"
         ))
-    store = object.__new__(RuntimeSettingsStore)
-    store.config = None
-    store.engine = engine
     invalidated: list[tuple[str, ...]] = []
     service = SimpleNamespace(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)

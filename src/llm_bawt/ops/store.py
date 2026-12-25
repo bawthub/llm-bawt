@@ -188,11 +188,11 @@ class IdempotencyConflict(ValueError):
 
 class OpsStore(DatabaseStore):
     store_label = "Ops store"
+    events: SystemEventEmitter | None = None
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config, engine: Any = None):
         self.config = config
-        self.events: SystemEventEmitter | None = None
         self._open(config, engine)
 
     def _prepare(self):

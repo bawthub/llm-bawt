@@ -10,8 +10,6 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.integrations.nextcloud import setup_bindings, signing
@@ -20,9 +18,9 @@ from llm_bawt.integrations.nextcloud.setup import SetupError
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from llm_bawt.integrations.nextcloud.signing import ACTIVE, CANDIDATE, SigningStore
 from llm_bawt.integrations.nextcloud.webhook import verify_nextcloud_signature
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
+from tests.support.stores import settings_store
 
 INSTANCE = "https://cloud.example.test"
 OLD = "synthetic-old-secret"
@@ -50,16 +48,14 @@ class FakeTalk:
 
 @pytest.fixture
 def env(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
+    runtime = settings_store()
+    engine = runtime.engine
     with engine.begin() as conn:
         # Production's unique (scope_type, scope_id, key) index.
         conn.execute(text("CREATE UNIQUE INDEX rs_scope_key ON runtime_settings (scope_type, scope_id, key)"))
         conn.execute(text("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, nextcloud_config JSON)"))
         conn.execute(text("INSERT INTO bot_profiles VALUES ('test-bot', :d), ('fixture-private', NULL)"), {
             "d": json.dumps({"bot_id": 12, "conversation_token": "room123", "secret": OLD})})
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
     store = object.__new__(SigningStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())

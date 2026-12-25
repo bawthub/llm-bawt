@@ -16,10 +16,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from sqlalchemy.pool import StaticPool
-from sqlmodel import create_engine
 
-from llm_bawt.ops import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, OpsDispatchError, OpsService, OpsStore
+from llm_bawt.ops import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, OpsDispatchError, OpsService
 from llm_bawt.ops import control_http
 from llm_bawt.ops import executor as executor_module
 from llm_bawt.ops.control_client import BUSY_RETRY_SECONDS, OpsControlClient, build_admission_ops_service
@@ -31,19 +29,12 @@ from llm_bawt.ops.health_state import OpsHealthState
 from llm_bawt.ops.reconciler import JobCreatedWaiter, OpsReconciler
 from llm_bawt.ops.validation import canonical_json
 from tests.test_ops_service import FakeExecutor, _op_data
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 
 HANG_GUARD_S = 30.0
 TOKEN = "control-token"
 SLUG = "test.restart-thing"
 TTS_SPEC = {"action": "restart", "compose_project": "bawthub", "compose_service": "tts"}
-
-
-def _store():
-    store = object.__new__(OpsStore)
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    create_ops_tables(store.engine)
-    return store
 
 
 def _hashed(body: dict) -> dict:
@@ -54,7 +45,7 @@ class Rig:
     """The ops service (full, behind its control server) and the app (admission-only)."""
 
     def __init__(self, **server_kwargs):
-        self.store = _store()
+        self.store = ops_store()
         self.store.create_operation(_op_data())
         self.executor = FakeExecutor()
         self.full = OpsService(self.store, executor=self.executor)
@@ -370,7 +361,7 @@ def test_an_approved_snapshot_is_admitted_without_an_executor(rig):
 
 
 def test_an_unreachable_ops_service_creates_nothing():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     server, url = _served(SimpleNamespace())
     server.close()  # nothing listens there now
@@ -386,7 +377,7 @@ def test_the_app_never_builds_a_docker_executor(monkeypatch):
         raise AssertionError("the app built a Docker executor")
 
     monkeypatch.setattr(executor_module.DockerExecutor, "__init__", forbidden)
-    app = build_admission_ops_service(SimpleNamespace(OPS_CONTROL_URL="http://ops:8651"), _store())
+    app = build_admission_ops_service(SimpleNamespace(OPS_CONTROL_URL="http://ops:8651"), ops_store())
     assert app.admission_only and app.executors() == {}
     with pytest.raises(OpsDispatchError) as exc:
         app._resolve_executor("docker")
@@ -397,9 +388,9 @@ def test_the_app_never_builds_a_docker_executor(monkeypatch):
 
 def test_admission_only_takes_a_preparer_and_no_executor():
     with pytest.raises(ValueError):
-        OpsService(_store(), admission_only=True)
+        OpsService(ops_store(), admission_only=True)
     with pytest.raises(ValueError):
-        OpsService(_store(), admission_only=True, preparer=object(), executor=FakeExecutor())
+        OpsService(ops_store(), admission_only=True, preparer=object(), executor=FakeExecutor())
 
 
 def test_a_gpu_voice_job_without_a_handoff_fence_is_refused_without_a_docker_read(rig):
@@ -446,7 +437,7 @@ def test_the_ops_service_reads_an_unrecorded_target_itself():
         def target_compose_identity(self, spec, args):
             return ("bawthub", "tts")
 
-    full = OpsService(_store(), executor=Labelled())
+    full = OpsService(ops_store(), executor=Labelled())
     assert full._creation_gpu_target(_snapshot(NAMED_START)) == "tts"
 
 

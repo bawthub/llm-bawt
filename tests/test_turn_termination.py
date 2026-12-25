@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,8 +14,6 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import ToolResultPayload
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
-from llm_bawt.service.turn_terminal_follower import TerminalFollower
-from llm_bawt.service.turn_terminal_protocol import FollowerLease, TurnTerminalProtocol
 from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
 from tests.test_turn_terminal_protocol import end_turn, insert_turn
@@ -28,9 +25,7 @@ def store():
     from sqlalchemy.pool import StaticPool
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
+    store = TurnLogStore.on_engine(engine)
     insert_turn(engine, id="turn", bot_id="al", user_id="operator",
                 agent_session_key="al:operator", agent_request_id="req-original")
     insert_turn(engine, id="sibling", bot_id="al", user_id="operator")

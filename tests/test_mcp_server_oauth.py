@@ -8,17 +8,16 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.service.providers.base import ConnectionRecord
 from llm_bawt.integrations.mcp_servers import oauth as oauth_module
 from llm_bawt.integrations.mcp_servers.oauth import McpOAuth, callback_path, check_destination, store_id
 from llm_bawt.integrations.mcp_servers.store import McpServer, McpServerError, validate_slug, validate_url
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
 from llm_bawt.utils import public_http
+from tests.support.stores import settings_store
 
 ORIGIN = "https://hub.example.com"
 MCP_URL = "https://tools.example.net/mcp"
@@ -40,10 +39,7 @@ def resolver(monkeypatch):
 
 @pytest.fixture
 def store(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = settings_store()
     store = object.__new__(IntegrationStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())

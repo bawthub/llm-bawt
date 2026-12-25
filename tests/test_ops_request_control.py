@@ -13,12 +13,13 @@ from llm_bawt.ops.invocation_attestation import mint
 from tests.approval_tables import approval_store
 from tests.test_ops_invocation_attestation import CALLER, rootless  # noqa: F401
 from tests.test_ops_service import _make
-from tests.test_ops_store import _op_data, _store
+from tests.test_ops_store import _op_data
+from tests.support.stores import ops_store
 
 
 @pytest.mark.usefixtures("rootless")
 def test_rootless_request_creates_durable_card_and_retry_never_reprepares():
-    store = _store()
+    store = ops_store()
     operation = store.create_operation(_op_data())
     service, executor = _make(store)
     service.approval_store = approval_store(store.engine)

@@ -44,9 +44,7 @@ class Rig:
 
     def store(self, engine=None) -> BotProfileStore:
         """A real store on a NEW engine: each call is an app start."""
-        store = BotProfileStore.__new__(BotProfileStore)
-        store.config = None
-        store.engine = engine or self.connect()
+        store = BotProfileStore.on_engine(engine or self.connect())
         with store.engine.begin() as conn:
             bots_revision().create_tables(conn)
             # An install's first bot is told apart by an empty history (TASK-4073).

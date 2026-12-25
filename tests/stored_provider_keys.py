@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 from llm_bawt.service.connection_secrets import ConnectionSecret
+from tests.support.stores import settings_store
 
 
 def stub_stored_keys(monkeypatch, outcomes: dict[str, object]) -> list[str]:
@@ -46,18 +47,11 @@ def real_credential_store(monkeypatch) -> Iterator[tuple[object, Callable[[], No
     every stored secret becomes undecryptable.
     """
     from cryptography.fernet import Fernet
-    from sqlalchemy import create_engine
-    from sqlalchemy.pool import StaticPool
-    from sqlmodel import SQLModel
 
-    from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
     from llm_bawt.service.providers import base, crypto
 
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
-    runtime.config = None
+    runtime = settings_store()
+    engine = runtime.engine
     monkeypatch.setattr(base, "RuntimeSettingsStore", lambda config: runtime)
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
