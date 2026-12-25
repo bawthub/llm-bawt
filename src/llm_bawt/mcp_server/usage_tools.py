@@ -5,6 +5,8 @@ content appears in the result.
 """
 from __future__ import annotations
 
+from mcp.types import ToolAnnotations
+
 from .inter_bot_tools import _get_json
 from .registry import mcp
 from .tool_access import Access
@@ -17,6 +19,7 @@ from .tool_access import Access
         "Utility-model calls and tokens per UTC day and caller (recall, title, ...). "
         "Aggregates only."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def usage_utility_rollup(days: int = 1) -> dict:
     """Background model calls, tokens and cost per UTC day and job (recall, titles, summaries, images).

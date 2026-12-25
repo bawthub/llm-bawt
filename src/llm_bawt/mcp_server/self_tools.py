@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timezone
 
 from llm_bawt.bot_access import BotAccessError
+from mcp.types import ToolAnnotations
 
 from .bot_access_identity import matching_caller
 from .bot_profile_api import http_error, read_profile, write_profile
@@ -84,9 +85,10 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
         "Read your bot_id's last count raw conversation bubbles for context restoration. "
         "Absorb them; do not reprint the transcript unless asked."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def self_tail(
-    bot_id: str = "default",
+    bot_id: str | None = None,
     count: int = 20,
 ) -> dict:
     """Reload the agent's last N raw conversation bubbles back INTO ITS CONTEXT.
@@ -154,7 +156,7 @@ async def self_tail(
     ),
 )
 async def self_system_prompt(
-    bot_id: str = "default",
+    bot_id: str | None = None,
     action: str = "view",
     new_prompt: str | None = None,
 ) -> dict:
@@ -231,12 +233,6 @@ async def self_system_prompt(
         }
 
     # ---- EDIT -------------------------------------------------------------
-    if bot_id == "default":
-        return {
-            "bot_id": bot_id,
-            "action": action,
-            "error": "Refusing to edit the 'default' bot — pass your own explicit slug.",
-        }
     try:
         matching_caller(bot_id=bot_id)
     except BotAccessError:

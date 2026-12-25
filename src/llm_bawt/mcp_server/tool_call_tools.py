@@ -7,6 +7,7 @@ import logging
 from functools import lru_cache
 from typing import Annotated
 
+from mcp.types import ToolAnnotations
 from pydantic import Field
 from sqlalchemy.exc import OperationalError
 
@@ -42,6 +43,7 @@ ID_HINT = ("id is a record id copied from a list result, never a guess or counte
         "defaults to 24h; next plus same filters pages. NULL is_error is not an error; "
         "unreadable-trigger turns omitted."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def tool_calls(
     bot: str | None = None,

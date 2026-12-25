@@ -233,8 +233,26 @@ def compact_json_text(block: Any) -> Any:
     return block if compact == block.text else block.model_copy(update={"text": compact})
 
 
-def compact_call_result(result: Any) -> Any:
-    """A tool's ``CallToolResult`` with every JSON text content block compacted.
+def reports_failure(content: list[Any]) -> bool:
+    """Whether a result says nothing but that the call failed.
+
+    Tools refuse with ``{"error": ...}`` (a list tool with ``[{"error": ...}]``).
+    A record with its own ``id`` is an answer: its error is about that job.
+    """
+    values: list[Any] = []
+    for block in content:
+        try:
+            value = json.loads(block.text) if isinstance(block, TextContent) else None
+        except ValueError:
+            value = None
+        values += value if isinstance(value, list) else [value]
+    return bool(values) and all(
+        isinstance(value, dict) and value.get("error") and "id" not in value for value in values)
+
+
+def finished_call_result(result: Any) -> Any:
+    """A tool's ``CallToolResult`` as the caller gets it: every JSON text block
+    compacted, and ``is_error`` set when the tool answered with an error.
 
     Structured content and any other shape (an input-required result) pass
     through unchanged.
@@ -242,9 +260,10 @@ def compact_call_result(result: Any) -> Any:
     if not isinstance(result, CallToolResult) or isinstance(result, PolicyResult):
         return result
     content = [compact_json_text(block) for block in result.content]
-    if all(new is old for new, old in zip(content, result.content)):
+    failed = bool(result.is_error) or reports_failure(content)
+    if failed == bool(result.is_error) and all(new is old for new, old in zip(content, result.content)):
         return result
-    return result.model_copy(update={"content": content})
+    return result.model_copy(update={"content": content, "is_error": failed})
 
 
 def label_external_result(result: Any, source: str | None) -> Any:
@@ -315,11 +334,11 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         if name in HELD_MCP_TOOLS and await asyncio.to_thread(computer_access.tools_held):
             return policy_result({"status": "held", "error": HELD_MESSAGE})
         await self.content_provenance.check(name, public, preflight=True)
-        result = compact_call_result(await super().call_tool(name, arguments, context))
+        result = finished_call_result(await super().call_tool(name, arguments, context))
         return label_external_result(result, external_source(name))
 
     async def call_approved_tool(self, name, arguments, **kwargs):
-        result = compact_call_result(await super().call_approved_tool(name, arguments, **kwargs))
+        result = finished_call_result(await super().call_approved_tool(name, arguments, **kwargs))
         return label_external_result(result, external_source(name))
 
     async def list_tools(self) -> list[Tool]:

@@ -6,6 +6,7 @@ from typing import Annotated
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
@@ -45,6 +46,7 @@ def _voice(bot_id: str, voice: str | None) -> str:
         "List allowed Home Assistant speakers/displays, state, and voice catalog URL. "
         "Read-only."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def home_audio_devices() -> dict:
     """List allowed home audio targets and available voice catalog location."""
@@ -125,6 +127,7 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
         "Read announcement state and errors. completed means observed playback completion; "
         "interrupted/failed may have played partially and are never auto-replayed."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def home_audio_status(job_id: Identifier) -> dict:
     """Read a durable announcement outcome; queued is not played."""

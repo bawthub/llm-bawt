@@ -204,6 +204,23 @@ async def test_a_tool_cannot_register_without_saying_whose_data_it_reaches():
 
 
 @pytest.mark.asyncio
+async def test_an_omitted_bot_id_is_the_signed_callers_own(signer):
+    server = CatalogFastMCP("test", bot_policy_resolver=Resolver())
+
+    async def handler(bot_id: str | None = None) -> str:
+        return bot_id
+
+    server.add_tool(handler, name="messages_get", access=Access.BOT)
+    with pytest.raises(Exception, match="bot_id is required"):
+        await server._tool_manager.call_tool("messages_get", {}, None)
+    with identity(turn()):
+        assert await server._tool_manager.call_tool("messages_get", {}, None) == "private_fixture"
+    tools = await mcp.list_tools()
+    assert not [t.name for t in tools
+                if (t.input_schema["properties"].get("bot_id") or {}).get("default") == "default"]
+
+
+@pytest.mark.asyncio
 async def test_all_session_tools_require_explicit_bot_namespace():
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     for name in ("sessions_get", "sessions_close", "sessions_list", "sessions_get_active", "sessions_rotate"):

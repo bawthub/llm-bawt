@@ -11,7 +11,6 @@ from typing import Literal
 from .bot_grant_tools import _error, _forward
 from .registry import mcp
 from .tool_access import Access
-from mcp.types import ToolAnnotations
 
 
 @mcp.tool(
@@ -22,7 +21,6 @@ from mcp.types import ToolAnnotations
         "them, move yourself into a free one, pin it, or move out. Unpinned, /new or idling moves "
         "you out; to stay, move_in with pin=true. move_in ends this turn; a new one resumes there."
     ),
-    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def self_house(action: Literal["list", "move_in", "move_out", "pin", "unpin"] = "list",
                      house: str | None = None, pin: bool = False) -> str:

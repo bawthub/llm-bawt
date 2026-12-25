@@ -196,8 +196,8 @@ async def self_model(
     context = _trusted_caller()
     caller = context.bot_id.strip().lower() if context else None
     base = {"bot_id": bot_id, "action": action}
-    if not bot_id or bot_id == "default":
-        return {**base, "error": "Pass an explicit bot slug (your own); 'default' is refused."}
+    if not bot_id:
+        return {**base, "error": "Pass an explicit bot slug (your own)."}
     if caller != bot_id:
         tags = await asyncio.to_thread(BotTags().snapshot)
         if tags.has(bot_id, BehaviorTag.PRIVATE):

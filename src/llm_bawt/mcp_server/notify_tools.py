@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
@@ -163,6 +164,7 @@ NotificationKind = Literal["bot_reply", "push", "approval", "agent_task", "alert
         "Read-only bell history (replies, pushes, approvals, tasks, alerts). Filter kind, "
         "since, limit."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def notifications_list(
     bot_id: Identifier,

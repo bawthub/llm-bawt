@@ -301,23 +301,42 @@ def test_bulky_lookups_name_the_cheaper_tool(name, cheaper):
 def test_tool_results_are_compact_json():
     from mcp.types import CallToolResult, ImageContent, TextContent
 
-    from llm_bawt.mcp_server.catalog import compact_call_result
+    from llm_bawt.mcp_server.catalog import finished_call_result
 
     pretty = TextContent(type="text", text=json.dumps({"a": [1, {"b": "é"}]}, indent=2, ensure_ascii=False))
     image = ImageContent(type="image", data="AA==", mime_type="image/png")
     plain = TextContent(type="text", text="{not json")
 
-    result = compact_call_result(CallToolResult(content=[pretty, image, plain]))
+    result = finished_call_result(CallToolResult(content=[pretty, image, plain]))
     [compact, untouched_image, untouched_text] = result.content
     assert compact.text == '{"a":[1,{"b":"é"}]}'
     assert json.loads(compact.text) == json.loads(pretty.text)
     assert (untouched_image, untouched_text) == (image, plain)
 
-    structured = compact_call_result(CallToolResult(content=[pretty], structured_content={"result": 1}))
+    structured = finished_call_result(CallToolResult(content=[pretty], structured_content={"result": 1}))
     assert structured.content[0].text == compact.text
     assert structured.structured_content == {"result": 1}
     unchanged = CallToolResult(content=[plain])
-    assert compact_call_result(unchanged) is unchanged
+    assert finished_call_result(unchanged) is unchanged
+
+
+@pytest.mark.parametrize("answer, failed", [
+    ([{"error": "not_found"}], True),
+    ([[{"error": "no provider"}]], True),
+    ([{"error": None, "job": 1}], False),
+    ([{"id": "job-1", "status": "failed", "error": "speaker offline"}], False),
+    ([{"ref": "a"}, {"ref": "b", "error": "missing"}], False),
+    (["plain text"], False),
+    ([], False),
+])
+def test_an_answer_that_is_only_an_error_is_a_failed_call(answer, failed):
+    """Audit F141: refusals went out as successes, so nothing marked them failed."""
+    from mcp.types import CallToolResult, TextContent
+
+    from llm_bawt.mcp_server.catalog import finished_call_result
+
+    content = [TextContent(type="text", text=json.dumps(value)) for value in answer]
+    assert bool(finished_call_result(CallToolResult(content=content)).is_error) is failed
 
 
 @pytest.mark.anyio
@@ -535,6 +554,21 @@ async def test_hidden_fields_stay_registered_and_accepted():
         hidden = set(registered[name].input_schema["properties"]) - keep
         assert hidden, name  # something was actually hidden
         assert hidden <= set(registered[name].input_schema["properties"])
-    assert {"title", "priority", "archived"} <= set(
+    assert {"title", "description", "priority", "focus", "archived"} <= set(
+        listed["tasks_update"].input_schema["properties"])
+    assert {"hold", "model_id", "planned"} <= set(
         registered["tasks_update"].input_schema["properties"]) - mcp.published_fields["tasks_update"]
     assert "sender_bot_id" not in listed["bots_send_message"].input_schema["properties"]
+
+
+@pytest.mark.anyio
+async def test_only_tools_that_change_nothing_are_marked_read_only():
+    """Marked tools run side by side and Stop abandons them, so a tool that can
+    also write (its ``action`` picks) must not be marked."""
+    read = {t.name: bool(t.annotations and t.annotations.read_only_hint)
+            for t in await FastMCP.list_tools(mcp)}
+    assert not any(read[n] for n in ("self_house", "initiative_state", "self_model", "self_system_prompt"))
+    assert all(read[n] for n in ("media_queue", "self_tail", "tool_calls", "notifications_list",
+                                 "home_audio_status", "messages_preview_recent", "context_get_recent"))
+    acts = {t.name for t in await FastMCP.list_tools(mcp) if "action" in t.input_schema["properties"]}
+    assert not {name for name in acts if read[name]}

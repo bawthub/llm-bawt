@@ -107,9 +107,10 @@ async def search_all_messages(
     name="context_get_recent",
     access=Access.BOT,
     description="Read recent bot_id messages.",
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def get_recent_context(
-    bot_id: str = "default",
+    bot_id: str | None = None,
     n_messages: int = 10,
 ) -> dict:
     """Get recent conversation context.
@@ -140,7 +141,7 @@ async def get_recent_context(
     description="Read bot_id's message statistics.",
     annotations=ToolAnnotations(readOnlyHint=True),
 )
-async def stats(bot_id: str = "default") -> dict:
+async def stats(bot_id: str | None = None) -> dict:
     """Get message stats."""
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
@@ -161,9 +162,10 @@ def _forget_owner(bot_id: str) -> str:
     name="messages_preview_recent",
     access=Access.BOT,
     description="Preview bot_id's recent messages without changing history.",
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def preview_recent_messages(
-    bot_id: str = "default", count: int = 10,
+    bot_id: str | None = None, count: int = 10,
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
@@ -175,9 +177,10 @@ async def preview_recent_messages(
     name="messages_preview_since_minutes",
     access=Access.BOT,
     description="Preview bot_id's messages within the last minutes without changing history.",
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def preview_messages_since_minutes(
-    bot_id: str = "default", minutes: int = 60,
+    bot_id: str | None = None, minutes: int = 60,
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
@@ -189,8 +192,9 @@ async def preview_messages_since_minutes(
     name="messages_preview_ignored",
     access=Access.BOT,
     description="Read your user's newest ignored messages without restoring them.",
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
-async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
+async def preview_ignored_messages(bot_id: str | None = None) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
     return await storage.preview_ignored_messages(bot_id=bot_id, user_id=owner)
@@ -205,7 +209,7 @@ async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
     ),
 )
 async def ignore_recent_messages(
-    bot_id: str = "default", count: int = 10) -> int:
+    bot_id: str | None = None, count: int = 10) -> int:
     owner = _forget_owner(bot_id)
     storage = get_storage()
     return await storage.ignore_recent_messages(bot_id=bot_id, count=count, user_id=owner)
@@ -217,7 +221,7 @@ async def ignore_recent_messages(
     description="Ignore messages from the last minutes; preview the affected window first.",
 )
 async def ignore_messages_since_minutes(
-    bot_id: str = "default", minutes: int = 60) -> int:
+    bot_id: str | None = None, minutes: int = 60) -> int:
     owner = _forget_owner(bot_id)
     storage = get_storage()
     return await storage.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
@@ -230,7 +234,7 @@ async def ignore_messages_since_minutes(
     annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def get_message_by_id(
-    bot_id: str = "default",
+    bot_id: str | None = None,
     message_id: str = "",
     before: int = 0,
     after: int = 0,
@@ -277,7 +281,7 @@ async def get_message_by_id(
     ),
 )
 async def ignore_message_by_id(
-    bot_id: str = "default", message_id: str = "", user_id: str | None = None,
+    bot_id: str | None = None, message_id: str = "", user_id: str | None = None,
 ) -> bool:
     """Move a specific message to the forgotten table by ID (soft delete)."""
     user_id = history_caller_user(bot_id, user_id)
@@ -290,7 +294,7 @@ async def ignore_message_by_id(
     access=Access.BOT,
     description="Restore ALL ignored messages for bot_id into history.",
 )
-async def restore_ignored_messages(bot_id: str = "default", user_id: str | None = None) -> int:
+async def restore_ignored_messages(bot_id: str | None = None, user_id: str | None = None) -> int:
     user_id = history_caller_user(bot_id, user_id)
     storage = get_storage()
     return await storage.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
@@ -307,7 +311,7 @@ async def restore_ignored_messages(bot_id: str = "default", user_id: str | None 
     annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def get_messages(
-    bot_id: str = "default",
+    bot_id: str | None = None,
     since_seconds: int | None = None,
     limit: int | None = None,
     session_id: str | None = None,

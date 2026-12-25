@@ -555,7 +555,8 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
         "associate_current_turn links work and its images."
     ),
     published_fields=(
-        "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",
+        "task_id", "title", "description", "priority", "focus", "archived",
+        "status", "response", "outcome", "waiting_on", "waiting_reason",
         "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id", "add_image_urls",
         "image_role", "image_captions", "replace_current_results", "check_links",
         "add_spec_artifacts", "release", "release_components",
