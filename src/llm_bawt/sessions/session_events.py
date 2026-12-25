@@ -111,3 +111,10 @@ def publish_topic_report(bot_id: str, user_id: str, report: dict[str, Any],
         "_type": "topic_report", "bot_id": bot_id, "user_id": user_id, "report": report,
         "message": message, "ts": time.time(),
     })
+
+
+def publish_call_line(bot_id: str, user_id: str, message: dict[str, Any]) -> None:
+    """A line of a live-voice call was saved (TASK-4246). Carries the chat message."""
+    publish_ui_event(bot_id, user_id, {
+        "_type": "call_line", "bot_id": bot_id, "user_id": user_id, "message": message, "ts": time.time(),
+    })

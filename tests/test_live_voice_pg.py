@@ -42,11 +42,13 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
     service = SimpleNamespace(config=private_app_pg, _turn_log_store=SimpleNamespace(engine=engine),
                               get_memory_client=lambda *who: memory)
     monkeypatch.setattr(route, "get_service", lambda: service)
+    shown = []
+    monkeypatch.setattr("llm_bawt.sessions.session_events.publish_call_line", lambda *args: shown.append(args))
     monkeypatch.setattr(route, "require_known_bot", lambda *args: None)
     app = FastAPI()
     app.include_router(route.router)
     with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
-        yield SimpleNamespace(client=client, engine=engine, memory=memory, config=private_app_pg)
+        yield SimpleNamespace(client=client, engine=engine, memory=memory, config=private_app_pg, shown=shown)
 
 
 def line(role, content, **extra):
@@ -96,6 +98,17 @@ def test_a_line_is_kept_once_with_its_author(env):
         assert env.client.post(f"{URL}/lines", json=said).json() == {"id": said["id"]}
     [row] = env.memory.get_messages(limit=10)
     assert (row["role"], row["content"], row["author"]["entity_id"]) == ("assistant", "Morning!", BOT)
+
+
+def test_open_windows_are_sent_the_saved_line(env):
+    said = line("user", "Morning!")
+    env.client.post(f"{URL}/lines", json=said)
+    [(bot, user, message)] = env.shown
+    with env.engine.connect() as conn:
+        row = conn.execute(text("SELECT session_id, timestamp FROM messages WHERE id = :id"), {"id": said["id"]}).one()
+    assert (bot, user, message["role"], message["content"]) == (BOT, USER, "user", "Morning!")
+    assert message["id"] == said["id"] and message["session_id"] == row.session_id
+    assert message["timestamp"] == pytest.approx(float(row.timestamp))
 
 
 def test_a_line_follows_the_message_it_came_after(env):
