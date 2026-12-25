@@ -290,8 +290,9 @@ class Notifier:
         now = self.now()
         if urgency != "high" and settings.quiet_hours and settings.quiet_hours.active(now):
             return await done("suppressed:quiet_hours")
-        limits = (Limits(0, sys.maxsize, settings.limits.dedupe_window_seconds) if requested
-                  else settings.limits)
+        # The window lets a repeat through once it is news again; the same call never is.
+        window = sys.maxsize if ring else settings.limits.dedupe_window_seconds
+        limits = Limits(0, sys.maxsize, window) if requested else settings.limits
         row, admitted = await asyncio.to_thread(self.store.admit, *audit, limits,
                                                 now.timestamp())
         if admitted != "sending":

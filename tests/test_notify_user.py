@@ -700,8 +700,10 @@ async def test_a_bot_nobody_asked_cannot_ring(asked, rig, store):
 
 
 @pytest.mark.anyio
-async def test_one_message_is_one_ring(asked, rig):
+async def test_one_message_is_one_ring_however_long_the_turn_runs(asked, rig, store):
     await call()
+    with store.engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE notify_log SET created_at = created_at - 864000")
     again = await call(dedupe_key="another")
     assert again["result"] == "suppressed:dedupe" and "already rang" in again["detail"]
     asked.asked = "message-2"

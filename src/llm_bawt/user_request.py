@@ -1,7 +1,9 @@
-"""Whether the user asked for something in the turn a bot is on (TASK-4242).
+"""Whether the user wrote to the bot in the turn it is on (TASK-4242).
 
-A bot may ring the user's phone only when they asked for it. Its word isn't
-enough, so this reads who wrote what the turn was given: a message the user sent
+A bot may ring the user's phone only when they asked for it. This proves they
+wrote, not what they asked: that reading stays the bot's, as with any request.
+So a bot nobody wrote to can't ring, but one that misreads them can. It reads who
+wrote what the turn was given: a message the user sent
 counts, whether it started the turn or was added while it ran. Another bot, a
 system notice and any wake-up don't, not even a schedule the user made by hand.
 """
