@@ -101,8 +101,7 @@ def test_a_failed_write_never_blocks_the_persona_change():
 
 def _history(messages):
     config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="base")
-    manager = HistoryManager(client=MagicMock(), config=config, bot_id="sample",
-                             settings_getter=lambda _k, fallback: fallback)
+    manager = HistoryManager(client=MagicMock(), config=config, bot_id="sample")
     manager.messages = messages
     return manager
 

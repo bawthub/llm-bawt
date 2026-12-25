@@ -21,7 +21,7 @@ def _bare(cls):
     sized = type(cls.__name__, (cls,), {"effective_max_tokens": 100})
     client = sized.__new__(sized)
     client.model = "m"
-    client.config = SimpleNamespace(TEMPERATURE=0.5)
+    client.config = SimpleNamespace(TEMPERATURE=0.5, TOP_P=0.9)
     client._prepare_input = lambda messages, log_input=True: ([{"role": "user", "content": "x"}], "sys")
     return client
 
@@ -53,6 +53,15 @@ def test_unset_effort_is_omitted():
 def test_plain_payload_has_no_routing_or_effort():
     payload = _bare(ResponsesClient)._build_base_payload([Message(role="user", content="x")])
     assert not {"reasoning", "prompt_cache_key", "extra_headers"} & payload.keys()
+
+
+@pytest.mark.parametrize("cls", [ResponsesClient, GrokClient])
+def test_the_callers_top_p_is_sent_and_dropped_for_a_model_that_refuses_it(cls):
+    client, messages = _bare(cls), [Message(role="user", content="x")]
+    assert client._build_base_payload(messages)["top_p"] == 0.9
+    assert client._build_base_payload(messages, top_p=0.4)["top_p"] == 0.4
+    client.model = "o3-sample"
+    assert not {"temperature", "top_p"} & client._build_base_payload(messages, top_p=0.4).keys()
 
 
 def test_base_client_default_is_noop():

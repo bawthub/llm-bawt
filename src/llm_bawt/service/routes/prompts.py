@@ -50,7 +50,7 @@ def _refuse_deprecated_write(key: str) -> None:
         raise HTTPException(
             status_code=409,
             detail={
-                "error": "prompt_deprecated",
+                "code": "prompt_deprecated",
                 "message": (
                     f"Prompt '{key}' is retired and no longer used. "
                     f"Edit '{definition.replaced_by}' instead."
@@ -401,7 +401,8 @@ def upsert_prompt(key: str, request: PromptTemplateUpsertRequest):
 
     validation = resolver.validate(key=key, body=request.body, required_vars=request.required_vars or None)
     if not validation["valid"]:
-        raise HTTPException(status_code=400, detail={"errors": validation["errors"], **validation})
+        raise HTTPException(status_code=400, detail={
+            "code": "invalid_prompt", "message": "; ".join(validation["errors"]), **validation})
 
     definition = resolver.definition_for(key)
     try:

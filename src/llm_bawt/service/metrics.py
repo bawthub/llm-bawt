@@ -89,7 +89,7 @@ async def _legacy_scrape(request: Request) -> JSONResponse:
     headers = {"Cache-Control": "no-store"}
     monitor = getattr(request.app.state, "loop_watchdog", None)
     if monitor is None:
-        return JSONResponse({"error": "metrics_unavailable"}, status_code=503, headers=headers)
+        return JSONResponse({"detail": "Metrics are unavailable"}, status_code=503, headers=headers)
     return JSONResponse(monitor.snapshot(), headers=headers)
 
 

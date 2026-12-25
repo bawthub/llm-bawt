@@ -204,7 +204,8 @@ def local_time(body: LocalTime, user: str = Query(...)):
         if "ambiguous" in str(exc):
             tz = ZoneInfo(body.timezone)
             offsets = sorted({int(body.local.replace(tzinfo=tz, fold=f).utcoffset().total_seconds() // 60) for f in (0, 1)})
-        raise HTTPException(422, {"message": str(exc), "offset_choices": offsets}) from exc
+        raise HTTPException(422, {"code": "ambiguous_time" if offsets else "invalid_time",
+                                  "message": str(exc), "offset_choices": offsets}) from exc
     return {"utc": instant.isoformat()}
 
 

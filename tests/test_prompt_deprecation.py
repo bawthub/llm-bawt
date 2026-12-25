@@ -136,7 +136,7 @@ def test_edits_to_a_retired_key_are_refused_and_change_nothing(store, scope_type
     with pytest.raises(HTTPException) as caught:
         routes.upsert_prompt(OLD_FACT, request)
     assert caught.value.status_code == 409
-    assert caught.value.detail["error"] == "prompt_deprecated"
+    assert caught.value.detail["code"] == "prompt_deprecated"
     assert caught.value.detail["replaced_by"] == SOURCED_FACT
     assert SOURCED_FACT in caught.value.detail["message"]
     assert _snapshot(store, OLD_FACT) == before

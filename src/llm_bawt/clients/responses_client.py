@@ -177,7 +177,10 @@ class ResponsesClient(LLMClient):
         return converted
 
     def _build_base_payload(self, messages: List[Message], **kwargs: Any) -> dict[str, Any]:
-        """Build the common payload fields for Responses API calls."""
+        """Build the common payload fields for Responses API calls.
+
+        The Responses API has no stop sequences, so a caller's ``stop`` can't be sent.
+        """
         input_items, instructions = self._prepare_input(messages, log_input=kwargs.get("log_input", True))
 
         payload: dict[str, Any] = {
@@ -194,6 +197,7 @@ class ResponsesClient(LLMClient):
 
         if self._model_supports_temperature_top_p():
             payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
+            payload["top_p"] = self._as_float(kwargs.get("top_p"), self.config.TOP_P)
 
         effort = kwargs.get("reasoning_effort")
         if effort:

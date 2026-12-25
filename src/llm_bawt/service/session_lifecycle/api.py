@@ -40,9 +40,9 @@ class NewSessionAPI:
         if result.outcome is not Outcome.COMPLETED:
             code = {Outcome.SKIPPED: 409, Outcome.FAILED: 503, Outcome.AMBIGUOUS: 504}[result.outcome]
             raise HTTPException(status_code=code, detail={
+                "code": f"reset_{result.outcome.value}", "message": result.detail or "reset did not complete",
                 "outcome": result.outcome.value, "stage": result.stage.value,
                 "delivery_id": result.delivery_id, "turn_id": result.turn_id,
-                "reason": result.detail or "reset did not complete",
             })
         return {
             "ok": True, "reset": True, "outcome": result.outcome.value,

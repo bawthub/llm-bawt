@@ -2,7 +2,7 @@
 
 import dataclasses
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from ..dependencies import get_service
 from ..schemas import HealthResponse, ServiceStatusResponse, SystemStatusResponse
@@ -53,14 +53,13 @@ async def get_health_changes(seen: str):
     provider checks when it moves.
     """
     from fastapi.concurrency import run_in_threadpool
-    from fastapi.responses import JSONResponse
 
     from ...utils.health_changes import health_changes
 
     if not seen.isdigit() or len(seen) > 18:
-        return JSONResponse({"error": "not found"}, status_code=404)
+        raise HTTPException(status_code=404, detail="Not a health change version")
     if _change_waiters["n"] >= MAX_CHANGE_WAITERS:
-        return JSONResponse({"error": "busy"}, status_code=503)
+        raise HTTPException(status_code=503, detail="Too many clients are waiting for health changes")
     _change_waiters["n"] += 1
     try:
         version = await run_in_threadpool(health_changes().wait_for_change, int(seen), CHANGES_HOLD_SECONDS)
@@ -132,17 +131,17 @@ def announce_maintenance_primary_available():
     Takes no input and clears nothing itself: only that real call switches back,
     so the call is safe without credentials. Idempotent.
     """
-    from fastapi.responses import JSONResponse
-
     from ..maintenance_fallback import (
-        StateUnavailable, announce_available, default_state_health, default_store,
+        STATE_UNAVAILABLE, StateUnavailable, announce_available, default_state_health, default_store,
     )
 
     try:
         providers = announce_available(default_store(get_service().config))
     except StateUnavailable as error:
         default_state_health().unavailable(str(error))
-        return JSONResponse({"error": "fallback_state_unavailable"}, status_code=503)
+        raise HTTPException(status_code=503, detail={
+            "code": STATE_UNAVAILABLE, "message": "The backup-model state can't be read right now",
+        }) from error
     return {"expedited": providers}
 
 

@@ -1197,7 +1197,7 @@ def reload_bots():
     if policy_result["status"] != "installed":
         raise HTTPException(
             status_code=504 if policy_result["status"] == "timeout" else 503,
-            detail={"message": "Bot access policy refresh unavailable",
+            detail={"code": "policy_refresh_unavailable", "message": "Bot access policy refresh unavailable",
                     "bot_access_policy": "refresh_requested", "bot_access_policy_app": policy_result},
         )
     _reload_bot_registry()
