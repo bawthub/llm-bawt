@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
+from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service import first_run, topic_report_notice
 from llm_bawt.service.jobs import topic_reports as job
 from llm_bawt.topic_reports import sources, store
@@ -97,8 +98,10 @@ def test_the_first_report_is_written_and_the_app_says_hello(env, monkeypatch):
 def test_someone_who_wrote_first_gets_the_offer_once_under_the_first_report(env, monkeypatch):
     offer = first_run.OFFERS["computer"]
     monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
+    session = PostgreSQLShortTermManager(
+        env.service.config, BOT, USER, provision_schema=False).get_or_create_active_session()
     with env.engine.begin() as conn:
-        job.post_message(conn, bot_id=BOT, session_id="s", content="An ordinary reply")
+        job.post_message(conn, bot_id=BOT, session_id=session, content="An ordinary reply")
     env.answer = ONE
     run(env)
     due(env)
