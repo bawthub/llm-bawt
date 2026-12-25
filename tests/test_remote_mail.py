@@ -391,6 +391,49 @@ def test_collector_reports_what_it_could_not_deliver(wired, monkeypatch):
     assert posts[1]["failed"] == report["failed"] and posts[1]["ack"] == report["ack"]
 
 
+@pytest.mark.parametrize("install,fetch,level,said", [
+    (_Response(200, {"install_id": "hub-id"}), _Response(403, {"error": "another account's install"}),
+     "WARNING", "another account's install"),
+    (_Response(200, {"install_id": "hub-id"}), _Response(502, None), "WARNING", "HTTP 502"),
+    (_Response(404, None), None, "INFO", "install endpoint 404"),
+])
+def test_a_refused_collection_is_a_warning_with_the_reason(wired, monkeypatch, caplog, install, fetch, level, said):
+    from types import SimpleNamespace
+
+    import httpx
+
+    class Client:
+        def __init__(self, **_):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def get(self, url, headers):
+            return install
+
+        async def post(self, url, headers, json):
+            return fetch
+
+    async def stop(seconds):
+        assert seconds == poller.NOT_AN_INSTALL_RETRY_SECONDS
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    monkeypatch.setattr(poller.asyncio, "sleep", stop)
+    monkeypatch.setattr(poller, "mail_store", lambda config=None: wired[0])
+    monkeypatch.setattr(poller, "self_identity", lambda config=None: dict(SELF))
+    server = SimpleNamespace(enabled=True, url="https://hub.example.com/mcp", updated_by="owner-1")
+    servers = SimpleNamespace(get=lambda slug: server, headers=lambda server: {})
+    with caplog.at_level("INFO", logger=poller.__name__), pytest.raises(asyncio.CancelledError):
+        run(poller._poll(None, servers, "hub"))
+    assert [(r.levelname, said in r.getMessage()) for r in caplog.records if r.name == poller.__name__] == [
+        (level, True)]
+
+
 def test_other_paths_pass_through():
     seen = []
 

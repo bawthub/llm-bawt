@@ -26,6 +26,18 @@ class _Unusable(Exception):
     """Not a BawtHub install, or its credential is unusable right now."""
 
 
+class _Refused(_Unusable):
+    """A BawtHub install that won't hand over this install's mail, so none of it arrives."""
+
+
+def _refusal(response) -> str:
+    try:
+        reason = response.json().get("error")
+    except (ValueError, AttributeError):  # a proxy's error page
+        reason = None
+    return " ".join(str(reason or f"HTTP {response.status_code}").split())[:300]
+
+
 async def _headers(servers, slug: str):
     server = await asyncio.to_thread(servers.get, slug)
     if not server.enabled:
@@ -51,7 +63,7 @@ async def _fetch_once(client, config, servers, slug: str, report: dict[str, list
     response = await client.post(origin + PATH_FETCH, headers=headers, json={
         "from": identity, **report, "wait_seconds": WAIT_SECONDS})
     if response.status_code != 200:
-        raise _Unusable(f"fetch {response.status_code}")
+        raise _Refused(_refusal(response))
     collected: dict[str, list] = {"ack": [], "failed": []}
     for raw in (response.json().get("mail") or [])[:50]:
         mail_id = raw.get("id") if isinstance(raw, dict) else None
@@ -83,7 +95,10 @@ async def _poll(config, servers, slug: str) -> None:
             except asyncio.CancelledError:
                 raise
             except _Unusable as exc:
-                logger.info("remote mail: connection %s not collecting (%s)", slug, exc)
+                if isinstance(exc, _Refused):
+                    logger.warning("remote mail: %s refused to hand over mail for this install: %s", slug, exc)
+                else:
+                    logger.info("remote mail: connection %s not collecting (%s)", slug, exc)
                 await asyncio.sleep(NOT_AN_INSTALL_RETRY_SECONDS)
             except Exception as exc:  # noqa: BLE001 - network or peer outage: back off, keep the report
                 logger.warning("remote mail: collecting from %s failed (%s)", slug, type(exc).__name__)
