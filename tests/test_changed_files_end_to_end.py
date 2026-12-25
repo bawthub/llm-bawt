@@ -6,10 +6,10 @@ import pytest
 from sqlmodel import SQLModel, create_engine
 
 from agent_bridge.changed_files import ToolChangedFileCapture
+from llm_bawt.service.changed_file_summary import _net_zero_chain, turn_summary
 from llm_bawt.service.changed_files_store import (
     TurnChangedFile,
     TurnDiffPayloadRecord,
-    _net_zero_chain,
     reset_diff_blob_backend,
 )
 from llm_bawt.service.changed_file_identity import WorkspaceIdentityResolver
@@ -130,8 +130,8 @@ def test_overlapping_turns_keep_only_their_declared_files(tmp_path: Path, coordi
             "file": finished[2],
         }) is not None
 
-    assert [f["path"] for f in coordinator.store.summary_for_turn("turn-a")["files"]] == [str(a)]
-    assert [f["path"] for f in coordinator.store.summary_for_turn("turn-b")["files"]] == [str(b)]
+    assert [f["path"] for f in turn_summary(coordinator.store, "turn-a")["files"]] == [str(a)]
+    assert [f["path"] for f in turn_summary(coordinator.store, "turn-b")["files"]] == [str(b)]
 
 
 def test_metadata_fallback_uses_completed_tool_arguments(coordinator):

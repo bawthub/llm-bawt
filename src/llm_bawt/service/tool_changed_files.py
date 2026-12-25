@@ -7,6 +7,7 @@ from typing import Any
 
 from agent_bridge.changed_files import is_file_modifying_tool
 from .changed_file_identity import WorkspaceIdentityResolver
+from .changed_file_summary import turn_summary
 from .changed_files_store import ChangedFileInput, ChangedFilesStore, decode_file_changes
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ class ToolChangedFilesCoordinator:
         )
         if not saved:
             return None
-        summary = self.store.summary_for_turn(str(turn_id))
+        summary = turn_summary(self.store, str(turn_id))
         same_path = [
             item for item in summary.get("files", [])
             if item.get("path") == files[0].path

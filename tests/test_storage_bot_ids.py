@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 import llm_bawt
+from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
 from llm_bawt.service.changed_file_decisions import ChangedFileDecisionsStore
 from tests.test_changed_files_store import _conversation, _mod, _trigger, store  # noqa: F401
 
@@ -56,14 +57,14 @@ def _edit(store):  # noqa: F811
                                    {"session_id": None}])
 def test_changed_files_bar_lists_the_edit(store, where):  # noqa: F811
     _edit(store)
-    resolved, summary, _ = store.uncommitted_summaries_for_session(bot_id=SLUG, user_id="u", **where)
+    resolved, summary, _ = uncommitted_summaries(store, bot_id=SLUG, user_id="u", **where)
     assert resolved == "s"
     assert [f["path"] for f in summary["files"]] == ["a.py"]
 
 
 def test_commit_request_and_ignore_reach_the_edit(store):  # noqa: F811
     _edit(store)
-    file = store.summary_for_turn("t")["files"][0]
+    file = turn_summary(store, "t")["files"][0]
     decisions = ChangedFileDecisionsStore(store.engine)
     assert decisions.set_decision(session_id="s", bot_id=SLUG, user_id="u",
                                   files=[file], ignored=True) == ("s", 1)

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlmodel import Session, select
 
+from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
 from llm_bawt.service.changed_files_store import TurnChangedFile
 from tests.test_changed_files_store import store, _conversation, _trigger, _mod  # noqa: F401
 
@@ -22,7 +23,7 @@ def save(store, turn, before, after, *, bot="b", user="u", path="same.py",
 
 
 def summary(store, anchor=None):
-    return store.uncommitted_summaries_for_session(
+    return uncommitted_summaries(store,
         session_id="s", bot_id="b", user_id="u", anchor_turn_id=anchor,
     )[1:]
 
@@ -38,8 +39,8 @@ def test_edit_then_revert_drops_only_aggregate_action_scope(store, provenance):
     assert pending["turn_ids"] == ["first", "last"]
     assert len(pending["history_files"]) == 2
     assert other["total_files"] == 1
-    assert store.summary_for_turn("first")["total_files"] == 1
-    assert store.summary_for_turn("last")["total_files"] == 1
+    assert turn_summary(store, "first")["total_files"] == 1
+    assert turn_summary(store, "last")["total_files"] == 1
     before, after = store.get_file_content(turn_id="last", repo_key="repoA", path="same.py")
     assert (before.text, after.text) == ("B", "A")
 
@@ -175,7 +176,7 @@ def test_resolved_workspace_identity_detects_foreign_path_alias(store):
 
 
 def test_canonical_aliases_net_only_with_same_workspace(store, monkeypatch):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service import changed_file_summary
 
     _conversation(store, session_id="s")
     identity = {"identity_status": "resolved", "workspace_repo_id": "registered",
@@ -186,7 +187,7 @@ def test_canonical_aliases_net_only_with_same_workspace(store, monkeypatch):
     def proof(files):
         for file in files:
             file["commit_evidence"] = {"repo_id": "registered", "repo_path": "same.py"}
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
     assert summary(store)[0]["total_files"] == 0
     with Session(store.engine) as session:
         row = session.exec(select(TurnChangedFile).where(TurnChangedFile.turn_id == "last")).one()
@@ -197,7 +198,7 @@ def test_canonical_aliases_net_only_with_same_workspace(store, monkeypatch):
 
 
 def test_committed_intermediate_snapshot_is_not_cancelled_by_later_revert(store, monkeypatch):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service import changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "committed", "A", "B")
@@ -205,14 +206,14 @@ def test_committed_intermediate_snapshot_is_not_cancelled_by_later_revert(store,
 
     def proof(files):
         files[0]["commit_state"] = "committed"
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
     assert summary(store)[0]["total_files"] == 1
 
 
 @pytest.mark.parametrize("evidence_index", [0, 1])
 def test_partial_commit_evidence_cannot_split_a_paths_real_change(store, monkeypatch, evidence_index):
     """Descriptor caps/budgets may resolve only one row of the same raw path."""
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service import changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "first", "A", "B")
@@ -226,7 +227,7 @@ def test_partial_commit_evidence_cannot_split_a_paths_real_change(store, monkeyp
                 {"repo_id": "registered", "repo_path": "same.py"}
                 if index == evidence_index else {"state": "unknown", "reason": "verification_budget_exceeded"}
             )
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
     pending, _ = summary(store)
     assert pending["total_files"] == 1  # session A→B, not the last turn's B→B
     assert pending["files"][0]["turn_id"] == "second"
@@ -235,7 +236,7 @@ def test_partial_commit_evidence_cannot_split_a_paths_real_change(store, monkeyp
 
 @pytest.mark.parametrize("evidence_index", [0, 1])
 def test_partial_commit_evidence_still_nets_complete_revert(store, monkeypatch, evidence_index):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service import changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "first", "A", "B")
@@ -243,14 +244,14 @@ def test_partial_commit_evidence_still_nets_complete_revert(store, monkeypatch, 
 
     def proof(files):
         files[evidence_index]["commit_evidence"] = {"repo_id": "registered", "repo_path": "same.py"}
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
     pending, _ = summary(store)
     assert pending["total_files"] == 0
     assert len(pending["history_files"]) == 2
 
 
 def test_commit_in_one_worktree_does_not_hide_dirty_edit_in_another(store, monkeypatch):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service import changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "older", "A", "B", path="/dev/.worktrees/.wt-repo-bot-TASK-1/file.txt")
@@ -261,7 +262,7 @@ def test_commit_in_one_worktree_does_not_hide_dirty_edit_in_another(store, monke
             file["commit_evidence"] = {"repo_id": "registered", "repo_path": "file.txt"}
             if file["turn_id"] == "newer":
                 file["commit_state"] = "committed"
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
     pending, _ = summary(store)
     assert [f["turn_id"] for f in pending["files"]] == ["older"]
 

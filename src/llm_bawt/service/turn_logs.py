@@ -737,20 +737,16 @@ class TurnLogStore(DatabaseStore):
         return ChangedFilesStore(self.engine)
 
     def changed_files_summary(self, turn_id: str) -> dict:
-        if self.engine is None:
-            from .changed_files_store import build_turn_summary
-            return build_turn_summary(turn_id, [])
-        return self._changed_files_store().summary_for_turn(turn_id)
+        from .changed_file_summary import turn_summary
+        return turn_summary(self._changed_files_store(), turn_id)
 
     def changed_files_summaries_for_triggers(self, message_ids: list[str]) -> dict:
-        if self.engine is None:
-            return {}
-        return self._changed_files_store().summaries_for_triggers(message_ids)
+        from .changed_file_summary import trigger_summaries
+        return trigger_summaries(self._changed_files_store(), message_ids)
 
     def changed_files_summaries_for_turns(self, turn_ids: list[str]) -> dict:
-        if self.engine is None:
-            return {}
-        return self._changed_files_store().summaries_for_turns(turn_ids)
+        from .changed_file_summary import turn_summaries
+        return turn_summaries(self._changed_files_store(), turn_ids)
 
     def uncommitted_changed_files_summaries(
         self,
@@ -760,16 +756,10 @@ class TurnLogStore(DatabaseStore):
         user_id: str,
         anchor_turn_id: str | None = None,
     ) -> tuple[str | None, dict, dict]:
-        if self.engine is None:
-            from .changed_files_store import build_uncommitted_summary
-            empty = build_uncommitted_summary([])
-            return None, empty, empty
-        return self._changed_files_store().uncommitted_summaries_for_session(
-            session_id=session_id,
-            anchor_turn_id=anchor_turn_id,
-            bot_id=bot_id,
-            user_id=user_id,
-        )
+        from .changed_file_summary import uncommitted_summaries
+        return uncommitted_summaries(
+            self._changed_files_store(), session_id=session_id, anchor_turn_id=anchor_turn_id,
+            bot_id=bot_id, user_id=user_id)
 
     def mark_changed_files_commit_requested(
         self,
