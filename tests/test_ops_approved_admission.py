@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import REQ_APPROVED
+from llm_bawt.approvals.models import REQ_APPROVED
 from llm_bawt.ops.approved_admission import (
     TOOL_ERROR_RESULT,
     AdmissionOutcome,
@@ -154,7 +154,7 @@ def test_direct_tool_refuses_an_approved_caller_context(system, monkeypatch):
 def test_schema_invalid_stored_arguments_are_refused(system, arguments, code):
     row = _approved(system, arguments={"operation": "demo", "args": {}})
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     with Session(system.approvals.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
@@ -170,7 +170,7 @@ def test_schema_invalid_stored_arguments_are_refused(system, arguments, code):
 def test_tampered_arguments_fail_the_invocation_hash(system):
     """M5: admission runs exactly the invocation the human approved."""
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     row = _approved(system)
     with Session(system.approvals.engine) as session:
@@ -296,7 +296,7 @@ _PATH_FUNCTIONS = {
     # The outbox's production ops-service lookup (Loopy r1 H2).
     "src/llm_bawt/service/dependencies.py": {
         "get_ops_service", "get_ops_store", "get_tool_approval_policy_store", "_get_or_build_store"},
-    "src/llm_bawt/approval_mcp_store.py": {"execution_fence", "complete_mcp_execution", "claim_mcp_execution"},
+    "src/llm_bawt/approvals/mcp_store.py": {"execution_fence", "complete_mcp_execution", "claim_mcp_execution"},
     "src/llm_bawt/ops/store.py": {"create_job"},
 }
 
@@ -326,9 +326,9 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     # Everything the reconciler and app import at startup (build_reconciler,
     # the resolve route and the continuation outbox), and nothing more.
     from agent_bridge.mcp_call_context import canonical_invocation_hash
-    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
-    from llm_bawt.approval_models import ToolApprovalPolicy, ToolApprovalRequest
-    from llm_bawt.approval_policies import REQ_APPROVED
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approvals.models import ToolApprovalPolicy, ToolApprovalRequest
+    from llm_bawt.approvals.models import REQ_APPROVED
     from llm_bawt.utils.config import Config
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
     from llm_bawt.ops.reconciler import OpsReconciler

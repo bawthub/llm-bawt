@@ -8,6 +8,9 @@
 ``module_boundaries.txt`` lists the imports that still break a rule. Remove
 lines as code moves; never add one. Put what both sides need in a lower package.
 Imports inside functions count; imports for type checking don't.
+
+``root_modules.txt`` lists the modules that sit loose in the package root. A new
+module goes into the package that owns its job, not the root.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import llm_bawt
 
 ROOT = Path(llm_bawt.__file__).parent
 KNOWN = Path(__file__).with_name("module_boundaries.txt")
+LOOSE = Path(__file__).with_name("root_modules.txt")
 BOTTOM = {"utils", "shared"}
 STARTUP = {"service.api", "service.embedded_mcp"}
 
@@ -78,9 +82,20 @@ def _crossings(root: Path) -> set[str]:
             if _breaks_a_rule(name, imported)}
 
 
+def _listed(path: Path) -> set[str]:
+    return {line for line in path.read_text().splitlines() if line and not line.startswith("#")}
+
+
+def test_no_new_module_sits_in_the_package_root():
+    found = {path.stem for path in ROOT.glob("*.py")} - {"__init__"}
+    known = _listed(LOOSE)
+    assert not sorted(found - known), "put it in the package that owns its job"
+    assert not sorted(known - found), f"no longer in the root: remove from {LOOSE.name}"
+
+
 def test_no_new_import_crosses_a_boundary():
     found = _crossings(ROOT)
-    known = {line for line in KNOWN.read_text().splitlines() if line and not line.startswith("#")}
+    known = _listed(KNOWN)
     assert not sorted(found - known), "move what both sides need into a lower package"
     assert not sorted(known - found), f"no longer imported: remove from {KNOWN.name}"
 

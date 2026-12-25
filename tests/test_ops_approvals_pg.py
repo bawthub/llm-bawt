@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.approval_models import (
+from llm_bawt.approvals.models import (
     EXEC_PENDING,
     KIND_MCP,
     REQ_APPROVED,
@@ -215,7 +215,7 @@ def _withdraw(ops, bot, request_id, body=None, **kwargs):
 
 
 def test_requester_without_a_grant_can_only_withdraw_its_own_pending_card(ops):
-    from llm_bawt.approval_models import EXEC_SKIPPED, REQ_CANCELLED, RESOLVED_VIA_REQUESTER
+    from llm_bawt.approvals.models import EXEC_SKIPPED, REQ_CANCELLED, RESOLVED_VIA_REQUESTER
 
     request_id = ops.card()
     response = _withdraw(ops, REQUESTER, request_id)
@@ -292,7 +292,7 @@ def singleton_ops(ops):
 def test_pg_singleton_replacement_serializes_concurrent_new_cards(singleton_ops):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from llm_bawt.approval_models import REQ_SUPERSEDED
+    from llm_bawt.approvals.models import REQ_SUPERSEDED
 
     ops, snap = singleton_ops
     first = ops.card(snapshot=snap)
@@ -327,7 +327,7 @@ def test_pg_singleton_replacement_serializes_concurrent_new_cards(singleton_ops)
 def test_pg_new_singleton_card_racing_approval_never_reopens_the_old_card(singleton_ops):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from llm_bawt.approval_models import REQ_SUPERSEDED
+    from llm_bawt.approvals.models import REQ_SUPERSEDED
 
     ops, snap = singleton_ops
     first = ops.card(snapshot=snap)
@@ -355,7 +355,7 @@ def test_pg_new_singleton_card_racing_approval_never_reopens_the_old_card(single
 
 def test_committed_supersession_projects_result_and_event_without_changing_decision(singleton_ops):
     import asyncio
-    from llm_bawt.approval_models import REQ_SUPERSEDED
+    from llm_bawt.approvals.models import REQ_SUPERSEDED
 
     ops, snap = singleton_ops
     old_id = ops.card(snapshot=snap)
@@ -615,7 +615,7 @@ def _freeze_card(ops, via):
 
 @pytest.mark.parametrize("via", ["snapshot", "arguments"])
 def test_a_holder_can_neither_list_read_nor_resolve_a_freeze_card(ops, via):
-    from llm_bawt.approval_models import REQ_PENDING
+    from llm_bawt.approvals.models import REQ_PENDING
 
     request_id = _freeze_card(ops, via)
     listed = ops.listing(HOLDER)

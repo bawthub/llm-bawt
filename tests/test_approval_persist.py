@@ -15,12 +15,8 @@ from __future__ import annotations
 try:
     from sqlmodel import Session, create_engine, select
 
-    from llm_bawt.approval_policies import (
-        ApprovalPersistError,
-        REQ_PENDING,
-        ToolApprovalPolicyStore,
-        ToolApprovalRequest,
-    )
+    from llm_bawt.approvals.models import ApprovalPersistError, REQ_PENDING, ToolApprovalRequest
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from tests.approval_tables import create_approval_tables
 
     _OK = True

@@ -34,7 +34,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
-from ...prompt_text import prompt_text
+from ...prompts.text import prompt_text
 from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
 from ...seeding.setup_role_dependencies import install_missing_roles

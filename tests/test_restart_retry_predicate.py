@@ -10,7 +10,7 @@ import pytest
 from agent_bridge.abort_contract import HOST_SHUTDOWN
 from llm_bawt.delivery import retry
 from llm_bawt.delivery.retry import restart_abort_cause
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 ENDED = datetime(2026, 10, 22, 0, 26, 22, tzinfo=timezone.utc)
 CAUSE = {"abort_cause": {"cause": HOST_SHUTDOWN, "at": "2026-10-22T00:26:22Z"}}
@@ -58,7 +58,7 @@ def test_continue_touches_only_the_final_user_message(monkeypatch):
 
 
 def test_registry_failure_falls_back_to_seed(monkeypatch):
-    import llm_bawt.prompt_registry as registry
+    import llm_bawt.prompts.registry as registry
 
     def broken(*_a, **_k):
         raise RuntimeError("db down")

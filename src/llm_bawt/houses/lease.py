@@ -7,7 +7,7 @@ it unless the reset asked to keep it (``keep_house``) or the profile pins it
 finished, so it never interrupts a running turn of this bot.
 
 When the last tenant leaves, the app asks the house to restart itself over the
-house's own command stream (:func:`llm_bawt.house_lease.request_recycle`). The
+house's own command stream (:func:`llm_bawt.houses.lease.request_recycle`). The
 house drains any turn still admitted there before it exits, and Docker's
 restart policy brings it back on a fresh container. The app needs no Docker
 access. A house that never comes back has no lease, so new work falls back to
@@ -21,8 +21,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from .bot_profile_changes import ProfileWriteConflict
-from .redis_clients import connect
+from ..bot_profile_changes import ProfileWriteConflict
+from ..redis_clients import connect
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def evict_for_reset(service: Any, llm_bawt: Any, bot_id: str, *,
         # here without a database read on every reset.
         return None
     try:
-        from .service.dependencies import get_bot_profile_store
+        from ..service.dependencies import get_bot_profile_store
 
         store = get_bot_profile_store(service.config)
         row = store.get(slug)
@@ -92,7 +92,7 @@ def evict_for_reset(service: Any, llm_bawt: Any, bot_id: str, *,
 
 
 def tenants(config: Any, house: str) -> list[str]:
-    from .utils.db import get_shared_engine
+    from ..utils.db import get_shared_engine
 
     with get_shared_engine(config).connect() as conn:
         return list(conn.execute(_TENANTS_SQL, {"house": house}).scalars())
@@ -101,7 +101,7 @@ def tenants(config: Any, house: str) -> list[str]:
 def _refresh_bot(service: Any, llm_bawt: Any, slug: str) -> None:
     """Make the vacated profile authoritative for this and later turns."""
     try:
-        from .bots import _check_reload, invalidate_bots_cache
+        from ..bots import _check_reload, invalidate_bots_cache
 
         invalidate_bots_cache()
         _check_reload()
@@ -131,7 +131,7 @@ def request_recycle(config: Any, house: str) -> list[str]:
     """Ask a vacated house to restart itself; best-effort, returns backends asked."""
     from agent_bridge.houses import commands_stream, lease_key, normalize_house, recycle_command
 
-    from .house_tenancy import RECYCLE_MARKER_TTL_S, recycle_marker_key
+    from .tenancy import RECYCLE_MARKER_TTL_S, recycle_marker_key
 
     house = normalize_house(house)
     if not house:
@@ -164,8 +164,8 @@ def _while_vacant(config: Any, house: str, action):
     the recycle is skipped, or it sees the marker ``action`` set and refuses.
     Unverifiable tenancy skips the recycle; the house just keeps its container.
     """
-    from .house_tenancy import lock_house_assignments
-    from .utils.db import get_shared_engine
+    from .tenancy import lock_house_assignments
+    from ..utils.db import get_shared_engine
 
     try:
         with get_shared_engine(config).begin() as conn:

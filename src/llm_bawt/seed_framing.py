@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from agent_bridge.continuity import SeedFraming
 
-from .prompt_text import prompt_text
+from .prompts.text import prompt_text
 
 SEED_BRIEFING_KEY = "agents.session_seed_briefing"
 SEED_ACK_KEY = "agents.session_seed_ack"

@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt import house_lease, house_tenancy
-from llm_bawt.house_retirement import RESERVATIONS
-from llm_bawt.house_tenancy import (
+from llm_bawt.houses import lease as house_lease, tenancy as house_tenancy
+from llm_bawt.houses.retirement import RESERVATIONS
+from llm_bawt.houses.tenancy import (
     HouseMoveRefused, HouseState, list_houses, move_in, move_out, read_house_state,
 )
 from tests.service_stub import ServiceStub

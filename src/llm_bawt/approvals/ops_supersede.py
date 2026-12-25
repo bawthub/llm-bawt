@@ -6,12 +6,12 @@ import json
 from sqlalchemy import inspect, update
 from sqlmodel import Session, select
 
-from .approval_events import append_approval_transition
-from .approval_models import (
+from .events import append_approval_transition
+from .models import (
     CONT_NOT_NEEDED, CONT_PENDING, EXEC_SKIPPED, KIND_MCP, OPS_RUN_TOOL,
     REQ_PENDING, REQ_SUPERSEDED, ToolApprovalRequest, _utcnow,
 )
-from .utils.commit_wake import notify_in_transaction
+from ..utils.commit_wake import notify_in_transaction
 
 
 def singleton_target(snapshot):
@@ -60,8 +60,8 @@ def lock_singleton(session, tool_name, snapshot):
     if target is None:
         return None
     if inspect(session.connection()).has_table("ops_operations"):
-        from .ops.models import OpsOperation
-        from .ops.operation_revision import changed_reason
+        from ..ops.models import OpsOperation
+        from ..ops.operation_revision import changed_reason
 
         operation = session.exec(select(OpsOperation).where(
             OpsOperation.slug == target[0],

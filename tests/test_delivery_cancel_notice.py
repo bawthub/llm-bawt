@@ -8,10 +8,10 @@ import pytest
 
 from llm_bawt import runtime_setting_resolution
 from llm_bawt.delivery import notice
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.delivery import cancel_notice as cn
 from llm_bawt.delivery.cancel_notice import PROMPT_KEY, STARTED_PROMPT_KEY
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 DEFAULT_CANCEL_NOTICE = shipped_body("deliveries.cancel_notice")
@@ -57,7 +57,7 @@ def test_the_prompt_is_registered_with_every_variable_the_notice_renders():
 
 
 def _resolver(monkeypatch, resolve):
-    import llm_bawt.prompt_registry as registry
+    import llm_bawt.prompts.registry as registry
 
     monkeypatch.setattr(registry, "get_prompt_resolver", lambda: SimpleNamespace(resolve=resolve))
 

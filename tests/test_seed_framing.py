@@ -9,8 +9,8 @@ import pytest
 from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.continuity import SEED_FRAMING_FIELD, SeedFraming, SeedFramingMissing
 from llm_bawt import seed_framing
-from llm_bawt.prompt_synced_defaults import shipped_body
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
 SESSION_SEED_ACK = shipped_body("agents.session_seed_ack")
 SESSION_SEED_BRIEFING = shipped_body("agents.session_seed_briefing")
@@ -28,7 +28,7 @@ def _resolver(monkeypatch, bodies=None, error=None):
         body = (bodies or {}).get(key)
         return SimpleNamespace(body=body) if body is not None else None
 
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver",
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver",
                         lambda: SimpleNamespace(resolve=resolve))
     return calls
 

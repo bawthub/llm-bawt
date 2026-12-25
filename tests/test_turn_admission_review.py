@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests import test_turn_admission as base
-from llm_bawt.approval_policies import REQ_APPROVED
+from llm_bawt.approvals.models import REQ_APPROVED
 from llm_bawt.service import approval_continuations as continuations
 from tests.turn_fakes import finished_turn
 

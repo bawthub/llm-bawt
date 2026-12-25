@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.approval_models import REQ_DENIED
+from llm_bawt.approvals.models import REQ_DENIED
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
 from llm_bawt.delivery.steer_only import STEER_ONLY_KEY

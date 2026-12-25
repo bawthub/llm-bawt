@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from tests.bot_purge_rows import purge_rows
 from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from llm_bawt.bot_purge_execute import delete_scoped_rows
-from llm_bawt.prompt_purge import PromptPurgeGuard
+from llm_bawt.prompts.purge import PromptPurgeGuard
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 
 

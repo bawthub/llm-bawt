@@ -630,7 +630,7 @@ def _seed_image(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _seed_house(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import MagicMock
-    from llm_bawt import house_retirement, house_tenancy
+    from llm_bawt.houses import retirement as house_retirement, tenancy as house_tenancy
 
     store = MagicMock()
     store.get.return_value = SimpleNamespace(slug="sample-reviewer", bot_type="agent", agent_backend="claude-code",
@@ -917,7 +917,7 @@ def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     synthesis; only the database scope, sources and model are faked."""
     from llm_bawt.recall import service as recall_service
     from llm_bawt.recall.contracts import Evidence, RecallScope, SourceProvider, Synthesizer
-    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompts.synced_defaults import shipped_body
 
     DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
     from llm_bawt.mcp_server import recall_tools

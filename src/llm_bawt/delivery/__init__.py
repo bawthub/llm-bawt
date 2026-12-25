@@ -7,6 +7,6 @@ notices about a message.
 
 ``service`` uses this package; this package does not use ``service``. The loop
 that drives it (``service/inter_bot_dispatcher.py``) and the HTTP routes stay
-there. ``tests/test_delivery_imports.py`` lists the imports that still point
+there. ``tests/module_boundaries.txt`` lists the imports that still point
 the other way; that list only shrinks.
 """

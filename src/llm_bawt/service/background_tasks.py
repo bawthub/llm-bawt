@@ -313,8 +313,8 @@ class BackgroundTasksMixin:
 
         Records at most a pending proposal; the cursor advances only in the
         same transaction as a successful draft or no-change outcome."""
-        from llm_bawt.approval_mcp_store import _SENTINEL_IDENTITIES
-        from llm_bawt.approval_models import BOT_RESOLVER_PREFIX
+        from llm_bawt.approvals.mcp_store import _SENTINEL_IDENTITIES
+        from llm_bawt.approvals.models import BOT_RESOLVER_PREFIX
         from llm_bawt.memory import guidance_run
         from llm_bawt.utils.db import get_shared_engine
 

@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from .prompt_synced_defaults import (
+from .synced_defaults import (
     BODY_SUFFIX,
     body_path,
     body_sha256,
@@ -203,7 +203,7 @@ def export_report(
     ``install_terms`` (bot or user names, hosts) is held, not written: reword
     the live row or mark it ``install`` first.
     """
-    from .prompt_promotion import validate_promotion_item
+    from .promotion import validate_promotion_item
 
     approved = set(approved_keys)
     if not approved:
@@ -266,7 +266,7 @@ def _get(url: str):
     """
     from urllib.request import Request, urlopen
 
-    from .api_auth.client import auth_headers
+    from ..api_auth.client import auth_headers
 
     request = Request(url)
     for name, value in auth_headers().items():
@@ -306,7 +306,7 @@ def _fetch_selected(api: str, keys: Iterable[str]) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(prog="python -m llm_bawt.prompt_sync")
+    parser = argparse.ArgumentParser(prog="python -m llm_bawt.prompts.sync")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("check", "export"):
         cmd = sub.add_parser(name)

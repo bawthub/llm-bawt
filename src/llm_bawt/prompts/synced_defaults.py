@@ -2,11 +2,11 @@
 
 ``prompt_defaults/synced/<key>.txt`` is the only copy of a prompt's shipped text
 (TASK-3975); edit that file to change a default. ``llm-bawt prompts sync-export``
-(see :mod:`llm_bawt.prompt_sync`) writes approved live edits to the same files.
+(see :mod:`llm_bawt.prompts.sync`) writes approved live edits to the same files.
 ``manifest.json`` there registers keys that have no Python definition (title,
 category, format, required vars).
 
-Kept free of other llm-bawt imports so ``prompt_definitions`` and the agent
+Kept free of other llm-bawt imports so ``prompts.definitions`` and the agent
 bridges can use it.
 """
 
@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-SYNCED_DIR = Path(__file__).resolve().parent / "prompt_defaults" / "synced"
+SYNCED_DIR = Path(__file__).resolve().parents[1] / "prompt_defaults" / "synced"
 MANIFEST_NAME = "manifest.json"
 BODY_SUFFIX = ".txt"
 

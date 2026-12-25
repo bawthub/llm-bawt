@@ -6,10 +6,10 @@ import logging
 from typing import Any
 from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
-from .approval_validation import validate_policy
+from .validation import validate_policy
 from agent_bridge.approval import PolicyBundle, compute_etag
 from sqlmodel import Session, select
-from .approval_models import (
+from .models import (
     ApprovalStoreUnavailable,
     ToolApprovalDecision,
     ToolApprovalPolicy,
@@ -17,14 +17,14 @@ from .approval_models import (
     _new_id,
     _utcnow,
 )
-from .utils.commit_wake import notify_in_transaction
-from .system_events import SystemEventEmitter
-from .utils.config import Config
-from .utils.database_store import DatabaseStore
-from .utils.schema import SchemaBootstrapGuard
+from ..utils.commit_wake import notify_in_transaction
+from ..system_events import SystemEventEmitter
+from ..utils.config import Config
+from ..utils.database_store import DatabaseStore
+from ..utils.schema import SchemaBootstrapGuard
 
-from .approval_request_store import ApprovalRequestStoreMixin
-from .approval_defaults import (
+from .request_store import ApprovalRequestStoreMixin
+from .defaults import (
     _DEFAULT_POLICIES,
     _STABLE_SHELL_DEFAULT_POLICIES,
     _SUPERSEDED_DEFAULT_PATTERNS,

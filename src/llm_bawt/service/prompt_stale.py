@@ -39,7 +39,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import text
 
-from ..prompt_synced_defaults import shipped_body
+from ..prompts.synced_defaults import shipped_body
 from ..working_memory.prompts import (
     ITEMS_PLACEHOLDER, SECTION_EMPTY_KEY, SECTION_KEY, SECTION_UNAVAILABLE_KEY,
 )

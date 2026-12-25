@@ -16,7 +16,7 @@ from agent_bridge import bridge_shell
 from agent_bridge.houses import HouseSlot, lease_key
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt import harness_versions as hv
-from llm_bawt import house_watcher as hw
+from llm_bawt.houses import watcher as hw
 
 VERSIONS = {"schema": 1, "harness": {"claude-agent-sdk": "0.2.180"}, "claude_cli": "2.1.317",
             "image": None, "started_at": "2026-01-01T00:00:00+00:00", "instance": "h:1"}

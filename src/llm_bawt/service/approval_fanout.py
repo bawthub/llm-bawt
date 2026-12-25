@@ -38,7 +38,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from ..approval_models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
+from ..approvals.models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
 from ..bot_tags import BehaviorTag
 from ..delivery.notice import NOTIFY, NoticePump, PassResult, send_system_notice
 from ..delivery.settle import CANCELLED as DELIVERY_CANCELLED
@@ -335,6 +335,6 @@ def notice_card(row) -> dict[str, Any] | None:
 
 def notice_text(key: str, bot_id: str, variables: dict[str, Any]) -> str:
     """The live notice ``key`` for ``bot_id``."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(key, bot_id, variables)

@@ -33,7 +33,7 @@ delivery.turn_admission -> service.turn_terminal_protocol
 delivery.turn_admission -> service.turn_terminal_reservations
 delivery.turn_admission -> service.turn_termination
 delivery.turn_gates -> service.turn_termination
-house_lease -> service.dependencies
+houses.lease -> service.dependencies
 integrations.mcp_servers.gateway -> service.dependencies
 integrations.nextcloud.webhook -> service.delivery_reply
 integrations.nextcloud.webhook -> service.dependencies

@@ -4,17 +4,17 @@ from pathlib import Path
 
 from sqlmodel import SQLModel, create_engine
 
-from llm_bawt.prompt_registry import (
+from llm_bawt.prompts.registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion, extract_placeholders,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 AGENT_GLOBAL_PROMPT = shipped_body("agents.global_prompt")
 
 
 def test_default_resolver_retries_after_initial_database_outage(monkeypatch):
     from types import SimpleNamespace
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
     offline = SimpleNamespace(store=SimpleNamespace(engine=None))
     recovered = SimpleNamespace(store=SimpleNamespace(engine=object()))
     builds = iter([offline, recovered])
@@ -303,7 +303,7 @@ def test_a_prompt_lookup_reads_the_bot_and_global_rows_together(monkeypatch):
 
 
 def test_building_one_prompt_reads_each_scope_once_and_the_next_sees_edits(monkeypatch):
-    from llm_bawt.prompt_registry import prompts_read_once
+    from llm_bawt.prompts.registry import prompts_read_once
     store, reads = _prompt_store(monkeypatch)
     store.upsert(key="chat.x", body="bot", scope_type="bot", scope_id="b")
     store.upsert(key="chat.y", body="old")

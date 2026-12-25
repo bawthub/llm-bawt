@@ -87,7 +87,7 @@ def skipped_notice(snapshot: dict, run_id: str, reason: str) -> str:
     """The notice body for the creator of a skipped wake-up."""
     import json
 
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     body = prompt_text(SKIPPED_NOTICE_KEY, snapshot.get("creator_bot_id"))
     facts = {

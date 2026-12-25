@@ -22,7 +22,7 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..sessions.turn_payload import write_debug_turn_log
-from ..prompt_registry import prompts_read_once
+from ..prompts.registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
 from ..memory.history import HistoryManager, Message, scope_flags
@@ -153,7 +153,7 @@ def bot_base_prompt(config: Any, bot: Any, *, verbose: bool = False) -> str:
         return bot.system_prompt
 
     try:
-        from ..prompt_registry import PERSONA_CATEGORY, PromptTemplateStore
+        from ..prompts.registry import PERSONA_CATEGORY, PromptTemplateStore
 
         store = PromptTemplateStore(config)
         row = store.get_by_id(int(override_id))
@@ -597,7 +597,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # the bridges parse them with a literal startswith() before the
             # agent ever sees them.
             if not _SLASH_COMMAND_RE.match(prompt or ""):
-                from ..prompt_registry import get_prompt_resolver
+                from ..prompts.registry import get_prompt_resolver
                 resolver = get_prompt_resolver(self.config)
                 prefix_parts: list[str] = []
                 applied_keys: list[tuple[str, int, str]] = []

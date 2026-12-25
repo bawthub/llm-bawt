@@ -26,7 +26,7 @@ from sqlalchemy import text as sa_text
 
 from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 SETTING_KEY = "inbox_batch"
 MAX_ROWS = 8

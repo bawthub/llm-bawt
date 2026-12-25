@@ -78,7 +78,8 @@ def _ops_waiter(engine):
 
 
 def test_approving_an_ops_run_wakes_the_reconciler(private_app_pg):
-    from llm_bawt.approval_policies import REQ_APPROVED, REQ_DENIED, ToolApprovalPolicyStore
+    from llm_bawt.approvals.models import REQ_APPROVED, REQ_DENIED
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from tests.test_approval_mcp_state import _mcp_req
 
     store = ToolApprovalPolicyStore(None, engine=OpsStore(private_app_pg).engine)

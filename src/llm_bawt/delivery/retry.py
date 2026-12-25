@@ -146,7 +146,7 @@ def _replay(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dic
 
 def resolve_restart_retry_text(target_bot_id: str | None) -> str:
     """The live "you were interrupted, continue" text."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(RESTART_RETRY_PROMPT_KEY, target_bot_id)
 

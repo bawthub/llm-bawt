@@ -246,7 +246,7 @@ def test_routes_without_a_user_resolve_the_owner(owner, monkeypatch):
 
 def test_the_bridge_down_alert_names_the_owner(owner, monkeypatch):
     push = AsyncMock(return_value={"result": "sent"})
-    monkeypatch.setattr("llm_bawt.house_fallback.push_system_notice", push)
+    monkeypatch.setattr("llm_bawt.houses.fallback.push_system_notice", push)
 
     class Once:
         def __init__(self, _probe, send, **_kwargs):

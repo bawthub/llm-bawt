@@ -14,7 +14,7 @@ import binascii
 from dataclasses import dataclass
 from typing import Callable
 
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..service.schemas import RawCompletionRequest, RawCompletionResponse
 
 PROMPT_EXPANSION_KEY_PREFIX = "media.prompt_expansion."

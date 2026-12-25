@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from claude_code_bridge.compact_policy import apply_compact_default, is_bare_compact
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 

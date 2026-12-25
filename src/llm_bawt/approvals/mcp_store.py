@@ -14,9 +14,9 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from .approval_events import append_approval_transition
-from .utils.commit_wake import notify_in_transaction
-from .approval_models import (
+from .events import append_approval_transition
+from ..utils.commit_wake import notify_in_transaction
+from .models import (
     ApprovalDuplicatePending,
     ApprovalPersistError,
     ApprovalStoreUnavailable,
@@ -335,7 +335,7 @@ class McpApprovalStoreMixin:
             )
         try:
             with Session(self.engine) as session:
-                from .approval_ops_supersede import lock_singleton, supersede_pending
+                from .ops_supersede import lock_singleton, supersede_pending
 
                 target = lock_singleton(session, tool_name, operations_snapshot)
                 # TASK-959: one pending approval per identical call. The lock

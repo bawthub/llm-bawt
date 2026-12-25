@@ -51,7 +51,7 @@ def test_writer_envelope_stays_tool_with_edited_guidance_and_reset(monkeypatch):
 
     saved = {"approvals.mcp_result_guidance": "The operator-edited result guidance."}
     resolver = SimpleNamespace(resolve=lambda key, **_scope: SimpleNamespace(body=saved[key]))
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
     payload = {"kind": "mcp_tool_result", "approval_request_id": "approval-1",
                "original_tool_use_id": None, "tool_name": "example_lookup",
                "is_error": False, "result": {"value": "trusted"}}

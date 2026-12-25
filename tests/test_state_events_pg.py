@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 from llm_bawt.ops.reconciler import JobCreatedWaiter

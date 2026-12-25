@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Any
 
 from ..clients.base import LLMClient
 from ..models.message import Message
-from ..prompt_text import system_message
+from ..prompts.text import system_message
 from ..utils.config import Config
 from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
 from ..utils.error_text import StoreUnavailable, note_fallback

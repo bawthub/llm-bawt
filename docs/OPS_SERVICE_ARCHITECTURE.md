@@ -271,7 +271,7 @@ Paths below are relative to llm-bawt unless prefixed with `bawthub/`:
 - `src/llm_bawt/ops/config_reconcile.py`, `app_config_reconcile.py`, `tagged_config_reconcile.py`: worker-side same-image Compose reconcile per target kind (frontend, Compose-built with source guard, public tagged image); see `docs/OPS_CONFIG_RECONCILE.md`.
 - `src/llm_bawt/ops/reconciler.py`, `health_runtime.py`, `health_http.py`, `health_collector.py`, `health_state.py`: FastAPI health host/lifespan and independent fixed reconciliation/collection producers (implemented, not activated); cached observation contracts unchanged.
 - `src/llm_bawt/ops/approved_admission.py`: approved MCP `ops_run` admission and the shared `ops_run` receipt/error contract (TASK-1220).
-- `src/llm_bawt/approval_mcp_store.py`: approval execution claims, plus the shared awaiting-execution predicate used by the claim, app recovery and admission.
+- `src/llm_bawt/approvals/mcp_store.py`: approval execution claims, plus the shared awaiting-execution predicate used by the claim, app recovery and admission.
 - `src/llm_bawt/service/routes/approval_policies.py`, `service/approval_continuations.py`: approval decision recording and the continuation outbox, which reads ops results without reconciling them.
 - `src/llm_bawt/service/routes/ops.py`: existing app HTTP surface.
 - `src/llm_bawt/media/gpu_handoff_adapter.py`: GPU-service observation through the reconciler's `/v1/health/services` (TASK-1171).

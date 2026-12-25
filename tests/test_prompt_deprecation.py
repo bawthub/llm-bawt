@@ -10,8 +10,8 @@ import pytest
 from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.prompt_registry import (
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
 )
 from llm_bawt.service.routes import prompts as routes
@@ -29,7 +29,7 @@ _FIXTURES = {
 }
 SRC = Path(__file__).resolve().parents[1] / "src" / "llm_bawt"
 # The file allowed to name a retired key: where it is defined.
-_DEFINITION_FILES = {"prompt_definitions.py"}
+_DEFINITION_FILES = {"definitions.py"}
 
 
 @pytest.fixture(autouse=True)

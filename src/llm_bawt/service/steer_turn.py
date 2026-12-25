@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 from ..default_user import default_user_id, request_user_id
 from ..delivery.gate_steer_escalation import SendNow
 from ..message_authorship import AuthorReference
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from .logging import get_service_logger
 
 if TYPE_CHECKING:

@@ -28,7 +28,7 @@ from .turn_lifecycle import TurnLifecycleMixin
 if TYPE_CHECKING:
     from agent_bridge.subscriber import RedisSubscriber
 
-    from ..house_watcher import HouseWatcher
+    from ..houses.watcher import HouseWatcher
     from ..system_events import SystemEventEmitter
     from ..utils.commit_wake import WakeHub
     from .changed_files_events import ChangedFilesPublisher
@@ -128,7 +128,7 @@ class BackgroundService(
         # TASK-290: durable registry + audit of approval-gated tool calls. Used
         # by chat_streaming to persist a request row when the bridge emits
         # APPROVAL_REQUIRED, and by the resolve endpoint.
-        from ..approval_policies import ToolApprovalPolicyStore
+        from ..approvals.policy_store import ToolApprovalPolicyStore
         self._tool_approval_policy_store = ToolApprovalPolicyStore(config)
 
         # Keyed pool of background-task API clients, one per resolved model

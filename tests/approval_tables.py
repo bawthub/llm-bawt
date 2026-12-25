@@ -5,10 +5,10 @@ from __future__ import annotations
 from sqlmodel import SQLModel
 
 from llm_bawt import system_events
-from llm_bawt.approval_models import (
+from llm_bawt.approvals.models import (
     ToolApprovalDecision, ToolApprovalPolicy, ToolApprovalPolicyRevision, ToolApprovalRequest,
 )
-from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 
 
 def create_approval_tables(engine) -> None:

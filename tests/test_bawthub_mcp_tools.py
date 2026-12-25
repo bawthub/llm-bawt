@@ -378,7 +378,7 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     # inside tool_search, calls it directly, and the turn log gets names only.
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
     from llm_bawt.tools.definitions import get_tools_prompt
-    from llm_bawt.prompt_text import usable_text
+    from llm_bawt.prompts.text import usable_text
 
     client._allowlist = frozenset({"memory_search", "messages_find", "context_recall"})
     client.catalog("turn-token")

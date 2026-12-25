@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 from .companion_moments import person_key
 
@@ -205,7 +205,7 @@ def first_roll_up_due(conn, messages_table: str, bot_id: str, *, keep_recent: in
 def write_digest(client: Any, config: Any, bot_id: str, build: Build) -> str | None:
     """One LLM call turning a period's sources into its digest text."""
     from ..models.message import Message
-    from ..prompt_registry import PromptResolver
+    from ..prompts.registry import PromptResolver
     from .summarization import summary_system_prompt
 
     if build.period == WEEK:

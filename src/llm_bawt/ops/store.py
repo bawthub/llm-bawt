@@ -390,7 +390,7 @@ class OpsStore(DatabaseStore):
                 raise ValueError(f"the catalog cannot store this edit: {exc.orig}") from exc
             return row
         self._record_revision(session, row)
-        from ..approval_ops_revision import invalidate_pending_ops
+        from ..approvals.ops_revision import invalidate_pending_ops
 
         invalidate_pending_ops(session, row, getattr(self, "events", None))
         self._notify_catalog(session, row.slug)

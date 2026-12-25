@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
 SYSTEM_KEYS = {
     "history.summarization.system": "summarizes conversations concisely",
@@ -34,7 +34,7 @@ def test_summarize_with_client_resolves_system_at_call_time(monkeypatch):
 
     resolver = MagicMock()
     resolver.render.side_effect = lambda key, variables, **scope: f"<{key}>"
-    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", lambda cfg: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", lambda cfg: resolver)
     client = MagicMock()
     client.query.return_value = "Summary: ok"
     session = Session(session_id="s1", start_timestamp=0, end_timestamp=1,

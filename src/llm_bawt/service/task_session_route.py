@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 from ..delivery.session_choice import requested_mode
 from ..memory.read_scope import not_private_session
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from ..utils.error_text import note_fallback
 

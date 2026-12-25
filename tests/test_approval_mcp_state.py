@@ -26,25 +26,12 @@ try:
     from sqlmodel import Session, create_engine, select
     from sqlalchemy.pool import StaticPool
 
-    from llm_bawt.approval_policies import (
-        ApprovalPersistError,
-        CONT_DELIVERED,
-        CONT_DISPATCHING,
-        CONT_FAILED,
-        CONT_NOT_NEEDED,
-        CONT_PENDING,
-        EXEC_FAILED,
-        EXEC_PENDING,
-        EXEC_RUNNING,
-        EXEC_SKIPPED,
-        EXEC_SUCCEEDED,
-        KIND_HARNESS,
-        KIND_MCP,
-        REQ_APPROVED,
-        REQ_PENDING,
-        ToolApprovalPolicyStore,
-        ToolApprovalRequest,
+    from llm_bawt.approvals.models import (
+        ApprovalPersistError, CONT_DELIVERED, CONT_DISPATCHING, CONT_FAILED, CONT_NOT_NEEDED, CONT_PENDING,
+        EXEC_FAILED, EXEC_PENDING, EXEC_RUNNING, EXEC_SKIPPED, EXEC_SUCCEEDED, KIND_HARNESS, KIND_MCP,
+        REQ_APPROVED, REQ_PENDING, ToolApprovalRequest,
     )
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from tests.approval_tables import create_approval_tables
 
     _OK = True
@@ -105,7 +92,7 @@ def _mcp_req(**over):
 
 def _approve(store, request_id):
     """Flip a request to REQ_APPROVED (simulate the resolve path)."""
-    from llm_bawt.approval_policies import REQ_APPROVED as _APPROVED
+    from llm_bawt.approvals.models import REQ_APPROVED as _APPROVED
     with Session(store.engine) as session:
         row = session.get(ToolApprovalRequest, request_id)
         row.status = _APPROVED
@@ -126,7 +113,7 @@ def test_seed_defaults_only_adds_shell_rules_and_is_idempotent():
 
 
 def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
-    from llm_bawt.approval_models import ToolApprovalPolicy
+    from llm_bawt.approvals.models import ToolApprovalPolicy
 
     store = _store()
     # Represent a pre-upgrade row; new authoring cannot create ops policies.
@@ -148,7 +135,7 @@ def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
 
 def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
     """TASK-3021: only a seed-written, untouched old rule upgrades."""
-    from llm_bawt.approval_defaults import _SUPERSEDED_DEFAULT_PATTERNS
+    from llm_bawt.approvals.defaults import _SUPERSEDED_DEFAULT_PATTERNS
 
     old = r"git\s+push\b.*(--force|-f)\b"
     rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
@@ -173,7 +160,7 @@ def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
 def test_store_start_upgrades_existing_install_without_setup():
     """TASK-3021: seed_defaults runs only at first-run setup, so an existing
     install's untouched starter rule upgrades when the app's store starts."""
-    from llm_bawt.approval_defaults import _SUPERSEDED_DEFAULT_PATTERNS
+    from llm_bawt.approvals.defaults import _SUPERSEDED_DEFAULT_PATTERNS
 
     old = r"git\s+push\b.*(--force|-f)\b"
     rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
@@ -192,7 +179,7 @@ def test_store_start_upgrades_existing_install_without_setup():
 @pytest.mark.parametrize("index", [0, 1])
 def test_store_start_upgrades_the_old_release_denials(index):
     """TASK-3999: an install seeded with the narrow release rules gets the wider ones."""
-    from llm_bawt.approval_defaults import _STABLE_SHELL_DEFAULT_POLICIES, _SUPERSEDED_DEFAULT_PATTERNS
+    from llm_bawt.approvals.defaults import _STABLE_SHELL_DEFAULT_POLICIES, _SUPERSEDED_DEFAULT_PATTERNS
 
     default = _STABLE_SHELL_DEFAULT_POLICIES[index]
     old = next(o for o, new in _SUPERSEDED_DEFAULT_PATTERNS.items() if new == default["pattern"])
@@ -565,7 +552,7 @@ def test_find_pending_includes_stale_dispatching():
 def test_existing_record_request_still_defaults_to_kind_harness():
     """TASK-639 must not change legacy harness behavior: record_request() rows
     still land as KIND_HARNESS with EXEC_NOT_APPLICABLE."""
-    from llm_bawt.approval_policies import EXEC_NOT_APPLICABLE
+    from llm_bawt.approvals.models import EXEC_NOT_APPLICABLE
     store = _store()
     row = store.record_request(
         request_id="tuid-legacy",
@@ -596,7 +583,7 @@ def _dup(**over):
 
 
 def test_identical_pending_call_is_refused_with_existing_id():
-    from llm_bawt.approval_policies import ApprovalDuplicatePending
+    from llm_bawt.approvals.models import ApprovalDuplicatePending
     store = _store()
     store.record_mcp_request(**_mcp_req())
     with pytest.raises(ApprovalDuplicatePending) as refused:
@@ -615,7 +602,7 @@ def test_same_request_id_retry_is_still_idempotent_not_refused():
 
 @pytest.mark.parametrize("terminal", ["approved", "denied", "expired"])
 def test_identical_call_allowed_again_after_resolution(terminal):
-    from llm_bawt.approval_policies import REQ_DENIED, REQ_EXPIRED
+    from llm_bawt.approvals.models import REQ_DENIED, REQ_EXPIRED
     store = _store()
     store.record_mcp_request(**_mcp_req())
     status = {"approved": REQ_APPROVED, "denied": REQ_DENIED, "expired": REQ_EXPIRED}[terminal]

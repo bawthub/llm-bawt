@@ -36,7 +36,7 @@ import re
 import time
 from typing import Any
 
-from .redis_clients import connect_async
+from ..redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ async def read_previews(client: Any) -> dict[str, dict]:
 
 
 def preview_frames(changes: list[tuple[str, dict | None]]) -> list[dict]:
-    from .campus_events import HOUSE_PREVIEW_CHANGED
+    from ..campus_events import HOUSE_PREVIEW_CHANGED
 
     return [{"_type": HOUSE_PREVIEW_CHANGED, "house_id": house, "preview": preview}
             for house, preview in changes]
@@ -142,7 +142,7 @@ def preview_frames(changes: list[tuple[str, dict | None]]) -> list[dict]:
 def _tenants(config: Any, house: str) -> list[Any]:
     from sqlalchemy import text
 
-    from .utils.db import get_shared_engine
+    from ..utils.db import get_shared_engine
 
     with get_shared_engine(config).connect() as conn:
         return list(conn.execute(text(
@@ -157,8 +157,8 @@ def frames_for(transitions: list, tenants_of, shown=lambda slug: True) -> list[d
     ``down``: a client's snapshot without its lease showed it, and routed its
     tenants, that way. Hidden (private/inactive) tenants are only counted.
     """
-    from .bot_location import location_of
-    from .campus_events import BOT_LOCATION_CHANGED, HOUSE_STATE_CHANGED, ROUTE, version_of
+    from ..bot_location import location_of
+    from ..campus_events import BOT_LOCATION_CHANGED, HOUSE_STATE_CHANGED, ROUTE, version_of
 
     frames: list[dict] = []
     for house, old, new in transitions:
@@ -214,7 +214,7 @@ class HouseWatcher:
     async def _read_harness(self, client: Any) -> dict | None:
         """None on failure: version rows are display-only, so a failed read
         keeps the baseline and never holds up lease or preview reconciliation."""
-        from .harness_versions import read_all
+        from ..harness_versions import read_all
 
         try:
             return await read_all(client)
@@ -225,8 +225,8 @@ class HouseWatcher:
     async def _emit_harness(self, rows: list[dict]) -> None:
         if not rows:
             return
-        from .campus_events import publish_frames
-        from .harness_versions import row_frame
+        from ..campus_events import publish_frames
+        from ..harness_versions import row_frame
 
         try:
             await asyncio.to_thread(publish_frames, [row_frame(r) for r in rows], self.config)
@@ -253,7 +253,7 @@ class HouseWatcher:
     async def _emit_previews(self, changes: list[tuple[str, dict | None]]) -> None:
         if not changes:
             return
-        from .campus_events import publish_frames
+        from ..campus_events import publish_frames
 
         try:
             await asyncio.to_thread(publish_frames, preview_frames(changes), self.config)
@@ -264,7 +264,7 @@ class HouseWatcher:
     async def _emit(self, transitions: list) -> None:
         if not transitions:
             return
-        from .campus_events import publish_frames, visibility
+        from ..campus_events import publish_frames, visibility
 
         def run() -> None:
             shown = visibility(self.config)
@@ -294,7 +294,7 @@ class HouseWatcher:
 
     async def handle(self, client: Any, channel: str, op: str) -> None:
         key = channel.split(":", 1)[1] if channel.startswith("__keyspace@") else channel
-        from .harness_versions import read_one, slot_of_key
+        from ..harness_versions import read_one, slot_of_key
 
         slot = slot_of_key(key)
         if slot is not None and op in ("set", "del", "expired"):
@@ -359,7 +359,7 @@ class HouseWatcher:
                 log.warning("house recreation reconciliation failed", exc_info=True)
 
     async def run(self) -> str:
-        from .utils.background_loops import this_loop
+        from ..utils.background_loops import this_loop
 
         url = getattr(self.config, "REDIS_URL", None)
         if not url:

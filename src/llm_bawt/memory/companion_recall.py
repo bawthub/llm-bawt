@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .companion_moments import TABLE, person_key
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 MAX_OFFERED = 2
 TENDER_COOLDOWN_DAYS = 14

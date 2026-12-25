@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .formats import ToolFormat, get_format_handler
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 
 @dataclass

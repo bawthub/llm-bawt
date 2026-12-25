@@ -1,6 +1,6 @@
 {
   "claude_code_bridge/proxy/retry.py": 1,
-  "llm_bawt/approval_models.py": 4,
+  "llm_bawt/approvals/models.py": 4,
   "llm_bawt/bot_purge_execute.py": 1,
   "llm_bawt/integrations/email_account.py": 1,
   "llm_bawt/media/assets.py": 1,
@@ -13,7 +13,7 @@
   "llm_bawt/ops/release_models.py": 2,
   "llm_bawt/orphan_partitions.py": 1,
   "llm_bawt/profiles.py": 2,
-  "llm_bawt/prompt_registry.py": 2,
+  "llm_bawt/prompts/registry.py": 2,
   "llm_bawt/retrieval/metrics.py": 1,
   "llm_bawt/runtime_settings.py": 2,
   "llm_bawt/schema_bootstrap.py": 1,

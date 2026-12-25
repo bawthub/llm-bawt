@@ -487,7 +487,7 @@ class NewSessionExecution:
         if is_agent and plan:
             # TASK-2080: a new session ends the house tenancy unless kept or
             # pinned; this reset's own command then publishes to the mansion.
-            from ...house_lease import evict_for_reset
+            from ...houses.lease import evict_for_reset
 
             evict_for_reset(
                 service, llm_bawt, bot_id,

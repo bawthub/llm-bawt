@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.approval_models import REQ_APPROVED, ToolApprovalRequest
+from llm_bawt.approvals.models import REQ_APPROVED, ToolApprovalRequest
 from llm_bawt.ops.executor import ConfigCheckError, DispatchResult, Executor, ReconcileResult
 from llm_bawt.ops.image_deploy import DEPLOY_SCHEMA
 from llm_bawt.ops.release import ReleaseVerifier

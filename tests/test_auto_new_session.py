@@ -141,7 +141,7 @@ def test_due_turn_runs_as_configured_new_with_the_message_unchanged(monkeypatch)
     )
     monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         lambda *_a, **_kw: events.append(("seed",)) or ["seed"])
-    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.houses.lease.evict_for_reset", lambda *_a, **_kw: None)
     result = NewSessionExecution.prepare_agent(
         service, SimpleNamespace(config_resolver=None), SimpleNamespace(),
         bot_id="fixture", model_alias="model", user_prompt="What next?",
@@ -163,7 +163,7 @@ def test_commands_and_deliveries_skip_the_check(monkeypatch, prompt):
                               _resolve_active_thread_binding=Mock(return_value=None))
     monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         lambda *_a, **_kw: None)
-    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.houses.lease.evict_for_reset", lambda *_a, **_kw: None)
     NewSessionExecution.prepare_agent(
         service, SimpleNamespace(config_resolver=None), SimpleNamespace(),
         bot_id="fixture", model_alias="model", user_prompt=prompt,
@@ -179,7 +179,7 @@ def _real_seed_fixture(monkeypatch, events):
                         lambda *_a, **_kw: {"messages": [{"role": "user", "content": "carried"}]})
     monkeypatch.setattr("llm_bawt.memory.history.effective_history_scope",
                         lambda *_a, **_kw: "inline+summaries")
-    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.houses.lease.evict_for_reset", lambda *_a, **_kw: None)
     return SimpleNamespace(
         _maybe_summarize_on_new=Mock(return_value=True),
         _maybe_rotate_agent_session=Mock(side_effect=lambda *_a, **kw: (
@@ -218,7 +218,7 @@ def _prepare_delivery_turn(monkeypatch, service, *, policy=None):
     service._resolve_active_thread_binding = Mock(return_value=None)
     monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         lambda *_a, **_kw: None)
-    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.houses.lease.evict_for_reset", lambda *_a, **_kw: None)
     return NewSessionExecution.prepare_agent(
         service, SimpleNamespace(config_resolver=None),
         SimpleNamespace(inter_bot_delivery_id="d1", inter_bot_session_policy=policy),

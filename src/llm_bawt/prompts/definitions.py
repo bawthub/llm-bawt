@@ -1,6 +1,6 @@
 """Built-in prompt-registry definitions: every default key, title and variables.
 
-This module owns the catalog of built-in keys; ``prompt_registry`` owns the
+This module owns the catalog of built-in keys; ``registry`` owns the
 store and resolver. A definition holds no text: the shipped body of every key is
 ``prompt_defaults/synced/<key>.txt`` and nothing else (TASK-3975). Callers read
 live text through ``prompt_text`` or ``get_prompt_resolver()``.
@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .prompt_definitions_notes import NOTE_PROMPTS
-from .prompt_synced_defaults import load_manifest, shipped_body, shipped_keys, synced_body
+from .definitions_notes import NOTE_PROMPTS
+from .synced_defaults import load_manifest, shipped_body, shipped_keys, synced_body
 
 COMPACT_SUMMARY_KEY = "agents.compaction_summary"
 

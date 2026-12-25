@@ -121,7 +121,7 @@ def _write_event(provider: str, change: str, *, actor_type: str, actor_id: str |
 
 
 def _alert(provider: str, change: str) -> None:
-    from ..house_fallback import push_system_notice
+    from ..houses.fallback import push_system_notice
     from ..integrations import notify_bell
 
     label = _LABELS.get(provider, provider)

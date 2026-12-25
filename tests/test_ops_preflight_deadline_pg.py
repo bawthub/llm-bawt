@@ -14,8 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.approval_models import OPS_RUN_TOOL
-from llm_bawt.approval_policies import KIND_MCP
+from llm_bawt.approvals.models import KIND_MCP, OPS_RUN_TOOL
 from llm_bawt.ops import JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_QUEUED, OpsDispatchError, OpsService
 from llm_bawt.ops.executor import ExecutorError
 from llm_bawt.ops.service import PREFLIGHT_DEADLINE_ENV

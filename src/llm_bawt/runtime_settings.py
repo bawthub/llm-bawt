@@ -263,9 +263,9 @@ class BotProfileStore(DatabaseStore):
             if "house" in payload:
                 # Every house assignment writer serializes here first (TASK-2118),
                 # so a manual PATCH can't interleave with a self-move's check.
-                from .house_tenancy import lock_house_assignments
+                from .houses.tenancy import lock_house_assignments
                 lock_house_assignments(session.connection())
-                from .house_retirement import assert_assignable
+                from .houses.retirement import assert_assignable
                 assert_assignable(session.connection(), payload.get("house"), slug)
             if guard is not None:
                 guard.lock(session.connection(), slug)

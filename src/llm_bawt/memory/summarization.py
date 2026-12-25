@@ -627,7 +627,7 @@ def split_session_into_chunks(
 
 def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = None) -> str:
     """System instruction for a summarization call, resolved from the registry."""
-    from ..prompt_registry import PromptResolver
+    from ..prompts.registry import PromptResolver
 
     return PromptResolver(config).render(
         key="history.summarization.system", variables={},
@@ -669,7 +669,7 @@ def summarize_session_with_client(
     if client is None:
         return None
     from ..models.message import Message
-    from ..prompt_registry import PromptResolver
+    from ..prompts.registry import PromptResolver
 
     conversation_text = format_session_for_summarization(session)
     prompt = PromptResolver(config).render(

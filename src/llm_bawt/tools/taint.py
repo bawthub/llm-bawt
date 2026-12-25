@@ -21,7 +21,7 @@ from typing import Any
 # Consolidated tool names (after legacy normalisation) whose output is
 # external-origin content.
 from agent_bridge.content_provenance import NATIVE_EXTERNAL_TOOLS
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 EXTERNAL_CONTENT_TOOLS = NATIVE_EXTERNAL_TOOLS
 

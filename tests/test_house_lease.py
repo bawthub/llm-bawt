@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt import house_lease
+from llm_bawt.houses import lease as house_lease
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.jobs.idle_context_candidates import IdleContextCandidates
 from llm_bawt.service.routes.bot_profile_validation import _validate_profile_payload

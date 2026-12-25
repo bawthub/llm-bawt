@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from llm_bawt.approval_models import (
+from llm_bawt.approvals.models import (
     ApprovalPersistError,
     CONT_DELIVERED,
     CONT_DISPATCHING,
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def stores(private_app_pg):
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.ops.store import OpsStore
 
     approvals = ToolApprovalPolicyStore(private_app_pg)
@@ -85,7 +85,7 @@ def _insert_job(store, *, state, approval_request_id=None) -> str:
 
 def _purge_between_read_and_write(monkeypatch, store) -> list:
     """Commit a purge on another connection right after the writer's first row read."""
-    from llm_bawt import approval_mcp_store
+    from llm_bawt.approvals import mcp_store as approval_mcp_store
 
     fired: list = []
 

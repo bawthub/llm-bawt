@@ -52,7 +52,7 @@ def completion_notice(occurrence, record, turn, state, now):
 
 
 def render_notice(bot_id, notices, remaining):
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(NOTICE_KEY, bot_id, {
         "runs": json.dumps(notices, ensure_ascii=False), "remaining": remaining,

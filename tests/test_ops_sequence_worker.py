@@ -233,7 +233,7 @@ def test_reconciliation_retains_ledger_and_never_replays(tmp_path, monkeypatch, 
 
 def test_queued_failure_has_a_full_parent_ledger_and_terminal_callback(tmp_path):
     from llm_bawt.service.approval_continuations import _terminal_ops_result
-    from llm_bawt.approval_policies import KIND_MCP
+    from llm_bawt.approvals.models import KIND_MCP
     from llm_bawt.ops.service import OpsService
     from tests.test_ops_service import FakeExecutor
 

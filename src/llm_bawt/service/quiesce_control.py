@@ -237,7 +237,7 @@ class QuiesceControlProducer:
     def run_pass(self) -> ProducerPass:
         """Link every due member. Sync: the caller runs it off the event loop."""
         from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY
-        from ..prompt_text import prompt_text
+        from ..prompts.text import prompt_text
 
         messages: dict[str, str] = {}
         linked = enqueued = 0

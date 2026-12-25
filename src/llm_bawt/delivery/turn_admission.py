@@ -34,8 +34,8 @@ from typing import Any, Callable, Mapping
 from sqlalchemy import bindparam, text as sa_text, update
 from sqlmodel import Session, select
 
-from ..approval_mcp_store import requeued_continuation_state, returned_claim
-from ..approval_models import CONT_DISPATCHING, CONT_SUPPRESSED, ToolApprovalRequest
+from ..approvals.mcp_store import requeued_continuation_state, returned_claim
+from ..approvals.models import CONT_DISPATCHING, CONT_SUPPRESSED, ToolApprovalRequest
 from .store import RESERVATION_KEPT_RESET_STATUSES, InterBotDeliveryStore
 from .settle import CANCELLED, settle_where
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable

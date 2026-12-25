@@ -564,7 +564,7 @@ def test_invalid_invocation_identity_denies_even_in_fail_open_mode():
 def test_backend_record_request_preserves_key_and_grant_roundtrip():
     # The real store method, isolated at its SQL session boundary. No app import
     # or inherited DB settings can create a live connection during collection.
-    path = _ROOT / "src/llm_bawt/approval_request_store.py"
+    path = _ROOT / "src/llm_bawt/approvals/request_store.py"
     store_class = next(n for n in ast.parse(path.read_text()).body
                        if isinstance(n, ast.ClassDef) and n.name == "ApprovalRequestStoreMixin")
     method = next(n for n in store_class.body if isinstance(n, ast.FunctionDef) and n.name == "record_request")
@@ -638,7 +638,7 @@ def test_grant_transport_ack_and_backend_continuation_identity():
     from uuid import NAMESPACE_URL, uuid5
 
     namespace = {"sha256": sha256, "uuid5": uuid5, "NAMESPACE_URL": NAMESPACE_URL}
-    for relative, symbol in (("llm_bawt/approval_request_store.py", "_continuation_id"),
+    for relative, symbol in (("llm_bawt/approvals/request_store.py", "_continuation_id"),
                              ("llm_bawt/service/approval_continuations.py", "_continuation_identity")):
         path = _ROOT / "src" / relative
         node = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == symbol)

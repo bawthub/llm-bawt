@@ -22,7 +22,7 @@ rather than replacing their storage.
 from dataclasses import dataclass
 from typing import Any
 
-from .prompt_registry import (
+from .prompts.registry import (
     PromptResolver,
     ResolvedPrompt,
     get_prompt_resolver,

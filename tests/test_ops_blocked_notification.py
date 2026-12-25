@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import create_engine
 from sqlmodel import SQLModel
 
-from llm_bawt import prompt_registry as registry
+from llm_bawt.prompts import registry as registry
 from llm_bawt.service import ops_blocked_notification as notice
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 
 @pytest.fixture

@@ -39,7 +39,7 @@ def continuation_key(turn_id: str) -> str:
 
 
 def render_prompt(house: str, bot_id: str) -> str:
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(PROMPT_KEY, bot_id, {"house": house})
 

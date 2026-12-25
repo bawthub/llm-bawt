@@ -402,7 +402,7 @@ def _admit(approvals, service, **kwargs):
 def test_real_interception_approval_ops_execution_preserves_snapshot(system, approved_ops, monkeypatch):
     """TASK-1220: the app records the decision; the reconciler admits the job."""
     from llm_bawt.mcp_server.approval_interceptor import current_approved_caller_context
-    from llm_bawt.approval_policies import EXEC_PENDING, EXEC_SUCCEEDED, CONT_PENDING
+    from llm_bawt.approvals.models import EXEC_PENDING, EXEC_SUCCEEDED, CONT_PENDING
 
     store, service, executor, op = system
     approvals, row = approved_ops
@@ -607,7 +607,7 @@ def test_caller_key_survives_approval_and_collapses_repeat_to_one_job(system, op
 
 @pytest.mark.parametrize("snapshot_json", [None, "", "{}", "null", "[]"])
 def test_admission_missing_or_empty_snapshot_fails_without_dispatch(system, approved_ops, snapshot_json):
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
@@ -628,7 +628,7 @@ def test_admission_missing_or_empty_snapshot_fails_without_dispatch(system, appr
 def test_app_recovery_leaves_approved_ops_run_to_admission(system, approved_ops):
     """M2: the app's recovery never executes an approved ops_run."""
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_PENDING
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_PENDING
     from llm_bawt.service.approval_continuations import recover_approval_requests
 
     store, service, executor, _ = system
@@ -647,7 +647,7 @@ def test_app_recovery_leaves_approved_ops_run_to_admission(system, approved_ops)
 
 def test_app_recovery_still_completes_denied_ops_run(system, approved_ops):
     """M2: only APPROVED ops_run is excluded; a stranded denial still completes."""
-    from llm_bawt.approval_policies import REQ_DENIED, EXEC_PENDING, EXEC_SKIPPED
+    from llm_bawt.approvals.models import REQ_DENIED, EXEC_PENDING, EXEC_SKIPPED
     from llm_bawt.service.approval_continuations import recover_approval_requests
 
     store, service, executor, _ = system
@@ -664,7 +664,7 @@ def test_app_recovery_still_completes_denied_ops_run(system, approved_ops):
 
 def test_admission_after_job_acceptance_reuses_durable_snapshot_job(system, approved_ops, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
 
     store, service, executor, op = system
     approvals, row = approved_ops
@@ -696,7 +696,7 @@ def test_admission_after_job_acceptance_reuses_durable_snapshot_job(system, appr
 
 def _backdate_resolution(approvals, request_id, seconds):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, request_id)
@@ -707,7 +707,7 @@ def _backdate_resolution(approvals, request_id, seconds):
 
 def test_admission_expires_unadmitted_approval_without_dispatch(system, approved_ops):
     """M1: an approval not admitted within the window never fires late."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
@@ -723,7 +723,7 @@ def test_admission_expires_unadmitted_approval_without_dispatch(system, approved
 
 def test_admission_reports_existing_job_even_after_window(system, approved_ops):
     """M1: the job read precedes expiry, so an accepted job is always reported."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_SUCCEEDED
 
     store, service, executor, op = system
     approvals, row = approved_ops
@@ -740,7 +740,7 @@ def test_admission_reports_existing_job_even_after_window(system, approved_ops):
 
 def test_two_admitters_produce_one_job(system, approved_ops):
     """M7: concurrent admitters are fenced by the claim and the job key."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_SUCCEEDED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
@@ -763,7 +763,7 @@ def test_two_admitters_produce_one_job(system, approved_ops):
 def test_superseded_admission_claim_is_logged_not_raised(system, approved_ops, caplog):
     """M7: a claim lost to a newer claimant leaves the result to its owner."""
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
@@ -824,7 +824,7 @@ def _stall_before_job_creation(approvals, stall):
 
 def _backdate_lease(approvals, request_id, seconds):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, request_id)
@@ -837,7 +837,7 @@ def test_stale_admitter_cannot_create_job_after_newer_claimant_expired_it(system
     """A stalls past its lease just before creating the job. B re-claims and
     commits [admission_expired]. When A resumes it must not create a job: the
     creation fence, not the later completion, is what stops it."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
@@ -866,7 +866,7 @@ def test_lone_admitter_that_stalls_past_the_window_creates_no_job(system, approv
     """No competitor: A is inside the window when it starts, stalls past the
     cutoff, then resumes. The deadline is checked in the creating transaction,
     so A completes the row [admission_expired] itself and dispatches nothing."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
@@ -886,8 +886,7 @@ def test_lone_admitter_that_stalls_past_the_window_creates_no_job(system, approv
 
 def test_execution_fence_renews_a_held_claim_and_refuses_a_lost_one(system, approved_ops):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import (
-        ApprovalPersistError, ExecutionDeadlinePassed, REQ_APPROVED)
+    from llm_bawt.approvals.models import ApprovalPersistError, ExecutionDeadlinePassed, REQ_APPROVED
 
     approvals, row = approved_ops
     approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
@@ -914,7 +913,7 @@ def test_execution_fence_renews_a_held_claim_and_refuses_a_lost_one(system, appr
 @pytest.mark.parametrize("state,is_error", [("succeeded", False), ("failed", True),
     ("timed_out", True), ("lost", True), ("cancelled", True)])
 def test_admitted_terminal_ops_job_has_truthful_approval_result(system, approved_ops, state, is_error):
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, EXEC_SUCCEEDED
     from llm_bawt.service.approval_resolution import _stored_mcp_resolution
 
     store, service, executor, op = system

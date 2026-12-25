@@ -156,7 +156,7 @@ class ClaudeApprovalMixin:
         record = self._pending_approval_records().get((session_key, request_id))
         if record is None or record.state != "pending" or record.grant_key != grant_key:
             return False
-        # Same durable identity as approval_request_store._continuation_id and
+        # Same durable identity as approvals.request_store._continuation_id and
         # approval_continuations._continuation_identity. The grant transport
         # carries the approval ID, not an arbitrary future turn's request ID.
         record.continuation_request_id = (

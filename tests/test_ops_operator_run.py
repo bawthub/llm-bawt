@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.approval_models import REQ_DENIED, ToolApprovalRequest
+from llm_bawt.approvals.models import REQ_DENIED, ToolApprovalRequest
 from llm_bawt.bawthub_auth import TokenCheck
 from llm_bawt.ops.operator_run import OPERATOR_BACKEND, dispatch_operator_run
 from llm_bawt.ops.release_coordinator import ReleaseCoordinator

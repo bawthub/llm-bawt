@@ -15,7 +15,7 @@ from typing import Any
 
 from .agent_turn_files import MAX_FILE_BYTES, _unavailable
 from ..sessions.private_attachments import clean_mime
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 

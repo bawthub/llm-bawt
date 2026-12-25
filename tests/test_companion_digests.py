@@ -11,8 +11,8 @@ from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import companion_digests as cd
 from tests.message_schema_fixture import create_companion_tables
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 
 def _ts(y, m, d):

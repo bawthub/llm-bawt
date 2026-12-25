@@ -93,8 +93,8 @@ def _private_turns() -> tuple[Any, Any]:
 
 
 def _sweep_approvals(session: Session, holds: Callable[[str, str | None], bool]) -> tuple[int, list[dict]]:
-    from ..approval_events import append_approval_transition
-    from ..approval_models import (
+    from ..approvals.events import append_approval_transition
+    from ..approvals.models import (
         CONT_NOT_NEEDED, CONT_PENDING, CONT_SUPPRESSED, EXEC_NOT_APPLICABLE, EXEC_SKIPPED,
         KIND_HARNESS, REQ_APPROVED, REQ_EXPIRED, REQ_PENDING, ToolApprovalRequest as Row, _utcnow,
     )
@@ -146,7 +146,7 @@ def _sweep_approvals(session: Session, holds: Callable[[str, str | None], bool])
 
 
 def _sweep_questions(session: Session, holds: Callable[[str, str | None], bool]) -> tuple[int, list[dict]]:
-    from ..approval_models import _utcnow
+    from ..approvals.models import _utcnow
     from .chat_pending_questions import PendingQuestion as Row
 
     turn, private = _private_turns()

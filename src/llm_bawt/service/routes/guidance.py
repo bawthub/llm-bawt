@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from llm_bawt.approval_mcp_store import _SENTINEL_IDENTITIES
-from llm_bawt.approval_models import BOT_RESOLVER_PREFIX
+from llm_bawt.approvals.mcp_store import _SENTINEL_IDENTITIES
+from llm_bawt.approvals.models import BOT_RESOLVER_PREFIX
 from llm_bawt.memory import guidance, guidance_view
 from llm_bawt.memory.guidance_run import resolve_protected
 from llm_bawt.service import state_events

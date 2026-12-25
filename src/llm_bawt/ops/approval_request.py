@@ -5,7 +5,7 @@ import json
 
 from agent_bridge.approval import derive_subject
 
-from ..approval_ops_supersede import singleton_target
+from ..approvals.ops_supersede import singleton_target
 from .approval_prompt import approval_text
 from .approved_admission import ops_run_arguments_valid
 from .gpu_guard import snapshot_handoff_only

@@ -18,8 +18,8 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from .approval_events import append_approval_transition
-from .approval_models import (
+from .events import append_approval_transition
+from .models import (
     ApprovalPersistError,
     KIND_ORCHESTRATION,
     REQ_PENDING,

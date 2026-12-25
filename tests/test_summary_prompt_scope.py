@@ -14,7 +14,7 @@ from llm_bawt.memory.summarization import (
     summarize_session_with_client,
 )
 from llm_bawt.memory.summarization_batch import summarize_sessions_with_client
-from llm_bawt.prompt_registry import (
+from llm_bawt.prompts.registry import (
     PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
 )
 from llm_bawt.service.routes import prompts
@@ -33,7 +33,7 @@ def resolver(monkeypatch):
     result = PromptResolver.__new__(PromptResolver)
     result.store = store
     result.config = None
-    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", lambda cfg: result)
+    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", lambda cfg: result)
     monkeypatch.setattr("llm_bawt.memory.summarization_batch.PromptResolver", lambda cfg: result)
     monkeypatch.setattr(prompts, "PromptResolver", lambda cfg: result)
     monkeypatch.setattr(prompts, "get_service", lambda: SimpleNamespace(config=None))

@@ -12,8 +12,8 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from .prompt_template_text import extract_placeholders, render_template
+from .definitions import DEFAULT_PROMPT_DEFINITIONS
+from .template_text import extract_placeholders, render_template
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def prompt_text(
     Raises ``LookupError`` for a key the code doesn't register, even when an old
     row for it exists, and when the shipped text itself lacks a required slot.
     """
-    from . import prompt_registry
+    from . import registry as prompt_registry
 
     body = None
     if key in DEFAULT_PROMPT_DEFINITIONS:

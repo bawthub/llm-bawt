@@ -19,7 +19,7 @@ from sqlalchemy import text
 from ..delivery.notice import send_system_notice, with_facts
 from ..delivery.record import DeliveryRecord
 from ..delivery.steer_only import NOT_NEEDED_PREFIX
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from . import prompts
 from .evidence import EVENT_KIND
 from .rules import card_key, owner, waits_on

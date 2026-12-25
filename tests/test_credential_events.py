@@ -54,7 +54,7 @@ def test_audit_failure_never_raises(monkeypatch):
 def test_undelivered_alert_rearms(monkeypatch):
     import asyncio as _asyncio
 
-    from llm_bawt import house_fallback
+    from llm_bawt.houses import fallback as house_fallback
 
     monkeypatch.setattr(credential_events, "_alerted", {"codex"})
 

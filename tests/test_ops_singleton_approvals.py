@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from llm_bawt.approval_models import (
+from llm_bawt.approvals.models import (
     ApprovalDuplicatePending, CONT_PENDING, EXEC_SKIPPED, REQ_APPROVED, REQ_PENDING,
     REQ_SUPERSEDED,
 )
-from llm_bawt.approval_ops_supersede import singleton_target
+from llm_bawt.approvals.ops_supersede import singleton_target
 from tests.test_approval_mcp_state import _mcp_req, _store
 
 
@@ -144,15 +144,15 @@ def test_superseded_outbox_result_repairs_original_tool_card():
     old = store.get_request("singleton-1")
     assert _admission_card_result(old)["superseded_by"] == "singleton-2"
     assert old.id in [row.id for row in store.find_pending_continuations()]
-    from llm_bawt.approval_ops_supersede import superseded_by
+    from llm_bawt.approvals.ops_supersede import superseded_by
 
     assert [row.id for row in superseded_by(store, "singleton-2")] == [old.id]
     assert superseded_by(store, "not-the-successor") == []
 
 
 def test_failed_new_insert_rolls_back_its_supersession(monkeypatch):
-    from llm_bawt import approval_ops_supersede as replacements
-    from llm_bawt.approval_models import ApprovalPersistError
+    from llm_bawt.approvals import ops_supersede as replacements
+    from llm_bawt.approvals.models import ApprovalPersistError
 
     store = _store()
     record(store, 1)

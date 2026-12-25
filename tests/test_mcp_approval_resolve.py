@@ -10,16 +10,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.approval_policies import (
-    EXEC_FAILED,
-    EXEC_PENDING,
-    EXEC_SKIPPED,
-    EXEC_SUCCEEDED,
-    REQ_APPROVED,
-    REQ_DENIED,
-    ToolApprovalPolicyStore,
-    ToolApprovalRequest,
+from llm_bawt.approvals.models import (
+    EXEC_FAILED, EXEC_PENDING, EXEC_SKIPPED, EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalRequest,
 )
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.service_auth import require_service_token

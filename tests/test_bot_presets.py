@@ -74,7 +74,7 @@ def test_shipped_catalog_loads_against_shipped_role_prompts():
     assert stock.presets
     assert all(preset.ref == f"stock/{preset.slug}" for preset in stock.presets)
     assert not bp.recommended_refs([stock])
-    from llm_bawt.prompt_synced_defaults import SYNCED_DIR
+    from llm_bawt.prompts.synced_defaults import SYNCED_DIR
     from llm_bawt.seeding.setup_role_dependencies import portable_role_prompt_keys
 
     shipped = portable_role_prompt_keys(SYNCED_DIR)
@@ -84,7 +84,7 @@ def test_shipped_catalog_loads_against_shipped_role_prompts():
 
 
 def test_packaged_catalog_rejects_missing_role_prompt(tmp_path, monkeypatch):
-    from llm_bawt import prompt_synced_defaults
+    from llm_bawt.prompts import synced_defaults as prompt_synced_defaults
 
     target = tmp_path / "setup_catalog.json"
     prompt_dir = tmp_path / "prompt_defaults"

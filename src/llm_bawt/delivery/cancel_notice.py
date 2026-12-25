@@ -160,6 +160,6 @@ def excerpt(message: str | None) -> str:
 
 def notice_text(bot_id: str, variables: dict[str, Any], *, started: bool = False) -> str:
     """The live sender notice."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(STARTED_PROMPT_KEY if started else PROMPT_KEY, bot_id, variables)

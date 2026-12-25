@@ -218,7 +218,7 @@ def test_require_commits_before_publish_and_returns_pending(capability):
 
 
 def test_singleton_projects_committed_superseded_cards_before_publishing_new_card(capability, monkeypatch):
-    from llm_bawt import approval_ops_supersede
+    from llm_bawt.approvals import ops_supersede as approval_ops_supersede
     from llm_bawt.service import approval_resolution
     from tests.test_ops_singleton_approvals import snapshot
 

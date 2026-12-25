@@ -266,7 +266,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
     round trip, allowed only for a profile created within
     ``THROWAWAY_MAX_AGE_HOURS``, checked under the same locks.
     """
-    from .prompt_purge import PromptPurgeGuard
+    from .prompts.purge import PromptPurgeGuard
 
     conn = raw.execution_options(isolation_level="REPEATABLE READ")
     with conn.begin():

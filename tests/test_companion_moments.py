@@ -11,8 +11,8 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.clients.usage_hook import finish_reason, report_usage
 from llm_bawt.memory import companion_moments as cm
 from tests.message_schema_fixture import create_companion_tables
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.prompt_template_text import render_template
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.template_text import render_template
 
 LOSS = {"what": "They told me their dad died in March after a long illness.", "kind": "loss",
         "when_happened": "2026-03-14", "significance": 9, "valence": -0.9, "arousal": 0.6,
@@ -150,8 +150,8 @@ class _Client:
 
 def test_an_unusable_reply_is_asked_again_once_and_logged_without_its_text(monkeypatch, caplog):
     """TASK-4051: a reply cut off mid-JSON stopped the whole pass until the next run."""
-    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver.render", lambda self, **kw: "prompt")
-    monkeypatch.setattr("llm_bawt.prompt_text.prompt_text", lambda *a, **kw: "system")
+    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver.render", lambda self, **kw: "prompt")
+    monkeypatch.setattr("llm_bawt.prompts.text.prompt_text", lambda *a, **kw: "system")
     cut, good = '{"moments": [{"what": "private wor', '{"moments": []}'
 
     def ask(*replies):

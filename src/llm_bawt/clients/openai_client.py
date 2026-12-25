@@ -17,7 +17,7 @@ from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
 from ..openrouter_models import job_effort
-from ..prompt_text import system_message
+from ..prompts.text import system_message
 from ..tools.formats.dsml import (
     START_RE as DSML_START_RE,
     held_suffix_start as dsml_held_suffix_start,

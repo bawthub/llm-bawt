@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 
-from ..approval_models import (
+from ..approvals.models import (
     OPS_RUN_TOOL,
     ApprovalPersistError,
     ExecutionDeadlinePassed,

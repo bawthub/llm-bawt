@@ -402,7 +402,7 @@ class ApprovalAwareFastMCP(MCPServer):
 
         if outcome.get("created"):
             if outcome.get("singleton"):
-                from ..approval_ops_supersede import superseded_by
+                from ..approvals.ops_supersede import superseded_by
                 from ..service.approval_resolution import resolve_mcp_card
 
                 store = self._approval_store()

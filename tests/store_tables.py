@@ -8,7 +8,7 @@ from llm_bawt import content_provenance, system_events
 from llm_bawt.bawthub_auth import secret_store
 from llm_bawt.integrations import home_audio_store, notify_store
 from llm_bawt.playground.store import metadata as playground_metadata
-from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
+from llm_bawt.prompts.registry import PromptTemplate, PromptTemplateVersion
 from llm_bawt.utils.schema import ensure_relations
 
 STORES = (system_events, content_provenance, secret_store, notify_store, home_audio_store)

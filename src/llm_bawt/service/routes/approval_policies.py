@@ -16,10 +16,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from agent_bridge.approval import _tool_tail, derive_subject, evaluate
-from ...approval_validation import candidate_policy
-from ...approval_mcp_store import _SENTINEL_IDENTITIES
+from ...approvals.validation import candidate_policy
+from ...approvals.mcp_store import _SENTINEL_IDENTITIES
 from ...sessions.approval_events import publish_approval_resolved
-from ...approval_policies import ApprovalStoreUnavailable, CONT_DELIVERED, CONT_PENDING, CONT_DISPATCHING
+from ...approvals.models import (
+    ApprovalStoreUnavailable, BOT_RESOLVER_PREFIX, CONT_DELIVERED, CONT_DISPATCHING, CONT_PENDING, KIND_MCP,
+    KIND_ORCHESTRATION, REQ_APPROVED, REQ_CANCELLED, REQ_DENIED, REQ_RESPONDED,
+)
 
 from ..approval_continuations import (
     build_continuation_prompt,
@@ -30,15 +33,6 @@ from ..dependencies import (
     get_service,
     get_tool_approval_policy_store,
     get_turn_log_store,
-)
-from ...approval_policies import (
-    KIND_MCP,
-    KIND_ORCHESTRATION,
-    REQ_APPROVED,
-    REQ_CANCELLED,
-    REQ_DENIED,
-    REQ_RESPONDED,
-    BOT_RESOLVER_PREFIX,
 )
 from ..approval_resolution import _stored_mcp_resolution, approval_subscriber, resolve_mcp_card
 

@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..approval_models import KIND_MCP, REQ_APPROVED
+from ..approvals.models import KIND_MCP, REQ_APPROVED
 from .executor import ExecutorError, ReconcileResult
 from . import tenant_pins
 from .github_workflow import GitHubWorkflowError, GitHubWorkflowGateway

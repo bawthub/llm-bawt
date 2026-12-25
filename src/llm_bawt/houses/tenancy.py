@@ -14,7 +14,7 @@ may take which house:
   no send on its stream unread or unacked (a released bot's work finishes where
   it was sent). Anything else is refused; there is no force path.
 * Recycling an emptied house rechecks for tenants and sets its marker under the
-  same lock (:func:`llm_bawt.house_lease.request_recycle`), so a claim either
+  same lock (:func:`llm_bawt.houses.lease.request_recycle`), so a claim either
   lands first and the recycle is skipped, or sees ``recycling`` and is refused.
 * A bot already housed elsewhere is refused (``already_housed``) and keeps its
   house: it moves out first, so a failed move never strands it.
@@ -279,7 +279,7 @@ def _backend(row: Any) -> str:
 
 
 def _private_bots(store: Any) -> frozenset[str]:
-    from .bot_tags import BotTags
+    from ..bot_tags import BotTags
 
     return BotTags(store.engine).snapshot().private_bots  # unavailable: everyone private
 
@@ -292,7 +292,7 @@ def list_houses(store: Any, slug: str, read_state: StateReader,
     state = read_state()
     with store.engine.connect() as conn:
         tenants = _tenants(conn)
-        from .house_retirement import reservations
+        from .retirement import reservations
         state = replace(state, retiring=frozenset(reservations(conn)))
     hidden = _private_bots(store) if private_bots is None else private_bots
     houses = []
@@ -353,7 +353,7 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader) -
                 "already_housed", f"you live in {current}; move out first", house=current)
         tenants = _tenants(conn)
         state = read_state()
-        from .house_retirement import reservations
+        from .retirement import reservations
         state = replace(state, retiring=frozenset(reservations(conn)))
         if state.pool is None:
             raise HouseMoveRefused("no_pool", "no house pool is configured; nothing to move into",

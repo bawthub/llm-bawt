@@ -10,9 +10,9 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from llm_bawt.prompt_promotion import validate_promotion_item
-from llm_bawt.prompt_sync import _fetch_selected, classify, drift_report, export_report, is_following, main
-from llm_bawt.prompt_template_text import extract_placeholders, render_template
+from llm_bawt.prompts.promotion import validate_promotion_item
+from llm_bawt.prompts.sync import _fetch_selected, classify, drift_report, export_report, is_following, main
+from llm_bawt.prompts.template_text import extract_placeholders, render_template
 
 
 def item(key="portable.example", body="Use {topic}.", **changes):

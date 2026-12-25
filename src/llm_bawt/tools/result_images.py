@@ -14,7 +14,7 @@ import binascii
 import logging
 import re
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 if TYPE_CHECKING:
     from ..models.message import Message

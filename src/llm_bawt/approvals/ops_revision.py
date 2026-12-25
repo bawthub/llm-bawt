@@ -4,14 +4,14 @@ import json
 from sqlalchemy import inspect, update
 from sqlmodel import select
 
-from .approval_events import append_approval_transition
-from .approval_mcp_store import _continuation_id
-from .approval_models import (
+from .events import append_approval_transition
+from .mcp_store import _continuation_id
+from .models import (
     CONT_NOT_NEEDED, CONT_PENDING, EXEC_FAILED, KIND_MCP, REQ_PENDING,
     REQ_SUPERSEDED, ToolApprovalRequest, _utcnow,
 )
-from .ops.operation_revision import changed_reason
-from .utils.commit_wake import notify_in_transaction
+from ..ops.operation_revision import changed_reason
+from ..utils.commit_wake import notify_in_transaction
 
 
 def invalidate_request(session, row, operation, events=None):

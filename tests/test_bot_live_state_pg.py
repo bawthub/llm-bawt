@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def rig():
     from types import SimpleNamespace
 
-    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 

@@ -11,9 +11,12 @@ import json
 import logging
 from datetime import timedelta
 from uuid import NAMESPACE_URL, uuid5
-from ..approval_policies import KIND_HARNESS, KIND_MCP, REQ_APPROVED, REQ_DENIED, REQ_CANCELLED, REQ_RESPONDED, CONT_DISPATCHING
-from ..approval_models import CONT_DELIVERED, CONT_FAILED, CONTINUATION_LEASE_SECONDS, OPS_RUN_TOOL, REQ_SUPERSEDED, _as_aware_utc, _utcnow, is_approved_ops_run
-from ..approval_request_store import _continuation_id
+from ..approvals.models import (
+    CONTINUATION_LEASE_SECONDS, CONT_DELIVERED, CONT_DISPATCHING, CONT_FAILED, KIND_HARNESS, KIND_MCP,
+    OPS_RUN_TOOL, REQ_APPROVED, REQ_CANCELLED, REQ_DENIED, REQ_RESPONDED, REQ_SUPERSEDED, _as_aware_utc,
+    _utcnow, is_approved_ops_run,
+)
+from ..approvals.request_store import _continuation_id
 from ..delivery.retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
 from ..sessions.persistence import is_private_session
@@ -39,7 +42,7 @@ def _continuation_guidance(
     key: str, bot_id: str | None = None, *, variables: dict[str, Any] | None = None,
 ) -> str:
     """Resolve editable instructions at delivery, never from a module constant."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(key, bot_id, variables or {})
 

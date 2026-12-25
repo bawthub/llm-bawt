@@ -31,7 +31,7 @@ from claude_code_bridge.active_run import (
     STEER_INTERRUPTED_TOOL_RESULT,
     ClaudeActiveRun,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 DEFAULT_QUIESCE_REQUEST = shipped_body("ops.quiesce_request")
 

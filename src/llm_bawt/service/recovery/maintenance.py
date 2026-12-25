@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 from sqlmodel import Session, select
 
-from ...approval_models import (
+from ...approvals.models import (
     CONT_DISPATCHING,
     CONT_FAILED,
     CONT_SUPPRESSED,

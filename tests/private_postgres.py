@@ -257,7 +257,7 @@ def _start_from_template(socket: Path, name: str, template: str) -> None:
 def private_app_pg(private_pg, private_module_db, migrated_template):
     """Select the module's private DB, verify identity, then start it like the app:
     migrated to head first, then each store's own bootstrap."""
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
     from llm_bawt.memory import storage as mcp_storage
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.service.turn_logs import TurnLogStore

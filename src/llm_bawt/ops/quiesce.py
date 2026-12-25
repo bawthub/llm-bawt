@@ -52,7 +52,7 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import text
 
 from ..delivery.settle import CANCELLED, settle_where
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..system_events import SystemEventEmitter
 from ..delivery.turn_admission import activate_hold
 from ..delivery.turn_gates import (GateScope, GateSpec, extend_gate, gate_drain_status,

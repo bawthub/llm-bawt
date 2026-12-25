@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 log = logging.getLogger(__name__)
 

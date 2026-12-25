@@ -14,7 +14,7 @@ from PIL import Image
 from llm_bawt.media import captioner, model_captioner
 from llm_bawt.media.serializers import asset_row_to_attachment_dict, build_agent_image_manifest
 from llm_bawt.memory import image_captions
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.service.maintenance_health import maintenance_health
 from tests.service_stub import ServiceStub

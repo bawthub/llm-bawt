@@ -13,7 +13,7 @@ from sqlmodel import Session as SqlSession, SQLModel, create_engine
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.approval_ops import ClaudeApprovalMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
 from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat

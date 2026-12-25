@@ -9,7 +9,7 @@ from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import companion_modules as mods
 from llm_bawt.memory.companion_recall import Offer
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
 
 def _offer(reasons, kind="joy", sensitivity="normal"):

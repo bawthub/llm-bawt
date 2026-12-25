@@ -12,7 +12,7 @@ import time
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 from .mcp_inventory import render_tool_context
 

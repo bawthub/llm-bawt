@@ -180,7 +180,7 @@ def _prompt_key_conflicts(key: str | None):
 @contextmanager
 def _instruction_key_conflicts(slug: str):
     """Another writer took the allocated key: refuse rather than overwrite its prompt."""
-    from ..prompt_registry import PromptKeyTaken
+    from ..prompts.registry import PromptKeyTaken
 
     try:
         yield
@@ -345,7 +345,7 @@ class BotTagStore:
     def _stage_instructions(session, key: str, body: str, slug: str, name: str,
                             updated_by: str | None, *, create_only: bool) -> None:
         """Stage a role's prompt row in the caller's transaction."""
-        from ..prompt_registry import stage_prompt_upsert
+        from ..prompts.registry import stage_prompt_upsert
 
         stage_prompt_upsert(
             session, key=key, body=body, scope_type="global",

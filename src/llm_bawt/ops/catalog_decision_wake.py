@@ -24,7 +24,7 @@ from sqlalchemy import text
 from ..delivery.notice import send_system_notice, with_facts
 from ..turn_task import resolve_turn_tasks
 from .catalog_proposals import PENDING
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 

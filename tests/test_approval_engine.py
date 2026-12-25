@@ -483,7 +483,7 @@ def test_ambiguous_or_executable_heredocs_are_never_trimmed():
 
 
 def _starter_policy(category: str) -> ApprovalPolicy:
-    from llm_bawt.approval_defaults import _DEFAULT_POLICIES
+    from llm_bawt.approvals.defaults import _DEFAULT_POLICIES
 
     row = next(row for row in _DEFAULT_POLICIES if row["category"] == category)
     return ApprovalPolicy.from_dict({"id": f"starter-{category}", **row})

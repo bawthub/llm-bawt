@@ -21,7 +21,7 @@ from sqlalchemy import bindparam, text
 from ..delivery.turn_admission import SIDE_LANE, classify_target
 from ..utils.bot_lock import lock_target
 from ..utils.temporal import iso_utc
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +338,7 @@ def with_side_notice(note: str | None, binding: Mapping[str, Any] | None,
 
 
 def render_side_notice(bot_id: str | None) -> str:
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(SIDE_NOTICE_KEY, bot_id, {})
 

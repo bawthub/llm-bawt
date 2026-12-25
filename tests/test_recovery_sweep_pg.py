@@ -20,7 +20,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 @pytest.fixture(autouse=True)
 def approvals(delivery_store):  # noqa: F811
     """Bootstraps every table the sweep reads, as the app does at startup."""
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.ops.store import OpsStore
 
     store, _, _ = delivery_store

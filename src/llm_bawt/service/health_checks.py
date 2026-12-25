@@ -207,8 +207,8 @@ PROMPT_DRIFT_STALE_SECONDS = 48 * 3600
 
 def check_prompt_sync(config: Any, now: datetime | None = None) -> dict:
     """Managed default lag only; intentional tenant overrides are not failures."""
-    from ..prompt_registry import PromptResolver
-    from ..prompt_sync import is_following
+    from ..prompts.registry import PromptResolver
+    from ..prompts.sync import is_following
 
     resolver = PromptResolver(config)
     if resolver.store.engine is None:

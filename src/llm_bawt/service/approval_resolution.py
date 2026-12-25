@@ -11,23 +11,10 @@ from fastapi import HTTPException
 from mcp.types import CallToolResult
 
 from ..agent_backends.agent_bridge import get_agent_subscriber
-from ..approval_policies import (
-    CONT_DELIVERED,
-    CONT_DISPATCHING,
-    CONT_PENDING,
-    EXEC_FAILED,
-    EXEC_SKIPPED,
-    EXEC_SUCCEEDED,
-    KIND_MCP,
-    REQ_APPROVED,
-    REQ_CANCELLED,
-    REQ_DENIED,
-    REQ_PENDING,
-    REQ_RESPONDED,
-    RESOLVED_VIA_USER,
-    awaits_ops_admission,
-    decode_stored_mcp_result,
-    is_approved_ops_run,
+from ..approvals.models import (
+    CONT_DELIVERED, CONT_DISPATCHING, CONT_PENDING, EXEC_FAILED, EXEC_SKIPPED, EXEC_SUCCEEDED, KIND_MCP,
+    REQ_APPROVED, REQ_CANCELLED, REQ_DENIED, REQ_PENDING, REQ_RESPONDED, RESOLVED_VIA_USER,
+    awaits_ops_admission, decode_stored_mcp_result, is_approved_ops_run,
 )
 from ..mcp_server import registry as mcp_registry
 from ..mcp_server.approval_interceptor import ApprovedCallerContext

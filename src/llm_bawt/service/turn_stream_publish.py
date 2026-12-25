@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from ..approval_policies import ApprovalPersistError
+from ..approvals.models import ApprovalPersistError
 from ..media.assets import MediaAssetStore
 from ..media.serializers import enrich_attachments_for_messages
 from ..utils.error_text import StoreUnavailable

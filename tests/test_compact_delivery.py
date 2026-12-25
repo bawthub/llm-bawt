@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route

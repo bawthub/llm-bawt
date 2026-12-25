@@ -93,7 +93,7 @@ class BridgeDownAlert:
 async def run_bridge_down_alert(config) -> str:
     """App lifespan loop; cancelled at shutdown."""
     from ..default_user import default_user_id
-    from ..house_fallback import push_system_notice
+    from ..houses.fallback import push_system_notice
     from ..utils.background_loops import this_loop
 
     base = (getattr(config, "WORKSPACE_BRIDGE_URL", "") or "").rstrip("/")

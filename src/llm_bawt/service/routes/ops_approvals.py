@@ -32,7 +32,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...approval_models import BOT_RESOLVER_PREFIX, REQ_PENDING, RESOLVED_VIA_BOT_GRANT, RESOLVED_VIA_REQUESTER
+from ...approvals.models import BOT_RESOLVER_PREFIX, REQ_PENDING, RESOLVED_VIA_BOT_GRANT, RESOLVED_VIA_REQUESTER
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
     TaskTurnContext,

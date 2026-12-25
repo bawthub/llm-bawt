@@ -403,8 +403,8 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
     """
     from ..clients.usage_hook import last_finish_reason
     from ..models.message import Message
-    from ..prompt_registry import PromptResolver
-    from ..prompt_text import prompt_text
+    from ..prompts.registry import PromptResolver
+    from ..prompts.text import prompt_text
 
     prompt = PromptResolver(config).render(
         key=PROMPT_KEY, variables={"today": told_on.isoformat(), "conversation": transcript,

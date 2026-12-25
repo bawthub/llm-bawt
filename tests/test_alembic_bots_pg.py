@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_tags.catalog import STARTER_ROLES
-from llm_bawt.house_retirement import RESERVATIONS
+from llm_bawt.houses.retirement import RESERVATIONS
 from llm_bawt.runtime_settings import BotProfile
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401

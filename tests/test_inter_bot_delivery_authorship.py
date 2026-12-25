@@ -11,7 +11,7 @@ from llm_bawt.delivery.reply_channel import (
     append_request_reply_channel_note, delivery_reply_channel_note, request_reply_channel_note,
     resolve_reply_channel_note,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.routes.inter_bot_deliveries import (
     DeliveryCreate, _format_delivery_message, create_delivery,
@@ -115,7 +115,7 @@ def test_waited_delivery_from_an_inactive_sender_drops_the_follow_up(monkeypatch
 
 def test_waited_no_return_note_is_resolved_from_the_registry(monkeypatch) -> None:
     resolver = _Resolver("[Custom no-return]")
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
     monkeypatch.setattr("llm_bawt.bot_tags.BotTags", _tags(vex=["inactive"]))
     assert delivery_reply_channel_note(_record("waited")) == "[Custom no-return]"
     assert resolver.calls == [("inter_bot.reply_channel.waited_no_return", "bot", "loopy")]
@@ -198,7 +198,7 @@ class _Resolver:
 
 def test_reply_channel_note_is_resolved_from_the_registry_per_target(monkeypatch) -> None:
     resolver = _Resolver("[Custom: reply to {sender_bot_id}; keep {\"json\": 1}]")
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
 
     note = delivery_reply_channel_note(_record("waited"))
 
@@ -208,13 +208,13 @@ def test_reply_channel_note_is_resolved_from_the_registry_per_target(monkeypatch
 
 @pytest.mark.parametrize("resolver", [_Resolver(body="   "), _Resolver(error=RuntimeError("db down"))])
 def test_blank_or_failed_registry_falls_back_to_seed_note(monkeypatch, resolver) -> None:
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
     note = resolve_reply_channel_note("async", sender_bot_id="vex", target_bot_id="loopy")
     assert note == DEFAULT_REPLY_CHANNEL_ASYNC.replace("{sender_bot_id}", "vex")
 
 
 def test_reply_channel_keys_are_registered_with_seed_bodies() -> None:
-    from llm_bawt.prompt_registry import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.registry import DEFAULT_PROMPT_DEFINITIONS
 
     waited = DEFAULT_PROMPT_DEFINITIONS["inter_bot.reply_channel.waited"]
     async_ = DEFAULT_PROMPT_DEFINITIONS["inter_bot.reply_channel.async"]

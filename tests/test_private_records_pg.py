@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from llm_bawt.approval_models import ToolApprovalRequest
+from llm_bawt.approvals.models import ToolApprovalRequest
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.sessions import private_records, private_streams

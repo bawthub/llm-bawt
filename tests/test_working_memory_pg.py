@@ -42,7 +42,7 @@ from llm_bawt.working_memory.notice import prepare_notice
 from llm_bawt.working_memory.render import render_section
 from llm_bawt.working_memory.service import WorkingMemoryService
 from llm_bawt.working_memory.store import Actor
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bot_tag_fixtures import PRIVATE_MODES, make_private
 from tests.service_stub import ServiceStub
 

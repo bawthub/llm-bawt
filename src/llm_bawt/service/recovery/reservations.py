@@ -32,7 +32,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
-from ...approval_models import CONT_DISPATCHING, CONTINUATION_LEASE_SECONDS
+from ...approvals.models import CONT_DISPATCHING, CONTINUATION_LEASE_SECONDS
 from ...delivery.turn_admission import release_reservation, requeue_stale_reservation
 from ...utils.bot_lock import lock_target
 from ..turn_terminal_reservations import interrupt_protocol_reservation

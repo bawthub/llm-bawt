@@ -16,7 +16,7 @@ import os
 from urllib.parse import urlsplit
 
 from ..media.serializers import public_origin
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 

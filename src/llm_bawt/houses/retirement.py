@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlalchemy import Column, MetaData, String, Table, select
 
-from .bot_profile_changes import ProfileWriteConflict
+from ..bot_profile_changes import ProfileWriteConflict
 
 _metadata = MetaData()
 RESERVATIONS = Table(
@@ -27,7 +27,7 @@ def reservations(conn: Any) -> dict[str, str]:
 
 
 def assert_assignable(conn: Any, house: str | None, slug: str) -> None:
-    """Call only under house_tenancy's assignment lock, before any write."""
+    """Call only under tenancy's assignment lock, before any write."""
     from agent_bridge.houses import normalize_house
     house = normalize_house(house)
     if house and house in reservations(conn):

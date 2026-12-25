@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from .approval_models import REQ_APPROVED, REQ_PENDING, ToolApprovalRequest
-from .system_events import SystemEventEmitter
+from .models import REQ_APPROVED, REQ_PENDING, ToolApprovalRequest
+from ..system_events import SystemEventEmitter
 
 
 def append_approval_transition(emitter: SystemEventEmitter | None, conn,

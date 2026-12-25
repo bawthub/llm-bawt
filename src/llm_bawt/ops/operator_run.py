@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ..approval_models import KIND_ORCHESTRATION, REQ_APPROVED, RESOLVED_VIA_USER
+from ..approvals.models import KIND_ORCHESTRATION, REQ_APPROVED, RESOLVED_VIA_USER
 from .gpu_guard import snapshot_handoff_only
 from .actions import for_operation
 from .service import APPROVAL_REQUIRED, OpsDispatchError

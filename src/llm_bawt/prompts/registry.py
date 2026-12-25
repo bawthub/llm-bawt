@@ -18,19 +18,19 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Field, SQLModel, Session, select
 
 # Re-exported for existing importers; the catalog lives in prompt_definitions.
-from .prompt_definitions import (  # noqa: F401
+from .definitions import (  # noqa: F401
     COMPACT_SUMMARY_KEY,
     DEFAULT_PROMPT_DEFINITIONS,
     PromptDefinition,
 )
-from .prompt_sync import (
+from .sync import (
     DEFAULT_MODE_KEY, DEFAULT_SHA_KEY, OVERRIDE, SEED_ACTOR, SYNC_ACTOR,
     SYNC_METADATA_KEY, is_following, prompt_provenance,
 )
-from .prompt_synced_defaults import body_sha256
-from .prompt_template_text import extract_placeholders, render_template  # noqa: F401
-from .utils.config import Config
-from .utils.database_store import DatabaseStore
+from .synced_defaults import body_sha256
+from .template_text import extract_placeholders, render_template  # noqa: F401
+from ..utils.config import Config
+from ..utils.database_store import DatabaseStore
 
 logger = logging.getLogger(__name__)
 

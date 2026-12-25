@@ -9,12 +9,12 @@ from typing import Any
 from sqlalchemy import func, inspect, update
 from sqlmodel import Session, select
 
-from .approval_events import append_approval_transition
-from .approval_mcp_store import McpApprovalStoreMixin
-from .approval_ops_revision import invalidate_request
-from .utils.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
-from .approval_orchestration_store import OrchestrationApprovalStoreMixin
-from .approval_models import (
+from .events import append_approval_transition
+from .mcp_store import McpApprovalStoreMixin
+from .ops_revision import invalidate_request
+from ..utils.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
+from .orchestration_store import OrchestrationApprovalStoreMixin
+from .models import (
     ApprovalPersistError,
     ApprovalStoreUnavailable,
     CONT_DISPATCHING,
@@ -178,7 +178,7 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
                 # Admission still validates the snapshot before any job is created.
                 if (row is not None and row.status == REQ_PENDING and row.tool_name == "ops_run"
                         and inspect(session.connection()).has_table("ops_operations")):
-                    from .ops.models import OpsOperation
+                    from ..ops.models import OpsOperation
 
                     try:
                         slug = json.loads(row.operations_snapshot_json or "null")["operation"]["slug"]

@@ -9,7 +9,7 @@ owned by the `agent_bridge` house router.
 ## Moving in and out
 
 A bot moves itself with the `self_house` MCP tool (`/v1/houses/self`, signed
-turn only, no bot argument; rules in `llm_bawt/house_tenancy.py`):
+turn only, no bot argument; rules in `llm_bawt/houses/tenancy.py`):
 
 - `list`: the configured pool (`BAWT_HOUSE_POOL_FILE`, this deployment's pool
   file mounted read-only) plus any house holding a lease or tenant, their

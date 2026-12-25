@@ -64,7 +64,7 @@ def _persona(conn, persona_id: int | None) -> dict | None:
 
 
 def _template(key: str, bot_id: str) -> str:
-    from .prompt_registry import get_prompt_resolver
+    from .prompts.registry import get_prompt_resolver
 
     resolved = get_prompt_resolver().resolve(key, scope_type="bot", scope_id=bot_id)
     return str(resolved.body or "") if resolved is not None else ""

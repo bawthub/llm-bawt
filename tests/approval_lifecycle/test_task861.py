@@ -12,11 +12,11 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import (
-    ApprovalPersistError, ApprovalStoreUnavailable, CONT_DELIVERED, CONT_DISPATCHING,
-    CONT_NOT_NEEDED, CONT_PENDING, EXEC_FAILED, EXEC_SUCCEEDED,
-    REQ_APPROVED, REQ_DENIED, ToolApprovalPolicyStore, ToolApprovalRequest,
+from llm_bawt.approvals.models import (
+    ApprovalPersistError, ApprovalStoreUnavailable, CONT_DELIVERED, CONT_DISPATCHING, CONT_NOT_NEEDED,
+    CONT_PENDING, EXEC_FAILED, EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalRequest,
 )
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.service import approval_continuations as continuations

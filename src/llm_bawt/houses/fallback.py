@@ -20,12 +20,12 @@ async def push_system_notice(*, bot_id: str, user_id: str | None, title: str, me
     import httpx
     from agent_bridge.shared_tls import shared_tls
 
-    from .integrations import notify as notify_module
-    from .integrations import notify_bell
-    from .integrations.notify import Notifier
-    from .integrations.notify_store import NotifyStore
-    from .utils.config import Config
-    from .utils.db import get_shared_engine
+    from ..integrations import notify as notify_module
+    from ..integrations import notify_bell
+    from ..integrations.notify import Notifier
+    from ..integrations.notify_store import NotifyStore
+    from ..utils.config import Config
+    from ..utils.db import get_shared_engine
 
     config = Config()
     store = await asyncio.to_thread(lambda: NotifyStore(get_shared_engine(config)))

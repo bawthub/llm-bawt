@@ -40,7 +40,7 @@ from ..bawthub_auth.task_api import API_PREFIX, task_api_url
 from ..bot_tags.capabilities import COORDINATE as COORDINATOR_CAPABILITY
 from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts

@@ -419,10 +419,10 @@ def test_the_receipt_outbox_is_off_without_a_database_or_a_postgres_ops_store(mo
 
 
 def test_the_end_turn_instructions_are_registry_prompts_with_seed_fallbacks(monkeypatch):
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
     from llm_bawt.ops import quiesce_prompts as qp
-    from llm_bawt.prompt_synced_defaults import shipped_body
-    from llm_bawt.prompt_text import prompt_text
+    from llm_bawt.prompts.synced_defaults import shipped_body
+    from llm_bawt.prompts.text import prompt_text
 
     for key in (qp.END_TURN_NEW_TURN_KEY, qp.END_TURN_NO_RECEIPT_KEY):
         seen = []
@@ -438,9 +438,9 @@ def test_the_end_turn_instructions_are_registry_prompts_with_seed_fallbacks(monk
 
 
 def test_the_receipt_prefix_is_a_registry_prompt_with_a_seed_fallback(monkeypatch):
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
     from llm_bawt.ops.receipt_callback import receipt_prompt
-    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompts.synced_defaults import shipped_body
 
     DEFAULT_QUIESCE_RECEIPT = shipped_body("ops.quiesce_receipt")
 

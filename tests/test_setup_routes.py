@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 from agent_bridge.ping import BridgeReadiness
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
@@ -77,7 +77,7 @@ def test_first_bot_defaults_prompt_comes_from_the_registry():
     service = _service()
     with (
         patch.object(setup_routes, "get_service", return_value=service),
-        patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver) as get_resolver,
+        patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=resolver) as get_resolver,
     ):
         response = _client().get("/v1/setup/first-bot")
 
@@ -98,7 +98,7 @@ def test_first_bot_defaults_use_the_shipped_prompt_without_a_saved_one():
     resolver.resolve.return_value = None
     with (
         patch.object(setup_routes, "get_service", return_value=_service()),
-        patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver),
+        patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=resolver),
     ):
         response = _client().get("/v1/setup/first-bot")
     assert response.status_code == 200
@@ -118,7 +118,7 @@ def test_wizard_keeps_no_route_table_or_model_writer_of_its_own():
 def test_first_agent_prompt_is_registered_with_an_owner_neutral_agent_default():
     # Operator identities are covered by the gate's general-use scan of the
     # prompt file; this test only pins the registration and fleet-neutral body.
-    from llm_bawt.prompt_registry import PromptResolver
+    from llm_bawt.prompts.registry import PromptResolver
 
     definition = PromptResolver.definition_for("setup.first_agent_prompt")
     assert definition is not None and definition.category == "setup"

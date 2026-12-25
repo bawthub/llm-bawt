@@ -32,7 +32,7 @@ def recipients(snapshot: dict) -> list[str]:
 def failed_notice(snapshot: dict, run_id: str, state: str, error: str | None,
                   recipient: str) -> str:
     """The notice body for one recipient of a failed wake-up."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     prompt = str(snapshot.get("prompt") or "")
     facts = {

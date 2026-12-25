@@ -29,7 +29,7 @@ def chain(private_app_pg):
     engine = deliveries.engine
     OpsStore(private_app_pg)
     create_scheduler_tables(engine)
-    from llm_bawt.approval_models import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     ToolApprovalRequest.__table__.create(engine, checkfirst=True)
     tag = uuid.uuid4().hex[:10]
@@ -243,7 +243,7 @@ def test_a_protected_owner_is_left_alone(chain):
 def test_a_pending_approval_chains_the_card_and_its_dropped_result_wakes_the_idle_requester(chain):
     """An approval that resolves after its requester's turn ended, whose result
     steer is then dropped (``not_needed:no_active_run``), must not strand the card."""
-    from llm_bawt.approval_models import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
     from llm_bawt.bot_identities import SYSTEM_BOT_ID
     from llm_bawt.message_authorship import AuthorReference
     from llm_bawt.task_chain.schema import EPOCH_EVENT

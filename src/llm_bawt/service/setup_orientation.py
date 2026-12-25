@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ..bot_identities import SYSTEM_BOT_ID
 from ..memory.postgresql import _sanitize_table_name
 from ..message_authorship import AuthorReference, SETUP_ORIENTATION_AUTHOR_ID
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from .dependencies import get_runtime_settings_store
 
 PROMPT_KEY = "setup.first_chat"

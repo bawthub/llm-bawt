@@ -95,7 +95,7 @@ def test_exposure_api_uses_only_signed_identity_and_does_not_accept_taint_flags(
 def test_tool_context_names_the_harness_tool_prefix():
     # TASK-3475: the block tells the agent the real prefix behind `<mcp>`.
     from agent_bridge.mcp_inventory import BAWTHUB_SERVER, render_tool_context, tool_prefix
-    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompts.synced_defaults import shipped_body
 
     MCP_TOOL_CONTEXT_TEMPLATE = shipped_body("agents.mcp_tool_context_template")
 

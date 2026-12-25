@@ -30,7 +30,7 @@ from typing import Any
 from sqlalchemy import text
 
 from ..delivery.notice import send_system_notice, with_facts
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from .models import JOB_TERMINAL_STATES
 from .quiesce_prompts import RECEIPT_KEY
 

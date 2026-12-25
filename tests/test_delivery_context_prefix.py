@@ -7,7 +7,7 @@ from llm_bawt.core.base import BaseLLMBawt
 
 def _agent(monkeypatch):
     monkeypatch.setattr(
-        "llm_bawt.prompt_registry.get_prompt_resolver",
+        "llm_bawt.prompts.registry.get_prompt_resolver",
         lambda _config: SimpleNamespace(resolve=lambda _key: None),
     )
     agent = SimpleNamespace(

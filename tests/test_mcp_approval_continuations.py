@@ -8,12 +8,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import (
-    CONT_DELIVERED,
-    CONT_PENDING,
-    REQ_APPROVED,
-    ToolApprovalPolicyStore,
-)
+from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING, REQ_APPROVED
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.service.approval_continuations import (
     MCP_RESULT_ENVELOPE_PREFIX,
     _terminal_ops_result,
@@ -449,7 +445,7 @@ def test_settled_continuation_shortens_its_run_stream():
 
 
 def test_requeued_continuation_keeps_its_run_stream():
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     row = _ready_row(store)
@@ -464,7 +460,7 @@ def test_requeued_continuation_keeps_its_run_stream():
 def test_lost_claim_leaves_the_replacements_run_stream(error):
     """The replacement claim runs under the same request id."""
     from sqlmodel import Session
-    from llm_bawt.approval_models import CONT_DISPATCHING, ToolApprovalRequest
+    from llm_bawt.approvals.models import CONT_DISPATCHING, ToolApprovalRequest
 
     store = _store()
     row = _ready_row(store)
@@ -603,7 +599,7 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
     from llm_bawt.service import approval_continuations
 
     steers = []
@@ -646,7 +642,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
     """TASK-3823: nothing will ever end this turn's row, so waiting must stop."""
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     steers = []
@@ -675,7 +671,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
 def test_new_target_retry_retains_deterministic_identity_and_original_execution():
     from datetime import datetime, timedelta, timezone
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
     store = _store()
     row = _ready_row(store)
     service = ResetService(store)
@@ -737,8 +733,8 @@ def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
 # TASK-2108: the loop is woken by commits, so ready work must notify and due work must not wait the backstop.
 
 def test_continuation_ready_commits_notify(monkeypatch):
-    import llm_bawt.approval_mcp_store as mcp_store
-    import llm_bawt.approval_request_store as request_store
+    import llm_bawt.approvals.mcp_store as mcp_store
+    import llm_bawt.approvals.request_store as request_store
 
     sent = []
     monkeypatch.setattr(mcp_store, "notify_in_transaction", lambda conn, payload="", **_: sent.append(payload))
@@ -782,7 +778,7 @@ def test_pass_parks_continuations_waiting_on_an_active_ops_job(monkeypatch):
 def test_retry_rescheduled_during_the_drain_is_not_held(monkeypatch):
     """Codex r3: a row inspected earlier gets a persisted 30s backoff, then a
     later callback runs past it; the matured retry must schedule a pass now."""
-    import llm_bawt.approval_mcp_store as mcp_store
+    import llm_bawt.approvals.mcp_store as mcp_store
     from datetime import timedelta
 
     store = _store()
@@ -843,7 +839,7 @@ class SetupFailsService(FakeService):
 def _dispatch_until_settled(service, store, row, passes=8):
     from datetime import datetime, timedelta, timezone
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     for _ in range(passes):
         try:
@@ -881,7 +877,7 @@ def test_result_is_resent_once_when_its_turn_died_before_the_bridge(failures):
 
 
 def test_unsent_resends_stop_at_the_attempt_limit():
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     row = _ready_row(store)
@@ -903,7 +899,7 @@ def test_unsent_resends_stop_at_the_attempt_limit():
     {"request_json": "{}"},
 ])
 def test_result_is_not_resent_when_its_turn_may_have_started(turn):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     service = SetupFailsService(store, failures=99, **turn)
@@ -915,8 +911,8 @@ def test_result_is_not_resent_when_its_turn_may_have_started(turn):
 
 def test_harness_resend_keeps_the_request_id_its_grant_is_bound_to():
     from types import SimpleNamespace
-    from llm_bawt.approval_policies import KIND_HARNESS
-    from llm_bawt.approval_request_store import _continuation_id
+    from llm_bawt.approvals.models import KIND_HARNESS
+    from llm_bawt.approvals.request_store import _continuation_id
     from llm_bawt.service.approval_continuations import _continuation_identity
 
     first = _continuation_id("approval-1")
@@ -973,7 +969,7 @@ def _failed_after(turn, *, error=None, failures=99):
 
 
 def test_the_bot_is_told_once_when_its_result_could_not_be_delivered(monkeypatch):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")
@@ -1000,7 +996,7 @@ def test_no_failure_notice_when_none_is_due(monkeypatch, case):
 
 
 def test_a_failure_notice_that_cannot_be_queued_leaves_the_outcome_alone(monkeypatch):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")

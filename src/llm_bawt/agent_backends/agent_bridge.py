@@ -265,7 +265,7 @@ class AgentBridgeBackend(AgentBackend):
         outage never retroactively changes a tool decision. No durable retry
         outbox exists here: exhaustion/app death can lose audit events.
         """
-        from ..approval_policies import ToolApprovalPolicyStore
+        from ..approvals.policy_store import ToolApprovalPolicyStore
 
         def commit():
             store = getattr(self, "_approval_audit_store", None)
@@ -380,7 +380,7 @@ class AgentBridgeBackend(AgentBackend):
             remote_mcp = granted_remote_mcp(self._config, str(config.get("bot_id") or "").strip())
 
         def command() -> dict[str, Any]:
-            from ..house_fallback import house_fallback_for
+            from ..houses.fallback import house_fallback_for
 
             return bridge_command(
                 config, backend=self.name, prompt=prompt, session_key=session_key,

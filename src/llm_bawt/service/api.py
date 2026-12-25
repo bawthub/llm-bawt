@@ -317,7 +317,7 @@ async def lifespan(app):
     from .ops_bell_pump import run_ops_bell_pump
     start_loop("ops-bell-pump", run_ops_bell_pump(service, lambda: get_ops_store(config)))
     # TASK-2120: house up/down/recreating from lease keyspace events.
-    from ..house_watcher import HouseWatcher
+    from ..houses.watcher import HouseWatcher
     service._house_watcher = HouseWatcher(service.config)
     start_loop("house-watcher", service._house_watcher.run())
     # TASK-2403: the bridge's own watchers can't report its outage; the app does.

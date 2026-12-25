@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import text as sa_text
 
-from ..approval_policies import KIND_MCP
+from ..approvals.models import KIND_MCP
 from ..bot_identities import SYSTEM_BOT_ID
 from ..delivery.notice import announcer, send_system_notice
 from ..delivery.steer_fence import steer_started, steer_uncertain
@@ -125,7 +125,7 @@ def notify_undelivered(service, row) -> None:
 
     The result itself is not resent: the bot may already have acted on it.
     """
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     try:
         notice = prompt_text("approvals.result_undelivered", row.bot_id, {

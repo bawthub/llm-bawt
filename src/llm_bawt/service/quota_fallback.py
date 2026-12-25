@@ -18,7 +18,7 @@ import logging
 from typing import Any
 
 from ..delivery.notice import announcer, send_system_notice
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 log = logging.getLogger(__name__)
 

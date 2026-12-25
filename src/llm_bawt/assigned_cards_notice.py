@@ -22,7 +22,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
-from .prompt_text import prompt_text
+from .prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +292,7 @@ def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:
 
 
 def render_block(bot_id: str, cards: str, fleet: str) -> str:
-    from .prompt_text import prompt_text
+    from .prompts.text import prompt_text
 
     return prompt_text(ASSIGNED_CARDS_KEY, bot_id, {"cards": cards, "fleet": fleet}).rstrip()
 

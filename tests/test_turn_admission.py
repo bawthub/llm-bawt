@@ -18,13 +18,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import (
-    CONT_DELIVERED,
-    CONT_PENDING,
-    REQ_APPROVED,
-    REQ_DENIED,
-    REQ_RESPONDED,
-)
+from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING, REQ_APPROVED, REQ_DENIED, REQ_RESPONDED
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.service import approval_continuations as continuations
 from llm_bawt.service.approval_continuations import (
@@ -742,7 +736,7 @@ def test_deferred_continuation_runs_exactly_once_after_target_goes_idle(grants):
 
     from sqlmodel import Session
 
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     store = _store()
     row = _harness_claim(store, REQ_APPROVED)

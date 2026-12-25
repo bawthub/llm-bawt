@@ -10,7 +10,7 @@ import ipaddress
 import re
 from typing import Any
 
-from .prompt_template_text import extract_placeholders
+from .template_text import extract_placeholders
 
 PRIVATE_CATEGORIES = frozenset({"persona", "install", "user", "bot", "secret", "credential", "environment"})
 PRIVATE_PREFIXES = ("persona.", "user.", "bot.", "secret.", "credential.", "environment.")

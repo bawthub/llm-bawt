@@ -11,10 +11,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import (
-    EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED,
-    ToolApprovalRequest,
-)
+from llm_bawt.approvals.models import EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalRequest
 from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from tests.approval_tables import approval_store

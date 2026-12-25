@@ -38,7 +38,7 @@ LEGACY_CLAUDE_CAPS = "cancel_queued,escalate,next,now"  # a pre-TASK-1243 claude
 
 @pytest.fixture(autouse=True)
 def _message(monkeypatch):
-    monkeypatch.setattr("llm_bawt.prompt_text.prompt_text", lambda key, bot, *a, **k: MESSAGE)
+    monkeypatch.setattr("llm_bawt.prompts.text.prompt_text", lambda key, bot, *a, **k: MESSAGE)
 
 
 def _turn(rig, *, backend="claude-code", session="sess-held", request="auto", user=USER, caps=None):

@@ -11,7 +11,7 @@ PROMPT_KEY = "ops.blocked_notification"
 
 def blocked_notification_prompt(bot_id: str) -> str:
     """The target bot's live instructions."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(PROMPT_KEY, bot_id)
 

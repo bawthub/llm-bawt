@@ -18,7 +18,7 @@ from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING
 from llm_bawt.delivery.retry import (
     RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.delivery.reply_channel import delivery_reply_channel_note
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.delivery.turn_admission import write_reservation

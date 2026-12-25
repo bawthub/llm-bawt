@@ -14,7 +14,7 @@ from typing import Any, Iterator, List
 from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
-from ..prompt_text import system_message
+from ..prompts.text import system_message
 from ..utils.config import Config
 from llm_bawt.settings_locations import MODELS_SETTINGS
 

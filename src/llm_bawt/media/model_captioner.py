@@ -16,7 +16,7 @@ import asyncio
 import io
 import logging
 from typing import Any
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 log = logging.getLogger(__name__)
 

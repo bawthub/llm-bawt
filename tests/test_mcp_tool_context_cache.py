@@ -10,7 +10,7 @@ from agent_bridge import mcp_tool_context
 from agent_bridge.mcp_inventory import render_tool_context
 from claude_code_bridge.session_ops import ClaudeSessionMixin
 from codex_bridge.session_ops import CodexSessionMixin
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 
 @pytest.fixture(params=[ClaudeSessionMixin, CodexSessionMixin])

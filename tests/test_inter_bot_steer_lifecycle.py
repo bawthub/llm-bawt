@@ -17,7 +17,7 @@ from llm_bawt import steer_prompts
 from llm_bawt.delivery.steer_fence import IGNORED, PENDING, REOPENED
 from llm_bawt.service import inter_bot_steer_lifecycle as lifecycle
 from llm_bawt.delivery.dispatcher_steer import SteerGeneration
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 HEX = "0123456789abcdef0123456789abcdef"
 DELIVERY = f"delivery-{HEX}"
@@ -367,7 +367,7 @@ def test_a_failed_stop_readmission_is_forwarded_uncertain_not_cancelled(monkeypa
 
 @pytest.fixture
 def registry(monkeypatch):
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
 
     bodies: dict[str, str] = {}
     seen: list[tuple] = []
@@ -383,7 +383,7 @@ def registry(monkeypatch):
 @pytest.fixture
 def registered(monkeypatch):
     """Swap a steer key's registered default body, as the registry sees it."""
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
     from tests.prompt_fixtures import FixturePrompt
 
     def register(key, body):
@@ -395,7 +395,7 @@ def registered(monkeypatch):
 
 
 def test_the_steer_prompts_are_registered_with_their_seeds():
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
     for key, slot, seed in ((steer_prompts.NEXT_ASIDE_KEY, "message", shipped_body("chat.steer.next_aside")),
                             (steer_prompts.INTERRUPT_REPLACEMENT_KEY, "messages",
@@ -423,7 +423,7 @@ def test_a_body_that_cannot_carry_the_message_falls_back_to_the_registered_defau
 
 
 def test_a_registry_failure_falls_back_to_the_registered_default(monkeypatch, registered):
-    from llm_bawt import prompt_registry
+    from llm_bawt.prompts import registry as prompt_registry
 
     def broken():
         raise RuntimeError("registry down")
@@ -475,7 +475,7 @@ def test_steer_framing_by_origin_and_priority(registry):
 @pytest.mark.parametrize("live", ["", "[live] {message}"])
 def test_an_unregistered_steer_key_is_refused_and_logged(monkeypatch, registry, caplog, live):
     """Even a stale DB override that still renders can't frame an unregistered key."""
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
     registry.bodies[steer_prompts.NEXT_ASIDE_KEY] = live
     monkeypatch.delitem(DEFAULT_PROMPT_DEFINITIONS, steer_prompts.NEXT_ASIDE_KEY)
@@ -493,7 +493,7 @@ def test_an_unregistered_steer_key_is_refused_and_logged(monkeypatch, registry, 
 ])
 def test_a_steer_that_cannot_be_framed_is_refused_before_the_bridge(
         monkeypatch, registry, registered, default, live):
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
     from fastapi import HTTPException
 
     from llm_bawt import bots

@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from agent_bridge.events import AgentEventKind
-from ..approval_models import ToolApprovalRequest
+from ..approvals.models import ToolApprovalRequest
 from ..sessions.chat_pending_questions import PendingQuestion
 from ..sessions.tool_call_store import ToolCallRecord
 from ..sessions.turn_log_schema import TurnLog

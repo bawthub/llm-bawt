@@ -15,8 +15,8 @@ from typing import Any, Callable
 from sqlalchemy import delete, insert
 
 from agent_bridge.houses import commands_stream, normalize_house
-from .house_retirement import RESERVATIONS, reservations
-from .house_tenancy import HouseState, _tenants, lock_house_assignments
+from .houses.retirement import RESERVATIONS, reservations
+from .houses.tenancy import HouseState, _tenants, lock_house_assignments
 from .redis_clients import connect
 
 _RUN_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
@@ -105,8 +105,8 @@ def main() -> int:
             "action", "houses", "reconcile_id",
         }:
             raise ValueError("invalid request fields")
-        from .house_pool_config import configured_pool
-        from .house_tenancy import _stream_busy, read_house_state
+        from .houses.pool_config import configured_pool
+        from .houses.tenancy import _stream_busy, read_house_state
         from .utils.config import Config
         from .utils.db import get_shared_engine
 

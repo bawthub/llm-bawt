@@ -12,7 +12,7 @@ import pytest
 
 from agent_bridge import house_preview as hp
 from agent_bridge.house_pool import validate_pool
-from llm_bawt import house_watcher as hw
+from llm_bawt.houses import watcher as hw
 from llm_bawt.service.routes.campus import house_rows
 
 # --- process discovery -------------------------------------------------------
@@ -277,7 +277,7 @@ def test_snapshot_rows_carry_preview_or_unknown():
 
 
 def test_pool_accepts_an_optional_mansion_origin(tmp_path, monkeypatch):
-    from llm_bawt.house_pool_config import POOL_FILE_ENV, mansion_origin
+    from llm_bawt.houses.pool_config import POOL_FILE_ENV, mansion_origin
 
     assert "mansion_origin" not in validate_pool({"houses": []})
     assert validate_pool({"houses": [], "mansion_origin": "https://dev.example.test/"})[

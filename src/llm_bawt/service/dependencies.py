@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - FastAPI is optional at import time
     def Depends(dep):  # type: ignore[misc]
         return dep
 
-from ..approval_policies import ToolApprovalPolicyStore
+from ..approvals.policy_store import ToolApprovalPolicyStore
 from ..ops import OpsStore
 from ..ops.control_client import build_admission_ops_service
 from .logging import generate_request_id as _generate_request_id
