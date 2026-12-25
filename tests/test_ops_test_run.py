@@ -268,7 +268,27 @@ def test_a_warning_job_never_hides_a_real_failure():
     assert caught.value.output.index("rules (exit 2)") < caught.value.output.index("===== unit (exit 2)")
 
 
-def test_a_warning_job_that_finds_no_memory_holds_nothing_up(monkeypatch):
+def test_a_warning_job_gets_the_memory_the_tests_free_as_they_end(monkeypatch):
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: time.sleep(0.01))
+    api, snapshot, receipt = _warned({})
+    snapshot["spec"]["suites"]["gate"][-1]["memory_mb"] = 65536
+    refused = []
+
+    def available():  # room for the rules job only once it has been refused after the tests ended
+        ended = {"job-unit", "job-db"} <= {api._role(cid) for cid in api.removed if cid in api.created}
+        if ended:
+            refused.append(True)
+        return 131072 if len(refused) > 1 else 40960
+
+    monkeypatch.setattr(test_run, "host_memory_available_mb", available)
+    summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    assert "PASSED unit=ok, db=ok" in summary and len(refused) > 1
+    assert summary.endswith("rule broken")  # the fake rules job's own output: it ran
+    assert api.removed == set(api.created)
+
+
+def test_a_warning_job_that_finds_no_memory_is_skipped_after_a_short_wait(monkeypatch):
+    monkeypatch.setattr(test_run, "WARNING_QUEUE_SECONDS", 0)
     monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: time.sleep(0.01))
     api, snapshot, receipt = _warned({})
     snapshot["spec"]["suites"]["gate"][-1]["memory_mb"] = 65536
