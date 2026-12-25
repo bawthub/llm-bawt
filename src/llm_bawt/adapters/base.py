@@ -1,8 +1,4 @@
 from abc import ABC
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from ..models.message import Message
 
 
 class ModelAdapter(ABC):
@@ -11,7 +7,6 @@ class ModelAdapter(ABC):
     Adapters are responsible for:
     - Additional stop sequences (beyond tool format handlers)
     - Output cleaning (removing model-specific artifacts)
-    - Message formatting quirks (system role support, etc.)
     """
     
     name: str = "default"
@@ -27,12 +22,3 @@ class ModelAdapter(ABC):
         Default: passthrough (no cleaning).
         """
         return response
-    
-    def transform_messages(self, messages: list["Message"]) -> list["Message"]:
-        """Apply model-specific message transformations.
-        
-        For models that don't support system role, this can merge
-        system message into first user message.
-        Default: passthrough.
-        """
-        return messages

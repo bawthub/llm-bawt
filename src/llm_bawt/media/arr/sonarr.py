@@ -45,20 +45,10 @@ class SonarrClient(_BaseArrClient):
     async def list_root_folders(self) -> list[dict]:
         return await self._get(f"{self.api_prefix}/rootfolder") or []
 
-    async def list_language_profiles(self) -> list[dict]:
-        # Sonarr v4 removed languageProfile; tolerate either.
-        try:
-            return await self._get(f"{self.api_prefix}/languageprofile") or []
-        except Exception:
-            return []
-
     # ---- library ---------------------------------------------------------
 
     async def list_series(self) -> list[dict]:
         return await self._get(f"{self.api_prefix}/series") or []
-
-    async def get_series(self, series_id: int) -> dict | None:
-        return await self._get(f"{self.api_prefix}/series/{series_id}")
 
     async def add_series(
         self,
