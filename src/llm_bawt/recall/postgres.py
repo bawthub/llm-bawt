@@ -119,6 +119,9 @@ class RecallDatabase:
                 connection.execute(text("SET TRANSACTION READ ONLY"))
                 connection.execute(text(f"SET LOCAL statement_timeout = '{int(timeout_ms)}ms'"))
                 connection.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                # At the 4 MB default a large match list turns approximate, and
+                # PostgreSQL works out the words of every row in it again.
+                connection.execute(text("SET LOCAL work_mem = '32MB'"))
                 return [dict(row) for row in connection.execute(text(statement), params).mappings()]
 
     async def scope(self, context) -> RecallScope:

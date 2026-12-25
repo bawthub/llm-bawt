@@ -59,6 +59,11 @@ COMMON_SHARE = 0.05
 # Matching calls scored in the database, the best of them checked against
 # message authority, and the best readable ones read in full.
 MATCHED_CALLS = 1500
+# The newest calls are searched first, and the rest only when those hold fewer
+# than MATCHED_CALLS matches: reading every match of a common word from disk
+# took seconds. For common words "the newest" follows from how common they are;
+# for rare ones that isn't known, so it is this share of all calls.
+RARE_SHARE = 0.25
 CHECKED_CALLS = 400
 READ_CALLS = 60
 SEARCH_TIMEOUT_MS = 4000
@@ -75,7 +80,9 @@ TERMS_SQL = f"""
         FROM unnest(CAST(:terms AS text[])) AS term
     )
     SELECT asked.lexeme, CAST(COALESCE(max(common.frequency), 0) AS float8) AS frequency,
-           (SELECT CAST(max(reltuples) AS float8) FROM pg_class WHERE relname = '{SEARCH_INDEX}') AS calls
+           (SELECT CAST(max(reltuples) AS float8) FROM pg_class WHERE relname = '{SEARCH_INDEX}') AS calls,
+           (SELECT min(id) FROM tool_call_records) AS first_id,
+           (SELECT max(id) FROM tool_call_records) AS last_id
     FROM asked LEFT JOIN common USING (lexeme)
     GROUP BY asked.lexeme
     ORDER BY frequency, asked.lexeme
@@ -92,17 +99,31 @@ _CALLS = f"""
 CALL_COLUMNS = f"""CAST(t.id AS text) AS id, t.tool_name,
            CASE WHEN NOT t.{FILE_PATH_TOOLS_SQL} THEN left(t.arguments_json, :argument_chars) END AS arguments,
            CASE WHEN t.{FILE_PATH_TOOLS_SQL} THEN {FILE_PATH_SQL} END AS path"""
-# Each match list is materialized before its LIMIT: otherwise the planner walks
-# calls newest-first, computing every one's words, instead of using the index.
+
+
+def _matches(name: str) -> str:
+    """The ``{name}_new`` and ``{name}_old`` match lists of the query ``:{name}``.
+
+    Ids are handed out in time order, so every new match is newer than every old one.
+    Each list is materialized before its LIMIT: otherwise the planner walks calls
+    newest-first, computing every one's words, instead of using the index.
+    """
+    matching = f"SELECT t.id {_CALLS} AND {SEARCH_VECTOR_SQL} @@ CAST(:{name} AS tsquery)"
+    return f"""{name}_new AS MATERIALIZED (
+        {matching} AND t.id > :{name}_after
+    ), {name}_old AS MATERIALIZED (
+        {matching} AND t.id <= :{name}_after
+          AND (SELECT count(*) FROM {name}_new) < :matched_limit
+    )"""
+
+
 SEARCH_SQL = f"""
-    WITH rare AS MATERIALIZED (
-        SELECT t.id, t.created_at {_CALLS} AND {SEARCH_VECTOR_SQL} @@ CAST(:rare AS tsquery)
-    ), common AS MATERIALIZED (
-        SELECT t.id, t.created_at {_CALLS} AND {SEARCH_VECTOR_SQL} @@ CAST(:common AS tsquery)
-    ), matched AS MATERIALIZED (
-        (SELECT id FROM rare ORDER BY created_at DESC LIMIT :matched_limit)
+    WITH {_matches("rare")}, {_matches("common")}, matched AS MATERIALIZED (
+        (SELECT id FROM (SELECT id FROM rare_new UNION ALL SELECT id FROM rare_old) AS rare
+         ORDER BY id DESC LIMIT :matched_limit)
         UNION
-        (SELECT id FROM common ORDER BY created_at DESC LIMIT :matched_limit)
+        (SELECT id FROM (SELECT id FROM common_new UNION ALL SELECT id FROM common_old) AS common
+         ORDER BY id DESC LIMIT :matched_limit)
     ), vectors AS MATERIALIZED (
         SELECT t.id, t.bot_id, t.created_at, {SEARCH_VECTOR_SQL} AS vector
         FROM matched JOIN tool_call_records t USING (id)
@@ -194,12 +215,18 @@ class ToolArgSource(SourceProvider):
                  if a["frequency"] * b["frequency"] * calls <= PAIR_ROWS]
         share, few = 0.0, []
         for row in common:
-            share += row["frequency"]
-            if few and share > COMMON_SHARE:
+            if few and share + row["frequency"] > COMMON_SHARE:
                 break
+            share += row["frequency"]
             few.append(row["lexeme"])
+        last = terms[0]["last_id"] or 0
+        ids = last - (terms[0]["first_id"] or 0)
+        # The part of all calls expected to hold enough matches of the common words.
+        room = min(1.0, MATCHED_CALLS / (share * calls)) if share and calls > 0 else 1.0
         return {"rare": " | ".join([*rare, *pairs]),
                 "common": " | ".join(few),
+                "rare_after": last - int(ids * RARE_SHARE),
+                "common_after": last - int(ids * room),
                 "lexemes": [row["lexeme"] for row in terms],
                 "weights": [-math.log(max(row["frequency"], RARE_FREQUENCY)) for row in terms]}
 
