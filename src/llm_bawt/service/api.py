@@ -45,10 +45,9 @@ async def lifespan(app):
 
     await asyncio.to_thread(pin_redis_lib_version)
 
-    # TASK-3879: the first chat otherwise imports these on the serving loop.
-    from .startup_imports import load_first_chat_modules
+    from .startup_imports import load_app_modules
 
-    await asyncio.to_thread(load_first_chat_modules)
+    await asyncio.to_thread(load_app_modules)
 
     # TASK-1232: the startup recovery check only touches turns created before
     # this instant; anything newer belongs to this process's own workers.
@@ -244,78 +243,12 @@ async def lifespan(app):
             # window once its state is migrated (agent_bridge.ui_stream).
 
             # Start persistence consumer for tool events → Postgres.
-            async def _tool_event_sink(event_data: dict) -> None:
-                """Observe the live phase on the loop, then persist off it.
-
-                TASK-2787: the Postgres writes are synchronous, so they run in
-                a worker thread. The drain awaits each event before reading the
-                next, which keeps tool writes in stream order. Text is saved
-                by the turn itself (``TerminalFollower``), never from here.
-                """
-                service._live_turn_phases.observe(event_data)
-                if event_data.get("event") in ("tool_start", "tool_end"):
-                    await asyncio.to_thread(_persist_event, event_data)
-
-            def _persist_event(event_data: dict) -> None:
-                """Write one drained event through its turn's sink (TASK-3002)."""
-                from ..sessions.persistence import persistence_for_turn
-
-                persistence_for_turn(event_data.get("turn_id")).record(_write_event, event_data)
-
-            def _write_event(event_data: dict) -> None:
-                """Persist tool_start/tool_end events to Postgres."""
-                store = service._turn_log_store
-                event_type = event_data.get("event", "")
-                # Active chat turns persist synchronously through
-                # ToolEventCoordinator before public publication. The drain
-                # remains the compatibility path for passive/legacy producers.
-                if event_data.get("_tool_persisted"):
-                    return
-                if event_type == "tool_start" and not event_data.get("pending"):
-                    store.save_tool_call(
-                        turn_id=event_data.get("turn_id"),
-                        bot_id=event_data.get("bot_id"),
-                        user_id=event_data.get("user_id"),
-                        call_id=event_data.get("call_id"),
-                        tool_name=event_data.get("tool_name", "unknown"),
-                        arguments=event_data.get("arguments"),
-                        iteration=event_data.get("iteration", 1),
-                        started_at=event_data.get("ts"),
-                        text_offset=event_data.get("text_offset"),
-                        reasoning_offset=event_data.get("reasoning_offset"),
-                        tool_use_id=event_data.get("tool_use_id"),
-                        parent_tool_use_id=event_data.get("parent_tool_use_id"),
-                        response_id=event_data.get("response_id"),
-                    )
-                elif event_type == "tool_end":
-                    call_id = event_data.get("call_id")
-                    if call_id:
-                        store.update_tool_call_result(
-                            call_id=call_id,
-                            result=event_data.get("result", ""),
-                            ended_at=event_data.get("ts"),
-                            is_error=event_data.get("is_error"),
-                        )
-                    else:
-                        # No call_id — save as complete record
-                        store.save_tool_call(
-                            turn_id=event_data.get("turn_id"),
-                            bot_id=event_data.get("bot_id"),
-                            user_id=event_data.get("user_id"),
-                            call_id=None,
-                            tool_name=event_data.get("tool_name", "unknown"),
-                            result=event_data.get("result", ""),
-                            iteration=event_data.get("iteration", 1),
-                            ended_at=event_data.get("ts"),
-                            is_error=event_data.get("is_error"),
-                            tool_use_id=event_data.get("tool_use_id"),
-                            parent_tool_use_id=event_data.get("parent_tool_use_id"),
-                        )
+            from .tool_event_drain import ToolEventDrain
 
             tool_events = LoopHealth("tool-events")
             service._tool_persist_task = start_loop(
                 "tool-events",
-                redis_subscriber.drain_tool_events(_tool_event_sink, health=tool_events), tool_events,
+                redis_subscriber.drain_tool_events(ToolEventDrain(service).receive, health=tool_events), tool_events,
             )
 
             log.info(
