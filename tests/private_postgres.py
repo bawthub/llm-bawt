@@ -259,7 +259,10 @@ def private_app_pg(private_pg, private_module_db, migrated_template):
     migrated to head first, then each store's own bootstrap."""
     from llm_bawt import prompt_registry
     from llm_bawt.mcp_server import storage as mcp_storage
+    from llm_bawt.media import response_audio
+    from llm_bawt.media import store as media_store
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
+    from llm_bawt.playground import service as playground
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils import db
     from tests.pg_isolation import require_test_db_config
@@ -277,6 +280,11 @@ def private_app_pg(private_pg, private_module_db, migrated_template):
     patched.setattr(prompt_registry, "_DEFAULT_PROMPT_RESOLVER", None)
     # get_storage() is one per process too, with the same binding.
     patched.setattr(mcp_storage, "_storage", None)
+    # So are the stores the app's loops and read routes share (TASK-4240).
+    patched.setattr(media_store, "_singleton", None)
+    patched.setattr(media_store, "_db_retry_at", 0.0)
+    patched.setattr(response_audio, "_store", None)
+    patched.setattr(playground, "_instance", None)
     patched.setenv("LLM_BAWT_POSTGRES_HOST", str(socket))
     patched.setenv("LLM_BAWT_POSTGRES_PORT", PORT)
     patched.setenv("LLM_BAWT_POSTGRES_USER", "test_user")
