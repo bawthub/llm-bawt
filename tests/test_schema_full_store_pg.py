@@ -43,7 +43,7 @@ TABLES = set("""
     topic_reports topic_stories topic_watches
     tool_approval_policy_revisions tool_approval_requests tool_call_records
     tool_call_result_payloads turn_changed_files turn_diff_payloads turn_egress_requests turn_logs
-    utility_usage vault_import_ledger worker_lifecycle_records working_memory_changes working_memory_items
+    user_stop_hold_owners utility_usage vault_import_ledger worker_lifecycle_records working_memory_changes working_memory_items
     working_memory_namespaces working_memory_task_purge_audit working_memory_task_suppressions
 """.split())
 
