@@ -7,9 +7,9 @@ urllib. Rather than threading a header through each one, a process calls
 ``host:port`` is an app address, and to nothing else, so the key never leaves
 for a third-party host. A header the caller already set is left alone.
 
-App addresses: the built-ins below, ``LLM_BAWT_APP_BASE_URL`` and
-``LLM_BAWT_API_KEY_HOSTS`` (comma-separated ``host:port``). Installing is idempotent; with no key file the
-hook adds nothing.
+App addresses: the built-ins below, the configured one (``service_urls.app_url``)
+and ``LLM_BAWT_API_KEY_HOSTS`` (comma-separated ``host:port``). Installing is
+idempotent; with no key file the hook adds nothing.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import os
 import urllib.request
 from urllib.parse import urlsplit
 
+from ..service_urls import app_url
 from . import client
 
 HOSTS_ENV = "LLM_BAWT_API_KEY_HOSTS"
@@ -29,10 +30,8 @@ _installed = False
 
 def app_hosts() -> frozenset[str]:
     extra = {h.strip().lower() for h in (os.environ.get(HOSTS_ENV) or "").split(",") if h.strip()}
-    own = urlsplit((os.environ.get("LLM_BAWT_APP_BASE_URL") or "").strip())
-    if own.hostname:
-        extra.add(_hostport(own.scheme, own.hostname, own.port))
-    return BUILTIN_HOSTS | extra
+    own = _address_of(app_url())
+    return BUILTIN_HOSTS | extra | ({own} if own else set())
 
 
 def _hostport(scheme: str, host: str | None, port: int | None) -> str:
@@ -44,13 +43,17 @@ def _hostport(scheme: str, host: str | None, port: int | None) -> str:
     return f"{host}:{port}"
 
 
-def targets_app(url: str) -> bool:
-    parts = urlsplit(url)
+def _address_of(url: str) -> str | None:
+    """``host:port`` of ``url``, or ``None`` when it has no valid one."""
     try:
-        port = parts.port
+        parts = urlsplit(url)
+        return _hostport(parts.scheme, parts.hostname, parts.port) if parts.hostname else None
     except ValueError:
-        return False
-    return _hostport(parts.scheme, parts.hostname, port) in app_hosts()
+        return None
+
+
+def targets_app(url: str) -> bool:
+    return _address_of(url) in app_hosts()
 
 
 def _key_for(url: str, existing) -> str | None:

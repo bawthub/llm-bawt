@@ -3,6 +3,7 @@ import urllib.request
 import httpx
 import pytest
 
+from llm_bawt import service_urls
 from llm_bawt.api_auth import client, outbound
 
 KEY = "house.abc123"
@@ -29,6 +30,23 @@ def keyed(tmp_path, monkeypatch):
 ])
 def test_targets_only_app_hosts(keyed, url, expected):
     assert outbound.targets_app(url) is expected
+
+
+def test_app_address_from_dotenv_gets_the_key(keyed, monkeypatch):
+    """The matcher reads the same address the tools send to."""
+    monkeypatch.delenv(service_urls.APP_URL_ENV, raising=False)
+    monkeypatch.setattr(service_urls, "_dotenv",
+                        lambda: {service_urls.APP_URL_ENV: "https://app.example.test:9443"})
+    assert service_urls.app_url() == "https://app.example.test:9443"
+    assert outbound.targets_app(service_urls.app_url() + "/v1/bots")
+
+
+@pytest.mark.parametrize("bad", ["http://app.example.test:notaport", "http://[::1"])
+def test_bad_app_address_leaves_other_requests_alone(keyed, monkeypatch, bad):
+    monkeypatch.setenv(service_urls.APP_URL_ENV, bad)
+    assert not outbound.targets_app("https://api.openai.com/v1")
+    assert not outbound.targets_app(bad)
+    assert outbound.targets_app("http://app:8642/v1")
 
 
 def _seen(url, headers=None):
