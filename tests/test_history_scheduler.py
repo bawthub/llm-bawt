@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.media import assets
 from llm_bawt.service import history_scheduler
 from llm_bawt.service.routes import history_pages, sessions
 from tests.service_stub import ServiceStub

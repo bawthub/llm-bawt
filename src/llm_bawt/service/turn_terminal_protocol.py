@@ -19,7 +19,8 @@ from sqlmodel import Session, select
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
 
-from ..sessions.turn_log_schema import TERMINAL_TURN_STATUSES, TurnLog
+from ..sessions.turn_log_schema import TurnLog
+from ..statuses import TURN_ENDED, TURN_FAILED, TURN_STOPPED, TURN_UNSUCCESSFUL
 
 logger = logging.getLogger(__name__)
 
@@ -384,7 +385,7 @@ class TurnTerminalProtocol:
 
     def interrupt(self, turn_id: str, *, status: str, **candidate) -> TerminalCommitResult:
         """Stop/reaper authority; never a success or timeout-repair back door."""
-        if status not in {"aborted", "cancelled", "timeout", "error"}:
+        if status not in TURN_UNSUCCESSFUL:
             raise ValueError("interruption must be a failure or cancellation")
         return self._commit(turn_id, lease=None, status=status, **candidate)
 
@@ -398,7 +399,7 @@ class TurnTerminalProtocol:
         audit: dict | None = None, abort_cause: str | None = None,
         advertised_tools: dict | None = None, connection=None,
     ) -> TerminalCommitResult:
-        if status not in TERMINAL_TURN_STATUSES or not end_reason:
+        if status not in TURN_ENDED or not end_reason:
             raise ValueError("terminal commit requires an explicit terminal outcome")
         if connection is not None and (connection.engine is not self.engine or not connection.in_transaction()):
             raise ValueError("terminal commit requires this engine's active outer transaction")
@@ -425,12 +426,12 @@ class TurnTerminalProtocol:
             if not row.assistant_message_id or (not unbound and not row.history_session_id):
                 raise ValueError("protocol row has no pinned history identity")
             if unbound and (
-                row.history_session_id is not None or status not in {"aborted", "cancelled", "timeout", "error"}
+                row.history_session_id is not None or status not in TURN_UNSUCCESSFUL
                 or row.response_text or row.reasoning or response_text or reasoning
                 or tool_context or attachments or token_usage or tts_tail
             ):
                 raise ValueError("unbound turn may only commit a pre-inference failure without content")
-            if abort_cause is not None and status in {"aborted", "cancelled"}:
+            if abort_cause is not None and status in TURN_STOPPED:
                 from .turn_termination import stamp_abort_cause
                 stamp_abort_cause(row, abort_cause)
             if row.status == "cancelling":
@@ -484,7 +485,7 @@ class TurnTerminalProtocol:
                 "turn_log": _turn_log_summary(session, row),
             }
             tail = None
-            if tts_tail is not None and status not in {"cancelled", "aborted"}:
+            if tts_tail is not None and status not in TURN_STOPPED:
                 tail = {
                     **tts_tail, "_type": "tts_delta", "turn_id": row.id,
                     "bot_id": row.bot_id, "user_id": row.user_id,
@@ -508,7 +509,7 @@ class TurnTerminalProtocol:
             failure = (row.bot_id, row.model, status, end_reason, row.error_text)
             session.add(row)
             session.commit()
-        if status in {"error", "timeout"}:
+        if status in TURN_FAILED:
             # Every failed turn names its reason in the service log (TASK-3471).
             # From the row, so a private turn's text stays out of it.
             bot, model, status, end_reason, reason = failure

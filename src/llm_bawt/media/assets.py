@@ -8,7 +8,7 @@ metadata is persisted here.
 TASK-222 foundation — read together with:
 
 - ``media_generations`` table (legacy job-tracker; different concern).
-- ``{bot}_messages.attachments`` JSONB column added in the same migration:
+- ``messages.attachments`` JSONB column:
   every chat-history row carries a tiny array of ``{"asset_id": "ma_...",
   "kind": "image"}`` references that join back to this table on read.
 
@@ -43,6 +43,12 @@ ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_res
 # the strategy registry; mirrored here so the DB layer validates without
 # importing Pillow-backed code.
 ALLOWED_KINDS = ("image", "file")
+
+#: ``storage_key`` prefix of a private session's own files,
+#: ``private/<session_id>/<asset_id>`` (TASK-4167). They are never listed,
+#: captioned or shared, and are deleted when the session ends
+#: (``sessions/private_media.py``).
+PRIVATE_PREFIX = "private/"
 
 # ---------------------------------------------------------------------------
 # ID generation
@@ -115,12 +121,15 @@ class MediaAssetStore:
         kind: str = "image",
         filename: str | None = None,
         storage_key: str | None = None,
+        private_bot_id: str | None = None,
     ) -> dict[str, Any]:
         """Insert a new media asset row.
 
         ``kind`` is ``image`` (normalised WebP + variants) or ``file``
         (opaque bytes, TASK-847); ``filename`` is the caller-supplied
         display name, kept for ``Content-Disposition`` and UI chips.
+        ``private_bot_id`` marks a picture a private bot made: never listed
+        in the library, never captioned, and out of other bots' reach.
 
         Returns the inserted row as a dict. If a row with the same
         ``sha256`` already exists, returns that existing row instead
@@ -149,11 +158,11 @@ class MediaAssetStore:
             INSERT INTO {TABLE_NAME}
                 (id, sha256, mime_type, original_mime_type, size_bytes,
                  width, height, kind, filename, storage_key, source, owner_user_id, expires_at,
-                 caption_status)
+                 caption_status, private_bot_id)
             VALUES
                 (:id, :sha256, :mime_type, :original_mime_type, :size_bytes,
                  :width, :height, :kind, :filename, :storage_key, :source, :owner_user_id, :expires_at,
-                 :caption_status)
+                 :caption_status, :private_bot_id)
             ON CONFLICT (sha256) WHERE storage_key IS NULL DO NOTHING
             RETURNING *
         """)
@@ -172,7 +181,10 @@ class MediaAssetStore:
             "owner_user_id": owner_user_id,
             "expires_at": expires_at,
             # TASK-3611: new images queue for a caption (media.captioner).
-            "caption_status": "pending" if kind == "image" and source != "tts_response" else None,
+            "caption_status": ("pending" if kind == "image" and source != "tts_response"
+                               and not private_bot_id
+                               and not (storage_key or "").startswith(PRIVATE_PREFIX) else None),
+            "private_bot_id": private_bot_id,
         }
         with self.engine.connect() as conn:
             row = conn.execute(insert_sql, params).mappings().first()
@@ -265,6 +277,24 @@ class MediaAssetStore:
             row = conn.execute(sql, {"sha": sha256}).mappings().first()
             return dict(row) if row else None
 
+    @store_errors("look up the file")
+    def private_copy(self, session_id: str, sha256: str) -> dict[str, Any] | None:
+        """The asset holding these bytes for one private session, or None."""
+        sql = text(f"SELECT * FROM {TABLE_NAME} WHERE sha256 = :sha AND storage_key LIKE :prefix "
+                   "ORDER BY id LIMIT 1")
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                sql, {"sha": sha256, "prefix": f"{PRIVATE_PREFIX}{session_id}/%"}).mappings().first()
+            return dict(row) if row else None
+
+    @store_errors("list the files")
+    def private_assets(self) -> list[dict[str, Any]]:
+        """Every private session's files, for the sweep that ends them."""
+        sql = text(f"SELECT id, storage_key, source, created_at FROM {TABLE_NAME} "
+                   "WHERE storage_key LIKE :prefix ORDER BY id")
+        with self.engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql, {"prefix": PRIVATE_PREFIX + "%"}).mappings()]
+
     @store_errors("list the files")
     def browse(
         self, *, q: str = "", kind: str | None = None,
@@ -277,7 +307,7 @@ class MediaAssetStore:
         SQL LIKE wildcards searchable. An image description matches when it holds
         every word of ``q``, in any order. Stable ordering breaks timestamp ties.
         ``since`` is inclusive and ``until`` exclusive, so adjacent ranges
-        never share an asset.
+        never share an asset. A private session's files are never listed.
         """
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Invalid pagination")
@@ -287,8 +317,9 @@ class MediaAssetStore:
             raise ValueError("Invalid asset kind")
         if source is not None and source not in ALLOWED_SOURCES:
             raise ValueError("Invalid asset source")
-        clauses = []
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        clauses = ["private_bot_id IS NULL",
+                   "(storage_key IS NULL OR storage_key NOT LIKE :private)"]
+        params: dict[str, Any] = {"limit": limit, "offset": offset, "private": PRIVATE_PREFIX + "%"}
         if q.strip():
             def like(column: str, name: str, needle: str) -> str:
                 escaped = needle.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
@@ -312,7 +343,7 @@ class MediaAssetStore:
         if until is not None:
             clauses.append("created_at < :until")
             params["until"] = until
-        where =" WHERE " + " AND ".join(clauses) if clauses else ""
+        where = " WHERE " + " AND ".join(clauses)
         with self.engine.connect() as conn:
             totals = conn.execute(text(
                 f"SELECT COUNT(*) AS total, COALESCE(SUM(size_bytes), 0) AS total_bytes "
@@ -379,6 +410,7 @@ class MediaAsset(SQLModel, table=True):
     )
     source: str = Field(description="chat_upload | tool_generated | agent_attachment | tts_response")
     owner_user_id: Optional[str] = Field(default=None, index=True)
+    private_bot_id: Optional[str] = Field(default=None, description="the private bot that made this picture")
     created_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()")),
     )

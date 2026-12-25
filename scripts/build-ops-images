@@ -7,16 +7,18 @@
 #
 #   scripts/build-ops-images <sha> [--python-base TAG] [--write-env FILE]
 #
-# Prints the three .env pins. --write-env rewrites them in FILE atomically and
-# prints the previous pins to stderr as the undo (no .bak copy: it would hold
-# every secret); nothing is recreated: apply the pins with one app +
-# ops-reconciler recreate.
+# Each image is tagged with the SHA, so an image prune keeps it, and the last
+# KEEP builds stay for an undo. Prints the three .env pins. --write-env rewrites
+# them in FILE atomically and prints the previous pins to stderr as the undo (no
+# .bak copy: it would hold every secret); nothing is recreated: apply the pins
+# with one app + ops-reconciler recreate.
 set -euo pipefail
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] || usage
 ref=$1; shift
 base=python:3.12-slim
+KEEP=5
 env_file=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -34,16 +36,22 @@ fi
 base_id=$(docker image inspect --format '{{.Id}}' "$base")
 echo "build-ops-images: $sha, worker base $base ($base_id)" >&2
 
-build() {  # dockerfile, extra args...
-  local file=$1; shift
-  git archive "$sha" | docker build -q --build-arg SOURCE_SHA="$sha" "$@" -f "$file" -
+build() {  # name, dockerfile, extra args...
+  local name=$1 file=$2; shift 2
+  git archive "$sha" | docker build -q -t "$name:$sha" --build-arg SOURCE_SHA="$sha" "$@" -f "$file" -
 }
-worker=$(build docker/Dockerfile.ops-worker --build-arg OPS_PYTHON_BASE="$base")
-reconciler=$(build Dockerfile.app-cpu)
+worker=$(build llm-bawt-ops-worker docker/Dockerfile.ops-worker --build-arg OPS_PYTHON_BASE="$base")
+reconciler=$(build llm-bawt-ops-reconciler Dockerfile.app-cpu)
 
 for image in "$worker" "$reconciler"; do
   got=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
   [ "$got" = "$sha" ] || { echo "build-ops-images: $image has revision '$got', not $sha" >&2; exit 1; }
+done
+
+# docker lists the newest first. An image a container still uses stays: rmi
+# without -f only removes the tag then.
+for name in llm-bawt-ops-worker llm-bawt-ops-reconciler; do
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "$name" | tail -n +$((KEEP + 1)) | xargs -r docker rmi >&2 || true
 done
 
 pins="LLM_BAWT_OPS_WORKER_IMAGE=$worker

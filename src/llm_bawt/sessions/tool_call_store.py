@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, Integer, String, Text, text as sa_text, update
@@ -32,9 +30,7 @@ logger = logging.getLogger(__name__)
 # (Garage S3 in prod) instead of hoarded in Postgres. The backend is resolved
 # once and cached; if it can't be built (fs misconfig, S3 creds missing) the
 # write path degrades to the legacy tool_call_result_payloads table so a result
-# is never lost. Default FS root keeps dev/test working without S3.
-# Inside the media volume: elsewhere the container drops it at the next update.
-DEFAULT_TOOLBLOBS_FS_ROOT = "/var/lib/llm-bawt/media/tool-results"
+# is never lost.
 
 _TOOL_BLOB_BACKEND: "BlobBackend | None" = None
 _TOOL_BLOB_RESOLVED = False
@@ -54,12 +50,9 @@ def _get_tool_blob_backend() -> "BlobBackend | None":
     try:
         from ..media.object_store import get_blob_backend
 
-        fs_root = Path(
-            os.environ.get("LLM_BAWT_TOOLBLOBS_FS_ROOT", DEFAULT_TOOLBLOBS_FS_ROOT)
-        )
         # S3 credentials come from the stored object-store connection,
         # resolved per operation (TASK-1476).
-        _TOOL_BLOB_BACKEND = get_blob_backend("tool_results", fs_root=fs_root)
+        _TOOL_BLOB_BACKEND = get_blob_backend("tool_results")
     except Exception:
         logger.exception(
             "tool-result blob backend unavailable; overflow will use Postgres fallback"

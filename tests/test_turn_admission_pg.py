@@ -17,9 +17,9 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.delivery.turn_admission import AdmissionClaim, AdmissionFenceLost, TargetBusy
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_admission import _mcp_claim
+from tests.support.gates import _mcp_claim
 from tests.turn_fakes import finished_turn
-from tests.test_turn_terminal_protocol import end_turn, start_run
+from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -340,7 +340,6 @@ def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeyp
     conversation joins the running turn at its next step, oldest first."""
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
     from llm_bawt.service import steer_turn
-    from llm_bawt.service.routes import chat
 
     turns, deliveries, queue = _voice_queue(rig)
     fields = {} if selected == "none" else {"session_id": rig.session_id}
@@ -591,11 +590,13 @@ def test_voice_selected_session_is_rechecked_at_claim_not_just_receipt(rig):
 
 
 @pytest.mark.integration
-def test_voice_reply_observes_only_the_persisted_injections_exact_target(rig):
+@pytest.mark.parametrize("voice", [True, False])
+def test_a_merged_reply_comes_only_from_the_persisted_injections_exact_target(rig, voice):
+    """TASK-4014: typed messages and API callers get it too, not just calls."""
     from llm_bawt.service.delivery_reply import resolve_delivery_reply
 
     turns, deliveries, queue = _voice_queue(rig)
-    request, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)
+    request, decision = _voice_send(rig, queue, voice_input=voice, session_id=rig.session_id)
     claimed = deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True)
     assert claimed.target_turn_id == rig.turn_id
     assert deliveries.mark_transport_accepted(claimed.id, claimed.claim_token)
@@ -630,7 +631,8 @@ def test_voice_reply_observes_only_the_persisted_injections_exact_target(rig):
         conn.execute(sa_text("UPDATE turn_logs SET ended_at=now(),status='ok',response_text='exact answer' WHERE id=:id"),
                      {"id": rig.turn_id})
     assert reply() == {"delivery_id": decision.delivery_id, "status": "DELIVERED", "turn_id": rig.turn_id,
-                       "user_message_id": request.user_message_id, "response_text": "exact answer"}
+                       "user_message_id": request.user_message_id, "response_text": "exact answer",
+                       "merged_into_message_id": rig.message_id}
     with rig.engine.begin() as conn:
         conn.execute(sa_text("UPDATE messages SET interrupt_source_message_id='unrelated' WHERE bot_id=:bot AND id=:message"),
                      {"bot": rig.bot, "message": request.user_message_id})
@@ -924,7 +926,7 @@ def test_terminal_takeover_blocks_bridge_binding_under_row_lock(pg_turns):
 def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatch, stream, busy):
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
-    from tests.test_nonstream_turn_execution import _service
+    from tests.support.turn_service import _service
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)

@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from ... import bot_profile_changes as profile_changes
+from ... import ready_tools
 from ...bot_profile_changes import ProfileFieldsChanged, ProfileRowChanged
+from ...bot_runtime_history import last_choice_by_runtime, runtime_snapshot
 from ...bot_tags import BehaviorTag
 from ...bot_tags.errors import BotTagError, GrantLocked, TagSetChanged
 from ...bot_tags.store import BotTagStore
@@ -28,6 +30,7 @@ from ...runtime_settings import (
     cleanup_orphaned_bot_data,
 )
 from ...bot_create_transaction import BotCreateTransaction
+from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
 from ...orphan_partitions import PartitionExecutionHalted
@@ -151,16 +154,23 @@ def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]],
 
     ``working_memory_enabled`` (TASK-1281, docs/WORKING_MEMORY.md 7) is bot-scoped;
     true needs a non-protected claude-code bot. Credential keys are refused
-    outright (TASK-1520).
+    outright (TASK-1520). A registered setting takes only its own type; null is
+    a stored "unset".
     """
     for scope_type, scope_id, key, value in writes:
         _refuse_setting_identity_length(scope_id, key)
         _refuse_credential_key(key)
+        definition = SETTING_DEFINITIONS.get(key)
+        if definition and value is not None and not definition.accepts(value):
+            raise HTTPException(status_code=400, detail=f"Invalid value for {key}: expected {definition.type}")
     policy = WorkingMemoryPolicy(engine)
     for scope_type, scope_id, key, value in writes:
         if key in RETIRED_BALANCE_SETTINGS:
             # One writer for API credit: the per-provider counter (TASK-1461).
             raise HTTPException(status_code=400, detail="Set API balances with PUT /v1/usage/{provider}/balance")
+        if key in (ready_tools.SHARED_KEY, ready_tools.OWN_KEY) and (
+                problem := ready_tools.check_write(key, value)):
+            raise HTTPException(status_code=400, detail=problem)
         try:
             policy.validate_setting_write(scope_type, scope_id, key, value, conn=conn)
         except WorkingMemoryError as exc:
@@ -233,7 +243,6 @@ def _bot_profile_setting_keys() -> frozenset[str]:
     inherited. That registry also declares a few global-only policies (for
     example ``summarization_job``); they are not secrets, so they may appear.
     """
-    from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
     from ...utils.config import RuntimeTunables
 
     registry = {key for key, definition in SETTING_DEFINITIONS.items()
@@ -263,8 +272,21 @@ def _effective_bot_settings(service, slug: str, shared=None) -> dict[str, object
     return {key: value for key, value in effective.items() if not is_credential_setting_key(key)}
 
 
-async def _publish_bot_profile_changed(service, slug: str) -> None:
-    """Notify open UI windows after the database write and cache reload succeed."""
+def _runtime_for_event(engine, profile) -> dict[str, object] | None:
+    """The saved bot's runtime for the change event; the save is committed, so a failed read never fails it."""
+    try:
+        return runtime_snapshot(engine, profile)
+    except Exception:
+        logger.exception("Could not read how %s runs for its change event", profile.slug)
+        return None
+
+
+async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, object] | None = None) -> None:
+    """Notify open UI windows after the database write and cache reload succeed.
+
+    ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
+    profile save so an open bot editor follows it without a refetch.
+    """
     subscriber = service._redis_subscriber
     if subscriber is None:
         logger.warning("Bot profile changed for %s but the event stream is unavailable", slug)
@@ -272,6 +294,7 @@ async def _publish_bot_profile_changed(service, slug: str) -> None:
     try:
         stream_id = await subscriber.publish_global_config_event({
             "_type": "bot_profile_changed", "bot_id": slug,
+            **({"runtime": runtime} if runtime is not None else {}),
         })
         if stream_id is None:
             logger.warning("Bot profile changed for %s but the event was not published", slug)
@@ -294,12 +317,12 @@ async def _end_voice_calls(service, slug: str) -> None:
     from agent_bridge.shared_tls import shared_tls
 
     from ...bawthub_auth import service_auth
-    from ...bawthub_auth.task_api import task_api_url
+    from ...service_urls import web_url
 
     try:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             response = await http.post(
-                task_api_url() + f"/api/v1/internal/voice/bots/{slug}/end-calls",
+                web_url() + f"/api/v1/internal/voice/bots/{slug}/end-calls",
                 # The proxy admits /v1/internal only for a verified service caller.
                 headers={"X-Agent-Cron": "bot-delete"},
                 timeout=3, auth=service_auth())
@@ -334,9 +357,9 @@ async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = Fals
     from urllib.parse import quote
 
     from ...bawthub_auth import service_auth
-    from ...bawthub_auth.task_api import task_api_url
+    from ...service_urls import web_url
 
-    url = task_api_url() + f"/api/system/bots/{quote(slug, safe='')}/deleted"
+    url = web_url() + f"/api/system/bots/{quote(slug, safe='')}/deleted"
     params = {"before": before, **({"keep_data": "1"} if keep_data else {})}
     error = "unknown"
     for delay in _BAWTHUB_CLEANUP_DELAYS:
@@ -610,12 +633,13 @@ async def _persist_bot_profile(
 
     def _finish():
         rotated = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
-        return rotated, _to_profile_response(
+        runtime = _runtime_for_event(store.engine, profile) if previous is not None else None
+        return rotated, runtime, _to_profile_response(
             profile, settings=_effective_bot_settings(service, profile.slug),
             tags=_profile_tags(store.engine, [profile.slug]))
 
-    rotated_threads, response = await asyncio.to_thread(_finish)
-    await _publish_bot_profile_changed(service, profile.slug)
+    rotated_threads, runtime, response = await asyncio.to_thread(_finish)
+    await _publish_bot_profile_changed(service, profile.slug, runtime)
     await _publish_runtime_switch_threads(service, profile.slug, rotated_threads)
     if create_only and getattr(profile, "avatar", None) and not getattr(profile, "avatar_render", None):
         # TASK-3686: the create stayed egress-free; fetch the render afterwards.
@@ -985,7 +1009,7 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
 DISPOSABLE_CREATED_VIA = frozenset({"bot"})
 
 
-def _signed_bot(http_request: Request) -> str | None:
+def signed_bot(http_request: Request) -> str | None:
     """The agent whose valid signed turn capability came with the request, else None.
 
     Only the verified capability counts: a ``user_id`` or body claim that
@@ -1002,7 +1026,7 @@ def _signed_bot(http_request: Request) -> str | None:
 
 def _created_via(http_request: Request, user_id: str | None) -> str:
     """'bot' for a signed agent turn, 'user' for a bound user, else 'api'."""
-    if _signed_bot(http_request):
+    if signed_bot(http_request):
         return "bot"
     if isinstance(user_id, str) and user_id.strip():
         return "user"
@@ -1038,8 +1062,10 @@ def get_bot_profile(slug: str):
     profile = store.get(slug)
     if profile is None:
         raise HTTPException(status_code=404, detail="Bot profile not found")
-    return _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
-                                tags=_profile_tags(store.engine, [profile.slug]))
+    response = _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
+                                    tags=_profile_tags(store.engine, [profile.slug]))
+    response.last_choice_by_runtime = last_choice_by_runtime(store.engine, profile)
+    return response
 
 
 @router.put("/v1/bots/{slug}/profile", response_model=BotProfileResponse, tags=["System"])
@@ -1242,7 +1268,7 @@ async def delete_bot_profile(
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
     Needs BawtHub's service token, except that a bot in its own signed turn may
-    delete a throwaway (``?throwaway=true``, or a test bot as below).
+    delete a test bot (below), never one a person made.
 
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
     Without either, only the profile goes and its data is kept, except for a
@@ -1256,10 +1282,12 @@ async def delete_bot_profile(
     normalized_slug = slug.strip().lower()
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
-    signed = _signed_bot(http_request)
-    if purge is None and not throwaway and signed:
-        throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
-    if not (signed and throwaway):
+    signed = signed_bot(http_request)
+    test_bot = bool(signed) and (throwaway or purge is None) and await asyncio.to_thread(
+        _is_disposable, service.config, normalized_slug)
+    if purge is None and test_bot:
+        throwaway = True
+    if not (test_bot and throwaway):
         await require_service_token(http_request, http_request.headers.get("authorization"))
     purge_result = None
     # Before the purge: BawtHub rows older than this are the deleted bot's.

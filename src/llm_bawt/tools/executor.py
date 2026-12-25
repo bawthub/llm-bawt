@@ -1,18 +1,8 @@
 """Tool executor for LLM tool calls.
 
 Executes tool calls by routing them to the appropriate backend
-(llm-bawt MCP server, profiles, web search, model management, etc.) and returning formatted results.
-
-Consolidated tools (10 total):
-- memory: action-based (search/store/delete)
-- history: action-based (search/recent/forget) with date filtering
-- profile: action-based (get/set/delete)
-- self: action-based (get/set/delete) for bot personality development
-- search: type-based (web/news/reddit)
-- news: action-based (search/headlines) via NewsAPI
-- web_fetch: fetch and read web page content via Crawl4AI
-- model: action-based (list/current/switch)
-- time: current time
+and returning formatted results. The built-in tools are declared in
+``tools/definitions.py``; everything else comes from an MCP server.
 """
 
 import logging
@@ -21,6 +11,7 @@ from itertools import zip_longest
 from datetime import UTC, datetime
 from typing import Callable, TYPE_CHECKING
 
+from agent_bridge.computer_lock import HELD_MESSAGE
 from agent_bridge.content_provenance import (
     external_source, provenance_envelope, remote_mcp_source,
 )
@@ -562,7 +553,7 @@ class ToolExecutor:
         problem = outcome.problem(self.config)
         if problem:
             raise RuntimeError(problem)
-        logger.info(f"Web search '{query}' returned {len(outcome.results)} results from {outcome.providers}")
+        logger.info(f"Web search ({len(query)} chars) returned {len(outcome.results)} results from {outcome.providers}")
         formatted = format_results_for_llm(outcome.results[:max_results])
         if outcome.errors:
             note = " ".join([*outcome.errors.values(), *([outcome.note] if outcome.note else [])])
@@ -580,7 +571,7 @@ class ToolExecutor:
                                if self.config else "Web search not available")
         search = self.search_client.search_news if search_type == "news" else self.search_client.search_reddit
         results = search(query, max_results=max_results, time_range=time_range)
-        logger.info(f"{search_type} search '{query}' returned {len(results)} results")
+        logger.info(f"{search_type} search ({len(query)} chars) returned {len(results)} results")
         note = self._search_fallback_note()
         formatted = format_results_for_llm(results)
         return f"{note}\n\n{formatted}" if note else formatted
@@ -665,7 +656,7 @@ class ToolExecutor:
                     max_results=max_results,
                     sort_by=sort_by,
                 )
-                logger.info(f"News search '{query}' returned")
+                logger.info(f"News search ({len(query)} chars) returned")
 
             return format_tool_result(tool_call.name, result)
 
@@ -697,8 +688,17 @@ class ToolExecutor:
             self.news_client = NewsAPIClient(api_key=api_key)
             logger.debug("NewsAPI client initialized")
 
+    def _computer_held(self) -> bool:
+        """Whether tools that reach the computer or the home network are refused (TASK-4073)."""
+        from ..computer_access import tools_held
+
+        return self._provenance_store() is not None and tools_held()
+
     def _execute_web_fetch(self, tool_call: ToolCall) -> str:
         """Execute web fetch tool - retrieve web page content."""
+        if self._computer_held():
+            # The fetcher runs on this computer, so it reaches the home network.
+            return format_tool_result(tool_call.name, None, error=HELD_MESSAGE)
         if not self.web_fetch_client:
             self._ensure_web_fetch_client()
         if not self.web_fetch_client:
@@ -741,6 +741,9 @@ class ToolExecutor:
 
     def _execute_ha_native_tool(self, tool_call: ToolCall) -> str:
         """Execute an HA native MCP tool call (passthrough to HA)."""
+        if self._computer_held():
+            # Home Assistant is on the home network.
+            return format_tool_result(tool_call.name, None, error=HELD_MESSAGE)
         if not self.ha_native_client:
             return format_tool_result(tool_call.name, None, error="HA native MCP client not available")
 
@@ -750,7 +753,7 @@ class ToolExecutor:
         # Strip None values — HA doesn't want them
         clean_args = {k: v for k, v in arguments.items() if v is not None}
 
-        logger.info(f"HA native tool call: {tool_name}({clean_args})")
+        logger.info(f"HA native tool call: {tool_name}({', '.join(clean_args)})")
         try:
             result = self.ha_native_client.call_tool(tool_name, clean_args)
             result_len = len(result) if isinstance(result, str) else 0

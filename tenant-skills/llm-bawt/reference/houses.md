@@ -41,8 +41,9 @@ each house's status (`free`, `occupied`, `unconfigured`, `incompatible`,
 `down`, `recycling`, `draining`), `move_in` takes a named or any free house,
 `move_out` leaves its own. Only a free house in the configured pool is
 claimable; occupied is always refused, and a bot housed
-elsewhere moves out first. Self-moves never pin. The move applies from the
-next turn. Codex/native and chat bots are refused for now. `list` and
+elsewhere moves out first. Self-moves never pin. A `move_in`
+that changes the house ends the current turn and a new one starts in the house
+by itself, on the same task; `move_out` applies from the next turn. Codex/native and chat bots are refused for now. `list` and
 `move_in` also return each house's `preview_host` and current `preview`
 (branch, commit, `up`). House IDs and preview hosts need not share a number;
 always take the URL from `preview_host`.
@@ -63,8 +64,10 @@ the occupant's most recently used `.wt-bawthub-<bot>-TASK-N` worktree by
 itself; `house-preview <worktree>/frontend` picks a different one. No house
 free: say so on the card and continue; this is not a gate.
 
-Moving in mid-turn: the move and its preview start only on your next turn, so
-end the current turn right after `move_in` instead of building on. Give the
+Moving in mid-turn: when `move_in` returns `end_turn: true`, stop there; the
+follow-up turn is already queued, so don't schedule a wake-up. If it doesn't
+(side chats), end the turn yourself: the move applies from your next one. The
+preview starts within seconds of the move, whichever turn is running. Give the
 user the preview URL only after `<mcp>self_house list` shows your worktree `up`
 there; until then, say it isn't live yet.
 

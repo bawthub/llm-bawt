@@ -63,7 +63,7 @@ def assigned_task(payload, bot_id):
     if (not isinstance(row, dict) or row.get("agentBotId") != bot_id
             or row.get("status") != "IN_PROGRESS" or row.get("archivedAt") is not None):
         return None, "unavailable"
-    ref = normalize_task_ref(row.get("id"))
+    ref = normalize_task_ref(row.get("shortId") or row.get("id"))
     return (ref, "active_assignment") if ref else (None, "unavailable")
 
 
@@ -85,11 +85,12 @@ async def stamp_turn_task(store, *, turn_id, bot_id, user_id):
             if ref:
                 source = "delivery"
             else:
-                from ..bawthub_auth.task_api import API_PREFIX, task_api_url
+                from ..bawthub_auth.task_api import API_PREFIX
+                from ..service_urls import web_url
 
                 async with httpx.AsyncClient(
                     verify=shared_tls(),
-                    base_url=task_api_url(), timeout=0.5, auth=service_auth(),
+                    base_url=web_url(), timeout=0.5, auth=service_auth(),
                 ) as client:
                     response = await client.get(f"{API_PREFIX}/tasks", params={
                         "agentBotId": bot_id, "status": "IN_PROGRESS",

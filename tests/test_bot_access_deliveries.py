@@ -11,6 +11,7 @@ from llm_bawt.mcp_server import inter_bot_tools
 from llm_bawt.mcp_server.bot_access_deliveries import ScopedDeliveryReader
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.tool_access import Access
+from llm_bawt.statuses import DELIVERY_PENDING
 from tests.test_bot_access_mcp import Resolver
 
 
@@ -65,7 +66,7 @@ async def test_reader_passes_positive_participants_and_preserves_compact_options
     assert all(call["user_id"] == ("user_a" if caller else "owner") for call in seen)
     assert seen[1]["exclude_prompt_origin"] is True
     assert seen[1]["exclude_user_chat"] is True
-    assert seen[1]["status"] == ("QUEUED", "STEERING", "DISPATCHING")
+    assert set(seen[1]["status"]) == DELIVERY_PENDING
     assert seen[1]["since"] is not None
 
 

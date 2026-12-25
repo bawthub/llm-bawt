@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 
 from ..sessions.tool_call_store import reconcile_finished_tool_safely
 from ..delivery.turn_gates import EXECUTION_EXIT_KEY
+from ..statuses import TURN_RUNNING
 
 
 # TASK-1232 r2-M1: the ONE list of request_json keys a rewrite must preserve.
@@ -128,7 +129,7 @@ class TurnAbortCoordinator:
 
         with Session(self.store.engine) as session:
             row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-            if row is None or row.ended_at is not None or row.status not in ("pending", "streaming", "cancelling"):
+            if row is None or row.ended_at is not None or row.status not in TURN_RUNNING | {"cancelling"}:
                 return False
             if row.status == "cancelling":
                 return True  # exact request-scoped retries are idempotent

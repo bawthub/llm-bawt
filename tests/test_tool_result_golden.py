@@ -297,6 +297,7 @@ class _MessageBackend:
 
 
 def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_session_tools, "resolve_user_id", lambda user: "sample-user")
     from unittest.mock import AsyncMock
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 
@@ -585,6 +586,7 @@ def _seed_initiative(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inter_bot_tools, "resolve_user_id", lambda user: "sample-user")
     from unittest.mock import MagicMock
     from llm_bawt import agent_context
 
@@ -722,6 +724,8 @@ def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_compact(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inter_bot_tools, "resolve_user_id", lambda user: "sample-user")
+
     class Routes(_DeliveryRoutes):
         async def get(self, url, **kwargs):
             assert url.endswith("/v1/agent-context/health")
@@ -1083,6 +1087,7 @@ def _generate(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def test_tool_results_match_the_committed_golden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     generated = _generate(monkeypatch)
     rendered = json.dumps({"cases": generated}, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
     if os.environ.get("LLM_BAWT_UPDATE_TOOL_GOLDEN") == "1":

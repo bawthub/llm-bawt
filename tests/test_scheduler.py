@@ -1,11 +1,6 @@
 """Tests for the background job scheduler."""
 
 from datetime import datetime
-from types import SimpleNamespace
-
-import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import StaticPool
 
 from llm_bawt.service.scheduler import (
     JobScheduler,
@@ -14,7 +9,6 @@ from llm_bawt.service.scheduler import (
     JobType,
     JobStatus,
 )
-from tests.message_schema_fixture import create_companion_tables
 
 
 class TestScheduledJobModel:
@@ -114,56 +108,6 @@ class TestJobActivityGates:
 
         assert should_run is True
         assert reason == "New conversation activity detected"
-
-    def test_history_job_runs_when_companion_moments_lag(self):
-        """TASK-2935: a kept companion window reruns the job without new messages."""
-        scheduler = JobScheduler(engine=None, task_processor=None)
-        scheduler._has_pending_history_summaries = lambda _bot_id, _config: (False, 0)  # type: ignore[method-assign]
-        last_run = datetime.utcnow()
-        job = ScheduledJob(
-            job_type=JobType.HISTORY_SUMMARIZATION,
-            bot_id="dash",
-            last_run_at=last_run,
-        )
-
-        scheduler._max_timestamp_message_activity = lambda _bot_id: last_run.timestamp() - 60  # type: ignore[method-assign]
-        scheduler._companion_work_waiting = lambda _bot_id: "Companion moments have unread turns"  # type: ignore[method-assign]
-        assert scheduler._has_new_activity_for_job(job) == (True, "Companion moments have unread turns")
-
-        scheduler._companion_work_waiting = lambda _bot_id: None  # type: ignore[method-assign]
-        assert scheduler._has_new_activity_for_job(job) == (
-            False, "No new conversation activity since last run")
-
-    @pytest.mark.parametrize("switch, days_ago, summaries, reason", [
-        (True, 1, 0, "Companion moments have unread turns"),
-        (False, 1, 9, None),
-        (True, 8, 0, None),
-        (True, 8, 9, "Companion digests have not been written yet"),
-    ])
-    def test_companion_first_pass_needs_the_switch_and_something_to_read(
-        self, monkeypatch, switch, days_ago, summaries, reason,
-    ):
-        """TASK-4051: turning companion memory on needs no new message to take effect."""
-        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-        now = datetime.now().timestamp()
-        with engine.begin() as conn:
-            create_companion_tables(conn)
-            conn.execute(text("CREATE TABLE sessions (id TEXT, user_id TEXT)"))
-            conn.execute(text("INSERT INTO sessions VALUES ('s', 'sam')"))
-            conn.execute(text(
-                "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, timestamp REAL, "
-                "recalled_history BOOLEAN, author_entity_type TEXT, session_id TEXT)"))
-            conn.execute(text("CREATE VIEW messages_p_fixturebot AS SELECT * FROM messages"))
-            rows = [("u", "user", days_ago)] + [(f"s{i}", "summary", 30 + i) for i in range(summaries)]
-            for mid, role, ago in rows:
-                conn.execute(text("INSERT INTO messages VALUES ('fixturebot', :i, :r, 'x', :t, 0, 'user', 's')"),
-                             {"i": mid, "r": role, "t": now - ago * 86400})
-        monkeypatch.setattr(
-            "llm_bawt.service.scheduler.RuntimeSettingsResolver",
-            lambda **_kw: SimpleNamespace(
-                resolve=lambda key, default=None: switch if key == "companion_memory" else default))
-        scheduler = JobScheduler(engine=engine, task_processor=SimpleNamespace(config=None))
-        assert scheduler._companion_work_waiting("fixture-bot") == reason
 
     def test_history_job_runs_for_an_idle_bot_with_a_replaceable_summary(self):
         """F055: once a model works again, no new message is needed to use it."""

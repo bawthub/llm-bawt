@@ -228,7 +228,7 @@ def test_singleton_projects_committed_superseded_cards_before_publishing_new_car
     mcp = _server(store, order, executed)
     approved = snapshot()
     approved["execution"]["timeout_seconds"] = 300
-    approved["spec"]["github_repository"] = "fixture/app"
+    approved["spec"].update(github_repository="fixture/app", script_path="scripts/build.py")
     approved["release_source"] = {"expected_sha": "a" * 40, "deploy_authorization": "after_verified_build"}
     mcp._test_ops.prepare_invocation = lambda operation, args: approved
     previous = SimpleNamespace(id="old-card", resolution_message="Superseded by new-card",

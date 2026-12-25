@@ -34,13 +34,6 @@ def _load_json_payload(payload: str) -> dict[str, Any] | None:
     try:
         return json.loads(payload)
     except json.JSONDecodeError:
-        pass
-
-    try:
-        import json5  # type: ignore
-
-        return json5.loads(payload)
-    except Exception:
         return None
 
 

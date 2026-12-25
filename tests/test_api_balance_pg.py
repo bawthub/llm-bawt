@@ -27,7 +27,7 @@ from llm_bawt.service.usage.balance import (
 )
 from tests.pg_isolation import require_test_db_config
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

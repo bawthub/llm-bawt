@@ -29,6 +29,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -216,15 +217,6 @@ class MessageRowStore:
             raise ValueError("terminal projection only writes assistant/tools history")
         if connection is not None and connection.engine is not self.engine:
             raise ValueError("terminal message transaction belongs to a different engine")
-        dialect = self.engine.dialect.name
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert
-            conflict = [column("bot_id"), self.table.c.id]
-        elif dialect == "sqlite":
-            from sqlalchemy.dialects.sqlite import insert
-            conflict = [self.table.c.id]
-        else:
-            raise NotImplementedError(f"terminal projection is unsupported for {dialect}")
         frozen = dict(
             id=message_id, role=role, content=_without_nul(content), timestamp=timestamp,
             session_id=session_id, attachments=_without_nul(attachments or []),
@@ -234,7 +226,7 @@ class MessageRowStore:
         )
         statement = insert(self.table).values(
             **frozen, created_at=datetime.now(timezone.utc),
-        ).on_conflict_do_nothing(index_elements=conflict)
+        ).on_conflict_do_nothing(index_elements=[column("bot_id"), self.table.c.id])
         from contextlib import nullcontext
 
         from .heard_cut import heard_segments
@@ -284,20 +276,9 @@ class MessageRowStore:
             logger.warning("Skipping empty content for message ID: %s", message_id)
             return
 
-        dialect = self.engine.dialect.name
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert
-
-            # The model describes one partition; its physical inherited PK is
-            # (bot_id, id), with bot_id supplied by the partition's DB default.
-            conflict = [column("bot_id"), self.table.c.id]
-        elif dialect == "sqlite":
-            from sqlalchemy.dialects.sqlite import insert
-
-            conflict = [self.table.c.id]
-        else:
-            raise NotImplementedError(f"message upsert is unsupported for {dialect}")
-
+        # The model describes one partition; its physical inherited PK is
+        # (bot_id, id), with bot_id supplied by the partition's DB default.
+        conflict = [column("bot_id"), self.table.c.id]
         values = {
             "content": content,
             # Inspect the STORED role, never a retry's requested role.

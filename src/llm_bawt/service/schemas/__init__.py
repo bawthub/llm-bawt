@@ -175,6 +175,12 @@ class ChatCompletionRequest(BaseModel):
         # conversation, never "none selected".
         return value.strip() or value if value else value
 
+    def drop_server_fields(self) -> None:
+        """Clear what only server code may set. A route calls this on a caller's request."""
+        self.client_system_context = None
+        self.ha_mode = False
+        self.continuation_payload = None
+
     def model_copy(self, *, update: dict[str, Any] | None = None, deep: bool = False):
         # A copy is a new ingress/execution object, not another admission read.
         # In particular, update= must never promote proof to a changed tuple.
@@ -481,7 +487,6 @@ class ServiceStatusResponse(BaseModel):
     database_host: str | None = None
     database_error: str | None = None
     messages_count: int = 0
-    pgvector_available: bool = False
     embeddings_available: bool = False
     # llm-bawt MCP server
     mcp_mode: str = "embedded"
@@ -823,6 +828,8 @@ class PromptTemplateUpsertRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     updated_by: str | None = None
     change_note: str | None = None
+    # The body the edit began from; a newer stored one is a 409 `prompt_changed`.
+    expected_body: str | None = None
 
 
 class PromptTemplateValidateRequest(BaseModel):

@@ -8,7 +8,7 @@ from llm_bawt.delivery.settle import (
     CANCELLED, CLAIMED, DELIVERED, DISPATCHING, FAILED, QUEUED, settle,
 )
 from tests.test_steer_order_pg import _send
-from tests.test_turn_gates_pg import gated  # noqa: F401  (fixture)
+from tests.support.gates import gated  # noqa: F401  (fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

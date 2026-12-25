@@ -9,18 +9,20 @@ A send can tear down more than one SDK client (an auth or fresh-session
 retry); each teardown is recorded and the report combines them
 (:meth:`TeardownReport.combine`).
 
-Host shutdown is the exception. It publishes first, with nothing attempted,
-because the bridge's whole stop has to fit Docker's stop grace
+Host shutdown is the exception. It does not wait for the teardown and reports
+nothing attempted, because the bridge's whole stop has to fit Docker's stop grace
 (``ClaudeCodeBridge.SHUTDOWN_SEND_GRACE_SECONDS``). The latch makes the later
 publish in ``finally`` a no-op. A send whose stream had already ended, still
 tearing down when that grace runs out, is published by the shutdown itself
 with ``exited=False`` (the bridge keeps every live latch for this).
+
+Whoever publishes it, the run's final event goes out first (``before_done``).
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Callable
 
 from agent_bridge.run_contract import UNATTEMPTED, TeardownReport
 from agent_bridge.session_queue import RequestPhase
@@ -33,11 +35,14 @@ class RunTerminalLatch:
 
     def __init__(
         self, publisher: Any, request_id: str, *, owner: asyncio.Task | None = None,
+        before_done: Callable[[str], None],
     ) -> None:
         self._publisher = publisher
         self._request_id = request_id
         self.owner = owner
         """The send's task, which publishes this latch when it ends."""
+        self._before_done = before_done
+        """Publishes the run's final event if it is still held back."""
         self._reports: list[TeardownReport] = []
         self.published = False
 
@@ -74,6 +79,7 @@ class RunTerminalLatch:
         if self.published:
             return
         self.published = True
+        self._before_done(self._request_id)
         self._publisher.publish_run_done(self._request_id, teardown=teardown)
 
 

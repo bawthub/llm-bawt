@@ -130,7 +130,6 @@ class NativeToolStream:
         llm_bawt = ctx.llm_bawt
         cancel_event = ctx.cancel_event
         turn_log_id, trigger_message_id = ctx.turn_log_id, ctx.trigger_message_id
-        tool_context_holder = ctx.tool_context_holder
         from ..core.base import mcp_tool_kwargs
         from ..tools.executor import ToolExecutor
         from ..tools.formats import get_format_handler
@@ -162,7 +161,7 @@ class NativeToolStream:
             trigger_message_id=trigger_message_id,
             turn_id=turn_log_id,
             cancel_event=cancel_event,
-            **mcp_tool_kwargs(llm_bawt, getattr(ctx, "mcp_turn_capability", None)),
+            **mcp_tool_kwargs(llm_bawt, ctx.mcp_turn_capability),
         )
 
         def native_stream_with_tool_loop():
@@ -246,7 +245,7 @@ class NativeToolStream:
                     ),
                     # Invisible only while nothing of this turn has streamed.
                     may_retry=lambda: not (turn_streamed or final_pass or cancel_event.is_set()),
-                    on_empty=lambda: setattr(ctx, "empty_response", True),
+                    on_empty=lambda: setattr(ctx.progress, "empty_response", True),
                     turn_id=turn_log_id,
                 ):
                     if cancel_event.is_set():
@@ -327,8 +326,8 @@ class NativeToolStream:
                             f"[{rc.name}]\n{tr['content']}"
                             for rc, tr in zip(prepared, tool_results)
                         )
-                        tool_context_holder[0] = "\n\n".join(
-                            part for part in (tool_context_holder[0], round_context) if part
+                        ctx.progress.tool_context = "\n\n".join(
+                            part for part in (ctx.progress.tool_context, round_context) if part
                         )
 
                         # The model's own words and reasoning before the calls

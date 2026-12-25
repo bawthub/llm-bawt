@@ -23,7 +23,7 @@ from llm_bawt.delivery.turn_admission import SystemGateRefused, TargetBusy
 from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.delivery.turn_gates import GateScope, insert_gate, release_gates
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401
+from tests.support.gates import _activate, _spec, gated  # noqa: F401
 from tests.turn_fakes import finished_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
@@ -224,7 +224,6 @@ def test_claim_takes_the_shared_target_lock(gated):
 @pytest.mark.integration
 def test_claim_calls_lock_target_not_a_private_lock(gated, monkeypatch):
     """B2: claim_next linearizes through the one per-bot admission lock function."""
-    from llm_bawt.delivery import turn_admission
     from llm_bawt.utils import bot_lock
 
     bot = gated.bot()

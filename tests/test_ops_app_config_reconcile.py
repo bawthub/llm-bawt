@@ -743,6 +743,7 @@ def test_anything_but_a_plain_variable_refuses(source, where, name, value, shown
     ("HOME", "/home/../app/src"), ("CODEX_BIN", f"{OPS_VOLUME}/codex"), ("CODEX_BIN", "rel/codex"),
     ("CODEX_BIN", "/app/src/codex"),
     ("PYTHONUNBUFFERED", "1;x"), ("PYTHONDONTWRITEBYTECODE", "/x"), ("UV_HTTP_TIMEOUT", "6s"),
+    ("LLM_BAWT_UID", "0"), ("LLM_BAWT_UID", "root"), ("LLM_BAWT_GID", "10:0"),
     ("LANG", ".."), ("LANG", "C/../x"), ("TZ", "../etc/x"), ("TZ", "/etc/x"),
     ("DEBIAN_FRONTEND", "a b"), ("GPG_KEY", "k/../x"), ("PYTHON_VERSION", "3.12;x"), ("PYTHON_SHA256", "a b"),
 ])
@@ -758,7 +759,8 @@ def test_product_variables_within_their_rules_pass(source):
            "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "UV_HTTP_TIMEOUT": "600", "LANG": "C.UTF-8",
            "TZ": "America/New_York", "DEBIAN_FRONTEND": "noninteractive", "GPG_KEY": "A035C8C19219BA821ECE",
            "PYTHON_VERSION": "3.12.7", "PYTHON_SHA256": "ab" * 32, "PYTHONPYCACHEPREFIX": "/tmp/llm-bawt-pycache",
-           "HOME": "/var/lib", "CODEX_BIN": "/app/.venv/bin/codex"}
+           "HOME": "/var/lib", "CODEX_BIN": "/app/.venv/bin/codex",
+           "LLM_BAWT_UID": "1234567", "LLM_BAWT_GID": ""}
     bound = binding(_env_api("compose", env), checker=source)
     assert source.calls[-1][1]["bytecode_ok"] is True
     assert bound["classification"]["opaque_env"] == ["LLM_BAWT_SERVICE_PORT"]  # product names are not opaque
@@ -843,12 +845,12 @@ def test_a_first_run_card_lists_everything_it_trusts():
     assert lines[:6] == [
         "Run llm-bawt.recreate-app?",
         "FIRST RUN: every mount and environment name below is newly trusted.",
-        "Catalog revision: v7, updated 2026-10-27T01:02:03+00:00 by catalog-editor (self-reported)",
+        "Catalog revision: v7, updated 2026-10-27T01:02:03+00:00 by catalog-editor",
         "Source mounts (verified against the commit): /app/alembic.ini, /app/migrations, /app/server.sh, /app/src",
         f"Data mounts (unchecked, writable): {OPS_VOLUME}",
         "Opaque env (2 names, values never shown or checked): LLM_BAWT_SERVICE_PORT, XAI_API_KEY"]
     assert SECRET not in text
-    assert "by unknown (self-reported)" in approval_text(SPEC, bound, None, operation={"version": 1},
+    assert "by unknown" in approval_text(SPEC, bound, None, operation={"version": 1},
                                                          newly_trusted=None)
 
 
@@ -865,10 +867,10 @@ def test_a_self_reported_catalog_actor_cannot_add_card_lines(actor):
     lines = text.splitlines()
     assert len(lines) == len(clean)
     assert lines[2].startswith("Catalog revision: v7, updated t FIRST RUN by editor")
-    assert lines[2].endswith("(self-reported)") and lines[2].isprintable()
+    assert lines[2].isprintable()
     long = approval_text(SPEC, bound, None, operation={**OPERATION, "updated_by": "x" * 500},
                          newly_trusted=None).splitlines()[2]
-    assert f"by {'x' * 63}… (self-reported)" in long
+    assert f"by {'x' * 63}…" in long
 
 
 def test_an_env_names_edit_and_a_source_to_data_move_are_newly_trusted():

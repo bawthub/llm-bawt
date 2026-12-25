@@ -17,6 +17,7 @@ from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge import native_auth
 from claude_code_bridge.native_auth import (
+    GATEWAY_LOGIN,
     ANTHROPIC_API_BASE_URL,
     AUTH_ENV_KEYS,
     AnthropicApiKeyRoute,
@@ -28,7 +29,7 @@ from claude_code_bridge.native_auth import (
 )
 from claude_code_bridge.provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled
 from claude_code_bridge.send_errors import CLAUDE_CREDENTIAL_ERROR_MARKER
-from claude_code_bridge.send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from tests.test_claude_code_send_boundaries import SESSION, _SendHarness
 from tests.publish_eval_args import split_publish_eval
@@ -158,7 +159,7 @@ def test_oauth_route_overrides_every_inherited_value(monkeypatch, parent_env):
     assert _effective(env) == {
         "ANTHROPIC_API_KEY": "",
         "ANTHROPIC_AUTH_TOKEN": "",
-        "CLAUDE_CODE_OAUTH_TOKEN": "broker-oauth-token",
+        "CLAUDE_CODE_OAUTH_TOKEN": GATEWAY_LOGIN,
         "ANTHROPIC_BASE_URL": GATEWAY,
         "CLAUDE_CODE_USE_BEDROCK": "",
         "CLAUDE_CODE_USE_VERTEX": "",
@@ -205,12 +206,13 @@ def test_oauth_retry_forces_a_broker_refresh(monkeypatch, parent_env):
 
 
 @pytest.mark.parametrize("gateway", [True, False])
-def test_legacy_route_is_unchanged(monkeypatch, parent_env, gateway):
+def test_legacy_route_uses_the_credentials_file(monkeypatch, parent_env, gateway):
     if not gateway:
         monkeypatch.delenv("LLM_BAWT_API_URL")
     sources = Sources(monkeypatch)
     env = _sdk_env(None)  # no access_path → legacy
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "credentials-file-token"
+    # TASK-4167: behind the gateway the shell gets a placeholder, not the login.
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == (GATEWAY_LOGIN if gateway else "credentials-file-token")
     assert env.get("ANTHROPIC_BASE_URL") == (GATEWAY if gateway else None)
     # The CLI still gets the bridge's own values, which legacy never replaced.
     for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
@@ -218,7 +220,7 @@ def test_legacy_route_is_unchanged(monkeypatch, parent_env, gateway):
     assert sources.calls == [("legacy", False)]
 
 
-# ── M4: producer → wire → SendRequest → SDK env, including the retry ─────────
+# ── M4: producer → wire → ChatSendCommand → SDK env, including the retry ─────────
 
 
 class _CapturingPublisher(CommandPublisherMixin):
@@ -270,13 +272,13 @@ def _app_publishes(monkeypatch, bot_config: dict) -> dict[str, str]:
 
 @pytest.mark.parametrize(("access_path", "credential"), [
     ("anthropic-api", ("ANTHROPIC_API_KEY", "broker-api-key")),
-    ("anthropic-oauth", ("CLAUDE_CODE_OAUTH_TOKEN", "broker-oauth-token")),
+    ("anthropic-oauth", ("CLAUDE_CODE_OAUTH_TOKEN", GATEWAY_LOGIN)),
 ])
 def test_access_path_reaches_sdk_env_end_to_end(monkeypatch, parent_env, access_path, credential):
     fields = _app_publishes(monkeypatch, {"access_path": access_path})
     assert fields["access_path"] == access_path
 
-    req = SendRequest.from_fields(fields)
+    req = ChatSendCommand.from_fields(fields)
     assert req.access_path == access_path
     route = resolve_native_route(req.access_path, proxy_provider=None)
     Sources(monkeypatch)
@@ -291,7 +293,7 @@ def test_access_path_reaches_sdk_env_end_to_end(monkeypatch, parent_env, access_
 def test_absent_access_path_stays_absent_on_the_wire(monkeypatch):
     fields = _app_publishes(monkeypatch, {})
     assert "access_path" not in fields
-    assert SendRequest.from_fields(fields).access_path is None
+    assert ChatSendCommand.from_fields(fields).access_path is None
 
 
 @pytest.mark.parametrize("blank", ["", "  "])
@@ -300,7 +302,7 @@ def test_blank_access_path_is_published_and_rejected_not_legacy(blank):
     asyncio.run(publisher.send_command(
         session_key="s", message="m", request_id="r", access_path=blank))
     assert "access_path" in publisher.fields
-    req = SendRequest.from_fields({**publisher.fields, "bot_id": "byte"})
+    req = ChatSendCommand.from_fields({**publisher.fields, "bot_id": "byte"})
     assert req.access_path == ""
     with pytest.raises(EndpointRouteError):
         resolve_native_route(req.access_path, proxy_provider=None)
@@ -327,13 +329,13 @@ def _catalog_config(access_key: str, vendor: str, protocol: str, harness: str = 
     ("kimi-coding-chat", "kimi", "chat-completions"),
 ])
 def test_catalog_proxy_endpoint_is_accepted_end_to_end(monkeypatch, access_key, vendor, protocol):
-    """Catalog → app producer → wire → SendRequest → the bridge's own prefix."""
+    """Catalog → app producer → wire → ChatSendCommand → the bridge's own prefix."""
     from claude_code_bridge.bridge import ClaudeCodeBridge
 
     config = _catalog_config(access_key, vendor, protocol)
     # The service copies the catalog's model_id into the bot's ``model``.
     fields = _app_publishes(monkeypatch, {**config, "model": config["model_id"]})
-    req = SendRequest.from_fields(fields)
+    req = ChatSendCommand.from_fields(fields)
     proxy_provider = ClaudeCodeBridge._model_provider_prefix(fields["model"])
     assert proxy_provider is not None and req.access_path == access_key
     assert req.access_path_provider == proxy_provider
@@ -420,7 +422,7 @@ def test_catalog_native_endpoint_sends_no_access_path_provider(monkeypatch):
     fields = _app_publishes(monkeypatch, _catalog_config(
         "anthropic-oauth", "anthropic", "anthropic-messages", harness="claude-code"))
     assert "access_path_provider" not in fields
-    req = SendRequest.from_fields(fields)
+    req = ChatSendCommand.from_fields(fields)
     assert type(resolve_native_route(
         req.access_path, proxy_provider=None, access_path_provider=req.access_path_provider,
     )) is AnthropicOAuthRoute

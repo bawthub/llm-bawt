@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service import quota_fallback as qf
+from tests.support.turn_context import turn_context
 
 
 class _Store:
@@ -55,10 +56,10 @@ def _ctx(code="usage_exhausted", status="error", harness="codex", row=None, tool
     turns = SimpleNamespace(get_turn=lambda _id: row)
     svc = SimpleNamespace(dispatcher=disp, _turn_log_store=turns,
                           config=SimpleNamespace(ensure_model_catalog=_Catalog))
-    return SimpleNamespace(
+    return turn_context(
         svc=svc, llm_bawt=SimpleNamespace(bot=SimpleNamespace(harness=harness)), bot_id="b1", user_id="u1", turn_log_id="t1", terminal_error_code=code,
         user_prompt="do the thing",
-        tool_call_details_holder=tools if tools is not None else [
+        tool_calls=tools if tools is not None else [
             {"name": "Bash", "arguments": "ls", "result": "ok"}],
     ), disp
 

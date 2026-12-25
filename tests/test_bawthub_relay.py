@@ -1,6 +1,8 @@
 """BawtHub relay (TASK-3418): bot identity from the turn, nothing else forwarded."""
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -58,7 +60,23 @@ def test_forwards_as_turn_bot_and_strips_caller_headers(client):
 def test_refuses_without_valid_turn(client, headers):
     res = client.get("/v1/bawthub/api/tasks", headers=headers)
     assert res.status_code == 403
+    res = client.post("/v1/bawthub/task-associations/resolve", json={"turnIds": []}, headers=headers)
+    assert res.status_code == 403
     assert not SEEN
+
+
+def test_association_lookup_reaches_only_the_internal_resolve_route(client, monkeypatch):
+    monkeypatch.setattr(bawthub_relay, "internal_url", lambda: "http://hub.test:3002")
+    body = {"triggerMessageIds": ["m1"]}
+    res = client.post("/v1/bawthub/task-associations/resolve?x=1", json=body,
+                      headers={"X-LLM-Bawt-Task-Turn-Context": "good", "X-Agent-Bot-Id": "otherbot",
+                               "Authorization": "Bearer stolen", "Cookie": "s=1"})
+    assert res.status_code == 200 and res.json() == {"ok": True}
+    req = SEEN[-1]
+    assert (req.method, str(req.url)) == ("POST", "http://hub.test:3002/internal/tasks/associations/resolve")
+    assert json.loads(req.content) == body
+    assert req.headers["x-agent-bot-id"] == "examplebot"
+    assert "cookie" not in req.headers and req.headers.get("authorization") != "Bearer stolen"
 
 
 @pytest.mark.parametrize("path", ["a/%2e%2e/b", "a%2Fb", "a/../b"])

@@ -20,7 +20,8 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ARG UV_VERSION=0.10.8
+RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 ENV PATH="/root/.local/bin:$PATH"
 
 # Set working directory
@@ -44,14 +45,15 @@ ENV LIBRARY_PATH=/usr/local/cuda/lib64/stubs:$LIBRARY_PATH
 RUN uv sync --frozen --inexact --no-install-project --extra mcp --extra service --extra search --extra memory --extra huggingface
 
 # Install llama-cpp-python with CUDA (separate cached layer)
-# Install from GitHub to get latest llama.cpp with newest arch support (e.g. mistral3)
-ARG LLAMA_CPP_CACHE_BUST=3
+# From GitHub, for model architectures newer than the last release. To upgrade,
+# move the commit.
+ARG LLAMA_CPP_COMMIT=c4efd1b38fdf97a6c6c132ae5fa8c80f6bfbd400
 RUN if [ "$WITH_CUDA" = "true" ]; then \
         CUDA_ARCHS="${CUDA_ARCHS:-120}" \
         CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHS}" \
-        uv pip install "llama-cpp-python @ git+https://github.com/abetlen/llama-cpp-python.git" --reinstall; \
+        uv pip install "llama-cpp-python @ git+https://github.com/abetlen/llama-cpp-python.git@${LLAMA_CPP_COMMIT}" --reinstall; \
     else \
-        uv pip install "llama-cpp-python @ git+https://github.com/abetlen/llama-cpp-python.git"; \
+        uv pip install "llama-cpp-python @ git+https://github.com/abetlen/llama-cpp-python.git@${LLAMA_CPP_COMMIT}"; \
     fi
 
 # Install vLLM with CUDA (separate cached layer). Pinned to the uv.lock version
@@ -71,13 +73,14 @@ RUN uv pip install 'diffusers==0.40.0' 'ftfy>=6.0' 'imageio>=2.30' 'imageio-ffmp
 COPY src/ ./src/
 COPY server.sh ./
 COPY docker/agent-bridge-constraints.txt ./docker/
-# Alembic config + revisions (TASK-631); run `alembic ...` from /app.
+# Alembic config + revisions (TASK-631); upgrade with `make migrate`.
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
 RUN chmod +x server.sh
 
 # Install the project itself (fast since deps + llama-cpp + vllm are cached)
-RUN uv sync --frozen --inexact --extra mcp --extra service --extra search --extra memory --extra huggingface --extra vllm
+RUN uv sync --frozen --inexact --extra mcp --extra service --extra search --extra memory --extra huggingface \
+        $([ "$WITH_CUDA" = "true" ] && echo "--extra vllm")
 
 # Runtime stage
 FROM nvidia/cuda:12.9.1-runtime-ubuntu24.04 AS runtime
@@ -104,7 +107,8 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ARG UV_VERSION=0.10.8
+RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 ENV PATH="/root/.local/bin:$PATH"
 
 WORKDIR /app
@@ -119,8 +123,10 @@ COPY --from=base /app/docker/agent-bridge-constraints.txt /app/docker/agent-brid
 COPY --from=base /app/alembic.ini /app/alembic.ini
 COPY --from=base /app/migrations /app/migrations
 
-# Create necessary directories
-RUN mkdir -p /app/.run /app/.logs /root/.config/llm-bawt
+# Runtime dirs. The entrypoint gives them to the user it runs the command as.
+RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \
+        /root/.cache/huggingface /root/.cache/llm-bawt/models
+COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 
 # Container timezone; a tenant sets it with the TZ build arg (compose passes .env TZ).
 ARG TZ=UTC
@@ -140,5 +146,8 @@ EXPOSE 8001 8642
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
     CMD curl -f http://localhost:8642/health || exit 1
 
+# The base image's own entrypoint, then the command as the data folders' owner
+# (or LLM_BAWT_UID), never root.
+ENTRYPOINT ["/opt/nvidia/nvidia_entrypoint.sh", "/usr/bin/python3", "-I", "/usr/local/libexec/run-as-app-user.py"]
 # Default command starts both MCP server and LLM service
 CMD ["/app/server.sh", "start", "--stdout", "--verbose"]

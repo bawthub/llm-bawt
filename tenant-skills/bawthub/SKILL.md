@@ -25,7 +25,7 @@ Streaming first (the operator's mandatory rule): after the initial page load the
 
 Repos prompt bodies come from the backend's canonical product-default catalog and shared tenant seeder, not frontend seed copies. Prompt saves remain tenant overrides; follow [product defaults](../llm-bawt/reference/product-defaults.md) for approved export, reset and provenance.
 
-To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="app"``` fence and copy the component's real markup from source; only classes the app already uses are styled, so use inline `style` for new looks. A full-page mockup sent with `<mcp>playground_send` gets the same app CSS from `<meta name="bawthub-styles" content="app">` in its HTML ([ops-media](../bawthub-mcp/references/ops-media.md#playground)).
+To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="app"``` fence and copy the component's real markup from source, never your own CSS look-alike ([ui-ux-guidelines](../ui-ux-guidelines/SKILL.md)); only classes the app already uses are styled. A full-page mockup sent with `<mcp>playground_send` gets the same app CSS from `<meta name="bawthub-styles" content="app">` in its HTML ([ops-media](../bawthub-mcp/references/ops-media.md#playground)).
 
 ## Technical references
 
@@ -39,7 +39,7 @@ To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="a
 | Notifications/toasts, shared dispatcher and Events history | [references/design-system.md — Shared notifications](references/design-system.md#shared-notifications--one-system) |
 | UI design treatments, menu layers (section bar, page header row), workspace surfaces, `TaskTag` | [references/design-system.md](references/design-system.md) |
 | Relay pills / bot-bar delivery feedback | [references/inter-bot-relay.md](references/inter-bot-relay.md) |
-| Task data models, dispatch, PM cron, `/api/tasks/*` routes | [references/task-system.md](references/task-system.md) |
+| Task data models, dispatch, `/api/tasks/*` routes | [references/task-system.md](references/task-system.md) |
 | Task ↔ conversation association | references/task-conversation.md (not included in this install) |
 | Auth headers, user switcher, Playwright's default identity, Personas UI (backend is llm-bawt) | [references/auth-and-personas.md](references/auth-and-personas.md) |
 | Prisma schema change: tenants apply only committed migrations, so a change needs its migration, a regenerated `tenant-expected-catalog.json` (`--write-catalog`) and a `tenant-migration-audit.json` entry; run `check-tenant-migrations.mjs` against an empty DB before handoff | repo `deploy/README.md` (tenant migrations), `frontend/scripts/check-tenant-migrations.mjs` |

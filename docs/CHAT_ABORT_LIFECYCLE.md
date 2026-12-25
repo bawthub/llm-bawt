@@ -1,4 +1,4 @@
-# Abort lifecycle (TASK-952)
+# Abort lifecycle
 
 ## Authority and ordering
 
@@ -81,10 +81,3 @@ window. Browser state is not persisted as a competing lifecycle source.
 - Detached SSH/host jobs are **not** claimed to be killed by agent cancellation.
 - A native/non-bridge execution without an exact cancellation handle remains
   unconfirmed rather than being falsely marked aborted by this endpoint.
-
-## Activation and incident provenance
-
-Backend/bridge processes must reload the source to activate this contract. No
-schema migration is required. The original incident's retained access logs
-identify a proxy-originated HTTP abort, not a proven human Stop action. Provenance
-added here is prospective; it cannot reconstruct that missing historical actor.

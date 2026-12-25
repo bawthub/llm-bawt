@@ -25,6 +25,11 @@ text-bearing column makes a new holder covered by construction. Logs that
 mention an id (turn logs, deliveries) keep that asset alive until their own
 retention prunes them: extra disk, never lost data.
 
+Studio's entry for a picture a bot made keeps that picture too, except a
+private bot's: its pictures go once its chat no longer uses them, and the entry
+goes with them (TASK-4126). ``media_generations.asset_id`` is therefore read by
+the orphan query instead of the sweep.
+
 Fail closed
 -----------
 The sweep deletes nothing, and returns ``aborted_reason``, when:
@@ -59,7 +64,6 @@ Result payload
 from __future__ import annotations
 
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -68,6 +72,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from llm_bawt.service_urls import internal_url
 from ..http_errors import safe_error_text
 
 logger = logging.getLogger(__name__)
@@ -104,6 +109,7 @@ _FIND_TEXT_COLUMNS_SQL = text(
       AND t.table_type = 'BASE TABLE'
       AND c.table_name NOT LIKE 'messages\\_p\\_%' ESCAPE '\\'
       AND c.table_name <> 'media_assets'
+      AND NOT (c.table_name = 'media_generations' AND c.column_name = 'asset_id')
       AND (
         c.data_type IN ('text', 'character varying', 'character', 'json', 'jsonb')
         OR (c.data_type = 'ARRAY'
@@ -178,8 +184,7 @@ def collect_local_references(
 
 def _bawthub_url() -> str:
     # BawtHub's internal API (service token), as task associations use.
-    base = os.getenv("BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL", "http://frontend-prod:3002").rstrip("/")
-    return base + BAWTHUB_REFERENCES_PATH
+    return internal_url() + BAWTHUB_REFERENCES_PATH
 
 
 def parse_bawthub_references(payload: Any) -> tuple[set[str], int]:
@@ -224,6 +229,8 @@ def _find_orphan_assets(conn, referenced: frozenset[str], grace_days: int) -> li
         FROM media_assets a
         WHERE a.storage_key IS NULL
           AND NOT (a.id = ANY(:referenced))
+          AND NOT EXISTS (SELECT 1 FROM media_generations g
+                          WHERE g.asset_id = a.id AND g.private_bot_id IS NULL)
           AND (
             (a.expires_at IS NOT NULL AND a.expires_at < NOW())
             OR COALESCE(a.last_used_at, a.created_at) < NOW() - make_interval(days => :grace_days)

@@ -13,7 +13,6 @@ CUDA abort() therefore can only crash this process — never the main app.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -21,6 +20,7 @@ from typing import Any
 
 from agent_bridge.bridge_events import BridgeEventMixin
 from agent_bridge.bridge_shell import BridgeShell
+from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.logfmt import carry_log_context
 from agent_bridge.run_contract import TeardownReport
 from agent_bridge.send_admission import RunOutcome, admit_send
@@ -182,12 +182,11 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
         return TeardownReport(exited=worker.done())
 
     async def _run_send(self, fields: dict, msg_id: str, async_redis) -> None:
-        request_id = fields.get("request_id", "")
-        session_key = fields.get("session_key", "")
-        message = fields.get("message", "")
-        system_prompt = fields.get("system_prompt") or None
-        model_alias = fields.get("model") or ""
-        trigger_message_id = (fields.get("trigger_message_id") or "").strip() or None
+        command = ChatSendCommand.from_fields(fields)
+        request_id, session_key = command.request_id, command.session_key
+        message, system_prompt = command.message, command.system_prompt
+        model_alias = command.model
+        trigger_message_id = command.trigger_message_id
 
         if not request_id or not message:
             logger.warning("Invalid send command: missing request_id or message")
@@ -267,12 +266,14 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                         f"model load exceeded {self._request_timeout:g}s request timeout"
                     )
 
+                if "history" in command.invalid:
+                    raise ValueError("the conversation history arrived unreadable")
                 messages = self._build_messages(
                     system_prompt,
-                    json.loads(fields.get("history") or "[]"),
+                    command.history or [],
                     message,
                     images=(
-                        json.loads(fields.get("attachments") or "[]")
+                        command.attachments
                         if client.model_definition.get("image_input") is True else []
                     ),
                 )

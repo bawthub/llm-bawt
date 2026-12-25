@@ -17,7 +17,7 @@ from llm_bawt.ops.restart_health import RestartUnhealthy
 from tests.test_ops_executor import JOB, setup as executor_setup
 from tests.test_ops_sequence_admission import prepare, rig, step
 from tests.test_ops_sequence_store import create_job, operation, sequence_snapshot
-from tests.test_ops_store import _store
+from tests.support.stores import ops_store
 
 
 class Crash(BaseException):
@@ -237,7 +237,7 @@ def test_queued_failure_has_a_full_parent_ledger_and_terminal_callback(tmp_path)
     from llm_bawt.ops.service import OpsService
     from tests.test_ops_service import FakeExecutor
 
-    store = _store()
+    store = ops_store()
     parent, first, second = (operation(store, n) for n in ("parent", "first", "second"))
     snapshot = sequence_snapshot(store, parent, [first, second])
     job = create_job(store, parent, snapshot)

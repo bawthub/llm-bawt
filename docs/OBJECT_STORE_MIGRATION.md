@@ -1,4 +1,4 @@
-# Changing the object-store bucket or endpoint
+# Moving stored files: disk to S3, or to a new bucket or endpoint
 
 The S3 settings live in the `object-store` integration connection (the
 Integrations credentials form). llm-bawt and BawtHub both re-read that
@@ -22,6 +22,7 @@ restarted.
 | Change | Kind | Procedure |
 |---|---|---|
 | New access key or secret, same endpoint and bucket | Credential rotation | [Rotate credentials](#rotate-credentials) — live, no copy |
+| `LLM_BAWT_STORAGE_BACKEND` from `fs` to `s3` | Storage migration | [Move from local disk to S3](#move-from-local-disk-to-s3) |
 | Different bucket, same endpoint | Storage migration | [Migrate](#migrate-to-a-new-bucket-or-endpoint) |
 | Different endpoint (new server, provider or region), even with the same bucket name | Storage migration | [Migrate](#migrate-to-a-new-bucket-or-endpoint) |
 | Same server reached by a new hostname or address that serves the *same* buckets | Credential rotation in effect | Rotate, then confirm an old object reads before saving |
@@ -37,6 +38,44 @@ there, it is a rotation; if not, it is a migration.
 3. Wait at least the cache window (about 60 s) for both services.
 4. Open an existing image and a newly uploaded one; both should load.
 5. Revoke the old key.
+
+## Move from local disk to S3
+
+Object keys are the same on disk and in S3, so each folder is copied to its
+prefix. These are the paths inside the llm-bawt app container; a setting
+replaces the default when it is set.
+
+| Folder (default) | Setting | Prefix |
+|---|---|---|
+| `/var/lib/llm-bawt/media/blobs` | `LLM_BAWT_MEDIA_ROOT` | `blobs/` |
+| `/app/storage/media` | `MEDIA_STORAGE_PATH` | `media/` |
+| `/var/lib/llm-bawt/media/tool-results` | `LLM_BAWT_TOOLBLOBS_FS_ROOT` | `toolblobs/` |
+| `/var/lib/llm-bawt/media/turn-diffs` | `LLM_BAWT_DIFFBLOBS_FS_ROOT` | `diffs/` |
+
+BawtHub keeps its own uploads on disk (`STORAGE_BACKEND=fs`, folder
+`/app/storage/blobs` unless `BAWTHUB_STORAGE_ROOT` names another) and they go to
+`blobs/` as well. Files are named by their content, so the two sets can share it.
+
+1. Back up both databases and the folders. Create the bucket and save it in the
+   `object-store` connection.
+2. Stop the llm-bawt app and the BawtHub frontend, so nothing is written during
+   the copy. Read the folders from their volumes or host paths.
+3. Copy each folder, then check it. `new` is an rclone remote for the bucket;
+   skip a folder that does not exist.
+
+   ```bash
+   rclone copy  --checksum <blobs-folder> "new:<bucket>/blobs"
+   rclone check --checksum --one-way <blobs-folder> "new:<bucket>/blobs"
+   # Expect: 0 differences found. Then the same for media, toolblobs and diffs.
+   ```
+
+4. Set `LLM_BAWT_STORAGE_BACKEND=s3` (llm-bawt) and `STORAGE_BACKEND=s3`
+   (BawtHub), start both, and check one item per family as in
+   [Cut over](#5-cut-over).
+
+There is no read-from-disk fallback: a file missed by the copy fails to load, so
+do not switch until every check is clean. Keep the folders until the result has
+run well for a while; copying a missed file later repairs it.
 
 ## Migrate to a new bucket or endpoint
 
@@ -54,10 +93,7 @@ with unchanged keys; do not cherry-pick prefixes.
 
 Database columns hold the key **without** the prefix; the services add it.
 The copy must therefore keep the same prefixes and paths exactly. A row that
-names a key the current bucket lacks fails to load. The optional filesystem
-read fallback (`LLM_BAWT_S3_FALLBACK_FS`, `S3_FALLBACK_FS`) only helps for
-objects still on local disk from a filesystem-to-S3 move; it never reads the
-old bucket.
+names a key the current bucket lacks fails to load; nothing else is searched.
 
 ### 1. Prepare
 
@@ -192,7 +228,7 @@ longer wanted, revoke the old key and archive or delete the old bucket.
 | Concern | File |
 |---|---|
 | Connection resolution and 60 s cache (llm-bawt) | `src/llm_bawt/media/object_store_credentials.py` |
-| Prefix per family, backend selection | `src/llm_bawt/media/object_store.py` (`_S3_KEY_PREFIXES`, `get_blob_backend`) |
+| Prefix per family, backend selection | `src/llm_bawt/media/object_store.py` (`BLOB_FAMILIES`, `get_blob_backend`) |
 | Uploaded media keys | `src/llm_bawt/media/store.py`, `src/llm_bawt/media/asset_kinds.py` |
 | Generated media keys | `src/llm_bawt/media/storage.py`, `src/llm_bawt/media/db.py` |
 | Tool-result overflow | `src/llm_bawt/sessions/tool_call_store.py` |

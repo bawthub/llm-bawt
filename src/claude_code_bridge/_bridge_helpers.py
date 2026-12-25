@@ -21,6 +21,7 @@ from agent_bridge import bridge_token
 
 # Shared with the codex bridge's seed acknowledgement (TASK-1579).
 from agent_bridge.continuity import fmt_tokens as _fmt_tokens  # noqa: F401
+from agent_bridge.private_home import claude_transcripts
 
 from .broker_http import broker_get
 
@@ -58,7 +59,6 @@ _XAI_RATES = {
     "grok-4.20": (1.25, 2.50, 0.20, 1.25),
     "grok-build": (1.0, 2.0, 0.20, 1.0),
 }
-_XAI_DEFAULT_RATES = (2.0, 6.0, 0.5, 2.0)
 
 
 def _estimate_proxy_cost_usd(model: str | None, usage: dict | None) -> float | None:
@@ -79,11 +79,9 @@ def _estimate_proxy_cost_usd(model: str | None, usage: dict | None) -> float | N
         return 0.0
     if not m.startswith("xai/"):
         return None
-    rates = _XAI_DEFAULT_RATES
-    for key, r in _XAI_RATES.items():
-        if key in m:
-            rates = r
-            break
+    rates = next((r for key, r in _XAI_RATES.items() if key in m), None)
+    if rates is None:
+        return None
     in_rate, out_rate, cr_rate, cw_rate = rates
     inp = int(usage.get("input_tokens", 0) or 0)
     cr = int(usage.get("cache_read_input_tokens", 0) or usage.get("cache_read_tokens", 0) or 0)
@@ -135,13 +133,11 @@ def _pick_iteration_usage(
 
 
 def _session_transcript_path(session_id: str | None) -> Path | None:
-    """Locate the CLI's on-disk ``<session_id>.jsonl`` under ``~/.claude/projects/``."""
+    """The CLI's on-disk ``<session_id>.jsonl``, in the normal or a private home."""
     if not session_id:
         return None
     base = Path.home() / ".claude" / "projects"
-    matches = list(base.glob(f"*/{session_id}.jsonl")) or list(
-        base.glob(f"**/{session_id}.jsonl")
-    )
+    matches = list(base.glob(f"*/{session_id}.jsonl")) or claude_transcripts(session_id)
     return matches[0] if matches else None
 
 

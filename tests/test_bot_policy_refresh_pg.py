@@ -31,9 +31,7 @@ def world(private_app_pg):
     with root.begin() as conn:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema},public"})
-    store = object.__new__(BotProfileStore)
-    store.engine = engine
-    store.config = SimpleNamespace()
+    store = BotProfileStore.on_engine(engine, SimpleNamespace())
     with engine.begin() as conn:
         bots_revision().create_tables(conn)
     store._prepare()

@@ -412,7 +412,6 @@ def test_verify_publish_binds_run_sha_and_digest():
     assert release["source_sha"] == SOURCE and release["version"] == f"sha-{SOURCE}"
     assert release["workflow_run_id"] == RUN_ID and release["workflow_run_attempt"] == "1"
     assert release["trigger_run_id"] == TRIGGER_ID and release["trigger_sha"] == SOURCE
-    assert "release_run_id" not in release
 
 
 DROP = object()  # receipt key a run doesn't write
@@ -490,7 +489,7 @@ def test_verify_publish_refuses_mismatches(gh, message):
 
 @pytest.mark.parametrize("args", [
     {"workflow_run_id": RUN_ID, "source_sha": SOURCE},
-    {**PUBLISH_ARGS, "release_run_id": "e" * 32},
+    {**PUBLISH_ARGS, "version": "1.4.2"},
     {**PUBLISH_ARGS, "source_sha": "HEAD"},
     {**PUBLISH_ARGS, "digest": "latest"},
 ])
@@ -516,7 +515,6 @@ def test_ci_publish_binding_matches_its_args():
     lambda: _snapshot(args={**PUBLISH_ARGS, "workflow_run_id": "1"}),
     lambda: _snapshot(args={**PUBLISH_ARGS, "extra": "1"}),
     lambda: _snapshot(release={**_verify(), "binding": "release_run"}),
-    lambda: _snapshot(release={**_verify(), "release_run_id": "e" * 32}),
     lambda: _snapshot(release={**_verify(), "version": "1.4.2"}),
     lambda: _snapshot(release={**_verify(), "image_ref": f"ghcr.io/bawthub/frontend@{DIGEST}"}),
     lambda: _snapshot(rollback={"deploy_job_id": JOB_ID}),

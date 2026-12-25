@@ -1,6 +1,7 @@
 """TASK-1895: recovered broker credentials can unblock one safe SDK resend."""
 
 import asyncio
+import logging
 import time
 from types import SimpleNamespace as NS
 
@@ -8,6 +9,7 @@ import httpx
 import openai
 import pytest
 
+from agent_bridge import logfmt
 from claude_code_bridge.proxy import routes
 from claude_code_bridge.proxy.adapters.openai_chatgpt import OpenAIChatGPTAdapter
 from claude_code_bridge.proxy.retry import BrokerAuthorizationError, RetryBudgetRegistry
@@ -312,6 +314,35 @@ def test_probe_lease_fences_cancellation_cleanup_and_concurrent_resend(harness, 
             assert len(adapter.samples) == 3
 
     asyncio.run(run())
+
+
+def test_a_broker_refusal_is_a_login_error_and_its_log_line_names_the_turn(harness, monkeypatch):
+    """TASK-4168: it was shown as an overloaded provider, on a line without ids."""
+    logged = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            logged.append((record.getMessage(), dict(logfmt._ctx.get())))
+
+    async def run():
+        adapter, _, send = harness
+        adapter._cached_expires_at = 0
+        monkeypatch.setenv("LLM_BAWT_API_URL", "http://app.invalid")
+        monkeypatch.setattr("claude_code_bridge.proxy.adapters.openai_chatgpt.broker_get",
+                            lambda *_a, **_k: httpx.Response(401, text="bad bridge token"))
+        monkeypatch.setattr(adapter, "_fetch_broker_token",
+                            lambda: OpenAIChatGPTAdapter._fetch_broker_token(adapter))
+        frame = await send()
+        assert b"authentication_error" in frame and b"bad bridge token" in frame
+        assert adapter.samples == []
+
+    handler = Keep()
+    routes.logger.addHandler(handler)
+    try:
+        asyncio.run(run())
+    finally:
+        routes.logger.removeHandler(handler)
+    assert [ids for text, ids in logged if text.startswith("Adapter error")] == [{"req": "fixture-auth-turn"}]
 
 
 @pytest.mark.parametrize("message", ["broker unavailable", "broker returned 403"])

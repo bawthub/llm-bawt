@@ -19,7 +19,8 @@ from sqlalchemy import text as sa_text
 
 from ..utils.db import is_postgresql, prefer_indexes
 from .quota_fallback import METADATA_KEY, USAGE_EXHAUSTED, enqueue_for_turn
-from .quota_fallback_digest import _SUCCEEDED, write_digest
+from .quota_fallback_digest import write_digest
+from ..statuses import TURN_SUCCEEDED
 
 log = logging.getLogger(__name__)
 _WINDOW = "6 hours"
@@ -66,7 +67,7 @@ class QuotaFallbackReconcile:
             followups = conn.execute(sa_text(_PENDING_FOLLOWUPS),
                                      {"code": USAGE_EXHAUSTED, "lim": _BATCH}).scalars().all()
             digests = conn.execute(sa_text(_PENDING_DIGESTS),
-                                   {"succeeded": list(_SUCCEEDED), "lim": _BATCH}).all()
+                                   {"succeeded": list(TURN_SUCCEEDED), "lim": _BATCH}).all()
         admitted = written = 0
         for turn_id in followups:
             try:

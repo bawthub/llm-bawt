@@ -608,7 +608,6 @@ def _expire_restart_retry_backoff(store, delivery_id):
 def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 SHOULD_FIX: FAILED commits before the retry transaction.
     A DB error there leaves the pending marker, and the next sweep retries."""
-    from llm_bawt.delivery import turn_admission
     from llm_bawt.utils import bot_lock
 
     store, slug = delivery

@@ -11,6 +11,7 @@ Runnable under pytest, or standalone: ``python tests/test_approval_persist.py``.
 """
 
 from __future__ import annotations
+from tests.support.turn_context import turn_context
 
 try:
     from sqlmodel import Session, create_engine, select
@@ -163,10 +164,9 @@ def test_a_failed_save_reaches_the_user_without_the_request(monkeypatch, caplog)
     monkeypatch.setattr(turn_stream_publish.time, "sleep", lambda _s: None)
     words, events = "plum-lantern", []
     publisher = turn_stream_publish.TurnStreamPublishMixin()
-    publisher.ctx = SimpleNamespace(
-        svc=SimpleNamespace(_tool_approval_policy_store=_store(with_tables=False)), _approval_handled=set(),
-        approval_id_holder=[None], approval_persist_failed_holder=[None], bot_id="bot", user_id="user",
-        trigger_message_id="m1", turn_log_id="turn-1", request=SimpleNamespace(session_id=None))
+    publisher.ctx = turn_context(
+        svc=SimpleNamespace(_tool_approval_policy_store=_store(with_tables=False)),
+        request=SimpleNamespace(session_id=None), trigger_message_id="m1")
     publisher._publish_event_direct = events.append
     publisher._persist_publish_approval({
         "tool_use_id": "t1", "tool_name": "Bash", "arguments": {"command": words},
@@ -174,7 +174,7 @@ def test_a_failed_save_reaches_the_user_without_the_request(monkeypatch, caplog)
 
     assert [event["_type"] for event in events] == ["tool_approval_persist_failed"]
     assert events[0]["tool_name"] == "Bash" and "OperationalError" in events[0]["detail"]
-    failure = publisher.ctx.approval_persist_failed_holder[0]
+    failure = publisher.ctx.progress.approval_persist_failure
     assert words not in f"{events}{failure}{caplog.text}"
 
 

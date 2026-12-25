@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.models.message import Message
+from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.schemas import ChatMessage
 from agent_bridge.continuity import RESET_CONFIRMATION
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
 
@@ -55,6 +56,49 @@ def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answe
         query.assert_called_once()
         assert query.call_args.args[0][-1].content == "Keep this task"
         assert command_message.content == command
+
+
+def test_a_message_sent_mid_reply_sees_the_reply_it_cut_off():
+    """TASK-4160: the idle-gap check reads history first. Read before the running
+    reply stopped, that copy still counted as fresh when the prompt was built, so
+    the model answered the first question a second time."""
+    query = Mock(return_value=["second answer"])
+    service = _service(query, model_type="openai")
+    llm = service._get_llm_bawt.return_value
+    saved = [Message(role="user", content="first question")]
+
+    def stop_the_running_reply(_bot, **events):
+        saved.append(Message(role="assistant", content="first answer, cut"))
+        return events["cancel_event"], events["done_event"]
+
+    service._start_generation = AsyncMock(side_effect=stop_the_running_reply)
+    llm._cached, llm.config = llm, SimpleNamespace()
+    llm._last_history_load_at = 0.0
+    llm._resolve_setting = lambda key, default=None: (
+        60.0 if key == "history_reload_ttl_seconds" else default)
+    llm.config_resolver = SimpleNamespace(
+        resolve_scalar=lambda *_a, **_kw: SimpleNamespace(value=4, source="global"))
+    llm._take_seed_history = lambda: False
+    llm.history_manager.messages = []
+
+    def load_history():
+        llm.history_manager.messages = list(saved)
+
+    llm.load_history = load_history
+    for name in ("_refresh_history_if_stale", "invalidate_history_cache"):
+        setattr(llm, name, MethodType(getattr(ServiceLLMBawt, name), llm))
+
+    def prepare(prompt, **_kw):
+        llm._refresh_history_if_stale()
+        return [*llm.history_manager.messages, Message(role="user", content=prompt)]
+
+    llm.prepare_messages_for_query = Mock(side_effect=prepare)
+
+    asyncio.run(service.chat_completion(_request()))
+
+    assert [m.content for m in query.call_args.args[0]] == [
+        "first question", "first answer, cut", "do the task",
+    ]
 
 
 def test_explicit_chat_thread_treats_new_as_literal_prompt():
@@ -113,7 +157,7 @@ def test_claimed_chat_stream_uses_shared_finalizer_and_app_confirmation(monkeypa
     finalized = []
 
     def finalize(finalizer, *, prepared_messages):
-        finalized.append((finalizer.ctx.full_response_holder[0], prepared_messages))
+        finalized.append((finalizer.ctx.progress.text, prepared_messages))
 
     monkeypatch.setattr(TurnStreamFinalizer, "_finalize", finalize)
     request = _claimed(_request().model_copy(update={

@@ -16,6 +16,7 @@ from agent_bridge.ui_stream import UiStreamReader
 from llm_bawt.sessions import persistence as sp
 from llm_bawt.sessions import private_streams as ps
 from tests.service_stub import ServiceStub
+from tests.support.turn_context import turn_context
 
 MARKER = "hush-marker"
 EVENTS = "events:bot:user"
@@ -161,8 +162,7 @@ def turn_worker(publish, turn="t1"):
     from llm_bawt.service.turn_stream_publish import TurnStreamPublishMixin
 
     worker = TurnStreamPublishMixin()
-    worker.ctx = SimpleNamespace(_redis_sub=SimpleNamespace(publish_tool_event=publish), bot_id="bot",
-                                 user_id="user", turn_log_id=turn, publish_lock=asyncio.Lock())
+    worker.ctx = turn_context(redis_sub=SimpleNamespace(publish_tool_event=publish), turn_log_id=turn)
     return worker
 
 

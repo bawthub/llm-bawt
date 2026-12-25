@@ -21,7 +21,7 @@ so a stray or early announce costs at most one fallen-through probe.
 The bell is pull-based: BawtHub polls ``/v1/health/maintenance``. The switched
 state is read from the durable Redis record on every poll, so a switch notice
 can't be lost to a crash or a failed send; it shows for the whole exhausted
-period and turns back to ok (with "back on primary since …") on switch-back.
+period, and a "back on primary" row follows for a day after switch-back.
 
 No model name lives here: the backup is a DB runtime setting, and an unset,
 unknown, same-provider or incapable backup fails visibly instead of being

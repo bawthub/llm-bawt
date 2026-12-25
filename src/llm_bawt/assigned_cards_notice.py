@@ -167,10 +167,11 @@ def board_rows(*, fresh: bool = False) -> list[dict]:
     import httpx
 
     from .bawthub_auth import service_auth
-    from .bawthub_auth.task_api import API_PREFIX, task_api_url
+    from .bawthub_auth.task_api import API_PREFIX
+    from .service_urls import web_url
 
     resp = httpx.get(
-        f"{task_api_url()}{API_PREFIX}/board",
+        f"{web_url()}{API_PREFIX}/board",
         params={"view": "status", "rows": "active", "updated": "all"},  # no limit: every row
         auth=service_auth(), timeout=FRESH_BOARD_TIMEOUT_SECONDS if fresh else BOARD_TIMEOUT_SECONDS,
     )

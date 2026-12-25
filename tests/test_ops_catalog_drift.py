@@ -5,7 +5,7 @@ import json
 
 from llm_bawt.ops import catalog_drift
 from llm_bawt.ops.seeds import SEEDS, seed_all
-from tests.test_ops_store import _store
+from tests.support.stores import ops_store
 
 SLUG = SEEDS[0]["slug"]
 #: A seed whose script carries restart-health keys: TASK-1801's real gap.
@@ -27,7 +27,7 @@ def _catalog(store):
 
 
 def test_a_freshly_seeded_catalog_has_no_drift():
-    store = _store()
+    store = ops_store()
     seed_all(store)
     result = catalog_drift.report(store)
     assert result["counts"] == {"clean": len(SEEDS)}
@@ -35,7 +35,7 @@ def test_a_freshly_seeded_catalog_has_no_drift():
 
 
 def test_a_seed_key_the_live_row_lacks_is_reported_missing_and_nothing_is_written():
-    store = _store()
+    store = ops_store()
     seed_all(store)
     script = _script(store, HEALTH_SLUG)
     dropped = sorted(key for key in script if key.startswith("health_"))

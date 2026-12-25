@@ -13,22 +13,14 @@ dependencies = [
     "openai>=1.69.0",
     "pyyaml>=6.0.2",
     "tomlkit>=0.13.3",  # Preserve operator config when preparing isolated skill homes.
-    "pytz>=2025.2",
     "croniter==6.2.4",  # Prompt schedules: Unix cron timing (TASK-166).
     "tiktoken>=0.9.0",
-    "click>=8.0.0",
     # PostgreSQL memory backend
     "sqlalchemy>=2.0.0",
     "sqlmodel>=0.0.31",
     "psycopg2-binary>=2.9.0",
-    "pgvector>=0.3.0",
-    # Versioned schema migrations (TASK-631). CLI-only: nothing imports it at runtime.
+    # Versioned schema migrations: the app runs them at startup.
     "alembic>=1.13",
-    # TUI
-    "textual>=0.52.0",
-    "textual-dev>=1.5.0",
-    "pyperclip>=1.8.0",
-    "ipython>=8.0.0",
     # WebSocket client (ChatGPT transport in the claude-code proxy)
     "websockets>=13.0",
     # Redis (shared agent-bridge transport: events, commands, fanout)
@@ -57,7 +49,6 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "ruff",
-    "mypy",
     "pytest>=8.3.5",
     "pytest-cov>=5.0.0",
     "pytest-mock>=3.14.0",
@@ -65,7 +56,6 @@ dev = [
     "pytest-xdist>=3.6.0",
     # CPU-only video unit modules import the hub client at collection time.
     "huggingface-hub>=0.25.0",
-    "flask>=3.0.0",
     # In-memory S3 for TASK-266 object_store unit tests — exercises the
     # boto3 path without a live Garage. moto 5+ uses the unified
     # ``@mock_aws`` decorator.
@@ -82,8 +72,6 @@ huggingface = [
     "bitsandbytes>=0.42.0",
     "torch>=2.2.0",
     "accelerate>=0.29.0",
-    "peft>=0.5.0",
-    "xformers>=0.0.29.post1",
     "huggingface-hub"
 ]
 
@@ -103,8 +91,8 @@ service = [
     "httpx>=0.26.0",
     # CPU-only catalog handlers import hub metadata without the GPU extras.
     "huggingface-hub>=0.25.0,<2",
-    # TASK-639: ops catalog talks to the Docker socket via the SDK. Mounted
-    # by docker-compose.yml so no daemon config change is needed.
+    # TASK-639: ops catalog talks to the Docker socket via the SDK. Only
+    # docker-compose.ops.yml mounts it.
     "docker>=7.0",
 ]
 
@@ -145,6 +133,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# `make lint` runs in CI. Undefined names, unused imports and syntax errors only.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pytest.ini_options]
 # Collection is scoped to tests/ and live-system tests are excluded by default.
 # A bare `pytest` / `pytest tests/` runs ONLY hermetic unit tests — nothing that
@@ -173,6 +165,9 @@ addopts = "-m 'not service and not llm_call and not integration'"
 # names itself instead of silently burning the gate deadline (TASK-2975).
 # Never faulthandler_timeout: it can segfault Python (tests/hang_watchdog.py).
 hang_dump_seconds = 60
+# Past 5 minutes it is a hang: the process ends and the run fails. This is the
+# only time limit; a slow pass is reported, never failed (TASK-4173).
+hang_fail_seconds = 300
 markers = [
     "service: requires the llm-bawt service running at :8642",
     "llm_call: makes real LLM API calls (slow, uses API credits)",

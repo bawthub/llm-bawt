@@ -59,9 +59,9 @@ class ChunkFormat:
     def warning(self, *warnings: str) -> str:
         return sse({"object": "service.warning", "model": self.model, "warnings": list(warnings)})
 
-    def stop(self, *, model: str | None = None) -> list[str]:
-        """The trailer: an empty stop chunk followed by [DONE]."""
-        return [self.chunk({}, finish="stop", model=model), DONE]
+    def stop(self, *, model: str | None = None, finish: str = "stop") -> list[str]:
+        """The trailer: an empty chunk with the finish reason, then [DONE]."""
+        return [self.chunk({}, finish=finish, model=model), DONE]
 
     def failed(self, error: Exception) -> list[str]:
         """In-band failure for a stream whose 200 headers were already sent."""
@@ -145,9 +145,10 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
         if item is None:
             for event in held_text():
                 yield event
-            if ctx.animation_holder[0]:
-                yield sse({"object": "service.animation", "animation": ctx.animation_holder[0]})
-            for event in fmt.stop(model=ctx._upstream_model[0]):
+            if ctx.progress.animation:
+                yield sse({"object": "service.animation", "animation": ctx.progress.animation})
+            for event in fmt.stop(model=ctx.progress.upstream_model,
+                                  finish="cancelled" if ctx.replaced else "stop"):
                 yield event
             return
 
@@ -160,7 +161,7 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
             # The same marker finalize saves; the UI drops the warning whenever
             # partial text exists.
             yield fmt.text(turn_failure_suffix(
-                ctx.full_response_holder[0], safe_error_text(item, "Stream interrupted"), ctx.model_failure))
+                ctx.progress.text, safe_error_text(item, "Stream interrupted"), ctx.progress.model_failure))
             for event in fmt.stop():
                 yield event
             return

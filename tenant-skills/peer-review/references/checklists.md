@@ -67,8 +67,7 @@ evidence (file:line, query, test), not a box to tick.
 - **Duplication:** is the new rule a second copy of logic that exists
   elsewhere? Shared classification and contract logic belongs in one neutral
   module that every consumer imports (TASK-1220 M4).
-- **Tests:** run through the Make targets. New PG/integration test files are
-  registered in `tests/suite_manifest.py`. The regression test fails without
+- **Tests:** run through the Make targets. The regression test fails without
   the fix.
 - **BawtHub:** both `tsc` checks pass. Every new backend state has a
   deliberate UI rendering, not a fallback error string. Check visible changes

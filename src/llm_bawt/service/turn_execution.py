@@ -211,6 +211,17 @@ class TurnExecution:
             return self.is_agent and self._dispatched
 
 
+class TurnCancel(Event):
+    """Asks a turn to stop, and remembers when a newer message was the reason."""
+
+    replaced = False
+
+    def replace(self) -> None:
+        if not self.is_set():  # a Stop that came first stays a Stop
+            self.replaced = True
+        self.set()
+
+
 class TurnExecutions:
     def __init__(self):
         self._lock = Lock()

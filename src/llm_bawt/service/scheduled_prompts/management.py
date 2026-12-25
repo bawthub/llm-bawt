@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 from .models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .store import db_utc, occurrence_snapshot
 from ..scheduler import JobRun, JobType, ScheduledJob
+from ...utils.bot_lock import lock_target
 
 
 def now_utc():
@@ -47,15 +48,33 @@ def run_view(occurrence, run):
                                  if occurrence.snapshot_json.get("bot_id") not in {None, "*"} else None))
 
 
+def display_name(schedule):
+    return _OLD_WAKEUP_NAME.sub("", schedule.name) if schedule.creator_bot_id else schedule.name
+
+
 def schedule_view(job, schedule, last_run=None):
-    name = _OLD_WAKEUP_NAME.sub("", schedule.name) if schedule.creator_bot_id else schedule.name
-    return dict(id=job.id, name=name, bot_id=job.bot_id if schedule.target_mode == "specific" else None,
+    return dict(id=job.id, name=display_name(schedule), bot_id=job.bot_id if schedule.target_mode == "specific" else None,
                 enabled=job.enabled, next_run_at=(db_utc(job.next_run_at) if schedule.lifecycle == "active" and job.enabled and job.next_run_at else None),
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
                     "owner_user_id", "creator_bot_id", "for_user", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
                     "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
+
+
+def hold_target(session, bot_id):
+    """Keep the target bot from being deleted until this schedule commits.
+
+    A purge holds the same lock, and nothing else ties a job to its bot, so a
+    schedule saved meanwhile would outlive the bot. Take it before the job row.
+    """
+    conn = session.connection()
+    if conn.dialect.name != "postgresql":
+        return
+    bot_id = bot_id.strip().lower()  # an update passes the request's own text
+    lock_target(conn, bot_id)
+    if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:bot"), {"bot": bot_id}).first() is None:
+        raise HTTPException(422, f"Bot '{bot_id}' was deleted; choose another bot")
 
 
 class PromptManagement:
@@ -128,6 +147,8 @@ class PromptManagement:
             due = data.timing.next_after(now)
             if due is None:
                 raise HTTPException(422, "Schedule has no future execution")
+            if data.target_mode == "specific":
+                hold_target(session, data.bot_id)
             job = ScheduledJob(id=identifier, job_type=JobType.SEND_PROMPT,
                                bot_id=data.bot_id if data.target_mode == "specific" else "*",
                                enabled=data.enabled, next_run_at=due if data.enabled else None)
@@ -144,6 +165,8 @@ class PromptManagement:
     def update(self, owner, identifier, changes, validate):
         now = now_utc()
         with Session(self.engine) as session, session.begin():
+            if changes.get("bot_id"):
+                hold_target(session, changes["bot_id"])
             job, schedule = self._owned(session, owner, identifier, True)
             if changes.pop("expected_revision") != schedule.revision:
                 raise HTTPException(409, "Schedule changed; reload before saving")
@@ -193,12 +216,14 @@ class PromptManagement:
         now = now_utc()
         with Session(self.engine) as session, session.begin():
             job, schedule = self._owned(session, owner, identifier, True)
-            target = {"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]
+            # "restore" undoes a cancel; "resume" only ends a pause.
+            starting = action in {"resume", "restore"}
+            target = "active" if starting else {"pause": "paused", "cancel": "cancelled"}[action]
             if schedule.lifecycle == target:
                 return schedule_view(job, schedule)
-            if schedule.lifecycle in {"completed", "cancelled"}:
+            if schedule.lifecycle in {"completed", "cancelled"} and (action, schedule.lifecycle) != ("restore", "cancelled"):
                 raise HTTPException(409, "Schedule is already terminal")
-            if action == "resume":
+            if starting:
                 if session.exec(select(PromptOccurrence).where(PromptOccurrence.job_id == identifier,
                       PromptOccurrence.state.in_(NONTERMINAL))).first():
                     raise HTTPException(409, "Wait for outstanding occurrence cancellation or completion")
@@ -218,7 +243,7 @@ class PromptManagement:
             schedule.cancelled_at = now if action == "cancel" else None
             schedule.revision += 1
             schedule.updated_at = now
-            job.enabled = action == "resume"
+            job.enabled = starting
             if not job.enabled:
                 job.next_run_at = None
             session.add(job)

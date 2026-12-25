@@ -12,7 +12,7 @@ from sqlmodel import Session
 
 from .bot_purge_inventory import BLOCKS_REUSE
 from .runtime_settings import BotProfile, BotProfileStore, ProfileWriteGuard, RuntimeSetting
-from .setting_definitions import HISTORY_SCOPES, SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
+from .setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name, storage_id_sql
 
 
@@ -37,8 +37,7 @@ class BotCreateTransaction:
         Partition rows use a lossy sanitized ID; tag, setting and audit slugs
         can also identify a *different* bot that maps to that same ID (live
         bots are :func:`require_usable_new_slug`'s job). Check both forms under
-        the create storage lock before any write (purge serializes separately
-        via LOCK TABLE bot_profiles).
+        the create storage lock before any write (a purge holds the same lock).
         """
         tables = set(inspect(conn).get_table_names())
         from . import bot_slug_aliases
@@ -132,19 +131,8 @@ class BotCreateTransaction:
                     continue
                 if profile.bot_type not in definition.applies_to:
                     raise HTTPException(status_code=422, detail=f"Not an editable bot setting: {key}")
-                valid_types = {
-                    "bool": lambda v: isinstance(v, bool),
-                    "int": lambda v: type(v) is int,
-                    "float": lambda v: type(v) in (int, float),
-                    "str": lambda v: isinstance(v, str),
-                    "string_list": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
-                    "json": lambda v: isinstance(v, (dict, list)),
-                }
-                checker = valid_types.get(definition.type)
-                if checker is None or not checker(value):
+                if not definition.accepts(value):
                     raise HTTPException(status_code=422, detail=f"Invalid value for bot setting: {key}")
-                if key == "history_scope" and value not in HISTORY_SCOPES:
-                    raise HTTPException(status_code=422, detail="Invalid history_scope")
                 try:
                     encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
                 except (TypeError, ValueError) as exc:

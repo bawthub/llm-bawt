@@ -17,7 +17,8 @@ from tests.ops_install_rows import SEEDS, seed_all
 from llm_bawt.ops.sequence_approval import approval_text
 from llm_bawt.ops.worker import OPS_JOB_LABEL, target_selector
 from tests.test_ops_image_deploy import _rehash
-from tests.test_ops_service import FakeExecutor, _op_data, _store
+from tests.test_ops_service import FakeExecutor, _op_data
+from tests.support.stores import ops_store
 
 
 SEED = next(row for row in SEEDS if row["slug"] == "llm-bawt.operation-sequence")
@@ -112,7 +113,7 @@ def rig(children=None, *, parent=None, release_verifier=None):
     rows = children if children is not None else [
         child(), child("test.second", name="second"),
     ]
-    store, executor = _store(), AdmissionExecutor()
+    store, executor = ops_store(), AdmissionExecutor()
     for row in rows:
         store.create_operation(row)
         spec = json.loads(row["command_script"])
@@ -175,7 +176,7 @@ def test_seed_is_disabled_critical_bounded_and_references_only_existing_eligible
         budgets.append(row["start_delay_seconds"] + row["timeout_seconds"]
                        + child_spec["health_timeout_seconds"])
     assert SEED["timeout_seconds"] >= sum(sorted(budgets, reverse=True)[:sequence.MAX_STEPS])
-    store = _store()
+    store = ops_store()
     seed_all(store)
     with pytest.raises(OpsDispatchError) as caught:
         OpsService(store, executor=AdmissionExecutor()).prepare_invocation(

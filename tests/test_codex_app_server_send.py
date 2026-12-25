@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -62,7 +63,7 @@ def _bridge(tmp_path):
     bridge.__class__ = Bridge
     bridge._cwd = str(tmp_path)
     bridge._request_timeout = HANG_GUARD_S
-    bridge._build_prompt_input = lambda message, attachments, system_prompt=None: (
+    bridge._build_prompt_input = lambda message, attachments, **_kwargs: (
         [{"type": "text", "text": message, "text_elements": []}], [])
     bridge._rollout_usage = SimpleNamespace(resolve=AsyncMock(return_value=None))
     return bridge
@@ -139,6 +140,59 @@ def test_a_turn_streams_and_completes(tmp_path, fake_codex):
 
 
 @REAL
+def test_a_locked_turn_starts_read_only_and_without_its_own_tools(tmp_path, fake_codex, monkeypatch):
+    """TASK-4073: the computer lock reaches the codex process that runs the turn."""
+    opened = []
+    monkeypatch.setattr("codex_bridge.local_plugins.configured_mcp_servers",
+                        lambda environment: ["bawthub", "crawl4ai"])
+    bridge = fake_codex(mode="complete")
+    real_open = bridge._open_app_server
+
+    async def record(environment, overrides):
+        opened.append(overrides)
+        return await real_open(environment, overrides)
+
+    bridge._open_app_server = record
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), computer_access="locked"))
+    (overrides,) = opened
+    assert {"features.shell_tool=false", "mcp_servers.crawl4ai.enabled=false"} <= set(overrides)
+    start = next(m for m in fake.read_log(tmp_path / "received.jsonl") if m.get("method") == "thread/start")
+    assert start["params"]["sandbox"] == "read-only"
+
+
+@REAL
+@pytest.mark.parametrize("private_session", ["priv-1", None])
+def test_usage_is_read_from_the_home_the_turn_ran_in(tmp_path, fake_codex, monkeypatch, private_session):
+    """A private session's codex has its own CODEX_HOME; its counts still arrive."""
+    from agent_bridge import private_home
+    from codex_bridge.rollout_usage import RolloutUsageReader
+    from tests.test_codex_bridge_usage import THREAD_ID, build_rollout
+
+    main_home, private_root = tmp_path / "codex-home", tmp_path / "private"
+    main_home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(main_home))
+    monkeypatch.setattr(private_home, "ROOT", private_root)
+    lines, _ = build_rollout([[(10, 4, 3)]])
+    lines.append(json.dumps({"type": "response_item", "payload": {"text": "private words"}}))
+    bridge = fake_codex(mode="complete")
+    env = fake.fake_env(tmp_path, mode="complete", thread=THREAD_ID, rollout="\n".join(lines) + "\n")
+    monkeypatch.setattr(app_server_send, "codex_process_env",
+                        lambda environment: {**env, "CODEX_HOME": environment["CODEX_HOME"]})
+    bridge._rollout_usage = RolloutUsageReader(attempts=1)
+    bridge._model_info = SimpleNamespace(get=AsyncMock(return_value={}))
+    extra = {private_home.FIELD: private_session} if private_session else {}
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), **extra))
+
+    (done,) = _published(bridge, AgentEventKind.ASSISTANT_DONE)
+    usage = done["token_usage"]
+    assert (usage["input_tokens"], usage["cache_read_tokens"], usage["output_tokens"]) == (6, 4, 3)
+    assert "private words" not in json.dumps(usage)
+    # The rollout itself stays where the turn ran, so a private one goes with its session.
+    assert bool(list(main_home.rglob("rollout-*"))) is (private_session is None)
+    assert bool(list(private_root.rglob("rollout-*"))) is (private_session is not None)
+
+
+@REAL
 @pytest.mark.parametrize("threshold,expected", [("225000", 225000), ("bad", None), (None, None)])
 def test_app_server_send_receives_the_per_run_compaction_setting(
     tmp_path, fake_codex, monkeypatch, threshold, expected,
@@ -179,6 +233,14 @@ def test_a_failed_turn_publishes_its_error_once(tmp_path, fake_codex):
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock())))
     assert [e["text"] for e in _published(bridge, AgentEventKind.ERROR)] == ["model overloaded"]
     assert not _published(bridge, AgentEventKind.ASSISTANT_DONE)
+
+
+@REAL
+def test_a_crash_is_not_reported_as_a_refused_login(tmp_path, fake_codex):
+    bridge = fake_codex(mode="crash", error="refresh_token cached; plugins/featured status 403 Forbidden; panicked")
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock())))
+    (error,) = _published(bridge, AgentEventKind.ERROR)
+    assert error["text"].startswith("codex app-server exited mid-turn") and "panicked" in error["text"]
 
 
 @REAL
@@ -261,7 +323,7 @@ def test_a_steer_accepted_but_never_shown_is_uncertain(tmp_path, fake_codex):
 
 def _stub_run(**state):
     stub = type("Client", (), {"add_observer": lambda self, fn: None, "request": AsyncMock()})()
-    run = CodexAppServerRun(stub, request_id="active", thread_id="thr-1")
+    run = CodexAppServerRun(stub, request_id="active", thread_id="thr-1", image_dir=Path("unused"))
     run.set_turn("turn-1")
     for name, value in state.items():
         setattr(run, name, value)

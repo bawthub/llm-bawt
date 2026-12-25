@@ -163,17 +163,17 @@ def test_v1_bots_lists_a_genuinely_empty_registry(monkeypatch) -> None:
 def test_mcp_companion_check_sees_bots_created_and_edited_elsewhere(monkeypatch, registry) -> None:
     """TASK-3762: nothing invalidates the MCP server's own copy of the registry."""
     from llm_bawt import runtime_settings
-    from llm_bawt.mcp_server.companion_memory_tools import companion_memory_on
+    from llm_bawt.mcp_server.companion_memory_tools import _on
 
     monkeypatch.setattr(runtime_settings, "RuntimeSettingsResolver", lambda **_kw: SimpleNamespace(
-        resolve=lambda key, default=None: True))
+        resolve=lambda key, fallback=None: True))
     remembers = {**PROFILE, "requires_memory": True}
     _loader(monkeypatch, [{"alpha": PROFILE}, {"alpha": PROFILE, "beta": remembers},
                           {"alpha": remembers, "beta": remembers}, {"alpha": remembers}])
     assert [b.slug for b in bots_module.BotManager().list_bots()] == ["alpha"]
-    assert companion_memory_on("beta") is True
-    assert companion_memory_on("alpha") is True
-    assert companion_memory_on("beta") is False  # deleted
+    assert _on("beta") is True
+    assert _on("alpha") is True
+    assert _on("beta") is False  # deleted
 
 
 def test_refresh_respects_the_retry_interval(monkeypatch, registry) -> None:

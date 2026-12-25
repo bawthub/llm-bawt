@@ -156,6 +156,19 @@ async def test_non_durable_inline_choices_post_answer_exactly_once(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_a_message_replaced_by_a_newer_one_posts_no_apology(monkeypatch, talk):
+    """TASK-4140: the newer message's reply is the answer."""
+    from llm_bawt.utils.provider_errors import ReplyReplaced
+
+    async def complete(_request):
+        raise ReplyReplaced()
+
+    monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(chat_completion=complete))
+    assert (await webhook.handle_nextcloud_webhook(FakeRequest()))["status"] == "received"
+    assert talk == []
+
+
+@pytest.mark.asyncio
 async def test_direct_inline_choices_stay_direct_without_computed_probe(monkeypatch, talk):
     async def complete(request):
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))])

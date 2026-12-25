@@ -20,11 +20,10 @@ def _jobs(*turns):
 
 def test_caller_task_from_turn(monkeypatch):
     found = [SimpleNamespace(turn_id="t1", task_ref="TASK-12"),
-             SimpleNamespace(turn_id="t2", task_ref="cuid-abc")]
+             SimpleNamespace(turn_id="t2", task_ref="cmvu3go2d00m80mt5n6z3f73t")]
     monkeypatch.setattr("llm_bawt.turn_task.resolve_turn_tasks", lambda conn, turn_ids: found)
-    monkeypatch.setattr(live_jobs, "_SHORT_IDS", {"cuid-abc": "TASK-34"})
     jobs = live_jobs.attach_caller_task(_Engine(), _jobs("t1", "t2", "t3", None))
-    assert [j["caller"].get("task") for j in jobs] == ["TASK-12", "TASK-34", None, None]
+    assert [j["caller"].get("task") for j in jobs] == ["TASK-12", None, None, None]
 
 
 def test_lookup_failure_leaves_jobs_unchanged(monkeypatch):
@@ -33,14 +32,3 @@ def test_lookup_failure_leaves_jobs_unchanged(monkeypatch):
     monkeypatch.setattr("llm_bawt.turn_task.resolve_turn_tasks", boom)
     jobs = live_jobs.attach_caller_task(_Engine(), _jobs("t1"))
     assert "task" not in jobs[0]["caller"]
-
-
-def test_unresolvable_cuid_is_not_cached_on_error(monkeypatch):
-    monkeypatch.setattr(live_jobs, "_SHORT_IDS", {})
-    import httpx
-
-    def fail(*a, **k):
-        raise httpx.ConnectError("no")
-    monkeypatch.setattr(httpx, "get", fail)
-    assert live_jobs._short_id("cuid-x") is None
-    assert "cuid-x" not in live_jobs._SHORT_IDS

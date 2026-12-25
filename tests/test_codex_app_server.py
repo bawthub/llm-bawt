@@ -52,7 +52,7 @@ async def _start_turn(client, cwd):
     opened = await client.request("thread/start", {"model": "m", "approvalPolicy": "never",
                                                    "sandbox": "danger-full-access", "cwd": cwd})
     started = await client.request("turn/start", {"threadId": opened["thread"]["id"],
-                                                  "input": CodexEventMixin._build_prompt_input("hello", [])[0]})
+                                                  "input": CodexEventMixin._build_prompt_input("hello", [], image_dir=Path("unused"))[0]})
     return opened["thread"]["id"], started["turn"]["id"]
 
 
@@ -195,7 +195,7 @@ def test_steer_carries_the_client_id_and_interrupt_ends_the_turn(tmp_path):
     async def run():
         client = await _spawn(tmp_path, mode="hold")
         thread_id, turn_id = await _start_turn(client, str(tmp_path))
-        run_ = CodexAppServerRun(client, request_id="r1", thread_id=thread_id)
+        run_ = CodexAppServerRun(client, request_id="r1", thread_id=thread_id, image_dir=Path("unused"))
         run_.set_turn(turn_id)
         await run_.steer("more please", message_id="m-2", origin="user", steer_rpc_id="rpc-2")
         pending = run_.pending_steers["m-2"]
@@ -221,7 +221,7 @@ def test_a_steer_app_server_refuses_is_run_finishing(tmp_path):
     async def run():
         client = await _spawn(tmp_path, mode="hold")
         thread_id, _ = await _start_turn(client, str(tmp_path))
-        run_ = CodexAppServerRun(client, request_id="r1", thread_id=thread_id)
+        run_ = CodexAppServerRun(client, request_id="r1", thread_id=thread_id, image_dir=Path("unused"))
         run_.set_turn("turn-stale")  # app-server answers INVALID_REQUEST
         with pytest.raises(RuntimeError, match=STEER_RUN_FINISHING):
             await run_.steer("late", message_id="m-3", origin="user", steer_rpc_id=None)
@@ -234,7 +234,7 @@ def test_a_steer_app_server_refuses_is_run_finishing(tmp_path):
 
 def _bare_run(**client):
     stub = type("Client", (), {"add_observer": lambda self, fn: None, **client})()
-    return CodexAppServerRun(stub, request_id="r1", thread_id="thr-1")
+    return CodexAppServerRun(stub, request_id="r1", thread_id="thr-1", image_dir=Path("unused"))
 
 
 @pytest.mark.parametrize("state", ["stopping", "done", "no_turn"])
@@ -305,7 +305,7 @@ def test_interrupt_when_app_server_is_gone_ends_the_turn():
 def test_a_turn_completed_read_before_set_turn_still_counts():
     observers = []
     stub = type("Client", (), {"add_observer": lambda self, fn: observers.append(fn)})()
-    run_ = CodexAppServerRun(stub, request_id="r1", thread_id="thr-1")
+    run_ = CodexAppServerRun(stub, request_id="r1", thread_id="thr-1", image_dir=Path("unused"))
     observers[0]({"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "interrupted"}}})
     assert not run_.turn_done.is_set()
     run_.set_turn("turn-1")
@@ -430,16 +430,19 @@ def test_retry_errors_and_unknown_notes_are_skipped():
     assert adapter.adapt({"method": "item/started", "params": {"item": "bad"}}) is None
 
 
-def test_prompt_input_maps_text_and_images():
+def test_prompt_input_maps_text_and_images(tmp_path):
     png = b"\x89PNG fake"
     parts, paths = CodexEventMixin._build_prompt_input(
         "see", [{"mimeType": "image/png", "content": base64.b64encode(png).decode()},
-                {"mimeType": "image/png", "content": "not base64!"}], system_prompt="SYSTEM")
+                {"mimeType": "image/png", "content": "not base64!"}], system_prompt="SYSTEM",
+        image_dir=tmp_path / "home" / "turn")
     try:
         (path,) = paths
         assert parts == [{"type": "text", "text": "SYSTEM\n\n---\n\nsee", "text_elements": []},
                          {"type": "localImage", "path": path}]
         assert Path(path).read_bytes() == png
+        # TASK-4167: with the turn's other files, so a private one goes with its session.
+        assert Path(path).parent == tmp_path / "home" / "turn"
     finally:
         CodexEventMixin._cleanup_tmp_files(paths)
 

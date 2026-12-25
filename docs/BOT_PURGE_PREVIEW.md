@@ -54,7 +54,7 @@ handles profile-less, non-private storage.
 
 The response and its errors use `Cache-Control: no-store`.
 
-- `schema_version: 2`, `scope_version: bot-purge/3`, `scope` and
+- `schema_version`, `scope_version` (`SCOPE_VERSION` in `bot_purge_inventory.py`), `scope` and
   `scope_fingerprint` identify the inventory/predicate contract.
 - `slug` is trimmed/lowercased; `storage_id` uses the existing partition sanitizer.
   Legacy punctuation and one-character slugs are supported; blank/control/overlong
@@ -90,7 +90,7 @@ The injected collector leaves its caller's transaction alone.
 succeed*, not completed deletion, successful FK validation, or permission to run.
 This includes raw-slug sessions/configuration/BOT-or-bot entities/prompts/turns,
 owned tool records and their legacy payloads, and jobs/companions through their
-**parent job's ownership**. Messages, memories and forgotten rows use the
+**parent job's ownership**. Messages and forgotten rows use the
 sanitized storage key; ambiguous attribution is explicitly unknown.
 
 `retained` does **not** mean historical, harmless or drained. Standalone

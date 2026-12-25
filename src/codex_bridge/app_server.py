@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from pathlib import Path
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -435,7 +436,8 @@ class CodexAppServerRun:
     and exposes the state an abort waits on.
     """
 
-    def __init__(self, client: JsonRpcStdioClient, *, request_id: str, thread_id: str) -> None:
+    def __init__(self, client: JsonRpcStdioClient, *, request_id: str, thread_id: str,
+                 image_dir: Path) -> None:
         self.client = client
         self.request_id = request_id
         self.thread_id = thread_id
@@ -446,6 +448,7 @@ class CodexAppServerRun:
         self.closed = asyncio.Event()
         self.teardown_detail: str | None = None
         self.pending_steers: dict[str, PendingSteer] = {}
+        self.image_dir = image_dir
         # TASK-774: temp image files written for steers; the send removes
         # them when it leaves the turn.
         self.tmp_paths: list[str] = []
@@ -495,7 +498,8 @@ class CodexAppServerRun:
         # Same input a normal send builds, local-image files included (TASK-774).
         from .event_ops import CodexEventMixin
 
-        input_items, paths = CodexEventMixin._build_prompt_input(text, images or [])
+        input_items, paths = CodexEventMixin._build_prompt_input(
+            text, images or [], image_dir=self.image_dir)
         self.tmp_paths.extend(paths)
         if len(paths) != len(images or []):
             raise RuntimeError("chat.steer attachment could not be decoded")

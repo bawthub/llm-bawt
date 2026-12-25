@@ -16,8 +16,8 @@ from sqlalchemy import text as sa_text
 from llm_bawt.delivery.store import QUEUED, STEERING
 from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
-from tests.test_turn_gates_pg import _activate, _members, _spec, gated  # noqa: F401  (fixture)
-from tests.test_turn_terminal_protocol import current_lease, start_run
+from tests.support.gates import _activate, _members, _spec, gated  # noqa: F401  (fixture)
+from tests.support.terminal_turns import current_lease, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

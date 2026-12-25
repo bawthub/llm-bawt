@@ -31,7 +31,9 @@ from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .bot_grant_tools import _all_text, _error, _forward
 from .bot_profile_api import request_profile
-from .bot_profile_tools import BACKEND, ENDPOINT, HARNESS, MODEL, _model_assignment, _protected_roles
+from .bot_profile_tools import (
+    BACKEND, ENDPOINT, HARNESS, MODEL, _held_avatar, _model_assignment, _protected_roles,
+)
 from .registry import mcp
 from .task_association import current_task_turn_context
 from .tool_access import Access
@@ -102,6 +104,9 @@ async def bots_create(
     new_slug = slug.strip().lower() if isinstance(slug, str) and slug.strip() else _slug(name, "-")
     if not new_slug:
         return _error("invalid_request", "give a slug: the name has no letters a-z or digits")
+    held = await _held_avatar(avatar)
+    if held is not None:
+        return held
     wanted = sorted({tag.strip() for tag in tags or [] if tag.strip()})
     if BehaviorTag.PRIVATE in wanted:
         return _error("private_tag_locked", "only a person can make a bot private")

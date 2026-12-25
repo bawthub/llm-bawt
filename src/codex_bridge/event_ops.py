@@ -22,6 +22,8 @@ logger = logging.getLogger("codex_bridge.bridge")
 
 #: item_buffers key collecting the turn's persisted image refs (TASK-1324).
 TURN_IMAGES_KEY = "__turn_images__"
+#: item_buffers key naming the turn's private session, when it has one.
+PRIVATE_SESSION_KEY = "__private_session__"
 
 
 class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
@@ -40,12 +42,15 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         attachments: list[dict],
         *,
         system_prompt: str | None = None,
+        image_dir: Path,
     ) -> tuple[list[dict], list[str]]:
         """Compose app-server turn input from text + image attachments.
 
         Returns ``(input, tmp_paths)`` where ``tmp_paths`` are temp image
         files the caller must clean up after the turn completes: codex takes
-        images as local files, so attachments are decoded into a tempdir.
+        images as local files, so attachments are decoded into ``image_dir``,
+        the turn's own attachment directory (``turn_files.turn_dir``). If the
+        bridge dies mid-turn they go with that directory.
 
         ``system_prompt``, when supplied, is prepended to ``message``. The
         codex CLI has no separate system-prompt slot, so this is the only
@@ -74,8 +79,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 ext = ".gif"
             elif "webp" in mime:
                 ext = ".webp"
+            image_dir.mkdir(parents=True, exist_ok=True)
             tmp = tempfile.NamedTemporaryFile(
-                suffix=ext, prefix="codex_img_", delete=False
+                suffix=ext, prefix="codex_img_", dir=image_dir, delete=False
             )
             try:
                 tmp.write(raw)
@@ -108,7 +114,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         sdk_usage = TokenCounts.from_sdk_usage(usage_or_carrier)
         if sdk_usage is None:
             return None
-        turn = await self._rollout_usage.resolve(getattr(thread, "id", None), sdk_usage)
+        turn = await self._rollout_usage.resolve(
+            getattr(thread, "id", None), sdk_usage, getattr(thread, "codex_home", None),
+        )
         if turn is None:
             return None
         usage = turn.to_token_usage()
@@ -419,6 +427,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             kind=AgentEventKind.TOOL_START,
             tool_name=tool_name,
             tool_arguments=tool_args,
+            tool_use_id=item_id or None,
         )
         return seq
 
@@ -442,12 +451,14 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         changes = self._dig(item, "changes") or []
 
         emitted: list[dict] = []
-        for change in changes or []:
+        for index, change in enumerate(changes or []):
             path = self._dig(change, "path") or self._dig(change, "file_path") or ""
             if not path:
                 continue
             kind = self._dig(change, "kind") or self._dig(change, "type") or "update"
             args = {"file_path": path, "kind": kind}
+            # One item covers several files, so each card needs its own id.
+            tool_use_id = f"{item_id}:{index}" if item_id else None
 
             seq += 1
             self._publish_event(
@@ -455,8 +466,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 kind=AgentEventKind.TOOL_START,
                 tool_name="file_change",
                 tool_arguments=args,
+                tool_use_id=tool_use_id,
             )
-            emitted.append({"tool_name": "file_change", "args": args, "path": path})
+            emitted.append({"args": args, "tool_use_id": tool_use_id})
 
         if item_id:
             item_buffers.setdefault(item_id, {})["filechange_started"] = emitted
@@ -475,6 +487,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         item_type = self._dig(item, "type") or self._dig(item, "kind") or ""
         item_id = self._dig(item, "id") or ""
         buf = item_buffers.get(item_id, {})
+        call = {"tool_use_id": item_id or None, "tool_error": self._tool_failed(item)}
 
         if item_type in ("agentMessage", "agent_message"):
             phase = self._dig(item, "phase") or self._dig(item, "stage") or ""
@@ -510,6 +523,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 kind=AgentEventKind.TOOL_END,
                 tool_name="shell",
                 tool_result=result,
+                **call,
             )
             return seq
 
@@ -524,8 +538,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                     request_id, session_key, seq,
                     kind=AgentEventKind.TOOL_END,
                     tool_name="file_change",
-                    tool_arguments=_entry.get("args") or {},
+                    tool_arguments=_entry["args"],
                     tool_result=str(status),
+                    **{**call, "tool_use_id": _entry["tool_use_id"]},
                 )
             return seq
 
@@ -533,7 +548,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             results = self._dig(item, "results") or self._dig(item, "result") or ""
             seq += 1
             self._publish_tool_end(request_id, session_key, seq,
-                                   tool_name="web_search", result=results)
+                                   tool_name="web_search", result=results, call=call)
             return seq
 
         if item_type in ("mcpToolCall", "mcp_tool_call"):
@@ -544,7 +559,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             )
             seq += 1
             self._publish_tool_end(request_id, session_key, seq,
-                                   tool_name=tool_name, result=result,
+                                   tool_name=tool_name, result=result, call=call,
                                    attachments=buf.get("attachments"))
             return seq
 
@@ -553,7 +568,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             result = self._dig(item, "result") or self._dig(item, "error") or ""
             seq += 1
             self._publish_tool_end(request_id, session_key, seq,
-                                   tool_name=tool_name, result=result)
+                                   tool_name=tool_name, result=result, call=call)
             return seq
 
         if item_type in ("imageView", "image_view"):
@@ -563,10 +578,21 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 kind=AgentEventKind.TOOL_END,
                 tool_name="image_view",
                 tool_result="[image]",
+                **call,
             )
             return seq
 
         return seq
+
+    @classmethod
+    def _tool_failed(cls, item: Any) -> bool:
+        """Whether a finished item reports failure, in any of the shapes Codex uses."""
+        exit_code = cls._dig(item, "exit_code")
+        return bool(cls._dig(item, "status") in ("failed", "declined")
+                    or cls._dig(item, "success") is False
+                    or cls._dig(item, "error")
+                    or cls._dig(item, "result", "isError") is True
+                    or (isinstance(exit_code, int) and exit_code))
 
     @staticmethod
     def _tool_result_payload(result: Any) -> ToolResultPayload:
@@ -590,6 +616,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         *,
         tool_name: str,
         result: Any,
+        call: dict[str, Any],
         attachments: list[dict] | None = None,
     ) -> None:
         """Publish TOOL_END with a string preview plus the versioned payload."""
@@ -601,6 +628,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             tool_result=payload.preview,
             tool_result_payload=payload.to_dict(),
             attachments=attachments or None,
+            **call,
         )
 
     @classmethod
@@ -652,7 +680,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             content = inner
         try:
             artifacts = await self._persist_screenshot_artifacts(
-                content, session_key, item_id or None,
+                content, session_key, item_id or None, item_buffers.get(PRIVATE_SESSION_KEY),
             )
             refs = self._artifact_refs(artifacts)
         except Exception:

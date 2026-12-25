@@ -16,6 +16,7 @@ from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from ...user_time_zone import save_user_time_zone
 from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, steer_active_turn
+from ...statuses import TURN_RUNNING
 
 if TYPE_CHECKING:
     pass
@@ -122,7 +123,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
-    if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    if (turn.ended_at is not None or turn.status not in TURN_RUNNING
             or turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
         raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
@@ -172,7 +173,7 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
-    if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    if (turn.ended_at is not None or turn.status not in TURN_RUNNING
             or turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
         raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
@@ -365,7 +366,7 @@ def _question_turn_dead(service: Any, turn_id: str) -> bool:
     turn = store.get_turn(turn_id)
     if turn is None:
         return False
-    ended = turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    ended = turn.ended_at is not None or turn.status not in TURN_RUNNING
     return ended and getattr(turn, "end_reason", None) != "question"
 
 
@@ -730,19 +731,28 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     """
     Create a chat completion (OpenAI-compatible).
     
-    Supports all standard OpenAI parameters plus llm_bawt extensions:
+    `temperature`, `top_p`, `max_tokens`, `stop` and the penalties are accepted for
+    compatibility but not applied: the bot's own settings decide them.
+    llm_bawt extensions:
     - `bot_id`: Bot personality to use (default: the configured DEFAULT_BOT)
     - `augment_memory`: Whether to include memory context (default: true)
     - `include_summaries`: Whether to inject conversation summary records into context (default: true)
     - `tts_mode`: Whether to append TTS output formatting instructions to the system prompt (default: false)
+
+    A new message to a chat bot stops the reply it is still writing. That
+    earlier request ends with finish_reason `length` and the text so far, or
+    with status 499 when there was none; don't send it again.
 
     Every caller gets the OpenAI contract: an admitted agent turn is observed
     to its reply, never returned as a queued receipt. Work that must be
     tracked before it completes submits /v1/inter-bot-deliveries instead.
     """
     from fastapi.responses import StreamingResponse
-    from ..chat_response_adapter import completion_response, completion_stream, open_stream
+    from ..chat_response_adapter import (
+        completion_response, completion_stream, open_stream, mark_replaced_reply,
+    )
 
+    request.drop_server_fields()
     service = get_service()
 
     internal_sender = _internal_inter_bot_sender(http_request)
@@ -806,9 +816,12 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         # Streaming response. TASK-1418: headers wait (bounded) for the first
         # real frame, so a failure before any output keeps its real status.
         try:
-            frames = await open_stream(completion_stream(
+            frames = completion_stream(
                 service, request, admission_comment=admission_comment, extensions=extensions,
-            ))
+            )
+            if extensions == "none":
+                frames = mark_replaced_reply(frames)
+            frames = await open_stream(frames)
             return StreamingResponse(
                 frames,
                 media_type="text/event-stream",

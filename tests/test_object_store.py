@@ -12,12 +12,7 @@ Coverage targets:
   unreachable-backend mapping that the route handlers depend on
   (``BlobBackendUnavailable`` → HTTP 503).
 
-- **FallbackReadBlobBackend** — the cutover safety net: S3 primary +
-  FS fallback. Confirms reads fall through on 404, writes/deletes
-  hit primary only.
-
-- **Factory** — env-driven backend selection, bad kinds rejected,
-  required arguments enforced.
+- **Factory** — env-driven backend selection, bad kinds rejected.
 
 - **Range parsing** — the ``_parse_byte_range`` helper. Honest about
   the spec corners we support ("bytes=N-M", "bytes=N-", "bytes=-N").
@@ -41,7 +36,6 @@ from llm_bawt.media.object_store import (
     BlobBackendUnavailable,
     BlobNotFound,
     BlobRange,
-    FallbackReadBlobBackend,
     FsBlobBackend,
     S3BlobBackend,
     S3Config,
@@ -320,71 +314,6 @@ class TestS3BlobBackendErrorMapping:
 
 
 # ---------------------------------------------------------------------------
-# Fallback wrapper
-# ---------------------------------------------------------------------------
-
-
-class TestFallbackReadBlobBackend:
-    def test_get_falls_back_to_fs_on_blob_not_found(
-        self, tmp_path: Path, s3: S3BlobBackend
-    ) -> None:
-        fs = FsBlobBackend(tmp_path)
-        fs.put("legacy/key.bin", b"from-fs", "application/octet-stream")
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        # S3 doesn't have the key — fallback to FS must return its bytes.
-        assert wrapper.get("legacy/key.bin") == b"from-fs"
-
-    def test_get_prefers_primary_when_present(
-        self, tmp_path: Path, s3: S3BlobBackend
-    ) -> None:
-        fs = FsBlobBackend(tmp_path)
-        s3.put("dupe.bin", b"primary", "application/octet-stream")
-        fs.put("dupe.bin", b"fallback", "application/octet-stream")
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        assert wrapper.get("dupe.bin") == b"primary"
-
-    def test_get_range_falls_back_on_blob_not_found(
-        self, tmp_path: Path, s3: S3BlobBackend
-    ) -> None:
-        fs = FsBlobBackend(tmp_path)
-        fs.put("video/x.mp4", b"hello world", "video/mp4")
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        rng = wrapper.get_range("video/x.mp4", "bytes=0-4")
-        assert rng.data == b"hello"
-        assert rng.partial
-
-    def test_put_goes_to_primary_only(
-        self, tmp_path: Path, s3: S3BlobBackend
-    ) -> None:
-        fs = FsBlobBackend(tmp_path)
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        wrapper.put("new/key.bin", b"primary-only", "application/octet-stream")
-        # Primary has it; FS does NOT — we're cutting over, not dual-writing.
-        assert s3.exists("new/key.bin")
-        assert not fs.exists("new/key.bin")
-
-    def test_delete_goes_to_primary_only(
-        self, tmp_path: Path, s3: S3BlobBackend
-    ) -> None:
-        fs = FsBlobBackend(tmp_path)
-        s3.put("k.bin", b"x", "application/octet-stream")
-        fs.put("k.bin", b"x", "application/octet-stream")
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        wrapper.delete("k.bin")
-        # Primary cleared, FS still holds the legacy copy until the
-        # post-cutover cleanup pass.
-        assert not s3.exists("k.bin")
-        assert fs.exists("k.bin")
-
-    def test_exists_unions_both(self, tmp_path: Path, s3: S3BlobBackend) -> None:
-        fs = FsBlobBackend(tmp_path)
-        wrapper = FallbackReadBlobBackend(primary=s3, fs_fallback=fs)
-        assert not wrapper.exists("k.bin")
-        fs.put("k.bin", b"x", "application/octet-stream")
-        assert wrapper.exists("k.bin")  # via fallback
-
-
-# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -423,36 +352,6 @@ class TestGetBlobBackend:
         assert isinstance(be, S3BlobBackend)
         assert be.key_prefix == "media/"
 
-    def test_s3_with_fallback(
-        self,
-        tmp_path: Path,
-        s3_cfg: S3Config,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
-        be = get_blob_backend(
-            "media_store",
-            fs_root=tmp_path,
-            s3_cfg=s3_cfg,
-            fallback_fs=True,
-        )
-        assert isinstance(be, FallbackReadBlobBackend)
-        assert isinstance(be.primary, S3BlobBackend)
-        assert isinstance(be.fs_fallback, FsBlobBackend)
-
-    def test_fallback_via_env(
-        self,
-        tmp_path: Path,
-        s3_cfg: S3Config,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
-        monkeypatch.setenv("LLM_BAWT_S3_FALLBACK_FS", "true")
-        be = get_blob_backend(
-            "media_store", fs_root=tmp_path, s3_cfg=s3_cfg,
-        )
-        assert isinstance(be, FallbackReadBlobBackend)
-
     def test_unknown_kind_rejected(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="unknown blob backend kind"):
             get_blob_backend("nonsense", fs_root=tmp_path)
@@ -464,10 +363,32 @@ class TestGetBlobBackend:
         with pytest.raises(ValueError, match="unknown LLM_BAWT_STORAGE_BACKEND"):
             get_blob_backend("media_store", fs_root=tmp_path)
 
-    def test_fs_requires_root(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_each_family_has_its_own_folder_and_setting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "fs")
-        with pytest.raises(ValueError, match="fs_root not provided"):
-            get_blob_backend("media_store")
+        for kind, family in os_mod.BLOB_FAMILIES.items():
+            monkeypatch.delenv(family.root_env, raising=False)
+            assert os_mod.blob_root(kind) == Path(family.default_root)
+            monkeypatch.setenv(family.root_env, str(tmp_path / kind))
+            assert get_blob_backend(kind).root == tmp_path / kind
+        for column in zip(*os_mod.BLOB_FAMILIES.values()):
+            assert len(set(column)) == len(column)
+        # Installs mount only these two; files anywhere else are lost at an update.
+        for family in os_mod.BLOB_FAMILIES.values():
+            assert family.default_root.startswith(("/var/lib/llm-bawt/media/", "/app/storage/"))
+
+    def test_the_removed_disk_fallback_says_which_folder_to_copy(
+        self, s3_cfg: S3Config, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
+        monkeypatch.setenv("LLM_BAWT_S3_FALLBACK_FS", "false")
+        get_blob_backend("tool_results", s3_cfg=s3_cfg)
+        assert "LLM_BAWT_S3_FALLBACK_FS" not in caplog.text
+        monkeypatch.setenv("LLM_BAWT_S3_FALLBACK_FS", "true")
+        get_blob_backend("tool_results", s3_cfg=s3_cfg)
+        assert str(os_mod.blob_root("tool_results")) in caplog.text
+        assert "toolblobs/" in caplog.text
 
     def test_s3_without_cfg_uses_the_stored_connection_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -1,8 +1,8 @@
 """Bot tag catalog and assignment routes (TASK-1329 S5, BOT_TAGS.md §8).
 
 Tags are operator data. MCP's one catalog write is ``bots_role_create``, which
-adds a role without capabilities; like the rest of ``/v1/*`` this surface is
-LAN-trusted. Assignments are set through
+adds a role without capabilities; callers authenticate like the
+rest of ``/v1/*`` (docs/API_AUTH.md). Assignments are set through
 ``PATCH /v1/bots/{slug}/profile`` (``tags``); this module edits role tags and
 removes single assignments, including those of a bot whose profile is gone.
 """
@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 
 from ...bot_tags.errors import BotTagError
 from ...bot_tags.store import BotTagStore, CatalogTag
+from ...prompts.registry import PromptChanged
 from ..dependencies import get_bot_profile_store, get_service
 from . import settings as profile_routes
 from ..schemas import (
@@ -55,6 +56,8 @@ async def _run(fn, *args):
         return await asyncio.to_thread(fn, *args)
     except BotTagError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except PromptChanged as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
 
 
 @router.get("/v1/bot-tags", response_model=BotTagCatalogResponse, tags=["System"])
@@ -114,7 +117,8 @@ async def put_bot_tag_instructions(slug: str, request: BotTagInstructionsRequest
     The first save allocates the tag's ``prompt_key``; later saves add versions.
     """
     store = bot_tag_store()
-    return _response(await _run(store.save_instructions, slug, request.body, request.updated_by))
+    return _response(await _run(store.save_instructions, slug, request.body, request.updated_by,
+                                request.expected_body))
 
 
 @router.delete("/v1/bot-tags/{slug}/instructions", response_model=BotTagResponse,

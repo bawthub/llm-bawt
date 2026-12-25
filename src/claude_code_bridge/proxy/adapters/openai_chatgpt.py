@@ -28,6 +28,7 @@ from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
 from .. import retry as retry_mod
+from ..errors import UpstreamError
 from ..request_context import ProxyRequestContext
 from agent_bridge.transport_policy import (
     DEFAULT_RESPONSES_TRANSPORT,
@@ -184,11 +185,10 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
                 timeout=25.0,
             )
             if resp.is_error:
-                error = retry_mod.BrokerAuthorizationError if resp.status_code >= 500 else RuntimeError
-                raise error(
-                    f"ChatGPT token broker returned {resp.status_code}: "
-                    f"{(resp.text or '')[:200]}"
-                )
+                message = f"ChatGPT token broker returned {resp.status_code}: {(resp.text or '')[:200]}"
+                if resp.status_code >= 500:
+                    raise retry_mod.BrokerAuthorizationError(message)
+                raise UpstreamError(message, resp.status_code)
             payload = resp.json()
             token = payload.get("access_token")
             if not token:

@@ -392,7 +392,7 @@ class ImageAction(Action):
     def bind(self, ops, executor, snapshot):
         try:
             snapshot.update(release.bind_image_invocation(
-                spec=snapshot["spec"], args=snapshot["resolved_args"], store=ops.store, releases=ops.releases,
+                spec=snapshot["spec"], args=snapshot["resolved_args"], store=ops.store,
                 executor=executor, verifier=ops.release_verifier))
         except (release.ReleaseVerificationError, ExecutorError) as exc:
             raise OpsDispatchError("release_unverified", str(exc)) from exc
@@ -410,18 +410,6 @@ class DeployImageAction(ImageAction):
         # TASK-1518: never ask a human to approve a deploy that would clone a
         # stale configuration; the worker re-checks under the lock.
         executor.config_check(snapshot["spec"], snapshot["release"]["image_ref"])
-
-    def check_binding(self, ops, snapshot):
-        super().check_binding(ops, snapshot)
-        # TASK-1801: a ci_publish deploy has no release row; its release is
-        # bound to the args above, and the worker re-verifies the image.
-        if snapshot["spec"].get("binding") == release.BINDING_CI_PUBLISH:
-            return
-        binding = ops.releases.verified_binding(snapshot["resolved_args"]["release_run_id"])
-        for key in ("workflow_run_id", "workflow_run_attempt", "source_sha", "version",
-                    "tag", "digest", "image_repository", "trigger_sha"):
-            if str(snapshot["release"].get(key)) != str(binding.get(key)):
-                raise ValueError(f"snapshot release binding changed: {key}")
 
     def fetch_images(self, executor, snapshot):
         executor.ensure_renderer_image(snapshot["spec"])
@@ -668,8 +656,9 @@ class SequenceAction(Action):
 
 
 class ReleaseAction(Action):
-    """TASK-1030: starts a build workflow; its image deploy is a separate
-    ``deploy_image`` job, checked on its own."""
+    """TASK-1030: runs the repository's release build script from the approved
+    commit; the image deploy that follows is a separate ``deploy_image`` job,
+    checked on its own."""
 
     kind = RELEASE_ACTION
     executor_kind = RELEASE_EXECUTOR_KIND
@@ -701,6 +690,7 @@ class ReleaseAction(Action):
         source, spec = snapshot["release_source"], snapshot["spec"]
         return (f"{prefix}\n"
                 f"Source: {spec['github_repository']}@{source['expected_sha']}\n"
+                f"Build script: {spec['script_path']}, from that commit\n"
                 f"Target: {spec['deploy_operation']} (currently {source.get('expected_current_image_id', 'unknown')})\n"
                 "Deploys only if the build, release identity and production baseline verify. "
                 "Unknown or changed outcomes stop for inspection; rollback remains separate.")

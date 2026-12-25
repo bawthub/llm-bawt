@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.bot_policy_events import policy_changed
+from llm_bawt.ready_tools import move_tag_list
 
 from . import catalog, grants
 from .errors import TagConflict, TagNotFound, TagValidationError
@@ -310,7 +311,8 @@ class BotTagStore:
         """Atomic slug rename: assignments, ``prompt_key`` and capabilities move with it."""
         return self.update_role(old, {"slug": new})
 
-    def save_instructions(self, slug: str, body: object, updated_by: str | None) -> CatalogTag:
+    def save_instructions(self, slug: str, body: object, updated_by: str | None,
+                          expected_body: str | None = None) -> CatalogTag:
         """Write a role tag's instructions to the prompt registry, in one transaction.
 
         The first save allocates an opaque ``prompt_key`` (``role.<slug>``, or the
@@ -332,7 +334,7 @@ class BotTagStore:
             # never write a prompt another tag also points at.
             self._require_free_prompt_key(conn, key, slug)
             self._stage_instructions(session, key, body, slug, row["name"], updated_by,
-                                     create_only=fresh)
+                                     create_only=fresh, expected_body=expected_body)
             if fresh:
                 conn.execute(text("""
                     UPDATE bot_tag_catalog SET prompt_key = :key, updated_at = now()
@@ -343,7 +345,8 @@ class BotTagStore:
 
     @staticmethod
     def _stage_instructions(session, key: str, body: str, slug: str, name: str,
-                            updated_by: str | None, *, create_only: bool) -> None:
+                            updated_by: str | None, *, create_only: bool,
+                            expected_body: str | None = None) -> None:
         """Stage a role's prompt row in the caller's transaction."""
         from ..prompts.registry import stage_prompt_upsert
 
@@ -351,7 +354,7 @@ class BotTagStore:
             session, key=key, body=body, scope_type="global",
             title=f"Bot tag: {name}", category=INSTRUCTIONS_CATEGORY,
             updated_by=updated_by, change_note=f"Instructions for bot tag {slug}",
-            create_only=create_only)
+            create_only=create_only, expected_body=expected_body)
 
     def clear_instructions(self, slug: str) -> CatalogTag:
         """Detach the tag's instructions; the registry prompt and its history stay."""
@@ -376,6 +379,7 @@ class BotTagStore:
                                       "remove those assignments first")
                 conn.execute(text("DELETE FROM bot_tag_catalog WHERE slug = :slug"),
                              {"slug": slug})
+                move_tag_list(conn, slug, None)
                 policy_changed(conn)
         except IntegrityError as exc:
             # An assignment committed between the check and the delete: the FK
@@ -457,6 +461,7 @@ class BotTagStore:
         if key is not None:
             conn.execute(text("UPDATE bot_tag_catalog SET prompt_key = :key WHERE slug = :new"),
                          {"key": key, "new": new})
+        move_tag_list(conn, old, new)
 
     @staticmethod
     def _require_free_prompt_key(conn, key: str | None, slug: str) -> None:

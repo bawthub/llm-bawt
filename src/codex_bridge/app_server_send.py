@@ -15,11 +15,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState
 from agent_bridge.abort_rpc import cancel_request_handler
+from agent_bridge.computer_lock import codex_sandbox
 from agent_bridge.events import AgentEventKind
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -35,6 +37,7 @@ from ._bridge_helpers import _is_auth_failure, _is_codex_session_error
 from .app_server import (
     CONTROL_RPC_TIMEOUT_S,
     GRACEFUL_STOPS,
+    AppServerClosed,
     AppServerVersionMismatch,
     CodexAppServerRun,
     JsonRpcStdioClient,
@@ -88,6 +91,7 @@ class CodexAppServerMixin:
         client: JsonRpcStdioClient,
         *,
         prompt_input: list[dict],
+        image_dir: Path,
         resume_id: str | None,
         model: str,
         cancel_event: asyncio.Event | None,
@@ -101,8 +105,12 @@ class CodexAppServerMixin:
         thread_session_id: str | None,
         reset_evidence: Any,
         config_overrides: tuple[str, ...],
+        codex_home: Path | None,
+        computer_locked: bool = False,
     ) -> tuple[int, bool]:
         """Run one turn on ``client`` and tear it down; returns ``(seq, aborted)``.
+
+        ``codex_home`` is the private home ``client`` runs in, if it has one.
 
         Unless it was aborted, the turn has published its own completion or
         failure (``_handle_event``) by the time this returns.
@@ -113,7 +121,8 @@ class CodexAppServerMixin:
         session_persisted = bool(resume_id)
         try:
             options: dict[str, Any] = {
-                "model": model, "approvalPolicy": "never", "sandbox": "danger-full-access",
+                "model": model, "approvalPolicy": "never",
+                "sandbox": codex_sandbox(computer_locked),
             }
             if self._cwd:
                 options["cwd"] = self._cwd
@@ -127,7 +136,7 @@ class CodexAppServerMixin:
             thread_id = str(((opened or {}).get("thread") or {}).get("id") or "")
             if not thread_id:
                 raise RuntimeError("codex app-server opened a thread without an id")
-            thread = SimpleNamespace(id=thread_id)
+            thread = SimpleNamespace(id=thread_id, codex_home=codex_home)
             seq, persisted = await self._handle_event(
                 SimpleNamespace(type="thread.started", thread_id=thread_id),
                 bot_slug=bot_slug, session_key=session_key, request_id=request_id, seq=seq,
@@ -138,7 +147,8 @@ class CodexAppServerMixin:
             )
             session_persisted = session_persisted or persisted
 
-            run = CodexAppServerRun(client, request_id=request_id, thread_id=thread_id)
+            run = CodexAppServerRun(client, request_id=request_id, thread_id=thread_id,
+                                    image_dir=image_dir)
             # The server may execute input even if its reply is lost. Only
             # thread open/resume failures before this boundary are replay-safe.
             item_buffers["__replay_unsafe__"] = True
@@ -171,7 +181,8 @@ class CodexAppServerMixin:
                         aborted = True
                         break
                     tail = client.stderr_tail()
-                    raise RuntimeError("codex app-server exited mid-turn" + (f": {tail}" if tail else ""))
+                    raise AppServerClosed("codex app-server exited mid-turn" + (f": {tail}" if tail else ""),
+                                          sent=True)
                 params = note.get("params") or {}
                 method = note.get("method")
                 if method == "turn/completed" and ((params.get("turn") or {}).get("id")) != run.turn_id:

@@ -423,6 +423,12 @@ def test_no_match_issues_no_handle(world):
     assert not world.handles._entries  # nothing stored for a page that never served
 
 
+@pytest.mark.parametrize("word", ["café", "größe", "привет", "東京"])
+def test_words_outside_ascii_are_found(world, word):
+    world.message("pub", "s_pub", f"we talked about {word} today")
+    assert world.find(query=word)["status"] != "no_match"
+
+
 def test_a_private_sessions_leftover_message_is_never_found(world):
     """TASK-3968: rows an older version saved stay out of every search."""
     world.message("pub", world.session("s_hidden", "pub", status="archived"), "zebracorn plans")

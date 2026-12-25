@@ -26,10 +26,7 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
-    # TASK-3270: no cpu_shares here. The ops config reconcile models no CPU
-    # weight key and refuses a service that declares one; the release runner's
-    # slice is weighted down on the host instead (host-monitoring skill).
-    # No swap: build page-cache churn otherwise pages idle parts of the live
+    # TASK-3270: no swap: build page-cache churn otherwise pages idle parts of the live
     # app out, and paging them back in stalls requests. The cap is far above
     # normal use (about 2 GB); with memswap_limit equal it only disables swap.
     mem_limit: 16g
@@ -53,14 +50,16 @@ services:
     # derived Crawl4AI token are deliberately absent, as are BW_PASSWORD and
     # COMPOSE_FILE. tests/test_compose_env_lists.py keeps this list closed.
     environment:
-      # Source is bind-mounted in dev. The container runs as root, so writing
-      # bytecode here creates root-owned __pycache__ directories that block host
-      # tooling. Keep generated caches out of the repository.
+      # Source is bind-mounted in dev. Keep generated caches out of the repository.
       - PYTHONDONTWRITEBYTECODE=1
       # TASK-2426: each entry resolves to NAME=value when set (even empty),
       # or repeats the fixed bytecode setting above when unset. Compose merges
       # the repeats, leaving the resolved model and hash unchanged. A bare
       # name here would render null and be refused by the app reconciler.
+      # The user the app runs as; unset is the owner of the data folders below
+      # (docker/run-as-app-user.py).
+      - ${LLM_BAWT_UID+LLM_BAWT_UID=}${LLM_BAWT_UID-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_GID+LLM_BAWT_GID=}${LLM_BAWT_GID-PYTHONDONTWRITEBYTECODE=1}
       - ${LLM_BAWT_MCP_OAUTH_RESOURCE+LLM_BAWT_MCP_OAUTH_RESOURCE=}${LLM_BAWT_MCP_OAUTH_RESOURCE-PYTHONDONTWRITEBYTECODE=1}
       - ${LLM_BAWT_MCP_OAUTH_ISSUER+LLM_BAWT_MCP_OAUTH_ISSUER=}${LLM_BAWT_MCP_OAUTH_ISSUER-PYTHONDONTWRITEBYTECODE=1}
       - ${LLM_BAWT_MCP_OAUTH_PRINCIPALS+LLM_BAWT_MCP_OAUTH_PRINCIPALS=}${LLM_BAWT_MCP_OAUTH_PRINCIPALS-PYTHONDONTWRITEBYTECODE=1}
@@ -92,6 +91,10 @@ services:
       - LLM_BAWT_WORKSPACE_BRIDGE_URL=${LLM_BAWT_WORKSPACE_BRIDGE_URL:-http://claude-code-bridge:8681}
       # TASK-701/793: trusted current-turn MCP tools write through BawtHub's
       # container-only association API, sending the BawtHub service bearer.
+      - LLM_BAWT_TASK_API_URL=${LLM_BAWT_TASK_API_URL:-http://frontend-prod:3000}
+      - LLM_BAWT_APP_BASE_URL=${LLM_BAWT_APP_BASE_URL:-http://localhost:8642}
+      # Seconds to reuse provider usage readings (docs/usage-endpoint.md).
+      - LLM_BAWT_USAGE_CACHE_TTL=${LLM_BAWT_USAGE_CACHE_TTL:-120}
       - BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL=${BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL:-http://frontend-prod:3002}
       # TASK-1485: browser_check_session mints a short non-admin session on
       # one BawtHub frontend (its internal port, service bearer) for bots'
@@ -170,7 +173,6 @@ services:
       - LLM_BAWT_SERVICE_HOST
       - LLM_BAWT_SERVICE_PORT
       - SERVICE_PORT
-      - LLM_BAWT_HISTORY_DURATION_SECONDS
       - LLM_BAWT_HISTORY_RELOAD_TTL_SECONDS
       - LLM_BAWT_MODEL_CACHE_DIR
       - LLM_BAWT_LLAMA_CPP_N_CTX
@@ -192,7 +194,6 @@ services:
       - LLM_BAWT_REDDIT_USER_AGENT
       - LLM_BAWT_CRAWL4AI_URL
       - LLM_BAWT_STORAGE_BACKEND
-      - LLM_BAWT_S3_FALLBACK_FS
       - LLM_BAWT_NEXTCLOUD_URL
       - LLM_BAWT_HA_MCP_TIMEOUT
       - LLM_BAWT_HA_MCP_TOOL_EXCLUDE
@@ -213,8 +214,11 @@ services:
       - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
       - LLM_BAWT_REDDIT_CLIENT_SECRET_FILE=/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
     ports:
-      - "${MCP_PORT:-8001}:8001"
-      - "${SERVICE_PORT:-8642}:8642"
+      # .env.docker sets the prefix to loopback for a new install. Unset stays
+      # every interface: a loopback default here would cut other devices off an
+      # existing install the next time it updates.
+      - "${APP_PUBLISH_PREFIX:-}${MCP_PORT:-8001}:8001"
+      - "${APP_PUBLISH_PREFIX:-}${SERVICE_PORT:-8642}:8642"
     volumes:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
@@ -293,14 +297,8 @@ services:
       # independently of legacy video/thumbnail output. Default points at the
       # echo home volume; override via LLM_BAWT_MEDIA_HOST_PATH for local dev.
       #
-      # One-time host setup if the bind source is an NFS-backed Unraid share:
-      # the share's NFS export uses root_squash (Unraid default), so the
-      # container — which runs as root — gets mapped to nobody on the server
-      # and can't write to a user-owned dir. Fix once on the host:
-      #     chmod 777 "$LLM_BAWT_MEDIA_HOST_PATH"
-      # (chmod persists on disk; the dir contents stay 755, only the parent
-      # is loosened so squashed-root can mkdir blobs/. Blob files end up owned
-      # by nobody:nogroup which is fine — readable by the host owner for backups.)
+      # On an NFS share the app writes as its own user, so the folder needs no
+      # special mode: its owner on the file server is the user to run as.
       #
       # rslave propagation: the source sits under an autofs NFS mount; if the
       # host ever unmounts/remounts it, the default (rprivate) leaves the
@@ -328,8 +326,7 @@ services:
     image: redis:7-alpine
     container_name: llm-bawt-redis
     # TASK-3270: live transport gets 4x the default CPU weight (only matters
-    # under contention). Redis has no enabled config reconcile; one would need
-    # a cpu_shares-aware profile first, see app.
+    # under contention).
     cpu_shares: 4096
     mem_limit: 4g  # no swap, see app; redis caps itself at 3 GB of data
     memswap_limit: 4g
@@ -479,7 +476,13 @@ services:
       # Keep the existing SDK cwd/mount; Codex remains excluded from this pilot.
       - ${HOME}/dev:${HOME}/dev
       - ${HOME}/.config/claude-code-bridge:/home/bridge/.claude
-      - ${HOME}/.config/claude-code-bridge/.claude.json:/home/bridge/.claude.json
+      # The two single files refuse to start when missing; the short form would
+      # make a directory in their place.
+      - type: bind
+        source: ${HOME}/.config/claude-code-bridge/.claude.json
+        target: /home/bridge/.claude.json
+        bind:
+          create_host_path: false
       # TASK-636: credential bind mount REMOVED — the bridge fetches tokens
       # from the app's broker endpoint (DB-backed, encrypted at rest).
       # Bridge SSH identity. By default the bridge generates its own key in this
@@ -488,7 +491,12 @@ services:
       # (provider-connect credential helper). BRIDGE_SSH_DIR mounts an existing
       # directory instead, read-only: every bot can read the keys in it.
       - ${BRIDGE_SSH_DIR:-bridge-ssh}:/home/bridge/.ssh${BRIDGE_SSH_DIR:+:ro}
-      - ${HOME}/.config/claude-code-bridge/ssh_config:/etc/ssh/ssh_config:ro
+      - type: bind
+        source: ${HOME}/.config/claude-code-bridge/ssh_config
+        target: /etc/ssh/ssh_config
+        read_only: true
+        bind:
+          create_host_path: false
       # TASK-636: codex auth.json bind mount REMOVED — the proxy adapter
       # resolves tokens via the broker endpoint (DB-backed, encrypted at rest).
       # Shared agent scripts (bw-secret etc.) — live, no rebuild needed
@@ -545,10 +553,14 @@ services:
     ipc: host  # Required for vLLM multiprocess engine shared memory
     # TASK-1476: no env_file (see the app).
     environment:
-      # This root-running service also bind-mounts ./src in development. Never
-      # leave root-owned Python bytecode in the shared working tree, and never
-      # read a stale .pyc from it (TASK-1474, see the app).
+      # This service also bind-mounts ./src in development. Never leave Python
+      # bytecode in the shared working tree, and never read a stale .pyc from
+      # it (TASK-1474, see the app).
       - PYTHONDONTWRITEBYTECODE=1
+      # The user it runs as: the same rule as the app's, whose service token and
+      # model folders it shares.
+      - ${LLM_BAWT_UID+LLM_BAWT_UID=}${LLM_BAWT_UID-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_GID+LLM_BAWT_GID=}${LLM_BAWT_GID-PYTHONDONTWRITEBYTECODE=1}
       - PYTHONPYCACHEPREFIX=/tmp/llm-bawt-pycache
       - LOCAL_MODEL_BACKEND_NAME=${LOCAL_MODEL_BACKEND_NAME:-local}
       - LOCAL_MODEL_BRIDGE_LOG_LEVEL=${LOCAL_MODEL_BRIDGE_LOG_LEVEL:-INFO}
@@ -754,9 +766,8 @@ services:
     restart: unless-stopped
 
   crawl4ai:
-    # Stays tag-based: llm-bawt.recreate-crawl4ai binds this exact tag
-    # (seeds image_tag). Digest-pinning needs that op to accept digests first.
-    image: unclecode/crawl4ai:latest
+    # llm-bawt.recreate-crawl4ai binds this exact tag (seeds image_tag); move both.
+    image: unclecode/crawl4ai:0.9.0
     container_name: llm-bawt-crawl4ai
     ports:
       - "${CRAWL4AI_PORT:-11235}:11235"

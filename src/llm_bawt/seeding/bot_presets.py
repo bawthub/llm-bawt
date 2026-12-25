@@ -419,12 +419,17 @@ class EndpointChoice:
     subscription: bool = False
     #: Registered automatically for background jobs only; never an automatic chat pick.
     jobs_only: bool = False
+    #: The model picked in setup's Connect step (TASK-4077).
+    chosen: bool = False
 
 
 def choose_endpoint(preset: BotPreset, usable: list[EndpointChoice]) -> EndpointChoice | None:
-    """The automatic model for *preset*: subscriptions first, then the preset's
+    """The automatic model for *preset*: the one picked in setup, else subscriptions first, then the preset's
     preferred vendors, never a model registered only for background jobs (TASK-3524).
     """
+    for choice in usable:
+        if choice.chosen:
+            return choice
     candidates = sorted((c for c in usable if not c.jobs_only), key=lambda c: not c.subscription)
     for vendor in preset.provider_preference:
         for choice in candidates:
@@ -457,7 +462,7 @@ def plan(selection: list[str], known: Mapping[str, BotPreset], usable: list[Endp
                                f"({wants}), then add one of its models in Setup."))
         else:
             row.update(action="create", endpoint_id=choice.endpoint_id, endpoint=choice.label)
-            if preset.provider_preference and choice.vendor != preset.provider_preference[0]:
+            if not choice.chosen and preset.provider_preference and choice.vendor != preset.provider_preference[0]:
                 row["note"] = f"Prefers {preset.provider_preference[0]}; will use {choice.vendor}."
         if missing_tags:
             row["missing_tags"] = missing_tags

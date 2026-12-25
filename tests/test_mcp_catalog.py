@@ -11,9 +11,11 @@ from mcp.server.mcpserver import MCPServer as FastMCP
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
-    ALWAYS_LOAD_META, CatalogFastMCP,
-    always_loaded_tools, compact_schema, published_schema, tool_reference,
+    CatalogFastMCP,
+    compact_schema, published_schema, tool_reference,
 )
+from llm_bawt.ready_tools import preload
+from llm_bawt.ready_tools.preload import ALWAYS_LOAD_META
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 from llm_bawt.mcp_server.server import mcp
@@ -139,9 +141,9 @@ DEFAULT_PRELOAD = frozenset(SETTING_DEFINITIONS["mcp_always_loaded_tools"].defau
 
 @pytest.mark.anyio
 async def test_only_configured_tools_are_always_loaded(monkeypatch):
-    async def preload():
+    async def ready(_bot_id):
         return DEFAULT_PRELOAD
-    monkeypatch.setattr(catalog, "resolve_always_loaded", preload)
+    monkeypatch.setattr(catalog, "resolve_always_loaded", ready)
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     assert DEFAULT_PRELOAD <= set(tools)
     loaded = {name for name, tool in tools.items()
@@ -156,19 +158,6 @@ async def test_only_configured_tools_are_always_loaded(monkeypatch):
     assert core_tokens < PRELOAD_TOKEN_CEILING, core_tokens
 
 
-def test_preload_set_union_of_tags_sorted_and_capped():
-    config = {"default": ["tasks_board"], "coder": ["b", "a"], "reviewer": ["a", "c"]}
-    assert always_loaded_tools(config, {"coder", "reviewer"}) == {"a", "b", "c"}
-    assert always_loaded_tools(config, {"coordinator"}) == {"tasks_board"}
-    assert always_loaded_tools(config, set()) == {"tasks_board"}
-    assert always_loaded_tools({}, set()) == DEFAULT_PRELOAD
-    # TASK-4044: a local model takes its own list alone, empty unless configured.
-    assert always_loaded_tools(config, {"coder"}, local_model=True) == frozenset()
-    assert always_loaded_tools({**config, "local_model": ["a"]}, {"coder"}, local_model=True) == {"a"}
-    big = {"coder": [f"t{i:02d}" for i in range(40)]}
-    assert len(always_loaded_tools(big, {"coder"})) == catalog.MAX_ALWAYS_LOADED
-
-
 @pytest.mark.anyio
 async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     import threading
@@ -179,13 +168,13 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     monkeypatch.setattr(catalog, "trusted_caller", bad_caller)
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting",
                         lambda *_a, **_k: {"default": ["x"]})
-    catalog._last_resolved.clear()
-    assert await catalog.resolve_always_loaded() == {"x"}
+    preload._last_resolved.clear()
+    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}
 
     def db_down(*_a, **_k):
         raise RuntimeError("db")
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
-    assert await catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
+    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}  # last good, not the code default
 
     release = threading.Event()
 
@@ -193,12 +182,12 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
         release.wait(5)
         return {"default": ["y"]}
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_stalled)
-    monkeypatch.setattr(catalog, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
-    assert await catalog.resolve_always_loaded() == {"x"}  # timeout keeps last good
+    monkeypatch.setattr(preload, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
+    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}  # timeout keeps last good
     release.set()  # let the abandoned worker thread finish before teardown
-    catalog._last_resolved.clear()
+    preload._last_resolved.clear()
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
-    assert await catalog.resolve_always_loaded() == DEFAULT_PRELOAD
+    assert await preload.resolve_always_loaded(catalog._caller_bot()) == DEFAULT_PRELOAD
 
 
 @pytest.mark.anyio
@@ -211,12 +200,12 @@ async def test_local_model_header_leaves_tools_to_be_searched(monkeypatch):
     seen = []
 
     async def app(_scope, _receive, _send):
-        seen.append(await catalog.resolve_always_loaded())
+        seen.append(await preload.resolve_always_loaded(catalog._caller_bot()))
 
-    catalog._last_resolved.clear()
+    preload._last_resolved.clear()
     for headers in ([(b"x-llm-bawt-local-model", b"1")], []):
         await BotAccessMiddleware(app)({"type": "http", "headers": headers}, None, None)
-    catalog._last_resolved.clear()
+    preload._last_resolved.clear()
     assert seen == [frozenset(), {"x"}]
 
 
@@ -314,23 +303,42 @@ def test_bulky_lookups_name_the_cheaper_tool(name, cheaper):
 def test_tool_results_are_compact_json():
     from mcp.types import CallToolResult, ImageContent, TextContent
 
-    from llm_bawt.mcp_server.catalog import compact_call_result
+    from llm_bawt.mcp_server.catalog import finished_call_result
 
     pretty = TextContent(type="text", text=json.dumps({"a": [1, {"b": "é"}]}, indent=2, ensure_ascii=False))
     image = ImageContent(type="image", data="AA==", mime_type="image/png")
     plain = TextContent(type="text", text="{not json")
 
-    result = compact_call_result(CallToolResult(content=[pretty, image, plain]))
+    result = finished_call_result(CallToolResult(content=[pretty, image, plain]))
     [compact, untouched_image, untouched_text] = result.content
     assert compact.text == '{"a":[1,{"b":"é"}]}'
     assert json.loads(compact.text) == json.loads(pretty.text)
     assert (untouched_image, untouched_text) == (image, plain)
 
-    structured = compact_call_result(CallToolResult(content=[pretty], structured_content={"result": 1}))
+    structured = finished_call_result(CallToolResult(content=[pretty], structured_content={"result": 1}))
     assert structured.content[0].text == compact.text
     assert structured.structured_content == {"result": 1}
     unchanged = CallToolResult(content=[plain])
-    assert compact_call_result(unchanged) is unchanged
+    assert finished_call_result(unchanged) is unchanged
+
+
+@pytest.mark.parametrize("answer, failed", [
+    ([{"error": "not_found"}], True),
+    ([[{"error": "no provider"}]], True),
+    ([{"error": None, "job": 1}], False),
+    ([{"id": "job-1", "status": "failed", "error": "speaker offline"}], False),
+    ([{"ref": "a"}, {"ref": "b", "error": "missing"}], False),
+    (["plain text"], False),
+    ([], False),
+])
+def test_an_answer_that_is_only_an_error_is_a_failed_call(answer, failed):
+    """Audit F141: refusals went out as successes, so nothing marked them failed."""
+    from mcp.types import CallToolResult, TextContent
+
+    from llm_bawt.mcp_server.catalog import finished_call_result
+
+    content = [TextContent(type="text", text=json.dumps(value)) for value in answer]
+    assert bool(finished_call_result(CallToolResult(content=content)).is_error) is failed
 
 
 @pytest.mark.anyio
@@ -442,6 +450,7 @@ async def test_real_mutation_still_passes_through_catalog_admission(monkeypatch,
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(turn_codec, "_get_fernet", lambda: signer)
     monkeypatch.setattr(invocation_attestation, "control_token", lambda: "synthetic-control-token")
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     capability = turn_codec.mint_task_turn_context(
         session_id=str(uuid4()), turn_id="turn-" + uuid4().hex,
         trigger_message_id=str(uuid4()), bot_id="fixture_bot", user_id="fixture_user")
@@ -547,6 +556,21 @@ async def test_hidden_fields_stay_registered_and_accepted():
         hidden = set(registered[name].input_schema["properties"]) - keep
         assert hidden, name  # something was actually hidden
         assert hidden <= set(registered[name].input_schema["properties"])
-    assert {"title", "priority", "archived"} <= set(
+    assert {"title", "description", "priority", "focus", "archived"} <= set(
+        listed["tasks_update"].input_schema["properties"])
+    assert {"hold", "model_id", "planned"} <= set(
         registered["tasks_update"].input_schema["properties"]) - mcp.published_fields["tasks_update"]
     assert "sender_bot_id" not in listed["bots_send_message"].input_schema["properties"]
+
+
+@pytest.mark.anyio
+async def test_only_tools_that_change_nothing_are_marked_read_only():
+    """Marked tools run side by side and Stop abandons them, so a tool that can
+    also write (its ``action`` picks) must not be marked."""
+    read = {t.name: bool(t.annotations and t.annotations.read_only_hint)
+            for t in await FastMCP.list_tools(mcp)}
+    assert not any(read[n] for n in ("self_house", "initiative_state", "self_model", "self_system_prompt"))
+    assert all(read[n] for n in ("media_queue", "self_tail", "tool_calls", "notifications_list",
+                                 "home_audio_status", "messages_preview_recent", "context_get_recent"))
+    acts = {t.name for t in await FastMCP.list_tools(mcp) if "action" in t.input_schema["properties"]}
+    assert not {name for name in acts if read[name]}

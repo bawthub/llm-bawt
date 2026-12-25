@@ -34,6 +34,7 @@ if __package__:
     from .runtime_source import selected_runtime_spec, verify_runtime_source
     from . import sequence
     from . import wake_on_lan
+    from . import test_host
     from . import test_run
     from . import host_key
     from . import compose_secrets
@@ -52,6 +53,7 @@ else:  # pragma: no cover - standalone worker image
     from runtime_source import selected_runtime_spec, verify_runtime_source
     import sequence
     import wake_on_lan
+    import test_host
     import test_run
     import host_key
     import compose_secrets
@@ -84,10 +86,14 @@ def is_ops_worker(labels: dict | None) -> bool:
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, socket_path: str = "/var/run/docker.sock", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.socket_path = socket_path
+
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.connect("/var/run/docker.sock")
+        self.sock.connect(self.socket_path)
 
 
 class _AttachStream:
@@ -108,16 +114,21 @@ class _AttachStream:
 
 
 class DockerAPI:
-    def __init__(self, timeout: float, *, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, timeout: float, *, clock=time.monotonic, sleep=time.sleep,
+                 socket_path: str = "/var/run/docker.sock"):
         self.timeout = timeout
+        self.socket_path = socket_path
         self.side_effect_started = False
         #: The job's one deadline signal went off; a broad ``except`` may have eaten the error.
         self.deadline_passed = False
         self.clock, self.sleep = clock, sleep
 
+    def connect(self, timeout: float | None) -> UnixHTTPConnection:
+        return UnixHTTPConnection("localhost", timeout=timeout, socket_path=self.socket_path)
+
     def request(self, method: str, path: str, *, body: dict | None = None,
                 headers: dict | None = None, raw: bool = False):
-        conn = UnixHTTPConnection("localhost", timeout=self.timeout)
+        conn = self.connect(self.timeout)
         try:
             send_headers = dict(headers or {})
             payload = None
@@ -171,7 +182,7 @@ class DockerAPI:
         long-running container may legitimately stay silent past it.
         """
         timeout = self.timeout if idle_timeout is ... else idle_timeout
-        conn = UnixHTTPConnection("localhost", timeout=timeout)
+        conn = self.connect(timeout)
         try:
             conn.request("POST", f"/containers/{quote(container_id, safe='')}/attach?"
                          + urlencode({"stream": 1, "stdout": 1, "stderr": 1}))
@@ -317,8 +328,9 @@ HELPERS = {
         api, snapshot, job_id, receipt),
     compose_secrets.ACTION: lambda api, snapshot, job_id, *, receipt, **_: compose_secrets.run_worker(
         api, snapshot, job_id, receipt),
-    test_run.ACTION: lambda api, snapshot, job_id, *, receipt, lock_root, checkpoint: test_run.run_worker(
-        api, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint),
+    test_run.ACTION: lambda api, snapshot, job_id, *, receipt, lock_root, checkpoint: test_host.run(
+        api, DockerAPI(test_host.REQUEST_SECONDS, socket_path=test_host.SOCKET), snapshot, job_id, receipt,
+        lock_root=lock_root, checkpoint=checkpoint),
     host_key.ACTION: _run_host_key,
 }
 

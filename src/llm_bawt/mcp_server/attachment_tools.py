@@ -10,38 +10,33 @@ an MCP image block, which works in every harness and in headless runs.
 - Chat uploads are read from llm-bawt's own media store (the preview variant,
   which is what vision inlining uses elsewhere).
 - Task-UI uploads are fetched from BawtHub's serve route on its internal
-  address (``BAWTHUB_UPLOADS_INTERNAL_URL``), which needs no sign-in.
+  address (``service_urls.web_url``), which needs no sign-in.
 - A task reference returns that card's images, up to ``max_images``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 from typing import Any
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
+from llm_bawt.media.asset_kinds import image_format
+from llm_bawt.service_urls import web_url
 from llm_bawt.task_refs import short_task_ref
 
-from .media_generation_tools import _sniff_image_format
+from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
 from .task_api import api_get, path_id
 from .task_images import ImageRefError, parse_image_ref
 from mcp.types import ToolAnnotations
 
-#: BawtHub's internal web address; its upload serve route needs no sign-in.
-_DEFAULT_UPLOADS_URL = "http://frontend-prod:3000"
 #: Refuse anything larger: an image block this big is not useful in context.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_IMAGES_CAP = 8
-
-
-def _uploads_base() -> str:
-    return (os.getenv("BAWTHUB_UPLOADS_INTERNAL_URL", "").strip() or _DEFAULT_UPLOADS_URL).rstrip("/")
 
 
 def _read_chat_upload(asset_id: str) -> bytes:
@@ -51,6 +46,8 @@ def _read_chat_upload(asset_id: str) -> bytes:
 
     store = get_media_store()
     try:
+        if not may_read_asset(store, asset_id):
+            raise ImageRefError(f"upload {asset_id} belongs to a private bot")
         data, _mime = store.read_variant(asset_id, "preview")
     except UnsupportedVariant as exc:
         raise ImageRefError(f"upload {asset_id} is not an image") from exc
@@ -66,7 +63,7 @@ def _read_chat_upload(asset_id: str) -> bytes:
 
 
 async def _fetch_task_upload(path: str) -> bytes:
-    url = f"{_uploads_base()}{path}"
+    url = f"{web_url()}{path}"
     async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0, follow_redirects=False) as client:
         resp = await client.get(url)
     if resp.status_code == 404:
@@ -139,7 +136,7 @@ async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
         except httpx.HTTPError as exc:
             loaded.append({"ref": item, "error": f"fetch failed: {exc}"})
             continue
-        blocks.append(Image(data=data, format=_sniff_image_format(data)))
+        blocks.append(Image(data=data, format=image_format(data) or "png"))
         loaded.append({"ref": item, "bytes": len(data)})
     info: dict[str, Any] = {"ref": value, "images": len(blocks), "items": loaded}
     if len(refs) > limit:

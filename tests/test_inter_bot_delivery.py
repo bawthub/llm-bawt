@@ -29,8 +29,8 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_logs import DeliveryTargetBusy, TurnLogStore
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_terminal_protocol import end_turn, start_run
 from tests.service_stub import ServiceStub
+from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -108,7 +108,7 @@ def _enqueue(
 
 def test_stream_without_user_uuid_never_reattaches_to_provisional_trigger(delivery_store, monkeypatch):
     from llm_bawt.service import chat_streaming
-    from tests.test_nonstream_turn_execution import _service
+    from tests.support.turn_service import _service
 
     store, _sender, target = delivery_store
     turns = TurnLogStore(store.config)
@@ -1213,7 +1213,7 @@ def test_submission_result_reports_requested_durable_mode(delivery_store):
     )
 
     assert default_result["delivery"] == "steer_or_idle"
-    assert "steer an active Claude turn" in default_result["note"]
+    assert "steer a running turn" in default_result["note"]
     assert idle_result["delivery"] == "when_idle"
     assert "when that bot is idle" in idle_result["note"]
 

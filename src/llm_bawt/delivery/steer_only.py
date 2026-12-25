@@ -3,7 +3,7 @@
 A steer_only row has nothing to do when its target has no executing turn. It
 settles at claim as ``CANCELLED`` with ``delivery_mode='skipped'`` and a
 machine-readable ``last_error='not_needed:<reason>'``: no reservation, no idle
-fallback turn and no status CHECK change (design r3 §2).
+fallback turn and no status CHECK change.
 """
 from __future__ import annotations
 

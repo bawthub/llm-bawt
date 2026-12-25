@@ -31,7 +31,7 @@ from ...seeding.setup_role_dependencies import SetupRoleConflict, install_missin
 from ... import bot_profile_changes as profile_changes
 from ..agent_runtime import check_agent_runtime
 from ..dependencies import get_bot_profile_store, get_service
-from ..setup_orientation import prepare_first_chat, record_choice
+from .. import first_run
 from .settings import _USER_ID_QUERY, _persist_bot_profile, profile_actor
 from .setup import _http_error, _record_first_default_bot
 from ..setup_preset_state import _roles_held, _settings, load_state, save_selection
@@ -44,7 +44,7 @@ class PresetSelection(BaseModel):
     selection: list[str] | None = Field(default=None, max_length=presets._MAX_PRESETS * 4)
     # Optional per-preset endpoint choice: ``{"stock/alpha": 12}``.
     endpoints: dict[str, int] | None = None
-    guide_me: bool | None = None
+    first_job: first_run.FirstJob | None = None
     # Optional per-preset name/icon from Setup: ``{"stock/alpha": {"name": "Ace"}}``.
     # A new name also sets the bot ID (TASK-3025).
     identities: dict[str, dict[str, str]] | None = Field(default=None, max_length=presets._MAX_PRESETS * 4)
@@ -98,22 +98,12 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
         profiles = get_bot_profile_store(service.config)
         actor = profile_actor(http_request, user_id)
         known, tags = state["_known"], state["_tags"]
-        guide_me = body.guide_me if body is not None else None
+        job = body.first_job if body is not None else None
         audience = user_id.strip() if user_id and actor == user_id.strip() else None
-        if guide_me and (not audience or actor.startswith("bot:")):
-            raise HTTPException(status_code=403, detail="Choose an administrator before starting the introduction")
-        dispatcher = service.dispatcher
-        prompt = await run_in_threadpool(prepare_first_chat, service.config) if guide_me else None
-        delivery = None
+        if job and (not audience or actor.startswith("bot:")):
+            raise HTTPException(status_code=403, detail="Choose an administrator before the first job")
         coordinators, required = state["_coordinators"], state["coordinator_required"]
         contact = None  # the bot Setup opens: it gets the default, the first chat and spoken replies
-
-        def save_choice(conn, profile):
-            nonlocal delivery
-            delivery = record_choice(
-                conn, profile, opted_in=bool(guide_me), user_id=audience,
-                prompt=prompt, store=dispatcher.store,
-            )
 
         voice = await run_in_threadpool(_voice_installed, service)
         results = []
@@ -146,12 +136,10 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                     profile_changes.CHANGED_BY: actor,
                     **{k: v for k, v in (("color", preset.color), ("avatar", preset.icon)) if v},
                 }
-                delivery = None
                 try:
                     await _persist_bot_profile(
                         payload, create_only=True,
                         **({"before_create": partial(install_missing_roles, roles=roles)} if roles else {}),
-                        **({"on_create": save_choice} if guide_me is not None and contact is None else {}),
                     )
                 except SetupRoleConflict as exc:
                     result.update(action="blocked", reason=str(exc))
@@ -170,23 +158,20 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                     result["action"] = "created"
                     if contact is None:
                         contact = preset.slug
-                        if delivery is not None:
-                            try:
-                                dispatcher.announce_admitted(delivery)
-                            except Exception:
-                                log.exception("First chat announcement failed; dispatcher will recover the durable row")
                         await run_in_threadpool(_record_first_default_bot, service, contact)
             if contact is None and result["action"] == "skip" and result["slug"] in state["_coordinator_bots"]:
                 contact = result["slug"]
                 await run_in_threadpool(_record_first_default_bot, service, contact)
             results.append(result)
+        if contact is None and not required:
+            contact = next((r["slug"] for r in results if r["action"] == "skip"), None)
+        if job and contact is not None:
+            await run_in_threadpool(first_run.start, service, contact, user_id=audience, job=job)
     except presets.PresetError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc, what="Bot presets") from exc
     ok = all(r["action"] in {"created", "skip"} for r in results)
-    if contact is None and not required:
-        contact = next((r["slug"] for r in results if r["action"] == "skip"), None)
     return {"ok": ok, "selection": state["selection"], "results": results, "open_bot": contact,
             "coordinator_missing": required and contact is None}
 

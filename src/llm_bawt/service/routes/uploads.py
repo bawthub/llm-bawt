@@ -9,7 +9,9 @@ Endpoints
         body: multipart `file=...`  OR
               application/json {"data_url": "...", "filename": "..."}
         query: ?source=chat_upload | tool_generated | agent_attachment
-        auth:  X-Entity-Id header (owner scoping)
+               &session_id=<conversation> (or the signed turn header): a
+               private conversation's files are deleted when it ends
+        auth: X-Entity-Id header (owner scoping)
         returns: asset metadata + variant URLs + public_url (see
                  ``asset_to_upload_response_dict``).
 
@@ -33,10 +35,8 @@ Auth model
   ``owner_user_id`` and used by ``DELETE`` to gate access.
 - ``DELETE`` requires ``X-Entity-Id`` to match the asset's owner; mismatch
   returns ``403 Forbidden``.
-- ``GET`` is *unauthenticated* by design. Asset IDs are ``ma_<ulid>`` and
-  the underlying paths are sha256-derived (unguessable), which mirrors the
-  bawthub ``Upload`` model's behaviour. If you want stronger ACLs, do not
-  put the asset URL in a place where unauthenticated callers can see it.
+- ``GET`` has no owner check. Like the rest of ``/v1/*`` it needs an API
+  credential, or a signed playback link for that asset (docs/API_AUTH.md).
 
 Limits
 ------
@@ -72,7 +72,8 @@ from ...media import (
     asset_to_upload_response_dict,
     get_media_store,
 )
-from ...media.store import is_mutable
+from ...media.store import is_mutable, is_private
+from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
 from ...media.asset_kinds import (
     IMAGE_KIND,
     IMAGE_MIME_TYPES,
@@ -192,12 +193,31 @@ def _require_entity_id(x_entity_id: Optional[str]) -> str:
     return x_entity_id.strip()
 
 
+def _private_session(session_id: Optional[str], turn_context: Optional[str]) -> Optional[str]:
+    """The private session an upload belongs to: the one it names, or the one
+    the signed turn sending it runs in (TASK-4167)."""
+    from ...sessions.persistence import is_private_session
+    from ...sessions.private_media import private_session_of
+
+    session_id = (session_id or "").strip()
+    if is_private_session(session_id):
+        return session_id
+    if not turn_context:
+        return None
+    try:
+        context = open_task_turn_context(turn_context)
+    except TaskTurnContextError as e:
+        # It can't be told whether that turn is private, so nothing is stored.
+        raise HTTPException(status_code=401, detail=str(e)) from e
+    return private_session_of(context)
+
+
 # ---------------------------------------------------------------------------
 # Body parsing
 # ---------------------------------------------------------------------------
 
 
-def _decode_data_url(data_url: str) -> tuple[bytes, str]:
+def decode_data_url(data_url: str) -> tuple[bytes, str]:
     """Return ``(raw_bytes, declared_mime)`` from a ``data:<mime>;base64,<...>`` URL.
 
     Raises 400 on malformed input. We trust the declared MIME only enough
@@ -318,7 +338,16 @@ async def upload_asset(
         default=False,
         description="Add to the media library: full resolution, kept until its owner deletes it",
     ),
+    made_by: Optional[str] = Query(
+        default=None,
+        description="The bot that made this picture; a private bot's stays out of the library and other bots' reach",
+    ),
+    session_id: Optional[str] = Query(
+        default=None,
+        description="Conversation the upload belongs to; a private one's files are deleted when it ends",
+    ),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
+    turn_context: Optional[str] = Header(default=None, alias=TASK_TURN_CONTEXT_HEADER),
     file: Optional[UploadFile] = File(default=None),
 ):
     """Accept an image upload via multipart or JSON-with-data-URL.
@@ -336,13 +365,19 @@ async def upload_asset(
     :func:`asset_to_upload_response_dict` for the exact shape.
     """
     entity_id = _require_entity_id(x_entity_id)
+    from ...sessions.private_attachments import bot_is_private
+
+    maker = (made_by or "").strip().lower()
+    private_bot_id = maker if maker and await asyncio.to_thread(bot_is_private, maker) else None
+    if library and private_bot_id:
+        # The library lists everything in it, so a private bot's picture can't go there.
+        raise HTTPException(status_code=409, detail="private_maker")
     if target_bot:
         # TASK-3360: the destination's current tags, read now, decide. A
         # stale client roster can't put a private bot's file in storage.
-        from ...sessions.private_attachments import bot_is_private
-
         if await asyncio.to_thread(bot_is_private, target_bot):
             raise HTTPException(status_code=409, detail="private_target")
+    private_session = await asyncio.to_thread(_private_session, session_id, turn_context)
 
     content_type = (request.headers.get("content-type") or "").lower()
 
@@ -368,7 +403,7 @@ async def upload_asset(
                 status_code=400,
                 detail="JSON body must include 'data_url' (string)",
             )
-        raw, declared_mime = _decode_data_url(data_url)
+        raw, declared_mime = decode_data_url(data_url)
         filename = _sanitize_filename(body.get("filename"))
     elif file is not None:
         # FastAPI parses multipart for us; ``file.content_type`` may be
@@ -414,6 +449,8 @@ async def upload_asset(
                 owner_user_id=entity_id,
                 filename=filename,
                 kind=kind,
+                private_bot_id=private_bot_id,
+                private_session=private_session,
             )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
@@ -477,9 +514,10 @@ def _serve_variant(
     asset = store.stat(asset_id)
     etag = f'"{asset.sha256}"' if asset is not None else None
 
-    mutable = asset is not None and is_mutable(asset.storage_key)
-    cache_control = "no-store" if mutable else CACHE_CONTROL
-    if not mutable and etag and _etag_matches(if_none_match, etag):
+    # A private session's file must not outlive it in the browser's cache.
+    uncached = asset is not None and (is_mutable(asset.storage_key) or is_private(asset.storage_key))
+    cache_control = "no-store" if uncached else CACHE_CONTROL
+    if not uncached and etag and _etag_matches(if_none_match, etag):
         mime = _response_mime(asset.mime_type if variant == "original" else RESPONSE_MIME)
         disposition = "attachment" if download or normalize_mime(mime) not in INLINE_MIME_TYPES else "inline"
         return Response(
@@ -516,7 +554,7 @@ def _serve_variant(
             disposition, _display_filename(asset, mime, variant)
         ),
     }
-    if etag and not mutable:
+    if etag and not uncached:
         headers["ETag"] = etag
 
     return Response(content=data, media_type=mime, headers=headers)
@@ -534,8 +572,7 @@ def list_assets(
 ):
     """Tenant media registry for the admin browser; deletion remains owner-scoped.
 
-    The internal service is LAN-trusted, like the existing asset GET routes.
-    No S3 credentials or raw blob listing are exposed.
+    Like the asset GET routes it has no owner check (docs/API_AUTH.md). No S3 credentials or raw blob listing are exposed.
     """
     from ...media.serializers import asset_row_to_attachment_dict, public_urls
 

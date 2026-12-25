@@ -33,6 +33,11 @@ from llm_bawt.settings_locations import MODELS_SETTINGS
 
 ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 
+# What the CLI gets instead of the login when its requests go through the local
+# gateway, which signs each one itself (proxy/claude_oauth.py). The CLI needs a
+# token to start, and every Bash tool inherits it, so the real one stays out.
+GATEWAY_LOGIN = "sk-ant-oat01-held-by-the-bridge-gateway"
+
 # Every inherited value that selects the Claude CLI's auth mode, credential
 # or upstream. Explicit routes set each one, so nothing leaks in from the
 # bridge process environment (the SDK overlays ``options.env`` on os.environ).
@@ -105,7 +110,7 @@ class LegacyNativeRoute(NativeAuthRoute):
             rejected_token_sha256=self._rejected_digest(force_refresh),
         )
         if fresh_token:
-            env["CLAUDE_CODE_OAUTH_TOKEN"] = fresh_token
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = GATEWAY_LOGIN if gateway_base_url else fresh_token
             self._last_oauth_token = fresh_token
         if gateway_base_url:
             env["ANTHROPIC_BASE_URL"] = gateway_base_url
@@ -147,7 +152,7 @@ class AnthropicOAuthRoute(NativeAuthRoute):
             )
         self._last_oauth_token = token
         env = self._cleared()
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = GATEWAY_LOGIN if gateway_base_url else token
         env["ANTHROPIC_BASE_URL"] = gateway_base_url or ANTHROPIC_API_BASE_URL
         return env
 

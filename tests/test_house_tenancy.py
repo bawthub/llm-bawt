@@ -15,6 +15,7 @@ from llm_bawt.houses import lease as house_lease, tenancy as house_tenancy
 from llm_bawt.houses.retirement import RESERVATIONS
 from llm_bawt.houses.tenancy import (
     HouseMoveRefused, HouseState, list_houses, move_in, move_out, read_house_state,
+    set_pin,
 )
 from tests.service_stub import ServiceStub
 
@@ -154,7 +155,7 @@ def test_status(overrides, house, status):
     assert state(**overrides)().status(house, "claude-code", []) == status
 
 
-def test_named_move_in_claims_a_free_house_and_never_pins():
+def test_named_move_in_claims_a_free_house_and_does_not_pin_unasked():
     store = Store(alpha={})
     result = move_in(store, "alpha", "h1", LIVE)
     assert (result.house, result.changed) == ("h1", True)
@@ -163,6 +164,47 @@ def test_named_move_in_claims_a_free_house_and_never_pins():
     assert write["house_pinned"] is False and write["_changed_by"] == "bot:alpha"
     assert write["expected_fields"] == {"house": None}
     assert result.as_dict()["effective"].startswith("next turn")
+
+
+def test_move_in_can_pin_and_never_drops_a_pin():
+    store = Store(alpha={})
+    moved = move_in(store, "alpha", None, LIVE, True)
+    assert (moved.house, moved.changed, moved.pinned) == ("h1", True, True)
+    again = move_in(store, "alpha", "h1", LIVE)
+    assert (again.changed, again.pinned, again.pin_changed) == (False, True, False)
+    assert len(store.writes) == 1 and store.get("alpha").house_pinned
+    assert store.writes[0]["change_note"].endswith("pinned it")
+
+
+def test_move_in_with_pin_pins_the_house_it_already_lives_in():
+    store = Store(alpha={"house": "h1"})
+    pinned = move_in(store, "alpha", None, LIVE, True)
+    assert (pinned.house, pinned.changed, pinned.pin_changed) == ("h1", False, True)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "alpha", "h2", LIVE, True)
+    assert refused.value.code == "already_housed" and store.house("alpha") == "h1"
+
+
+def test_pin_and_unpin_touch_only_the_callers_own_tenancy():
+    store = Store(alpha={"house": "h1"}, beta={"house": "h2", "pinned": True})
+    assert set_pin(store, "alpha", True).as_dict() == {
+        "bot": "alpha", "house": "h1", "changed": False, "pinned": True, "pin_changed": True}
+    assert store.writes[-1]["expected_fields"] == {"house": "h1", "house_pinned": False}
+    assert store.writes[-1]["_changed_by"] == "bot:alpha"
+    assert set_pin(store, "alpha", True).pin_changed is False and len(store.writes) == 1
+    assert set_pin(store, "alpha", False).pinned is False
+    assert store.house("alpha") == "h1" and store.get("beta").house_pinned
+
+
+def test_pinning_without_a_house_says_how_to_get_one():
+    store = Store(alpha={}, other={"backend": "codex", "house": "c1"})
+    with pytest.raises(HouseMoveRefused) as refused:
+        set_pin(store, "alpha", True)
+    assert refused.value.code == "not_housed" and "pin=true" in str(refused.value)
+    assert set_pin(store, "alpha", False).changed is False
+    with pytest.raises(HouseMoveRefused) as unsupported:
+        set_pin(store, "other", True)
+    assert unsupported.value.code == "unsupported_harness" and store.writes == []
 
 
 def test_occupied_house_is_refused_and_any_free_skips_it():
@@ -348,8 +390,8 @@ def test_tools_take_no_bot_argument():
 
     from llm_bawt.mcp_server.house_tools import self_house
 
-    assert set(inspect.signature(self_house).parameters) == {"action", "house"}
-    for fn in (move_in, move_out, list_houses):
+    assert set(inspect.signature(self_house).parameters) == {"action", "house", "pin"}
+    for fn in (move_in, move_out, set_pin, list_houses):
         # The route passes only the signed caller's slug.
         assert list(inspect.signature(fn).parameters)[:2] == ["store", "slug"]
     assert house_tenancy.SELF_MOVE_BACKENDS == {"claude-code"}
@@ -395,7 +437,7 @@ def api(monkeypatch):
 
 
 def test_route_needs_a_signed_turn(api):
-    for method, path in (("GET", ""), ("POST", "/move-in"), ("POST", "/move-out")):
+    for method, path in (("GET", ""), ("POST", "/move-in"), ("POST", "/move-out"), ("POST", "/pin")):
         response = api.call(method, path, json={})
         assert response.status_code == 403 and response.json()["detail"]["code"] == "unauthorized"
     assert api.store.writes == []
@@ -542,3 +584,45 @@ def test_a_move_whose_follow_up_was_not_queued_never_ends_the_turn(api, follow_u
     moved = api.call("POST", "/move-in", "alpha", json={}).json()
     assert moved["changed"] is True and "end_turn" not in moved
     assert moved["effective"].startswith("next turn")
+
+
+def test_a_pin_refreshes_the_bot_but_never_moves_it_or_ends_the_turn(api, follow_up):
+    for method, path, body in (("POST", "/pin", {"pinned": True}),
+                               ("POST", "/pin", {"pinned": False}),
+                               ("POST", "/move-in", {"pin": True})):
+        got = api.call(method, path, "beta", json=body).json()
+        assert got["house"] == "h1" and got["pin_changed"] is True and "end_turn" not in got
+    assert api.calls == [("refresh", "beta")] * 3 and follow_up.asked == []
+    assert api.call("POST", "/pin", "beta", json={"pinned": True}).json()["changed"] is False
+    assert len(api.calls) == 3  # already pinned: nothing written
+    assert api.call("POST", "/pin", "alpha", json={"pinned": True}).status_code == 409
+    assert api.call("POST", "/pin", "beta", json={"pinned": True, "bot": "x"}).status_code == 422
+
+
+def test_move_in_with_pin_still_carries_on_in_the_house(api, follow_up):
+    moved = api.call("POST", "/move-in", "alpha", json={"pin": True}).json()
+    assert moved["pinned"] is True and moved["end_turn"] is True
+    assert follow_up.asked == [("alpha", "h2")]
+
+
+@pytest.mark.anyio
+async def test_the_tool_forwards_pins_and_refuses_misplaced_arguments(monkeypatch):
+    import json
+
+    from llm_bawt.mcp_server import house_tools
+
+    sent = []
+
+    async def forward(method, path, body, *, unknown):
+        sent.append((path.rsplit("/", 1)[-1], body))
+        return "{}"
+
+    monkeypatch.setattr(house_tools, "_forward", forward)
+    await house_tools.self_house("move_in", pin=True)
+    await house_tools.self_house("pin")
+    await house_tools.self_house("unpin")
+    assert sent == [("move-in", {"pin": True}), ("pin", {"pinned": True}), ("pin", {"pinned": False})]
+    for args in ({"action": "pin", "house": "h1"}, {"action": "move_out", "pin": True},
+                 {"action": "unpin", "pin": True}):
+        assert json.loads(await house_tools.self_house(**args))["error"] == "invalid_request"
+    assert len(sent) == 3

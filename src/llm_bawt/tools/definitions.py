@@ -3,16 +3,8 @@
 Defines the available tools that bots can use, with their descriptions
 and parameters in a format suitable for prompt injection.
 
-Consolidated tools (9 total):
-- memory: Search/store/delete facts (action-based)
-- history: Search/retrieve/forget messages (action-based, with date filtering)
-- profile: Get/set/delete user attributes (action-based)
-- self: Bot personality reflection and development (action-based)
-- search: Web/news/reddit search (type-based)
-- web_fetch: Fetch and read web page content
-- home: Home Assistant control/status (action-based)
-- model: List/current/switch models (action-based)
-- time: Get current time
+The built-in tools are search, news, web_fetch, model and time. BawtHub, Home
+Assistant and other MCP tools are added per bot from their servers.
 """
 
 from collections.abc import Iterable
@@ -221,13 +213,6 @@ LEGACY_TOOL_MAP = {
 # BawtHub MCP deferred discovery (TASK-2599): only this tool is always offered;
 # the schemas it loads join the following rounds.
 TOOL_SEARCH_NAME = "tool_search"
-# TASK-3194: BawtHub memory/history tools a chat bot gets as real definitions
-# from turn one (the chat counterpart of Claude Code's alwaysLoad, TASK-2970).
-# Kept small and fixed so the tools array stays cache-stable.
-CHAT_CORE_MCP_TOOLS = frozenset({
-    "context_recall", "companion_memory_search", "companion_remember",
-    "working_memory_list", "working_memory_create", "working_memory_update",
-})
 # Tools that refuse every call from a bot whose setting is off, by the bot
 # method that reads the setting: such a bot is never offered them, up front or
 # through tool_search (TASK-3762).

@@ -11,9 +11,10 @@ master key it is derived from.
 * The write is atomic (temp file in the same directory, fsync, ``os.replace``)
   and the file is mode 0600. Mount the *directory*: a single-file bind mount
   pins the old inode, so the reader would never see a replacement.
-* ``BAWTHUB_SERVICE_TOKEN_EXPORT_UID`` chowns the file to the reader's uid. The
-  app runs as root and a root-owned 0600 file is unreadable by a non-root
-  reader (BawtHub's prod image runs as its own user).
+* ``BAWTHUB_SERVICE_TOKEN_EXPORT_UID`` chowns the file to the reader's uid,
+  since BawtHub's image runs as its own user. The app's user keeps CAP_CHOWN
+  for this (docker/run-as-app-user.py). The file then stays in the app's group
+  at 0640: the local-model bridge runs as the app's user and reads it too.
 * ``BAWTHUB_SERVICE_TOKEN_EXPORT_GID`` adds a reader group: the file becomes
   0640 to that gid. A tenant's house previews run as the agent-bridge user,
   not the frontend's, and read the same file through the group.
@@ -44,13 +45,14 @@ def export_service_token(source: ServiceTokenSource | None = None) -> ExportResu
 
 def publish(path: Path, token: str | None, environ: Mapping[str, str], *,
             uid_env: str = EXPORT_UID_ENV,
-            gid_env: str | None = None) -> ExportResult:
+            gid_env: str | None = None, app_reads: bool = False) -> ExportResult:
     """Write ``token`` to ``path``, or remove ``path`` when there is none.
 
     ``uid_env`` names the env var holding the reader's uid (the bridge-token
     exports use their own, TASK-1477); ``gid_env``, when given, names an
-    optional reader group. Raises ``ValueError`` (bad id, nothing written) or
-    ``OSError``; the caller reports those. Never logs.
+    optional reader group. ``app_reads`` keeps a file given to another uid
+    readable by the app's own group. Raises ``ValueError`` (bad id, nothing
+    written) or ``OSError``; the caller reports those. Never logs.
 
     Withdrawal comes before id validation: a broken uid setting must never
     keep a stale token on disk after the app lost the means to produce it.
@@ -60,6 +62,8 @@ def publish(path: Path, token: str | None, environ: Mapping[str, str], *,
         return ExportResult.REMOVED
     uid = _reader_uid(environ, uid_env)
     gid = _reader_uid(environ, gid_env) if gid_env else None
+    if gid is None and app_reads and uid not in (None, os.geteuid()):
+        gid = os.getegid()
     _write_atomically(path, token, uid, gid)
     return ExportResult.WRITTEN
 

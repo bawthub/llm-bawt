@@ -25,10 +25,10 @@ from llm_bawt.service.turn_terminal_pump import terminal_recovery_pass
 from llm_bawt.service.turn_terminal_resume import RunResume, TurnRunResumer
 from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
 from tests.test_terminal_projection import history_rows
-from tests.test_terminal_publish import private_redis  # noqa: F401
+from tests.support.private_redis import private_redis  # noqa: F401
 from tests.test_terminal_recovery_pipeline import pipeline  # noqa: F401
 from tests.test_terminal_replay import done, event
-from tests.test_turn_terminal_protocol import read
+from tests.support.terminal_turns import read
 
 DURABLE = "Looking.\n\nFound one."
 FULL = "Looking.\n\nFound one.\n\nAll done."

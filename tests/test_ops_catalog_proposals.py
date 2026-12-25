@@ -3,20 +3,14 @@
 import json
 
 import pytest
-from sqlmodel import create_engine
-from sqlalchemy.pool import StaticPool
 
 from llm_bawt.ops import catalog_proposals as cp
-from llm_bawt.ops.store import OpsStore
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 
 
 @pytest.fixture
 def store(monkeypatch):
-    s = object.__new__(OpsStore)
-    s.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    s.events = None
-    create_ops_tables(s.engine)
+    s = ops_store()
     bots = {"vex"}
 
     def refuse(engine, actor):

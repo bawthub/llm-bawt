@@ -43,6 +43,7 @@ from sqlmodel import Field, SQLModel
 
 from ..utils.temporal import iso_utc
 from .image_deploy import parse_deployment
+from .release_view import release_status
 
 
 # ---------------------------------------------------------------------------
@@ -55,8 +56,8 @@ RISK_HIGH = "high"
 RISK_CRITICAL = "critical"
 
 # ---------------------------------------------------------------------------
-# Executor kinds — docker (:mod:`.executor`) and the durable BawtHub release
-# coordinator (TASK-1030, :mod:`.release_executor`); each accepts only its spec.
+# Executor kinds — docker (:mod:`.executor`) and a release (:mod:`.release_executor`,
+# a build script followed by a deploy job); each accepts only its spec.
 # ---------------------------------------------------------------------------
 
 EXECUTOR_DOCKER = "docker"
@@ -525,7 +526,9 @@ class OpsJob(SQLModel, table=True):
             from .sequence import read_ledger
 
             row["sequence"] = read_ledger(json.loads(self.sequence_json))
-        if self.progress_json:
+        if (release := release_status(self)) is not None:
+            row["release"] = release  # Its progress is the release summary itself.
+        elif self.progress_json:
             row["progress"] = json.loads(self.progress_json)
         if include_output:
             row["output_tail"] = self.output_tail

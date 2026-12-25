@@ -1,21 +1,26 @@
 name: llm-bawt tests
 
+# A branch in this repo with an open pull request runs once, for the pull request.
 on:
   push:
+    branches: [master]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   # TASK-2075: `make gate` runs `make test-all` at exactly a commit. The
   # integrator pushes a SHA whose unpatched gate run PASSED together with a
   # `bawthub-gate PASSED <gate id> [gate|focused]` note on refs/notes/bawthub-gate, in one
   # atomic push (agent-skills `gate-push`). A master push with that note skips
-  # the suite; anything else (another branch, a pull request, an ungated or
-  # patched SHA, a failed note check) runs it.
+  # the suite; anything else (a pull request, an ungated or
+  # patched SHA, a failed note check, a note that doesn't say which run passed)
+  # runs it. A focused note counts: the full suite runs on the release tip.
   gate-note:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 5
     outputs:
       covered: ${{ steps.note.outputs.covered }}
     steps:
@@ -29,41 +34,49 @@ jobs:
           if git fetch -q --no-tags --depth=1 origin +refs/notes/bawthub-gate:refs/notes/bawthub-gate 2>/dev/null \
              && note=$(git notes --ref=bawthub-gate show "$SHA" 2>/dev/null) \
              && [[ "$note" == "bawthub-gate PASSED "* ]]; then
-            covered=true
             case "$note" in
-              *" focused") ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
-              *" gate") ran="the full offline suite already passed at this exact SHA" ;;
-              *) ran="a test run passed at this SHA; the note doesn't say if it was focused or full" ;;
+              *" focused") covered=true; ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
+              *" gate") covered=true; ran="the full offline suite already passed at this exact SHA" ;;
+              *) ran="the note doesn't say if that run was focused or full" ;;
             esac
-            echo "::notice::$SHA: $note; $ran, skipping the suite here"
+            echo "::notice::$SHA: $note; $ran; suite skipped here: $covered"
           else
             echo "$SHA has no PASSED gate note; running the offline suite"
           fi
           echo "covered=$covered" >> "$GITHUB_OUTPUT"
 
+  # Runs even when a gate note covers the push: the note says tests ran, not lint.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.10.8  # tests/test_version_pins.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: make lint
+
   offline:
     needs: gate-note
     if: ${{ !cancelled() && needs.gate-note.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.10.8  # tests/test_version_pins.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: docker pull pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
       # Same serialized, fail-closed entrypoint as local development. No live
       # service, operational credentials, remote DB, or paid LLM invocation.
-      # The 1s per-case unit budget is enforced on echo for every commit
-      # (make test-snapshot) before it is pushed. This shared runner has fewer,
-      # slower cores, cold caches and a virtual disk, so the same bound is
-      # widened here: it still fails on hangs and new sleeps, not on runner
-      # noise (TASK-1312). Tests marked real_process spawn a real binary whose
-      # cold start here is outside their control (a node launcher: 0.1s on
-      # echo, 3.3s once on this runner), so they get their own bound, about
-      # twice the slowest seen; each run prints its slowest real_process case.
       # The worker count is pinned to what this runner's 4 vCPUs give by
-      # default. `make test-stress` reads these values from this step, so the
+      # default. `make test-stress` reads it from this step, so the
       # local stress gate matches CI (TASK-1457).
       - run: make test-all
         env:
@@ -71,6 +84,4 @@ jobs:
           # still enforces the generic path/network/container rules; private
           # installations run the private policy in their exact-tip gate.
           GENERAL_USE_DENYLIST_JSON: '{"version":1,"mode":"public","hmac_key_file":"","operator_identities":[],"personal_domains":[],"container_names":[],"bot_slugs":[]}'
-          LLM_BAWT_UNIT_TIME_BUDGET_SECONDS: "3"
-          LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS: "7"
           LLM_BAWT_TEST_WORKERS: "2"

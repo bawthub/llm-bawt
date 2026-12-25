@@ -41,6 +41,7 @@ class ClaudeEventMixin(ToolImageMixin, BridgeEventMixin):
         screenshot_artifacts_by_tool_use_id: dict[str, list[dict]],
         worker_liveness=None,
         remote_mcp: tuple[str, ...] = (),
+        private_session: str | None = None,
     ):
         """Persist Playwright images before the SDK resumes model reasoning.
 
@@ -95,7 +96,7 @@ class ClaudeEventMixin(ToolImageMixin, BridgeEventMixin):
                 if not any(self._extract_image_block(block) for block in content):
                     return labelled
                 cached = await self._persist_screenshot_artifacts(
-                    content, session_key, tuid,
+                    content, session_key, tuid, private_session,
                 )
                 screenshot_artifacts_by_tool_use_id[tuid] = cached
             additional_context = self._format_screenshot_artifacts(cached)

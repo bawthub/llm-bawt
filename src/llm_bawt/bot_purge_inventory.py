@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/10"
+SCOPE_VERSION = "bot-purge/12"
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,11 @@ DELETED = (
                   "Captured provider request bodies of this bot's turns.", (("turn_logs", ("id", "bot_id")),)),
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
     owned("session_resumption_receipts"), owned("companion_person_digests"), owned("companion_moments"),
-    owned("companion_moment_cursors"), owned("bot_dreams"),
+    owned("companion_moment_cursors"), owned("companion_memory_updates"), owned("bot_dreams"),
+    owned("topic_watches", reason="The daily report; its reports and told stories cascade with it."),
+    InventorySpec("studio_private_pictures", "media_generations", ("private_bot_id", "asset_id"),
+                  "private_bot_id=:slug AND asset_id IS NOT NULL", "deleted",
+                  "Studio's entries for this private bot's pictures; what the user made in Studio stays."),
     owned("companion_digests", reason="Digests an older release wrote after a rollback; the table is normally absent."),
     # Content provenance (TASK-3307): the bot's turn records, the lineage
     # edges touching them, and its tool-write decisions.
@@ -95,6 +99,7 @@ RETAINED = (
                   "bot_id=:storage", "retained",
                   "Ownership cutover/receipt survives purge and profile deletion; identity reuse must not disable isolation."),
     owned("bot_profiles", "slug", disposition="retained", reason="Standalone purge retains the definition; session FK pointers may be nulled."),
+    owned("bot_portraits", disposition="retained", reason="The portrait is part of the profile, so it stays while the profile does."),
     owned("bot_profile_tags", "bot_slug", disposition="retained", reason="Assignments outlive profiles, including protection/reuse metadata."),
     owned("bot_profile_changes", "bot_slug", disposition="retained", reason="Historical profile-change audit is retained."),
     InventorySpec("shared_job_runs", "job_runs", ("job_id", "bot_id"),
@@ -156,6 +161,7 @@ BLOCKS_REUSE = (*DELETED, *(spec for spec in RETAINED if spec.key in {
 # tags included: the data they protected is deleted in the same transaction).
 PROFILE_DELETED = {
     "bot_profiles": "The profile itself is deleted in the same transaction as its data.",
+    "bot_portraits": "The portrait is deleted with the profile.",
     "bot_profile_tags": "All tag assignments, including private/no-global-search, are deleted with the data they protected.",
 }
 

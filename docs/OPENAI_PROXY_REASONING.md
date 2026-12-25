@@ -1,4 +1,4 @@
-# OpenAI proxy reasoning parity (TASK-931)
+# OpenAI proxy reasoning parity
 
 ## Ownership and contract
 
@@ -84,16 +84,5 @@ append to stable prefixes. Turning this on can change the prefix on the first
 request containing newly preserved reasoning; a high cache hit rate alone does
 not prove correct reasoning continuity.
 
-## Verification
-
-- `tests/test_proxy_reasoning.py`: real Anthropic SSE parser, native-item ordering,
-  multiple items, encrypted-only output, legacy/foreign handling, JSONL resume,
-  compaction absence, adapter final payloads, standard/Lite settings and prefix
-  stability.
-- `tests/test_proxy_reasoning_sdk.py`: opt-in **installed Claude Agent SDK/CLI**
-  two-process resume against an isolated loopback fixture. No provider inference,
-  tools, real credentials or bot sessions. Run with `RUN_PROXY_SDK_PROBE=1`.
-- Existing proxy, retry, transport, concurrency, supervisor and Kimi regressions.
-
-No live OpenAI acceptance claim is made by these hermetic tests. Deployment needs
-an explicitly authorized Claude bridge restart; none is implied by source edits.
+Tests: `tests/test_proxy_reasoning.py`. `tests/test_proxy_reasoning_sdk.py` resumes a
+real SDK session against a local fixture when `RUN_PROXY_SDK_PROBE=1`.

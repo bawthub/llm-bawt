@@ -74,6 +74,9 @@ do not create the task again to repair a link.
   `planned`, `model_id`, `hold`, `remove_image_urls`, `attach_turn_images`
   (and on `<mcp>tasks_create`: `check_links`, `hold`, `attach_turn_images`).
   `<mcp>tasks_create` has no `release` or `response`; set them with `<mcp>tasks_update`.
+- `release` on `<mcp>tasks_update` tags a card to a planned release (`"next"` or its
+  name). Naming a different planned release moves the card there with its
+  components; `"none"` takes it off. Shipped releases keep their cards as history.
 - Three text fields, three audiences — keep them separate:
   - `description`: the request plus technical spec (engineer-facing, may be long).
   - `response`: the technical receipt — what was done, verified, risky.
@@ -150,18 +153,25 @@ Any bot or user may change these; BawtHub records who did.
 - `<mcp>tasks_board` reads the board as `/tasks/board` draws it, in one call. Its
   args are the board URL's: `view` (`kanban`|`status`), `updated`
   (`1h|6h|24h|48h|7d|30d|all`, default `7d`), `bot`, `q`, `project`,
-  `priority`, plus `limit` rows per lane (default 20, 1-50) and `rows`.
+  `priority`, plus `limit` rows per lane (default 5, 1-50) and `rows`.
   Each lane gives `shown` and `older` (left out by `updated`) counts,
   `active`, and compact rows (no descriptions; null and empty fields left
   out, `waitingReason` cut to about 120 characters); a drawer lane names its
   column in `in`. Every column is returned, including ones the page hides by
-  default. Without `q`, `rows` defaults to `active`: only the open columns
-  (Blocked, To do, Doing, Review) carry cards, while Backlog, Done and
-  Archived keep their counts and say `rowsOmitted`. With `q` it defaults to
-  `all`; pass `rows="all"` for every card. Any other `updated` value is
+  default. `rows` defaults to `active`, with or without `q`: only the open
+  columns carry cards, while Backlog, Done and Archived keep their counts and
+  say `rowsOmitted`; pass `rows="all"` for cards in every lane. Any other `updated` value is
   rejected, and a `view`/`updated` the board did not apply returns an error
   instead of a different board. A note saying the BawtHub build ignores
   `rows` means every card came back (older BawtHub).
+- "What did you all do today", or any recap of finished work:
+  `<mcp>tasks_board(rows="finished")`, never SQL. It returns every card finished
+  in the last 24 hours (or `updated=`), archived ones included, one lane per bot
+  with `shortId`, `title` and `finishedAt`, and no open lanes. `total` less
+  `archived` is the board's Done count. `finishedAt` is when the card entered its
+  finished status; `approximate` marks one with no recorded change, which uses its
+  last update. A page holds 200; when `note` says INCOMPLETE, repeat the call
+  with `cursor` set to `next`. Tell the user the themes, not the list.
 - An error saying the server "does not support focus/archive" means it wasn't
   applied (older BawtHub); `updated` names the fields that were. Never report
   such a change as done.

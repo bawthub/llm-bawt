@@ -16,13 +16,19 @@ def _load(name: str) -> dict:
 
 
 def test_the_offline_suite_is_skipped_only_behind_a_passed_gate_note():
-    jobs = _load("tests.yml")["jobs"]
+    workflow = _load("tests.yml")
+    assert workflow["permissions"] == {"contents": "read"}
+    # A branch with a pull request must not run the suite twice.
+    assert workflow[True]["push"] == {"branches": ["master"]}
+    jobs = workflow["jobs"]
     note, offline = jobs["gate-note"], jobs["offline"]
     assert note["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/master'"
-    assert note["permissions"] == {"contents": "read"}
     assert offline["needs"] == "gate-note"
-    # A skipped note job (pull requests, other branches) or a failed one runs the suite.
+    # A skipped note job (pull requests) or a failed one runs the suite.
     assert offline["if"] == "${{ !cancelled() && needs.gate-note.outputs.covered != 'true' }}"
+    # The note says tests ran, not lint, so lint never waits on it.
+    assert not {"needs", "if"} & jobs["lint"].keys()
+    assert jobs["lint"]["steps"][-1] == {"run": "make lint"}
 
 
 def test_the_note_check_reads_only_a_passed_note(tmp_path):
@@ -51,7 +57,7 @@ def test_the_note_check_reads_only_a_passed_note(tmp_path):
     subprocess.run([*notes, "bawthub-gate FAILED g1", sha], check=True)
     assert covered() == "covered=false"
     subprocess.run([*notes, "bawthub-gate PASSED g2", sha], check=True)
-    assert covered() == "covered=true"
+    assert covered() == "covered=false"  # it doesn't say which run passed
     # The message never claims a full pass for a focused run.
     for suite, said in (("focused", "only focused tests ran"), ("gate", "full offline suite already passed")):
         subprocess.run([*notes, f"bawthub-gate PASSED ops-test-run:a1 {suite}", sha], check=True)
@@ -67,7 +73,11 @@ def test_tenant_images_publish_only_for_a_dispatched_sha_on_master():
     assert "workflow_run" not in source
     dispatch = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'"
     jobs = workflow["jobs"]
-    assert " ".join(jobs["build"]["if"].split()) == f"github.event_name == 'pull_request' || ({dispatch})"
+    assert jobs["build"]["if"] == dispatch
+    # A pull request runs the same builds without permission to write packages.
+    assert jobs["check"]["if"] == "github.event_name == 'pull_request'"
+    assert jobs["check"]["permissions"] == {"contents": "read"}
+    assert jobs["check"]["steps"] == jobs["build"]["steps"]
     assert jobs["publish"]["if"] == dispatch
     check = next(s for s in jobs["build"]["steps"] if s.get("name") == "The SHA is a commit on master")
     assert check["env"] == {"SHA": "${{ inputs.sha }}"}

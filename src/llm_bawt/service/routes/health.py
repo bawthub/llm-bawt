@@ -95,20 +95,18 @@ def get_maintenance_health():
         fallback_rows = []
     payload = maintenance_health().checks_payload()
     payload["checks"].extend(fallback_rows)
-    payload["checks"].extend(_companion_moment_checks())
+    payload["checks"].extend(_memory_update_checks())
     return payload
 
 
-def _companion_moment_checks() -> list[dict]:
-    """One ``down`` row per companion bot whose turns went unread (TASK-2935).
+def _memory_update_checks() -> list[dict]:
+    """One ``down`` row per bot whose nightly memory update failed two nights running (TASK-4089).
 
-    Moments are kept by the summarization job's extraction pass. A user turn
-    still unread past the grace window means that stopped, whatever the cause.
     A failed probe is one ``degraded`` row, never a dropped endpoint.
     """
-    from datetime import UTC, datetime
+    import time
 
-    from ...memory import companion_moments
+    from ...memory import memory_update
     from ...utils.db import get_shared_engine
 
     try:
@@ -116,14 +114,13 @@ def _companion_moment_checks() -> list[dict]:
         if engine is None:
             return []
         with engine.connect() as conn:
-            lagging = companion_moments.lagging_bots(conn, now=datetime.now(UTC))
+            failing = memory_update.failing(conn, now=time.time())
     except Exception as error:  # noqa: BLE001 - health must answer
-        return [{"name": "companion_moments", "status": "degraded",
-                 "reason": f"couldn't check companion memory extraction: {type(error).__name__}"}]
-    return [{"name": f"companion_moments:{row['bot_id']}", "status": "down",
-             "reason": f"{row['bot_id']}'s conversation since {row['oldest_unread']} hasn't been "
-                       "read for companion memories; check the history_summarization job"}
-            for row in lagging]
+        return [{"name": "memory_update", "status": "degraded",
+                 "reason": f"couldn't check the nightly memory updates: {type(error).__name__}"}]
+    return [{"name": f"memory_update:{row['bot_id']}", "status": "down",
+             "reason": f"{row['bot_id']} couldn't update its memory two nights running: {row['last_error']}"}
+            for row in {r["bot_id"]: r for r in failing}.values()]
 
 
 @router.post("/v1/maintenance/primary-available", tags=["System"])

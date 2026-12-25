@@ -21,6 +21,8 @@ MAX_GROUPS = 2000
 SEGMENT_LIMIT = 64
 MAX_OVERVIEW_MONTHS = 240
 VISIBLE = visible_message_sql("m")
+# Single authority for "which local day does this message belong to".
+LOCAL_DATE_SQL = "(to_timestamp(m.timestamp) AT TIME ZONE :tz)::date"
 
 
 def timeline_rows(engine, table: str, bot_id: str, user_id: str, session_id: str | None,
@@ -34,7 +36,7 @@ def timeline_rows(engine, table: str, bot_id: str, user_id: str, session_id: str
     session = " AND m.session_id = :session_id" if session_id else ""
     group_sql = text(f"""
         WITH groups AS MATERIALIZED (
-            SELECT (to_timestamp(m.timestamp) AT TIME ZONE :tz)::date AS day,
+            SELECT {LOCAL_DATE_SQL} AS day,
                    m.session_id, count(*) AS n,
                    count(*) FILTER (WHERE m.role = 'user') AS prompts,
                    min(m.timestamp) AS first_ts, max(m.timestamp) AS last_ts,
@@ -80,7 +82,7 @@ def timeline_rows(engine, table: str, bot_id: str, user_id: str, session_id: str
             last_day = datetime.fromtimestamp(end - 0.000001, ZoneInfo(tz)).date()
             earliest, _ = local_day_bounds(last_day - timedelta(days=89), last_day, tz)
             previous = conn.execute(text(f"""
-                SELECT DISTINCT (to_timestamp(m.timestamp) AT TIME ZONE :tz)::date AS day
+                SELECT DISTINCT {LOCAL_DATE_SQL} AS day
                 FROM {table} m WHERE {VISIBLE} AND {owner}{session}
                   AND m.timestamp < :start AND m.timestamp >= :earliest
                 ORDER BY day DESC LIMIT 7

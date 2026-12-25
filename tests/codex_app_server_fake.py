@@ -14,11 +14,15 @@ Behaviour comes from the environment:
 ``FAKE_MODE``     ``complete``: stream a reply, ask for an approval and wait
                   for the refusal, then complete. ``hold``: stream a delta and
                   wait for a steer or an interrupt. ``fail``: fail the turn
-                  with ``FAKE_ERROR``.
+                  with ``FAKE_ERROR``. ``crash``: exit mid-turn with
+                  ``FAKE_ERROR`` on stderr.
 ``FAKE_STEER``    ``ok`` (default): accept and show the user message, then
                   keep holding. ``lose``: accept, never show it, and complete.
 ``FAKE_INTERRUPT`` ``ok`` (default): reply and end the turn interrupted.
                   ``ignore``: never answer.
+``FAKE_THREAD``   the thread id (default ``thr-1``)
+``FAKE_ROLLOUT``  text the fake saves as the thread's rollout under
+                  ``CODEX_HOME`` when it reports usage
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ SENT = os.environ.get("FAKE_SENT")
 MODE = os.environ.get("FAKE_MODE", "complete")
 STEER = os.environ.get("FAKE_STEER", "ok")
 INTERRUPT = os.environ.get("FAKE_INTERRUPT", "ok")
-THREAD, TURN = "thr-1", "turn-1"
+THREAD, TURN = os.environ.get("FAKE_THREAD", "thr-1"), "turn-1"
 
 if os.environ.get("FAKE_ARGV"):
     with open(os.environ["FAKE_ARGV"], "w") as fh:
@@ -85,6 +89,11 @@ def agent_text(item_id, chunks):
 
 
 def usage():
+    if os.environ.get("FAKE_ROLLOUT"):
+        day = os.path.join(os.environ["CODEX_HOME"], "sessions", "2026", "10", "23")
+        os.makedirs(day, exist_ok=True)
+        with open(os.path.join(day, "rollout-2026-10-23T18-05-13-" + THREAD + ".jsonl"), "w") as fh:
+            fh.write(os.environ["FAKE_ROLLOUT"])
     total = {"inputTokens": 10, "cachedInputTokens": 4, "outputTokens": 3,
              "reasoningOutputTokens": 1, "totalTokens": 13}
     note("thread/tokenUsage/updated", {"threadId": THREAD, "turnId": TURN,
@@ -108,6 +117,8 @@ for line in sys.stdin:
                   "params": {"itemId": "cmd-1", "threadId": THREAD, "turnId": TURN, "startedAtMs": 1}})
         elif MODE == "fail":
             turn_completed("failed", os.environ.get("FAKE_ERROR", "boom"))
+        elif MODE == "crash":
+            sys.exit(os.environ.get("FAKE_ERROR", "boom"))
         else:
             item("item/started", {"type": "agentMessage", "id": "msg-1", "text": ""})
             note("item/agentMessage/delta",

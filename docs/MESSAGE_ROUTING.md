@@ -1,4 +1,4 @@
-# Opt-in message routing (TASK-1202)
+# Opt-in message routing
 
 Routing chooses a bot **before** creating a durable delivery. It is default-off per `(owner_user_id, bot_id)` and never opts a bot in automatically. Protected bots cannot be enabled and are excluded before session or message activity is queried. No service restart, enrollment or fleet migration is implied by schema creation.
 

@@ -64,8 +64,12 @@ _QUOTED = re.compile(r'"([^"]*)"')
 _EDGES = "'`,;()[]{}"
 _OR = re.compile(r"\bOR\b")
 _BOOLEAN = re.compile(r"\b(?:OR|AND)\b")
-_WORD = re.compile(r"[A-Za-z]{3,}")
-_IDENT_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+# Letters of any alphabet. Two are enough for a word outside ASCII: many
+# Chinese and Japanese words are that short.
+_WORD = re.compile(r"[^\W\d_]{3,}|(?=[A-Za-z]?[^\x00-\x7f])[^\W\d_]{2}")
+_IDENT_PART = re.compile(r"[A-Z]?[^\W\d_A-Z]+|[A-Z]+(?![a-z])")
+# A plain word as the index stores it, safe to name in a ``to_tsquery``.
+LEXEME = re.compile(r"[^\W_]+")
 
 
 class InvalidQuery(ValueError):
@@ -160,9 +164,9 @@ def topic_terms(query: str) -> list[str]:
     PostgreSQL's english parser splits them in stored text. Recall uses this to
     find what was said about a topic, next to its exact tokens.
     """
-    words = re.findall(r"[a-z0-9]+", query.lower())
+    words = LEXEME.findall(query.lower())
     meaningful = [word for word in words if word not in STOP_WORDS
-                  and (len(word) > 2 or (word.isdigit() and len(word) > 1))]
+                  and (len(word) > 2 or (len(word) > 1 and (word.isdigit() or not word.isascii())))]
     if not meaningful:
         meaningful = [word for word in words if len(word) > 2][:3]
     return list(dict.fromkeys(meaningful))[:MAX_TOPIC_TERMS]

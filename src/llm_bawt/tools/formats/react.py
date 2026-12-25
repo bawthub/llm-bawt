@@ -126,13 +126,6 @@ def _load_json_payload(payload: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         pass
 
-    try:
-        import json5  # type: ignore
-
-        return json5.loads(payload)
-    except Exception:
-        pass
-
     fixed = _try_fix_json(payload)
     if fixed:
         try:
@@ -356,7 +349,7 @@ class ReActFormatHandler(ToolFormatHandler):
                     # Strip code block markers from remaining
                     remaining = re.sub(r"^```\s*\n?", "", remaining)
                     remaining = re.sub(r"\n?```\s*$", "", remaining)
-                    logger.info(f"Parsed alt tool format: {tool_name} with args {parsed}")
+                    logger.info(f"Parsed alt tool format: {tool_name}({', '.join(parsed)})")
                     return (
                         [
                             ToolCallRequest(

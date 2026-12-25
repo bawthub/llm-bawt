@@ -1,4 +1,4 @@
-"""One send path for durable inter-bot deliveries (TASK-1431 design r3 §1).
+"""One send path for durable inter-bot deliveries.
 
 ``DeliverySender`` admits every producer's sends. ``admit`` is the existing
 single-target route, byte-compatible; ``submit`` is a fan-out batch: one
@@ -125,11 +125,11 @@ class DeliveryCreate(_DeliveryFields):
     reply_mode: Literal["async", "waited"] = "async"
     prefer_steer: bool = Field(
         default=True,
-        description="Steer an active Claude turn; false waits for one safe idle turn.",
+        description="Steer a running turn; false waits for one safe idle turn.",
     )
     steer_only: bool = Field(
         default=False,
-        description="Steer an executing Claude turn or do nothing; never starts a turn.",
+        description="Steer a running turn or do nothing; never starts a turn.",
     )
     auto_delivery: bool | None = Field(
         default=None,
@@ -189,8 +189,8 @@ class DeliveryCreate(_DeliveryFields):
 class BatchDeliveryCreate(_DeliveryFields):
     """``POST /v1/inter-bot-deliveries/batch``. Unknown fields are refused.
 
-    There is deliberately no ``lane``, ``target_run`` or ``control`` field
-    (design r3 §2.3): until service auth exists, no HTTP body may carry them.
+    There is deliberately no ``lane``, ``target_run`` or ``control`` field:
+    until service auth exists, no HTTP body may carry them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -337,7 +337,7 @@ def _steer_only_receipt(
         return 202, result
     if result.get("success"):
         result["note"] = (
-            "Delivery is durable and will steer the target's executing Claude turn; "
+            "Delivery is durable and will steer the target's running turn; "
             "if none is running it settles as not needed and never starts a turn.")
     return status_code, result
 
@@ -459,7 +459,7 @@ class DeliverySender:
         return await self._admit_one(body, request)
 
     async def submit(self, body: BatchDeliveryCreate, request: Any = None) -> tuple[int, dict[str, Any]]:
-        """A fan-out batch (design r3 §1.2, §1.3)."""
+        """A fan-out batch."""
         body = body.model_copy(update={"metadata": caller_metadata(body.metadata)})
         return await FanoutBatch(self, body, request).run()
 
@@ -487,7 +487,7 @@ class DeliverySender:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
 
     def _refuse_unselectable(self, target: str, sender: str, *, bot_caller: bool) -> None:
-        """A one-bot ``targets`` send obeys the selector rules a fan-out does (r3 §1.1)."""
+        """A one-bot ``targets`` send obeys the selector rules a fan-out does."""
         expansion = self.expand_targets(
             TargetSelector.parse([target]), sender=sender, include_self=True,
             bot_caller=bot_caller,
@@ -532,8 +532,8 @@ class DeliverySender:
         Service callers (BawtHub task dispatch) may also pin the trigger UUID, the
         target thread and memory retrieval. Those privileged fields are refused
         with 403 ``privileged_field`` on a request carrying a bot turn capability.
-        That stops tool-level injection, not a direct curl to this unauthenticated
-        route (TASK-1420).
+        That stops tool-level injection, not a direct call by a client that holds an
+        API key.
         """
         target = body.target_bot_id.strip().lower()
         sender = body.sender_bot_id.strip().lower() or "unknown"
@@ -574,7 +574,8 @@ class DeliverySender:
         _refuse_unusable_pins(body, bot, target, privileged, remote=remote)
         backend = (bot.agent_backend or bot.harness) if bot else None
         try:
-            user_id = resolve_delivery_user(
+            user_id = await asyncio.to_thread(
+                resolve_delivery_user,
                 self.service.config,
                 author.entity_id if author.entity_type == "user" else body.owner_user_id,
                 caller.user_id if caller is not None else None,

@@ -140,6 +140,20 @@ def test_a_taken_key_gets_the_first_free_suffix(tags):
     assert _tag(tags, "fixture_y")["prompt_key"] == "role.fixture_x"
 
 
+def test_instructions_saved_from_an_older_text_are_refused(tags):
+    tags.instructions("fixture_role", "One.")
+    tags.instructions("fixture_role", "Two.")
+
+    stale = tags.client.put("/v1/bot-tags/fixture_role/instructions",
+                            json={"body": "Mine.", "expected_body": "One."})
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "prompt_changed"
+    assert stale.json()["detail"]["current_body"] == "Two."
+    assert stale.json()["detail"]["updated_by"] == "fixture-bot"
+    assert tags.prompts() == [("role.fixture_role", "Two.", "bot_tag", 2)]
+
+
 def test_clearing_detaches_the_key_and_keeps_the_prompt(tags):
     tags.instructions("fixture_role", "Review carefully.")
 

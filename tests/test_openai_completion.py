@@ -9,7 +9,8 @@ from llm_bawt.service.openai_completion import openai_completion
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_handle import TurnHandle
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
-from llm_bawt.utils.provider_errors import FailedModelReply
+from llm_bawt.utils.provider_errors import FailedModelReply, ReplyReplaced
+from tests.support.turn_context import replaced_by_newer_message, turn_context
 
 REQUEST = ChatCompletionRequest(messages=[ChatMessage(role="user", content="12345678")], stream=False)
 
@@ -19,12 +20,10 @@ def _turn(*items, text="", cancelled=False, agent=True, voice=False, **context):
     for item in (*items, None):
         queue.put_nowait(item)
     fields = dict(
-        chunk_queue=queue, is_agent_backend=agent, full_response_holder=[text],
-        cancelled_holder=[cancelled], timing_holder=[1.0, 0.0], execution=None, model_failure=None,
-        terminal_error_text=None, empty_response=False,
+        chunk_queue=queue, is_agent_backend=agent, text=text, cancelled=cancelled, started_at=1.0,
         llm_bawt=SimpleNamespace(bot=SimpleNamespace(voice_optimized=voice)),
     )
-    return TurnHandle("alias", context=SimpleNamespace(**{**fields, **context}))
+    return TurnHandle("alias", context=turn_context(**{**fields, **context}))
 
 
 def _complete(turn):
@@ -36,6 +35,22 @@ def test_the_saved_reply_is_returned_not_the_streamed_pieces():
     [choice] = done.choices
     assert (choice.message.content, choice.finish_reason, done.model) == ("Half a reply", "stop", "alias")
     assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (2, 3, 5)
+
+
+def test_measured_usage_is_returned_instead_of_the_estimate():
+    done = _complete(_turn(text="Half a reply", token_usage={
+        "input_tokens": 100, "cache_read_tokens": 900, "cache_creation_tokens": 0, "output_tokens": 40}))
+    assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (1000, 40, 1040)
+
+
+@pytest.mark.parametrize("whole_turn", [
+    {"turn_request_totals": {"input_tokens": 2200}},
+    {"turn_input_tokens": 2200},
+])
+def test_a_turn_with_several_model_calls_counts_all_their_input(whole_turn):
+    done = _complete(_turn(text="Done", token_usage={
+        "input_tokens": 200, "cache_read_tokens": 1000, "output_tokens": 40, **whole_turn}))
+    assert (done.usage.prompt_tokens, done.usage.total_tokens) == (2200, 2240)
 
 
 def test_a_turn_that_never_started_gives_its_refusal_or_receipt():
@@ -52,7 +67,16 @@ def test_only_a_chat_models_voice_reply_loses_its_emotes(agent, expected):
 
 def test_a_stopped_turn_returns_what_it_had_even_after_an_error():
     done = _complete(_turn(RuntimeError("closed"), text="partial", cancelled=True))
-    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("partial", "cancelled")
+    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("partial", "length")
+
+
+def test_a_reply_a_newer_message_stopped_keeps_its_text_or_is_an_error():
+    """TASK-4140: a blank reply never looks like an answer. A plain Stop still ends blank."""
+    done = _complete(_turn(text="Once upon", **replaced_by_newer_message()))
+    assert (done.choices[0].message.content, done.choices[0].finish_reason) == ("Once upon", "length")
+    with pytest.raises(ReplyReplaced):
+        _complete(_turn(text=" ", **replaced_by_newer_message()))
+    assert _complete(_turn(cancelled=True)).choices[0].message.content == ""
 
 
 @pytest.mark.parametrize("items, context, message", [
@@ -70,7 +94,7 @@ def test_a_turn_without_a_reply_raises(items, context, message):
 def test_a_failure_before_the_model_was_asked_is_not_a_model_failure():
     failure = RuntimeError("history write failed: access_denied")
     with pytest.raises(RuntimeError) as raised:
-        _complete(_turn(failure, timing_holder=[0.0, 0.0]))
+        _complete(_turn(failure, started_at=0.0))
     assert raised.value is failure  # the route answers with its generic error text
 
 

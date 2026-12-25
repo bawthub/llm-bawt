@@ -55,6 +55,16 @@ SETTING_GROUPS: tuple[str, ...] = (
 )
 
 
+_FITS_TYPE = {
+    "bool": lambda v: isinstance(v, bool),
+    "int": lambda v: type(v) is int,
+    "float": lambda v: type(v) in (int, float),
+    "str": lambda v: isinstance(v, str),
+    "string_list": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
+    "json": lambda v: isinstance(v, (dict, list)),
+}
+
+
 @dataclass(frozen=True)
 class SettingDefinition:
     """One typed setting."""
@@ -76,6 +86,10 @@ class SettingDefinition:
     # Topic the Tuning page groups this setting under (TASK-3195): one of
     # SETTING_GROUPS. Every definition declares one.
     group: str = ""
+
+    def accepts(self, value: object) -> bool:
+        """Whether ``value`` may be stored. A bad one would fail every turn that reads it."""
+        return _FITS_TYPE[self.type](value) and (self.key != "history_scope" or value in HISTORY_SCOPES)
 
 
 # Canonical typed settings. Keyed by setting key.
@@ -396,13 +410,28 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "schedule_wakeup", "tasks_associate_current", "tasks_board",
             "tasks_create", "tasks_get_context", "tasks_update",
             "working_memory_update",
+        ], "chat": [
+            "companion_memory_search", "companion_remember", "context_recall",
+            "working_memory_create", "working_memory_list", "working_memory_update",
         ], "local_model": []},
-        applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
+        applies_to=(),  # GLOBAL-ONLY: a bot's own picks are own_ready_tools.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
-        label="Claude Code preloaded BawtHub tools",
+        label="Tools always ready: shared lists",
         help=(
-            "BawtHub tools agents have ready from the start instead of looking up. Bots on a local model use only the \"local_model\" list. Each change resets their prompt cache once."
+            "Tools bots have in every message instead of looking them up: \"chat\" for all chat bots, \"default\" for all Claude Code bots, and one list per tag that adds to them. Claude Code bots on a local model get only \"local_model\" and their own picks. Easier to edit on a bot's or tag's page."
+        ),
+    ),
+    "own_ready_tools": SettingDefinition(
+        key="own_ready_tools",
+        type="json",
+        default={"add": [], "off": []},
+        applies_to=("agent", "chat"),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Tools always ready: this bot's changes",
+        help=(
+            "Tools added for this bot on top of the shared lists, and shared ones switched off for it. Easier to edit on the bot's page."
         ),
     ),
     "inbox_batch": SettingDefinition(
@@ -557,7 +586,10 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Agent turn timeout (s)",
-        help="Longest a single agent turn may run before it is stopped.",
+        help=(
+            "Longest an agent turn may go without any activity before it is stopped. "
+            "Every event restarts it, so a busy turn can run much longer."
+        ),
         legacy_keys=("timeout_seconds",),
     ),
     # --- identity: keep in the blob/column, but typed so the UI knows it ------
@@ -625,16 +657,27 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         legacy_keys=("EXTRACTION_MODEL",),
         ui_widget="model",
     ),
-    # TASK-2725: companion memory (third memory type) for chat bots.
+    # TASK-4089: what a chat bot remembers about each person.
     "companion_memory": SettingDefinition(
         key="companion_memory",
+        type="bool",
+        default=True,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
+        label="Memory",
+        help="Remember what matters about you. The bot goes over the day around 3 AM your time, if you "
+             "talked. Bots on a subscription sign-in only remember what you ask them to.",
+    ),
+    "companion_style": SettingDefinition(
+        key="companion_style",
         type="bool",
         default=False,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
-        label="Companion memory",
-        help="Talk like a companion and remember significant moments from past conversations.",
+        label="Companion style",
+        help="Talk like someone who knows you: short, warm replies, and a check-in after something big.",
     ),
     # TASK-4061, TASK-4106: at most one dream a night.
     "dreams": SettingDefinition(

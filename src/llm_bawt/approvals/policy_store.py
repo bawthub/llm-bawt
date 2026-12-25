@@ -28,7 +28,7 @@ from .request_store import ApprovalRequests
 from .defaults import (
     _DEFAULT_POLICIES,
     _STABLE_SHELL_DEFAULT_POLICIES,
-    _SUPERSEDED_DEFAULT_PATTERNS,
+    current_default_pattern,
 )
 
 # Fields a caller may set on create/update. Anything else is ignored.
@@ -297,7 +297,7 @@ class ToolApprovalPolicyStore(DatabaseStore):
         # toggled, is their rule and stays as it is. The compare-and-set loses
         # cleanly to an edit that lands between the read and the write.
         for row in self.list_all():
-            replacement = _SUPERSEDED_DEFAULT_PATTERNS.get(row.pattern)
+            replacement = current_default_pattern(row.id, row.category, row.pattern)
             if (
                 replacement
                 and row.tool_name == "Bash"

@@ -36,8 +36,7 @@ PERSON = "fixture-person"
 
 def _settings_store(engine) -> RuntimeSettingsStore:
     """The real runtime settings store on the fixture DB with its table."""
-    store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
-    store.config, store.engine = None, engine
+    store = RuntimeSettingsStore.on_engine(engine)
     RuntimeSetting.__table__.create(engine, checkfirst=True)
     return store
 

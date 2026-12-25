@@ -17,12 +17,10 @@ import binascii
 import hashlib
 import json
 import logging
-import os
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
@@ -50,9 +48,6 @@ logger = logging.getLogger(__name__)
 
 _VALID_KINDS = {"added", "modified", "deleted", "renamed"}
 
-# Inside the media volume: elsewhere the container drops it at the next update.
-DEFAULT_DIFFBLOBS_FS_ROOT = "/var/lib/llm-bawt/media/turn-diffs"
-
 _DIFF_BLOB_BACKEND: "BlobBackend | None" = None
 _DIFF_BLOB_RESOLVED = False
 
@@ -71,12 +66,9 @@ def _get_diff_blob_backend() -> "BlobBackend | None":
     try:
         from ...media.object_store import get_blob_backend
 
-        fs_root = Path(
-            os.environ.get("LLM_BAWT_DIFFBLOBS_FS_ROOT", DEFAULT_DIFFBLOBS_FS_ROOT)
-        )
         # S3 credentials come from the stored object-store connection,
         # resolved per operation (TASK-1476).
-        _DIFF_BLOB_BACKEND = get_blob_backend("turn_diffs", fs_root=fs_root)
+        _DIFF_BLOB_BACKEND = get_blob_backend("turn_diffs")
     except Exception:
         logger.exception(
             "diff blob backend unavailable; diff bytes will use Postgres fallback"

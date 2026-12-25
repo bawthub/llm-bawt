@@ -1,4 +1,4 @@
-"""Fan-out target selectors and their expansion (TASK-1431 design r3 §1.1).
+"""Fan-out target selectors and their expansion.
 
 A selector names exactly one of an explicit bot list, every agent bot, agent
 bots on named backends, or agent bots carrying a role tag. Expansion reads the
@@ -182,7 +182,7 @@ class TargetExpander:
         if bot is None:
             return unknown
         if self._snapshot.has(name, BehaviorTag.PRIVATE):
-            # Same answer as an unknown bot for a bot caller (r3 §1.1).
+            # Same answer as an unknown bot for a bot caller.
             return unknown if bot_caller else TargetRefusal(
                 name, 403, TARGET_PRIVATE, f"Target bot {name!r} is private")
         if self._snapshot.has(name, BehaviorTag.INACTIVE):

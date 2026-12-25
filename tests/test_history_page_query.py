@@ -7,7 +7,6 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.media import assets
 from llm_bawt.service.routes import history_pages
 from llm_bawt.service.routes.history_page_query import load_history_page
 

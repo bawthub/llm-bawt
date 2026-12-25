@@ -9,11 +9,12 @@ failure yields an ``unresolved`` identity; the raw path is always kept.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 import httpx
 
+from ...service_urls import internal_url
+from ...utils.error_text import note_fallback
 from llm_bawt.bawthub_auth import service_auth
 
 logger = logging.getLogger(__name__)
@@ -29,11 +30,7 @@ class WorkspaceIdentityResolver:
     """Map an absolute capture path to the contract-v3 identity fields."""
 
     def __init__(self, base_url: str | None = None, timeout: float = 2.0) -> None:
-        self.base_url = (
-            base_url
-            or os.getenv("BAWTHUB_REPO_WORKSPACES_URL")
-            or os.getenv("BAWTHUB_COMMIT_EVIDENCE_URL", "http://frontend-prod:3002")
-        ).rstrip("/")
+        self.base_url = (base_url or internal_url()).rstrip("/")
         self.timeout = timeout
 
     def resolve(self, absolute_path: str | None, bot_id: str | None) -> dict[str, Any]:
@@ -41,10 +38,11 @@ class WorkspaceIdentityResolver:
         if not absolute_path or not absolute_path.startswith("/"):
             return self.unresolved()
         try:
-            payload = self._fetch(absolute_path, bot_id)
-            return self.from_payload(payload)
+            identity = self.from_payload(self._fetch(absolute_path, bot_id))
+            note_fallback("workspace details from BawtHub", None)
+            return identity
         except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
-            logger.debug("workspace identity unresolved path=%s: %s", absolute_path, exc)
+            note_fallback("workspace details from BawtHub", exc)
             return self.unresolved()
 
     def _fetch(self, absolute_path: str, bot_id: str | None) -> dict[str, Any]:

@@ -1,5 +1,4 @@
-# Explicit TASK-861 override. Append LAST to the existing COMPOSE_FILE list.
-# No existing compose files are modified. See docs/OPERATIONS_RUNNER.md.
+# Adds the ops reconciler. Append LAST to COMPOSE_FILE. See docs/OPERATIONS_RUNNER.md.
 services:
   app:
     # TASK-1173: admission-only. The app prepares jobs over the ops control
@@ -52,6 +51,12 @@ services:
       LLM_BAWT_POSTGRES_PASSWORD_FILE: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
       LLM_BAWT_POSTGRES_DATABASE:
       PGSSLMODE: ${PGSSLMODE:-prefer}
+      # Optional tuning; unset keeps the code's default.
+      LLM_BAWT_OPS_APP_CONTAINER:
+      LLM_BAWT_OPS_CONTROL_CONCURRENCY:
+      LLM_BAWT_OPS_PREFLIGHT_DEADLINE_SECONDS:
+      LLM_BAWT_OPS_RECONCILE_INTERVAL:
+      LLM_BAWT_OPS_WEDGE_SECONDS:
       LLM_BAWT_DEFAULT_USER:
       LLM_BAWT_LOG_DIR:
       LLM_BAWT_LOG_PREFIX:

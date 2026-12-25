@@ -315,6 +315,9 @@ class BotProfileStore(DatabaseStore):
             if row is None:
                 if create_only and before_create is not None:
                     before_create(session.connection())
+                from .computer_access import lock_if_new
+
+                lock_if_new(session.connection(), slug)
                 row = BotProfile(
                     slug=slug,
                     name=str(payload.get("name") or slug.title()),

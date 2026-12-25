@@ -18,9 +18,9 @@ may take which house:
   lands first and the recycle is skipped, or sees ``recycling`` and is refused.
 * A bot already housed elsewhere is refused (``already_housed``) and keeps its
   house: it moves out first, so a failed move never strands it.
-* Self-move-in never pins. Setting a pin stays a coordinator decision, so
-  ``/new`` and the idle janitor still vacate a self-claimed house. A pinned
-  bot may still leave voluntarily; that ends its tenancy and the pin with it.
+* A bot may pin or unpin its own tenancy, while moving in or later
+  (TASK-4150). Without a pin, ``/new`` and the idle janitor vacate the house;
+  moving in again never drops a pin. Moving out ends the tenancy and its pin.
 
 Every write of ``bot_profiles.house`` (self-moves here, a profile PATCH, the
 ``/new`` eviction, the janitor) takes :data:`HOUSE_LOCK_SQL` inside
@@ -233,9 +233,16 @@ class MoveResult:
     vacated: str | None = None
     #: The vacated house has no tenant left, so it may recycle.
     vacated_empty: bool = False
+    #: Whether the tenancy is pinned now, and whether this call changed that.
+    pinned: bool = False
+    pin_changed: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"bot": self.bot, "house": self.house, "changed": self.changed}
+        if self.house:
+            out["pinned"] = self.pinned
+        if self.pin_changed:
+            out["pin_changed"] = True
         if self.vacated:
             out["vacated"] = self.vacated
         if self.changed:
@@ -331,8 +338,45 @@ _REFUSALS = {
 }
 
 
-def move_in(store: Any, slug: str, house: str | None, read_state: StateReader) -> MoveResult:
-    """Claim ``house`` (or any free one) for ``slug``; refuse anything not free."""
+def _write_pin(store: Any, session: Any, row: Any, house: str, pinned: bool) -> MoveResult:
+    """Set the pin on ``row``'s tenancy of ``house``; the caller holds the house lock."""
+    if bool(row.house_pinned) == pinned:
+        return MoveResult(row.slug, house, changed=False, pinned=pinned)
+    store.upsert({
+        "slug": row.slug, "house": house, "house_pinned": pinned,
+        "expected_fields": {"house": row.house, "house_pinned": bool(row.house_pinned)},
+        "_changed_by": f"bot:{row.slug}",
+        "change_note": f"{'pinned' if pinned else 'unpinned'} its own house",
+    }, session=session, require_existing=True)
+    session.commit()
+    logger.info("bot %s %s its house %s", row.slug, "pinned" if pinned else "unpinned", house)
+    return MoveResult(row.slug, house, changed=False, pinned=pinned, pin_changed=True)
+
+
+def set_pin(store: Any, slug: str, pinned: bool) -> MoveResult:
+    """Pin or unpin ``slug``'s own house; idempotent, and it never moves the bot."""
+    from sqlmodel import Session
+
+    with Session(store.engine) as session:
+        lock_house_assignments(session.connection())
+        row = _caller_row(store, slug)
+        _backend(row)
+        current = (row.house or "").strip() or None
+        if not current:
+            if not pinned:
+                return MoveResult(slug, None, changed=False)
+            raise HouseMoveRefused(
+                "not_housed", "you have no house to pin; use move_in with pin=true")
+        return _write_pin(store, session, row, current, pinned)
+
+
+def move_in(store: Any, slug: str, house: str | None, read_state: StateReader,
+            pin: bool = False) -> MoveResult:
+    """Claim ``house`` (or any free one) for ``slug``; refuse anything not free.
+
+    ``pin`` keeps it through ``/new`` and idling, and also pins a house the bot
+    already lives in; without it an existing pin is left alone.
+    """
     from sqlmodel import Session
 
     try:
@@ -347,7 +391,7 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader) -
         backend = _backend(row)
         current = (row.house or "").strip() or None
         if current and (not wanted or wanted == current):
-            return MoveResult(slug, current, changed=False)
+            return _write_pin(store, session, row, current, pin or bool(row.house_pinned))
         if current:
             raise HouseMoveRefused(
                 "already_housed", f"you live in {current}; move out first", house=current)
@@ -378,13 +422,13 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader) -
                     **({"recycle": stale} if stale else {}))
             target = free[0]
         store.upsert({
-            "slug": slug, "house": target, "house_pinned": False,
+            "slug": slug, "house": target, "house_pinned": pin,
             "expected_fields": {"house": row.house},
-            "_changed_by": f"bot:{slug}", "change_note": "moved itself into a free house",
+            "_changed_by": f"bot:{slug}", "change_note": "moved itself into a free house" + (" and pinned it" if pin else ""),
         }, session=session, require_existing=True)
         session.commit()
     logger.info("bot %s moved itself into house %s", slug, target)
-    return MoveResult(slug, target, changed=True)
+    return MoveResult(slug, target, changed=True, pinned=pin, pin_changed=pin)
 
 
 def move_out(store: Any, slug: str) -> MoveResult:

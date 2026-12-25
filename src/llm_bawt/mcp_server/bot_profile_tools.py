@@ -40,9 +40,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from typing import Any
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.task_turn_context import TaskTurnContextError
@@ -54,7 +54,7 @@ from .task_association import current_task_turn_context
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 _REASON_MAX = 1000
 
@@ -101,6 +101,21 @@ def _error(error: str, message: str, **extra: Any) -> str:
 def _denied() -> str:
     # Unknown and private are intentionally indistinguishable.
     return _error("access_denied", "no such editable bot")
+
+
+async def _held_avatar(avatar: Any) -> str | None:
+    """Refuse an avatar the app would fetch while computer access is off (TASK-4073).
+
+    The app requests it from the home network, so a locked bot could reach a
+    device through it. Refused before saving: a stored one is fetched later.
+    """
+    from llm_bawt.computer_access import tools_held
+    from llm_bawt.media.avatar import is_fetched
+
+    if isinstance(avatar, str) and is_fetched(avatar) and await asyncio.to_thread(tools_held):
+        return _error("computer_access_off", "computer access is off, so an avatar can't be a web "
+                      "address; nothing was saved. Use an emoji.")
+    return None
 
 
 def _same(field: str, left: Any, right: Any) -> bool:
@@ -371,6 +386,9 @@ async def bots_profile_patch(
     invalid = _validate(changes, reason, expected)
     if invalid is not None:
         return invalid
+    held = await _held_avatar(changes.get("avatar"))
+    if held is not None:
+        return held
     if BACKEND in changes and changes[BACKEND] is not None:
         changes = {**changes, BACKEND: changes[BACKEND].strip().lower()}
         try:

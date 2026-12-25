@@ -16,8 +16,10 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import ToolResultPayload
 from llm_bawt.media.serializers import attachment_refs
 from llm_bawt.service import dependencies
+from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.routes import turn_logs as routes
 from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 
@@ -52,7 +54,8 @@ class FakeAssets:
 def engine():
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(
-        engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__],
+        engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__,
+                        LlmResponseRecord.__table__],
     )
     with Session(engine) as session:
         session.add(TurnLog(id="turn", bot_id="al", user_id="operator", status="ok",
@@ -122,9 +125,7 @@ def test_tool_calls_api_rehydrates_each_card_once(engine, assets, monkeypatch):
     _end(coordinator, "c2", [_envelope("ma_b"), _envelope("ma_gone")])
     _end(coordinator, "c3", None, is_error=True)  # failed image call: no media
 
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
+    store = TurnLogStore.on_engine(engine)
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: store)
 
     response = routes.get_tool_call_events(

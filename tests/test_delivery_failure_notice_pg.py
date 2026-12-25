@@ -23,7 +23,7 @@ from llm_bawt.delivery.failure_notice import PROMPT_KEY
 from llm_bawt.task_turn_context import TaskTurnContext
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.delivery_support import fail_queued
-from tests.test_turn_gates_pg import gated  # noqa: F401 -- shared fixture
+from tests.support.gates import gated  # noqa: F401 -- shared fixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 SECRET = "private-secret-do-not-forward"
@@ -565,7 +565,7 @@ def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(
 
 def test_failure_notice_is_queued_under_a_deny_gate_and_claims_only_after_release(notices):
     from llm_bawt.delivery.turn_gates import GateScope, release_gates
-    from tests.test_turn_gates_pg import _activate, _spec
+    from tests.support.gates import _activate, _spec
 
     source, _ = _send(notices)
     assert fail_queued(notices.deliveries, source.id, "failure")

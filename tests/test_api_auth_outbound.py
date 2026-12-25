@@ -3,6 +3,7 @@ import urllib.request
 import httpx
 import pytest
 
+from llm_bawt import service_urls
 from llm_bawt.api_auth import client, outbound
 
 KEY = "house.abc123"
@@ -29,6 +30,39 @@ def keyed(tmp_path, monkeypatch):
 ])
 def test_targets_only_app_hosts(keyed, url, expected):
     assert outbound.targets_app(url) is expected
+
+
+def test_app_address_from_dotenv_gets_the_key(keyed, monkeypatch):
+    """The matcher reads the same address the tools send to."""
+    monkeypatch.delenv(service_urls.APP_URL_ENV, raising=False)
+    monkeypatch.setattr(service_urls, "_dotenv",
+                        lambda: {service_urls.APP_URL_ENV: "https://app.example.test:9443"})
+    assert service_urls.app_url() == "https://app.example.test:9443"
+    assert outbound.targets_app(service_urls.app_url() + "/v1/bots")
+
+
+@pytest.mark.parametrize("read,name,old", [
+    (service_urls.web_url, service_urls.WEB_URL_ENV, service_urls.OLD_WEB_URL_ENVS),
+    (service_urls.internal_url, service_urls.INTERNAL_URL_ENV, service_urls.OLD_INTERNAL_URL_ENVS),
+])
+def test_old_address_names_still_work_behind_the_new_one(monkeypatch, read, name, old):
+    monkeypatch.setattr(service_urls, "_dotenv", dict)
+    for each in (name, *old):
+        monkeypatch.delenv(each, raising=False)
+    for each in old:
+        with monkeypatch.context() as env:
+            env.setenv(each, "http://web.example.test:9/")
+            assert read() == "http://web.example.test:9"
+            env.setenv(name, "http://new.example.test:9")
+            assert read() == "http://new.example.test:9"
+
+
+@pytest.mark.parametrize("bad", ["http://app.example.test:notaport", "http://[::1"])
+def test_bad_app_address_leaves_other_requests_alone(keyed, monkeypatch, bad):
+    monkeypatch.setenv(service_urls.APP_URL_ENV, bad)
+    assert not outbound.targets_app("https://api.openai.com/v1")
+    assert not outbound.targets_app(bad)
+    assert outbound.targets_app("http://app:8642/v1")
 
 
 def _seen(url, headers=None):

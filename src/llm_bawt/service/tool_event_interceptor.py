@@ -22,7 +22,7 @@ from ..memory.heard_cut import PENDING_CUTS
 from .logging import get_service_logger
 from .model_failure import is_self_hosted, turn_route
 from .session_lifecycle.auto_new import stamp_auto_new
-from .turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
+from .turn_stream_context import TurnStreamContext, _TEXT_DELTA_FLUSH_CHARS
 from ..agent_backends.upstream_status import TurnCompactions, upstream_status_sse_payload
 
 # Same logger name as the worker the code came from, so log filters and
@@ -69,7 +69,7 @@ class ToolEventInterceptor:
 
     def __init__(
         self,
-        ctx: Any,
+        ctx: TurnStreamContext,
         *,
         svc: Any,
         publish_event_direct: Callable[[dict], Any],
@@ -134,7 +134,7 @@ class ToolEventInterceptor:
             self._user_steers.add(message_id)
         elif item.get("state") == "started" and message_id in self._user_steers:
             PENDING_CUTS.bound(
-                getattr(self.ctx, "assistant_message_id", None), self.state.text_chars)
+                self.ctx.assistant_message_id, self.state.text_chars)
 
     # ------------------------------------------------------------------ text
 
@@ -149,9 +149,9 @@ class ToolEventInterceptor:
         self._partial_text += s
         self.ctx.terminal_follower.write_partial(
             text_value=self._partial_text,
-            reasoning=self.ctx.reasoning_holder[0] or None,
+            reasoning=self.ctx.progress.reasoning or None,
         )
-        self.ctx.stream_text_offset = st.text_chars
+        self.ctx.progress.stream_text_offset = st.text_chars
         self.publish({
             "_type": "text_delta",
             "turn_id": self.turn_id,
@@ -196,7 +196,7 @@ class ToolEventInterceptor:
         offset = st.reasoning_units - st.reasoning_buf_units
         self.ctx.terminal_follower.write_partial(
             text_value=self._partial_text,
-            reasoning=self.ctx.reasoning_holder[0],
+            reasoning=self.ctx.progress.reasoning,
         )
         st.reasoning_buf.clear()
         st.reasoning_buf_units = 0
@@ -249,7 +249,7 @@ class ToolEventInterceptor:
             self.scheduled_notices.observe(item)
 
             # Inject paragraph break when transitioning from tool events back
-            # to text content. This flows into full_response_holder (persisted
+            # to text content. This flows into progress.text (persisted
             # to DB) and the SSE stream, ensuring paragraph breaks survive
             # reload.
             if isinstance(item, str) and item.strip():
@@ -281,12 +281,12 @@ class ToolEventInterceptor:
                     yield from self._on_reasoning(item)
                     continue
                 if evt == "turn_cancelled":
-                    ctx.cancelled_holder[0] = True
-                    ctx.abort_cause = item.get("abort_cause")
+                    ctx.progress.cancelled = True
+                    ctx.progress.abort_cause = item.get("abort_cause")
                     continue
                 if evt == "metadata":
                     if item.get("upstream_model"):
-                        ctx._upstream_model[0] = item["upstream_model"]
+                        ctx.progress.upstream_model = item["upstream_model"]
                     continue
                 if evt == "live_usage":
                     yield from self._on_live_usage(item)
@@ -296,13 +296,13 @@ class ToolEventInterceptor:
                     # input/cache/output + context window in the bubble pill.
                     tu = item.get("token_usage")
                     if isinstance(tu, dict):
-                        ctx.token_usage_holder[0] = self.compactions.stamp(
-                            stamp_auto_new(tu, getattr(ctx, "auto_new", None)))
+                        ctx.progress.token_usage = self.compactions.stamp(
+                            stamp_auto_new(tu, ctx.auto_new))
                     continue
                 if evt == "attachments":
                     refs = item.get("attachments")
                     if isinstance(refs, list):
-                        ctx.agent_attachments_holder.extend(
+                        ctx.progress.attachments.extend(
                             r for r in refs if isinstance(r, dict)
                         )
                     continue
@@ -311,7 +311,7 @@ class ToolEventInterceptor:
                         # Text written before it must be on screen above it.
                         self.flush_text()
                         # A turn cut off before its next usage keeps the marker.
-                        ctx.token_usage_holder[0] = self.compactions.stamp(ctx.token_usage_holder[0])
+                        ctx.progress.token_usage = self.compactions.stamp(ctx.progress.token_usage)
                     payload = upstream_status_sse_payload(
                         item,
                         turn_id=self.turn_id,
@@ -408,7 +408,7 @@ class ToolEventInterceptor:
     def _on_reasoning(self, item: dict) -> Iterator[dict]:
         # Model reasoning ("thinking"): published to the unified stream and
         # yielded downstream as reasoning_content. Dict-only, so it NEVER
-        # enters full_response_holder / the saved message (TASK-301), and it
+        # enters progress.text / the saved message (TASK-301), and it
         # does not touch the answer-text offsets or tool transitions.
         rtext = item.get("text", "")
         if not rtext:
@@ -420,7 +420,7 @@ class ToolEventInterceptor:
             self.flush_text()
         units = js_len(rtext)
         st.reasoning_units += units
-        self.ctx.reasoning_holder[0] += rtext
+        self.ctx.progress.reasoning += rtext
         if not st.reasoning_buf:
             st.reasoning_buf_started = time.monotonic()
         st.reasoning_buf.append(rtext)
@@ -443,8 +443,8 @@ class ToolEventInterceptor:
             token_usage=self.compactions.stamp(item.get("token_usage")),
         )
         if usage_event is not None:
-            usage_event["token_usage"] = stamp_auto_new(usage_event["token_usage"], getattr(self.ctx, "auto_new", None))
-            self.ctx.token_usage_holder[0] = usage_event["token_usage"]
+            usage_event["token_usage"] = stamp_auto_new(usage_event["token_usage"], self.ctx.auto_new)
+            self.ctx.progress.token_usage = usage_event["token_usage"]
             self.publish(usage_event)
             yield {"_type": "turn_usage", **self.turn_usage.http_chunk(usage_event)}
 
@@ -581,7 +581,7 @@ class ToolEventInterceptor:
         # the client doesn't recompute it from its own accumulated length and
         # split bubbles mid-sentence live (TASK-367).
         item["_text_offset"] = text_chars
-        self.ctx.tool_call_details_holder.append({
+        self.ctx.progress.tool_calls.append({
             'tool': item.get('name', 'unknown'),
             'parameters': item.get('arguments', {}),
             'call_id': cid,
@@ -707,7 +707,7 @@ class ToolEventInterceptor:
                 })
         # Update the matching detail entry with result + failure flag so the
         # finalized tool_calls_json keeps the red error ring on reload.
-        for td in reversed(self.ctx.tool_call_details_holder):
+        for td in reversed(self.ctx.progress.tool_calls):
             if td.get("call_id") == end_cid:
                 from agent_bridge.tool_results import preview_from_event
 

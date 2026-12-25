@@ -1,10 +1,10 @@
 """The ops control contract between the app and the ops service (TASK-1169 S3).
 
 The app admits and reads ops jobs; the ops service (the ops-reconciler
-process) prepares, dispatches and reconciles them. The app's one request to
-the ops service is "prepare this invocation", plus a readiness read for its
-health report, over an internal listener separate from the GET-only health
-surface on :8650.
+process) prepares, dispatches and reconciles them. The app asks it to prepare
+an invocation, open its approval or stop a running job, and reads its
+readiness and bot key, over an internal listener separate from the GET-only
+health surface on :8650.
 
 Auth is a bearer derived from the master key under its own label, not the
 BawtHub service token: only processes holding the master key (the app and the
@@ -23,6 +23,8 @@ REQUEST_PATH = "/v1/ops/request"
 EXECUTORS_PATH = "/v1/ops/executors"
 #: TASK-2430: the bot public key for Settings > Host access (read-only).
 BOT_KEY_PATH = "/v1/ops/bot-key"
+#: The submitting bot stops its own running job.
+CANCEL_PATH = "/v1/ops/cancel"
 #: How long the server lets one request's work run before answering 504.
 SERVER_BUDGET_SECONDS = 20.0
 #: The client waits past the server budget, so a slow success or the server's

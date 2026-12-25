@@ -17,6 +17,7 @@ from agent_bridge.continuity import RESET_CONFIRMATION, format_reset_receipt
 from ...memory.session_reset_lineage import SessionResetLineage
 from ..system_prompt_pin import RESET_SKILLS_KEY
 from .intent import NewSessionResult, Outcome, Stage
+from ...statuses import TURN_SUCCEEDED
 
 
 class ReceiptPending(Exception):
@@ -96,7 +97,7 @@ class ResetProof:
         self.payload = row["payload_json"] or {}
         require(row["status"] == "DELIVERED", "the delivery is not marked delivered")
         require(row["turn_ended_at"] is not None, "the turn has not ended")
-        require(row["turn_status"] in {"ok", "completed"} and not row["turn_error"], "the turn failed")
+        require(row["turn_status"] in TURN_SUCCEEDED and not row["turn_error"], "the turn failed")
         require(row["target_bot_id"] == bot_id, "the delivery went to another bot")
         require(row["turn_user_id"] == self.user_id, "the turn belongs to another user")
         require((row["turn_id"], row["user_message_id"]) == (record.turn_id, record.user_message_id)

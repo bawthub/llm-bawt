@@ -6,7 +6,7 @@ bot's messages partition. ``GET /v1/history/timeline/prompts`` is the lazy
 user-prompt tier for a single day and/or session.
 
 Timezone rule: day buckets are derived from message epoch timestamps in the
-viewer's IANA timezone, inside PostgreSQL (``LOCAL_DATE_SQL``). Never bucket
+viewer's IANA timezone, inside PostgreSQL (``history_timeline_store.LOCAL_DATE_SQL``). Never bucket
 from ``sessions.started_at`` (naive local) — late-evening sessions would land
 on the wrong day. Both endpoints use the same PostgreSQL tz conversion, so a
 day's prompts are exactly the rows counted in that day's bucket.
@@ -53,14 +53,6 @@ log = get_service_logger(__name__)
 DEFAULT_TZ = "America/New_York"
 SNIPPET_CHARS = 120
 INDEX_LABEL_CHARS = 160
-VISIBLE_ROLES_SQL = "role NOT IN ('system', 'summary')"
-# Single authority for "which local day does this message belong to".
-LOCAL_DATE_SQL = "(to_timestamp(timestamp) AT TIME ZONE :tz)::date"
-# Local-midnight epoch for a YYYY-MM-DD in :tz; same conversion as above.
-LOCAL_DAY_START_SQL = "extract(epoch FROM (CAST(:day AS timestamp) AT TIME ZONE :tz))"
-LOCAL_DAY_END_SQL = (
-    "extract(epoch FROM ((CAST(:day AS timestamp) + interval '1 day') AT TIME ZONE :tz))"
-)
 
 _WS = re.compile(r"\s+")
 

@@ -6,10 +6,10 @@ bound before acknowledging.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any
 
+from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.continuity import seed_receipt
 
 
@@ -22,20 +22,19 @@ class CodexResetEvidence:
     seed: list | None = None
 
     @classmethod
-    def from_fields(
-        cls, fields: dict, *, thread_session_id: str | None,
-        explicit_thread: bool, thread_resume_id: str | None,
-    ) -> CodexResetEvidence | None:
-        action = fields.get("bridge_reset_action")
+    def from_command(cls, command: ChatSendCommand) -> CodexResetEvidence | None:
+        action = command.bridge_reset_action
         if not action:
             return None
-        if action not in {"reset_only", "reset_follow_up"} or explicit_thread or not thread_session_id:
+        if (action not in {"reset_only", "reset_follow_up"} or command.explicit_thread
+                or not command.thread_session_id):
             raise ValueError("Invalid structured Codex reset command")
-        seed = parse_seed(fields)
+        seed = command.inject_messages
         reset_only = action == "reset_only"
-        if reset_only and (seed is None or fields.get("thread_resume_id")):
+        names_resume = command.thread_resume_id or "thread_resume_id" in command.invalid
+        if reset_only and (seed is None or names_resume):
             raise ValueError("Standalone Codex reset requires an explicit seed and no resume identity")
-        return cls(thread_session_id, thread_resume_id, reset_only=reset_only, seed=seed)
+        return cls(command.thread_session_id, command.thread_resume_id, reset_only=reset_only, seed=seed)
 
     @property
     def clean_start(self) -> bool:
@@ -67,18 +66,3 @@ class CodexResetEvidence:
             "clean_start": self.clean_start,
             **seed_receipt(self.seed),
         }
-
-
-def parse_seed(fields: dict) -> list | None:
-    """The app's ``inject_messages`` field: absent, or an explicit list."""
-    seed = fields.get("inject_messages")
-    if seed is None or seed == "":
-        return None
-    if isinstance(seed, str):
-        try:
-            seed = json.loads(seed)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Invalid Codex continuity seed") from exc
-    if not isinstance(seed, list) or not all(isinstance(m, dict) for m in seed):
-        raise ValueError("Invalid Codex continuity seed")
-    return seed

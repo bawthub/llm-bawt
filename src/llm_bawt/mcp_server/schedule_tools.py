@@ -26,7 +26,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Annotated, Any, Literal
@@ -34,6 +33,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
@@ -45,7 +45,7 @@ from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 _MISFIRE_GRACE_S = 604800
 _NAME_CHARS = 60
@@ -195,7 +195,7 @@ def _created(schedule: dict, zone: str | None, **extra: Any) -> str:
 def _timing(at: str | None, in_minutes: int | None, cron: str | None,
             zone: str | None) -> tuple[dict | None, str | None]:
     """The schedule's timing, reading a time without an offset in ``zone``."""
-    from llm_bawt.service.scheduled_prompts.timing import resolve_local
+    from llm_bawt.utils.prompt_timing import resolve_local
 
     now = _now()
     clock = f"It is now {spoken_time(now, zone or 'UTC')}."
@@ -321,7 +321,7 @@ async def schedule_wakeup(
     if problem:
         return _error("invalid_request", problem)
     target = (target_bot_id or bot).strip().lower()
-    refusal = _target_refusal(target, bot)
+    refusal = await asyncio.to_thread(_target_refusal, target, bot)
     if refusal:
         return _error("refused", refusal)
     task = short_task_ref(task_id)

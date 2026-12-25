@@ -26,6 +26,8 @@ from .pending_tool_calls import PendingToolCallCorrelator
 from .tool_event_interceptor import ToolEventInterceptor, js_len
 from .tool_execution_stamps import ToolExecutionStamps
 from .turn_execution import TurnExecutionDetached, turn_executions
+from .schemas import ChatCompletionRequest
+from .turn_stream_context import TurnProgress, TurnStreamContext
 from .turn_stream_publish import TurnStreamPublishMixin
 from .turn_terminal_evidence import load_recovery_evidence, recorded_compactions
 from .turn_terminal_follower import TerminalFollowerScope
@@ -168,20 +170,19 @@ def _follow_run(service, loop, evidence, follower) -> None:
         raise RuntimeError(f"no bridge backend {row.agent_backend!r} to resume")
     resume = RunResume(row, evidence.tools)
     engine = service._turn_log_store.engine
-    ctx = SimpleNamespace(
-        svc=service, loop=loop, _redis_sub=get_agent_subscriber(), publish_lock=follower.publish_lock,
-        request=SimpleNamespace(session_id=row.history_session_id),
+    ctx = TurnStreamContext(
+        svc=service, loop=loop, redis_sub=get_agent_subscriber(), publish_lock=follower.publish_lock,
+        request=ChatCompletionRequest(messages=[], session_id=row.history_session_id),
         turn_log_id=row.id, trigger_message_id=row.trigger_message_id,
+        assistant_message_id=row.assistant_message_id,
         bot_id=row.bot_id, user_id=row.user_id, model_alias=row.model,
         is_agent_backend=True, cancel_event=execution.cancel_event,
         execution=execution, terminal_follower=_ResumedPartial(follower, row),
-        tts_scrubber=StreamingTTSScrubber(), stream_text_offset=0,
-        _tool_event_coordinator=ToolEventCoordinator(engine), tool_start_persist_failures=0,
-        _upstream_model=[None], token_usage_holder=[None], agent_attachments_holder=[],
-        reasoning_holder=[""], tool_call_details_holder=[], cancelled_holder=[False],
-        approval_id_holder=[None], approval_persist_failed_holder=[None], question_id_holder=[None],
-        _approval_handled={item.id for item in evidence.approvals},
-        _await_handled={item.tool_use_id for item in evidence.questions},
+        tts_scrubber=StreamingTTSScrubber(), tool_event_coordinator=ToolEventCoordinator(engine),
+        progress=TurnProgress(
+            handled_approvals={item.id for item in evidence.approvals},
+            handled_questions={item.tool_use_id for item in evidence.questions},
+        ),
     )
     publisher = _ResumedPublisher(ctx, resume, row)
     tool_calls = PendingToolCallCorrelator()

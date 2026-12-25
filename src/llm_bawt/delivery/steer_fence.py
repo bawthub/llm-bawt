@@ -36,6 +36,7 @@ from sqlalchemy.engine import Connection
 from .settle import CANCELLED, DELIVERED, FAILED, STEERING, settle
 from .ledger import DeliveryTransitionEvents
 from .record import DeliveryRecord
+from ..statuses import DELIVERY_CLAIMED
 
 logger = logging.getLogger(__name__)
 
@@ -441,7 +442,7 @@ class SteerLifecycleFence:
         attempt = int(rejection.get("attempt_no") or max(1, int(row.get("attempt_no") or 1) - 1))
         _record(conn, row, "STARTED", {"generation": generation, "turn_id": target_turn_id}, attempt)
         detail = f"started_after_rejection:g{generation}"
-        if row["status"] in ("STEERING", "DISPATCHING") and row.get("claim_token") is not None:
+        if row["status"] in DELIVERY_CLAIMED and row.get("claim_token") is not None:
             # A later claim is settling; its settlement fails it as a conflict.
             return self._merge(conn, row["id"], {STEER_CONFLICT: {"detail": detail}}) or False
         # QUEUED, parked, DELIVERED (the k+1 run also happened) or already

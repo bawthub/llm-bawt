@@ -1,12 +1,9 @@
 """TASK-3879, TASK-3995: after startup the app imports nothing of its own."""
 
-import inspect
 import subprocess
 import sys
 
 import pytest
-
-from llm_bawt.service import api
 
 PROBE = """
 import sys
@@ -33,8 +30,3 @@ def test_every_module_is_loaded_before_the_first_chat():
         [sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=120, check=True
     )
     assert out.stdout.strip().splitlines()[-2:] == ["[]", "[]"]
-
-
-def test_startup_loads_them_before_the_app_is_ready():
-    source = inspect.getsource(api.lifespan)
-    assert 0 < source.index("load_app_modules)") < source.index("yield")

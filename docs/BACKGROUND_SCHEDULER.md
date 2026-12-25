@@ -7,8 +7,10 @@ and the API surface is in
 
 ## How it works
 
-- The service creates `scheduled_jobs` and `job_runs` tables at startup.
-- `init_default_jobs()` seeds the built-in recurring jobs if they do not exist.
+- Jobs are rows in `scheduled_jobs`; each run is a row in `job_runs`. The database
+  migrations own both tables.
+- `init_default_jobs()` adds each built-in job once, when its row doesn't exist.
+  After that the saved row decides whether and how often it runs.
 - `JobScheduler` wakes every `SCHEDULER_CHECK_INTERVAL_SECONDS` seconds
   (default `30`) and executes rows whose `next_run_at` is due or `NULL`.
 - Wildcard jobs with `bot_id="*"` are expanded at runtime so newly-created bots
@@ -16,11 +18,21 @@ and the API surface is in
 
 ## Built-in jobs
 
-| Job type | Default scope | Default interval | Notes |
-|---|---|---:|---|
-| `profile_maintenance` | `*` | `60m` | Rebuilds user/entity profile summaries |
-| `history_summarization` | `*` | `30m` | Summarizes eligible message history |
-| `media_gc` | `system` | `1440m` | Daily media garbage collection; first run is anchored to `04:00 UTC` |
+| Job type | Scope | Runs | What it does |
+|---|---|---|---|
+| `history_summarization` | every bot | every 30 min | Summarizes older messages |
+| `profile_maintenance` | every bot | every 60 min | Rebuilds user profile summaries |
+| `playground_expiry` | system | every 5 min | Deletes Playground items that have been in Trash too long, and retries failed file deletes |
+| `media_gc` | system | daily, 04:00 UTC | Deletes media files nothing refers to |
+| `tool_result_gc` | system | daily, 04:30 UTC | Deletes old saved tool results |
+| `thread_auto_archive` | system | daily, 05:00 UTC, **off** | Archives threads nobody has used for a while |
+| `harness_version_check` | system | daily, 13:00 UTC | Looks for newer agent harness versions and keeps one upgrade task open |
+| `idle_context_reset` | every bot | every 5 min, **off** | Starts a fresh session for idle bots with a large context |
+
+"Off" jobs do nothing until someone turns them on. Two more job types have no
+built-in row: `guidance_run` drafts guidance from one person's history with one bot,
+and `send_prompt` is a scheduled message or wake-up
+([PROMPT_SCHEDULING.md](PROMPT_SCHEDULING.md)).
 
 ## Activity gating
 
@@ -54,8 +66,8 @@ Defined in [src/llm_bawt/utils/config.py](../src/llm_bawt/utils/config.py):
 - `SCHEDULER_CHECK_INTERVAL_SECONDS`
 - `PROFILE_MAINTENANCE_INTERVAL_MINUTES`
 - `HISTORY_SUMMARIZATION_INTERVAL_MINUTES`
-- `MEDIA_GC_INTERVAL_MINUTES`
-- `MEDIA_GC_GRACE_DAYS`
+
+Each job's own interval and parameters (for example the media grace period, `grace_days`) are saved on its row and edited there, in the app or with `PATCH /v1/jobs/{id}`.
 
 ## Media GC result shape
 

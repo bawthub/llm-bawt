@@ -19,15 +19,18 @@ def store():
         conn.execute(text("""CREATE TABLE media_assets (
             id TEXT, filename TEXT, mime_type TEXT, storage_key TEXT,
             owner_user_id TEXT, kind TEXT, source TEXT, size_bytes INTEGER, created_at TEXT,
-            caption TEXT)
+            caption TEXT, private_bot_id TEXT)
         """))
         for row in [
             ("a", "screen_100%.png", "image/webp", None, "operator", "image", "chat_upload", 20),
             ("b", "screen_1000.png", "image/webp", None, "operator", "image", "tool_generated", 30),
             ("c", "notice.mp3", "audio/mpeg", "audio/notice.mp3", None, "file", "agent_attachment", 50),
         ]:
-            conn.execute(text("INSERT INTO media_assets VALUES (:id,:name,:mime,:key,:owner,:kind,:source,:size,'2026-09-23',NULL)"),
+            conn.execute(text("INSERT INTO media_assets VALUES (:id,:name,:mime,:key,:owner,:kind,:source,:size,'2026-09-23',NULL,NULL)"),
                          dict(zip(["id", "name", "mime", "key", "owner", "kind", "source", "size"], row)))
+        # A private bot's picture: never listed, whatever is searched.
+        conn.execute(text("INSERT INTO media_assets (id, filename, kind, source, size_bytes, created_at, private_bot_id)"
+                          " VALUES ('p', 'screen_private.png', 'image', 'tool_generated', 40, '2026-09-23', 'quiet')"))
     yield store
     store.engine.dispose()
 

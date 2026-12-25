@@ -20,6 +20,45 @@ def _number(value: Any) -> int | None:
     return int(value) if value else None
 
 
+def route_config(model_def: dict[str, Any]) -> dict[str, Any]:
+    """The bridge config fields a resolved catalog model decides, beside the model itself.
+
+    Only fields the catalog set are present, so a caller can lay them over a
+    bot's own config.
+    """
+    from agent_bridge.openrouter_routing import normalize_openrouter_provider
+
+    route = {field: model_def[field] for field in ("endpoint_id", "harness", "access_path")
+             if model_def.get(field) is not None}
+    # TASK-1295: the access path and its proxy provider are one catalog-issued
+    # pair (claude_code_bridge.native_auth), so the provider never travels alone.
+    if "access_path" in route:
+        if model_def.get("access_path_provider") is not None:
+            route["access_path_provider"] = model_def["access_path_provider"]
+        # TASK-3052: the dispatch sends a local path's base_url (e.g. the
+        # connected Ollama server) to the proxy.
+        if model_def.get("base_url"):
+            route["base_url"] = model_def["base_url"]
+    transport = model_def.get("responses_transport")
+    if isinstance(transport, str) and transport.strip():
+        route["responses_transport"] = transport.strip().lower()
+    # TASK-1915: re-validated here, because rows may predate API validation.
+    openrouter_provider = normalize_openrouter_provider(model_def.get("openrouter_provider"))
+    if openrouter_provider is not None:
+        route["openrouter_provider"] = openrouter_provider
+    # TASK-1966: per-tool strict Responses schemas (catalog opt-in).
+    if model_def.get("responses_strict_tools") is True:
+        route["responses_strict_tools"] = True
+    # TASK-1976: apply_patch edit tool (catalog opt-in).
+    apply_patch = model_def.get("responses_apply_patch")
+    if apply_patch is True or apply_patch in ("freeform", "function"):
+        route["responses_apply_patch"] = "freeform" if apply_patch is True else apply_patch
+    provider_prompt = model_def.get("provider_system_prompt")
+    if isinstance(provider_prompt, str) and provider_prompt:
+        route["provider_system_prompt"] = provider_prompt
+    return route
+
+
 def bridge_command(
     config: dict,
     *,
@@ -30,6 +69,7 @@ def bridge_command(
     attachments: list | None,
     trigger_message_id: str | None,
     room_freeze: Any,
+    computer_access: str | None,
     seed_framing: Any,
     remote_mcp: list[str],
     private_session: str | None,
@@ -66,6 +106,7 @@ def bridge_command(
         "skill_selection": config.get("skill_selection"),
         "injected_skills": config.get("injected_skills"),
         "room_freeze": room_freeze,
+        "computer_access": computer_access,
         "house": config.get("house"),
         "on_house_fallback": on_house_fallback,
         "subagent_model": _text(config.get("subagent_model")),

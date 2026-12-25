@@ -154,16 +154,19 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         return render_seed_briefing(messages, briefing)
 
     def _write_seed_transcript(self, session_id: str, messages: list[dict],
-                               framing: SeedFraming) -> Path:
+                               framing: SeedFraming, private_home: Path | None = None) -> Path:
         """Write a synthetic two-entry Claude Code transcript (user briefing +
         assistant ack) so the SDK can ``resume`` it into a fresh session.
 
         Entry shape verified against real on-disk transcripts. The assistant
         entry uses ``model: "<synthetic>"`` — Claude Code's own marker for a
         fabricated turn (the SDK writes these for injected errors and resumes
-        past them cleanly). Ends on the assistant so the leaf is clean."""
+        past them cleanly). Ends on the assistant so the leaf is clean.
+
+        A private session's goes in its ``private_home``: the SDK resumes from
+        there, and the history is deleted with it."""
         slug = self._project_slug(self._cwd)
-        proj_dir = Path.home() / ".claude" / "projects" / slug
+        proj_dir = (private_home or Path.home() / ".claude") / "projects" / slug
         proj_dir.mkdir(parents=True, exist_ok=True)
         path = proj_dir / f"{session_id}.jsonl"
 
@@ -224,6 +227,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         injected: list | None = None,
         thread_session_id: str | None = None,
         framing: SeedFraming | None = None,
+        private_home: Path | None = None,
     ) -> dict | None:
         """Seed a brand-new SDK session for ``bot_id`` from app-injected history.
         Writes the synthetic transcript, persists the minted session id, and
@@ -260,7 +264,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             return {"seeded": False, "reason": "seed framing missing"}
         try:
             session_id = str(uuid.uuid4())
-            self._write_seed_transcript(session_id, messages, framing)
+            self._write_seed_transcript(session_id, messages, framing, private_home)
             # Persist the minted SDK session id onto the thread. A failed
             # persist is reported, not swallowed (TASK-2286): the caller
             # persists again once the turn runs, or fails a bare /new.

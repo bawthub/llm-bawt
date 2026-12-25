@@ -12,7 +12,7 @@ Query the live DB only via `pgq llm-bawt` (never inline the password).
   parent was dropped in TASK-2875): `messages`, `forgotten_messages` — each a partitioned parent with one partition per bot
   (`messages_p_<bot>`, etc.). **This replaced the old per-bot sharding** (`<bot>_messages`
   × 11); those shard tables are gone. A new bot = one auto-provisioned partition on first
-  write (`ensure_partitions`), not DDL. Schema changes are now ×1 on the parent.
+  write (`ensure_bot_partitions`), not DDL. Schema changes are now ×1 on the parent.
 - **Composite PK `(bot_id, id)`** on all three (the partition key must be in the PK). `id`
   is a UUID and still effectively unique within a partition, so bot-scoped `WHERE id=:id`
   queries are unaffected. Anything referencing a message by id from another table must
@@ -64,7 +64,7 @@ Only the middle edge is **logical** (no FK):
   the canonical, edited, displayed assistant text is the `messages` row.
 - **`messages` is the source of truth** for display: mutable (edit/delete via
   `forgotten_messages`, recall), paginated by `timestamp`, searchable
-  (`content_trgm` gin index), and it carries `session_id` + `idx_messages_session` (templated per partition).
+  (trigram index `messages_content_trgm_idx`), and it carries `session_id` + `idx_messages_session_ts` (templated per partition).
 
 ### Session / thread scoping (the correct approach)
 
@@ -84,8 +84,7 @@ NULL-`user_id` rows leaked (~503) and are reaped by the migration step.
 
 | Cluster | Tables |
 |---|---|
-| **Memory** | `forgotten_messages` (soft-deleted bubbles, partitioned), `entity_profiles`, `entity_profile_attributes`, `user_profiles` |
-| **Agent execution** | `agent_runs`, `agent_events`, `agent_session_state` |
+| **Memory** | `forgotten_messages` (soft-deleted bubbles, partitioned), `entity_profiles`, `entity_profile_attributes` |
 | **Approvals** | `tool_approval_policies` (rules), `tool_approval_requests` (audit), `chat_pending_questions` |
 | **Config / models** | `bot_profiles`, `runtime_settings`, `prompt_templates` (+`prompt_template_versions`), `models`, `model_endpoints`, `access_paths`, `model_definitions`, `model_definitions_compat` |
 | **Jobs** | `scheduled_jobs` → `job_runs` |

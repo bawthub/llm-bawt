@@ -20,7 +20,7 @@ from llm_bawt.service.routes import botchat
 from llm_bawt.tools.loop import ToolLoop
 from llm_bawt.utils.provider_errors import FailedModelReply, ProviderError
 from tests.test_job_request_options import _bare
-from tests.test_nonstream_turn_execution import (
+from tests.support.turn_service import (
     _claimed, _isolate, _protocol_admission, _request, _service,
 )
 

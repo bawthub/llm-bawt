@@ -41,7 +41,7 @@ def test_readiness_names_missing_receipt_mount(tmp_path, monkeypatch):
     assert executor.readiness() == "receipt volume is not mounted at configured app path"
     assert executor.available() is False
     service = OpsService(SimpleNamespace(engine=None), executor=executor,
-                         release_store=SimpleNamespace(), release_verifier=SimpleNamespace())
+                         release_verifier=SimpleNamespace())
     [row] = check_ops_executors(service)
     assert row == {"name": "ops.executor.docker", "status": DOWN,
                    "reason": "receipt volume is not mounted at configured app path"}

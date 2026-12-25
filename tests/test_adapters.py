@@ -284,10 +284,3 @@ class TestModelAdapterBaseInterface:
         adapter = MinimalAdapter()
         assert adapter.get_stop_sequences() == []
         assert adapter.clean_output("test") == "test"
-        assert adapter.transform_messages(["msg"]) == ["msg"]
-
-    def test_transform_messages_passthrough(self):
-        """Default transform_messages returns messages unchanged."""
-        adapter = DefaultAdapter()
-        messages = ["msg1", "msg2"]
-        assert adapter.transform_messages(messages) == messages

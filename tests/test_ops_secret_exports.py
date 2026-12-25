@@ -11,7 +11,8 @@ import pytest
 import yaml
 from cryptography.fernet import Fernet
 
-from llm_bawt.ops import control_protocol, executor, github_workflow, release, secret_exports
+from llm_bawt.ops import control_protocol, executor, release, release_executor, secret_exports
+from llm_bawt.ops.github_client import GitHubWorkflowError
 from llm_bawt.ops.secret_exports import (
     CONTROL_TOKEN, FILES, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH, Unreadable,
     export_all, read, read_pull_auth,
@@ -57,7 +58,7 @@ def test_reconciler_reads_what_the_app_derives(app_key, tmp_path, monkeypatch):
     assert control_protocol.control_token() == expected_token
     assert executor._stored_pull_auth() == PULL
     assert release._stored_release_token() == "r" * 11
-    assert github_workflow._stored_dispatch_token() == "d" * 12
+    assert release_executor._stored_dispatch_token() == "d" * 12
     assert not (tmp_path / "home" / ".config" / "llm-bawt" / "secret.key").exists()
 
 
@@ -143,7 +144,8 @@ def test_missing_exports_fail_closed(tmp_path, monkeypatch):
         control_protocol.control_token()
     assert executor._stored_pull_auth() is None
     assert release._stored_release_token() == ""
-    assert github_workflow._stored_dispatch_token() == ""
+    with pytest.raises(GitHubWorkflowError, match="not connected"):
+        release_executor._stored_dispatch_token()
 
 
 @pytest.mark.parametrize("raw", ["not json", "[]", json.dumps({"username": "u"}),

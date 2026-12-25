@@ -314,7 +314,6 @@ class BackgroundService(
             database_host=memory_info.postgres_host,
             database_error=memory_info.postgres_error,
             messages_count=memory_info.messages_count,
-            pgvector_available=memory_info.pgvector_available,
             embeddings_available=memory_info.embeddings_available,
             mcp_mode=mcp_info.mode,
             mcp_status=mcp_info.status,

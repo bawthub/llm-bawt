@@ -4,14 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import tomllib
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from agent_bridge import houses
-from agent_bridge.houses import HouseSlot, lease_key, turn_session_key
+from agent_bridge.houses import lease_key, turn_session_key
 
 from tests.test_house_recycle import GROUP, H1, FakeRedis, _control, _house
 
@@ -278,6 +277,16 @@ def test_vllm_runs_repository_code_only_on_opt_in(monkeypatch, definition, trust
     client.config, client.console = SimpleNamespace(VERBOSE=False), MagicMock()
     client._load_model()
     assert engines[0]["trust_remote_code"] is trusted
+
+    def refuse(**_):
+        raise ValueError("Please pass the argument `trust_remote_code=True` to allow custom code to be run.")
+
+    monkeypatch.setattr(vllm_client, "LLM", refuse)
+    client.llm_engine = None
+    with pytest.raises(ValueError):
+        client._load_model()
+    said = " ".join(str(call.args[0]) for call in client.console.print.call_args_list if call.args)
+    assert ("set trust_remote_code: true in the model's serving config" in said) is not trusted
 
 
 def test_llama_cpp_stream_error_propagates():

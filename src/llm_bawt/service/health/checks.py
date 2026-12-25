@@ -181,6 +181,32 @@ def check_ops_admission(approvals, now: datetime | None = None) -> dict:
                   f"approved ops_run waiting {int(age)}s for admission (is the ops reconciler running?)")
 
 
+def check_login_checks() -> list[dict]:
+    """Whether the API and MCP ports ask callers for a credential.
+
+    ``off`` and ``log`` are warnings, not failures: an install on a trusted
+    network may run that way for good, and must not read as broken.
+    """
+    from ...api_auth import mcp, wiring
+    from ...api_auth.mode import UNRESOLVED
+
+    rows = []
+    for name, port, resolver in (("api.login_checks", 8642, wiring.RESOLVER),
+                                 ("mcp.login_checks", 8001, mcp.RESOLVER)):
+        mode = resolver.mode()
+        status, reason = OK, None
+        if mode == UNRESOLVED:
+            status, reason = DEGRADED, (
+                f"login settings can't be read, so port {port} refuses every request")
+        elif mode == "off":
+            reason = (f"warning: login checks are off on port {port}; anyone who can reach it "
+                      "can read chats and drive agents")
+        elif mode == "log":
+            reason = f"warning: port {port} lets requests in without a login and only logs them"
+        rows.append(health_check(name, status, reason))
+    return rows
+
+
 def check_mcp_tool_registry() -> dict:
     if tools_registration_complete():
         return health_check("mcp.tool_registry", OK)
@@ -331,13 +357,13 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
     on a single in-flight worker so a hung mount reports down without
     stalling the health response or piling up blocked threads.
     """
-    from ...media.object_store import _env_backend_kind, _env_bool
-    from ...media.store import resolve_media_root
+    from ...media.object_store import _env_backend_kind
+    from ...media.object_store import blob_root
 
     if root is None:
-        if _env_backend_kind() != "fs" and not _env_bool("LLM_BAWT_S3_FALLBACK_FS"):
+        if _env_backend_kind() != "fs":
             return health_check("media.storage", OK, "object storage; no local media directory")
-        root = resolve_media_root()
+        root = blob_root("media_store")
     return _media_probe.check(Path(root), timeout)
 
 
@@ -353,6 +379,7 @@ def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
     probes = [
         ("ops.executors", lambda: check_ops_executors(ops_service)),
         ("ops.queue", lambda: [check_ops_queue(ops_store)]),
+        ("login_checks", check_login_checks),
         ("bridge_gate", lambda: bridge_gates().health_checks()),
         ("prompts.sync", lambda: [check_prompt_sync(config)]),
         ("media.storage", lambda: [check_media_root()]),

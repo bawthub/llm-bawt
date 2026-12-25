@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, SystemMessage, TextBlock
 
+from agent_bridge.changed_file_lifecycle import ChangedFileLifecycleMixin
 from agent_bridge.continuity import SeedFraming
 from agent_bridge.events import AgentEventKind
 from agent_bridge.run_contract import TeardownReport
@@ -212,7 +213,7 @@ MODEL = "claude-sonnet-4-6"
 CANCELLED = {"end_reason": "aborted", "status": "cancelled"}
 
 
-class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
+class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin, ChangedFileLifecycleMixin):
     def __init__(self):
         self._session_queue = SessionQueue()
         self._publisher = Mock()

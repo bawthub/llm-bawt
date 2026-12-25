@@ -413,7 +413,7 @@ class ProfileManager:
             session.commit()
             session.refresh(attr)
             
-            logger.info(f"Set attribute {entity_type}/{entity_id}: {category}.{key} = {value} (id={attr.id})")
+            logger.info(f"Set attribute {entity_type}/{entity_id}: {category}.{key} (id={attr.id})")
             return attr
 
     def add_candidate(

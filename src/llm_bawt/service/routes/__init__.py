@@ -8,6 +8,7 @@ from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
 from .internal_connections import router as internal_connections_router
 from .bot_grants import router as bot_grants_router
 from .bot_admin_access import router as bot_admin_access_router
+from .computer_access import router as computer_access_router
 from .bawthub_relay import router as bawthub_relay_router
 from .houses import router as houses_router
 from .bot_tags import router as bot_tags_router
@@ -37,9 +38,11 @@ from .integrations import router as integrations_router
 from .mcp_servers import router as mcp_servers_router
 from .settings import router as settings_router
 from .bot_purge_preview import router as bot_purge_preview_router
+from .ready_tools import router as ready_tools_router
 from .turn_tasks import router as turn_tasks_router
 from .task_retros import router as task_retros_router
 from .setup import router as setup_router
+from .setup_connection import router as setup_connection_router
 from .setup_presets import router as setup_presets_router
 from .sessions import router as sessions_router
 from .skills import router as skills_router
@@ -51,6 +54,7 @@ from .ops_approvals import router as ops_approvals_router
 from .tasks import router as tasks_router
 from .task_events import router as task_events_router
 from .task_chain import router as task_chain_router
+from .topic_reports import router as topic_reports_router
 from .turn_logs import router as turn_logs_router
 from .recall_evidence import router as recall_evidence_router
 from .workspace_provenance import router as workspace_provenance_router
@@ -110,15 +114,19 @@ all_routers = [
     integrations_router,
     settings_router,
     bot_purge_preview_router,
+    ready_tools_router,
     turn_tasks_router,
     task_retros_router,
     bot_tags_router,
     bot_grants_router,
     bot_admin_access_router,
+    computer_access_router,
+    topic_reports_router,
     bawthub_relay_router,
     houses_router,
     skills_router,
     setup_router,
+    setup_connection_router,
     setup_presets_router,
     sessions_router,
     session_continuity_router,

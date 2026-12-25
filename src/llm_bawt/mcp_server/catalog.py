@@ -19,35 +19,26 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent, Tool
 
-from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
+from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult, policy_result
+from .. import computer_access
 from .bot_access import ToolBotAccess
-from .bot_access_identity import local_model_turn, trusted_caller
+from .bot_access_identity import trusted_caller
 from .content_provenance import ToolContentProvenance
 from .inter_bot_sender import with_identity_note
 from .tool_access import Access
+from agent_bridge.computer_lock import HELD_MCP_TOOLS, HELD_MESSAGE
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
+from llm_bawt.ready_tools.preload import mark_ready, resolve_always_loaded
 
 logger = logging.getLogger(__name__)
-
-# TASK-2970/2972: Claude Code defers every MCP tool behind ToolSearch unless
-# the server marks it with this _meta key. Which tools load up front comes from
-# the global ``mcp_always_loaded_tools`` setting: {"default": [...], "<tag>": [...]}.
-# A caller gets the union of its tags' lists, else "default". Bot identity is
-# fixed for an SDK session, so each bot's list stays byte-stable for caching.
-# TASK-4044: a turn on a local model gets only the "local_model" list (empty by
-# default), whatever its tags; the rest stay one ToolSearch away.
-LOCAL_MODEL_LIST = "local_model"
-ALWAYS_LOAD_META = "anthropic/alwaysLoad"
-ALWAYS_LOADED_SETTING = "mcp_always_loaded_tools"
-
 
 # A compact pointer on every tool works even when discovery loads one schema only.
 # Group references are loaded on demand, not injected with the whole catalog.
 REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_"),
-    "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_"),
+    "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_", "topic_"),
     "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "home_look_at", "avatar_preset", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
 }
 
@@ -78,38 +69,6 @@ def published_schema(schema: dict[str, Any], keep: frozenset[str] | None) -> dic
     return result
 
 
-MAX_ALWAYS_LOADED = 20  # one tag must not preload the whole catalog
-# Last good list per bot and model locality: a transient DB error keeps a bot's
-# tools array (and so its cached prompt prefix) unchanged instead of flipping
-# to the default.
-_last_resolved: dict[tuple[str, bool], frozenset[str]] = {}
-
-
-def _code_default() -> dict:
-    from llm_bawt.setting_definitions import SETTING_DEFINITIONS
-    return SETTING_DEFINITIONS[ALWAYS_LOADED_SETTING].default
-
-
-def always_loaded_tools(config: dict, caller_tags=None, *, local_model=False) -> frozenset[str]:
-    """Tool names to preload: the union of the caller's tag lists, else "default";
-    on a local model, its own list alone."""
-    def names(key):
-        value = config.get(key)
-        return {n for n in value if isinstance(n, str)} if isinstance(value, list) else set()
-
-    if local_model:
-        return frozenset(sorted(names(LOCAL_MODEL_LIST))[:MAX_ALWAYS_LOADED])
-    selected: set[str] = set()
-    for tag in sorted(caller_tags or ()):
-        selected |= names(tag)
-    if not selected:
-        selected = names("default") or set(_code_default()["default"])
-    return frozenset(sorted(selected)[:MAX_ALWAYS_LOADED])
-
-
-PRELOAD_RESOLVE_TIMEOUT = 2.0  # seconds; a slow DB keeps the last good list
-
-
 def _caller_bot() -> str | None:
     try:
         caller = trusted_caller()
@@ -118,42 +77,6 @@ def _caller_bot() -> str | None:
     except Exception:
         pass  # bad/expired header: unknown caller
     return None
-
-
-def _resolve_from_db(bot_id: str | None, local_model: bool) -> frozenset[str]:
-    from llm_bawt.bot_tags.facade import BotTags
-    from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
-    from llm_bawt.utils.config import Config
-
-    config = resolve_global_runtime_setting(Config(), ALWAYS_LOADED_SETTING)
-    if not isinstance(config, dict):
-        config = _code_default()
-    tags = frozenset()
-    if bot_id and not local_model:
-        snapshot = BotTags().snapshot()
-        if not snapshot.available:
-            raise RuntimeError("tag snapshot unavailable")
-        tags = snapshot.tags.get(bot_id, frozenset())
-    return always_loaded_tools(config, tags, local_model=local_model)
-
-
-async def resolve_always_loaded() -> frozenset[str]:
-    """This request's preload set. Never raises and never blocks the event loop:
-    the DB reads run off-loop with a short bound; any failure or timeout keeps
-    the caller's last good list so its cached prompt prefix doesn't flip."""
-    bot_id = _caller_bot()
-    local_model = local_model_turn.get()
-    key = (bot_id or "", local_model)
-    try:
-        result = await asyncio.wait_for(
-            asyncio.to_thread(_resolve_from_db, bot_id, local_model), PRELOAD_RESOLVE_TIMEOUT)
-    except Exception as exc:
-        logger.warning("Always-loaded tools unresolved (%s); keeping last list",
-                       type(exc).__name__)
-        return _last_resolved.get(
-            key, always_loaded_tools(_code_default(), local_model=local_model))
-    _last_resolved[key] = result
-    return result
 
 
 def _image_generation_ready() -> bool:
@@ -250,8 +173,26 @@ def compact_json_text(block: Any) -> Any:
     return block if compact == block.text else block.model_copy(update={"text": compact})
 
 
-def compact_call_result(result: Any) -> Any:
-    """A tool's ``CallToolResult`` with every JSON text content block compacted.
+def reports_failure(content: list[Any]) -> bool:
+    """Whether a result says nothing but that the call failed.
+
+    Tools refuse with ``{"error": ...}`` (a list tool with ``[{"error": ...}]``).
+    A record with its own ``id`` is an answer: its error is about that job.
+    """
+    values: list[Any] = []
+    for block in content:
+        try:
+            value = json.loads(block.text) if isinstance(block, TextContent) else None
+        except ValueError:
+            value = None
+        values += value if isinstance(value, list) else [value]
+    return bool(values) and all(
+        isinstance(value, dict) and value.get("error") and "id" not in value for value in values)
+
+
+def finished_call_result(result: Any) -> Any:
+    """A tool's ``CallToolResult`` as the caller gets it: every JSON text block
+    compacted, and ``is_error`` set when the tool answered with an error.
 
     Structured content and any other shape (an input-required result) pass
     through unchanged.
@@ -259,9 +200,10 @@ def compact_call_result(result: Any) -> Any:
     if not isinstance(result, CallToolResult) or isinstance(result, PolicyResult):
         return result
     content = [compact_json_text(block) for block in result.content]
-    if all(new is old for new, old in zip(content, result.content)):
+    failed = bool(result.is_error) or reports_failure(content)
+    if failed == bool(result.is_error) and all(new is old for new, old in zip(content, result.content)):
         return result
-    return result.model_copy(update={"content": content})
+    return result.model_copy(update={"content": content, "is_error": failed})
 
 
 def label_external_result(result: Any, source: str | None) -> Any:
@@ -329,12 +271,14 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         # Avoid doomed ASK cards. The registered callable checks again at
         # execution, including approved execution's bypass of call_tool.
         await self.bot_access.preflight(name, public)
+        if name in HELD_MCP_TOOLS and await asyncio.to_thread(computer_access.tools_held):
+            return policy_result({"status": "held", "error": HELD_MESSAGE})
         await self.content_provenance.check(name, public, preflight=True)
-        result = compact_call_result(await super().call_tool(name, arguments, context))
+        result = finished_call_result(await super().call_tool(name, arguments, context))
         return label_external_result(result, external_source(name))
 
     async def call_approved_tool(self, name, arguments, **kwargs):
-        result = compact_call_result(await super().call_approved_tool(name, arguments, **kwargs))
+        result = finished_call_result(await super().call_approved_tool(name, arguments, **kwargs))
         return label_external_result(result, external_source(name))
 
     async def list_tools(self) -> list[Tool]:
@@ -342,13 +286,11 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         unset = await unavailable_setup_tools()
         if unset:
             tools = [tool for tool in tools if tool.name not in unset]
-        preload = await resolve_always_loaded()
+        preload = await resolve_always_loaded(_caller_bot())
         return [
-            tool.model_copy(update={
+            mark_ready(tool.model_copy(update={
                 "input_schema": published_schema(
                     compact_schema(tool.input_schema), self.published_fields.get(tool.name)),
-                **({"meta": {**(tool.meta or {}), ALWAYS_LOAD_META: True}}
-                   if tool.name in preload else {}),
-            })
+            }), tool.name in preload)
             for tool in tools
         ]

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ...ops.quiesce_status import attach_members, live_holds
-from ...ops.release_status import attach_release_status
+from ...ops import release_view
 from ..dependencies import get_ops_service, get_ops_store, get_service
 from .service_auth import NO_STORE, read_body, require_service_token
 
@@ -236,45 +236,27 @@ def seed_defaults():
 
 
 # ---------------------------------------------------------------------------
-# Durable release lifecycle (read-only)
+# Releases, read from their jobs (TASK-4055)
 # ---------------------------------------------------------------------------
 
 @router.get("/v1/ops/releases", tags=["Ops"])
 def list_releases(limit: int = Query(25, ge=1, le=200), offset: int = Query(0, ge=0)):
-    releases = _service().releases
-    if releases.engine is None:
-        raise HTTPException(status_code=503, detail="Release store database unavailable")
-    return {"releases": [row.to_api() for row in releases.list(limit=limit, offset=offset)],
-            "total": releases.count(), "limit": limit, "offset": offset}
+    store = _store()
+    rows = store.list_jobs(releases=True, limit=limit, offset=offset)
+    return {"releases": [release_view.release_run(row) for row in rows],
+            "total": store.count_jobs(releases=True), "limit": limit, "offset": offset}
 
 
 @router.get("/v1/ops/releases/{release_id}", tags=["Ops"])
 def get_release(release_id: str):
-    releases = _service().releases
-    if releases.engine is None:
-        raise HTTPException(status_code=503, detail="Release store database unavailable")
-    row = releases.get(release_id)
-    if row is None:
+    store = _store()
+    job = store.get_job(release_id)
+    if job is None or not release_view.is_release_job(job):
         raise HTTPException(status_code=404, detail=f"release not found: {release_id}")
-    result = row.to_api(events=releases.events(row.id))
-    if row.state == "deployed" and row.deploy_job_id:
-        from ...ops.image_deploy import parse_deployment
-
-        job = _service().store.get_job(row.deploy_job_id)
-        record = parse_deployment(job.output_tail) if job and job.state == "succeeded" else None
-        baked = ((record or {}).get("health") or {}).get("release") or {}
-        deployed = (record or {}).get("deployed") or {}
-        if (baked.get("version") == row.version and baked.get("sourceSha") == row.source_sha
-                and str(baked.get("workflowRunId")) == str(row.github_run_id)
-                and (record or {}).get("health", {}).get("status") == "healthy"
-                and deployed.get("image_ref") == f"{row.image_repository}@{row.digest}"):
-            # Historical verified identity; never claim this is a live health read.
-            result["production_identity"] = {
-                "version": row.version, "source_sha": row.source_sha, "digest": row.digest,
-                "workflow_run_id": row.github_run_id,
-                "verified_at": result["finished_at"],
-            }
-    return result
+    result = release_view.release_run(job)
+    deploy_job = store.get_job(result["deploy_job_id"]) if result["deploy_job_id"] else None
+    return {**result, "events": release_view.release_events(job),
+            "production_identity": release_view.production_identity(job, deploy_job)}
 
 
 # ---------------------------------------------------------------------------
@@ -287,8 +269,7 @@ def list_jobs(operation: str | None = None, state: str | None = None,
     store = _store()
     filters = dict(operation_slug=operation, state=state)
     rows = store.list_jobs(**filters, limit=limit, offset=offset)
-    jobs = attach_members(store.engine, attach_release_status(
-        store.engine, [r.to_api(include_output=False) for r in rows]))
+    jobs = attach_members(store.engine, [r.to_api(include_output=False) for r in rows])
     return {"jobs": jobs,
             "total": store.count_jobs(**filters), "limit": limit, "offset": offset}
 
@@ -371,8 +352,10 @@ def release_job_holds(job_id: str, body: OperatorNote):
 
 @router.get("/v1/ops/holds", tags=["Ops"])
 def list_holds():
-    """Every live hold/deny gate. ``job`` is null for operator-owned gates."""
-    return {"holds": live_holds(_store().engine)}
+    """Every live hold/deny gate (``job`` is null for operator-owned gates), and
+    in ``stuck`` the finished jobs whose GPU or house reservation an operator
+    frees with ``release-holds``."""
+    return {"holds": live_holds(_store().engine), "stuck": _service().stuck_holds()}
 
 
 # ---------------------------------------------------------------------------

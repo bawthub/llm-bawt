@@ -41,6 +41,7 @@ from .state import EventKind, unknown_error
 from .steer_fence import (
     SteerLifecycleFence, fail_conflict, has_conflict, pending_rejection, steer_started,
 )
+from ..statuses import TURN_SUCCEEDED
 
 logger = logging.getLogger(__name__)
 
@@ -299,7 +300,7 @@ def _recover_claim(store, conn: Connection, row) -> DeliveryRecord | None:
     if is_turn and accepted:
         if NewSessionRecovery.is_reset(row) and (
             row.get("turn_ended_at") is None
-            or row.get("turn_status") not in ("ok", "completed")
+            or row.get("turn_status") not in TURN_SUCCEEDED
             or row.get("turn_error_text")
         ):
             return NewSessionRecovery.mark_ambiguous(
@@ -321,7 +322,7 @@ def _recover_claim(store, conn: Connection, row) -> DeliveryRecord | None:
         return DeliveryRecord.from_mapping(updated)
     finish = partial(settle, conn, row["id"], expect=None, reason_code="lease_recovery")
     if is_turn and row.get("turn_ended_at") is not None:
-        if row.get("turn_status") in ("ok", "completed") and not row.get("turn_error_text"):
+        if row.get("turn_status") in TURN_SUCCEEDED and not row.get("turn_error_text"):
             updated = finish(DELIVERED, error=None)
         else:
             # TASK-1258: the pending marker commits with FAILED, so a

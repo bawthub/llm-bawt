@@ -10,7 +10,7 @@ from llm_bawt.agent_context import AgentContextStore
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, PARENT_TABLES, ensure_bot_partitions, partition_name
 from tests.pg_isolation import require_test_db_config
-from tests.test_turn_terminal_protocol import end_turn, start_run
+from tests.support.terminal_turns import end_turn, start_run
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 @pytest.fixture

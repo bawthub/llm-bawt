@@ -7,18 +7,18 @@ each changed field to the value the caller read, so a concurrent change is a
 """
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 
 from .task_api import path_id
 from .task_association import current_task_turn_capability
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _TIMEOUT_S = 30.0
 
 

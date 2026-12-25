@@ -8,7 +8,7 @@ from llm_bawt.memory.summarization import SummaryModelUnavailable
 from llm_bawt.service import history_summarizer
 from llm_bawt.service.history_summarizer import build_history_summarizer
 from llm_bawt.service.routes import history_summaries
-from llm_bawt.service.scheduler import JobScheduler, JobType
+from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 
 JOB = {"model": "job-model", "trigger_tokens": 12000, "session_gap_seconds": 3600,
        "min_messages_per_session": 2, "protected_recent_turns": 3}
@@ -37,6 +37,7 @@ def rig(monkeypatch):
     job = dict(JOB)
     windows = {"job-model": 1_000_000, "chat-default": 32_000, "named-model": 1_000_000}
     config = SimpleNamespace(
+        POSTGRES_PASSWORD="",
         resolve_summarization_job=lambda: job,
         get_model_context_window=lambda alias: windows.get(alias, 32_000),
         resolve_context_budget=lambda alias: (0, 0, windows.get(alias, 32_000) - 4096),
@@ -69,6 +70,37 @@ def test_check_preview_job_and_manual_run_select_the_same_sessions(rig, trigger,
     history_summaries.summarize_history(bot_id="fixture", use_heuristic=False, model=None)
     assert len(rig.built) == 4
     assert all(selection(s) == (budget, rig.job, {"live-thread"}) for s in rig.built)
+
+
+@pytest.mark.parametrize("rows,trigger,model", [
+    ({}, 12000, "job-model"),
+    ({"*": {"trigger_tokens": 2000}}, 2000, "job-model"),
+    ({"*": {"trigger_tokens": 2000}, "fixture": {"trigger_tokens": 500, "model": "named-model"}}, 500, "named-model"),
+    ({"other": {"trigger_tokens": 2000}}, 12000, "job-model"),
+])
+def test_preview_and_manual_runs_use_the_settings_saved_on_the_job(rig, monkeypatch, rows, trigger, model):
+    import json
+
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import Session, create_engine
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    ScheduledJob.__table__.create(engine)
+    with Session(engine) as session:
+        for bot_id, saved in rows.items():
+            session.add(ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id=bot_id,
+                                     config_json=json.dumps(saved)))
+        session.commit()
+    rig.service.config.POSTGRES_PASSWORD = "x"
+    monkeypatch.setattr("llm_bawt.service.dependencies.get_profile_manager",
+                        lambda config: SimpleNamespace(engine=engine))
+    history_summaries.preview_summarizable_sessions(bot_id="fixture")
+    history_summaries.summarize_history(bot_id="fixture", use_heuristic=False, model=None)
+    history_summaries.rebuild_history_summaries(
+        bot_id="fixture", sessions=5, use_heuristic=False, start_ts=None, end_ts=None,
+        purge_existing=False, model=None)
+    assert [s.kwargs["max_context_tokens"] for s in rig.built] == [trigger] * 3
+    assert {c.kwargs["model_override"] for c in rig.service._get_background_client.call_args_list} == {model}
 
 
 def test_a_dry_run_resolves_a_model_only_when_the_trigger_needs_it(rig):

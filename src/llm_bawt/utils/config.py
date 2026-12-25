@@ -24,11 +24,6 @@ PROVIDER_ANTHROPIC_MESSAGES = "anthropic-messages"  # chat bots on a Messages AP
 PROVIDER_OPENAI_COMPATIBLE = "openai-compatible"  # catalog chat-completions paths (OpenRouter, custom)
 PROVIDER_UNKNOWN = "Unknown"
 
-# BawtHub production frontend's stable service name on the shared llm-bawt
-# network. Internal callers use it directly instead of routing through a
-# Traefik hostname alias (legacy echo.* aliases were retired in TASK-1180).
-DEFAULT_TASK_API_URL = "http://frontend-prod:3000"
-
 logger = logging.getLogger(__name__)
 console = Console()
 
@@ -251,12 +246,6 @@ class Config(RuntimeTunables, BaseSettings):
             "Base URL of the ops-reconciler's internal control listener, where the app asks "
             "it to prepare ops invocations (TASK-1169 S3; Set via LLM_BAWT_OPS_CONTROL_URL)"
         ),
-    )
-
-    # --- Agent Task API Settings --- #
-    TASK_API_URL: str = Field(
-        default=DEFAULT_TASK_API_URL,
-        description="Base URL for the BawtHub agent task API (Set via LLM_BAWT_TASK_API_URL)",
     )
 
     # --- Web Search Settings --- #

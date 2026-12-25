@@ -14,7 +14,7 @@ import logging
 
 from fastapi import HTTPException
 
-from ...bot_types import normalize_bot_type
+from ...bot_types import SECONDARY_PRIMARY_HARNESSES, normalize_bot_type
 from ..dependencies import get_service
 from ..schemas import BotCreateRequest, BotProfileUpsertRequest
 
@@ -248,11 +248,6 @@ def _validate_model_endpoint(payload: dict[str, object]) -> None:
     payload["default_model"] = endpoint.model.key
     payload["agent_backend"] = expected_backend
     _validate_secondary_endpoint(payload, harness, endpoint_id, catalog)
-
-
-#: Primary harnesses whose quota failures can fall back to a Claude Code
-#: secondary (TASK-2836); the secondary itself always runs on claude-code.
-SECONDARY_PRIMARY_HARNESSES = frozenset({"claude-code", "claude-proxy", "codex"})
 
 
 def _harness_family(harness: object) -> str:

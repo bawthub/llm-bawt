@@ -22,6 +22,11 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def _computer_access_on(monkeypatch):
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
+
+
 def _server(policies=()):
     store = SimpleNamespace(
         compile_bundle=lambda: SimpleNamespace(policies=list(policies)),

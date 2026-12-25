@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from sqlmodel import SQLModel, Session, create_engine
 
+from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.routes import turn_logs as routes
 from llm_bawt.sessions.tool_call_store import ToolCallRecord
 
@@ -13,7 +14,7 @@ from llm_bawt.sessions.tool_call_store import ToolCallRecord
 @pytest.mark.parametrize("tracking,execution", [(False, None), (True, None), (True, 1790467260.0)])
 def test_history_exposes_parent_terminal_signal_without_completing_tool(monkeypatch, ended, tracking, execution):
     engine = create_engine("sqlite://")
-    SQLModel.metadata.create_all(engine, tables=[ToolCallRecord.__table__])
+    SQLModel.metadata.create_all(engine, tables=[ToolCallRecord.__table__, LlmResponseRecord.__table__])
     timestamp = datetime(2026, 9, 27, tzinfo=timezone.utc)
     row = SimpleNamespace(
         id="turn-history", created_at=timestamp, request_id=None,

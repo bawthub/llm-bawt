@@ -20,6 +20,7 @@ from agent_bridge.mcp_call_context import (
 )
 from agent_bridge.events import AgentEventKind
 from agent_bridge.bridge_prompts import bridge_prompt
+from agent_bridge.computer_lock import HELD_MESSAGE, claude_tool_allowed
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
 from claude_code_bridge.skill_hooks import command_gates
 from claude_code_bridge.tool_approvals import hook_denies, hook_deny
@@ -192,6 +193,7 @@ class ClaudeToolHooksMixin:
         task_turn_capability: str | None = None,
         remote_mcp: tuple[str, ...] = (),
         cli_env: dict[str, str] | None = None,
+        computer_locked: bool = False,
     ):
         """Build the per-run PreToolUse hook bound to this turn (TASK-292).
 
@@ -206,6 +208,12 @@ class ClaudeToolHooksMixin:
         gate_env = {**os.environ, **(cli_env or {})}
 
         async def pre_tool_use(input_data, tool_use_id, context):
+            if computer_locked and not claude_tool_allowed(
+                str((input_data or {}).get("tool_name") or ""), remote_mcp,
+            ):
+                # The turn starts without these tools; this holds if a CLI
+                # update offers one anyway (TASK-4073).
+                return hook_deny(HELD_MESSAGE)
             decision = await decide(input_data, tool_use_id, context)
             if not hook_denies(decision):
                 from agent_bridge.remote_mcp import bridge_source

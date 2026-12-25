@@ -7,7 +7,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field, SQLModel
 
-from .timing import PromptTiming
+from ...utils.prompt_timing import PromptTiming
 
 
 def now_utc() -> datetime:
@@ -94,6 +94,8 @@ class PromptOccurrence(SQLModel, table=True):
     # The person's alert for a reminder (TASK-4087): NULL, then "due" once the
     # run ends, then "sent" (or "failed" after giving up). See reminder_alert.
     user_alert: str | None = None
+    # When the person dismissed the notice that this run didn't go off. See coming_up.
+    missed_dismissed_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     enqueue_attempts: int = 0
     last_error: str | None = Field(default=None, sa_column=Column(Text))
     created_at: datetime = Field(default_factory=now_utc, sa_column=Column(DateTime(timezone=True), nullable=False))

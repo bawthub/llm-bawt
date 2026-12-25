@@ -27,6 +27,7 @@ import time
 import warnings
 from collections.abc import AsyncIterable
 
+from agent_bridge.computer_lock import CLAUDE_TOOLS, claude_mcp_servers
 from agent_bridge.events import AgentEventKind
 from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER, MCP_TASK_TURN_CONTEXT_ENV
 from claude_agent_sdk import ClaudeAgentOptions, StreamEvent
@@ -341,14 +342,30 @@ class ClaudeStreamMixin:
         remote_mcp: tuple[str, ...] = (),
         run_id: str | None = None,
         fork_session: bool = False,
+        computer_locked: bool = False,
+        slash_command: bool = False,
     ) -> ClaudeAgentOptions:
-        """Construct per-attempt options with isolated capability and MCP headers."""
+        """Construct per-attempt options with isolated capability and MCP headers.
+
+        ``computer_locked``: this turn may not touch the computer (TASK-4073).
+        ``slash_command``: the message is a CLI command, which a verbatim
+        prompt would not run.
+        """
         # Shell helpers resolve Git attribution using this opaque bearer. The SDK
         # merges env over os.environ, so an absent capability must explicitly
         # clear any inherited value. Never mutate the caller's reusable sdk_env.
         sdk_env = dict(sdk_env)
         sdk_env[MCP_TASK_TURN_CONTEXT_ENV] = task_turn_capability or ""
         mcp_servers = copy.deepcopy(self._mcp_servers) if self._mcp_servers else {}
+        lock_options: dict = {}
+        if computer_locked:
+            mcp_servers = claude_mcp_servers(mcp_servers)
+            lock_options = {
+                "tools": list(CLAUDE_TOOLS),
+                "strict_mcp_config": True,  # no servers from the CLI's own files
+                # Otherwise the CLI reads the file behind any "@/path" in a message.
+                "verbatim_prompts": not slash_command,
+            }
         # TASK-3162: route the browser through the local proxy so the run's
         # Playwright session is closed at teardown (the CLI never closes it).
         playwright = mcp_servers.get("playwright")
@@ -401,7 +418,8 @@ class ClaudeStreamMixin:
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,
-            settings=claude_skill_settings(selection, settings_path),
+            settings=claude_skill_settings(selection, settings_path, shell=not computer_locked),
+            **lock_options,
             effort=bot_effort,
             # Opt into summarized reasoning text. On Opus 4.7+ the
             # thinking display defaults to "omitted" — the model
@@ -772,6 +790,7 @@ class ClaudeStreamMixin:
         tool_arguments_by_id: dict | None = None,
         usage_ledger: SubagentUsage | None = None,
         liveness: WorkerLiveness | None = None,
+        private_session: str | None = None,
     ) -> int:
         """Handle a UserMessage's tool_result blocks (TOOL_END); return ``seq``."""
         # Mirror of the AssistantMessage path: a sub-agent's
@@ -808,7 +827,7 @@ class ClaudeStreamMixin:
                             # Garage may have recovered before TOOL_END, and the
                             # existing UI/history path should still get its image.
                             cached_artifacts = await self._persist_screenshot_artifacts(
-                                result_content, session_key, block.tool_use_id,
+                                result_content, session_key, block.tool_use_id, private_session,
                             )
                             if tuid:
                                 screenshot_artifacts_by_tool_use_id[tuid] = cached_artifacts

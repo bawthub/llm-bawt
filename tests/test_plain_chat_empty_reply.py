@@ -9,7 +9,7 @@ import pytest
 
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
 
@@ -59,13 +59,13 @@ def _run(monkeypatch, attempts):
 def test_reasoning_only_reply_retries_once_then_records_empty_response(monkeypatch):
     stream_raw, ctx = _run(monkeypatch, [REASONING_ONLY, REASONING_ONLY])
     assert stream_raw.call_count == 2
-    assert ctx.empty_response is True
-    assert not ctx.full_response_holder[0]
+    assert ctx.progress.empty_response is True
+    assert not ctx.progress.text
 
 
 @pytest.mark.parametrize("second", [("Hello!",)])
 def test_reasoning_only_first_attempt_is_retried_invisibly(monkeypatch, second):
     stream_raw, ctx = _run(monkeypatch, [REASONING_ONLY, second])
     assert stream_raw.call_count == 2
-    assert ctx.empty_response is False
-    assert ctx.full_response_holder[0] == "Hello!"
+    assert ctx.progress.empty_response is False
+    assert ctx.progress.text == "Hello!"

@@ -148,6 +148,9 @@ def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
                 "INSERT INTO turn_egress_requests (turn_id, request_id, seq, attempt, body_bytes, body_sha256, "
                 "body_json, body_state, captured_at) VALUES (:t, :t, 1, 1, 1, 'x', 'secret words', 'retained', NOW())"),
                 {"t": turn})
+        for turn in (wiped, kept):
+            conn.execute(text("INSERT INTO media_generations (id, prompt, turn_id) VALUES (:t, 'secret words', :t)"),
+                         {"t": turn})
         for turn, key in ((wiped, "mine"), (wiped, "shared"), (kept, "shared")):
             conn.execute(text(
                 "INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, result_blob_key, "
@@ -169,6 +172,8 @@ def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
         rows = {r.id: r for r in conn.execute(text(
             "SELECT id, message, payload_json, metadata_json FROM inter_bot_deliveries "
             "WHERE target_bot_id = :b"), {"b": chat.bot})}
+        assert conn.execute(text("SELECT id FROM media_generations WHERE id IN (:w, :k)"),
+                            {"w": wiped, "k": kept}).scalars().all() == [kept]
     assert "secret words" not in str(rows[q][1:])
     assert rows[q].payload_json["stream"] is True and rows[q].metadata_json == {"kept": 1}
     assert "secret words" in rows[other].message and "batch_prompt" in rows[other].metadata_json

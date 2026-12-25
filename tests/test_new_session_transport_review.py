@@ -10,7 +10,7 @@ from sqlalchemy import text
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
 from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 # Reuse the execution harness's claim/capability isolation, not live services.
 __all__ = ["_isolate"]

@@ -16,7 +16,8 @@ from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_terminal_finalize import prepare_terminal_content
-from tests.test_nonstream_turn_execution import _isolate, _service
+from tests.support.turn_service import _isolate, _service
+from llm_bawt.service.turn_stream_context import TurnProgress
 
 __all__ = ["_isolate"]
 
@@ -362,23 +363,23 @@ def test_resolve_turn_usage_recovers_partial_backend_result(monkeypatch) -> None
 
 def test_stream_persists_on_client_disconnect() -> None:
     cancel_event = threading.Event()
-    full_response_holder = [""]
+    progress = TurnProgress()
 
     cancelled = consume_stream_chunks(
         iter(["hello", " ", "world"]),
         cancel_event=cancel_event,
         loop=_ClosedLoop(),
         chunk_queue=asyncio.Queue(),
-        full_response_holder=full_response_holder,
+        progress=progress,
     )
 
     assert cancelled is False
-    assert full_response_holder[0] == "hello world"
+    assert progress.text == "hello world"
 
 
 def test_stream_persists_on_cancellation() -> None:
     cancel_event = threading.Event()
-    full_response_holder = [""]
+    progress = TurnProgress()
 
     def _iter_chunks():
         yield "a"
@@ -391,11 +392,11 @@ def test_stream_persists_on_cancellation() -> None:
         cancel_event=cancel_event,
         loop=_CapturingLoop(),
         chunk_queue=asyncio.Queue(),
-        full_response_holder=full_response_holder,
+        progress=progress,
     )
 
     assert cancelled is True
-    assert full_response_holder[0] == "abc"
+    assert progress.text == "abc"
 
 
 def test_agent_client_keeps_partial_result_when_stream_raises() -> None:
@@ -431,15 +432,15 @@ def test_agent_client_keeps_partial_result_when_stream_raises() -> None:
 
 def test_stream_accumulates_only_str_chunks() -> None:
     cancel_event = threading.Event()
-    full_response_holder = [""]
+    progress = TurnProgress()
 
     cancelled = consume_stream_chunks(
         iter(["hello", {"event": "tool_call", "name": "search"}, " world"]),
         cancel_event=cancel_event,
         loop=_CapturingLoop(),
         chunk_queue=asyncio.Queue(),
-        full_response_holder=full_response_holder,
+        progress=progress,
     )
 
     assert cancelled is False
-    assert full_response_holder[0] == "hello world"
+    assert progress.text == "hello world"

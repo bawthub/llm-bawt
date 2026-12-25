@@ -21,6 +21,7 @@ from ..default_user import default_user_id, request_user_id
 from ..delivery.gate_steer_escalation import SendNow
 from ..message_authorship import AuthorReference
 from ..prompts.text import prompt_text
+from ..statuses import TURN_RUNNING
 from .logging import get_service_logger
 
 if TYPE_CHECKING:
@@ -243,7 +244,7 @@ async def steer_active_turn(
         is_compact_command(getattr(turn, "user_prompt", None)) or is_compact_command(request.message)
     )
     if not maintenance and not steer_request_id and (
-        turn.ended_at is not None or turn.status not in ("streaming", "pending")
+        turn.ended_at is not None or turn.status not in TURN_RUNNING
     ):
         raise HTTPException(status_code=409, detail="Turn is no longer active")
     turn = copy(turn)  # immutable comparison snapshot across awaited preparation

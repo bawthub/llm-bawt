@@ -1,10 +1,14 @@
-# Test suites (TASK-1189)
+# Test suites
 
 Use the Make targets below on a Unix runner with Python 3.12+, `uv`, and Docker
 (for PostgreSQL). `make` and CI invoke the same `scripts/test_suite.py` runner.
 It rejects concurrent suites on the same host and exits nonzero on failed
 selection, missing PostgreSQL suites, PostgreSQL/local skips, or a slow unit.
 Do not use `pytest -m ""`: that bypasses the external-target boundary.
+
+Tests never touch the live database. The SQL suites start their own disposable
+PostgreSQL; never point them, or a migration you are trying out, at the database
+your install runs on.
 
 ### Bridge shells and the shared environment
 
@@ -24,47 +28,33 @@ shell interpreter. No dependency installation is performed by the hook.
 
 | Command | Selection | Requirements |
 | --- | --- | --- |
-| `make test` | Hermetic unit tests; **setup + call + teardown <1 s** per case, <1.5 s for `real_process` cases (`LLM_BAWT_UNIT_TIME_BUDGET_SECONDS`, `LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS`, see below) | Python only |
+| `make test` | Hermetic unit tests, zero skips; lists the slowest cases | Python only |
 | `make test-pg-acceptance` | All manifest-listed private SQL tests, zero skips | Docker with pinned pgvector image |
 | `make test-offline-integration` | Real local HTTP/thread lifecycle and real SDK wire integration, zero skips | Loopback/in-memory transport |
 | `make test-sdk-probe` | Optional installed SDK subprocess against fake localhost upstream, zero skips | Installed SDK CLI; never operational bot/provider |
 | `make test-integration` | Private SQL, then local HTTP/thread tests | Docker + loopback |
-| `make test-all` | **Every offline test exactly once**: unit, SQL, local | Docker + loopback |
+| `make test-all` | **Every offline test exactly once**: unit, SQL, local | Docker + loopback, plus the maintainer's private word list; without that list it stops before any test |
+| `make test-offline` | The same suites without the word-list check and the `host_only` tests: **use this on a fresh clone** | Docker + loopback |
 | `make test-cov` | Hermetic coverage (not a latency gate) | Python only |
 | `make test-profile` | Detailed hermetic setup/call/teardown timings | Python only |
 | `make test-target NODES=tests/test_file.py::test_name` | Explicit offline target, no skips | Relevant private fixtures |
+| `make test-rules` | Tests that read the whole repo (`RULE_CHECKS` in `tests/suite_manifest.py`; add new ones there). Every focused ops run also runs them and shows a failure as a warning | Private PostgreSQL |
 | `make test-snapshot PATCHES="…"` | `test-all` (or `test-target` with `NODES`) on exactly BASE + patches in a throwaway worktree | Test host only; see below |
 | `make test-stress [STRESS_BASE=origin/master] [REPEAT=10] [FILES="…"]` | Optional diagnostic: test files added or modified since `STRESS_BASE` forked, `REPEAT` times under CI's conditions | Linux, 2+ CPUs; see below |
 | `make gate REV=<sha> AUTHOR=<bot>` / `make gate-receipt REV=<sha>` | The llm-bawt SHIP gate (`test-all` on exactly `REV`) / its newest receipt | Test host only; see below |
 | `make test-sweep` | One round of every offline test under CI's conditions | Docker + loopback |
 | `make test-service` / `make test-paid` | **Refuse** until a disposable service/DB and credential scope are provisioned and verified | Never run against live :8642 |
 
-## Unit time budget (TASK-1312)
+## Slow and hung tests (TASK-4173)
 
-Every unit case must finish setup + call + teardown within the budget, 1 s by
-default, or the run fails. That default is the standard every commit meets on
-echo through `make test-snapshot` before it is pushed. GitHub's hosted runner
-has fewer, slower cores, cold caches and a virtual disk, so cases that take
-0.8 s here by fixed waits exceed 1 s there with no regression;
-`.github/workflows/tests.yml` sets `LLM_BAWT_UNIT_TIME_BUDGET_SECONDS=3` so CI
-still fails on hangs and new sleeps without failing on runner noise. The value
-must be a number in (0, 60]; anything else fails closed. Keep echo at the
-default.
+A test that passes never fails the run for being slow: how long it takes
+depends on what else the machine is doing. The unit suite lists its ten slowest
+phases over 1 s for information. The limit that does fail a run is for hangs
+(`tests/hang_watchdog.py`, limits in `pyproject.toml`): a test still running
+after 60 s prints every thread's stack, and after 5 minutes its process ends
+and the test is reported failed by name.
 
-Cases marked `@pytest.mark.real_process(reason=...)` spawn a real binary
-(bash, node, git), whose cold start on the hosted runner is outside the test's
-control: a node launcher that takes 0.1 s on echo once took 3.3 s there. They
-are judged on their own budget, `LLM_BAWT_REAL_PROCESS_TIME_BUDGET_SECONDS`:
-1.5 s by default (about twice the slowest such case on echo) and 7 s in CI
-(about twice the slowest seen there). It is enforced like the unit budget, and
-the failure names which budget tripped. Every gated run prints its slowest
-real_process case, so the CI value can be revisited from its own logs.
-A case that passes but breaches its budget (unit or real_process) is run once
-more and judged on the faster run (TASK-1650). A hang, a new sleep or a real
-slowdown repeats and still fails. A one-off runner stall doesn't (a launcher
-whose CI worst case is under 1.5 s once took 8.06 s). The retry never changes
-the outcome, only the duration the budget sees, and the log names each re-timed
-case with both durations. Fixtures that need a file-backed SQLite engine use
+Fixtures that need a file-backed SQLite engine use
 `tests/sqlite_support.py::fast_sqlite_engine`, which turns off per-commit fsync
 (`PRAGMA synchronous = OFF`); that is the dominant cost of such fixtures on a
 virtual disk and no test relies on durability across a power loss.
@@ -76,7 +66,7 @@ GitHub's 4-vCPU runner. `make test-stress` reruns the tests a push adds or
 changes the way CI runs them: this process, its pytest workers and the private
 PostgreSQL container pinned to 2 CPUs (the container through
 `docker run --cpuset-cpus`, from `LLM_BAWT_TEST_PG_CPUSET`), with CI's worker
-count and unit budget read from the `make test-all` step's `env` in
+count read from the `make test-all` step's `env` in
 `.github/workflows/tests.yml`, so the two can't drift. Each changed file runs in
 the partition and with the flags `make test-all` gives it; a changed
 integration test that isn't in a gate suite fails the step. Any failure in any
@@ -150,9 +140,9 @@ are untouched. A snapshot left by a killed run is removed by the next run.
 
 The required offline gate compares pytest's safe collection with the union of
 three disjoint suites and reports selected counts before executing any test.
-`tests/suite_manifest.py` owns the SQL selectors used by both pytest's
-`--require-pg-acceptance` guard and the runner. Unknown new integration tests
-make the gate fail until assigned to a suite. `service`, `llm_call`, and
+Markers alone decide the suite, so a new test needs no registration: `integration`
+runs on the private PostgreSQL cluster, `integration` plus `offline_integration`
+runs without one, and anything else is a unit test. `service`, `llm_call`, and
 `external` are excluded; optional `sdk_probe` cases run with `make test-sdk-probe`
 using fake local providers and never run implicitly. The unit gate now requires
 zero skips; its former ten skips were opt-in SDK probes misclassified as units.

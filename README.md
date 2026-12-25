@@ -9,7 +9,7 @@ The public site describes BawtHub as "one conversation, every device." This repo
 - Persistent bot threads shared across BawtHub web, voice, and CLI
 - Bot profiles stored in Postgres, including prompts, voices, tool access, and default models
 - OpenAI-compatible chat streaming at `POST /v1/chat/completions`
-- Per-bot history, summaries, semantic memory, and user/bot profiles
+- Per-bot history, summaries, memory, and user/bot profiles
 - Agent backends for Claude Code and Codex
 - Task submission/status APIs used by the BawtHub agent dashboard
 - Media upload/storage routes for chat attachments and generated assets
@@ -26,7 +26,7 @@ BawtHub surfaces
               |- chat streaming + tool loop
               |- bot profiles + model catalog
               |- history + summarization
-              |- semantic memory + profile storage
+              |- memory + profile storage
               |- tasks + turn logs + media
               `- OpenAI-compatible API
 
@@ -36,10 +36,12 @@ BawtHub surfaces
               `- task/self-recap tools
 
         -> optional bridges
-              `- claude-code-bridge (Anthropic and proxy-routed providers)
+              `- claude-code-bridge (Claude Code and Codex agents, all providers)
+
+        -> ops-reconciler (runs approved service operations)
 
         -> backing services
-              |- PostgreSQL + pgvector
+              |- PostgreSQL
               |- Redis
               |- local-model-bridge
               `- Crawl4AI / Playwright MCP / provider APIs
@@ -57,12 +59,15 @@ The MCP server on port `8001` exposes memory/history/profile/task tools to agent
 
 ### Bridges
 
-- `claude-code-bridge` runs Claude Agent SDK bots, including GPT bots through its Anthropic-compatible proxy. The harness does not determine the model provider.
-- The separate `codex-bridge` mansion service is retired. The legacy native backend remains in source for compatibility and rollback; it is not required for GPT bots. See [retirement and rollback](docs/CODEX_BRIDGE.md#service-retirement-and-rollback).
+- `claude-code-bridge` runs Claude Agent SDK bots, including GPT bots through its Anthropic-compatible proxy. It also starts the native Codex agent (`src/codex_bridge/`) as a child process, so both harnesses live in one container. The harness does not determine the model provider. See [CLAUDE_CODE_BRIDGE.md](docs/CLAUDE_CODE_BRIDGE.md) and [CODEX_BRIDGE.md](docs/CODEX_BRIDGE.md).
+
+### Ops service
+
+`ops-reconciler` is a separate container and the only Compose service that holds the Docker socket. It runs approved restarts, deployments and test runs; the app only prepares them. See [OPERATIONS_RUNNER.md](docs/OPERATIONS_RUNNER.md).
 
 ### Storage
 
-- PostgreSQL + `pgvector` store bot profiles, message history, summaries, memories, turn logs, tasks, and entity profiles.
+- PostgreSQL stores bot profiles, message history, summaries, memories, turn logs, tasks, and entity profiles. The app upgrades its schema at startup (`migrations/`).
 - Redis carries bridge command/event traffic.
 - `local-model-bridge` serves embeddings and optional local inference.
 
@@ -78,138 +83,79 @@ These are the endpoints BawtHub depends on most:
   remain as a guarded compatibility surface during cutover.
 - `GET /v1/bots` and `/v1/bots/{slug}/profile` — bot registry and config
 - `GET /v1/history`, `/v1/history/around`, `POST /v1/history/search_all` — thread history and message search
-- `GET/POST /v1/memory/*` — semantic memory operations
+- `GET/POST /v1/memory/*` — memory operations
 - `GET/PATCH /v1/profiles/*` — user and bot profiles
 - `POST /v1/tasks` and `GET /v1/tasks/{task_id}` — agent task pipeline entrypoints
 - `GET /health` — service health
 
-## Quick Start
+## Install
 
-### Docker stack
+To run BawtHub, use its installer. It sets up this service, the web app, a database and the secrets, on a computer with or without a GPU:
 
-This is the closest match to how BawtHub uses the repo.
+```bash
+curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash
+```
+
+See [Installing, updating and removing](https://github.com/bawthub/bawthub/blob/main/docs/INSTALL.md). The Compose files in this repo belong to the project's own source installation. They expect its database, secret files, skills checkout and NVIDIA GPU, so they are not a way to try BawtHub.
+
+For a source installation, copy `.env.docker` to `.env` and fill in your values. It turns login checks on and publishes the API (8642) and the bot tool server (8001) on this computer only. Keep those lines: without them both ports are open to your whole network with no login. See [API authentication](docs/API_AUTH.md).
+
+API keys and logins are connected in Settings → Providers and stored encrypted in the database. A provider with no stored key may still use an older environment variable such as `ZAI_API_KEY`, and logs a warning when it does. The remaining settings and their defaults are in [.env.docker](.env.docker).
+
+## Develop
 
 ```bash
 git clone https://github.com/bawthub/llm-bawt.git
 cd llm-bawt
-
-# Create .env manually in the repo root.
-make up
+make dev           # sync .venv (needs uv and Python 3.12+)
+make test          # unit tests, no services needed
+make test-offline  # complete offline suite, needs Docker
+make lint
 ```
 
-Important compose services:
+`make test-offline` is the whole suite for an outside contributor. `make test-all` adds a check against the maintainers' private word list and stops without it. See [docs/TESTING.md](docs/TESTING.md) for targeted runs, private PostgreSQL and the safety rules.
 
-- `app` — FastAPI service + MCP server
-- `redis` — bridge transport
-- `claude-code-bridge`
-- `local-model-bridge`
-- `crawl4ai`
-- `playwright-mcp`
-
-Useful commands:
+To run the service from a checkout, give it a PostgreSQL database with the [pgvector](https://github.com/pgvector/pgvector) extension available, and Redis, in `.env` (or `~/.config/llm-bawt/.env`), then:
 
 ```bash
-make up
-make docker-dev
-make logs
-make restart-app
-make docker-status
-```
-
-### Local development
-
-```bash
-git clone https://github.com/bawthub/llm-bawt.git
-cd llm-bawt
-make dev
 ./server.sh start --dev --stdout
 ```
-
-Useful commands:
-
-```bash
-make dev
-make test
-make test-all  # complete offline suite (requires Docker)
-make typecheck
-make lint
-
-See [test-suite commands and safety rules](docs/TESTING.md) for private
-PostgreSQL, profiling, targeted cases, and external/paid gates.
-```
-
-## Required Configuration
-
-There is no checked-in `.env.example` right now. Create `.env` in the repo root for Docker, or `~/.config/llm-bawt/.env` for local CLI/service use.
-
-Minimum practical config for the BawtHub stack:
-
-```bash
-LLM_BAWT_DEFAULT_USER=nick
-LLM_BAWT_DEFAULT_BOT=nova
-
-LLM_BAWT_POSTGRES_HOST=your-postgres-host
-LLM_BAWT_POSTGRES_PORT=5432
-LLM_BAWT_POSTGRES_USER=llm_bawt
-LLM_BAWT_POSTGRES_PASSWORD=your-password
-LLM_BAWT_POSTGRES_DATABASE=llm_bawt
-
-REDIS_URL=redis://redis:6379/0
-LOCAL_MODEL_EMBED_URL=http://local-model-bridge:8684
-
-OPENAI_API_KEY=...
-# or / and
-LLM_BAWT_XAI_API_KEY=...
-```
-
-Notes:
-
-- PostgreSQL must have the `vector` extension enabled.
-- Bot profiles and model definitions are DB-backed now; YAML is legacy.
-- Redis is required if you are using agent bridges.
-- `LOCAL_MODEL_EMBED_URL` is the current embedding path; embeddings are no longer loaded in-process by the app.
 
 ## Repo Map
 
 ```text
 src/llm_bawt/
-  service/         FastAPI app, chat streaming, routes, tasks, usage
-  mcp_server/      MCP server and tool implementations
-  memory/          pgvector memory, extraction, consolidation, summaries
-  media/           attachment/media storage and generation helpers
-  profiles.py      entity profile management
-  runtime_settings.py
-                   bot profile persistence and cleanup helpers
-  bots.py          runtime bot resolution from DB-backed profiles
-  model_catalog.py model catalog and alias handling
-  search/          web search providers
-  integrations/    Home Assistant, nextcloud, web fetch, provider links
+  service/         FastAPI app: chat streaming, routes, usage, background jobs
+  mcp_server/      MCP server and its tools
+  ops/             service operations; runs in its own container
+  agent_backends/  the app's side of the agent bridges
+  sessions/        threads and their persistence
+  memory/          messages, summaries, memories
+  media/           attachments, generated media, storage backends
+  task_chain/      keeps assigned cards moving
+  integrations/    Home Assistant, mail, notes and other providers
+  utils/           config, database engines, shared helpers
 
-src/agent_bridge/          shared bridge transport/runtime pieces
-src/claude_code_bridge/    Claude Code bridge + proxy path
-src/codex_bridge/          legacy native Codex backend (no mansion service)
-src/local_model_bridge/    embeddings + local inference service
+src/agent_bridge/          code shared by every bridge
+src/claude_code_bridge/    Claude Code bridge and its model proxy
+src/codex_bridge/          native Codex backend, run by the Claude Code bridge
+src/local_model_bridge/    embeddings and local models
 ```
+
+A route belongs in `service/routes/`, an MCP tool in `mcp_server/`, and the logic both need in its own module below `llm_bawt/`. Bridges talk to the app over Redis and HTTP and share only `agent_bridge/`.
 
 ## BawtHub-Facing Behavior
 
 The important design choice is that the thread does not live in the client. BawtHub surfaces are just views into server-side state held here:
 
 - A phone voice turn and a desktop text turn can hit the same bot thread.
-- A terminal `bh chat -b loopy "status?"` turn can resume the same conversation BawtHub shows in the browser.
+- A terminal `bh chat -b helper "status?"` turn can resume the same conversation BawtHub shows in the browser.
 - Tool calls, summaries, memories, and task progress are stored centrally instead of inside one app session.
 - Bots can hand work to other bots through bridge and MCP tooling while the UI stays attached to the same thread.
 
 ## Additional Docs
 
-- [docs/README.md](docs/README.md)
-- [docs/MCP_SERVER.md](docs/MCP_SERVER.md)
-- [docs/CLAUDE_CODE_BRIDGE.md](docs/CLAUDE_CODE_BRIDGE.md)
-- [docs/CODEX_BRIDGE.md](docs/CODEX_BRIDGE.md) — legacy implementation and rollback
-- [docs/INTER_BOT_COMMUNICATION.md](docs/INTER_BOT_COMMUNICATION.md)
-- [docs/BACKGROUND_SCHEDULER.md](docs/BACKGROUND_SCHEDULER.md)
-- [docs/approval-policies.md](docs/approval-policies.md)
-- [docs/usage-endpoint.md](docs/usage-endpoint.md)
+See the [docs index](docs/README.md).
 
 ## License
 

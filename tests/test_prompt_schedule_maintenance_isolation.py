@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore
-from llm_bawt.service.scheduled_prompts.timing import PromptTiming
+from llm_bawt.utils.prompt_timing import PromptTiming
 from llm_bawt.service.routes import jobs
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 

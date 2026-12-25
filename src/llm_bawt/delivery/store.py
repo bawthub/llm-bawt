@@ -1,7 +1,8 @@
 """Durable, ordered inter-bot message delivery.
 
 The delivery row is the canonical outbox record.  Normal chat turns remain the
-execution mechanism: the dispatcher claims one FIFO head per target, invokes the
+execution mechanism: the dispatcher claims one row per target at a time (order:
+:func:`~llm_bawt.delivery.preclaim.head_candidate`), invokes the
 usual ``BackgroundService.chat_completion`` path, and correlates that turn by a
 stable user-message/turn identity.  PostgreSQL owns durability and arbitration;
 Redis is used only for best-effort lifecycle fanout.
@@ -47,6 +48,7 @@ from .steer_fence import (
 )
 from ..utils.config import Config
 from ..utils.db import get_shared_engine
+from ..statuses import DELIVERY_CLAIMED
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +71,7 @@ def submission_result(
         "when_idle": "Delivery is durable and will start one normal target turn when that bot is idle.",
         "auto": ("Delivery is durable. It steers the target's running turn only if that turn "
                  "is on the same task; otherwise it starts the target's next turn."),
-        "steer_or_idle": "Delivery is durable and will steer an active Claude turn or start one safe idle fallback turn.",
+        "steer_or_idle": "Delivery is durable and will steer a running turn or start one safe idle fallback turn.",
     }
     result = record.to_api(duplicate=duplicate)
     result.update({
@@ -409,14 +411,25 @@ class InterBotDeliveryStore:
         """Dead-letter accepted queued runs outside Redis's recovery horizon."""
         if self.engine is None:
             return []
-        with self.engine.begin() as conn:
-            rows = settle_where(
-                conn, FAILED,
-                "d.status='QUEUED' AND d.transport_accepted_at < now() - interval '7 days'",
-                error=EXPIRED_ACCEPTED_ERROR, reason_code="recovery_window_expired")
-            for row in rows:
-                settle_expired_accepted(conn, row)
-        return [DeliveryRecord.from_mapping(row) for row in rows]
+        expired = "d.status='QUEUED' AND d.transport_accepted_at < now() - interval '7 days'"
+        with self.engine.connect() as conn:
+            ids = conn.execute(sa_text(
+                f"SELECT d.id FROM inter_bot_deliveries d WHERE {expired} ORDER BY d.ordinal")).scalars().all()
+        failed: list[DeliveryRecord] = []
+        for delivery_id in ids:
+            # Each in its own transaction, as in recover_expired: one bad row
+            # must not stop every bot's queue.
+            try:
+                with self.engine.begin() as conn:
+                    rows = settle_where(conn, FAILED, f"d.id=:id AND {expired}", {"id": delivery_id},
+                                        error=EXPIRED_ACCEPTED_ERROR, reason_code="recovery_window_expired")
+                    for row in rows:
+                        settle_expired_accepted(conn, row)
+            except Exception:
+                logger.exception("Couldn't expire delivery %s; the next scan retries it", delivery_id)
+                continue
+            failed.extend(DeliveryRecord.from_mapping(row) for row in rows)
+        return failed
 
     def eligible_targets(self, limit: int = 100) -> list[str]:
         if self.engine is None:
@@ -515,7 +528,7 @@ class InterBotDeliveryStore:
             row = conn.execute(sa_text(
                 "SELECT * FROM inter_bot_deliveries WHERE id=:id FOR UPDATE"
             ), {"id": delivery_id}).mappings().first()
-            if not row or row["claim_token"] != claim_token or row["status"] not in {"STEERING", "DISPATCHING"}:
+            if not row or row["claim_token"] != claim_token or row["status"] not in DELIVERY_CLAIMED:
                 return False
             if (row.get("metadata_json") or {}).get("message_route") and row["transport_accepted_at"] is None:
                 from ..route_dispatch_gate import check_route_claim

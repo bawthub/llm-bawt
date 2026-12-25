@@ -125,7 +125,6 @@ def counting_llm(scope):
 
 def prepare(monkeypatch, service, llm, summarized=True):
     from llm_bawt.service import history_seed
-    from llm_bawt.service.routes import history
 
     seed = Mock(return_value=[])
     monkeypatch.setattr(history_seed, "maybe_build_session_seed", seed)

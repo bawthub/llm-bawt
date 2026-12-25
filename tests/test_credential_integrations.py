@@ -13,9 +13,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlalchemy import text
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.integrations.credential_integrations import (
@@ -23,12 +21,12 @@ from llm_bawt.integrations.credential_integrations import (
     CREDENTIAL_INTEGRATIONS,
     CredentialIntegrations,
 )
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE, FieldSpec, read_connection
 from llm_bawt.providers import crypto
-from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord
+from llm_bawt.providers.base import ConnectionRecord, STATUS_CONNECTED
 from llm_bawt.service.routes import integrations as routes
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.support.stores import settings_store
 
 SECRET = "fixture-secret-do-not-echo"
 VALID = {
@@ -47,11 +45,7 @@ VALID = {
 def store(monkeypatch):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.config = None
-    runtime.engine = engine
+    runtime = settings_store()
     made = object.__new__(IntegrationStore)
     made._store = runtime
     return made
@@ -102,6 +96,16 @@ def test_an_optional_secret_left_blank_still_reads_back(manager, store):
     assert descriptor["connection"]["connected"] is True
     result = read_connection(None, "integration", "moshi", BAWTHUB_READABLE[("integration", "moshi")], store=store)
     assert result is not None and result.meta == {"url": "http://gpu.example:8089"} and result.secret == {}
+
+
+def test_saving_again_keeps_an_optional_secret_the_server_cannot_read(manager, store, monkeypatch):
+    """TASK-4167: a blank box keeps the stored key, readable or not."""
+    manager.configure("moshi", VALID["moshi"])
+    right = crypto._get_fernet
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
+    manager.configure("moshi", {"url": VALID["moshi"]["url"], "api_key": ""})
+    monkeypatch.setattr(crypto, "_get_fernet", right)
+    assert store.load("moshi").secret == {"api_key": SECRET}
 
 
 @pytest.mark.parametrize("integration_id", list(VALID))

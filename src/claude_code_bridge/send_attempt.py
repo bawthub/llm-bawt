@@ -135,7 +135,7 @@ class SendAttempt:
         # de-duplicates AssistantMessage echoes.
         self._usage = turn.live_usage = LiveUsagePublisher(
             self.bridge, turn.request_id, turn.session_key, turn.actual_model, route.model,
-            req.bot_context_window,
+            req.context_window,
             compact_threshold=req.compact_threshold,
             prompt_cache=self._prompt_cache,
             # Requests a failed attempt already made still count toward the
@@ -167,13 +167,13 @@ class SendAttempt:
             use_proxy=turn.route.use_proxy,
             model=turn.route.model,
             subagent_model=req.subagent_model,
-            context_window=req.bot_context_window,
+            context_window=req.context_window,
             compact_threshold=req.compact_threshold,
             responses_transport=req.responses_transport,
             openrouter_provider=req.openrouter_provider,
             local_base_url=req.local_base_url,
-            strict_tools=req.strict_tools,
-            apply_patch=req.apply_patch,
+            strict_tools=req.responses_strict_tools,
+            apply_patch=req.responses_apply_patch,
             force_refresh=force_refresh,
             bot_id=req.bot_slug,
             session_key=turn.session_key,
@@ -221,14 +221,14 @@ class SendAttempt:
             # proxy transport rule: Anthropic server-side WebSearch / WebFetch
             # cannot execute through non-Anthropic upstreams.
             disallowed_tools=effective_disallowed_tools(
-                req.configured_disallowed_tools, use_proxy=turn.route.use_proxy,
+                req.disallowed_tools, use_proxy=turn.route.use_proxy,
             ),
             resume_id=turn.session.resume_id,
             fork_session=turn.session.forking,
             sdk_env=sdk_env,
             settings_path=str(settings_path) if settings_path.exists() else None,
-            bot_effort=req.bot_effort,
-            bot_max_turns=req.bot_max_turns,
+            bot_effort=req.effort,
+            bot_max_turns=req.max_turns,
             can_use_tool_cb=bridge._make_can_use_tool(
                 **ids, seq_holder=seq_holder,
                 question_answer_wait_seconds=req.question_answer_wait_seconds,
@@ -246,18 +246,22 @@ class SendAttempt:
                 task_turn_capability=req.task_turn_capability,
                 remote_mcp=req.remote_mcp,
                 cli_env=sdk_env,
+                computer_locked=req.computer_locked,
             ),
             post_tool_use_cb=bridge._make_post_tool_use_hook(
                 session_key=turn.session_key,
                 worker_liveness=self._workers,
                 remote_mcp=req.remote_mcp,
                 screenshot_artifacts_by_tool_use_id=turn.screenshot_artifacts,
+                private_session=req.private_session,
             ),
             stderr=self._log_stderr,
             task_turn_capability=req.task_turn_capability,
             skill_selection=req.skill_selection,
             remote_mcp=req.remote_mcp,
             run_id=self._browser_key,
+            computer_locked=req.computer_locked,
+            slash_command=self._maintenance,
         )
 
     def _log_stderr(self, line: str) -> None:
@@ -512,6 +516,7 @@ class SendAttempt:
             screenshot_artifacts_by_tool_use_id=turn.screenshot_artifacts,
             usage_ledger=self._subagents,
             liveness=self._workers,
+            private_session=self.req.private_session,
         )
         # The watchdog observed this message before returning it, so
         # active_tools is current.
@@ -525,7 +530,7 @@ class SendAttempt:
         return {
             "actual_model": self.turn.actual_model,
             "model": self.turn.route.model,
-            "bot_context_window": self.req.bot_context_window,
+            "bot_context_window": self.req.context_window,
             "compact_threshold": self.req.compact_threshold,
             "latest_assistant_usage": self._assistant_usage,
             "latest_stream_usage": self._usage.stream_usage,

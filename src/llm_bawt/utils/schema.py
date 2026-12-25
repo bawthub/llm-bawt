@@ -306,8 +306,9 @@ def drop_columns(
     The bootstrap can first run on a hot path, where an ALTER queued behind an
     open transaction would stall every reader of ``table`` queued behind it.
     So the ALTER waits at most ``lock_timeout`` inside a savepoint; on
-    lock_not_available it is skipped (``[]``, a warning) and the next process
-    start tries again. Nothing reads the retired columns, so a late drop is safe.
+    lock_not_available it is skipped (``[]``, a warning). Nothing reads the
+    retired columns, so one left behind is harmless. A migration runs once: one
+    that must not leave any has to check and fail, as ``0004_gates`` does.
     """
     wanted = list(names)
     present = {row[0] for row in conn.execute(text("""
@@ -326,7 +327,7 @@ def drop_indexes(conn: Connection, names: Iterable[str], *, lock_timeout: str = 
     """Drop the retired indexes that still exist; return the DDL run.
 
     Waits for the table's lock like :func:`drop_columns`: a busy table keeps
-    its unused index until a later process start.
+    its unused index.
     """
     ddl: list[str] = []
     for name in names:
@@ -348,7 +349,7 @@ def _run_unless_locked(conn: Connection, statement: str, lock_timeout: str) -> b
         savepoint.rollback()  # also restores lock_timeout
         if getattr(exc.orig, "pgcode", None) != LOCK_NOT_AVAILABLE:
             raise
-        logger.warning("Skipped %r: lock not available within %s; the next start retries", statement, lock_timeout)
+        logger.warning("Skipped %r: lock not available within %s", statement, lock_timeout)
         return False
     savepoint.commit()
     conn.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": previous})

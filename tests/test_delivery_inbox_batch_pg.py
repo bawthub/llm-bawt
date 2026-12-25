@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from tests.test_delivery_claim_gate_pg import _enqueue
-from tests.test_turn_gates_pg import gated  # noqa: F401, F811  (fixture)
+from tests.support.gates import gated  # noqa: F401, F811  (fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

@@ -28,7 +28,7 @@ fracture is the bug the project cured.
 The intent decomposes into **two genuinely independent switches** — this is the
 TASK-518 correction to the earlier "master gate + sub-choice" model:
 
-- **History** — carry raw recent messages (the `regular_messages` bucket).
+- **History** — carry raw recent messages (the `conversation_messages` bucket).
 - **Summaries** — carry rolling session summaries (the `summary_messages` bucket).
 
 **Neither gates the other.** All four combinations are valid and functional:
@@ -135,30 +135,30 @@ llm-bawt must be free to populate it on a non-`/new` turn.
 
 ## 5. The assembler and the handler (the WHAT)
 
-**The assembler:** `HistoryManager.get_context_messages()`
-(`utils/history.py:281`). Returns `system_messages + summary_messages +
-regular_messages` with token budgeting. Both paths call it. Its *sizing* behavior
-(how many messages, how many summaries) is §6.
-
-**The handler:** `HistoryManager.build_context_payload()`
-(`utils/history.py:399`). Signature:
+**The handler:** `HistoryManager.build_context_payload()` (`utils/history.py`) is
+the only way in for both paths. It reads the settings, the current session and
+any `/new` size, then calls the chooser.
 
 ```python
 build_context_payload(*, include_history=True, include_summaries=True,
-                      delivery="inline", max_tokens=0) -> ContextPayload
+                      delivery="inline", max_tokens=0, compaction=None,
+                      seed_size=None, seed_anchor=None) -> ContextPayload
 ```
 
-It calls `get_context_messages()`, then buckets the rows into a `ContextPayload`
-(`system_messages`, `summary_messages`, `tool_result_messages`,
-`regular_messages`), applying **two independent gates**:
+**The chooser:** `select_context()` (`utils/context_selection.py`) decides which
+rows are carried. It touches no database or settings: everything arrives as an
+argument, so a rule change is tested with plain message lists. It returns a
+`ContextPayload` (`system_messages`, `summary_messages`,
+`conversation_messages`), applying **two independent gates**:
 
 - `summary_messages` filled **iff `include_summaries`**
-- `regular_messages` filled **iff `include_history`**
+- `conversation_messages` (user, assistant and tool evidence, in stored order)
+  filled **iff `include_history`**; an inline turn always keeps the message being
+  answered
 
-System/tool-result rows are always separated so either delivery composes its own
-shape. The caller reads the view matching its delivery:
-- chat → `payload.inline_history` (`tool_result + summary + regular`)
-- agent seed → `payload.seed_messages` (`summary + regular`, no system rows)
+The caller reads the view matching its delivery:
+- chat → `payload.inline_history` (summaries + conversation)
+- agent seed → `payload.seed_messages` (the same without any system rows)
 
 ### How the two callers derive the flags
 
@@ -172,7 +172,7 @@ include_history    = include_history    and continuity
 include_summaries  = include_summaries  and continuity and self._include_summaries
 ```
 
-**Agent seed** (`service/routes/history.py::build_context_seed`, ~L1707):
+**Agent seed** (`service/routes/history_seed.py::build_context_seed`):
 `maybe_build_session_seed` already decided we should seed (mirror on), so it just
 decodes scope into the two flags and passes them through. `delivery="seed"` drops
 system rows.
@@ -182,30 +182,23 @@ system rows.
 ## 6. Sizing knobs — *how much* history and *how many* summaries
 
 The four-value scope decides **which buckets**; these settings decide **how big**
-each bucket is. All resolve **runtime_setting (bot → global) → `Config` (.env) →
-declared default**. `Config` fields live in `utils/config.py`; per-bot overrides
-are read via `HistoryManager`'s `settings_getter`.
+each bucket is. They resolve bot → global → declared default
+(`setting_definitions.py`) through `HistoryManager`'s `settings_getter`.
 
-### Recent-message sizing (the `regular_messages` bucket)
+| knob | key | default | effect |
+|---|---|---|---|
+| Raw history | `history_tokens` | `12000` | Most raw history carried, newest first. |
+| Raw age | `history_max_age_hours` | `0` = no limit | Drops older raw rows; summaries are unaffected. |
+| Summaries | `summary_count` | `5` | Most summaries carried, newest first; `0` = none. |
+| Compact summaries | `compact_context` | `True` | Drops headers, labels and empty sections from the copy sent to the model. Storage keeps the full summary. |
 
-| knob | runtime key | `Config` field | default | effect |
-|---|---|---|---|---|
-| Token budget | `max_context_tokens` | `MAX_CONTEXT_TOKENS` | `0` = auto | Total prompt token budget. `0` → auto = `model_ctx_window − max_output_tokens` (`core/base.py`). Trims oldest-first to fit. |
-| Message-count cap | `max_context_messages` | `MAX_CONTEXT_MESSAGES` | `0` = no cap | Hard cap on # raw messages before token trimming. Keeps the newest N (`utils/history.py:~322`). |
-| Protected recent turns | `memory_protected_recent_turns` | `MEMORY_PROTECTED_RECENT_TURNS` | `3` (= last 6 msgs) | Last N user+assistant turns are shielded from eviction when the budget is tight. |
-
-**Trim order in `get_context_messages(max_tokens=…)`:** (1) apply
-`max_context_messages` count cap → keep newest N; (2) if `max_tokens > 0`: system
-rows always kept, protect last `N×2` recent messages, fill summaries oldest-first
-(capped by `summarization_max_in_context`), then fill remaining budget with
-droppable messages newest-first. `max_tokens = 0` → no budget, return everything.
-
-### Summary sizing (the `summary_messages` bucket)
-
-| knob | runtime key | `Config` field | default | effect |
-|---|---|---|---|---|
-| Max summaries in context | `summarization_max_in_context` | `SUMMARIZATION_MAX_IN_CONTEXT` | `5` | Cap on # past-session summaries injected. |
-| Compact summaries | `summarization_compact_context` | `SUMMARIZATION_COMPACT_CONTEXT` | `True` | Strip the `[HISTORICAL SUMMARY]` header, section labels, and empty Tone/Open Loops lines; flatten Key Details onto one line. **Savings are modest (~5–10% on a typical structured summary, not "half")** — the Summary + Key Details *prose* dominates the byte count and survives near-verbatim. **Context-only** — storage keeps the full summary (`_compact_summary_content`, `utils/history.py:~229`). |
+**Fill order within the prompt budget:** the system prompt (inline only; alone
+over budget it raises `ContextBudgetError`), then raw history, then summaries in
+what is left. The newest complete turn is kept even past `history_tokens`. When
+raw history leaves room, the newest summaries are swapped for the messages they
+cover. A chat turn's compaction window lets the current session grow past
+`history_tokens` up to its threshold; a `/new 1h` or `/new 30k` size replaces the
+raw limits. `max_tokens=0` means no budget.
 
 ### Summary *generation* triggers (when a summary is even created)
 
@@ -220,16 +213,14 @@ but they determine how many summary rows *exist* to be pulled.
 
 **Mental model:** `SUMMARIZATION_TRIGGER_TOKENS` sets how far back raw messages
 survive before folding; sessions are cut at `session_gap_seconds` boundaries and
-must clear `min_messages_per_session` to fold; at assembly time up to
-`summarization_max_in_context` of those folded summaries are injected (compacted
-if `compact_context`), and raw recent messages fill the rest of
-`max_context_tokens` with the last `memory_protected_recent_turns` shielded.
+must clear `min_messages_per_session` to fold; at assembly time raw messages fill
+first and up to `summary_count` folded summaries take what is left.
 
 ---
 
 ## 7. The seed trigger (agent WHEN gate)
 
-`service/routes/history.py::maybe_build_session_seed()` (~L1801) is the single
+`service/routes/history_seed.py::maybe_build_session_seed()` is the single
 shared decision point for both dispatch paths (streaming `chat_streaming.py` +
 non-streaming `background_service.py`) — unified in TASK-501 so they can't drift.
 It returns `inject_messages` (a list of `{role, content, timestamp}`) or `None`.
@@ -253,9 +244,8 @@ on warm agent turns** — by design; the transcript already holds it.
 - `/new`: resets the session, calls `_seed_new_session(injected=inject_messages)`.
 - Cold start (`resume_id is None`): calls `_seed_new_session(injected=…)`.
 - `_seed_new_session` (~L827): if `injected` present → seed from it directly; else
-  fall back to the legacy `_fetch_context_seed` HTTP callback (TASK-501 Phase 1
-  keeps the fallback until app-side inject is proven fleet-wide; Phase 2 removes
-  it).
+  nothing is seeded. The app is the only seed authority; the bridge has no
+  fallback of its own.
 - Writes a synthetic transcript (user entry carrying the flattened context +
   assistant ack, `model:"<synthetic>"`), mints a session uuid, persists it, then
   `resume=` on the first real turn. Transcript-safety rules (parentUuid chain
@@ -279,7 +269,7 @@ on warm agent turns** — by design; the transcript already holds it.
 | Hardcoded prompt fragments → registry | TASK-490 | ✅ shipped |
 | Typed setting registry + `applies_to` | TASK-491 | ✅ shipped |
 | `session_memory_continuity` unifies the two legacy flags | TASK-492 | ✅ shipped |
-| `inject_messages` dispatch primitive; `maybe_build_session_seed` shared trigger | TASK-501 | ✅ shipped (legacy callback fallback still present) |
+| `inject_messages` dispatch primitive; `maybe_build_session_seed` shared trigger | TASK-501 | ✅ shipped |
 | `build_context_payload` shared handler + `history_scope` + composer UI | TASK-493 | ✅ landed (REVIEW) |
 | Typed-registry config schema endpoint (`GET /v1/config/schema`) | TASK-507 | ✅ landed (REVIEW) |
 | Bridge de-policy (remove `_get_seed_setting`) | TASK-508 | ✅ landed (REVIEW) |
@@ -299,11 +289,11 @@ describe it as "the agent switch" anymore).
 
 | what | where |
 |---|---|
-| The assembler (sizing/trim) | `utils/history.py::get_context_messages` (L281) |
-| Scope decoder (2 bits) | `utils/history.py::scope_flags` (L77) |
-| The shared handler | `utils/history.py::build_context_payload` (L399) |
+| The chooser (sizing/trim) | `utils/context_selection.py::select_context` |
+| Scope decoder (2 bits) | `utils/history.py::scope_flags` |
+| The shared handler | `utils/history.py::build_context_payload` |
 | Chat flag derivation + call | `core/base.py` (~L964-981) |
-| Agent seed builder | `service/routes/history.py::build_context_seed` (L1707) |
+| Agent seed builder | `service/routes/history_seed.py::build_context_seed` |
 | Agent seed trigger (WHEN gate) | `service/routes/history.py::maybe_build_session_seed` (L1801) |
 | Chat delivery flag (`_include_summaries`) | `service/chat_streaming.py`, `service/background_service.py` (~L316) |
 | Setting definitions + defaults | `setting_definitions.py`, `utils/config.py`, `runtime_settings.py`, `config_resolver.py` |

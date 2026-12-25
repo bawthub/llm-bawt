@@ -17,6 +17,14 @@ Each bot's composer text is `useChatUiStore.byBot[bot].draft` (`useChatDraft`). 
 | Gate notice | `chat/stream/gateNotice.ts` | Sets the draft, clears it only if unchanged | Exact-match compare |
 | Call speech | `useVoiceCallEngine.ts` → `voiceCallControls.liveUserText`, `callComposer.ts` | Not the draft until Edit. Live words and the review card show on the call bar on every page, and the call server sends each utterance (after `pending_submit` review when review seconds > 0). | Server-owned until Edit. Cancel drops it. Edit (`PendingReview` → `callComposerEdit`) cancels the pending send, appends the text to the call bot's draft once and opens that chat. Until the draft is sent or cleared or the call ends, later utterances append to the same draft (the server copy is cancelled) and the bar shows "Adding what you say to your draft" with Open, Clear and Send. |
 
+## Send on a keyword
+
+Off by default, saved per browser (`callSendOnKeyword`, `callSendKeyword`). On, a pause never sends: `UtteranceReview._hold` keeps the words in `review` with no countdown until they end in the keyword or the caller presses Send now.
+
+- **Matching** has two versions; in both the keyword counts only as the last words ("send it to John" and "and send it" don't send). The call's `take_send_keyword` (`bawthub/send_keyword.py`) forgives small mishearings and needs no sentence break before the keyword, except after words like "and" or "to". `takeEndKeyword` (`spokenKeyword.ts`, for queued-message edits and drafts after Edit) is stricter: exact words, as their own sentence.
+- **Unsent words** (`callUnsentWords.ts`): hang-up, a dropped call or a reload puts them in the bot's message box once. A private conversation is never saved across a reload.
+- **Paused:** only Send now sends. If the keyword was said while paused, turning auto-reply back on sends the message.
+
 ## Known hazards
 
 - **Two owners of one utterance.** Never let the call server and the composer both hold the same words. If the call text is mirrored into the draft, the server will still send its copy, and any mismatch in clean-up leaves a second copy in the draft. That was the TASK-2990 regression (reverted): the clean-up compared the whole draft to what it last wrote, so any other change skipped it, and the next utterance appended to stale words.

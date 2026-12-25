@@ -12,6 +12,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from .base import GenerationResult, MediaClient, resolve_media_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
+from llm_bawt.utils.public_http import UNCOMPRESSED, async_public_transport, refuse_compressed
 
 logger = logging.getLogger(__name__)
 
@@ -161,18 +162,20 @@ class OpenAIImageClient(MediaClient):
             raise ValueError("source_image must be a data: URL or an absolute http(s) URL")
         # A separate client with no provider auth or default headers, so the
         # API key never reaches the reference host; redirects are not followed.
+        # Public hosts only, so a picture can't be read off the home network.
         async with httpx.AsyncClient(
-            verify=shared_tls(),
+            transport=async_public_transport(), headers=UNCOMPRESSED,
             timeout=SOURCE_IMAGE_TIMEOUT, follow_redirects=False
         ) as client:
             async with client.stream("GET", source_image) as response:
                 response.raise_for_status()
+                refuse_compressed(response)
                 declared = response.headers.get("content-length")
                 if declared and declared.isdigit() and int(declared) > SOURCE_IMAGE_MAX_BYTES:
                     raise ValueError("source_image is larger than the reference image limit")
                 chunks: list[bytes] = []
                 size = 0
-                async for chunk in response.aiter_bytes():
+                async for chunk in response.aiter_raw():
                     size += len(chunk)
                     if size > SOURCE_IMAGE_MAX_BYTES:
                         raise ValueError("source_image is larger than the reference image limit")

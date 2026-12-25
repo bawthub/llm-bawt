@@ -14,8 +14,6 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "The system prompt of a direct model call that brings none of its own."),
     "memory.guidance_draft": ("Guidance Document Drafter", "memory", (),
         "System prompt of the job that keeps each person's guidance document. Its JSON shape is checked by code."),
-    "companion.moments.system": ("Companion Moments System", "memory", (),
-        "System prompt of the companion moments job; companion.moments.extract is its request."),
     "media.caption": ("Image Caption", "media", (), "Asks for the short description kept with an image."),
     "media.vision_check": ("Image Reading Check", "media", (),
         "Asks a model to read the number 7294 from a test picture; the reply must contain that number."),
@@ -44,8 +42,7 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "Opens the turn a secondary model runs after the primary hit its usage limit."),
     "chat.quota_fallback_digest": ("Usage Limit Digest", "chat", (),
         "Opens the list of turns the secondary model handled, for the primary model."),
-    "companion.story_heading": ("Companion: Story So Far Heading", "chat", (), "Heading above a companion's older digests."),
-    "companion.recall_heading": ("Companion: Remembered Heading", "chat", (), "Heading above a companion's remembered moments."),
+    "companion.recall_heading": ("Companion: Remembered Heading", "chat", (), "Heading above what a chat bot remembers about the person."),
     # Tool use by chat bots
     "tools.native_rules": ("Tool Rules", "tools", ("tool_names", "safety_rule"),
         "Tool rules for models with native tool calls. {home_rules} is tools.home_assistant_rules when the bot has "

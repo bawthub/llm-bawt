@@ -626,3 +626,20 @@ def test_a_read_of_a_private_bot_is_refused(rig):
     result = json.loads(asyncio.run(tools.bots_profile_patch(bot_id=HIDDEN)))
 
     assert result == {"error": "access_denied", "message": "no such editable bot"}
+
+
+@pytest.mark.parametrize("avatar, locked, refused", [
+    ("http://192.0.2.7/relay/0?turn=off", True, True),
+    (" https://example.test/a.png", True, True),
+    ("http://192.0.2.7/a.png", False, False),
+    ("📄", True, False),
+    ("data:image/png;base64,AAAA", True, False),
+    (None, True, False),
+])
+def test_a_locked_bot_cant_have_the_app_fetch_an_avatar(rig, monkeypatch, avatar, locked, refused):
+    """TASK-4073: the app requests a web avatar from the home network."""
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: locked)
+    rig.app.profile["avatar"] = "🤖"
+    result = _call(changes={"avatar": avatar})
+    assert (result.get("error") == "computer_access_off") is refused
+    assert bool(rig.app.writes) is not refused

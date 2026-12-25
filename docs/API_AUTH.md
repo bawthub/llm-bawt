@@ -18,12 +18,14 @@ The global runtime setting `api_auth_mode` is `off`, `log` or `enforce`.
 
 - The setting is read through a 5 s cache. `LLM_BAWT_API_AUTH_MODE` is only the
   default when the store has no row.
-- **The default is `off`**, and Compose publishes :8642 and :8001 on every
-  network interface. The BawtHub installer sets `enforce` and loopback ports for
-  a new install; a stack started from this repo's `docker-compose.yml` does
-  not. Put `LLM_BAWT_API_AUTH_MODE=enforce` and `LLM_BAWT_MCP_AUTH_MODE=enforce`
-  in `.env` before the first start unless the network is trusted. The app logs a
-  warning while either is off.
+- **New installs enforce, on loopback ports.** The BawtHub installer sets that,
+  and so does `.env.docker`, the template a stack started from this repo's
+  `docker-compose.yml` copies to `.env` (`APP_PUBLISH_PREFIX`,
+  `LLM_BAWT_API_AUTH_MODE`, `LLM_BAWT_MCP_AUTH_MODE`).
+- **With those lines absent the mode is `off`** and Compose publishes :8642 and
+  :8001 on every network interface, so updating never cuts off an existing
+  install or its devices. While either mode is off the app logs a warning and
+  system health shows one on `api.login_checks` or `mcp.login_checks`.
 - A failed read never changes the effective mode. Before the first successful
   read the mode is *unresolved*: protected routes answer 503
   `auth_mode_unresolved`.
@@ -53,6 +55,7 @@ Checked in this order; the first that matches names the caller.
 | `X-LLM-Bawt-Key: <principal>.<key>` | `key:<principal>` | BawtHub web and voice, bridges, the app's own client, houses, host scripts |
 | `Authorization: Bearer <service token>` | `service:bawthub-service` | BawtHub service calls |
 | `X-Bridge-Token` | `bridge:bridge-<gate>` | bridge-gated routes (for example the git-credential broker) |
+| A signed link: `/v1/uploads/<asset>?v=…&exp=…&sig=…` | `home-audio-playback` | home speakers, which can't send a header. Reads that one file until it expires, an hour at most |
 
 A malformed, invalid, revoked or repeated `X-LLM-Bawt-Key` is refused in every
 mode except `off`; a turn capability is identity only.

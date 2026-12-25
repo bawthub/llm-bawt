@@ -13,6 +13,7 @@ from llm_bawt.service.session_lifecycle.auto_new import (
 )
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+from tests.support.turn_context import turn_context
 
 
 def test_settings_are_a_per_bot_switch_and_a_global_percent():
@@ -107,8 +108,7 @@ def test_a_chat_client_usage_carries_the_idle_gap_action():
     decision = AutoNewDecision(0, 0, 0, 0, None, reason="idle_gap")
     client = SimpleNamespace(get_token_usage=lambda: {"input_tokens": 900})
     svc = SimpleNamespace(_resolve_turn_token_usage=lambda llm, explicit: explicit or client.get_token_usage())
-    ctx = SimpleNamespace(svc=svc, llm_bawt=SimpleNamespace(client=client),
-                          token_usage_holder=[None], auto_new=decision)
+    ctx = turn_context(svc=svc, llm_bawt=SimpleNamespace(client=client), auto_new=decision)
     finalizer = TurnStreamFinalizer(ctx, enrich_attachment_refs=Mock())
     usage = finalizer._usage_so_far()
     assert usage["context_action"] == "auto_new"
@@ -116,16 +116,6 @@ def test_a_chat_client_usage_carries_the_idle_gap_action():
     assert usage["input_tokens"] == 900
     ctx.auto_new = None
     assert "context_action" not in finalizer._usage_so_far()
-
-
-def test_every_stream_terminal_write_uses_the_stamped_usage():
-    """The holder is empty for chat clients; a raw holder write drops the stamp."""
-    import inspect
-
-    from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
-
-    source = inspect.getsource(TurnStreamFinalizer._finalize)
-    assert "token_usage=ctx.token_usage_holder[0]," not in source
 
 
 def test_due_turn_runs_as_configured_new_with_the_message_unchanged(monkeypatch):

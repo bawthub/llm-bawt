@@ -14,6 +14,7 @@ from llm_bawt.service import tool_event_interceptor as tei
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor, js_len
 from llm_bawt.service.turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
 from llm_bawt.agent_backends.upstream_status import TurnCompactions
+from tests.support.turn_context import turn_context
 
 
 class _Tts:
@@ -33,13 +34,10 @@ class _Tts:
 
 def _make(*, agent=True, changed=None, usage=None, tts=None):
     published: list[dict] = []
-    ctx = SimpleNamespace(
+    ctx = turn_context(
         turn_log_id="turn-1", trigger_message_id="trig-1", bot_id="bot-a", user_id="u1",
-        is_agent_backend=agent, cancel_event=threading.Event(), tts_scrubber=tts,
-        stream_text_offset=None, _upstream_model=[None], token_usage_holder=[None],
-        agent_attachments_holder=[], reasoning_holder=[""], tool_call_details_holder=[],
-        model_alias="m@path", _redis_sub=None, loop=Mock(),
-        terminal_follower=Mock(), cancelled_holder=[False], abort_cause=None,
+        is_agent_backend=agent, tts_scrubber=tts, model_alias="m@path", loop=Mock(),
+        terminal_follower=Mock(),
     )
     svc = SimpleNamespace(_turn_log_store=SimpleNamespace(), config=None)
     changed_files = SimpleNamespace(persist=Mock(side_effect=changed or (lambda e: None)))
@@ -108,8 +106,8 @@ def test_text_tool_text_ordering_offsets_and_paragraph_break():
     assert start["text_offset"] == pre and start["tool_use_id"] == "tu1"
     assert end["call_id"] == start["call_id"] and end["result"] == "ok"
     assert last["delta"] == "\n\nDone" and last["text_offset"] == pre
-    assert h.ctx.stream_text_offset == pre + 2 + 4
-    details = h.ctx.tool_call_details_holder
+    assert h.ctx.progress.stream_text_offset == pre + 2 + 4
+    details = h.ctx.progress.tool_calls
     assert details[0]["text_offset"] == pre and details[0]["result"] == "ok"
     h.stamps.on_tool_started.assert_called_once_with("tu1", call["_call_id"])
 
@@ -231,7 +229,7 @@ def test_protocol_fence_loss_stops_before_any_partial_event():
 def test_a_bridge_cancel_is_kept_for_the_turns_ending():
     h = _make()
     assert list(h.it.run([{"event": "turn_cancelled", "abort_cause": "bridge_stop"}])) == []
-    assert h.ctx.cancelled_holder[0] and h.ctx.abort_cause == "bridge_stop"
+    assert h.ctx.progress.cancelled and h.ctx.progress.abort_cause == "bridge_stop"
 
 
 def test_text_buffer_flushes_at_threshold_and_feeds_tts():
@@ -255,7 +253,7 @@ def test_reasoning_is_published_and_kept_out_of_text_offsets():
     ]
     r = [e for e in h.published if e["_type"] == "reasoning_delta"]
     assert [e["reasoning_offset"] for e in r] == [0]
-    assert h.ctx.reasoning_holder[0] == "think🙂more"
+    assert h.ctx.progress.reasoning == "think🙂more"
     assert h.published[-1]["text_offset"] == 0
 
 
@@ -306,10 +304,10 @@ def test_control_events_are_consumed_not_yielded():
         {"event": "upstream_status", "status": "retrying"},
     ]))
     assert out == [{"_type": "turn_usage", "token_usage": {"in": 1}}]
-    assert h.ctx.cancelled_holder[0] and h.ctx.abort_cause == "user"
-    assert h.ctx._upstream_model[0] == "up"
-    assert h.ctx.token_usage_holder[0] == {"in": 2}
-    assert h.ctx.agent_attachments_holder == [{"a": 1}]
+    assert h.ctx.progress.cancelled and h.ctx.progress.abort_cause == "user"
+    assert h.ctx.progress.upstream_model == "up"
+    assert h.ctx.progress.token_usage == {"in": 2}
+    assert h.ctx.progress.attachments == [{"a": 1}]
     assert h.usage.capture.call_args.kwargs["model"] == "m@path"
     types = [e["_type"] for e in h.published]
     assert types[:3] == ["turn_usage", "subagent_progress", "llm_response_observed"]
@@ -342,7 +340,7 @@ def test_each_compaction_keeps_its_place_live_and_on_the_turn_usage():
     assert live[-1] == [first, second]
     # The checkpoint is saved with it, and a turn cut off now keeps both.
     assert h.usage.capture.call_args.kwargs["token_usage"] == {"in": 1, "compactions": [first]}
-    assert h.ctx.token_usage_holder[0] == {"in": 1, "compactions": [first, second]}
+    assert h.ctx.progress.token_usage == {"in": 1, "compactions": [first, second]}
 
 
 def test_a_resumed_run_does_not_mark_a_recorded_compaction_twice():
@@ -517,7 +515,7 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     assert pending["response_id"] == real["response_id"] == "msg_1"
     assert pending["call_id"] == real["call_id"]
     assert pending["text_offset"] == real["text_offset"] == js_len("Writing.")
-    assert len(h.ctx.tool_call_details_holder) == 1
+    assert len(h.ctx.progress.tool_calls) == 1
 
 
 def test_pending_tool_row_streams_partial_args_until_the_real_start():

@@ -26,13 +26,13 @@ from sqlalchemy import text as sa_text
 
 from ..utils import commit_wake
 from ..utils.background_loops import LoopHealth, this_loop
+from . import coming_up
 
 log = logging.getLogger(__name__)
 
 EVENT_TYPE = "state_changed"
 
 OPS_JOBS = "ops_jobs"
-OPS_RELEASES = "ops_releases"
 GPU = "gpu"
 QUEUE_HOLD = "queue_hold"
 APPROVAL_POLICIES = "approval_policies"
@@ -74,7 +74,7 @@ VOICE_CLONING = "voice_cloning"
 RELEASE_UPDATES = "release_updates"
 
 #: Every topic a browser may receive. Closed: the client ignores anything else.
-TOPICS = frozenset({OPS_JOBS, OPS_RELEASES, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDULES,
+TOPICS = frozenset({OPS_JOBS, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDULES,
                     MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG,
                     OPS_CATALOG_PROPOSALS, PLAYGROUND,
                     UTILITY_USAGE, NEXTCLOUD_TALK, GUIDANCE, PROFILE_SUMMARY,
@@ -89,10 +89,11 @@ MIN_INTERVAL_SECONDS = 1.0
 _FINGERPRINTS: dict[str, str] = {
     OPS_JOBS: (
         "SELECT (SELECT count(*) FROM ops_jobs), (SELECT max(finished_at) FROM ops_jobs),"
-        " (SELECT md5(coalesce(string_agg(id || ':' || state, ',' ORDER BY id), ''))"
+        # A running release job's summary moves with each step of the release.
+        " (SELECT md5(coalesce(string_agg(id || ':' || state || CASE WHEN host_unit_name LIKE 'release:%'"
+        "  THEN coalesce(progress_json, '') ELSE '' END, ',' ORDER BY id), ''))"
         "  FROM ops_jobs WHERE finished_at IS NULL)"
     ),
-    OPS_RELEASES: "SELECT count(*), coalesce(sum(event_seq), 0), max(updated_at) FROM ops_release_runs",
     GPU: (
         "SELECT (SELECT md5(coalesce(string_agg(s::text, ','), '')) FROM gpu_handoff_state s),"
         " (SELECT count(*) FROM gpu_handoff_video_jobs),"
@@ -153,8 +154,8 @@ async def publish_state_changed(service: Any, topics: Iterable[str]) -> bool:
         return False
 
 
-#: TASK-3183: topics that move the live ops-job list (release status is attached to job rows).
-LIVE_JOB_TOPICS = frozenset({OPS_JOBS, OPS_RELEASES})
+#: TASK-3183: topics that move the live ops-job list.
+LIVE_JOB_TOPICS = frozenset({OPS_JOBS})
 LIVE_JOBS_EVENT_TYPE = "ops_jobs_live"
 #: A larger live list goes out as ``jobs: null``: clients reload it instead.
 MAX_LIVE_JOBS_IN_EVENT = 300
@@ -322,6 +323,8 @@ class StateWatcher:
             return changed
         if changed & LIVE_JOB_TOPICS:
             await publish_live_jobs(self.service)
+        if SCHEDULES in changed:
+            await asyncio.to_thread(coming_up.publish_all, self.engine)
         return changed
 
 
@@ -345,5 +348,5 @@ async def run_state_watcher(service: Any, engine: Any) -> str:
 
 
 __all__ = ["APPROVAL_POLICIES", "EVENT_TYPE", "LIVE_JOBS_EVENT_TYPE", "LIVE_JOB_TOPICS", "FREEZE", "GPU", "MAINTENANCE_JOBS", "MEDIA", "NOTIFICATIONS", "OPS_CATALOG", "OPS_CATALOG_PROPOSALS", "OPS_JOBS",
-           "OPS_RELEASES", "PLAYGROUND", "QUEUE_HOLD", "SCHEDULES", "UTILITY_USAGE", "NEXTCLOUD_TALK", "StateWatcher", "TOPICS", "mark", "publish_state_changed",
+           "PLAYGROUND", "QUEUE_HOLD", "SCHEDULES", "UTILITY_USAGE", "NEXTCLOUD_TALK", "StateWatcher", "TOPICS", "mark", "publish_state_changed",
            "read_fingerprints", "run_state_watcher", "state_changed_event", "watcher_of"]

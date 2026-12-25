@@ -24,7 +24,7 @@ from tests.bot_tag_fixtures import clear_tags, make_private
 from tests.delivery_support import fail_queued
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_inter_bot_dispatcher_supervision import _make_dispatcher
-from tests.test_turn_gates_pg import gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

@@ -24,7 +24,7 @@ from llm_bawt.delivery.prompt_capabilities import resolve_prompt_target
 from llm_bawt.service.scheduled_prompts.delivery import CARD_CURRENT, PromptDeliveryWorker
 from llm_bawt.service.scheduled_prompts.delivery_state import receipt
 from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
-from llm_bawt.service.scheduled_prompts.timing import PromptTiming
+from llm_bawt.utils.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine

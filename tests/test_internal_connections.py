@@ -14,13 +14,11 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session
 
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.integrations.connections import IntegrationStore
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
+from llm_bawt.runtime_settings import RuntimeSetting
 from llm_bawt.providers import connection_secrets
 from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE
 from llm_bawt.providers import crypto
@@ -31,6 +29,7 @@ from llm_bawt.providers.base import (
     CredentialStore,
 )
 from llm_bawt.service.routes import internal_connections as route
+from tests.support.stores import settings_store
 
 TOKEN = "fixture-service-token-0123456789"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -54,16 +53,11 @@ FIXTURES = {
 def stores(monkeypatch):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
-                           poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    settings_store = object.__new__(RuntimeSettingsStore)
-    settings_store.config = None
-    settings_store.engine = engine
+    settings = settings_store()
     made = {}
     for kind, cls in (("provider", CredentialStore), ("integration", IntegrationStore)):
         store = object.__new__(cls)
-        store._store = settings_store
+        store._store = settings
         made[kind] = store
     monkeypatch.setattr(connection_secrets, "_store", lambda _config, kind: made[kind])
     return made

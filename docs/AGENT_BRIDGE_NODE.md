@@ -1,4 +1,4 @@
-# Shared bridge Node runtime (TASK-1061)
+# Shared bridge Node runtime
 
 ## Image contract
 
@@ -11,10 +11,8 @@ Corepack **0.36.0** is explicitly installed, replacing any bundled copy, and
 pnpm **10.32.1** is preloaded as the `bridge` user. This matches the current
 BawtHub frontend package-manager version. Corepack can still honor another
 repository's `packageManager`; that may require network access on first use.
-Do not use `sudo npm` or change the host Node installation for this upgrade.
 
-`docker/agent-bridge-constraints.txt` preserves all 49 Python dependency
-versions from the deployed bridge image during this Node rebuild. Update these
+`docker/agent-bridge-constraints.txt` pins the bridge's Python dependency versions. Update these
 constraints deliberately when upgrading Python harnesses; bumping an SDK lower
 bound without updating its constraint will correctly fail dependency resolution.
 OS packages, Python patch version, uv and CLI-tool dependencies can
@@ -26,10 +24,10 @@ From the repository root on the Docker host:
 
 ```sh
 docker build --progress=plain -f Dockerfile.agent-bridge \
-  -t llm-bawt-agent-bridge:task-1061-node24 .
+  -t llm-bawt-agent-bridge:candidate .
 docker run --rm --network none --cap-drop ALL \
   --security-opt no-new-privileges --entrypoint sh \
-  llm-bawt-agent-bridge:task-1061-node24 \
+  llm-bawt-agent-bridge:candidate \
   /usr/local/libexec/test-agent-bridge-toolchain.sh
 ```
 
@@ -45,50 +43,20 @@ has a verified upstream checksum but still needs a native build/runtime test.
 `.gitignore` ignores the same names, except the tracked `.env.docker` and an
 `.env.example`, so a `.env.bak-*` backup cannot be committed by accident.
 
-## Activation: separate authorization required
+## Putting a new image live
 
-Discover the live ops catalog first. A plain bridge restart **cannot** apply an
-image change. At implementation time the catalog has no build/recreate executor;
-manual host Docker/Compose activation requires explicit approval for that exact
-run. Recreate **only `claude-code-bridge`** for the REA prerequisite. Do not
-restart Redis, app or Codex. This interrupts the agent running the
-operation, so save the receipt/task state and explain the handoff before running
-it. Do not create a delayed background restart script.
-
-Before authorization, record:
-
-- Current target container ID, image ID and health.
-- Candidate image ID after the final successful build; verify it again before
-  activation so a moved tag cannot substitute an untested image.
-- The resolved Compose service image and source/mount configuration (redact
-  secrets; do not print the full resolved environment).
-- Pending work and active sessions that will be interrupted.
-
-After exact-run manual authorization, preserve the old image under a rollback
-tag, point the shared image tag at the verified candidate, then use the existing
-Compose configuration to recreate only the target:
+A restart keeps the old image, so the container has to be recreated. Use the ops
+operation for it ([OPERATIONS_RUNNER.md](OPERATIONS_RUNNER.md)), or from the checkout:
 
 ```sh
-# Substitute IDs recorded and revalidated for this exact run, not stale examples.
-docker tag OLD_IMAGE_ID llm-bawt-agent-bridge:task-1061-rollback
-docker tag VERIFIED_CANDIDATE_IMAGE_ID llm-bawt-agent-bridge:latest
+docker tag OLD_IMAGE_ID llm-bawt-agent-bridge:rollback
+docker tag NEW_IMAGE_ID llm-bawt-agent-bridge:latest
 scripts/compose-secrets -- up -d --no-deps --no-build --force-recreate claude-code-bridge
 ```
 
-Both bridges share the image tag, but a running Codex container keeps
-their old image until explicitly recreated. Updating the tag affects subsequent
-recreates: report that remaining rollout scope rather than claiming every bridge
-is upgraded. No git commit/push is implied by image activation.
+This ends every agent turn on that bridge. The Codex bridge runs in the same container.
+House bridges share the tag and keep their old image until they are recreated too.
+Afterwards check the container's image ID, its health and one normal bot turn.
 
-After reconnecting, inspect the same target, confirm its image ID, health,
-Node/npm/Corepack/pnpm versions as `bridge`, and run a normal authorized test-bot turn. Check
-for startup/import failures. Compare other bridge container IDs/start times with
-the baseline. TASK-1060 remains gated until the live bridge verification passes.
-
-## Rollback
-
-If activation fails, inspect the container/logs before retrying. With appropriate
-operator authorization, restore the shared tag to the recorded old image ID and
-recreate only `claude-code-bridge` using the same command. Verify old image identity,
-health and a normal turn. Do not rebuild an old image from floating dependencies
-as a substitute for the preserved image, and do not restart the whole stack.
+To go back, tag the old image as `latest` and recreate again. Rebuilding an old version
+is not the same thing, because its dependencies may have moved.

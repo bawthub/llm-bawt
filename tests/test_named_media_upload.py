@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.media.assets import MediaAssetStore, new_asset_id
-from llm_bawt.media.object_store import BlobBackendUnavailable, FallbackReadBlobBackend, S3BlobBackend
+from llm_bawt.media.object_store import BlobBackendUnavailable, S3BlobBackend
 from llm_bawt.media.store import MediaStore
 from llm_bawt.service.routes import uploads
 from tests.test_media_store import FakeMediaAssetStore
@@ -99,11 +99,6 @@ def test_backend_replacement_contracts():
     s3.put = Mock()
     s3.replace("named/a", b"new", "audio/wav")
     s3.put.assert_called_once_with("named/a", b"new", "audio/wav")
-    fallback = Mock()
-    wrapper = FallbackReadBlobBackend(s3, fallback)
-    wrapper.replace("named/a", b"newer", "audio/wav")
-    s3.put.assert_called_with("named/a", b"newer", "audio/wav")
-    fallback.replace.assert_not_called()
 
 
 def test_named_upsert_is_locked_and_reuses_record():

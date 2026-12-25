@@ -11,13 +11,14 @@ from sqlalchemy import create_engine, event, text
 
 from llm_bawt.service.routes import history_timeline
 from llm_bawt.service.routes.history_scope import local_day_bounds
-from llm_bawt.service.routes.history_timeline_store import timeline_rows
+from llm_bawt.service.routes.history_timeline_store import LOCAL_DATE_SQL, timeline_rows
 from llm_bawt.service.routes.history_timeline_summaries import (
     MAX_SUMMARY_SOURCES,
     stored_summary_rows,
     summary_availability,
 )
 from tests.private_postgres import private_url
+from tests.test_history_timeline import _et_epoch
 
 pytestmark = pytest.mark.integration
 START, END = local_day_bounds(date(2026, 11, 1), date(2026, 11, 1), "America/New_York")
@@ -553,3 +554,23 @@ def test_summary_availability_error_fails_index(db, monkeypatch):
 def test_absent_summaries_are_unavailable_without_generation(db):
     source(db)
     assert load(db) == []
+
+
+@pytest.mark.parametrize("epoch,expected", [
+    (_et_epoch(2026, 9, 28, 23, 59, 59), "2026-09-28"),   # ET late evening = next day UTC
+    (_et_epoch(2026, 9, 29, 0, 0, 0), "2026-09-29"),
+    (_et_epoch(2026, 3, 8, 1, 59, 59), "2026-03-08"),     # spring-forward day
+    (_et_epoch(2026, 3, 8, 3, 0, 0), "2026-03-08"),
+    (_et_epoch(2026, 3, 8, 23, 59, 59), "2026-03-08"),
+    (_et_epoch(2026, 11, 1, 1, 30, fold=0), "2026-11-01"),  # fall-back, 1st 01:30 (EDT)
+    (_et_epoch(2026, 11, 1, 1, 30, fold=1), "2026-11-01"),  # 2nd 01:30 (EST)
+    (_et_epoch(2026, 11, 1, 23, 59, 59), "2026-11-01"),
+    (_et_epoch(2026, 11, 2, 0, 0, 0), "2026-11-02"),
+])
+def test_local_date_bucketing(engine, epoch, expected):
+    with engine.connect() as conn:
+        got = conn.execute(
+            text(f"SELECT {LOCAL_DATE_SQL} FROM (SELECT CAST(:ts AS double precision) AS timestamp) m"),
+            {"ts": epoch, "tz": "America/New_York"},
+        ).scalar()
+    assert str(got) == expected

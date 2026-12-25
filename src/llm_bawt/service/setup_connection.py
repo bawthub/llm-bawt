@@ -1,0 +1,229 @@
+"""Setup's "connected" step: pick a model, prove it answers, remember it (TASK-4077).
+
+"Connected" means a model replied over the route bots use, not that a key was
+saved. The chosen model becomes the automatic one for the bots setup creates.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import uuid
+from collections import deque
+from typing import Any
+
+from sqlalchemy import text
+
+from ..agent_backends.bridge_command import route_config
+from ..agent_backends.bridge_run_events import AgentTurnError
+from ..model_catalog import resolve_model_config
+from ..seeding import FIRST_BOT_AGENT_BACKEND
+from . import first_run
+from .dependencies import get_runtime_settings_store
+from .maintenance_default import _DEFAULT_CONTEXT_WINDOW, _reload_catalog, reset_cache
+from .setup_models import CONNECTIONS, Connection, display_name, recommend
+
+log = logging.getLogger(__name__)
+
+#: What the last successful check answered; its ``endpoint_id`` is the bots' model.
+SETTING_KEY = "setup.chat_model"
+#: No bot has this id, so the check leaves no chat, memory or bot behind.
+CHECK_BOT = "setup-check"
+_REPLY_SECONDS = 90
+#: A local server may first have to load the model from disk.
+_LOCAL_REPLY_SECONDS = 300
+#: Anthropic reports an empty API account as a refused request, in words only.
+_NO_CREDIT = re.compile(r"credit balance is too low|insufficient (?:credits|balance|quota)|\bHTTP 402\b", re.IGNORECASE)
+_REFUSED = re.compile(r"\bHTTP 40[13]\b|invalid[ _](?:api[ _]key|authentication)", re.IGNORECASE)
+
+# The newest check decides; one that finishes after a newer one began, or that
+# the person gave up, saves nothing. Checks are given up by id, because that request
+# can arrive before the check itself. The app is one process, and a restart ends every running check.
+_choice_lock = threading.Lock()
+_newest_check = 0
+_given_up: deque[str] = deque(maxlen=1000)
+
+
+class UnknownChoice(ValueError):
+    """The requested connection or model isn't one setup can use."""
+
+
+def _failure(status: str, connection: Connection, detail: str | None = None, **more: Any) -> dict[str, Any]:
+    return {"status": status, "provider_id": connection.provider_id, "detail": detail, **more}
+
+
+def _listed(config: Any, connection: Connection) -> dict[str, dict]:
+    from .model_discovery import claude_code_slugs, discover_models
+
+    if connection.provider_id == "claude-setup-token":
+        from .curated_models import curated_claude_rows
+
+        rows = claude_code_slugs(curated_claude_rows())
+    else:
+        rows = discover_models(connection.listing, config)
+    return {row["id"]: row for row in rows}
+
+
+def _register(config: Any, connection: Connection, row: dict) -> int:
+    from ..seeding.engine import TenantSeeder
+    from .ollama.routes import PAIR, add_twin
+
+    local = connection.billing == "local"
+    seeder = TenantSeeder(config)
+    endpoint_id = seeder.register_model(
+        vendor=connection.vendor, model_id=row["id"], access_path_key=connection.access_key,
+        display_name=display_name(row["id"], row, local=local),
+        context_window=int(row.get("context_length") or _DEFAULT_CONTEXT_WINDOW),
+        serving_config={"context_estimated": True} if row.get("context_estimated") else None,
+    )["endpoint_id"]
+    if connection.access_key in PAIR:
+        with seeder.engine.begin() as conn:
+            add_twin(conn, conn.execute(text("SELECT model_id FROM model_endpoints WHERE id = :id"),
+                                        {"id": endpoint_id}).scalar_one())
+    _reload_catalog(config)
+    return int(endpoint_id)
+
+
+def _agent_route(config: Any, endpoint_id: int):
+    """The endpoint and the harness a new bot would run it on."""
+    from .backend_harness import harness_for_agent_backend
+
+    catalog = config.ensure_model_catalog()
+    endpoint = next((e for e in catalog.endpoints() if e.id == endpoint_id), None) if catalog else None
+    harness = harness_for_agent_backend(FIRST_BOT_AGENT_BACKEND, endpoint.access_path) if endpoint else None
+    if harness is None:
+        raise UnknownChoice("That model can't run a bot on this install.")
+    return endpoint, harness
+
+
+def test_reply(config: Any, endpoint_id: int, *, local: bool) -> None:
+    """Get one short answer over the route bots use, or raise what went wrong."""
+    from ..agent_backends.registry import get_backend
+
+    _endpoint, harness = _agent_route(config, endpoint_id)
+    model = resolve_model_config(config, endpoint_id, harness=harness, default={})
+    answered = False
+    for item in get_backend(FIRST_BOT_AGENT_BACKEND).stream_raw("Say hello.", {
+        # A new user id each time, so a retry never resumes the failed conversation.
+        "bot_id": CHECK_BOT, "user_id": f"setup-{uuid.uuid4().hex[:12]}", "model": model["model_id"], **route_config(model),
+        "context_window": model.get("context_window"),
+        "system_prompt": "Reply with one short sentence. Use no tools.", "system_prompt_pinned": True,
+        "max_turns": 1, "timeout_seconds": _LOCAL_REPLY_SECONDS if local else _REPLY_SECONDS,
+    }):
+        answered = answered or (isinstance(item, str) and bool(item.strip()))
+    if not answered:
+        raise AgentTurnError("The model sent back an empty reply.")
+
+
+test_reply.__test__ = False  # not a pytest test
+
+
+def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
+    """Classify the error. Its own words can quote the request, so they are neither shown nor logged."""
+    message = str(error)
+    code = getattr(error, "error_code", None)
+    if code == "usage_exhausted" or _NO_CREDIT.search(message):
+        status = "no_credit"
+    elif code == "credential_expired" or _REFUSED.search(message):
+        status = "refused"
+    else:
+        status = "no_answer"
+    log.warning("setup check: %s %s (%s, code %s)", connection.provider_id, status, type(error).__name__, code)
+    return _failure(status, connection)
+
+
+def _small_jobs(config: Any) -> bool:
+    """Whether titles, summaries and memory have a model that can run them."""
+    from ..runtime_settings import resolve_job_model
+
+    try:
+        reset_cache()  # an earlier miss predates this connection
+        return bool(resolve_job_model(config, "maintenance_model"))
+    except Exception as error:  # noqa: BLE001 - chat works either way
+        log.warning("setup check: background model lookup failed: %s", type(error).__name__)
+        return False
+
+
+def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None = None,
+          endpoint_id: int | None = None) -> dict[str, Any]:
+    """Pick (or take) a model on this connection, test it and make it setup's choice."""
+    from .model_discovery import ModelDiscoveryError, empty_hint
+
+    connection = CONNECTIONS.get(provider_id)
+    if connection is None:
+        raise UnknownChoice("Setup can't use that connection.")
+    global _newest_check
+    with _choice_lock:
+        if check_id in _given_up:  # nobody is waiting for it, and it must not outrank a check that counts
+            return _failure("no_answer", connection)
+        _newest_check = mine = _newest_check + 1
+    local = connection.billing == "local"
+    try:
+        rows = _listed(config, connection)
+    except ModelDiscoveryError as error:
+        return _why_failed(connection, error)
+    picks = recommend(connection, rows, first_run.install_facts(config))
+    options = [{"model_id": p.model_id, "name": display_name(p.model_id, rows[p.model_id], local=local),
+                "reason": p.reason} for p in picks]
+    if endpoint_id is not None:
+        endpoint, _harness = _agent_route(config, endpoint_id)
+        if endpoint.access_path.key != connection.access_key:
+            raise UnknownChoice("That model belongs to another connection.")
+        model_id = endpoint.upstream_model_id or endpoint.model.key
+        if model_id not in rows:
+            rows = {**rows, model_id: {"id": model_id}}
+    elif model_id is None:
+        if not picks:
+            return _failure("no_models", connection, empty_hint(connection.listing))
+        model_id = picks[0].model_id
+    elif model_id not in rows:
+        raise UnknownChoice("That model isn't on this connection's list.")
+    if all(option["model_id"] != model_id for option in options):
+        options.append({"model_id": model_id, "name": display_name(model_id, rows[model_id], local=local),
+                        "reason": "You picked this one."})
+    try:
+        if endpoint_id is None:
+            endpoint_id = _register(config, connection, rows[model_id])
+        test_reply(config, endpoint_id, local=local)
+    except Exception as error:  # noqa: BLE001 - every failure is an answer the page explains
+        return _why_failed(connection, error)
+    result = {
+        "status": "ready", "provider_id": provider_id, "access_key": connection.access_key,
+        "endpoint_id": endpoint_id, "model_id": model_id, "options": options,
+        "model_count": sum("[" not in i and ":" not in i for i in rows) if not local else len(rows),
+        "billing": connection.billing, "small_jobs": _small_jobs(config),
+    }
+    with _choice_lock:
+        if mine != _newest_check or check_id in _given_up:
+            return _failure("no_answer", connection)  # never "ready" for a choice that wasn't saved
+        get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
+    return result
+
+
+def give_up(config: Any, check_id: str) -> dict[str, Any] | None:
+    """The person gave up this check: it saves nothing, even if it arrives later. Returns the choice that holds."""
+    with _choice_lock:
+        _given_up.append(check_id)
+    return saved(config)
+
+
+def saved(config: Any) -> dict[str, Any] | None:
+    """The last choice, while its model still exists."""
+    value = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
+    if not isinstance(value, dict) or not isinstance(value.get("endpoint_id"), int):
+        return None
+    try:
+        _agent_route(config, value["endpoint_id"])
+    except UnknownChoice:
+        return None
+    return {**value, "small_jobs": _small_jobs(config)}
+
+
+def chosen_endpoint_id(config: Any) -> int | None:
+    """The endpoint setup's bots use unless a bot was given another."""
+    try:
+        value = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
+    except Exception:  # noqa: BLE001 - unknown: the automatic choice still works
+        return None
+    found = value.get("endpoint_id") if isinstance(value, dict) else None
+    return found if isinstance(found, int) else None

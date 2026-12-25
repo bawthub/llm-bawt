@@ -20,11 +20,8 @@ COMPACT_SUMMARY_KEY = "agents.compaction_summary"
 # this turn.
 COMPANION_MODULE_TITLES = {
     "companion.user_upset": "Companion: User Upset",
-    "companion.tender_memory": "Companion: Tender Memory",
     "companion.resumed": "Companion: Resumed",
     "companion.follow_up": "Companion: Follow Up",
-    "companion.anniversary": "Companion: Anniversary",
-    "companion.open_thread": "Companion: Open Thread",
 }
 
 
@@ -216,9 +213,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=(),
         metadata={
             "notes": (
-                "Added to chat bots whose companion_memory setting is on "
-                "(TASK-2725). Override per bot to tune how a companion talks "
-                "and uses what it remembers."
+                "Added to chat bots whose Companion style setting is on. "
+                "Override per bot to tune how a companion talks."
             ),
         },
     ),
@@ -227,6 +223,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         title="Dreams: In The Conversation",
         category="dreams",
         metadata={"notes": "Added to a chat bot's prompt once it has had a dream with this user."},
+    ),
+    "chat.selfie_guidance": PromptDefinition(
+        key="chat.selfie_guidance",
+        title="Selfies",
+        category="chat",
+        metadata={"notes": "Added to a chat bot's prompt when it has a portrait and can make images."},
     ),
     "dreams.boil": PromptDefinition(
         key="dreams.boil", title="Dreams: Boil Down A Line", category="dreams",
@@ -264,41 +266,29 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     },
     "companion.memory_tools": PromptDefinition(
         key="companion.memory_tools",
-        title="Companion Memory Tools",
+        title="Memory: Tools",
         category="chat",
         required_vars=(),
         metadata={
             "notes": (
-                "Follows Companion Behaviour, only on turns where the bot has "
-                "the companion memory tools."
+                "Follows companion.memory_guidance, only on turns where the bot has "
+                "the memory tools."
             ),
         },
     ),
-    "companion.digest.weekly": PromptDefinition(
-        key="companion.digest.weekly",
-        title="Companion Weekly Digest",
-        category="summarization",
-        required_vars=("week", "summaries"),
-        metadata={"notes": "Folds a companion bot's older summaries into one faded "
-                           "memory per week (TASK-2725)."},
+    "companion.memory_guidance": PromptDefinition(
+        key="companion.memory_guidance",
+        title="Memory: How It Works",
+        category="chat",
+        metadata={"notes": "Added to chat bots whose Memory setting is on."},
     ),
-    "companion.digest.monthly": PromptDefinition(
-        key="companion.digest.monthly",
-        title="Companion Monthly Digest",
-        category="summarization",
-        required_vars=("month", "weeks"),
-        metadata={"notes": "Folds a companion bot's weekly digests of an old month "
-                           "into one line (TASK-2725)."},
-    ),
-    "companion.moments.extract": PromptDefinition(
-        key="companion.moments.extract",
-        title="Companion Moment Extraction",
+    "companion.nightly_update": PromptDefinition(
+        key="companion.nightly_update",
+        title="Memory: Nightly Update",
         category="memory",
-        required_vars=("today", "known", "conversation"),
-        metadata={"notes": "Picks out significant moments (loss, milestones, open threads) "
-                           "from a companion bot's new turns, skipping ones already held, "
-                           "plus lasting user facts that go to profile curation as "
-                           "candidates (TASK-2725, TASK-2935)."},
+        required_vars=("user", "today", "known", "conversation"),
+        metadata={"notes": "Asks a chat bot, on its own model, to go over a day and update what it "
+                           "remembers. Code reads the JSON reply, so keep its shape."},
     ),
     "chat.response_style.tldr": PromptDefinition(
         key="chat.response_style.tldr",
@@ -562,6 +552,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "agents.computer_locked_notice": PromptDefinition(
+        key="agents.computer_locked_notice",
+        title="Agent Computer Access Off Notice",
+        category="agent_execution",
+        metadata={
+            "notes": (
+                "Prefixed to every agent turn while computer access is off, the state a "
+                "new install starts in. It only explains: the tools are taken away in "
+                "code (agent_bridge.computer_lock), whatever this says. TASK-4073."
+            ),
+        },
+    ),
     "agents.room_freeze_notice": PromptDefinition(
         key="agents.room_freeze_notice",
         title="Agent In-the-Room Freeze Notice",
@@ -674,7 +676,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "System prompt for /v1/llm/transcript-cleanup (TASK-3031): one fast "
             "utility call per spoken message before it is sent. The user prompt is "
-            "JSON {recent, transcript}; the reply must be only the corrected "
+            "JSON {names, recent, transcript}; the reply must be only the corrected "
             "transcript. Replies much longer than the transcript are discarded."
         )},
     ),
@@ -1099,7 +1101,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="agent_execution",
         metadata={"notes": (
             "Added to the outbound message of a scheduler turn for an opted-in bot "
-            "(TASK-1281, OI-R5): scheduled automation should not act on working memory. "
+            "(TASK-1281): scheduled automation should not act on working memory. "
             "An instruction, not an execution ban. Bot overrides supported."
         )},
     ),
@@ -1152,20 +1154,31 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "and the bot then owns its own copy. Keep it owner-neutral."
         )},
     ),
-    "setup.first_chat": PromptDefinition(
-        key="setup.first_chat",
-        title="Setup: First Chat",
-        category="setup",
-        metadata={"notes": "One private trigger for the opted-in first bot's welcome turn."},
+    "agents.topic_report_notice": PromptDefinition(
+        key="agents.topic_report_notice",
+        title="Report the App Posted",
+        category="agents",
+        required_vars=("reports",),
+        metadata={"notes": "Added to an agent's next turn after the app posts a report as it (TASK-4073)."},
     ),
-    "setup.orientation": PromptDefinition(
-        key="setup.orientation",
-        title="Setup: Orientation",
-        category="setup",
+    "reports.topic": PromptDefinition(
+        key="reports.topic",
+        title="Daily Topic Report",
+        category="reports",
+        required_vars=("topic", "max_items", "stories", "reported"),
         metadata={"notes": (
-            "Guidance for the opted-in setup conversation, including later turns. "
-            "Bot overrides take precedence. For pinned agents, edits are picked up "
-            "at the next prompt refresh in that conversation (e.g. after /compact)."
+            "One tool-less call on the reporting bot's own model (TASK-4073). The app supplies the "
+            "stories, checks every number against them and adds the links itself."
+        )},
+    ),
+    "setup.first_week": PromptDefinition(
+        key="setup.first_week",
+        title="Setup: First Week",
+        category="setup",
+        required_vars=("facts", "voice"),
+        metadata={"notes": (
+            "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
+            "facts is what the installer's own check recorded."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

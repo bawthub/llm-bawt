@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.prompts.registry import (
@@ -318,3 +319,24 @@ def test_building_one_prompt_reads_each_scope_once_and_the_next_sees_edits(monke
         store.upsert(key="chat.y", body="new")
         assert store.get_effective("chat.y").body == "old"
     assert store.get_effective("chat.y").body == "new"
+
+
+def test_a_save_from_an_older_text_is_refused_and_writes_nothing(monkeypatch):
+    from llm_bawt.prompts.registry import PromptChanged
+    store, _ = _prompt_store(monkeypatch)
+    # Nothing stored yet (the editor showed a default): the first save goes through.
+    store.upsert(key="chat.x", body="one", expected_body="the default")
+    store.upsert(key="chat.x", body="two", expected_body="one", updated_by="byte")
+    with pytest.raises(PromptChanged) as caught:
+        store.upsert(key="chat.x", body="mine", expected_body="one")
+    assert caught.value.detail | {"updated_at": None} == {
+        "code": "prompt_changed", "current_body": "two", "updated_by": "byte", "updated_at": None,
+        "message": "This prompt changed since you opened it, so nothing was saved."}
+    assert store.get_effective("chat.x").body == "two"
+    assert len(store.list_versions("chat.x")) == 2
+    # Saving again from the text the refusal returned replaces it on purpose.
+    store.upsert(key="chat.x", body="mine", expected_body="two")
+    # The same text twice is not a conflict, and a caller that sends none is unchecked.
+    store.upsert(key="chat.x", body="mine", expected_body="one")
+    store.upsert(key="chat.x", body="other")
+    assert store.get_effective("chat.x").body == "other"

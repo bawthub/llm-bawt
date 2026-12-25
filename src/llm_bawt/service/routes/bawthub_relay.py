@@ -14,6 +14,9 @@ Any other route must be listed in ``service/bot_admin_access.py``, and only
 while that setting is on (TASK-3840). For those the relay also sends the turn's
 user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
 
+``POST /v1/bawthub/task-associations/resolve`` is the one lookup relayed to
+BawtHub's internal port instead of ``/api``.
+
 * Only a valid ``X-LLM-Bawt-Task-Turn-Context`` is accepted; an API key alone
   names no bot and is refused (403).
 * Nothing from the caller's headers is forwarded except Content-Type and
@@ -22,7 +25,6 @@ user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
   are refused.
 """
 from __future__ import annotations
-
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -37,7 +39,7 @@ from ...task_turn_context import (
     TaskTurnContextError,
     open_task_turn_context,
 )
-from ...bawthub_auth.task_api import task_api_url
+from ...service_urls import internal_url, web_url
 from .. import bot_admin_access
 from ..request_body import capped_route
 from .service_auth import NO_STORE
@@ -122,10 +124,13 @@ async def relay(path: str, request: Request) -> Response:
     if not relay_allowed(target):
         await _admit(turn, target, request, body)
         headers["X-Agent-Turn-User"] = turn.user_id
-    url = httpx.URL(task_api_url() + target, params=list(request.query_params.multi_items()))
+    url = httpx.URL(web_url() + target, params=list(request.query_params.multi_items()))
+    return await _forward(request.method, url, headers, body)
+
+
+async def _forward(method: str, url: httpx.URL | str, headers: dict[str, str], body: bytes) -> Response:
     try:
-        upstream = await get_client().request(request.method, url, headers=headers,
-                                              content=body or None)
+        upstream = await get_client().request(method, url, headers=headers, content=body or None)
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"BawtHub unreachable: {type(exc).__name__}", headers=NO_STORE) from exc
     if upstream.is_redirect:
@@ -134,6 +139,20 @@ async def relay(path: str, request: Request) -> Response:
     out = {k: v for k, v in upstream.headers.items() if k.lower() in PASS_RESPONSE}
     out.setdefault("cache-control", "no-store")
     return Response(content=upstream.content, status_code=upstream.status_code, headers=out)
+
+
+@router.post("/v1/bawthub/task-associations/resolve",
+             summary="Look up which tasks chat turns belong to")
+async def resolve_task_associations(request: Request) -> Response:
+    """The one internal-port call bots get (TASK-4059), for ``commit-recon``.
+
+    Read-only: BawtHub's resolve route takes ``triggerMessageIds`` and
+    ``turnIds`` in a POST body because a batch is too long for a URL.
+    """
+    turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
+    return await _forward("POST", f"{internal_url()}/internal/tasks/associations/resolve",
+                          {"Content-Type": "application/json", "X-Agent-Bot-Id": turn.bot_id},
+                          await request.body())
 
 
 def _is_feedback_item(target: str, method: str) -> bool:

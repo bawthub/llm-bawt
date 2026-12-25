@@ -1,6 +1,8 @@
 """Fail closed on accepted reset commands without replaying provider side effects."""
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import text
 
 from agent_bridge.maintenance import is_new_command
@@ -11,6 +13,7 @@ from ...delivery.record import DeliveryRecord
 from ..turn_terminal_protocol import OBSERVATION_STATES
 from ..turn_terminal_reservations import interrupt_protocol_reservation
 
+logger = logging.getLogger(__name__)
 
 #: A delivered reset, typed, scheduled or by policy, that still owes its receipt.
 #: A settled Stop is not a successful reset awaiting a receipt.
@@ -67,6 +70,10 @@ class NewSessionRecovery:
             try:
                 current = cls.settle_receipt(engine, DeliveryRecord.from_mapping(row))
             except ReceiptPending:
+                continue
+            except Exception:
+                # One bad row must not hold up every later receipt.
+                logger.exception("Receipt for reset %s failed; the next pass retries it", row["id"])
                 continue
             if current is not None:
                 settled.append(current)

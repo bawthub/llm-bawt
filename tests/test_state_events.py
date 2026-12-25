@@ -226,10 +226,10 @@ def test_ops_job_change_also_publishes_the_live_rows(monkeypatch):
     assert isinstance(sub.events[1]["as_of"], int)
 
 
-def test_release_change_publishes_live_rows_and_other_topics_do_not(monkeypatch):
+def test_only_an_ops_job_change_publishes_live_rows(monkeypatch):
     sub = _Subscriber()
-    watcher = _watcher([{"gpu": (1,), "ops_releases": (1,)}, {"gpu": (2,), "ops_releases": (1,)},
-                        {"gpu": (2,), "ops_releases": (2,)}], sub)
+    watcher = _watcher([{"gpu": (1,), "ops_jobs": (1,)}, {"gpu": (2,), "ops_jobs": (1,)},
+                        {"gpu": (2,), "ops_jobs": (2,)}], sub)
     monkeypatch.setattr(state_events, "_read_live_jobs", lambda service: [])
 
     async def main():

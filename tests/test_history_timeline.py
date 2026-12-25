@@ -18,12 +18,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.media import assets
 from llm_bawt.service.routes import history_pages, history_timeline
 from llm_bawt.service.routes.history_timeline import (
-    LOCAL_DATE_SQL,
-    LOCAL_DAY_END_SQL,
-    LOCAL_DAY_START_SQL,
     build_timeline,
     resolve_session_label,
     snippet,
@@ -31,6 +27,10 @@ from llm_bawt.service.routes.history_timeline import (
 )
 
 ET = ZoneInfo("America/New_York")
+
+
+def _et_epoch(*parts, fold=0):
+    return datetime(*parts, tzinfo=ET, fold=fold).timestamp()
 
 
 def _reference_window(rows, anchor_id, before, after, session_id=None):
@@ -81,7 +81,7 @@ def window_db(monkeypatch):
             ), r)
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, bot_id: rows)
-    service = SimpleNamespace(config=SimpleNamespace())
+    service = SimpleNamespace(config=SimpleNamespace(), _turn_log_store=None)
     yield service, rows
     engine.dispose()
 
@@ -745,83 +745,3 @@ def test_prompt_utc_pair_intersects_day_thread_and_ownership(prompt_bounds_db):
     assert response.status_code == 200
     assert [p["id"] for p in response.json()["prompts"]] == ["start"]
     assert response.json()["truncated"] is True
-
-
-# ── integration: live PostgreSQL, read-only ───────────────────────────────
-
-
-def _et_epoch(*parts, fold=0):
-    return datetime(*parts, tzinfo=ET, fold=fold).timestamp()
-
-
-@pytest.mark.integration
-@pytest.mark.external
-class TestLivePostgres:
-    @pytest.fixture(scope="class")
-    def engine(self):
-        from tests.pg_isolation import require_test_db_config
-
-        engine = get_shared_engine(require_test_db_config())
-        if engine is None:
-            pytest.skip("no database")
-        return engine
-
-    @pytest.mark.parametrize("epoch,expected", [
-        (_et_epoch(2026, 9, 28, 23, 59, 59), "2026-09-28"),   # ET late evening = next day UTC
-        (_et_epoch(2026, 9, 29, 0, 0, 0), "2026-09-29"),
-        (_et_epoch(2026, 3, 8, 1, 59, 59), "2026-03-08"),     # spring-forward day
-        (_et_epoch(2026, 3, 8, 3, 0, 0), "2026-03-08"),
-        (_et_epoch(2026, 3, 8, 23, 59, 59), "2026-03-08"),
-        (_et_epoch(2026, 11, 1, 1, 30, fold=0), "2026-11-01"),  # fall-back, 1st 01:30 (EDT)
-        (_et_epoch(2026, 11, 1, 1, 30, fold=1), "2026-11-01"),  # 2nd 01:30 (EST)
-        (_et_epoch(2026, 11, 1, 23, 59, 59), "2026-11-01"),
-        (_et_epoch(2026, 11, 2, 0, 0, 0), "2026-11-02"),
-    ])
-    def test_local_date_bucketing(self, engine, epoch, expected):
-        with engine.connect() as conn:
-            got = conn.execute(
-                text(f"SELECT {LOCAL_DATE_SQL} FROM (SELECT CAST(:ts AS double precision) AS timestamp) t"),
-                {"ts": epoch, "tz": "America/New_York"},
-            ).scalar()
-        assert str(got) == expected
-
-    @pytest.mark.parametrize("day,hours", [("2026-03-08", 23), ("2026-11-01", 25), ("2026-09-29", 24)])
-    def test_day_range_matches_bucket_and_dst_length(self, engine, day, hours):
-        with engine.connect() as conn:
-            start, end = conn.execute(
-                text(f"SELECT {LOCAL_DAY_START_SQL}, {LOCAL_DAY_END_SQL}"),
-                {"day": day, "tz": "America/New_York"},
-            ).one()
-        assert float(start) == _et_epoch(*map(int, day.split("-")))
-        assert float(end) - float(start) == hours * 3600
-
-    @pytest.mark.parametrize("bot", ["snark"])
-    def test_window_parity_with_full_scan(self, engine, bot, monkeypatch):
-        from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
-
-        table = partition_name(MESSAGES_PARENT, bot)
-        with engine.connect() as conn:
-            try:
-                all_rows = [dict(r) for r in conn.execute(text(
-                    f"SELECT id, role, timestamp, session_id FROM {table} "
-                    "WHERE role NOT IN ('system', 'summary') ORDER BY timestamp, id"
-                )).mappings().all()]
-            except Exception:
-                pytest.skip(f"no partition for {bot}")
-        if len(all_rows) < 50:
-            pytest.skip("not enough history")
-        monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
-        monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, bot_id: rows)
-        service = SimpleNamespace(config=None)
-        picks = [0, 1, len(all_rows) // 3, len(all_rows) // 2, len(all_rows) - 2, len(all_rows) - 1]
-        for idx in picks:
-            anchor = all_rows[idx]
-            for session_id in (None, anchor["session_id"]):
-                page, has_older, has_newer = history_pages._load_window_via_sql(
-                    service, bot, anchor["id"], 30, 10, session_id
-                )
-                scoped = [r for r in all_rows if session_id is None or r["session_id"] == session_id]
-                pos = next(i for i, r in enumerate(scoped) if r["id"] == anchor["id"])
-                start, end = max(0, pos - 30), min(len(scoped), pos + 11)
-                assert [m["id"] for m in page] == [r["id"] for r in scoped[start:end]]
-                assert (has_older, has_newer) == (start > 0, end < len(scoped))

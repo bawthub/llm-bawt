@@ -11,7 +11,7 @@
   a separate turn after this one ends. ``when_idle`` is mandatory: the default
   steer mode would inject the prompt into the still-running old-model turn.
 
-The tool addresses ``bot_id`` like the other ``self_*`` tools (LAN trust model).
+The tool addresses ``bot_id`` like the other ``self_*`` tools.
 When a trusted current-turn capability is present, the caller is recorded as
 ``changed_by`` and used as the continuation's sender, so a cross-bot switch is
 attributed correctly. A bot tagged ``private`` (TASK-1329) is refused unless it
@@ -31,12 +31,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 from typing import Any, Literal
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import app_url
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
 from .bot_profile_api import http_error, read_profile, write_profile
@@ -45,7 +45,7 @@ from .tool_access import Access
 
 logger = logging.getLogger(__name__)
 
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 # Harnesses whose bots can move between each other via the server-side heal in
 # ``_validate_model_endpoint``; the picker offers the union for the same reason.
 _HARNESS_OPTIONS: dict[str, tuple[str, ...]] = {
@@ -73,7 +73,8 @@ async def _get_active_session(bot_id: str) -> dict:
     from ..utils.config import Config
 
     context = _trusted_caller()
-    user = resolve_delivery_user(Config(), None, context.user_id if context else None)
+    user = await asyncio.to_thread(
+        resolve_delivery_user, Config(), None, context.user_id if context else None)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(
             f"{_APP_BASE_URL}/v1/sessions/active", params={"bot_id": bot_id, "user": user}, timeout=10.0,
@@ -195,8 +196,8 @@ async def self_model(
     context = _trusted_caller()
     caller = context.bot_id.strip().lower() if context else None
     base = {"bot_id": bot_id, "action": action}
-    if not bot_id or bot_id == "default":
-        return {**base, "error": "Pass an explicit bot slug (your own); 'default' is refused."}
+    if not bot_id:
+        return {**base, "error": "Pass an explicit bot slug (your own)."}
     if caller != bot_id:
         tags = await asyncio.to_thread(BotTags().snapshot)
         if tags.has(bot_id, BehaviorTag.PRIVATE):

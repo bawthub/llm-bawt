@@ -22,6 +22,8 @@ class TaskType(Enum):
     GUIDANCE_RUN = "guidance_run"
     HISTORY_COMPACTION = "history_compaction"
     DREAMS = "dreams"
+    TOPIC_REPORTS = "topic_reports"
+    MEMORY_UPDATE = "memory_update"
 
 
 class TaskStatus(Enum):
@@ -98,10 +100,21 @@ class TaskResult:
         }
 
 
-# Tasks that no scheduled job describes (see job_parameters.JOB_SPECS for those)
+# Tasks that no scheduled job describes (see job_parameters.JOB_SPECS for those).
+
+def create_topic_reports_task(user_id: str = "system") -> Task:
+    """Make every topic report that is due (TASK-4073)."""
+    return Task(task_type=TaskType.TOPIC_REPORTS, bot_id="system", user_id=user_id, payload={})
+
+
 def create_dreams_task(bot_id: str, user_id: str = "system") -> Task:
     """Give one bot the dreams it is owed (TASK-4061)."""
     return Task(task_type=TaskType.DREAMS, bot_id=bot_id, user_id=user_id, priority=-1, payload={})
+
+
+def create_memory_update_task(bot_id: str, user_id: str = "system", **payload: Any) -> Task:
+    """Have one bot go over what it hasn't yet; ``payload`` as in ``jobs.memory_update.run``."""
+    return Task(task_type=TaskType.MEMORY_UPDATE, bot_id=bot_id, user_id=user_id, priority=-1, payload=payload)
 
 
 def create_history_compaction_task(

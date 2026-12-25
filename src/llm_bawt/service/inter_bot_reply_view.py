@@ -6,6 +6,7 @@ sender history or treat an accepted steer as an attributable answer.
 from __future__ import annotations
 
 from typing import Any
+from ..statuses import TURN_SUCCEEDED
 
 
 class ReplyViewMismatch(ValueError):
@@ -77,7 +78,7 @@ def inter_bot_reply_view(record: Any, *, sender_bot_id: str, user_id: str,
 
     turn = turns.get_turn(record.turn_id)
     if (turn is None or turn.ended_at is None
-            or turn.status not in {"ok", "completed"} or turn.error_text
+            or turn.status not in TURN_SUCCEEDED or turn.error_text
             or turn.bot_id != record.target_bot_id or turn.user_id != user_id
             or turn.trigger_message_id != record.user_message_id):
         view["reply_status"] = "unresolved"

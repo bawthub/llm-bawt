@@ -12,7 +12,7 @@ from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
 from llm_bawt.models.message import Message
 from llm_bawt.service import content_lineage
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 from tests.store_tables import create_store_tables
 
 __all__ = ["_isolate"]

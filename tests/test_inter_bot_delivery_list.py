@@ -13,7 +13,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.delivery.query import (
-    IN_FLIGHT_STATUSES,
     DeliveryListFilter,
     parse_statuses,
 )
@@ -21,6 +20,7 @@ from llm_bawt.delivery.record import DeliveryRecord
 from llm_bawt.mcp_server import server  # noqa: F401  # registers tools; import first
 from llm_bawt.mcp_server import inter_bot_tools  # noqa: E402
 from llm_bawt.service.routes import inter_bot_deliveries as routes
+from llm_bawt.statuses import DELIVERY_PENDING
 
 NOW = datetime(2026, 10, 22, 22, 0, tzinfo=timezone.utc)
 
@@ -101,14 +101,14 @@ def test_parse_statuses_accepts_single_comma_and_iterable():
 def test_filter_builds_either_direction_multi_status_and_chat_exclusion():
     since = NOW - timedelta(minutes=30)
     where, params = DeliveryListFilter(
-        bot_id=" Loopy ", statuses=IN_FLIGHT_STATUSES, task_id="TASK-1239",
+        bot_id=" Loopy ", statuses=tuple(DELIVERY_PENDING), task_id="TASK-1239",
         since=since, exclude_prompt_origin=True, exclude_user_chat=True,
     ).where("postgresql")
 
     assert "(sender_bot_id=:either OR target_bot_id=:either)" in where
     assert params["either"] == "loopy"
     assert "status IN (:status0, :status1, :status2)" in where
-    assert [params[f"status{i}"] for i in range(3)] == list(IN_FLIGHT_STATUSES)
+    assert [params[f"status{i}"] for i in range(3)] == list(DELIVERY_PENDING)
     assert "task_id=:task_id" in where and params["task_id"] == "TASK-1239"
     assert "created_at>=:since" in where and params["since"] == since
     for key in ("prompt_schedule", "ordinary_chat", "maintenance_user_queue"):
@@ -188,7 +188,7 @@ def test_route_compact_view_and_filters(route_client):
     assert "metadata" not in body["deliveries"][0]
     call = store.calls[-1]
     assert call["bot_id"] == "loopy"
-    assert call["status"] == IN_FLIGHT_STATUSES
+    assert call["status"] == tuple(DELIVERY_PENDING)
     assert call["exclude_user_chat"] is True
     assert call["task_id"] == "TASK-1239"
     assert call["since"] == NOW

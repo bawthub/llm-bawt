@@ -312,7 +312,7 @@ SELECT DISTINCT ON (upper(t.task_ref)) t.task_ref, t.created_at,
 FROM t JOIN sessions s ON s.id = t.session_id, mine
 WHERE t.session_id <> :sid AND t.task_ref IS NOT NULL
   AND s.session_metadata->>'origin' = :origin
-  AND t.status = 'ok'
+  AND t.status IN ('ok', 'completed')
   AND t.created_at > COALESCE(mine.last, now() - make_interval(hours => :hours))
 ORDER BY upper(t.task_ref), t.created_at DESC
 """

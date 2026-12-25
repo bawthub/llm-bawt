@@ -20,6 +20,10 @@ import logging
 import urllib.parse
 import urllib.request
 
+import httpx
+
+from ..utils.public_http import UNCOMPRESSED, public_transport, refuse_compressed
+
 log = logging.getLogger(__name__)
 
 #: Same Twemoji release the frontend used, so the look is unchanged.
@@ -32,6 +36,7 @@ AVATAR_WEBP_QUALITY = 82
 AVATAR_SOURCE_MAX_BYTES = 25 * 1024 * 1024
 
 _FETCH_TIMEOUT = 8  # socket timeout, not a whole-lookup deadline
+_MAX_REDIRECTS = 5
 
 #: The stock coordinator's ♖ has no Twemoji file (TASK-3686), so we draw our
 #: own on Twemoji's 36-unit grid, in its light grays so it reads on dark UI.
@@ -88,6 +93,47 @@ def _svg_data_url(svg: bytes) -> str:
     return f"data:image/svg+xml;base64,{base64.b64encode(svg).decode('ascii')}"
 
 
+def is_fetched(avatar: str) -> bool:
+    """Whether resolving ``avatar`` requests an address the value itself names."""
+    return avatar.strip().startswith("http")
+
+
+def _image_client() -> httpx.Client:
+    """Reaches public addresses only, so an avatar can't read a device at home (TASK-4167)."""
+    return httpx.Client(transport=public_transport(), headers=UNCOMPRESSED,
+                        timeout=_FETCH_TIMEOUT)
+
+
+def _download(url: str) -> bytes | None:
+    """The picture at ``url``, or None when it isn't there or is too big.
+
+    Redirects are followed here because httpx reads and unpacks each redirect's
+    body, with no limit, when it follows them itself.
+    """
+    with _image_client() as http:
+        request = http.build_request("GET", url)
+        for _hop in range(_MAX_REDIRECTS + 1):
+            resp = http.send(request, stream=True)
+            try:
+                if resp.next_request is not None:
+                    request = resp.next_request
+                    continue
+                if resp.status_code != 200:
+                    return None
+                refuse_compressed(resp)
+                data = b""
+                for chunk in resp.iter_raw():
+                    data += chunk
+                    if len(data) > AVATAR_SOURCE_MAX_BYTES:
+                        log.warning("avatar: image at %r is over the size limit", url[:80])
+                        return None
+                return data
+            finally:
+                resp.close()
+    log.warning("avatar: image at %r redirects too many times", url[:80])
+    return None
+
+
 def _read_image_bytes(value: str) -> bytes | None:
     """Fetch/decode raw image bytes from an http(s) URL or a data: URL."""
     try:
@@ -96,15 +142,8 @@ def _read_image_bytes(value: str) -> bytes | None:
             if ";base64" in header:
                 return base64.b64decode(payload)
             return urllib.parse.unquote_to_bytes(payload)
-        if value.startswith("http"):
-            with urllib.request.urlopen(value, timeout=_FETCH_TIMEOUT) as resp:
-                if getattr(resp, "status", 200) != 200:
-                    return None
-                data = resp.read(AVATAR_SOURCE_MAX_BYTES + 1)
-                if len(data) > AVATAR_SOURCE_MAX_BYTES:
-                    log.warning("avatar: image at %r is over the size limit", value[:80])
-                    return None
-                return data
+        if is_fetched(value):
+            return _download(value)
     except Exception as e:
         log.warning("avatar: image fetch failed for %r: %s", value[:80], e)
     return None
@@ -142,7 +181,7 @@ def resolve_avatar_render(avatar: str | None, *, allow_remote: bool = True) -> s
     a = avatar.strip()
     if not a:
         return None
-    if a.startswith("data:image/") or (allow_remote and a.startswith("http")):
+    if a.startswith("data:image/") or (allow_remote and is_fetched(a)):
         return _resolve_image(a)
     if a.rstrip("\ufe0e\ufe0f") == _ROOK:
         return _svg_data_url(_ROOK_SVG.encode())

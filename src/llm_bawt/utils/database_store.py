@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any
+from typing import Any, Self
 
 from sqlalchemy.engine import Engine
 
@@ -29,7 +29,8 @@ class DatabaseStore:
 
     store_label = "Database store"
 
-    # Class defaults: a store built without ``__init__`` only assigns ``engine``.
+    # Class defaults, so ``on_engine`` needs no ``__init__``. A subclass declares its own the same way.
+    config: Any = None
     _engine: Engine | None = None
     _pending: Engine | None = None
     _preparing_thread: int | None = None
@@ -38,6 +39,14 @@ class DatabaseStore:
     events: Any = None
     # Why ``engine`` is None although a database is configured.
     init_error: str | None = None
+
+    @classmethod
+    def on_engine(cls, engine: Engine | None, config: Any = None) -> Self:
+        """The store on a database that is already prepared: no connection, no setup."""
+        store = cls.__new__(cls)
+        store._prepare_lock = threading.Lock()
+        store.config, store.engine = config, engine
+        return store
 
     def _open(self, config: Any, engine: Engine | None = None) -> None:
         """Prepare on ``engine`` (errors propagate) or on the shared engine."""

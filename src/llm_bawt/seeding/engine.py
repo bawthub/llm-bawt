@@ -97,6 +97,7 @@ class TenantSeeder:
         display_name: str | None = None,
         context_window: int,
         description: str | None = None,
+        serving_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Insert-if-missing one model + endpoint and resolve its endpoint id.
 
@@ -120,6 +121,7 @@ class TenantSeeder:
             model_key=key,
             access_path_key=access_path_key,
             upstream_model_id=key,
+            serving_config=serving_config or {},
         )
         with self.engine.begin() as conn:
             models = self._seed_models(conn, (model,))

@@ -298,7 +298,7 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
         raise HTTPException(status_code=502, detail="provider error")
     if not result.ok:
         raise HTTPException(status_code=400, detail=result.detail or "invalid API key")
-    record = adapter.store.load(provider_id)
+    record = await run_in_threadpool(adapter.store.load, provider_id)
     from ..usage import credential_saved
 
     await credential_saved(provider_id, key_changed=previous is None or record is None or record.secret != previous)
@@ -705,10 +705,8 @@ async def github_git_credential(
     """Internal: return App or encrypted tenant PAT git credentials.
 
     The tenant bridge configures ``credential.helper`` to curl this endpoint.
-    Reachable only within the deployment's internal network: the app talks to
-    other services by compose service name, and only the frontend (:3000) is
-    forwarded to the LAN — the app port is not routed to the internet. The
-    ``X-Bridge-Token`` git-credential gate (``bridge_gate``) adds a token check.
+    The caller must pass the ``X-Bridge-Token`` git-credential gate
+    (``bridge_gate``); Compose may publish the app port on the network.
     With ``repository=OWNER/REPO``, resolve the App installation for that repo
     and restrict the token to it, without changing global installation state.
     Omission retains the legacy selected-installation behavior in App mode.

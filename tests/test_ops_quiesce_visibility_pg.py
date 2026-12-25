@@ -13,7 +13,6 @@ import json
 import logging
 import threading
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException

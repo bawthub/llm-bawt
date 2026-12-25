@@ -11,7 +11,7 @@ from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.models.message import Message
 from llm_bawt.service import chat_streaming, stream_request_attachments, turn_attachments
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _isolate, _request, _service  # noqa: F401
+from tests.support.turn_service import _isolate, _request, _service  # noqa: F401
 
 PNG = base64.b64encode(b"png bytes").decode()
 DATA_URL = f"data:image/png;base64,{PNG}"
@@ -72,6 +72,21 @@ def test_private_bot_image_is_never_stored(store):
     assert prepared.kwargs["user_attachments"][0]["content"] == PNG
     assert store.uploads == 0
     assert prepared.kwargs["attachments"][0]["inline"] is True
+
+
+def test_an_inline_image_in_a_private_session_is_never_stored(store, monkeypatch):
+    monkeypatch.setattr(turn_attachments, "is_private_session", lambda sid: sid == "private-1")
+
+    def resolve(session_id):
+        request = _request().model_copy(update={
+            "messages": [ChatMessage(role="user", content=INLINE)], "session_id": session_id})
+        return asyncio.run(turn_attachments.TurnAttachments.resolve(
+            request, client=SimpleNamespace(), bot_id="caid", user_id="operator", log=Mock()))
+
+    private = resolve("private-1")
+    assert private.images[0]["content"] == PNG and private.refs[0]["inline"] is True
+    assert store.uploads == 0
+    assert resolve("ordinary").refs == [{"asset_id": "ma_new", "kind": "image"}]
 
 
 def test_text_turn_touches_neither_store_nor_tags(monkeypatch):

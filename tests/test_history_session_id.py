@@ -1,6 +1,5 @@
 """TASK-2749: history rows carry the session they are stored in."""
 
-from types import SimpleNamespace
 
 from llm_bawt.service.routes import history_pages as pages
 from tests.service_stub import ServiceStub

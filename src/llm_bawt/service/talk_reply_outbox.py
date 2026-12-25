@@ -71,6 +71,15 @@ class TalkReplyOutbox:
                 WHERE message_id=:id AND state='PENDING'
             """), {"id": message_id})
 
+    def answers(self, message_id: str, subscription: TalkReplySubscription) -> bool:
+        """Whether the same Talk conversation also gets the reply to ``message_id``."""
+        with self.engine.connect() as conn:
+            return bool(conn.execute(text("""
+                SELECT 1 FROM talk_reply_subscriptions
+                WHERE message_id=:id AND backend=:backend AND conversation_token=:token
+            """), {"id": message_id, "backend": subscription.backend,
+                     "token": subscription.conversation_token}).first())
+
     def claim(self, message_id: str) -> bool:
         # The singleton leader is not the only fence: a second process can take
         # leadership mid-POST. Only one transaction may enter the outbound call.
@@ -113,6 +122,15 @@ class TalkReplyOutbox:
                     # Absence may be a transaction race; never invent a reply.
                     await asyncio.to_thread(self.defer, subscription.message_id)
                     continue
+                merged_into = receipt.get("merged_into_message_id")
+                if merged_into and await asyncio.to_thread(self.answers, merged_into, subscription):
+                    # TASK-4014: one reply answers both messages; post it once.
+                    if await asyncio.to_thread(self.claim, subscription.message_id):
+                        await asyncio.to_thread(
+                            self.settle, subscription.message_id, "SENT",
+                            f"Answered in the reply to {merged_into}",
+                        )
+                    continue
                 if receipt["status"] in {"FAILED", "CANCELLED"}:
                     # A terminal failure has no answer text; report only the
                     # verified outcome, not the raw exception or a fake reply.
@@ -125,7 +143,7 @@ class TalkReplyOutbox:
                 if not isinstance(answer, str) or not answer:
                     await asyncio.to_thread(self.defer, subscription.message_id)
                     continue
-                bot_config = bot_for_conversation(subscription.conversation_token)
+                bot_config = await asyncio.to_thread(bot_for_conversation, subscription.conversation_token)
                 if not bot_config or bot_config.llm_bawt_bot != subscription.bot_id:
                     logger.error("Talk reply destination no longer matches bot for %s", subscription.message_id)
                     await asyncio.to_thread(self.defer, subscription.message_id)

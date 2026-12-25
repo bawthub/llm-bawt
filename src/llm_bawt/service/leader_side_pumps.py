@@ -11,6 +11,7 @@ cancelled-delivery sender notices (TASK-1327) and the approver notices
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any, Awaitable, Callable
 
@@ -20,6 +21,9 @@ Emit = Callable[[Any], Awaitable[None]]
 
 # Never later than the dispatcher's own sweep would come round anyway.
 CONTROL_RECHECK_CAP_SECONDS = 15.0
+
+# Of the app's 8 s to shut down; claims are still released after this wait.
+BRIDGE_PASS_STOP_SECONDS = 3.0
 
 
 class LeaderSidePumps:
@@ -192,12 +196,19 @@ class LeaderSidePumps:
 
     def running_tasks(self) -> list[asyncio.Task]:
         """Tasks the dispatcher cancels with its own workers on stop."""
-        return [task for task in (self.pass_task, self.talk_reply_task, self.quiesce_bridge_task)
+        return [task for task in (self.pass_task, self.talk_reply_task)
                 if task is not None and not task.done()]
 
     async def stop(self) -> None:
-        """Stop the self-managed timers (the caller cancels ``running_tasks``)."""
+        """Stop what this owns itself (the caller cancels ``running_tasks``).
+
+        A held bot is stamped before its only Stop is sent, and a stamped bot
+        is never tried again, so a pass under way gets time to send it.
+        """
         self._cancel_control_recheck()
+        if self.quiesce_bridge_task is not None:
+            with contextlib.suppress(TimeoutError):  # it ends cancelled
+                await asyncio.wait_for(self.quiesce_bridge_task, BRIDGE_PASS_STOP_SECONDS)
 
 
 def _talk_reply_done(task: asyncio.Task) -> None:

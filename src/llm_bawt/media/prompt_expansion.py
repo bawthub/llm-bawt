@@ -16,6 +16,7 @@ from typing import Callable
 
 from ..prompts.text import prompt_text
 from ..service.schemas import RawCompletionRequest, RawCompletionResponse
+from .asset_kinds import image_format
 
 PROMPT_EXPANSION_KEY_PREFIX = "media.prompt_expansion."
 
@@ -60,13 +61,7 @@ def validate_reference_image(source_image: str) -> str:
         raise PromptExpansionError("Reference image is not valid base64") from exc
     if not raw or len(raw) > 5 * 1024 * 1024:
         raise PromptExpansionError("Reference image is empty or larger than 5 MB")
-    signatures = {
-        "data:image/jpeg;base64": raw.startswith(b"\xff\xd8\xff"),
-        "data:image/png;base64": raw.startswith(b"\x89PNG\r\n\x1a\n"),
-        "data:image/gif;base64": raw.startswith((b"GIF87a", b"GIF89a")),
-        "data:image/webp;base64": raw.startswith(b"RIFF") and raw[8:12] == b"WEBP",
-    }
-    if not signatures[prefix]:
+    if prefix != f"data:image/{image_format(raw)};base64":
         raise PromptExpansionError("Reference image bytes do not match its image type")
     return source_image
 

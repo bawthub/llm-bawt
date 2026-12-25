@@ -19,6 +19,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..service_urls import app_url
 from .address import AddressError, RemoteAddress, parse_address, valid_bot, valid_install_name
 from .store import MAX_ACKS, Peer, PeerAccountError, RemoteMailStore
 
@@ -30,7 +31,7 @@ PATH_MAIL = "/.well-known/bawthub/mail"
 PATH_FETCH = "/.well-known/bawthub/mail/fetch"
 MAX_MESSAGE = 100_000
 PUSH_TIMEOUT_SECONDS = 20.0
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
+_APP_BASE_URL = app_url()
 _NAMESPACE = uuid.UUID("5d0c8f0e-7a43-4a0e-9b0e-29460000b0b0")
 
 

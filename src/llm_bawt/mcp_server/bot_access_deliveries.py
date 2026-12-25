@@ -6,9 +6,10 @@ from datetime import datetime, timedelta, timezone
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.default_user import default_user_id
 from llm_bawt.delivery.store import InterBotDeliveryStore
-from llm_bawt.delivery.query import IN_FLIGHT_STATUSES, parse_statuses
+from llm_bawt.delivery.query import parse_statuses
 from llm_bawt.utils.bounded_worker import BoundedWorker
 from llm_bawt.utils.config import Config
+from ..statuses import DELIVERY_PENDING
 
 _WORKER = BoundedWorker(4, "delivery-reads")
 
@@ -52,7 +53,7 @@ class ScopedDeliveryReader:
         if active_only and status:
             return {"error": "Use either active_only or status, not both"}
         try:
-            statuses = IN_FLIGHT_STATUSES if active_only else parse_statuses(status)
+            statuses = tuple(DELIVERY_PENDING) if active_only else parse_statuses(status)
         except ValueError as error:
             return {"error": str(error)}
         since = (datetime.now(timezone.utc) - timedelta(minutes=since_minutes)

@@ -13,6 +13,8 @@ Apply the [reviewer selection and provider fallback policy](../peer-review/SKILL
 
 Use `BLOCKER` for a concrete failure in supported conditions: explain the state, wrong result, and evidence. Use `SHOULD_FIX`, `NIT`, `QUESTION`, or `PRE_EXISTING` for findings that do not prevent this change from working. Future generality and unrelated cleanup are follow-ups.
 
+Check every code change for a second copy: search for existing code that already does what the new code does, and for the old version it should have replaced ([rule](../git-commits/SKILL.md)). A new duplicate, or an old path left behind with no card to remove it, is a `REQUEST_CHANGES`; name the file:line of the other copy. Duplication that was there before the change is `PRE_EXISTING`.
+
 Record `APPROVE`, `APPROVE_WITH_CHANGES`, or `REQUEST_CHANGES` with `<mcp>tasks_reviews_add`, pinned to the reviewed revision. For implementation spanning repos, set `targetRevision` to every reviewed pin (for example, `bawthub:<sha>; llm-bawt:<sha>`); release intake does not look for SHAs in the body. State what you checked: the paths you traced and the commands you ran with their results, plus any material limit. An approval without that is not a review. For a recheck, focus on outstanding blockers and regressions introduced by the fix. Preserve review history using supported recheck or linked-review records; do not invent resolved evidence.
 
 For an IMPLEMENTATION review of code, set `targetRevision` to the exact full Git commit SHA(s) you approved; put packet or patch digests in the review body.

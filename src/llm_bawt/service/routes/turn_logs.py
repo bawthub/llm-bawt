@@ -145,15 +145,12 @@ def _records_to_calls(records: list[ToolCallRecord], *, turn_ended_at=None) -> l
 
 
 def _turn_responses(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
-    """TASK-2110: per-response records for turns, keyed by turn id. Never raises."""
+    """TASK-2110: per-response records for turns, keyed by turn id."""
     turn_ids = [t.id for t in turns if getattr(t, "id", None)]
     if store.engine is None or not turn_ids:
         return {}
-    try:
+    with store_errors("read the turn's responses"):
         rows = LlmResponseStore(store.engine).for_turns(turn_ids)
-    except Exception:
-        log.warning("Turn response lookup unavailable", exc_info=True)
-        return {}
     ended = {t.id: getattr(t, "ended_at", None) is not None for t in turns}
     return {
         turn_id: serialize_responses(records, turn_ended=ended.get(turn_id, False))
@@ -335,15 +332,12 @@ def _live_tool_call_counts(store: TurnLogStore, turn_ids: list[str]) -> dict[str
     """Count realtime tool-call rows for multiple turns in one query."""
     if store.engine is None or not turn_ids:
         return {}
-    try:
-        with Session(store.engine) as session:
-            rows = session.exec(
-                select(ToolCallRecord.turn_id, func.count())
-                .where(ToolCallRecord.turn_id.in_(turn_ids))
-                .group_by(ToolCallRecord.turn_id)
-            ).all()
-    except Exception:
-        return {}
+    with store_errors("count the tool calls"), Session(store.engine) as session:
+        rows = session.exec(
+            select(ToolCallRecord.turn_id, func.count())
+            .where(ToolCallRecord.turn_id.in_(turn_ids))
+            .group_by(ToolCallRecord.turn_id)
+        ).all()
 
     counts: dict[str, int] = {}
     for turn_id, count in rows:

@@ -1,4 +1,4 @@
-"""Prompt-registry text for working memory (docs/WORKING_MEMORY.md 5.4, 8.1, 9.3, OI-R5)."""
+"""Prompt-registry text for working memory (docs/WORKING_MEMORY.md 5.4, 8.1, 9.3)."""
 from __future__ import annotations
 
 from ..prompts.text import prompt_text

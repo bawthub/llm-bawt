@@ -18,8 +18,8 @@ from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from llm_bawt.service.session_lifecycle.reset_proof import ResetUnproven
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
-from tests.test_turn_terminal_protocol import start_run
 from tests.service_stub import ServiceStub
+from tests.support.terminal_turns import start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

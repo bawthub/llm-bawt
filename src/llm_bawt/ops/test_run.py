@@ -54,11 +54,18 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?")
 _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "suites"})
-_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var"})
+_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var",
+                       "warn_only"})
 #: A focused run's test selectors: repo-relative paths or pytest node IDs.
 #: No spaces, quotes, globs or brackets (Make passes them through a shell).
 _TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/()\[\]-]{0,255}")
 MAX_TESTS = 100
+#: How much of a failed ``warn_only`` job's output a receipt shows; its job entry keeps the rest.
+WARNING_CHARS = 3000
+NOT_ADMITTED = "not run: no free memory by the time the tests finished"
+#: How long a finished result waits for a ``warn_only`` job that is still running.
+WARNING_GRACE_SECONDS = 60
+NOT_FINISHED = f"not finished: stopped {WARNING_GRACE_SECONDS} s after the tests did"
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
 DISK_SCRATCH = "/scratch"
@@ -75,14 +82,15 @@ DEPS_MEMORY_MB, DEPS_CPUS = 4096, 4
 WORK_TMPFS = "rw,exec,nosuid,nodev,size=8589934592,mode=1777"
 # Inside every test container: a fixed, minimal environment. Make control
 # variables are never inherited, so a recipe cannot be skipped (`-n`) silently.
-_ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "HOME=/work/home", "TMPDIR=/tmp", "LC_ALL=C.UTF-8", "CI=true",
-        "XDG_CACHE_HOME=/work/cache"]
+ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+       "HOME=/work/home", "TMPDIR=/tmp", "LC_ALL=C.UTF-8", "CI=true",
+       "XDG_CACHE_HOME=/work/cache"]
 
 
 def validate_job(job: object) -> dict:
     if not isinstance(job, dict) or set(job) - _JOB_KEYS or not {"name", "targets"} <= set(job):
-        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus, disk_scratch_env)")
+        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus, "
+                         "disk_scratch_env, tests_var, warn_only)")
     if not isinstance(job["name"], str) or not _NAME.fullmatch(job["name"]):
         raise ValueError("test_run job name must be a short lowercase slug")
     targets = job["targets"]
@@ -99,11 +107,13 @@ def validate_job(job: object) -> dict:
         raise ValueError("test_run job cpus must be an integer in 1..64")
     scratch_env = job.get("disk_scratch_env")
     if scratch_env is not None and not (isinstance(scratch_env, str) and _ENV_NAME.fullmatch(scratch_env)
-                                        and scratch_env not in {e.split("=", 1)[0] for e in _ENV}):
+                                        and scratch_env not in {e.split("=", 1)[0] for e in ENV}):
         raise ValueError("test_run job disk_scratch_env must be an uppercase environment variable name")
     tests_var = job.get("tests_var")
     if tests_var is not None and not (isinstance(tests_var, str) and _ENV_NAME.fullmatch(tests_var)):
         raise ValueError("test_run job tests_var must be an uppercase Make variable name")
+    if type(job.get("warn_only", False)) is not bool:
+        raise ValueError("test_run job warn_only must be a boolean")
     return job
 
 
@@ -134,11 +144,25 @@ def validate_deps(deps: object) -> dict:
     return deps
 
 
+def validate_test_host(host: object) -> dict:
+    """Another machine that runs these tests when it can (:mod:`test_host`)."""
+    if not isinstance(host, dict) or set(host) != {"name", "socket_dir"}:
+        raise ValueError("test_run test_host needs exactly name and socket_dir")
+    if not isinstance(host["name"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", host["name"]):
+        raise ValueError("test_run test_host name must be a short lowercase slug")
+    path = host["socket_dir"]
+    if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9._/-]+", path) or ".." in path.split("/"):
+        raise ValueError("test_run test_host socket_dir must be an absolute host path")
+    return host
+
+
 def validate_spec(spec: object) -> dict:
-    if (not isinstance(spec, dict) or not _SPEC_KEYS <= set(spec) <= _SPEC_KEYS | {"deps"}
+    if (not isinstance(spec, dict) or not _SPEC_KEYS <= set(spec) <= _SPEC_KEYS | {"deps", "test_host"}
             or spec.get("action") != ACTION):
         raise ValueError("test_run requires exactly repo, source_path, toolchain_image and suites "
-                         "(optional deps)")
+                         "(optional deps, test_host)")
+    if "test_host" in spec:
+        validate_test_host(spec["test_host"])
     if "deps" in spec:
         validate_deps(spec["deps"])
     if not isinstance(spec["repo"], str) or not _NAME.fullmatch(spec["repo"]):
@@ -156,6 +180,8 @@ def validate_spec(spec: object) -> dict:
             raise ValueError("test_run suite names must be short lowercase slugs")
         if not isinstance(jobs, list) or not jobs:
             raise ValueError(f"test_run suite {name} needs at least one job")
+        if all(isinstance(job, dict) and job.get("warn_only") for job in jobs):
+            raise ValueError(f"test_run suite {name} needs a job that can fail it")
         seen = set()
         for job in jobs:
             validate_job(job)
@@ -208,13 +234,13 @@ def names(job_id: str) -> dict:
     return {"tag": tag, "volume": f"llm-bawt-ops-test-{tag}", "network": f"llm-bawt-ops-test-{tag}"}
 
 
-def _labels(job_id: str, role: str) -> dict:
+def labels(job_id: str, role: str) -> dict:
     return {JOB_LABEL: job_id, RUN_LABEL: role,
             "com.docker.compose.project": "llm-bawt-ops-worker",
             "com.docker.compose.service": f"test-{role}"}
 
 
-def _host(*, memory_mb: int, cpus: int, mounts: list, network: str, work: bool = False) -> dict:
+def host_config(*, memory_mb: int, cpus: int, mounts: list, network: str, work: bool = False) -> dict:
     # A size cap, not a reservation: pages count against the container's memory
     # limit only when used. Installer tests need at least 5 GB free under /tmp.
     tmpfs = {"/tmp": "rw,exec,nosuid,nodev,size=8589934592,mode=1777"}
@@ -226,6 +252,11 @@ def _host(*, memory_mb: int, cpus: int, mounts: list, network: str, work: bool =
             "Memory": memory_mb * 1024 * 1024, "MemorySwap": memory_mb * 1024 * 1024,
             "NanoCpus": cpus * 1_000_000_000, "CpuShares": CPU_SHARES, "PidsLimit": 4096,
             "Tmpfs": tmpfs}
+
+
+#: Sets ``$published`` to the branch /repo's origin/HEAD names, or empty.
+PUBLISHED_BRANCH = ("published=$(git -c protocol.version=2 ls-remote --symref file:///repo refs/remotes/origin/HEAD "
+                    "| sed -n 's|^ref: \\([^[:space:]]*\\).*|\\1|p'); ")
 
 
 def checkout_script(dest: str) -> str:
@@ -246,19 +277,35 @@ def checkout_script(dest: str) -> str:
             # The branch is whatever the checkout's origin/HEAD names.
             "git -c protocol.version=2 fetch -q --depth 200 --no-tags file:///repo \"$1\" "
             "|| echo 'warning: no recent history; diffs cover only the commit itself' >&2; "
-            "published=$(git -c protocol.version=2 ls-remote --symref file:///repo refs/remotes/origin/HEAD "
-            "| sed -n 's|^ref: \\([^[:space:]]*\\).*|\\1|p'); "
+            + PUBLISHED_BRANCH +
             "{ [ -n \"$published\" ] && git -c protocol.version=2 fetch -q --depth 200 --no-tags file:///repo "
             "\"+$published:$published\"; } "
             "|| echo 'warning: no published branch; diffs cover only the commit itself' >&2; ")
 
 
-def _repo_mount(spec: dict) -> dict:
+def repo_mount(spec: dict) -> dict:
     """Only the checkout's Git directory, read-only: commits are fetched from
     its object store, and the live working tree (untracked or host-private
-    files included) never enters a test container."""
+    files included) never enters a test container. On another test host the
+    commit arrives in a volume instead (``repo_volume``, :mod:`test_host`)."""
+    if spec.get("repo_volume"):
+        return {"Type": "volume", "Source": spec["repo_volume"], "Target": "/repo", "ReadOnly": True}
     return {"Type": "bind", "Source": spec["source_path"].rstrip("/") + "/.git", "Target": "/repo",
             "ReadOnly": True}
+
+
+def resolve_script(commit: str) -> str:
+    """Turn a commit prefix in ``$1`` into its full ID and print it. Resolves
+    object IDs only, never a ref with the same name."""
+    if _SHA.fullmatch(commit):
+        return ""
+    return (
+        'oid=$(git -c safe.directory=/repo --git-dir=/repo rev-parse --disambiguate="$1"); '
+        'if [ "${#oid}" != 40 ] || '
+        '[ "$(git -c safe.directory=/repo --git-dir=/repo cat-file -t "$oid")" != commit ]; '
+        'then echo "unknown or ambiguous commit: $1" >&2; exit 64; fi; '
+        'set -- "$oid"; echo "resolved $oid"; '
+    )
 
 
 def export_body(spec: dict, commit: str, job_id: str) -> dict:
@@ -268,25 +315,14 @@ def export_body(spec: dict, commit: str, job_id: str) -> dict:
     locks = "".join(
         f"printf 'lock %s %s\\n' {quote_sh(f)} \"$(git rev-parse -q --verify {quote_sh('HEAD:' + f)} || echo -)\"; "
         for f in (spec.get("deps") or {}).get("lockfiles", []))
-    # Resolve object IDs only, never a ref with the same name. Only the
-    # export container has access to the Git store before the checkout.
-    resolve = ""
-    if not _SHA.fullmatch(commit):
-        resolve = (
-            'oid=$(git -c safe.directory=/repo --git-dir=/repo rev-parse --disambiguate="$1"); '
-            'if [ "${#oid}" != 40 ] || '
-            '[ "$(git -c safe.directory=/repo --git-dir=/repo cat-file -t "$oid")" != commit ]; '
-            'then echo "unknown or ambiguous commit: $1" >&2; exit 64; fi; '
-            'set -- "$oid"; echo "resolved $oid"; '
-        )
-    script = ("set -eu; mkdir -p /work/home; " + resolve + checkout_script("/work/src")
+    script = ("set -eu; mkdir -p /work/home; " + resolve_script(commit) + checkout_script("/work/src")
               + locks + "git rev-parse 'HEAD^{tree}'")
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
-            "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
+            "Cmd": [commit], "Env": list(ENV), "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": False,
-            "Labels": _labels(job_id, "export"),
-            "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=[_repo_mount(spec)],
-                                network="none", work=True)}
+            "Labels": labels(job_id, "export"),
+            "HostConfig": host_config(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=[repo_mount(spec)],
+                                          network="none", work=True)}
 
 
 def quote_sh(text: str) -> str:
@@ -314,12 +350,12 @@ def deps_body(spec: dict, commit: str, volume: str, job_id: str) -> dict:
               "UV_CACHE_DIR=/deps/.build/cache/uv SRC=/deps/.build/src; "
               + checkout_script("/deps/.build/src") + "(" + build + "); "
               "rm -rf /deps/.build; touch /deps/.ready; echo deps-built")
-    mounts = [_repo_mount(spec), {"Type": "volume", "Source": volume, "Target": "/deps"}]
-    host = _host(memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, mounts=mounts, network="bridge")
+    mounts = [repo_mount(spec), {"Type": "volume", "Source": volume, "Target": "/deps"}]
+    host = host_config(memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, mounts=mounts, network="bridge")
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "deps"],
-            "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
+            "Cmd": [commit], "Env": list(ENV), "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": False,
-            "Labels": {**_labels(job_id, "deps"), DEPS_LABEL: spec["repo"]},
+            "Labels": {**labels(job_id, "deps"), DEPS_LABEL: spec["repo"]},
             "HostConfig": host}
 
 
@@ -329,7 +365,7 @@ def deps_hold_body(spec: dict, volume: str, job_id: str) -> dict:
     so Docker refuses another run's prune of the volume for the whole run,
     including admission waits when no test container references it yet."""
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/true"], "Cmd": [],
-            "Labels": _labels(job_id, "deps-hold"),
+            "Labels": labels(job_id, "deps-hold"),
             "HostConfig": {"NetworkMode": "none", "RestartPolicy": {"Name": "no"},
                            "Mounts": [{"Type": "volume", "Source": volume, "Target": "/deps", "ReadOnly": True}]}}
 
@@ -355,14 +391,14 @@ PG_CAPS = ["CHOWN", "SETUID", "SETGID"]
 
 
 def _pg_host(*, mounts: list, network: str) -> dict:
-    return {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=mounts, network=network),
+    return {**host_config(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=mounts, network=network),
             "CapAdd": list(PG_CAPS), "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}
 
 
 def postgres_body(job_id: str, network: str, password: str) -> dict:
     return {"Image": PG_IMAGE, "Env": ["POSTGRES_USER=test", f"POSTGRES_PASSWORD={password}",
                                        "POSTGRES_DB=test"],
-            "Labels": _labels(job_id, "postgres"),
+            "Labels": labels(job_id, "postgres"),
             "HostConfig": _pg_host(mounts=[], network=network)}
 
 
@@ -391,7 +427,7 @@ def private_postgres_body(job_id: str, socket_volume: str) -> dict:
             "Env": ["POSTGRES_HOST_AUTH_METHOD=trust", f"POSTGRES_USER={PRIVATE_PG_USER}",
                     f"POSTGRES_DB={PRIVATE_PG_DATABASE}"],
             "Cmd": ["postgres", "-c", "listen_addresses=", "-c", f"port={PRIVATE_PG_PORT}"],
-            "Labels": _labels(job_id, "postgres"),
+            "Labels": labels(job_id, "postgres"),
             "HostConfig": _pg_host(mounts=mounts, network="none")}
 
 
@@ -419,7 +455,7 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     environment (env -i) apart from the spec's own make_vars."""
     # The container sees every host CPU, so size parallel workers to its CPU
     # cap: in-memory scratch shares the memory limit with them.
-    env = [*_ENV, f"LLM_BAWT_TEST_WORKERS={job.get('cpus', 4)}"]
+    env = [*ENV, f"LLM_BAWT_TEST_WORKERS={job.get('cpus', 4)}"]
     if database_url:
         # Both names CI uses for its throwaway cluster.
         env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]
@@ -447,7 +483,7 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
               f"for target in \"$@\"; do make --no-print-directory {make_vars} \"$target\"; done; "
               f"echo {DONE_MARKER}")
-    mounts = [_repo_mount(spec)]
+    mounts = [repo_mount(spec)]
     if deps_volume:
         mounts.append({"Type": "volume", "Source": deps_volume, "Target": "/deps", "ReadOnly": True})
     if socket_volume:
@@ -458,12 +494,12 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
             "Cmd": [commit, *job["targets"]], "Env": [], "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": False,
-            "Labels": _labels(job_id, f"job-{job['name']}"),
-            "HostConfig": _host(memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4),
-                                mounts=mounts, network=network, work=True)}
+            "Labels": labels(job_id, f"job-{job['name']}"),
+            "HostConfig": host_config(memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4),
+                                          mounts=mounts, network=network, work=True)}
 
 
-def _create(api, name: str, body: dict, created: list, unit: str | None = None) -> str:
+def create(api, name: str, body: dict, created: list, unit: str | None = None) -> str:
     if unit is not None:
         body = {**body, "Labels": {**body["Labels"], UNIT_LABEL: unit}}
     cid = api.request("POST", "/containers/create?" + urlencode({"name": name}), body=body)["Id"]
@@ -471,7 +507,7 @@ def _create(api, name: str, body: dict, created: list, unit: str | None = None) 
     return cid
 
 
-def _run_attached(api, cid: str) -> tuple[int, str]:
+def run_attached(api, cid: str) -> tuple[int, str]:
     """Start and follow one container to exit, keeping only the output tail.
 
     The stream has no idle timeout: test steps can be silent for minutes, and
@@ -644,7 +680,8 @@ class AdmissionLedger:
 
     _thread_lock = None
 
-    def __init__(self, directory, *, clock=time.time, jobs_root=None):
+    def __init__(self, directory, *, clock=time.time, jobs_root=None, capacity_mb=None,
+                 headroom_mb=MEMORY_HEADROOM_MB):
         import threading
         from pathlib import Path
 
@@ -655,6 +692,10 @@ class AdmissionLedger:
         #: Ops job receipt directories; a unit of a finished job is dropped
         #: at once, whatever of it still runs (TASK-2905).
         self.jobs_root = jobs_root
+        #: Total memory of a machine that runs nothing but tests. Its granted
+        #: limits are then the whole account; None measures this host instead.
+        self.capacity_mb = capacity_mb
+        self.default_headroom_mb = headroom_mb
 
     def _locked(self, mutate):
         import fcntl
@@ -677,13 +718,13 @@ class AdmissionLedger:
             return result
 
     def headroom_mb(self) -> int:
-        """MEMORY_HEADROOM_MB, or the ledger directory's override file when it
+        """The default headroom, or the ledger directory's override file when it
         holds one integer in 0..262144. Anything else is ignored."""
         try:
             value = int((self.dir / HEADROOM_OVERRIDE_FILE).read_text().strip())
         except (OSError, ValueError):
-            return MEMORY_HEADROOM_MB
-        return value if 0 <= value <= 262144 else MEMORY_HEADROOM_MB
+            return self.default_headroom_mb
+        return value if 0 <= value <= 262144 else self.default_headroom_mb
 
     def _prune(self, state, alive, now):
         for unit, entry in list(state["units"].items()):
@@ -715,6 +756,11 @@ class AdmissionLedger:
         small job behind it. That backfill stops once any earlier waiter has
         queued for :data:`BACKFILL_SECONDS`; from then on order is strict, so
         the large waiter gets the memory as it frees and is never starved."""
+        if self.capacity_mb is not None:
+            available, usage = (lambda: self.capacity_mb), dict
+            if memory_mb + self.headroom_mb() > self.capacity_mb:
+                raise AdmissionRefused(f"test_run unit {unit} needs {memory_mb} MB; "
+                                       f"this test host has {self.capacity_mb} MB")
         available = available or host_memory_available_mb
         budget = cpu_budget(host_cpus)
         if cpus > budget:
@@ -797,6 +843,13 @@ class AdmissionLedger:
                 del state["units"][unit]
         self._locked(drop)
 
+    def waiting_jobs(self) -> set:
+        """Live runs with a unit still waiting for room."""
+        now = self.clock()
+        return {e["job"] for e in self.units().values()
+                if not e["granted"] and now - e["seen"] <= WAITING_STALE_SECONDS
+                and not job_finished(self.jobs_root, e["job"])}
+
     def units(self) -> dict:
         return self._locked(lambda state: dict(state["units"]))
 
@@ -815,7 +868,7 @@ def job_alive(api, job_id: str) -> bool:
                and (row.get("Labels") or {}).get(RUN_LABEL) != "deps-hold" for row in rows)
 
 
-_UNREADABLE = (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
+UNREADABLE = (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
 
 
 def unit_usage_mb(api) -> dict:
@@ -830,7 +883,7 @@ def unit_usage_mb(api) -> dict:
         found = [(row["Id"], row["Labels"][UNIT_LABEL]) for row in rows or [] if row.get("State") == "running"]
     except TimeoutError:  # the worker's one-shot job deadline: never swallow it
         raise
-    except _UNREADABLE:
+    except UNREADABLE:
         return {}
     used: dict = {}
     unreadable = set()
@@ -842,7 +895,7 @@ def unit_usage_mb(api) -> dict:
             used[unit] = used.get(unit, 0) + max(0, size)
         except TimeoutError:
             raise
-        except _UNREADABLE:
+        except UNREADABLE:
             unreadable.add(unit)
     return {unit: size // (1024 * 1024) for unit, size in used.items() if unit not in unreadable}
 
@@ -1086,14 +1139,14 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
         if job.get("disk_scratch_env"):
             scratch_volume = f"{n['volume']}-scratch-{job['name']}"
             volumes.append(scratch_volume)
-            api.request("POST", "/volumes/create", body={"Name": scratch_volume, "Labels": _labels(job_id, "volume")})
+            api.request("POST", "/volumes/create", body={"Name": scratch_volume, "Labels": labels(job_id, "volume")})
         if job.get("postgres") == PRIVATE_PG_MODE:
             socket_volume = f"{n['volume']}-pgsock-{job['name']}"
             volumes.append(socket_volume)
-            api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
+            api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": labels(job_id, "volume")})
             ensure_pinned_image(api, PRIVATE_PG_IMAGE)
-            pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created,
-                         unit)
+            pg = create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created,
+                        unit)
             mine.append(pg)
             api.request("POST", f"/containers/{quote(pg, safe='')}/start")
             _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS, probe=(
@@ -1102,20 +1155,20 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             binding = private_pg_binding(job_id, commit)
         elif job.get("postgres"):
             password = secrets.token_hex(16)
-            pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created,
-                         unit)
+            pg = create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created,
+                        unit)
             mine.append(pg)
             api.request("POST", f"/containers/{quote(pg, safe='')}/start")
             _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
             host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
             url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
-        cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                      suite_body(spec, job, job_id, n["network"], url, commit, tests=tests,
-                                 pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol,
-                                 scratch_volume=scratch_volume),
-                      created, unit)
+        cid = create(api, f"{n['volume']}-job-{job['name']}",
+                     suite_body(spec, job, job_id, n["network"], url, commit, tests=tests,
+                                pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol,
+                                scratch_volume=scratch_volume),
+                     created, unit)
         mine.append(cid)
-        status, output = _run_attached(api, cid)
+        status, output = run_attached(api, cid)
     finally:
         _release_unit(api, ledger, unit, mine)
     return {"name": job["name"], "targets": job["targets"], "exit": status,
@@ -1142,15 +1195,15 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
     api.request("POST", "/volumes/create", body={"Name": volume, "Labels": {DEPS_LABEL: spec["repo"]}})
     # If another run's prune lands between these two calls, the hold makes
     # Docker create the volume empty; the build below then fills it.
-    _create(api, f"llm-bawt-ops-deps-hold-{names(job_id)['tag']}", deps_hold_body(spec, volume, job_id), created)
+    create(api, f"llm-bawt-ops-deps-hold-{names(job_id)['tag']}", deps_hold_body(spec, volume, job_id), created)
     unit = f"{job_id}:deps"
     _reserve(ledger, unit, job_id, report, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
              alive=lambda other: job_alive(raw_api, other), usage=lambda: unit_usage_mb(raw_api), sleep=sleep)
     mine: list = []
     try:
-        mine.append(_create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
-                            created, unit))
-        status, output = _run_attached(api, mine[0])
+        mine.append(create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
+                           created, unit))
+        status, output = run_attached(api, mine[0])
     finally:
         _release_unit(api, ledger, unit, mine)
     if status != 0:
@@ -1174,22 +1227,39 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
 
 
 def failure_output(jobs: list) -> str:
-    """Each failed job's own output tail (or error), headed by its name."""
+    """Each failed job's own output tail (or error), headed by its name.
+    Warnings come first and short, so the failure that counts ends the text."""
     parts = []
-    for entry in jobs:
+    for entry in sorted(jobs, key=lambda e: not e.get("warn_only")):
         if entry.get("passed"):
             continue
-        body = entry.get("output_tail") or entry.get("error") or "(no output captured)"
-        parts.append(f"===== {entry['name']} (exit {entry.get('exit')}) =====\n{body.rstrip()}")
+        body = (entry.get("output_tail") or entry.get("error") or "(no output captured)").rstrip()
+        note = ""
+        if entry.get("warn_only"):
+            body, note = body[-WARNING_CHARS:], "WARNING, does not fail this run: "
+        parts.append(f"===== {note}{entry['name']} (exit {entry.get('exit')}) =====\n{body}")
     return "\n\n".join(parts)
 
 
+def _outcome(entry: dict) -> str:
+    if entry.get("passed"):
+        return "ok"
+    if entry.get("warn_only"):
+        return "WARNING"
+    return "error" if entry.get("error") else f"exit {entry['exit']}"
+
+
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
-               lock_root=None, checkpoint=None) -> str:
+               lock_root=None, checkpoint=None, ledger=None, prepare=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
     admitted by free memory/CPU. PASSED needs every job to have run to its
-    completion marker, and verified cleanup. On a deadline or any interrupt
-    the main thread removes every container before the verdict is final."""
+    completion marker, and verified cleanup; a ``warn_only`` job is reported
+    but never decides the verdict. On a deadline or any interrupt
+    the main thread removes every container before the verdict is final.
+
+    Another test host passes its own ``ledger`` and ``prepare(spec, commit,
+    volumes)``, which puts the images and the commit there and returns the
+    spec to run (:mod:`test_host`)."""
     import os
     import threading
 
@@ -1203,7 +1273,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     host_cpus = host_cpus or os.cpu_count() or 4
     # Job receipt directories sit beside the lock directory (worker.run).
     jobs_root = Path(lock_root).parent if lock_root else None
-    ledger = AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR, jobs_root=jobs_root)
+    ledger = ledger or AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR, jobs_root=jobs_root)
     cancel_path = jobs_root / job_id / CANCEL_MARKER if jobs_root else None
 
     def check_cancel():
@@ -1268,6 +1338,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         reaped = reap_abandoned(raw_api, job_id, jobs_root=jobs_root)
         if reaped:
             receipt["test_run_reaped"] = reaped
+        if prepare is not None:
+            spec = prepare(spec, commit, volumes)
         try:
             toolchain_ready(api, spec["toolchain_image"])
         except ToolchainUnavailable as exc:
@@ -1279,9 +1351,9 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                  usage=lambda: unit_usage_mb(raw_api), sleep=admission_wait)
         mine: list = []
         try:
-            mine.append(_create(api, f"{n['volume']}-export",
-                                export_body(spec, commit, job_id), created, unit))
-            status, output = _run_attached(api, mine[0])
+            mine.append(create(api, f"{n['volume']}-export",
+                               export_body(spec, commit, job_id), created, unit))
+            status, output = run_attached(api, mine[0])
         finally:
             _release_unit(api, ledger, unit, mine)
         lines = output.strip().splitlines()
@@ -1306,7 +1378,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                                           sleep=admission_wait, report=report)
         check_cancel()
         api.request("POST", "/networks/create", body={"Name": n["network"], "Driver": "bridge",
-                                                      "Labels": _labels(job_id, "network")})
+                                                      "Labels": labels(job_id, "network")})
         network_made = n["network"]
         jobs = spec["suites"][suite]
         entries: dict = {}
@@ -1319,26 +1391,51 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
 
-        threads = [threading.Thread(target=one, args=(job,), daemon=True) for job in jobs]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            while thread.is_alive():
-                thread.join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
-                check_cancel()  # the finally below stops every thread and container
-        result["jobs"] = [entries[job["name"]] for job in jobs]
-        failed = not all(entry.get("passed") for entry in result["jobs"])
+        def admitted(job):
+            return job["name"] in entries or ledger.units().get(f"{job_id}:{job['name']}", {}).get("granted")
+
+        def waiting(job):
+            return job.get("warn_only") and f"{job_id}:{job['name']}" in waits
+
+        threads = {job["name"]: threading.Thread(target=one, args=(job,), daemon=True) for job in jobs}
+        # A warn_only job starts once the others hold their memory, so it never takes theirs, and
+        # one still queued when they end is skipped. One still running gets a short grace, then the
+        # cleanup below removes it.
+        later = [job for job in jobs if job.get("warn_only")]
+        for job in jobs:
+            if job not in later:
+                threads[job["name"]].start()
+        tests_ended = None
+        while True:
+            check_cancel()  # the finally below stops every thread and container
+            if later and all(admitted(job) for job in jobs if job not in later):
+                for job in later:
+                    threads[job["name"]].start()
+                later = []
+            alive = [job for job in jobs if threads[job["name"]].is_alive()]
+            if not later and all(waiting(job) for job in alive):
+                break
+            if not later and all(job.get("warn_only") for job in alive):
+                tests_ended = tests_ended or time.monotonic()
+                if time.monotonic() - tests_ended >= WARNING_GRACE_SECONDS:
+                    break
+            for job in alive[:1]:
+                threads[job["name"]].join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
+        result["jobs"] = [{**(entries.get(job["name"]) or {"name": job["name"], "targets": job["targets"],
+                                                           "exit": None, "passed": False,
+                                                           "error": NOT_ADMITTED if waiting(job) else NOT_FINISHED}),
+                           **({"warn_only": True} if job.get("warn_only") else {})} for job in jobs]
+        failed = not all(entry.get("passed") or entry.get("warn_only") for entry in result["jobs"])
         result["verdict"] = "FAILED" if failed else "PASSED"
         summary = f"{spec['repo']} {commit[:12]} {suite}: {result['verdict']} " + ", ".join(
-            f"{j['name']}={'ok' if j.get('passed') else (j.get('error') and 'error') or 'exit ' + str(j['exit'])}"
-            for j in result["jobs"])
+            f"{j['name']}={_outcome(j)}" for j in result["jobs"])
         if failed:
             error = RuntimeError(summary)
             # The worker copies ``output`` into the receipt's output_tail, so a
             # failed gate names its failing file/line instead of only an exit.
             error.output = failure_output(result["jobs"])
             raise error
-        return summary
+        return "\n\n".join(filter(None, (summary, failure_output(result["jobs"]))))
     except BaseException:
         result.setdefault("verdict", "INTERRUPTED")
         raise

@@ -7,7 +7,8 @@ session; writers never ask "is this session private?" themselves.
 
 ``DurableSink`` writes every record straight to its store. A private session
 (``sessions.is_private``) gets ``EphemeralSink``: its messages live only in
-Redis for a day, and nothing else about its content is kept.
+this process's memory until the session ends, sits idle for
+``PRIVATE_IDLE_SECONDS`` or the app restarts, and nothing else about its content is kept.
 """
 
 from __future__ import annotations
@@ -372,6 +373,11 @@ class EphemeralSink(SessionPersistence):
                 if isinstance(call, dict)
             ]
         return fields
+
+    def session_holding(self, *message_ids: str) -> str | None:
+        """This conversation's id while it still holds all these messages."""
+        held = {message.db_id for message in self._store.messages(self.session_id)}
+        return self.session_id if held.issuperset(message_ids) else None
 
     def reply_text(self, turn):
         held = {message.db_id: message.content for message in self._store.messages(self.session_id)}

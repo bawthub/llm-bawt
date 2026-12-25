@@ -515,7 +515,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "working_directory": None,
     "command_script": _spec(
         action="reconcile_tagged_config", container_name="llm-bawt-crawl4ai",
-        compose_project=_LLM_BAWT_PROJECT, compose_service="crawl4ai", image_tag="unclecode/crawl4ai:latest",
+        compose_project=_LLM_BAWT_PROJECT, compose_service="crawl4ai", image_tag="unclecode/crawl4ai:0.9.0",
         compose_config={"renderer_image": _RENDERER_IMAGE},
         display_values={}, stat_paths=[], stop_grace_seconds=10, health_timeout_seconds=180,
         health_url="http://127.0.0.1:11235/health", health_field="status", health_value="ok",
@@ -944,9 +944,12 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
     "llm-bawt": {"gate": [{"name": "test-offline", "targets": ["test-offline"], "postgres": "private-socket",
                            "memory_mb": 12288, "cpus": 4}],
-                 # Only the caller's tests: args.tests become NODES for make test-focused.
+                 # The caller's tests (args.tests become NODES for make test-focused), and beside
+                 # them the checks that read the whole repo. Without warn_only those block too.
                  "focused": [{"name": "test-focused", "targets": ["test-focused"], "postgres": "private-socket",
-                              "tests_var": "NODES", "memory_mb": 4096, "cpus": 4}]},
+                              "tests_var": "NODES", "memory_mb": 4096, "cpus": 4},
+                             {"name": "rules", "targets": ["test-rules"], "postgres": "private-socket",
+                              "memory_mb": 3072, "cpus": 4, "warn_only": True}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
         {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,
@@ -958,7 +961,9 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
         # TASK-3839: measured peak 4.2 GB (tsc plus node_modules in tmpfs).
         # Only the caller's tests (frontend node tests and/or Python tests).
         "focused": [{"name": "focused", "targets": ["ci-focused"], "postgres": True, "tests_var": "TESTS",
-                     "memory_mb": 6144}]},
+                     "memory_mb": 6144},
+                    {"name": "rules", "targets": ["ci-rules"], "postgres": True, "memory_mb": 6144,
+                     "warn_only": True}]},
 }
 
 # Dependencies are prepared once per lockfile content into a shared read-only

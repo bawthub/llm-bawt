@@ -1,6 +1,7 @@
 # Schema migrations (Alembic)
 
-Status: **the migrations own every shared table (TASK-3977).** Head is `0040_drop_dreams_job`.
+Status: **the migrations own every shared table (TASK-3977).** The newest file in
+`versions/` is the head.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -61,6 +62,16 @@ seeded one release after the type ships.
 filled from its turn logs, and a balance kept in the `anthropic_api_balance_anchor` setting moves over.
 `0039_remaining_stores` owns the chain check, commit receipt, bot admin call, skill, MCP server, install mail and vault import tables.
 `0040_drop_dreams_job` deletes the scheduled job dreams had before v0.1.223, which v0.1.222 could not read.
+`0041_reminder_for_user` adds `prompt_schedules.for_user` and `prompt_occurrences.user_alert`.
+`0042_first_run` owns `computer_access`, `topic_watches`, `topic_reports` and `topic_stories`.
+`0043_bot_portraits` adds `bot_portraits`, the picture a bot makes selfies from, and `media_assets.private_bot_id`.
+`0044_finish_drops` retries the index and column drops `0020` and `0037` skip while their table is busy, and
+clears quota fallbacks whose endpoint is gone.
+`0045_memory_update` owns `companion_memory_updates`, one row per stretch of conversation a bot's nightly memory
+update went over, and the columns on `companion_moments` that keep the user's edits, old wordings and retirements.
+It also gives every scope that had `companion_memory` on the new `companion_style` setting.
+`0046_studio_links` lets a `media_generations` row point at a picture a bot made, and links the ones made before.
+`0047_missed_dismissed` adds `prompt_occurrences.missed_dismissed_at`.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

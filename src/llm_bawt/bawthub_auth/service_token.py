@@ -135,7 +135,7 @@ class ServiceTokenSource:
                 return ExportResult.UNCHANGED
             path = Path(raw)
             try:
-                result = publish(path, token, self._environ, gid_env=EXPORT_GID_ENV)
+                result = publish(path, token, self._environ, gid_env=EXPORT_GID_ENV, app_reads=True)
             except (OSError, ValueError) as error:
                 if not self._publish_failing:
                     self._publish_failing = True

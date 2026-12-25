@@ -1,4 +1,4 @@
-"""Working memory on one started stream turn (docs/WORKING_MEMORY.md 8.1, 9.1-9.3, OI-R5).
+"""Working memory on one started stream turn (docs/WORKING_MEMORY.md 8.1, 9.1-9.3).
 
 ``turn_stream_worker`` makes three calls, in order:
 
@@ -11,8 +11,8 @@
    before the command is published: folds the unverified floor and appends
    the notice to the outbound user message when it fires.
 
-Every step is exception-safe and policy-gated. A bot the policy excludes (the
-default, and always a protected bot) gets no section, no note, no notice and no
+Every step is exception-safe and policy-gated. A bot that isn't opted in (the
+default) gets no section, no note, no notice and no
 write, so its prompt is byte-identical with the feature deployed.
 """
 from __future__ import annotations
@@ -134,7 +134,7 @@ class WorkingMemoryTurn:
         return {SECTION_NAME: dict(self.render.meta)} if self.render is not None else None
 
     def extend_suffix(self, suffix: str | None) -> str | None:
-        """Add the scheduled-automation note to a scheduler turn's outbound suffix (OI-R5).
+        """Add the scheduled-automation note to a scheduler turn's outbound suffix (5.4).
 
         Only when the policy renders a section and the session isn't
         suppressed; never on a maintenance command, whose bare text any

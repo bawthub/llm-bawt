@@ -1,4 +1,4 @@
-# Session continuity viewer (TASK-1117)
+# Session continuity viewer
 
 The viewer is read-only. Its anchor is the existing `sessions.id`; it does not
 create a parallel session registry, join table, or copy of message bodies.
@@ -54,7 +54,7 @@ are serialized as UTC explicitly.
 
 The BawtHub public proxy in `server/routes/session-search.ts` binds authenticated
 identity ahead of the LAN user hint. Its GET-only search/details routes are
-shared with TASK-1119, not duplicated by the viewer.
+shared with session search.
 
 ## UI contract
 
@@ -90,21 +90,3 @@ Legacy sessions explicitly say provenance was not recorded. Sources show their
 **current stored text**, not an immutable reconstruction of the original SDK
 briefing. Summary compaction and per-message shortening are explained. Raw IDs,
 settings, and additional metadata stay under Technical details.
-
-## Verification and activation
-
-- `tests/test_session_continuity.py`: hermetic ownership, paging, summary ID,
-  manifest/no-content, legacy API, bridge success/failure, warm-resume tests.
-- `tests/test_session_continuity_pg.py`: real JSONB merge and stale-receipt CAS in
-  the shared private temporary PostgreSQL fixture; never live data.
-- Frontend `sessionDetailsApi.test.ts`, `sessionDetailsPresentation.test.ts` and
-  `sessionDetails.browser.tsx` fixture (legacy/prepared/failed/empty, paging/errors).
-- BawtHub `scripts/verify_session_details.cjs`: 80 checks across desktop, 390px,
-  320px and landscape, plus paging/retry/close/navigation. Isolated fixtures only.
-- `scripts/verify_spotlight_sessions.cjs`: integration with preserved search and
-  distinct dismiss/navigation close reasons.
-
-Frontend HMR does not activate Python changes. App code needs its authorized ops
-restart; bridge receipt code needs the operator's explicit authorization for that exact
-bridge restart. Until both are active, do not claim an end-to-end live reset was
-verified. Older sessions cannot be backfilled accurately from a fresh preview.

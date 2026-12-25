@@ -57,6 +57,36 @@ target turn. Before TASK-1015 the waited path posted a non-durable
 `/v1/chat/completions` that ignored the key; the 2026-10-04 sender → worker
 `TASK-1013:START` retry created a second worker turn that way.
 
+## Sending to several bots
+
+`bots_send_message(targets=...)` sends one message to many bots in one call
+([`delivery/fanout_batch.py`](../src/llm_bawt/delivery/fanout_batch.py)). It posts
+once to `POST /v1/inter-bot-deliveries/batch`, which writes one ordinary durable
+row per target.
+
+`targets` names exactly one of `{"bots": [...]}` (a bare list means the same),
+`{"all_agents": true}`, `{"backends": [...]}` or `{"tags": [...]}`. `exclude`
+removes bots from the result. The sender is left out unless `include_self`, and
+private or inactive bots never come out of a selector. To a bot sender, an
+explicitly named private bot reads as `unknown_target`.
+
+- One target failing does not stop the rest: it is listed in `refused`, and the
+  others are listed in `deliveries`. The reply also carries `batch_id`, `mode`
+  and `dispatched`.
+- A batch has at most 64 targets and never waits for replies.
+- A bot sender must pass an `idempotency_key`, cannot reset the targets'
+  sessions, and may start at most 3 batches in 10 minutes. A retry with the same
+  key doesn't count; it returns the original rows with `duplicate=true`. The
+  same key with a different selector is refused as `batch_conflict`.
+- `delivery="steer_only"` steers a running turn and never starts one. With no
+  running turn the row ends as `CANCELLED`, `delivery_mode='skipped'`,
+  `last_error='not_needed:<reason>'`.
+
+The system can also ask one pinned running turn to stop, past any held messages,
+through the control lane
+([`delivery/control_lane.py`](../src/llm_bawt/delivery/control_lane.py)). No HTTP
+request or tool can create a control row.
+
 ## Durable steer-or-safe-deliver contract
 
 A durable send returns immediately with a stable `delivery_id`,
@@ -366,18 +396,3 @@ bots_send_message(
 
 `force=true` is only a compatibility input and never authorizes concurrent agent
 turns. It follows the same durable steer-or-safe-fallback contract.
-
-## Verification
-
-```bash
-# Unit/regression and pure transport tests
-uv run pytest -q tests/test_inter_bot_transport.py tests/test_claude_context_usage.py tests/test_thread_agent_keys.py tests/test_bot_send_timeout.py
-
-# Real PostgreSQL ordering/race/restart/context contract
-uv run pytest -q -m integration tests/test_inter_bot_delivery.py tests/test_agent_context.py
-
-# BawtHub lifecycle notifications
-cd ../bawthub/frontend
-npx tsx --test src/app/chat/unifiedInterBotDeliveryHandler.test.ts
-npx tsc --noEmit
-```

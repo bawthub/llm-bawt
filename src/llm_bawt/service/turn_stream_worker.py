@@ -30,6 +30,7 @@ from .turn_stream_finalize import TurnStreamFinalizer
 from .turn_stream_publish import TurnStreamPublishMixin
 from .turn_usage import TurnUsageCoordinator
 from ..working_memory.turn import WorkingMemoryTurn
+from ..statuses import TURN_STOPPED
 
 log = get_service_logger(__name__)
 
@@ -47,56 +48,30 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             return self._stream_to_queue_with_context()
 
     def _stream_to_queue_with_context(self):
+        """Run streaming in a thread and push chunks to the async queue."""
         ctx = self.ctx
-        _persist_publish_approval = self._persist_publish_approval
-        _persist_publish_await = self._persist_publish_await
-        _publish_event_direct = self._publish_event_direct
+        svc = ctx.svc
+        progress = ctx.progress
         from .tool_changed_files import ToolChangedFilesCoordinator
-        _changed_files = ToolChangedFilesCoordinator(ctx.svc._turn_log_store.engine)
-        _turn_usage = TurnUsageCoordinator(ctx.terminal_follower)
-        _enrich_attachment_refs = self._enrich_attachment_refs
-        _redis_sub = ctx._redis_sub
-        _upstream_model = ctx._upstream_model
-        agent_attachments_holder = ctx.agent_attachments_holder
-        animation_holder = ctx.animation_holder
-        approval_id_holder = ctx.approval_id_holder
-        approval_persist_failed_holder = ctx.approval_persist_failed_holder
-        assistant_message_id = ctx.assistant_message_id
         attachments_to_persist = ctx.attachments_to_persist
         bot_id = ctx.bot_id
         cancel_event = ctx.cancel_event
-        cancelled_holder = ctx.cancelled_holder
-        chunk_queue = ctx.chunk_queue
-        done_event = ctx.done_event
-        full_response_holder = ctx.full_response_holder
         inject_seed_messages = ctx.inject_seed_messages
         is_agent_backend = ctx.is_agent_backend
         llm_bawt = ctx.llm_bawt
-        loop = ctx.loop
         media_store = ctx.media_store
-        model_alias = ctx.model_alias
-        question_id_holder = ctx.question_id_holder
-        reasoning_holder = ctx.reasoning_holder
         request = ctx.request
-        timing_holder = ctx.timing_holder
-        token_usage_holder = ctx.token_usage_holder
-        tool_call_details_holder = ctx.tool_call_details_holder
-        tool_context_holder = ctx.tool_context_holder
-        trigger_message_id = ctx.trigger_message_id
         task_turn_capability = ctx.task_turn_capability
-        tts_scrub = ctx.tts_scrub
-        tts_scrubber = ctx.tts_scrubber
+        trigger_message_id = ctx.trigger_message_id
         turn_log_id = ctx.turn_log_id
         user_attachments = ctx.user_attachments
-        user_author = ctx.user_author
         user_id = ctx.user_id
         user_prompt = ctx.user_prompt
-        self = ctx.svc
-        """Run streaming in a thread and push chunks to the async queue."""
+
         def _turn_was_aborted() -> bool:
             try:
-                current_turn = self._turn_log_store.get_turn(turn_log_id)
-                return current_turn is not None and current_turn.status in ("aborted", "cancelled", "cancelling")
+                current_turn = svc._turn_log_store.get_turn(turn_log_id)
+                return current_turn is not None and current_turn.status in TURN_STOPPED | {"cancelling"}
             except Exception:
                 return False
 
@@ -108,7 +83,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             terminal_follower.check()
             # Check if already cancelled before starting
             if cancel_event.is_set():
-                cancelled_holder[0] = True
+                progress.cancelled = True
                 return
 
             # Inject client-supplied system context (e.g. HA device list)
@@ -144,7 +119,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 _sid.strip() if isinstance(_sid, str) and _sid.strip() else None
             )
             # TASK-3394: a reset's successor pins writes; reads stay continuous.
-            llm_bawt._session_override_seeds = getattr(ctx, "chat_reset", None) is not None
+            llm_bawt._session_override_seeds = ctx.chat_reset is not None
 
             # TASK-214: animations now arrive on the request payload from
             # bawthub (Prisma is the source of truth). llm-bawt no longer
@@ -180,7 +155,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             agent_context_suffix = None
             bridge_attachments = agent_attachments(
                 llm_bawt.client, images=user_attachments,
-                private_files=getattr(ctx, "private_files", None),
+                private_files=ctx.private_files,
                 refs=attachments_to_persist, media_store=media_store, log=log,
             ) if is_agent_backend else []
             # Durable inter-bot delivery: tell the recipient whether its final
@@ -203,10 +178,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
                 # TASK-2839: tool_search lists these names in the tool list
                 # the prompt and the tool loop are about to build.
-                warm_mcp_catalog(llm_bawt, getattr(ctx, "mcp_turn_capability", None))
+                warm_mcp_catalog(llm_bawt, ctx.mcp_turn_capability)
                 file_note = chat_file_note(
                     llm_bawt, refs=attachments_to_persist, images=user_attachments,
-                    unavailable=getattr(ctx, "private_files", None), media_store=media_store)
+                    unavailable=ctx.private_files, media_store=media_store)
                 agent_context_suffix = "\n\n".join(filter(None, [file_note, agent_context_suffix])) or None
             messages = llm_bawt.prepare_messages_for_query(
                 user_prompt,
@@ -214,9 +189,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 message_id=trigger_message_id,
                 attachments=attachments_to_persist or None,
                 context_suffix=agent_context_suffix,
-                context_prefix=getattr(ctx, "content_note", None),
-                author=user_author,
-                orientation_session_id=(ctx.thread_binding or {}).get("thread_session_id"),
+                context_prefix=ctx.content_note,
+                author=ctx.user_author,
                 history_write_session_id=ctx.terminal_history_session_id,
             )
             outbound_task = (
@@ -252,12 +226,18 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             from .scheduled_run_notice import ScheduledRunNotices
 
             scheduled_notices = ScheduledRunNotices.prepare(
-                self._turn_log_store.engine if is_agent_backend else None,
+                svc._turn_log_store.engine if is_agent_backend else None,
                 bot_id=bot_id, user_id=user_id,
                 session_id=(ctx.thread_binding or {}).get("thread_session_id"),
-                turn_id=turn_log_id, service=self, request=request, user_prompt=user_prompt,
+                turn_id=turn_log_id, service=svc, request=request, user_prompt=user_prompt,
             )
             messages = scheduled_notices.apply(messages)
+            if is_agent_backend:
+                from .topic_report_notice import add_topic_reports
+
+                messages = add_topic_reports(
+                    messages, svc._turn_log_store.engine, bot_id=bot_id, user_id=user_id,
+                    session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
 
             # TASK-215: the "AVATAR ANIMATION: You MUST call trigger_animation"
             # prompt-injection hack has been removed. Animation selection
@@ -276,16 +256,16 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 _system = [m for m in messages if getattr(m, "role", None) == "system"]
                 _rest = [m for m in messages if getattr(m, "role", None) != "system"]
                 _logged_messages = [*_system, *inject_seed_messages, *_rest]
-            log_prompt(self, turn_log_id, _logged_messages, terminal_follower)
+            log_prompt(svc, turn_log_id, _logged_messages, terminal_follower)
 
             # Log what we're sending to the LLM (verbose mode)
             log.llm_context(messages)
 
             # Track when first token arrives
-            timing_holder[0] = time.time()
+            progress.started_at = time.time()
 
             if cancel_event.is_set():
-                cancelled_holder[0] = True
+                progress.cancelled = True
                 return
             terminal_follower.check()
 
@@ -346,14 +326,14 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         max_iterations=tool_round_limit(llm_bawt.config, llm_bawt._ha_mode),
                         tool_format=llm_bawt.tool_format,
                         adapter=adapter,
-                        tool_call_details=tool_call_details_holder,
+                        tool_call_details=progress.tool_calls,
                         emit_tool_events=True,
                         model_definition=getattr(llm_bawt.client, "model_definition", None),
                         trigger_message_id=trigger_message_id,
                         turn_id=turn_log_id,
                         cancel_event=cancel_event,
-                        on_empty=lambda: setattr(ctx, "empty_response", True),
-                        **mcp_tool_kwargs(llm_bawt, getattr(ctx, "mcp_turn_capability", None)),
+                        on_empty=lambda: setattr(progress, "empty_response", True),
+                        **mcp_tool_kwargs(llm_bawt, ctx.mcp_turn_capability),
                     )
             else:
                 # Resolve per-bot generation parameters
@@ -411,7 +391,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     stream_iter = retry_empty_reply(
                         _open_plain_stream,
                         may_retry=lambda: not cancel_event.is_set(),
-                        on_empty=lambda: setattr(ctx, "empty_response", True),
+                        on_empty=lambda: setattr(progress, "empty_response", True),
                         turn_id=turn_log_id,
                     )
 
@@ -421,7 +401,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # tool_use_id is authoritative; name/LIFO fallback covers providers
             # that do not expose one.
             _oc_tool_calls = PendingToolCallCorrelator()
-            _exec_stamps = ToolExecutionStamps(_oc_tool_calls, _publish_event_direct, {
+            _exec_stamps = ToolExecutionStamps(_oc_tool_calls, self._publish_event_direct, {
                 "turn_id": turn_log_id, "trigger_message_id": trigger_message_id,
                 "bot_id": bot_id, "user_id": user_id,
             })
@@ -430,12 +410,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
             _interceptor = ToolEventInterceptor(
                 ctx,
-                svc=self,
-                publish_event_direct=_publish_event_direct,
-                persist_publish_approval=_persist_publish_approval,
-                persist_publish_await=_persist_publish_await,
-                changed_files=_changed_files,
-                turn_usage=_turn_usage,
+                svc=svc,
+                publish_event_direct=self._publish_event_direct,
+                persist_publish_approval=self._persist_publish_approval,
+                persist_publish_await=self._persist_publish_await,
+                changed_files=ToolChangedFilesCoordinator(svc._turn_log_store.engine),
+                turn_usage=TurnUsageCoordinator(ctx.terminal_follower),
                 pin_confirmer=_pin_confirmer,
                 scheduled_notices=scheduled_notices,
                 tool_calls=_oc_tool_calls,
@@ -446,32 +426,32 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             stopped = consume_stream_chunks(
                 _interceptor.run(stream_iter),
                 cancel_event=cancel_event,
-                loop=loop,
-                chunk_queue=chunk_queue,
-                full_response_holder=full_response_holder,
+                loop=ctx.loop,
+                chunk_queue=ctx.chunk_queue,
+                progress=progress,
                 stop_on_cancel=not is_agent_backend,
             )
             if stopped:
                 # Only ever set: the stream itself may have said it was cancelled.
-                cancelled_holder[0] = True
+                progress.cancelled = True
                 log.info("Generation cancelled - newer request received")
 
             # TASK-215: post-hoc embedding classifier. Runs only when
             # tts_mode is on, the avatar is actually visible, and we
             # have a non-empty response. Misses (no match above the
-            # similarity threshold) leave animation_holder[0] as None —
+            # similarity threshold) leave progress.animation as None —
             # the frontend then stays on its idle animation rather than
             # forcing an awkward fallback gesture.
-            if _run_classifier and full_response_holder[0] and not animation_holder[0]:
+            if _run_classifier and progress.text and not progress.animation:
                 try:
                     from .animation_classifier import classify_animation
-                    picked = classify_animation(full_response_holder[0], _animations)
+                    picked = classify_animation(progress.text, _animations)
                     if picked:
-                        animation_holder[0] = picked
+                        progress.animation = picked
                 except Exception as cls_err:
                     log.debug("animation classifier failed: %s", cls_err)
 
-            timing_holder[1] = time.time()
+            progress.finished_at = time.time()
 
         except Exception as e:
             execution = ctx.execution
@@ -487,11 +467,11 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             if not externally_aborted:
                 # Before the stream sees the error: both show the same message.
                 # Also when a newer message replaced this turn: its error is saved.
-                ctx.model_failure = explain_model_failure(ctx.llm_bawt, str(e))
+                progress.model_failure = explain_model_failure(ctx.llm_bawt, str(e))
             if externally_aborted:
-                cancelled_holder[0] = True
+                progress.cancelled = True
             elif not cancel_event.is_set():
-                put_queue_item_threadsafe(loop, chunk_queue, e)
+                put_queue_item_threadsafe(ctx.loop, ctx.chunk_queue, e)
             if not externally_aborted:
                 # Feeds the persisted failure marker; driver text stays in the log.
                 error_text = client_error_text(e, f"Turn {turn_log_id} stream failed", "Stream interrupted")
@@ -501,16 +481,16 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     from .turn_abort import abort_bridge_run_before_app_error
 
                     bridge_state = abort_bridge_run_before_app_error(
-                        self, turn_log_id, execution, loop, error=e)
+                        svc, turn_log_id, execution, ctx.loop, error=e)
                     error_text = f"{error_text} [bridge abort: {bridge_state}]"
                 # The finalizer freezes this failure into the turn's ending.
-                ctx.terminal_error_text = error_text
+                progress.terminal_error_text = error_text
                 # TASK-2836: keep the bridge's structured code as evidence.
                 code = getattr(e, "error_code", None)
                 if isinstance(code, str) and code:
-                    ctx.terminal_error_code = code
+                    progress.terminal_error_code = code
                     try:
-                        self._turn_log_store.set_error_code(turn_log_id, code)
+                        svc._turn_log_store.set_error_code(turn_log_id, code)
                     except Exception:
                         log.warning("error_code record failed for %s", turn_log_id)
         finally:
@@ -528,5 +508,5 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             )
             TurnStreamFinalizer(
                 ctx,
-                enrich_attachment_refs=_enrich_attachment_refs,
+                enrich_attachment_refs=self._enrich_attachment_refs,
             ).finalize(prepared_messages=prepared_messages)

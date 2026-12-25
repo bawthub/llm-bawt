@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 from typing import Any, Literal, NotRequired, TypedDict
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import internal_url
 from llm_bawt.bot_access import BotAccessError
 
 from ..bawthub_auth import service_auth
@@ -54,9 +54,7 @@ def _review_target_is_verifiable(target: str) -> bool:
     )
 
 # The same internal listener as task association and initiative state.
-_INTERNAL_URL = os.getenv(
-    "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL", "http://frontend-prod:3002"
-).rstrip("/")
+_INTERNAL_URL = internal_url()
 
 
 class InternalReviewRouteMissing(Exception):

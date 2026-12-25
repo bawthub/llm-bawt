@@ -10,6 +10,7 @@ from llm_bawt import model_switch_notice as notice
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from tests.support.turn_context import turn_context
 
 MODEL_SWITCH_NOTICE = shipped_body("agents.model_switch_notice")
 RUNTIME_CONTEXT_TEMPLATE = shipped_body("agents.runtime_context_template")
@@ -110,7 +111,7 @@ def test_default_prompt_is_registered_and_renders():
 
 
 def test_apply_appends_to_last_user_message(monkeypatch, claims):
-    ctx = SimpleNamespace(
+    ctx = turn_context(
         svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())),
         bot_id="loopy", thread_binding={"thread_session_id": "s1"}, user_prompt="hi",
     )

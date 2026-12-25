@@ -129,7 +129,7 @@ def test_mcp_cancel_cannot_bypass_generic_route(delivery_api, monkeypatch):
 def schedule_tables(engine):
     from tests.scheduler_tables import create_schedule, create_scheduler_tables
     from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore
-    from llm_bawt.service.scheduled_prompts.timing import PromptTiming
+    from llm_bawt.utils.prompt_timing import PromptTiming
     create_scheduler_tables(engine)
     now = datetime.now(timezone.utc)
     job = create_schedule(engine, timing=PromptTiming(kind="once", once_at=now + timedelta(seconds=1)), now=now)

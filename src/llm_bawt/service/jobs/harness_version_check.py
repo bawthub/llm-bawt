@@ -185,9 +185,9 @@ def upsert_task(
 
 def _task_client() -> httpx.Client:
     from llm_bawt.bawthub_auth import service_auth
-    from llm_bawt.bawthub_auth.task_api import task_api_url
+    from llm_bawt.service_urls import web_url
 
-    return httpx.Client(base_url=task_api_url(), timeout=30.0, auth=service_auth())
+    return httpx.Client(base_url=web_url(), timeout=30.0, auth=service_auth())
 
 
 def run_harness_version_check(

@@ -3,7 +3,7 @@
 Two bots racing for one house: held behind the house assignment lock, then
 exactly one moves in and the other is refused ``occupied``. A manual profile
 write of ``house`` waits on the same lock, so a self-move sees it. The write
-is audited as the bot itself and never pins. Fixture bots only, isolated PostgreSQL.
+is audited as the bot itself, and only a requested pin is set. Fixture bots only, isolated PostgreSQL.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.houses.tenancy import HouseMoveRefused, HouseState, move_in, move_out
+from llm_bawt.houses.tenancy import set_pin
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_bot_tags_pg import rig, upsert  # noqa: F401
 
@@ -147,3 +148,19 @@ def test_profile_assignment_waiting_on_lock_sees_committed_reservation(rig):  # 
             with pytest.raises(HouseAssignmentRetiring):
                 assignment.result(timeout=10)
     assert store.get("fixture-a").house is None
+
+
+def test_a_bot_pins_and_unpins_its_own_house(rig):  # noqa: F811
+    store = rig.store()
+    agent(store, "fixture-a")
+    assert move_in(store, "fixture-a", "h1", LIVE, True).pinned is True
+    assert store.get("fixture-a").house_pinned is True
+    assert set_pin(store, "fixture-a", False).pin_changed is True
+    row = store.get("fixture-a")
+    assert (row.house, row.house_pinned) == ("h1", False)
+    with rig.engine.connect() as conn:
+        audit = conn.execute(text(
+            "SELECT changed_by, changes FROM bot_profile_changes "
+            "WHERE bot_slug = 'fixture-a' ORDER BY id DESC LIMIT 1")).one()
+    assert audit.changed_by == "bot:fixture-a"
+    assert audit.changes["house_pinned"] == {"before": True, "after": False}

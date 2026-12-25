@@ -10,25 +10,26 @@ import asyncio
 import json
 import time
 import uuid
-from typing import Any, AsyncIterator
+from contextlib import aclosing
+from typing import Any, AsyncGenerator, AsyncIterator
 
 from fastapi import HTTPException
 
 from ..default_user import request_user_id
 from .delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from .http_errors import client_error_text
-from ..utils.provider_errors import FailedModelReply
+from ..utils.provider_errors import FailedModelReply, ReplyReplaced
 from .schemas import (
     ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ChatMessage,
 )
+from ..statuses import DELIVERY_REPLY_PENDING
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the
 # first real frame, so a failure before it can still set the HTTP status.
 # Bounded well under gateway timeouts; after it, headers go out as before.
 PRE_HEADER_SECONDS = 5.0
-_PENDING = frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"})
 
 
 def _model(request: ChatCompletionRequest) -> str:
@@ -45,9 +46,9 @@ def _reply_error(reply: dict[str, Any]) -> tuple[int, str]:
     status = str(reply.get("status") or "UNRESOLVED")
     detail = str(reply.get("error") or (
         f"Reply not ready ({status}); original turn remains admitted"
-        if status in _PENDING else f"Original turn result unavailable ({status})"
+        if status in DELIVERY_REPLY_PENDING else f"Original turn result unavailable ({status})"
     ))
-    return (504 if status in _PENDING else 502), detail
+    return (504 if status in DELIVERY_REPLY_PENDING else 502), detail
 
 
 async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt: dict) -> dict:
@@ -63,13 +64,17 @@ async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt:
     )
 
 
+def failed_reply_status(error: FailedModelReply) -> int:
+    return error.status_code if isinstance(error, ReplyReplaced) else 502
+
+
 async def completion_response(service: Any, request: ChatCompletionRequest):
     """Return a standard completed response, never an HTTP 200/202 receipt."""
     try:
         response = await service.chat_completion(request)
     except FailedModelReply as exc:
         raise HTTPException(
-            status_code=502, detail=client_error_text(exc, "Public chat completion failed")) from exc
+            status_code=failed_reply_status(exc), detail=client_error_text(exc, "Public chat completion failed")) from exc
     if not is_accepted_receipt(response):
         return response
     try:
@@ -97,6 +102,31 @@ def _stream_error(detail: str, status: int = 502) -> str:
     # stop chunk or [DONE]. In particular, a timeout cannot masquerade as an
     # empty assistant answer while the original turn continues independently.
     return _data({"error": {"message": detail, "type": "server_error", "code": status}})
+
+
+async def mark_replaced_reply(frames: AsyncGenerator[str, None]) -> AsyncIterator[str]:
+    """Tell a stock client that a newer message stopped its reply (TASK-4140).
+
+    With some text the reply finishes as ``length``, OpenAI's value for an
+    incomplete one; with none it ends in an error, never a blank answer.
+    BawtHub's own chat and calls already show the newer message, so their
+    streams stay quiet and don't come through here.
+    """
+    wrote = False
+    async with aclosing(frames):
+        async for frame in frames:
+            payload = json.loads(frame[6:]) if frame.startswith("data: {") else {}
+            for choice in payload.get("choices") or []:
+                wrote = wrote or bool((choice.get("delta") or {}).get("content"))
+                if choice.get("finish_reason") != "cancelled":
+                    continue
+                if not wrote:
+                    error = ReplyReplaced()
+                    yield _stream_error(str(error), error.status_code)
+                    return
+                choice["finish_reason"] = "length"
+                frame = _data(payload)
+            yield frame
 
 
 def _quiet_frames(extensions: str) -> list[str]:

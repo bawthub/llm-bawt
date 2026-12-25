@@ -6,11 +6,12 @@ from typing import Annotated
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
 from llm_bawt.integrations.home_audio_store import HomeAudioStore
-from llm_bawt.mcp_server.turn_user import resolve_user_id
+from llm_bawt.mcp_server.turn_user import current_private_session, resolve_user_id
 from llm_bawt.utils.config import Config
 from .registry import mcp
 from .tool_access import Access
@@ -45,6 +46,7 @@ def _voice(bot_id: str, voice: str | None) -> str:
         "List allowed Home Assistant speakers/displays, state, and voice catalog URL. "
         "Read-only."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def home_audio_devices() -> dict:
     """List allowed home audio targets and available voice catalog location."""
@@ -70,7 +72,8 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
     from llm_bawt.media.serializers import public_urls
     if not text.strip():
         raise ValueError("Speech text must not be blank")
-    owner = resolve_user_id(user_id)  # before rendering, so no output is lost
+    owner = await asyncio.to_thread(resolve_user_id, user_id)  # before rendering, so no output is lost
+    private_session = await asyncio.to_thread(current_private_session)
     config = Config()
     resolved = await asyncio.to_thread(_voice, bot_id, voice)
     settings = await asyncio.to_thread(HomeAudioSettings.load, config)
@@ -79,7 +82,8 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
         raw = await client.render(text, resolved)
         asset = await asyncio.to_thread(get_media_store().upload, raw_bytes=raw,
                                        original_mime="audio/wav", source="tool_generated",
-                                       owner_user_id=owner, filename="speech.wav")
+                                       owner_user_id=owner, filename="speech.wav",
+                                       private_session=private_session)
         return {"asset_id": asset.id, "voice": resolved, "duration_seconds": wav_duration(raw),
                 # For a person: BawtHub's signed-in route, not the server's own
                 # address, which a browser can't authenticate to. The fragment
@@ -112,7 +116,7 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
         raise ValueError("Target is not allowed; use home_audio_devices")
     resolved = await asyncio.to_thread(_voice, bot_id, voice) if text else None
     payload = {"target": target, "bot_id": bot_id, "text": text, "asset_id": asset_id,
-               "voice": resolved, "user_id": resolve_user_id(user_id)}
+               "voice": resolved, "user_id": await asyncio.to_thread(resolve_user_id, user_id)}
     store = await asyncio.to_thread(_store, config)
     return await asyncio.to_thread(store.enqueue, payload, idempotency_key)
 
@@ -123,6 +127,7 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
         "Read announcement state and errors. completed means observed playback completion; "
         "interrupted/failed may have played partially and are never auto-replayed."
     ),
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def home_audio_status(job_id: Identifier) -> dict:
     """Read a durable announcement outcome; queued is not played."""

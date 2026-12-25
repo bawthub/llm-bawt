@@ -22,7 +22,7 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.delivery.turn_admission import (
     ADMISSION_KEY, AdmissionClaim, AdmissionUnavailable, TurnAdmission, turn_start_extensions,
 )
-from tests.test_nonstream_turn_execution import _service
+from tests.support.turn_service import _service
 
 MSG = "00000000-0000-4000-8000-000000000001"
 QUEUED = {
@@ -194,7 +194,7 @@ def _stores(*, status="DELIVERED", turn_status="ok", text="the answer", error=No
     record = SimpleNamespace(
         id="delivery-r", turn_id="turn-delivery-r", status=status, last_error=error,
         sender_bot_id="review-bot", target_bot_id="review-bot", author_entity_type="user", author_entity_id="review-user",
-        user_message_id=MSG, metadata={"ordinary_chat": {"digest": "d"}},
+        user_message_id=MSG, metadata={"ordinary_chat": {"digest": "d"}}, delivery_mode="turn",
     )
     turn = SimpleNamespace(
         ended_at=datetime.now(timezone.utc), status=turn_status, error_text=None,

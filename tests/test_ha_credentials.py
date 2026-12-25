@@ -14,9 +14,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
@@ -24,10 +21,9 @@ from llm_bawt.integrations.ha_credentials import HACredentials, resolve_ha_crede
 from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 from llm_bawt.integrations.ha_mcp.client import HAToolError, HomeAssistantNativeClient
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.providers import connection_secrets
-from llm_bawt.providers import crypto
+from llm_bawt.providers import connection_secrets, crypto
 from llm_bawt.providers.base import STATUS_DISCONNECTED
+from tests.support.stores import settings_store
 
 STORED_TOKEN = "stored-ha-token-do-not-echo"
 ROTATED_TOKEN = "rotated-ha-token-do-not-echo"
@@ -43,11 +39,7 @@ def _config(url: str = "http://ha-env.example/api/mcp", token: str = ENV_TOKEN, 
 def store(monkeypatch):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.config = None
-    runtime.engine = engine
+    runtime = settings_store()
     made = object.__new__(IntegrationStore)
     made._store = runtime
     monkeypatch.setattr(connection_secrets, "_store", lambda config, kind: made)

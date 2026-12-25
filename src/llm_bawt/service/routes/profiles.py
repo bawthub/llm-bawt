@@ -5,13 +5,17 @@ from datetime import timezone
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel
 
 from ..dependencies import attribute_to_response, get_profile_manager, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
+from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .service_auth import NO_STORE, require_service_token
+from .settings import signed_bot
+from .uploads import MAX_RAW_UPLOAD_BYTES, decode_data_url
 from ..schemas import (
     ProfileAttributeUpdateRequest,
     ProfileAttributeListResponse,
@@ -270,6 +274,60 @@ def get_typed_profile(entity_type: str, entity_id: str):
         raise
     except Exception as e:
         raise internal_error(e, f"Failed to get {entity_type} profile '{entity_id}'") from e
+
+
+class PortraitUpload(BaseModel):
+    data_url: str
+
+
+def _portrait_bot(slug: str, request: Request) -> str:
+    """The bot whose portrait this is. A private bot's is out of other bots' reach."""
+    from ...bots import get_bot
+
+    bot_id = slug.strip().lower()
+    if get_bot(bot_id) is None:
+        raise HTTPException(status_code=404, detail=f"Bot '{slug}' not found")
+    caller = signed_bot(request)
+    if caller and caller != bot_id and bot_is_private(bot_id):
+        raise HTTPException(status_code=403, detail="That bot is private")
+    return bot_id
+
+
+@router.get("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
+def get_bot_portrait(slug: str, request: Request):
+    """The picture the bot makes selfies from (TASK-4121)."""
+    from ...media.bot_portraits import MIME, portrait_store
+
+    portrait = portrait_store(get_service().config).get(_portrait_bot(slug, request))
+    if portrait is None:
+        raise HTTPException(status_code=404, detail="No portrait", headers=NO_STORE)
+    return Response(portrait.image, media_type=MIME,
+                    headers={**NO_STORE, "X-Content-Type-Options": "nosniff"})
+
+
+@router.put("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
+def put_bot_portrait(slug: str, body: PortraitUpload, request: Request):
+    """Set or replace the portrait."""
+    from ...media.bot_portraits import portrait_store
+
+    bot_id = _portrait_bot(slug, request)
+    raw, _mime = decode_data_url(body.data_url)
+    if len(raw) > MAX_RAW_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Pick a picture under 15 MB.")
+    try:
+        portrait_store(get_service().config).save(bot_id, raw)
+    except ValueError as e:
+        raise HTTPException(status_code=415, detail="That file isn't a picture we can read. "
+                                                    "Use a JPEG, PNG, GIF or WebP.") from e
+    return {"ok": True}
+
+
+@router.delete("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
+def delete_bot_portrait(slug: str, request: Request):
+    """Remove the portrait; the bot can't send selfies any more."""
+    from ...media.bot_portraits import portrait_store
+
+    return {"ok": portrait_store(get_service().config).delete(_portrait_bot(slug, request))}
 
 
 @router.patch("/v1/profiles/attribute/{attribute_id}", response_model=UserProfileAttribute, tags=["Profiles"])

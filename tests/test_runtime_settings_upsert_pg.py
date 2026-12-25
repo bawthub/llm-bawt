@@ -39,8 +39,7 @@ def db(private_pg, monkeypatch):
         conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
     engine = create_engine(private_url(private_pg, name))
     other = create_engine(private_url(private_pg, name))
-    store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
-    store.config, store.engine = None, engine
+    store = RuntimeSettingsStore.on_engine(engine)
     RuntimeSetting.__table__.create(engine, checkfirst=True)
     try:
         yield store, other

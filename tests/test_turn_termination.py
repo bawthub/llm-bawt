@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,12 +14,10 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import ToolResultPayload
 from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
-from llm_bawt.service.turn_terminal_follower import TerminalFollower
-from llm_bawt.service.turn_terminal_protocol import FollowerLease, TurnTerminalProtocol
 from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
-from tests.test_turn_terminal_protocol import end_turn, insert_turn
 from tests.service_stub import ServiceStub
+from tests.support.terminal_turns import end_turn, insert_turn
 
 
 @pytest.fixture
@@ -29,9 +26,7 @@ def store():
     from sqlalchemy.pool import StaticPool
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
+    store = TurnLogStore.on_engine(engine)
     insert_turn(engine, id="turn", bot_id="al", user_id="operator",
                 agent_session_key="al:operator", agent_request_id="req-original")
     insert_turn(engine, id="sibling", bot_id="al", user_id="operator")
@@ -183,33 +178,6 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
     # A retry finds the row settled and sends no second RPC.
     assert asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer=None)) == "already_completed"
     assert rpc.await_count == 1
-
-
-def finalizer_context(store, monkeypatch, *, partial="partial"):
-    svc = ServiceStub(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {},
-                          _extract_agent_backend_tool_calls=lambda **kwargs: [],
-                          _after_turn_ended=lambda **kwargs: None)
-    ctx = SimpleNamespace(svc=svc, turn_log_id="turn", bridge_reset_action=None, timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.append(value))
-    return ctx
-
-
-def lease_worker(ctx, store, owner, monkeypatch, publish):
-    """Give *ctx* the lease its admission would hold, and publish each ending it wins to *publish*."""
-    row = store.get_turn(owner.turn_id)
-    ctx.terminal_follower = TerminalFollower(
-        TurnTerminalProtocol(store),
-        FollowerLease(row.id, row.follower_owner, row.follower_lease_until, row.assistant_message_id), owner)
-    ctx.terminal_history_session_id = row.history_session_id
-
-    def project(protocol, turn_id, subscriber, loop, *, publish_lock=None):
-        snapshot = json.loads(store.get_turn(turn_id).terminal_snapshot_json)
-        if snapshot["tts_tail"]:
-            publish(snapshot["tts_tail"])
-        publish(snapshot["completion"])
-
-    monkeypatch.setattr(
-        "llm_bawt.service.turn_terminal_finalize.project_execution_terminal_from_worker", project)
 
 
 def test_response_and_error_logging_treat_markup_as_literal(monkeypatch):

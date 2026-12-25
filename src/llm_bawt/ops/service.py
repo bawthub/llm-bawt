@@ -22,8 +22,6 @@ from .gpu_reconcile import is_gpu_reconcile, nested_gpu_reconcile
 from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, occupancy_reader, override_requested,
                           recreate_houses, release_houses, reservations, reserve_houses)
 from .self_target import SelfTargetError
-from .release_spec import RELEASE_EXECUTOR_KIND
-from .release_store import ReleaseStore
 from .release import GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier
 from .models import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsOperation)
@@ -81,7 +79,7 @@ class _NoTargetReads:
 class OpsService:
     def __init__(self, store: OpsStore, *, executor: Executor | None = None,
                  release_verifier: ReleaseVerifier | None = None,
-                 release_store: ReleaseStore | None = None, quiesce_driver=None,
+                 quiesce_driver=None,
                  admission_only: bool = False, preparer=None, house_occupancy=None,
                  restart_announcer=None):
         """``admission_only`` (the app, TASK-1169 S3): this service admits and
@@ -94,7 +92,6 @@ class OpsService:
         # Only the reconciler process drives quiesce jobs (TASK-1233); every
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
-        self.releases = release_store or ReleaseStore(None, engine=store.engine)
         self.release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
         # TASK-2100: ``house -> occupancy reasons``; tests inject one.
@@ -351,12 +348,7 @@ class OpsService:
             except IdempotencyConflict as exc:
                 raise OpsDispatchError("idempotency_conflict", str(exc)) from exc
             # Including queued: a replay is a read, not another submission.
-            result = existing.to_api()
-            saved = json.loads(existing.invocation_snapshot_json or "{}")
-            if actions.for_snapshot(saved).executor_kind == RELEASE_EXECUTOR_KIND:
-                release = self.releases.get_by_parent_job(existing.id)
-                result["release_id"] = release.id if release else None
-            return result
+            return existing.to_api()
         if snapshot is None and actions.for_operation(self.store.get_operation_by_slug(operation_slug)).approval_only:
             # Refused before prepare_invocation, which would start the sealed
             # source check for a caller that can never run it.
@@ -414,11 +406,7 @@ class OpsService:
         # reconciler, woken by the create notify, dispatches it (TASK-1169 S3b).
         if not self.admission_only:
             self._dispatch_queued(job)
-        result = self.store.get_job(job.id).to_api()
-        if op.executor_kind == RELEASE_EXECUTOR_KIND:
-            release = self.releases.get_by_parent_job(job.id)
-            result["release_id"] = release.id if release else None
-        return result
+        return self.store.get_job(job.id).to_api()
 
     def _gpu_voice_target(self, snapshot, *, live):
         executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
@@ -600,7 +588,7 @@ class OpsService:
                 snapshot = action.pinned_snapshot(current, snapshot)
             except ReleaseImagePulling as exc:
                 # Progress, not a failure: shown, and never expires the job.
-                self.store.note_queued_error(job.id, str(exc))
+                self.store.note_queued_progress(job.id, {"state": "waiting", "detail": str(exc)})
                 return
             except ExecutorError as exc:
                 # No target action can have been submitted before the claim. Keep
@@ -665,6 +653,28 @@ class OpsService:
                 self.store.settle_gpu_reconcile(self.store.get_job_by_key(key))
         except Exception:  # noqa: BLE001 - retried next cycle; the hold fails closed
             logger.exception("GPU hold settlement pass failed; the hold stays")
+
+    def stuck_holds(self) -> list[dict[str, Any]]:
+        """Finished jobs that still reserve the GPU or a house, with what they
+        hold. ``release_job_holds`` frees one."""
+        from ..media.gpu_handoff_store import RECONCILE_PHASE, GpuHandoffStore
+
+        engine = self.store.engine
+        held: list[tuple[Any, str]] = []
+        gpu = GpuHandoffStore(engine).status()
+        if gpu.phase == RECONCILE_PHASE and gpu.reconcile_key:
+            held.append((self.store.get_job_by_key(gpu.reconcile_key), "gpu"))
+        with engine.connect() as conn:
+            houses = sorted(reservations(conn).items())
+        held.extend((self.store.get_job(owner.removeprefix("ops-")), f"house {house}")
+                    for house, owner in houses if owner.startswith("ops-"))
+        stuck: dict[str, dict[str, Any]] = {}
+        for job, name in held:
+            if job is None or job.state not in JOB_TERMINAL_STATES:
+                continue
+            row = stuck.setdefault(job.id, {"job": job.to_api(include_output=False), "held": []})
+            row["held"].append(name)
+        return list(stuck.values())
 
     def release_job_holds(self, job_id: str, *, actor: str, reason: str | None = None):
         """Drop the GPU and house reservations a finished job still holds, once
@@ -897,6 +907,9 @@ class OpsService:
             outcome = "already"
         elif self.store.cancel_undispatched(job_id, error_text=f"{note}; never dispatched"):
             outcome = "cancelled"
+        elif self.admission_only:
+            # The worker's folders belong to root, which only the ops service is.
+            outcome = self.preparer.cancel_own_job(job_id, bot_id=bot_id, reason=reason)
         else:
             action.stop(job, snapshot, bot_id=bot_id, reason=reason)
             outcome = "stopping"

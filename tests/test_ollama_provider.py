@@ -398,7 +398,8 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
     assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
-        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144},
+        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144,
+         "tools": True},
         {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192},
     ]
 

@@ -13,7 +13,7 @@ import pytest
 from agent_bridge import remote_mcp as rm
 from agent_bridge.content_provenance import bridge_remote_source
 from claude_code_bridge.event_ops import ClaudeEventMixin
-from claude_code_bridge.send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 
 FIELDS = {"request_id": "req-1", "session_key": "sample:operator", "bot_id": "sample",
@@ -83,8 +83,8 @@ async def test_claude_hooks_label_remote_results_and_errors():
 
 
 def test_send_request_parses_the_field():
-    assert SendRequest.from_fields({**FIELDS, "remote_mcp": '["alpha"]'}).remote_mcp == ("alpha",)
-    assert SendRequest.from_fields(FIELDS).remote_mcp == ()
+    assert ChatSendCommand.from_fields({**FIELDS, "remote_mcp": '["alpha"]'}).remote_mcp == ("alpha",)
+    assert ChatSendCommand.from_fields(FIELDS).remote_mcp == ()
 
 
 def _options(capability, remote, model="test-model"):

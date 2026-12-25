@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 
 from ..utils.bot_partition import sanitize_table_name
+from ..statuses import TURN_RUNNING
 
 
 _OWNED = text("""
@@ -53,7 +54,7 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
     """
     from ..steer_capabilities import NEXT, run_steer_caps
 
-    if (active is None or active.get("status") not in {"streaming", "pending"}
+    if (active is None or active.get("status") not in TURN_RUNNING
             or active.get("user_id") != user_id
             or not active.get("agent_session_key") or not active.get("agent_request_id")
             or not active.get("agent_backend")
@@ -113,7 +114,7 @@ def revalidate_steer_target(service, request, original, session_id, *, allow_end
     binding = ("bot_id", "user_id", "trigger_message_id", "agent_session_key", "agent_request_id", "agent_backend")
     if any(getattr(current, key, None) != getattr(original, key, None) for key in binding):
         raise HTTPException(409, "active_run_mismatch")
-    if not allow_ended and (current.ended_at is not None or current.status not in ("streaming", "pending")):
+    if not allow_ended and (current.ended_at is not None or current.status not in TURN_RUNNING):
         raise HTTPException(409, "Turn is no longer active")
     require_steer_session(service, request, current, expected_session=session_id)
     return current

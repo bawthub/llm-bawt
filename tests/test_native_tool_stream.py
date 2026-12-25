@@ -11,6 +11,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service.native_tool_stream import NativeToolStream
 from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor
+from tests.support.turn_context import turn_context
 
 
 @pytest.fixture
@@ -32,15 +33,10 @@ def rig(monkeypatch):
         ha_native_client=None, model_lifecycle=None, config=object(),
         user_id="fixture-owner", bot_id="fixture-bot",
     )
-    ctx = SimpleNamespace(
-        llm_bawt=llm, cancel_event=Event(), loop=object(), chunk_queue=object(),
+    ctx = turn_context(
+        llm_bawt=llm, loop=object(), chunk_queue=object(),
         turn_log_id="fixture-turn", trigger_message_id="fixture-message",
-        bot_id=llm.bot_id, user_id=llm.user_id,
-        tool_call_details_holder=[], tool_context_holder=[""],
-        is_agent_backend=False, tts_scrubber=None, stream_text_offset=None,
-        _upstream_model=[None], token_usage_holder=[None], agent_attachments_holder=[],
-        reasoning_holder=[""], model_alias="fixture-model", _redis_sub=None,
-        terminal_follower=Mock(),
+        bot_id=llm.bot_id, user_id=llm.user_id, is_agent_backend=False, terminal_follower=Mock(),
     )
     out = SimpleNamespace(
         ctx=ctx, llm=llm, client=client, schema=schema, events=events, queued=queued,
@@ -115,8 +111,8 @@ def test_tool_execution_and_synthesis_preserve_events_and_context(rig, arguments
     assert all(item["bot_id"] == rig.ctx.bot_id and item["user_id"] == rig.ctx.user_id
                for item in rig.events)
     assert rig.events[-1]["result"] == "72 degrees"
-    assert rig.ctx.tool_context_holder == ["[GetLiveContext]\n72 degrees"]
-    assert rig.ctx.tool_call_details_holder[0]["result"] == "72 degrees"
+    assert rig.ctx.progress.tool_context == "[GetLiveContext]\n72 degrees"
+    assert rig.ctx.progress.tool_calls[0]["result"] == "72 degrees"
     continuation = requests[1][0]
     # TASK-3480: guidance is a user-role note after the results, not a system row.
     assert [message.role for message in continuation] == ["user", "assistant", "tool", "user"]
@@ -155,7 +151,7 @@ def test_tool_failure_propagates_without_false_end_event(rig):
     with pytest.raises(RuntimeError, match="tool unavailable"):
         list(rig.stream.stream(rig.messages, {}))
     assert [item["event"] for item in rig.events] == ["tool_start"]
-    assert [d.get("result") for d in rig.ctx.tool_call_details_holder] == [None]
+    assert [d.get("result") for d in rig.ctx.progress.tool_calls] == [None]
 
 
 @pytest.mark.parametrize("ha_mode,configured,limit", [
@@ -173,7 +169,7 @@ def test_round_limit_runs_one_final_text_synthesis(rig, ha_mode, configured, lim
     assert list(rig.stream.stream(rig.messages, {})) == ["Incomplete"]
     assert rig.client.stream_with_tools.call_count == limit + 1
     assert rig.executor.execute.call_count == limit
-    assert len(rig.ctx.tool_call_details_holder) == limit
+    assert len(rig.ctx.progress.tool_calls) == limit
     assert [kwargs["tool_choice"] for _, kwargs in requests] == ["auto"] * limit + ["none"]
     assert all(kwargs["tools_schema"] == rig.schema for _, kwargs in requests)
     assert "tool-round limit" in requests[-1][0][-1].content
@@ -241,10 +237,9 @@ def test_dependent_second_round_receives_results_then_answers(rig):
     ]
     assert [kwargs["tool_choice"] for _, kwargs in requests] == ["auto"] * 3
     assert [event["event"] for event in rig.events] == ["tool_start", "tool_end"] * 2
-    assert rig.ctx.tool_context_holder == [
-        "[GetLiveContext]\n72 degrees\n\n[GetLiveContext]\nSearch used 72 degrees",
-    ]
-    assert [call["result"] for call in rig.ctx.tool_call_details_holder] == [
+    assert rig.ctx.progress.tool_context == (
+        "[GetLiveContext]\n72 degrees\n\n[GetLiveContext]\nSearch used 72 degrees")
+    assert [call["result"] for call in rig.ctx.progress.tool_calls] == [
         "72 degrees", "Search used 72 degrees",
     ]
 
@@ -400,7 +395,7 @@ def test_stop_during_tool_execution_keeps_its_result_then_stops(rig):
     assert list(rig.stream.stream(rig.messages, {})) == ["Checking"]
     assert [event["event"] for event in rig.events] == ["tool_start", "tool_end"]
     assert rig.events[-1]["result"] == "light on"
-    assert rig.ctx.tool_call_details_holder[0]["result"] == "light on"
+    assert rig.ctx.progress.tool_calls[0]["result"] == "light on"
     rig.client.stream_with_tools.assert_called_once()  # No follow-up round.
 
 
@@ -476,7 +471,7 @@ def test_second_empty_reply_stops_and_flags_empty_response(rig, monkeypatch):
     rig.llm.client = client
     assert list(rig.stream.stream(rig.messages, {})) == []
     assert len(requests) == 2  # one retry, never more
-    assert rig.ctx.empty_response is True
+    assert rig.ctx.progress.empty_response is True
 
 
 def test_whitespace_only_reply_is_held_back_and_retried(rig):
@@ -491,7 +486,7 @@ def test_no_retry_after_text_or_tool_call_has_streamed(rig):
     rig.client.stream_with_tools.side_effect = lambda *_a, **_k: next(replies)
     assert list(rig.stream.stream(rig.messages, {})) == []
     assert rig.client.stream_with_tools.call_count == 2  # tool round + empty answer, no retry
-    assert rig.ctx.empty_response is True
+    assert rig.ctx.progress.empty_response is True
 
 
 def test_cancelled_turn_is_not_retried(rig):

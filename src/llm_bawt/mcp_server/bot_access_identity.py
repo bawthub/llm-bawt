@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER
 
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
+from llm_bawt.ready_tools.preload import local_model_turn
 from llm_bawt.task_turn_context import (
     TASK_TURN_CONTEXT_HEADER, TASK_TURN_CONTEXT_TTL_SECONDS,
     open_task_turn_context,
@@ -14,22 +15,23 @@ from .approval_interceptor import current_approved_caller_context
 from .task_association import current_task_turn_capability
 
 _raw_turn_capability: ContextVar[str | None] = ContextVar("mcp_raw_turn_capability", default=None)
-#: Whether the calling turn's model runs locally (LOCAL_MODEL_HEADER).
-local_model_turn: ContextVar[bool] = ContextVar("mcp_local_model_turn", default=False)
+
+
+def calling_turn():
+    """The turn this call carries, or None. Raises when its proof doesn't open."""
+    raw = _raw_turn_capability.get()
+    if raw is None:
+        raw = current_task_turn_capability()
+    return None if raw is None else open_task_turn_context(raw)
 
 
 def _current_turn(bot_id: str, user_id: str | None):
     """The calling turn, if this call carries one for that bot/user."""
-    raw = _raw_turn_capability.get()
-    if raw is None:
-        raw = current_task_turn_capability()
-    if raw is None:
-        return None
     try:
-        turn = open_task_turn_context(raw)
+        turn = calling_turn()
     except Exception:
         return None
-    return turn if turn.bot_id == bot_id and turn.user_id == user_id else None
+    return turn if turn and turn.bot_id == bot_id and turn.user_id == user_id else None
 
 
 def current_turn_id(bot_id: str, user_id: str | None) -> str | None:

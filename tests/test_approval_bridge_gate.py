@@ -6,17 +6,14 @@ policy bundles and grants, with no Redis or HTTP.
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
-import logging
 import os
 import shlex
 import subprocess
 import time
 import types
 from hashlib import sha256
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -28,12 +25,13 @@ from agent_bridge.approval import (
     ApprovalPolicy, MatcherType, PolicyAction, PolicyBundle,
     evaluate as evaluate_policies, grant_key,
 )
+from agent_bridge.computer_lock import HELD_MESSAGE
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge import playwright_preflight as preflight
 from claude_code_bridge.bridge import ClaudeCodeBridge
 from claude_code_bridge.tool_approvals import hook_denies
-
-_ROOT = Path(__file__).resolve().parents[1]
+from llm_bawt.approvals import request_store as approval_request_store
+from llm_bawt.service.approval_continuations import _continuation_identity
 
 
 def _new_bridge(app_api_url=""):
@@ -190,6 +188,21 @@ def test_pre_tool_use_hook_gates_dangerous_bash():
     assert asyncio.run(run("ls")) == {}                                  # allow
     assert _hook_decision(asyncio.run(run("dd of=/dev/sda"))) == "deny"  # deny
     assert _hook_decision(asyncio.run(run("rm -rf /home/x"))) == "deny"  # require→deny
+
+
+def test_a_locked_turn_is_refused_a_computer_tool_before_any_approval():
+    b = _bridge()
+    _publish_with(b, lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not ask")))
+    call = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "x"}
+
+    def decide(locked):
+        hook = b._make_pre_tool_use_hook(
+            request_id="r", session_key="s", seq_holder=[0], computer_locked=locked)
+        return asyncio.run(hook(call, "x", {}))
+
+    assert decide(False) == {}
+    refused = decide(True)
+    assert _hook_decision(refused) == "deny" and HELD_MESSAGE in str(refused)
 
 
 def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp_path, caplog):
@@ -493,13 +506,8 @@ def test_invalid_invocation_identity_denies_even_in_fail_open_mode():
         assert _hook_decision(result) == "deny"
 
 
-def test_backend_record_request_preserves_key_and_grant_roundtrip():
-    # The real store method, isolated at its SQL session boundary. No app import
-    # or inherited DB settings can create a live connection during collection.
-    path = _ROOT / "src/llm_bawt/approvals/request_store.py"
-    store_class = next(n for n in ast.parse(path.read_text()).body
-                       if isinstance(n, ast.ClassDef) and n.name == "ApprovalRequests")
-    method = next(n for n in store_class.body if isinstance(n, ast.FunctionDef) and n.name == "record_request")
+def test_backend_record_request_preserves_key_and_grant_roundtrip(monkeypatch):
+    # The real store method, isolated at its SQL session boundary.
     rows = {}
 
     class Session:
@@ -530,18 +538,15 @@ def test_backend_record_request_preserves_key_and_grant_roundtrip():
         def refresh(self, row):
             pass
 
-    namespace = dict(json=json, Session=Session, ToolApprovalRequest=types.SimpleNamespace,
-                     REQ_PENDING="pending", ApprovalPersistError=RuntimeError,
-                     append_approval_transition=lambda *_args: None,
-                     logger=logging.getLogger(__name__))
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+    monkeypatch.setattr(approval_request_store, "Session", Session)
+    monkeypatch.setattr(approval_request_store, "append_approval_transition", lambda *_args: None)
     b = _bridge()
     original = {"command": "rm -rf /home/x", "timeout": 100}
     decision = b.approvals.decide("Bash", original, cwd="/repo")
     legacy = evaluate_policies(b.approvals.bundle.policies, "claude-code", "Bash", original)
     assert legacy.grant_key == grant_key("claude-code", "Bash", legacy.subject)
     for request_id, key in (("exact", decision.grant_key), ("legacy", legacy.grant_key)):
-        row = namespace["record_request"](types.SimpleNamespace(engine=object(), events=None),
+        row = approval_request_store.ApprovalRequests.record_request(types.SimpleNamespace(engine=object(), events=None),
             request_id=request_id, bot_id="b", user_id="u", turn_id="origin", backend="claude-code",
             tool_name="Bash", tool_arguments=original, subject=decision.subject, grant_key=key,
             policy_id="req1", severity="high", prompt="Approve?", session_key="s")
@@ -566,20 +571,10 @@ def test_grant_transport_ack_and_backend_continuation_identity():
     for message in (fields, fields, {**fields, "ttl_seconds": "garbage"}):
         asyncio.run(b._handle_approval_grant(message, "msg", Redis()))
     assert len(acks) == 3
-    # Execute the real backend ID helpers, not a duplicated test formula.
-    from uuid import NAMESPACE_URL, uuid5
-
-    namespace = {"sha256": sha256, "uuid5": uuid5, "NAMESPACE_URL": NAMESPACE_URL}
-    for relative, symbol in (("llm_bawt/approvals/request_store.py", "_continuation_id"),
-                             ("llm_bawt/service/approval_continuations.py", "_continuation_identity")):
-        path = _ROOT / "src" / relative
-        node = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == symbol)
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
     # A resent harness decision (TASK-3826) still carries the grant's request ID.
-    namespace["KIND_HARNESS"] = "harness"
     row = types.SimpleNamespace(id="a", request_kind="harness",
-                                continuation_id=namespace["_continuation_id"]("resent"))
-    identity = namespace["_continuation_identity"](row)["inter_bot_bridge_request_id"]
+                                continuation_id=approval_request_store._continuation_id("resent"))
+    identity = _continuation_identity(row)["inter_bot_bridge_request_id"]
     assert b.approvals.consume("g", session_key="s", request_id=identity)
     asyncio.run(b._handle_approval_grant(fields, "duplicate", Redis()))
     assert not b.approvals.consume("g", session_key="s", request_id=identity)

@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from .settle import CANCELLED, DELIVERED, FAILED, QUEUED, settle
+from ..statuses import TURN_SUCCEEDED
 
 
 # A DISPATCHING row whose fallback turn the target accepted and has not ended:
@@ -201,7 +202,7 @@ def load_claim_head(conn, target: str, config):
                 SELECT status, ended_at, error_text FROM turn_logs WHERE id=:id
             """), {"id": head["turn_id"]}).mappings().first()
             if terminal and terminal["ended_at"] is not None:
-                succeeded = terminal["status"] in {"ok", "completed"} and not terminal["error_text"]
+                succeeded = terminal["status"] in TURN_SUCCEEDED and not terminal["error_text"]
                 settle(conn, head["id"], DELIVERED if succeeded else FAILED, expect=QUEUED,
                        error=None if succeeded else
                        terminal["error_text"] or "Target turn ended unsuccessfully",

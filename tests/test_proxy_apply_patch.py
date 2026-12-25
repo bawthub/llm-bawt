@@ -429,15 +429,15 @@ def test_init_bot_threads_apply_patch_only_when_set(monkeypatch):
 
 
 def test_command_and_send_request_round_trip():
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
     from claude_code_bridge.send_stream import ClaudeStreamMixin
     from tests.test_openrouter_provider_routing import _FIELDS, _published_command
 
     assert _published_command(responses_apply_patch="freeform")["responses_apply_patch"] == "freeform"
     assert "responses_apply_patch" not in _published_command()
-    req = SendRequest.from_fields({**_FIELDS, "responses_apply_patch": "freeform"})
-    assert req.apply_patch == "freeform"
-    assert SendRequest.from_fields(_FIELDS).apply_patch is None
+    req = ChatSendCommand.from_fields({**_FIELDS, "responses_apply_patch": "freeform"})
+    assert req.responses_apply_patch == "freeform"
+    assert ChatSendCommand.from_fields(_FIELDS).responses_apply_patch is None
 
     class Mixin(ClaudeStreamMixin):
         proxy = proxy_runs("http://127.0.0.1:12345")
@@ -445,7 +445,7 @@ def test_command_and_send_request_round_trip():
     env = Mixin()._build_sdk_env(
         use_proxy=True, model=req.model, subagent_model=None, force_refresh=False,
         bot_id="vex", session_key="vex:operator", thread_session_id="thread-1",
-        request_id="request-1", apply_patch=req.apply_patch,
+        request_id="request-1", apply_patch=req.responses_apply_patch,
     )
     headers = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
     assert headers[ap.APPLY_PATCH_HEADER] == "freeform"

@@ -10,6 +10,7 @@ import asyncio
 from typing import Any, Callable
 
 from ..delivery.steer_fence import USER_CANCELLED
+from ..statuses import DELIVERY_REPLY_PENDING, TURN_STOPPED, TURN_SUCCEEDED
 
 # Ordinary agent admission never answers inline: it returns one of these
 # receipts. Every consumer recognizes them through this single definition.
@@ -22,7 +23,6 @@ ACCEPTED_RECEIPTS = frozenset({QUEUED_RECEIPT, IN_FLIGHT_RECEIPT})
 # saved partial text so the public chat API can present it like a stopped
 # chat turn. The CANCELLED notice is the one InterBotDeliveryStore stamps when
 # the user stops a delivery before its run starts.
-STOPPED_TURN_STATUSES = frozenset({"aborted", "cancelled"})
 USER_STOP_BEFORE_RUN = "Stopped by user"
 
 
@@ -116,10 +116,9 @@ def resolve_delivery_reply(
             if include_voice_binding:
                 receipt["voice_direct_reply"] = True
             return receipt
-    if ((record.metadata.get("ordinary_chat") or {}).get("voice_input")
-            and record.status == "DELIVERED" and record.delivery_mode == "steer"):
-        return _voice_steer_reply(deliveries, record, turns, bot_id=bot_id, user_id=user_id,
-                                  include_binding=include_voice_binding)
+    if record.status == "DELIVERED" and record.delivery_mode == "steer":
+        return _merged_reply(deliveries, record, turns, bot_id=bot_id, user_id=user_id,
+                             include_binding=include_voice_binding)
     receipt = _receipt(record, turns, bot_id=bot_id, user_id=user_id,
                        user_message_id=user_message_id)
     if include_voice_binding:
@@ -142,18 +141,17 @@ def _voice_binding(record: Any, turn: Any) -> dict[str, Any]:
             "steer_rpc_id": SteerGeneration.of(record).request_id}
 
 
-def _voice_steer_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str, user_id: str,
-                       include_binding: bool) -> dict[str, Any]:
-    """Observe the accepted injection's exact target, not a synthetic new turn.
+def _merged_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str, user_id: str,
+                  include_binding: bool) -> dict[str, Any]:
+    """The reply of the running turn this message was merged into (TASK-4014).
+
+    ``merged_into_message_id`` names the message that started that turn: it
+    gets the same reply.
 
     DELIVERED here acknowledges persisted transport acceptance, not a model
     answer. The injected message must still belong to the target's durable
     conversation. No heuristic latest-turn lookup or resubmission is allowed.
     """
-    from sqlalchemy import text
-
-    from ..utils.bot_partition import sanitize_table_name
-
     receipt = {"delivery_id": record.id, "status": "UNRESOLVED",
                "turn_id": record.target_turn_id, "user_message_id": record.user_message_id}
     engine = getattr(deliveries, "engine", None)
@@ -161,8 +159,34 @@ def _voice_steer_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str,
     if (engine is None or record.transport_accepted_at is None or turn is None
             or turn.bot_id != bot_id or not _same_user(turn.user_id, user_id)):
         return receipt
+    bound = _merged_session(engine, record, turn, bot_id=bot_id, user_id=user_id)
+    selected = (record.metadata.get("ordinary_chat") or {}).get("session_id")
+    if not bound or (selected is not None and str(bound) != selected.strip()):
+        from ..sessions.private_prompts import turn_is_private
+
+        if turn.ended_at is not None and turn_is_private(engine, turn.id):
+            receipt["error"] = PRIVATE_REPLY_GONE
+        return receipt
+    receipt["merged_into_message_id"] = turn.trigger_message_id
+    # This binding proves persisted acceptance, NOT consumption or an answer.
+    # Voice's next-step observer must separately match an ordered started frame.
+    if include_binding:
+        receipt["voice_binding"] = {**_voice_binding(record, turn), "session_id": str(bound)}
+    return _finished_reply(receipt, turns, turn)
+
+
+def _merged_session(engine: Any, record: Any, turn: Any, *, bot_id: str, user_id: str) -> Any:
+    """The conversation holding both the merged message and the turn's own."""
+    from sqlalchemy import text
+
+    from ..sessions.persistence import persistence_for_turn
+    from ..utils.bot_partition import sanitize_table_name
+
+    sink = persistence_for_turn(turn.id)
+    if sink.private:  # its messages are only in app memory
+        return sink.session_holding(turn.trigger_message_id, record.user_message_id)
     with engine.connect() as conn:
-        bound = conn.execute(text("""
+        return conn.execute(text("""
             SELECT s.id FROM messages injected
             JOIN messages original ON original.bot_id=injected.bot_id
               AND original.id=:trigger AND original.session_id=injected.session_id
@@ -176,20 +200,6 @@ def _voice_steer_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str,
         """), {"bot": bot_id, "storage_bot": sanitize_table_name(bot_id),
                  "user": user_id.strip().lower(), "trigger": turn.trigger_message_id,
                  "message": record.user_message_id}).scalar_one_or_none()
-    selected = (record.metadata.get("ordinary_chat") or {}).get("session_id")
-    if not bound or (selected is not None and str(bound) != selected.strip()):
-        return receipt
-    # This binding proves persisted acceptance, NOT consumption or an answer.
-    # Voice's next-step observer must separately match an ordered started frame.
-    if include_binding:
-        receipt["voice_binding"] = {**_voice_binding(record, turn), "session_id": str(bound)}
-    if turn.ended_at is None:
-        receipt["status"] = "IN_FLIGHT"
-    elif turn.status in {"ok", "completed"} and not turn.error_text:
-        receipt.update(status="DELIVERED", response_text=turn.response_text or "")
-    else:
-        receipt.update(status="FAILED", error=turn.error_text or f"Steered turn ended with status={turn.status}")
-    return receipt
 
 
 def _receipt(
@@ -217,16 +227,22 @@ def _receipt(
     ):
         receipt["status"] = "UNRESOLVED"
         return receipt
+    return _finished_reply(receipt, turns, turn)
+
+
+def _finished_reply(receipt: dict[str, Any], turns: Any, turn: Any) -> dict[str, Any]:
+    """Fill the receipt from a turn already proven to answer its message."""
+    receipt["status"] = "DELIVERED"
     if turn.ended_at is None:
         # TASK-2295: a user Stop settles the delivery before the turn's own
         # terminal commit lands. The exact turn is still finishing, not lost.
         receipt["status"] = "IN_FLIGHT"
         return receipt
-    if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
+    if turn.status in TURN_STOPPED and not turn.error_text:
         receipt.update(status="FAILED", error="Turn was stopped", stopped=True,
-                       response_text=_reply_text(turns, record.turn_id, turn) or "")
+                       response_text=_reply_text(turns, receipt["turn_id"], turn) or "")
         return receipt
-    if turn.status not in {"ok", "completed"} or turn.error_text:
+    if turn.status not in TURN_SUCCEEDED or turn.error_text:
         receipt.update(status="FAILED", error="Turn ended without a verified answer")
         return receipt
     return _with_reply(receipt, turns, turn)
@@ -245,10 +261,10 @@ def resolve_direct_turn_reply(
         raise DeliveryReplyMismatch("direct turn does not match the original request")
     if turn.ended_at is None:
         return {"turn_id": turn_id, "status": "IN_FLIGHT"}
-    if turn.status in STOPPED_TURN_STATUSES and not turn.error_text:
+    if turn.status in TURN_STOPPED and not turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED", "stopped": True,
                 "response_text": _reply_text(turns, turn_id, turn) or ""}
-    if turn.status not in {"ok", "completed"} or turn.error_text:
+    if turn.status not in TURN_SUCCEEDED or turn.error_text:
         return {"turn_id": turn_id, "status": "FAILED"}
     return _with_reply({"turn_id": turn_id, "status": "DELIVERED"}, turns, turn)
 
@@ -299,7 +315,7 @@ async def wait_for_delivery_reply(
         resolve_delivery_reply, (deliveries, turns, delivery_id),
         bot_id=bot_id, user_id=user_id, user_message_id=user_message_id,
         timeout_seconds=timeout_seconds,
-        pending=frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}),
+        pending=DELIVERY_REPLY_PENDING,
     )
 
 

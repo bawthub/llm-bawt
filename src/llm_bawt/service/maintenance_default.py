@@ -210,7 +210,8 @@ def find_background_model(config: Any) -> str | None:
 
 # access_paths.vendor -> discovery provider alias (service.model_discovery).
 _DISCOVERY_ALIAS = {"openrouter": "openrouter", "openai": "openai", "anthropic": "anthropic",
-                    "xai": "grok", "kimi": "kimi"}
+                    "xai": "grok", "kimi": "kimi",
+                    "moonshot": "moonshot", "zai": "zai"}
 _DEFAULT_CONTEXT_WINDOW = 128_000  # only when discovery omits a context length
 
 

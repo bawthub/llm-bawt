@@ -17,7 +17,7 @@ from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.steer_order import queued_send_ahead
-from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

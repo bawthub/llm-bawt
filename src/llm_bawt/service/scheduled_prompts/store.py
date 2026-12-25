@@ -15,7 +15,7 @@ from sqlmodel import Session, select
 from ...utils.error_text import is_bad_input
 from ...utils.commit_wake import notify_in_transaction
 from .models import NONTERMINAL, PromptOccurrence, PromptSchedule
-from .timing import utc
+from ...utils.prompt_timing import utc
 from ..scheduler import JobRun, JobStatus, JobType, ScheduledJob
 
 logger = logging.getLogger(__name__)

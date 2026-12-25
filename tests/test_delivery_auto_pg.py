@@ -16,7 +16,7 @@ from sqlalchemy import text as sa_text
 import json
 
 from llm_bawt.delivery.auto import ALIASES_KEY, AUTO_KEY, CLAIMED_GENERATION_KEY
-from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

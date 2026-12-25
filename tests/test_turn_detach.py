@@ -13,7 +13,6 @@ from dataclasses import fields as dataclass_fields
 from types import SimpleNamespace
 
 import pytest
-from sqlmodel import SQLModel
 
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge
@@ -24,11 +23,8 @@ from llm_bawt.service.turn_execution import (
     TurnExecutions,
     turn_executions,
 )
-from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
-from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from tests import virtual_clock
-from tests.sqlite_support import fast_sqlite_engine
-from tests.test_turn_terminal_protocol import insert_turn
+from tests.support.turn_context import running_turn, stream_worker, turn_log_store
 
 
 # Real threads are released by events; this bound only stops a regression from
@@ -348,65 +344,21 @@ def test_detach_agents_touches_every_registered_agent_turn_launched_or_not():
 # ── TurnStreamWorker + finalizer ────────────────────────────────────────────
 
 
-@pytest.fixture
-def turn_store(tmp_path):
-    engine = fast_sqlite_engine(tmp_path / "turns.db", check_same_thread=False)
-    SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.ttl_hours = None
-    insert_turn(engine, id="A", bot_id="test", user_id="operator", expired_owner=False)
-    return store
-
-
-def _agent_worker(store, monkeypatch, stream):
-    from llm_bawt.service.turn_stream_context import TurnStreamContext
-    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context, lease_worker
-
-    ctx = TurnStreamContext(**{field.name: None for field in dataclass_fields(TurnStreamContext)})
-    for key, value in vars(finalizer_context(store, monkeypatch)).items():
-        setattr(ctx, key, value)
-    ctx.turn_log_id = "A"
-    owner = TurnExecution("A", threading.Event(), is_agent=True, store=store)
-    turn_executions.register(owner)
-    ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, True
-    ctx.done_event = threading.Event()
-    ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
-    ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
-                                  tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
-    ctx.llm_bawt = SimpleNamespace(
-        bot=SimpleNamespace(tts_mode=False, uses_tools=False),
-        client=SimpleNamespace(model_definition={"type": "test"}, stream_raw=lambda *a, **kw: stream(owner)),
-        prepare_messages_for_query=lambda *a, **kw: [],
-        _get_generation_kwargs=lambda: {},
-    )
-    ctx.full_response_holder = [""]
-    ctx.bot_id = "test"
-    ctx.loop = SimpleNamespace(call_soon_threadsafe=lambda fn, value: fn(value))
-    chunks, events = [], []
-    ctx.chunk_queue = SimpleNamespace(put_nowait=chunks.append)
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe",
-                        lambda loop, queue, value: chunks.append(value))
-    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", lambda self, event: events.append(event))
-    return TurnStreamWorker(ctx), ctx, owner, chunks, events
-
-
 @pytest.mark.parametrize("run_ended", [False, True])
-def test_a_detached_worker_leaves_the_turn_open_and_publishes_no_terminal(turn_store, monkeypatch, run_ended):
+def test_a_detached_worker_leaves_the_turn_open_and_publishes_no_terminal(tmp_path, monkeypatch, run_ended):
     """Also when the run had just ended: the next process reads its end back."""
-    def stream(owner):
+    def stream(*_args, **_kwargs):
         yield "partial"
         owner.detach()
         if not run_ended:
             raise TurnExecutionDetached()
 
-    worker, ctx, owner, chunks, events = _agent_worker(turn_store, monkeypatch, stream)
+    store = turn_log_store(tmp_path / "turns.db")
+    owner = running_turn(store)
+    worker, ctx, chunks, events = stream_worker(store, monkeypatch, stream, owner)
     worker._stream_to_queue()
 
-    row = turn_store.get_turn("A")
+    row = store.get_turn("A")
     assert (row.status, row.ended_at, row.error_text) == ("streaming", None, None)
     assert owner.detached_exit
     assert not any(event.get("_type") == "turn_complete" for event in events)

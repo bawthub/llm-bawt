@@ -63,12 +63,12 @@ class _PromptProbe:
     def _sec_tts_output(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
-    # TASK-2725 companion sections: chat-only, off unless companion_memory is on.
+    # TASK-2725 companion sections: chat-only.
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
-    _sec_companion_digests = _sec_companion_moments = _sec_companion_modules = _sec_companion_base
-    _sec_dream_guidance = _sec_companion_base
+    _sec_companion_memories = _sec_companion_upset = _sec_memory_guidance = _sec_companion_base
+    _sec_dream_guidance = _sec_selfie_guidance = _sec_companion_base
 
     def _sec_conversation_gap(self, builder: PromptBuilder, prompt: str) -> None:
         return None

@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from tests.hang_watchdog import INI, watch
+from tests.hang_watchdog import FAIL_INI, INI, watch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,6 +52,20 @@ def test_exit_ends_a_process_that_hangs():
     assert done.returncode == 1 and "Still running after 0.05s: stuck" in done.stderr
 
 
+@pytest.mark.real_process(reason="the hung test ends a pytest worker")
+def test_a_hung_test_fails_the_run_by_name_and_the_rest_still_run(tmp_path):
+    (tmp_path / "test_x.py").write_text(
+        "import threading\ndef test_stuck():\n    threading.Event().wait()\ndef test_fine():\n    pass\n")
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-n", "1", "-p", "no:cacheprovider", "-p", "tests.hang_watchdog",
+         "-c", "/dev/null", "--rootdir", str(tmp_path), "-o", f"{INI}=0.2", "-o", f"{FAIL_INI}=0.5",
+         str(tmp_path / "test_x.py")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "crashed while running" in done.stdout and "test_stuck" in done.stdout
+    assert "1 failed, 1 passed" in done.stdout
+
+
 def test_a_test_that_finishes_in_time_prints_nothing(tmp_path):
     with (tmp_path / "out").open("w+") as out:
         with watch("quick", 30, out.fileno()):
@@ -61,5 +75,5 @@ def test_a_test_that_finishes_in_time_prints_nothing(tmp_path):
 
 
 def test_the_suite_uses_this_watchdog_and_not_pytests(pytestconfig):
-    assert float(pytestconfig.getini(INI)) > 0
+    assert 0 < float(pytestconfig.getini(INI)) < float(pytestconfig.getini(FAIL_INI))
     assert not float(pytestconfig.getini("faulthandler_timeout") or 0)

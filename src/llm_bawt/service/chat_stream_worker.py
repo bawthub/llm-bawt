@@ -6,11 +6,7 @@ import asyncio
 import threading
 from typing import Any
 
-
-def append_text_chunk(full_response_holder: list[str], chunk: Any) -> None:
-    """Accumulate only text chunks into the response buffer."""
-    if isinstance(chunk, str):
-        full_response_holder[0] += chunk
+from .turn_stream_context import TurnProgress
 
 
 def put_queue_item_threadsafe(loop: asyncio.AbstractEventLoop, chunk_queue: asyncio.Queue, item: Any) -> bool:
@@ -31,7 +27,7 @@ def consume_stream_chunks(
     cancel_event: threading.Event,
     loop: asyncio.AbstractEventLoop,
     chunk_queue: asyncio.Queue,
-    full_response_holder: list[str],
+    progress: TurnProgress,
     stop_on_cancel: bool = False,
 ) -> bool:
     """Consume stream chunks without losing text when cancelled/disconnected.
@@ -42,7 +38,8 @@ def consume_stream_chunks(
     if stop_on_cancel:
         stream_iter = _until_cancelled(stream_iter, cancel_event)
     for chunk in stream_iter:
-        append_text_chunk(full_response_holder, chunk)
+        if isinstance(chunk, str):
+            progress.text += chunk
         put_queue_item_threadsafe(loop, chunk_queue, chunk)
         if cancel_event.is_set():
             cancelled = True

@@ -15,7 +15,7 @@ from llm_bawt.delivery.wait_admission import (
 )
 from llm_bawt.utils.bot_lock import lock_target
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_gates_pg import gated  # noqa: F401
+from tests.support.gates import gated  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

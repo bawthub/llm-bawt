@@ -121,6 +121,13 @@ def test_streams_reasoning_then_tool_call_with_messages_request_shape():
     assert body["temperature"] == 0.4
 
 
+def test_a_limit_the_catalog_sets_is_not_raised(monkeypatch):
+    client, sent = _client(_reply([{"type": "text", "text": "ok"}], "end_turn"))
+    monkeypatch.setattr(Config, "resolve_model", lambda self, ref, **_: {"max_tokens": 8192})
+    list(client.stream_with_tools([Message(role="user", content="hi")]))
+    assert sent[0]["max_tokens"] == 8192
+
+
 def test_tool_loop_replays_thinking_blocks_and_sends_results_as_user_turn():
     client, sent = _client(
         _reply([THINK, CALL], "tool_use"),

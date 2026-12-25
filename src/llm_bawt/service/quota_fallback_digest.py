@@ -19,6 +19,7 @@ from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
 from ..prompts.text import prompt_text
+from ..statuses import TURN_SUCCEEDED, TURN_UNSUCCESSFUL
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +27,6 @@ PRIMARY_HARNESS = "codex"
 _MAX_REPLY_CHARS = 4000
 _MAX_USER_CHARS = 2000
 _MAX_DIGESTS = 5
-_SUCCEEDED = ("completed", "ok")
-_RELEASED = ("error", "cancelled", "aborted", "timeout")
 
 
 def build_digest(*, user_prompt: str, reply: str, tool_details: Any) -> dict:
@@ -67,7 +66,7 @@ def write_digest(store, *, failed_turn_id: str, followup_row: Any,
     """
     # The durable terminal protocol stores success as "ok"; the legacy
     # finalizer stores "completed". Both are a finished follow-up.
-    if getattr(followup_row, "status", None) not in _SUCCEEDED:
+    if getattr(followup_row, "status", None) not in TURN_SUCCEEDED:
         return False
     if tool_details is None:
         from .quota_fallback import load_tool_details
@@ -98,8 +97,8 @@ def record_after_followup(ctx) -> bool:
         store = ctx.svc._turn_log_store
         return write_digest(store, failed_turn_id=failed_turn_id,
                             followup_row=store.get_turn(ctx.turn_log_id),
-                            reply=str(ctx.full_response_holder[0] or ""),
-                            tool_details=ctx.tool_call_details_holder)
+                            reply=str(ctx.progress.text or ""),
+                            tool_details=ctx.progress.tool_calls)
     except Exception:
         log.exception("Quota fallback digest failed for %s", getattr(ctx, "turn_log_id", "?"))
         return False
@@ -125,7 +124,7 @@ def claim_digests(engine, *, bot_id: str, user_id: str, thread_id: str,
                 FOR UPDATE OF f SKIP LOCKED
             """),
             {"bot": bot_id, "user": user_id, "thread": thread_id,
-             "released": list(_RELEASED), "succeeded": list(_SUCCEEDED), "lim": _MAX_DIGESTS},
+             "released": list(TURN_UNSUCCESSFUL), "succeeded": list(TURN_SUCCEEDED), "lim": _MAX_DIGESTS},
         ).all()
         if not rows:
             return []

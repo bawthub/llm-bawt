@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 from agent_bridge import crawl4ai_token
@@ -421,21 +422,27 @@ def remote_mcp_config_overrides(slugs, *, codex_home: Path | None = None) -> lis
     sends the turn capability from the run environment. Names already in
     ``config.toml`` (bawthub, crawl4ai, owner-installed servers) always win.
     """
-    import tomllib
-
     from agent_bridge.mcp_call_context import MCP_TASK_TURN_CONTEXT_ENV
     from agent_bridge.remote_mcp import codex_overrides
 
     if not slugs:
         return []
-    home = codex_home or Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
     try:
-        existing = set((tomllib.loads((home / "config.toml").read_text()).get("mcp_servers") or {}))
+        existing = set(configured_mcp_servers(os.environ, codex_home))
     except (OSError, ValueError):
         existing = set()
     existing |= {"bawthub", "crawl4ai"}
     return codex_overrides(slugs, existing, os.getenv("CODEX_BAWTHUB_MCP_URL", _DEFAULT_BAWTHUB_MCP_URL),
                            MCP_TASK_TURN_CONTEXT_ENV)
+
+
+def configured_mcp_servers(environment: Mapping[str, str], codex_home: Path | None = None) -> list[str]:
+    """The MCP servers in the ``config.toml`` a codex run with ``environment`` loads.
+
+    Raises ``OSError`` or ``ValueError`` when the file can't be read.
+    """
+    home = codex_home or Path(environment.get("CODEX_HOME") or Path.home() / ".codex")
+    return list(tomllib.loads((home / "config.toml").read_text()).get("mcp_servers") or {})
 
 
 def _ensure_mcp_context_shell_filter(

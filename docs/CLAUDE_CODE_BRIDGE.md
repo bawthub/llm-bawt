@@ -9,10 +9,11 @@ and the bridge logic is
 
 - Consumes Redis `chat.send` commands for bots whose `agent_backend` is `claude-code`.
 - Spawns Claude Agent SDK turns and streams normalized `AgentEvent`s back to the app.
-- Persists per-bot SDK session state in `agent_backend_config.session_key` and
-  `session_model`.
+- Stores each SDK session ID and its model on the BawtHub session
+  (`sessions.session_metadata.agent_session_keys`).
 - Supports `/new` and explicit reset RPCs by clearing the stored SDK session.
 - Enforces approval-gated tool policies in the bridge before tool execution.
+- Starts the Codex bridge as a child process ([CODEX_BRIDGE.md](CODEX_BRIDGE.md)).
 - Can proxy non-Anthropic providers through an Anthropic-compatible local proxy.
 
 ## Model resolution
@@ -35,34 +36,42 @@ turn is rejected.
 
 ## Authentication
 
-The bridge requires a usable Claude OAuth token for the SDK path. Current lookup
-order:
+Every credential comes from the app, which keeps the accounts and keys
+connected in Providers and refreshes them. The bridge asks for one on each use,
+so a reconnect takes effect without a restart. It reads no login file and no
+provider key from the environment.
 
-1. `~/.claude/.credentials.json` (`claudeAiOauth`, refreshed in place when needed)
-2. `CLAUDE_CODE_OAUTH_TOKEN` as an env fallback
-
-For provider-prefixed proxy models, the bridge also needs `~/.codex/auth.json`
-because the local proxy reads ChatGPT OAuth from that file.
+- Native Claude turns use the credential of the bot's endpoint: the connected
+  Claude subscription, or the connected Anthropic API key. A missing one fails
+  the turn; the other is never used in its place.
+- Proxied models use the matching connection (ChatGPT, OpenAI, xAI, z.ai,
+  Moonshot, Kimi For Coding, OpenRouter).
+- The bridge authenticates to the app with the token files Compose mounts
+  (`BRIDGE_BROKER_TOKEN_FILE`, `LLM_BAWT_API_KEY_FILE`), which the app writes.
 
 ## Important environment variables
 
+Compose sets the ones marked "Compose"; set any other in a Compose override.
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLAUDE_CODE_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging |
+| `CLAUDE_CODE_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging (Compose) |
 | `CLAUDE_CODE_BRIDGE_HEALTH_PORT` | `8681` | `/health` TCP listener |
-| `CLAUDE_CODE_REQUEST_TIMEOUT` | `300` | Per-turn timeout |
-| `CLAUDE_CODE_CWD` | `/app` | SDK working directory |
-| `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode |
+| `CLAUDE_CODE_REQUEST_TIMEOUT` | `300` | Seconds a turn may go without output; running tools extend it |
+| `CLAUDE_CODE_CWD` | `/app` | SDK working directory (Compose) |
+| `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode (Compose) |
 | `CLAUDE_CODE_ADD_DIRS` | unset | Extra Claude `--add-dir` paths |
 | `CLAUDE_CODE_BACKEND_NAME` | `claude-code` | Redis backend filter |
-| `XAI_API_KEY` | unset | xAI/Grok API key for `xai/<model>` routing (`LLM_BAWT_XAI_API_KEY` aliased) |
-| `MOONSHOT_API_KEY` | unset | Moonshot OpenPlatform key for `moonshot/<model>` routing |
-| `KIMI_CODING_API_KEY` | unset | Kimi For Coding subscription key for `kimi_coding/<model>` routing |
 | `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Disable provider-routing proxy |
 | `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral |
+| `LOCAL_ANTHROPIC_BASE_URL` | `http://localhost:11434` | Ollama or llama.cpp server for local models (Compose) |
+| `LLM_BAWT_CLAUDE_BACKGROUND_TASKS` | `1` | `0` turns off background shells and subagents (Compose) |
+| `XAI_WEB_SEARCH` | on | `0` stops Grok using xAI's own web search |
+| `XAI_X_SEARCH` | off | `1` lets Grok search X |
+| `XAI_BASE_URL`, `OPENAI_API_BASE_URL`, `KIMI_CODING_BASE_URL` | the provider's own | Send that provider's requests to another address |
 | `CLAUDE_CODE_APPROVAL_BUNDLE_TTL` | `15` | Approval-policy bundle cache TTL |
 | `CLAUDE_CODE_APPROVAL_FAIL_CLOSED` | unset | Fail closed if policy fetch breaks |
-| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. (Compose) |
 
 ## SDK tool policy
 
@@ -95,6 +104,28 @@ instead. The same turns load no BawtHub tool definitions up front (the
 `local_model` list in `mcp_always_loaded_tools`); the names are listed and
 `ToolSearch` loads any of them.
 
+## Tools always ready
+
+The MCP tools a bot has in every message, for chat bots and Claude Code bots
+(`src/llm_bawt/ready_tools/`):
+
+    default for its kind + every one of its tags' lists + its own picks - its switch-offs
+
+At most 30 per bot. Grants and approvals still apply. Shared lists are in the
+global setting `mcp_always_loaded_tools`, a bot's own changes in `own_ready_tools`.
+
+- `GET /v1/bots/{slug}/ready-tools`: each tool, where it comes from, on or off.
+- `PATCH` it with `{add, remove, switch_off, switch_on}`; `DELETE` drops the bot's own changes.
+- `GET /v1/ready-tools`: both defaults and every tag's list. `PUT`, `PATCH` or `DELETE`
+  `/v1/ready-tools/tags/{tag}`, `/v1/ready-tools/defaults/chat` and `.../defaults/claude`.
+- Add `/tools` to a list's path, or `GET /v1/bots/{slug}/tools`, for what it can hold, by server.
+
+A bot does it with `bh api patch /v1/bots/<slug>/ready-tools add:='["web_search"]'` or
+`bh api patch /v1/ready-tools/tags/<tag> add:='["web_search"]'`.
+Tools of connected servers are named `<server>__<tool>`. Playwright and Crawl4AI
+can't be picked: Claude Code loads them directly and preloads a whole server or
+none of it. Codex decides for itself what to load.
+
 Manage it in BawtHub under **Tools → Settings → Defaults & Tuning → Global**, or
 through `PUT /v1/settings` with a JSON array of tool-name strings. The policy
 normalizer trims names, removes duplicates, and safely falls back to the defaults
@@ -116,9 +147,7 @@ The main compose stack mounts:
 - `${HOME}/.config/claude-code-bridge` at `/home/bridge/.claude`
 
 Bootstrap links the Claude skills directory to `CLAUDE_CODE_SKILLS_PATH` in the
-shared dev tree; it is not a separate skills bind. The old Codex auth-file bind
-was removed: the proxy adapter resolves those tokens through the app broker.
-The workspace and Claude state mounts above remain runtime layout contracts.
+shared dev tree; it is not a separate skills bind.
 
 ## Trusted task-turn capability header (TASK-701)
 
@@ -137,8 +166,8 @@ Propagation trail (all in this repo — the bridge is a dumb executor here too):
    over association plumbing.
 2. `src/agent_bridge/subscriber.py` — capability rides as one of the
    Redis command fields (`task_turn_capability`).
-3. `src/claude_code_bridge/send_request.py` → `send_attempt.py` →
-   `send_stream.py` — pops the field and sets the per-attempt MCP HTTP header.
+3. `src/agent_bridge/chat_command.py` → `src/claude_code_bridge/send_attempt.py` →
+   `send_stream.py` — reads the field and sets the per-attempt MCP HTTP header.
    The SDK child environment also receives the opaque bearer as
    `LLM_BAWT_TASK_TURN_CONTEXT` for shell helpers. Each attempt gets a fresh
    environment copy; absent context explicitly clears any inherited value.
@@ -149,7 +178,7 @@ Propagation trail (all in this repo — the bridge is a dumb executor here too):
 The native Codex bridge already supplies the same environment variable through
 `codex_mcp_environment`; its MCP correlation also carries a signed request
 context. See
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-skills/agent-system/task-conversation-architecture.md)
+[task-conversation.md](../tenant-skills/llm-bawt/reference/task-conversation.md)
 for the cross-system diagrams and the internal-listener write contract.
 
 ### Git author attribution (TASK-1280)

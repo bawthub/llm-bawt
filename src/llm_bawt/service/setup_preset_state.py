@@ -8,6 +8,7 @@ from ..seeding import FIRST_BOT_AGENT_BACKEND, bot_presets as presets
 from .backend_harness import harness_for_agent_backend
 from .dependencies import get_bot_profile_store, get_runtime_settings_store
 from ..providers.registry import access_path_connections, route_eligibility
+from .setup_connection import chosen_endpoint_id
 from .setup_coordinator import read_coordinators
 
 
@@ -27,6 +28,7 @@ def usable_endpoints(config) -> list[presets.EndpointChoice]:
                  if harness_for_agent_backend(FIRST_BOT_AGENT_BACKEND, ep.access_path)]
     connections = access_path_connections(config, {ep.access_path.key for ep in endpoints})
     jobs_only = jobs_only_ref(config)
+    chosen = chosen_endpoint_id(config)
     usable = []
     for ep in endpoints:
         verdict = route_eligibility(ep.access_path.key, ep.access_path.auth_mechanism,
@@ -36,7 +38,7 @@ def usable_endpoints(config) -> list[presets.EndpointChoice]:
         usable.append(presets.EndpointChoice(
             ep.id, ep.ref, ep.access_path.vendor.lower(),
             subscription=ep.access_path.auth_mechanism == "oauth",
-            jobs_only=ep.ref == jobs_only))
+            jobs_only=ep.ref == jobs_only, chosen=ep.id == chosen))
     return usable
 
 

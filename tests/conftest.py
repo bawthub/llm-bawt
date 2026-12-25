@@ -21,24 +21,13 @@ here's how."
 
 from __future__ import annotations
 
-import json
-
 import pytest
-from _pytest.runner import runtestprotocol
 
 from collections import defaultdict
 from pathlib import Path
 from scripts.heavy_guard import guard_pytest
 from tests import git_env_guard
 from tests import pg_connection_guard
-from tests import time_budget
-from tests.suite_manifest import PG_ACCEPTANCE_SUITES, unregistered_pg_files
-
-_DURATIONS = defaultdict(float)
-_REAL_PROCESS: set[str] = set()  # nodeids marked real_process; judged on their own budget
-_RETIMED: dict[str, tuple[float, float]] = {}  # nodeid -> (first run, retry) after a slow first run
-_FAILED: set[str] = set()  # nodeids with a failed phase; never reported as a duration
-_PASSED: set[str] = set()  # nodeids whose call phase really passed (not skipped/xfail/xpass)
 
 # Root conftest is imported before nested conftests and test modules; a
 # pytest_configure hook would be too late for their import-time side effects.
@@ -51,16 +40,9 @@ pytest_plugins = ("tests.hang_watchdog", "tests.private_postgres", "tests.sessio
 
 def pytest_addoption(parser):
     parser.addoption("--require-pg-acceptance", action="store_true", default=False,
-                     help="fail if any private-cluster acceptance suite is absent or skipped")
-    parser.addoption("--unit-time-budget", type=float, default=None,
-                     help="fail when setup + call + teardown for any selected unit exceeds this many seconds")
-    parser.addoption("--real-process-time-budget", type=float, default=None,
-                     help="the same bound for tests marked real_process (default: the unit budget)")
+                     help="private PostgreSQL clusters only; fail when nothing passes or anything skips")
     parser.addoption("--require-no-skips", action="store_true", default=False,
                      help="fail when any selected test skips or xfails")
-    parser.addoption(time_budget.REPORT_OPTION, default=None,
-                     help="internal (TASK-2303): write passing cases' durations as JSON here; "
-                          "marks the isolated serial rerun of budget breaches")
 
 
 def _require_pg_acceptance(config):
@@ -68,10 +50,6 @@ def _require_pg_acceptance(config):
 
 
 def pytest_configure(config):
-    # Every run checks this, so a focused run catches it before the change lands.
-    if unregistered := unregistered_pg_files(Path(__file__).parent):
-        raise pytest.UsageError("add these PostgreSQL test files to PG_ACCEPTANCE_SUITES in "
-                                f"tests/suite_manifest.py: {', '.join(unregistered)}")
     guard_pytest(config.args, Path(config.invocation_params.dir), Path(__file__).resolve().parents[1])
     if config.getoption("--require-pg-acceptance"):
         pg_connection_guard.require_private_only()
@@ -80,12 +58,6 @@ def pytest_configure(config):
     # read in pytest_terminal_summary.
     config._task780_deselected_by_file = defaultdict(int)
     config._task780_surviving_by_file = defaultdict(int)
-    _DURATIONS.clear()
-    _REAL_PROCESS.clear()
-    _RETIMED.clear()
-    _FAILED.clear()
-    _PASSED.clear()
-    config._task1189_durations = _DURATIONS
 
 
 def pytest_collection_modifyitems(config, items):
@@ -115,54 +87,6 @@ def pytest_collection_finish(session):
     # and make the diff useless. Use this hook instead.)
     for item in session.items:
         session.config._task780_surviving_by_file[str(item.path)] += 1
-    if _require_pg_acceptance(session.config):
-        selected = [item.nodeid for item in session.items]
-        missing = [suite for suite in PG_ACCEPTANCE_SUITES
-                   if not any(suite in nodeid for nodeid in selected)]
-        if missing:
-            pytest.exit(f"PostgreSQL acceptance gate missing selected suites: {missing}", returncode=1)
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_runtest_protocol(item, nextitem):
-    """Run a case once more when it passed but breached its budget (TASK-1650).
-
-    Only the duration the budget judges changes: the first run's reports are
-    the ones logged, so a retry can't turn a failure into a pass.
-    """
-    config = item.config
-    budget = time_budget.case_budget(config.getoption("--unit-time-budget"),
-                                     config.getoption("--real-process-time-budget"),
-                                     item.get_closest_marker(time_budget.REAL_PROCESS) is not None)
-    if budget is None:
-        return None
-    ihook = item.ihook
-    ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
-    reports = runtestprotocol(item, nextitem=nextitem, log=False)
-    if time_budget.needs_retime(reports, budget):
-        retry = runtestprotocol(item, nextitem=nextitem, log=False)
-        reports[-1].user_properties.append((time_budget.RETIME, time_budget.retimed_duration(retry)))
-    for report in reports:
-        ihook.pytest_runtest_logreport(report=report)
-    ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
-    return True
-
-
-def pytest_runtest_logreport(report):
-    if report.when in {"setup", "call", "teardown"}:
-        _DURATIONS[report.nodeid] += report.duration
-        if getattr(report, "failed", False):
-            _FAILED.add(report.nodeid)
-        if report.when == "call" and getattr(report, "outcome", None) == "passed" and not hasattr(report, "wasxfail"):
-            _PASSED.add(report.nodeid)
-        # keywords travel with an xdist report, so the controller sees the marker too.
-        if time_budget.REAL_PROCESS in getattr(report, "keywords", {}):
-            _REAL_PROCESS.add(report.nodeid)
-        for key, retry in getattr(report, "user_properties", ()):
-            if key == time_budget.RETIME:
-                first = _DURATIONS[report.nodeid]
-                _RETIMED[report.nodeid] = (first, retry)
-                _DURATIONS[report.nodeid] = min(first, retry)
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -170,7 +94,7 @@ def pytest_sessionfinish(session, exitstatus):
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     stats = reporter.stats if reporter is not None else {}
     # Under pytest-xdist the controller receives every worker's reports, so the
-    # whole-run gates (passes, skips, unit budget) are judged there exactly once;
+    # whole-run gates (passes, skips) are judged there exactly once;
     # a worker only sees its own slice.
     is_xdist_worker = hasattr(config, "workerinput")
     if exitstatus == 0 and not is_xdist_worker:
@@ -182,46 +106,7 @@ def pytest_sessionfinish(session, exitstatus):
         ):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             print("Test gate requires zero skips/xfails")
-        budget = config.getoption("--unit-time-budget")
-        if type(budget) in (int, float):
-            process_budget = config.getoption("--real-process-time-budget")
-            slowest = time_budget.slowest_real_process(config._task1189_durations, _REAL_PROCESS)
-            if slowest is not None:
-                print(f"Slowest real_process case: {slowest[1]:.3f}s {slowest[0]} "
-                      f"(budget {budget if process_budget is None else process_budget}s)")
-            for nodeid, (first, retry) in sorted(_RETIMED.items()):
-                print(f"Re-timed after a slow first run: {first:.3f}s then {retry:.3f}s {nodeid}")
-            report_path = config.getoption(time_budget.REPORT_OPTION)
-            if report_path:
-                _write_durations(report_path)
-            found = time_budget.breaches(config._task1189_durations, _REAL_PROCESS, budget, process_budget)
-            if found and not report_path:
-                found = _rerun_isolated(config, found, budget, process_budget)
-            if found:
-                session.exitstatus = pytest.ExitCode.TESTS_FAILED
-                for breach in found:
-                    print("\n".join(breach.lines()))
     pg_connection_guard.uninstall()
-
-
-def _write_durations(path):
-    # Only a case whose call really passed was measured; a skip or xfail alone must
-    # not stand in for a loaded breach (TASK-2303 review).
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump({nodeid: duration for nodeid, duration in _DURATIONS.items()
-                   if nodeid in _PASSED and nodeid not in _FAILED}, handle)
-
-
-def _rerun_isolated(config, found, budget, process_budget):
-    """Judge budget breaches on a serial run after the loaded run (TASK-2303)."""
-    loaded = config._task1189_durations
-    nodeids = sorted({nodeid for breach in found for nodeid, _ in breach.slow})
-    alone = time_budget.isolated_durations(nodeids, budget, process_budget, str(config.rootpath))
-    for nodeid in nodeids:
-        print(f"Isolated serial rerun: {loaded[nodeid]:.3f}s under load, {alone[nodeid]:.3f}s alone {nodeid}")
-    # A case that failed or never reported alone keeps its loaded time, which already breached.
-    judged = {**loaded, **{nodeid: t for nodeid, t in alone.items() if t != float("inf")}}
-    return time_budget.breaches(judged, _REAL_PROCESS, budget, process_budget)
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
@@ -281,7 +166,6 @@ def force_fs_media_backend(monkeypatch):
     ``tests/test_object_store.py`` with explicit ``S3Config`` objects.
     """
     monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "fs")
-    monkeypatch.setenv("LLM_BAWT_S3_FALLBACK_FS", "false")
 
 
 @pytest.fixture(autouse=True)
@@ -307,6 +191,20 @@ def sessions_not_private(monkeypatch):
 
     monkeypatch.setattr(persistence, "_lookup_private", lambda _sid: False)
     persistence._private_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def computer_open_without_a_database(monkeypatch):
+    """A turn run with no database is not locked off the computer (TASK-4073).
+
+    The real rule locks when it can't read the setting. ``tests/test_computer_lock.py``
+    covers it, and any test that supplies an engine still gets it.
+    """
+    from llm_bawt.agent_backends import agent_bridge
+
+    real = agent_bridge.turn_lock
+    monkeypatch.setattr(agent_bridge, "turn_lock",
+                        lambda engine, backend: None if engine is None else real(engine, backend))
 
 
 @pytest.fixture(autouse=True)

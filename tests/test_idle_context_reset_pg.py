@@ -276,6 +276,25 @@ def test_real_claim_skips_stale_scheduled_intent_without_reset(rig, real_lifecyc
                             {"id": first.turn_id}).scalar_one() == 0
 
 
+def test_a_stale_reset_requeued_after_its_lease_ends_its_reserved_turn(rig, real_lifecycle):
+    """TASK-4168: left reserved, that turn made the bot look busy and held its queue."""
+    store = real_lifecycle.store
+    asyncio.run(real_lifecycle.submit(scheduled_intent(rig), timeout_seconds=0))
+    claim = store.claim_next(rig.bot, claim_owner="gone", steer_capable=False)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE inter_bot_deliveries SET lease_expires_at=now()-interval '1 second' WHERE id=:id"),
+                     {"id": claim.id})
+        conn.execute(text("UPDATE bot_profiles SET last_session_id=NULL WHERE slug=:bot"), {"bot": rig.bot})
+    store.recover_expired()
+    with rig.engine.connect() as conn:
+        status = "SELECT status, ended_at IS NOT NULL FROM turn_logs WHERE id=:id"
+        assert tuple(conn.execute(text(status), {"id": claim.turn_id}).one()) == ("reserved", False)
+    assert store.claim_next(rig.bot, claim_owner="next", steer_capable=False) is None
+    assert store.get(claim.id).status == "FAILED"
+    with rig.engine.connect() as conn:
+        assert tuple(conn.execute(text(status), {"id": claim.turn_id}).one()) == ("error", True)
+
+
 @pytest.mark.parametrize("lifecycle_backend", ["claude-code", "codex"], indirect=True)
 def test_real_scheduler_never_confirms_transport_only_delivery(rig, real_lifecycle):
     def wake(bot):

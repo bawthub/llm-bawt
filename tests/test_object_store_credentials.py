@@ -15,21 +15,17 @@ from unittest.mock import Mock
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.media import object_store_credentials as creds
 from llm_bawt.media.object_store import BlobBackendUnavailable, S3BlobBackend, S3Config, get_blob_backend
 from llm_bawt.media.object_store_credentials import ObjectStoreUnavailable, StoredS3Config, resolve_s3_config
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.changed_files import store as changed_files_store
 from llm_bawt.sessions import tool_call_store
-from llm_bawt.providers import connection_secrets
-from llm_bawt.providers import crypto
+from llm_bawt.providers import connection_secrets, crypto
 from llm_bawt.providers.base import STATUS_DISCONNECTED
+from tests.support.stores import settings_store
 
 STORED_SECRET = "stored-s3-secret-do-not-echo"
 ROTATED_SECRET = "rotated-s3-secret-do-not-echo"
@@ -60,11 +56,7 @@ def no_env(monkeypatch):
 def store(monkeypatch):
     fernet = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.config = None
-    runtime.engine = engine
+    runtime = settings_store()
     made = object.__new__(IntegrationStore)
     made._store = runtime
     monkeypatch.setattr(connection_secrets, "_store", lambda config, kind: made)
@@ -366,7 +358,6 @@ def test_backend_with_a_fixed_config_builds_once(built):
 @pytest.fixture
 def s3_selected(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_STORAGE_BACKEND", "s3")
-    monkeypatch.delenv("LLM_BAWT_S3_FALLBACK_FS", raising=False)
 
 
 def test_factory_without_a_config_uses_the_stored_record_over_env(forms, env, s3_selected, built, tmp_path):

@@ -1,12 +1,12 @@
 """Same-image reconcile of a service that runs a public TAGGED image. STANDARD LIBRARY ONLY (TASK-1476).
 
-Target: crawl4ai, whose Compose service names a moving tag
-(``unclecode/crawl4ai:latest``) with no digest and no release labels, so
+Target: crawl4ai, whose Compose service names a public tag
+(``unclecode/crawl4ai:0.9.0``) with no digest and no release labels, so
 neither the frontend kind (digest-pinned, verified release) nor the app kind
 (Compose-built, source guard) fits. This kind:
 
 * binds the RUNNING image ID and swaps to it, never to the tag: a reconcile
-  must not upgrade the service by re-resolving ``:latest``. A tag that now
+  must not upgrade the service by re-resolving it. A tag that now
   names another local image is shown on the approval card
   (``image_tag_moved``) and is never drift;
 * renders the target's own Compose service (the files its labels record) with

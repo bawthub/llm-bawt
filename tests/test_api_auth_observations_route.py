@@ -45,8 +45,7 @@ def admin(monkeypatch):
     from llm_bawt.runtime_settings import RuntimeSettingsStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
-    store.engine = engine
+    store = RuntimeSettingsStore.on_engine(engine)
     SQLModel.metadata.create_all(engine)
     monkeypatch.setattr(wiring.SETTINGS, "store", store)
     monkeypatch.setattr(service_auth, "service_token_source", lambda: SimpleNamespace(

@@ -99,6 +99,7 @@ def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_ap
         return None
 
     monkeypatch.setattr(ToolContentProvenance, "check", admit)
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     created = wm.service.bot_create(context, {"objective": "Ship the sample change", "next_action": "Write the test"},
                                     "11111111-1111-4111-8111-111111111111")["item"]
 

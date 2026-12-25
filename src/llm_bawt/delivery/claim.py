@@ -29,6 +29,7 @@ from ..sessions.private_prompts import (
 )
 from ..steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 from ..utils.error_text import is_bad_input
+from ..statuses import TURN_SUCCEEDED
 
 
 # A queued row whose claim keeps raising holds its bot's whole queue. It waits
@@ -552,7 +553,7 @@ def settle_refused_reservation(conn, head) -> DeliveryRecord | None:
         SELECT ended_at, status, error_text FROM turn_logs WHERE id=:id
     """), {"id": head["turn_id"]}).mappings().first()
     success = bool(turn and turn["ended_at"] is not None
-                   and turn["status"] in {"ok", "completed"} and not turn["error_text"])
+                   and turn["status"] in TURN_SUCCEEDED and not turn["error_text"])
     error = None if success else (
         turn["error_text"] if turn and turn["ended_at"] is not None and turn["error_text"]
         else "Turn identity already consumed; recovery owns its outcome. A new delivery is required for an explicit retry."

@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
+import time
 import urllib.parse
 
 import pytest
 
 from llm_bawt.ops import actions, seeds, test_run
-from tests.ops_tables import create_ops_tables
+from tests.support.stores import ops_store
 
 SHA = "a" * 40
 
@@ -244,6 +246,79 @@ def test_failed_run_carries_the_failing_jobs_output():
     assert "===== db" not in output  # passing jobs stay out of the tail
 
 
+def _warned(exits, **kw):
+    spec = _spec()
+    spec["suites"]["gate"].append({"name": "rules", "targets": ["ci-rules"], "warn_only": True})
+    api, receipt = FakeAPI(exits, outputs={"job-rules": b"x" * 9000 + b" rule broken\n"}, **kw), {}
+    return api, {"spec": spec, "resolved_args": {"commit": SHA, "suite": "gate"}}, receipt
+
+
+def test_a_warning_job_is_shown_and_never_fails_the_run():
+    api, snapshot, receipt = _warned({"job-rules": 2})
+    summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    head, _, warning = summary.partition("\n\n")
+    assert head.endswith("gate: PASSED unit=ok, db=ok, rules=WARNING")
+    assert warning.startswith("===== WARNING, does not fail this run: rules (exit 2) =====")
+    assert warning.endswith("rule broken") and len(warning) < test_run.WARNING_CHARS + 100
+    assert receipt["test_run"]["verdict"] == "PASSED" and api.removed == set(api.created)
+
+
+def test_a_warning_job_never_hides_a_real_failure():
+    api, snapshot, receipt = _warned({"job-rules": 2, "job-unit": 2})
+    with pytest.raises(RuntimeError, match="FAILED unit=exit 2, db=ok, rules=WARNING") as caught:
+        test_run.run_worker(api, snapshot, "job1", receipt)
+    assert caught.value.output.index("rules (exit 2)") < caught.value.output.index("===== unit (exit 2)")
+
+
+def test_a_warning_job_that_finds_no_memory_holds_nothing_up(monkeypatch):
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: time.sleep(0.01))
+    api, snapshot, receipt = _warned({})
+    snapshot["spec"]["suites"]["gate"][-1]["memory_mb"] = 65536
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 40960)
+    summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    assert "PASSED unit=ok, db=ok, rules=WARNING" in summary and test_run.NOT_ADMITTED in summary
+    assert not any(body["Labels"][test_run.RUN_LABEL] == "job-rules" for body in api.created.values())
+    assert api.removed == set(api.created)
+
+
+def test_a_warning_job_starts_after_the_tests_hold_their_memory(monkeypatch):
+    asked, reserve = [], test_run.AdmissionLedger.reserve
+    monkeypatch.setattr(test_run.AdmissionLedger, "reserve",
+                        lambda self, unit, *a, **kw: asked.append(unit) or reserve(self, unit, *a, **kw))
+    api, snapshot, receipt = _warned({})
+    snapshot["spec"]["suites"]["gate"].reverse()
+    test_run.run_worker(api, snapshot, "job1", receipt)
+    assert sorted(asked[:-1]) == ["job1:db", "job1:export", "job1:unit"] and asked[-1] == "job1:rules"
+
+
+def test_a_warning_job_still_running_after_the_grace_is_stopped(monkeypatch):
+    monkeypatch.setattr(test_run, "WARNING_GRACE_SECONDS", 0)
+    api, snapshot, receipt = _warned({})
+    hung, attach = threading.Event(), api.attach_stream
+
+    def stream(cid, idle_timeout=...):
+        attached = attach(cid, idle_timeout=idle_timeout)
+        if api._role(cid) == "job-rules":  # attaching returns at once; a hung job blocks the read
+            attached.read = lambda _limit: hung.wait(30) and b""
+        return attached
+
+    monkeypatch.setattr(api, "attach_stream", stream)
+    try:
+        summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    finally:
+        hung.set()
+    assert "PASSED unit=ok, db=ok, rules=WARNING" in summary and test_run.NOT_FINISHED in summary
+    assert receipt["test_run"]["cleanup_verified"] and api.removed == set(api.created)
+
+
+def test_warn_only_is_a_boolean_and_a_suite_needs_a_job_that_can_fail_it():
+    job = {"name": "rules", "targets": ["ci-rules"], "warn_only": True}
+    with pytest.raises(ValueError, match="boolean"):
+        test_run.validate_job({**job, "warn_only": "yes"})
+    with pytest.raises(ValueError, match="can fail it"):
+        test_run.validate_spec(_spec(suites={"focused": [job]}))
+
+
 def test_export_failure_is_an_error_not_a_pass():
     api, receipt = FakeAPI({"export": 128}), {}
     with pytest.raises(RuntimeError, match="could not export"):
@@ -359,16 +434,11 @@ def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id(monkeypatch)
     import json as _json
     from datetime import datetime, timezone
     from types import SimpleNamespace
-    from sqlalchemy import create_engine
-    from sqlalchemy.pool import StaticPool
     from sqlmodel import Session
     from llm_bawt.ops.models import OpsJob
-    from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.validation import canonical_json
 
-    store = object.__new__(OpsStore)
-    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    create_ops_tables(store.engine)
+    store = ops_store()
     img_a, img_b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     args = {"commit": SHA, "suite": "gate"}
 
@@ -962,7 +1032,7 @@ def test_run_attached_demuxes_stdout_and_stderr_in_order():
         def request(self, method, path, body=None):
             return {"StatusCode": 0}
 
-    status, out = test_run._run_attached(API(), "c1")
+    status, out = test_run.run_attached(API(), "c1")
     assert out == "ok\nwarn\n" + test_run.DONE_MARKER + "\n"
     assert test_run.completed(status, out)
 
@@ -1033,6 +1103,7 @@ def test_seeded_focused_suites_validate():
     for seed in seeds._TEST_RUN_SEEDS:
         spec = test_run.validate_spec(json.loads(seed["command_script"]) | {"source_path": "/srv/x"})
         assert test_run.focused(spec["suites"]["focused"])
+        assert [job["name"] for job in spec["suites"]["focused"] if job.get("warn_only")] == ["rules"]
         assert "tests" in json.loads(seed["args_schema_json"])["properties"]
 
 
@@ -1098,14 +1169,14 @@ def test_a_cancel_ends_an_admission_wait_and_gives_up_its_place(tmp_path, monkey
 
 def test_a_cancel_mid_run_removes_every_container(tmp_path, monkeypatch):
     jobs = tmp_path / "jobs"
-    real = test_run._run_attached
+    real = test_run.run_attached
 
     def attached(api, cid):  # the cancel arrives while containers run
         _cancel(jobs, "job-1")
         return real(api, cid)
 
     api, receipt = FakeAPI({}), {}
-    monkeypatch.setattr(test_run, "_run_attached", attached)
+    monkeypatch.setattr(test_run, "run_attached", attached)
     with pytest.raises(test_run.Cancelled):
         test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16, lock_root=jobs / ".target-locks")
     assert receipt["test_run"]["verdict"] == "CANCELLED" and receipt["test_run"]["cleanup_verified"]
@@ -1141,7 +1212,7 @@ def _service(store):
     from llm_bawt.ops.service import OpsService
 
     service = OpsService.__new__(OpsService)
-    service.store = store
+    service.store, service.admission_only = store, False
     return service
 
 
@@ -1310,7 +1381,7 @@ def test_a_focused_run_starts_with_13_gb_available(tmp_path, repo):
     """TASK-3839: a small run must not wait for a nearly idle host."""
     from llm_bawt.ops.seeds import _TEST_RUN_SUITES
 
-    (job,) = _TEST_RUN_SUITES[repo]["focused"]
+    (job,) = (job for job in _TEST_RUN_SUITES[repo]["focused"] if not job.get("warn_only"))
     need = job["memory_mb"] + test_run.PG_MEMORY_MB
     assert _ledger(tmp_path).reserve("u", "j", memory_mb=need, cpus=6, host_cpus=16, available=lambda: 13 * 1024) == 0
 

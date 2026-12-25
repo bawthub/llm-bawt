@@ -14,7 +14,7 @@ COPY src/llm_bawt/ops/worker.py src/llm_bawt/ops/image_deploy.py \
      src/llm_bawt/ops/dev_config_reconcile.py src/llm_bawt/ops/restart_health.py \
      src/llm_bawt/ops/health_probe.py src/llm_bawt/ops/runtime_source.py \
      src/llm_bawt/ops/sequence.py src/llm_bawt/ops/wake_on_lan.py src/llm_bawt/ops/compose_secrets.py \
-     src/llm_bawt/ops/host_key.py src/llm_bawt/ops/test_run.py \
+     src/llm_bawt/ops/host_key.py src/llm_bawt/ops/test_run.py src/llm_bawt/ops/test_host.py \
      src/llm_bawt/ops/import_preflight.py /ops/
 # Source revision (same as Dockerfile.app-cpu). The ops service runs jobs only
 # on a worker built from its own commit (executor._check_worker_revision).

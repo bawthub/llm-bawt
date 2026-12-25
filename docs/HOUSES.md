@@ -20,7 +20,8 @@ turn only, no bot argument; rules in `llm_bawt/houses/tenancy.py`):
   unacked on its stream), or `retiring` (reserved for count-based removal).
 - `move_in`: a named house, or any free one; only `free` is claimable, so an
   occupied house is always refused. A bot housed elsewhere must move out
-  first. Never pins. A turn never changes bridge, so a move that changes the
+  first. `pin: true` also pins it, including a house it already lives in. A
+  turn never changes bridge, so a move that changes the
   house queues one system message for the same bot, session and task and
   returns `end_turn: true`; the Claude bridge then ends the turn once the tools
   already running have returned, and the queued turn carries on in the house
@@ -28,6 +29,8 @@ turn only, no bot argument; rules in `llm_bawt/houses/tenancy.py`):
   pressed Stop, or if another message already started the next turn. A side
   chat gets no follow-up: its move applies from the next turn. Rules in
   `llm_bawt/delivery/house_continuation.py`.
+- `pin` / `unpin`: the caller's own house. A pinned tenant keeps it through
+  `/new` and the idle janitor; the current turn is not affected.
 - `move_out`: leaves the caller's own house from the next turn, with no
   follow-up turn; idempotent in the mansion. A pin
   bound to that tenancy goes with it. An emptied house recycles.
@@ -40,8 +43,8 @@ Redis refuses rather than guesses.
 
 Only `claude-code` bots are eligible for now (by runtime, not name); others
 get `unsupported_harness`.
-Bots never patch another bot's `house` field. Pinning, and assigning a bot by
-profile, stay with a coordinator or the user.
+A bot pins only itself. Assigning or pinning another bot, through its profile,
+stays with a coordinator or the user.
 
 ## One count, one reconciliation path
 

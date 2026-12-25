@@ -19,7 +19,7 @@ from claude_code_bridge.context_env import (
     output_reserve_for_window,
     proxy_context_window_env,
 )
-from claude_code_bridge.send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from tests.claude_bridge_parts import proxy_runs
 
@@ -204,9 +204,9 @@ def _fields(**extra) -> dict:
 
 
 def test_send_request_parses_compact_threshold() -> None:
-    assert SendRequest.from_fields(_fields(compact_threshold="200000")).compact_threshold == 200_000
+    assert ChatSendCommand.from_fields(_fields(compact_threshold="200000")).compact_threshold == 200_000
 
 
 @pytest.mark.parametrize("raw", ["", "abc", "0", "-1"])
 def test_send_request_ignores_invalid_compact_threshold(raw) -> None:
-    assert SendRequest.from_fields(_fields(compact_threshold=raw)).compact_threshold is None
+    assert ChatSendCommand.from_fields(_fields(compact_threshold=raw)).compact_threshold is None

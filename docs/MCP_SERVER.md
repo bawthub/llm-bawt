@@ -1,6 +1,6 @@
 # BawtHub MCP Server
 
-The FastMCP instance and core memory/message tools are implemented in
+The FastMCP instance and message, context and stats tools are implemented in
 [src/llm_bawt/mcp_server/server.py](../src/llm_bawt/mcp_server/server.py).
 Focused registration modules keep tool families separate: task tools in
 [`task_tools.py`](../src/llm_bawt/mcp_server/task_tools.py), durable/immediate
@@ -53,7 +53,7 @@ server in `log`/`off`, or run them inside the app with its key.
 |---|---|
 | `messages_*` | `messages_get`, `messages_find`, `messages_search_all`, `messages_ignore_recent` |
 | `context_*` | `context_get_recent` |
-| `system_*` | `system_stats`, `system_run_maintenance` |
+| `system_*` | `system_stats` |
 | `bots_*` | `bots_list_available`, `bots_send_message`, `bots_delivery_get`, `bots_deliveries_list`, `bots_delivery_cancel` |
 | `agent_context_*` | `agent_context_health`, `agent_context_compact`, `agent_context_reset` |
 | `tasks_*` | `tasks_list`, `tasks_get`, `tasks_create`, `tasks_update`, `tasks_get_context`, `tasks_reviews_list`, `tasks_reviews_add` |
@@ -185,8 +185,8 @@ Text detection (`TASK-N` in prompts) is never authority — quoted, negative,
 and incidental references must not persist a link.
 
 See
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-skills/agent-system/task-conversation-architecture.md)
-for the cross-system diagrams, all 16 verified invariants, and the
+[task-conversation.md](../tenant-skills/llm-bawt/reference/task-conversation.md)
+for the write rules and the
 internal-listener contract on the BawtHub side.
 
 ## Related docs

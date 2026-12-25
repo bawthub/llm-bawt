@@ -6,14 +6,13 @@ TASK-3999: memories kept before they had an owner go to the person who told them
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import text
 
 from llm_bawt.bot_purge_preview import collect_preview
-from llm_bawt.memory import companion_digests as cd
-from llm_bawt.memory import companion_recall as cr
+from llm_bawt.memory import companion_memories as memories
 from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.service.turn_wipe import _wipe_derived
 from tests.full_store_fixture import load_previous_release
@@ -78,6 +77,10 @@ def _owners(engine) -> dict:
         return dict(conn.execute(text("SELECT id, user_id FROM companion_moments")).tuples().all())
 
 
+def _digests(conn) -> list[str]:
+    return list(conn.exec_driver_sql("SELECT content FROM companion_person_digests ORDER BY 1").scalars())
+
+
 def test_old_memories_get_their_person_and_recall_stays_apart(existing, revision, expected):
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert_same(owned(existing, revision.TABLES), expected)
@@ -85,22 +88,12 @@ def test_old_memories_get_their_person_and_recall_stays_apart(existing, revision
     with existing.begin() as conn:
         assert conn.exec_driver_sql("SELECT through_ts FROM companion_moment_cursors").scalar_one() == 42
         assert conn.exec_driver_sql("SELECT to_regclass('companion_digests')").scalar_one() is None
-        assert cd.load(conn, BOT, "sam") == []
         conn.execute(text("INSERT INTO companion_person_digests"
                           " (bot_id, user_id, period, period_start, content, source_hash)"
                           " VALUES (:b, 'kim', 'week', '2026-11-02', 'kim only', 'h')"), {"b": BOT})
-        assert [d.period_start for d in cd.load(conn, BOT, "Kim")] == [date(2026, 11, 2)]
-    now = datetime(2026, 11, 3)
-    assert [o.moment["id"] for o in cr.recall(existing, BOT, "Sam", "garden", now)] == ["sams"]
-    assert [o.moment["id"] for o in cr.recall(existing, BOT, "kim", "garden", now)] == ["kims"]
-    assert cr.recall(existing, BOT, "guest", "garden", now) == []
-
-    def mentions():
-        with existing.connect() as conn:
-            return dict(conn.execute(text(f"SELECT id, mention_count FROM {cr.TABLE}")).all())
-    before = mentions()
-    cr.mark_offered(existing, BOT, ["sams"], now)
-    assert mentions() == {**before, "sams": before["sams"] + 1}
+        assert _digests(conn) == ["kim only"]
+        found = {who: [m["id"] for m in memories.search(conn, BOT, who, "garden")] for who in ("Sam", "kim", "guest")}
+    assert found == {"Sam": ["sams"], "kim": ["kims"], "guest": []}
 
 
 def test_current_tables_keep_their_rows(existing, revision, expected):
@@ -116,7 +109,7 @@ def test_current_tables_keep_their_rows(existing, revision, expected):
     assert_same(owned(existing, revision.TABLES), expected)
     assert _owners(existing) == {"sams": "chosen", "kims": None, "mixed": None, "mixed-old": None}
     with existing.connect() as conn:
-        assert [d.content for d in cd.load(conn, BOT, "kim")] == ["kept"]
+        assert _digests(conn) == ["kept"]
 
 
 def test_missing_parts_are_added(existing, revision, expected):
@@ -158,7 +151,7 @@ def test_the_previous_release_still_writes_its_digests_after_a_rollback(existing
             """), {"b": BOT, "c": content})
         assert conn.execute(text("SELECT content FROM companion_digests WHERE bot_id=:b"),
                             {"b": BOT}).scalars().all() == ["second"]
-        assert [d.content for d in cd.load(conn, BOT, "kim")] == ["kim only"]
+        assert _digests(conn) == ["kim only"]
 
     # Upgraded again, 0023 doesn't rerun, so what the old release wrote must still count as the bot's.
     assert alembic_state.upgrade_on_startup(existing) == HEAD
@@ -179,3 +172,22 @@ def test_wiping_a_turn_drops_digests_the_previous_release_wrote(existing):
                      {"t": T0.timestamp(), "m": json.dumps({"message_ids": ["m2"]})})
         assert _wipe_derived(conn, BOT, "myhelper", ["m2"])["digests_deleted"] == 1
         assert conn.exec_driver_sql("SELECT content FROM companion_digests").scalars().all() == ["kept"]
+
+
+def test_memory_update_revision_brings_old_memories_and_settings_along(existing):
+    """TASK-4089: revision 0045."""
+    with existing.begin() as conn:
+        conn.exec_driver_sql("UPDATE companion_moments SET status = 'resolved', follow_up_after = '2026-11-20',"
+                             " last_mentioned_at = '2026-11-10' WHERE id = 'sams'")
+        conn.exec_driver_sql("UPDATE companion_moments SET status = 'muted', follow_up_after = '2026-11-20',"
+                             " last_mentioned_at = '2026-11-21' WHERE id = 'kims'")
+        conn.exec_driver_sql("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at) VALUES"
+                             " ('bot', 'talks', 'companion_memory', 'true', now()),"
+                             " ('bot', 'quiet', 'companion_memory', 'false', now())")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    with existing.connect() as conn:
+        rows = conn.exec_driver_sql("SELECT id, status, last_mentioned_at IS NULL, user_edited, old_versions"
+                                    " FROM companion_moments WHERE id IN ('sams', 'kims') ORDER BY id").tuples().all()
+        assert rows == [("kims", "muted", False, False, []), ("sams", "active", True, False, [])]
+        assert conn.exec_driver_sql("SELECT scope_id, value_json::text FROM runtime_settings"
+                                    " WHERE key = 'companion_style'").tuples().all() == [("talks", "true")]

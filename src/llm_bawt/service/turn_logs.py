@@ -18,7 +18,6 @@ from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 from ..sessions.tool_call_store import ToolCallRecord, ToolCallStore
 from ..sessions.turn_log_schema import (  # noqa: F401 — re-exported for existing importers
-    TERMINAL_TURN_STATUSES,
     TurnLog,
     _extract_trigger_id,
 )
@@ -40,6 +39,7 @@ from ..delivery.turn_admission import (
 )
 from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import GateActor, gate_blocks, pin_member_request
+from ..statuses import TURN_RUNNING
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,13 @@ class TurnLogStore(DatabaseStore):
     """DB access helper for persistent turn logs."""
 
     store_label = "Turn logs"
-    config: Config | None = None
+    # None disables expiry entirely: turn logs are retained forever.
+    ttl_hours: int | None = None
     _last_cleanup_at: float = 0.0
     _cleanup_interval_seconds: float = 300.0
 
     def __init__(self, config: Config, ttl_hours: int | None = None):
         self.config = config
-        # None disables expiry entirely — turn logs are retained forever.
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
         self._open(config)
 
@@ -128,7 +128,7 @@ class TurnLogStore(DatabaseStore):
         rather than starting a turn with no row. It returns the admission's
         lease for immediate renewal, never a second claim.
         """
-        if not bot_id or not user_id or status not in {"pending", "streaming"}:
+        if not bot_id or not user_id or status not in TURN_RUNNING:
             raise ValueError("turn admission requires an owned, not-yet-executing turn")
         if self.engine is None:
             raise AdmissionUnavailable("turn admission database unavailable; turn not started")
@@ -341,7 +341,7 @@ class TurnLogStore(DatabaseStore):
         with Session(self.engine) as session:
             row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
             if (row is None or row.ended_at is not None
-                    or row.status not in {"pending", "streaming"}
+                    or row.status not in TURN_RUNNING
                     or (row.agent_request_id is not None and row.agent_request_id != request_id)):
                 raise TurnExecutionCancelled(f"turn '{turn_id}' no longer permits bridge publication")
             from .turn_terminal_protocol import FollowerFenceLost, FollowerLease, TurnTerminalProtocol, _db_now

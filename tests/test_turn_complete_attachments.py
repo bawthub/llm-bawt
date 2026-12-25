@@ -1,33 +1,23 @@
-"""Regression coverage for live turn_complete screenshot attachments."""
+"""A reply's screenshots reach open windows as finished links, not bare ids."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.service.turn_stream_worker import TurnStreamWorker
+from tests.support.turn_context import running_turn, stream_worker, turn_log_store
 
 
-def test_worker_passes_attachment_enricher_to_terminal_coordinator() -> None:
-    """The worker captures its mixin helper before rebinding ``self`` to the service."""
-    import inspect
+def test_the_ending_carries_the_workers_enriched_attachments(monkeypatch, tmp_path) -> None:
+    store = turn_log_store(tmp_path / "turns.db")
+    owner = running_turn(store)
 
-    wrapper = inspect.getsource(TurnStreamWorker._stream_to_queue)
-    assert "return self._stream_to_queue_with_context()" in wrapper
-    source = inspect.getsource(TurnStreamWorker._stream_to_queue_with_context)
-    assert "_enrich_attachment_refs = self._enrich_attachment_refs" in source
-    assert "TurnStreamFinalizer(" in source
-    assert "enrich_attachment_refs=_enrich_attachment_refs" in source
+    def stream(*_args, **_kwargs):
+        ctx.progress.attachments.append({"asset_id": "ma_test", "kind": "image"})
+        yield "Here it is"
 
+    monkeypatch.setattr(TurnStreamWorker, "_enrich_attachment_refs",
+                        lambda self, refs: [{**ref, "url": "/media/ma_test"} for ref in refs])
+    worker, ctx, _chunks, events = stream_worker(store, monkeypatch, stream, owner)
+    worker._stream_to_queue()
 
-def test_finalizer_uses_injected_attachment_enricher() -> None:
-    calls: list[list[dict]] = []
-    ctx = SimpleNamespace(agent_attachments_holder=[])
-    finalizer = TurnStreamFinalizer(
-        ctx,
-        enrich_attachment_refs=lambda refs: calls.append(refs) or refs,
-    )
-    refs = [{"asset_id": "ma_test", "kind": "image"}]
-
-    assert finalizer._enrich_attachment_refs(refs) == refs
-    assert calls == [refs]
+    [ending] = [event for event in events if event.get("_type") == "turn_complete"]
+    assert ending["attachments"] == [{"asset_id": "ma_test", "kind": "image", "url": "/media/ma_test"}]

@@ -30,7 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ARG UV_VERSION=0.10.8
+RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 ENV PATH="/root/.local/bin:$PATH"
 ENV UV_HTTP_TIMEOUT=600
 
@@ -48,7 +49,7 @@ RUN uv sync --locked --no-dev --no-install-project \
 # dependency set above is already cached.
 COPY src/ ./src/
 COPY server.sh ./
-# Alembic config + revisions (TASK-631); run `alembic ...` from /app.
+# Alembic config + revisions (TASK-631); upgrade with `make migrate`.
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
 # The ops entrypoint checks the baked source and migration bytes against this pin.
@@ -56,8 +57,11 @@ COPY docker/ops-reconciler-entrypoint.py /usr/local/libexec/ops-reconciler-entry
 RUN printf '%s\n' "$SOURCE_SHA" > /app/.image-source-sha && chmod +x server.sh
 RUN uv sync --locked --no-dev --extra mcp --extra service --extra search
 
-# Runtime dirs
-RUN mkdir -p /app/.run /app/.logs /root/.config/llm-bawt
+# Runtime dirs. The entrypoint gives them to the user it runs the command as.
+RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \
+        /root/.cache/huggingface /root/.cache/llm-bawt/models /var/lib/llm-bawt/media /var/lib/bawthub/skill-sources \
+    && rm -f /tmp/uv-*.lock
+COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 
 # TASK-2130: the product skills the tenant agent-bridge also bakes, at the
 # same path, so the app's skill catalog and injected skills see that tree.
@@ -80,5 +84,7 @@ EXPOSE 8001 8642
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
     CMD curl -f http://localhost:8642/health || exit 1
 
+# Runs the command as the data folders' owner (or LLM_BAWT_UID), never root.
+ENTRYPOINT ["/usr/local/bin/python3", "-I", "/usr/local/libexec/run-as-app-user.py", "--token-exports"]
 # Default command starts both MCP server and LLM service
 CMD ["/app/server.sh", "start", "--stdout", "--verbose"]

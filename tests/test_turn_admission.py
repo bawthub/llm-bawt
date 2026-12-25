@@ -17,7 +17,6 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
-from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING, REQ_APPROVED, REQ_DENIED, REQ_RESPONDED
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.service import approval_continuations as continuations
@@ -39,6 +38,7 @@ from llm_bawt.delivery.turn_admission import (
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
 from tests.service_stub import ServiceStub
+from tests.support.gates import _mcp_claim
 
 
 # ---------------------------------------------------------------------------
@@ -51,33 +51,6 @@ def _store():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     return approval_store(engine)
-
-
-def _mcp_claim(store, request_id="req-mcp-1"):
-    args = {"operation": "demo", "args": {}}
-    context = {
-        "session_id": "session-1", "turn_id": "turn-1",
-        "trigger_message_id": "message-1", "bot_id": "snark", "user_id": "operator",
-        "issued_at": 1, "agent_request_id": "agent-request-1",
-        "session_key": "snark:operator", "backend": "claude-code", "tool_use_id": "toolu-1",
-    }
-    row = store.mcp.record_mcp_request(
-        request_id=request_id, tool_use_id="toolu-1", mcp_server="bawthub",
-        bot_id="snark", user_id="operator", turn_id="turn-1",
-        trigger_message_id="message-1", session_key="snark:operator",
-        backend="claude-code", tool_name="generic", tool_arguments=args,
-        subject="subject", grant_key="g", policy_id=None, severity="high",
-        prompt="Approve?", invocation_hash=canonical_invocation_hash("generic", args),
-        continuation_capable=True, caller_context_json=json.dumps(context),
-    )
-    store.requests.resolve_request(row.id, status=REQ_APPROVED)
-    claimed = store.mcp.claim_mcp_execution(row.id)
-    store.mcp.complete_mcp_execution(
-        row.id, result_json='{"answer": 42}', is_error=False,
-        claim_token=claimed.execution_claim_token,
-    )
-    store.mcp.enqueue_continuation(row.id)
-    return store.mcp.claim_continuation(row.id)
 
 
 def _harness_claim(store, status, request_id="h-1"):
@@ -297,8 +270,7 @@ def test_no_turn_starts_without_a_database(stream, admission):
     from llm_bawt.delivery.turn_admission import AdmissionUnavailable
     from llm_bawt.service.turn_logs import TurnLogStore
 
-    store = object.__new__(TurnLogStore)
-    store.engine = None
+    store = TurnLogStore.on_engine(None)
     claim = AdmissionClaim(owner="test-owner", fence=lambda conn: True) if admission == "claimed" else None
     payload = {"messages": [], "admission": "idle_only" if admission == "idle_only" else "start"}
     kwargs = dict(
@@ -324,8 +296,7 @@ def sqlite_turns(monkeypatch):
 
     approvals = _store()
     TurnLog.__table__.create(approvals.engine, checkfirst=True)
-    turns = object.__new__(TurnLogStore)
-    turns.engine = approvals.engine
+    turns = TurnLogStore.on_engine(approvals.engine)
     monkeypatch.setattr(turns, "_cleanup_expired_if_due", lambda: None)
     monkeypatch.setattr(turns, "_encode_token_usage", lambda *args: None)
     return approvals, turns

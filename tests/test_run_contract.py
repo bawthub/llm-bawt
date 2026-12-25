@@ -415,14 +415,14 @@ def _outcome(exited, disconnect="ok", sig="none", elapsed_ms=None):
 
 
 def test_claude_latch_reports_attempted_teardowns_conservatively():
-    latch = RunTerminalLatch(Mock(), "r1")
+    latch = RunTerminalLatch(Mock(), "r1", before_done=Mock())
     latch.record(_teardown(_outcome(True, sig="sigterm", elapsed_ms=40)))
     first = latch.report(phase=RequestPhase.RUNNING, cancelled=True)
     assert first == TeardownReport("ok", "sigterm", True) and first.elapsed_ms == 40
     latch.record(_teardown(_outcome(None, elapsed_ms=5)))  # CLI not identified
     both = latch.report(phase=RequestPhase.RUNNING, cancelled=False)
     assert both == TeardownReport("ok", "sigterm", False) and both.elapsed_ms == 45
-    cut_short = RunTerminalLatch(Mock(), "r1")
+    cut_short = RunTerminalLatch(Mock(), "r1", before_done=Mock())
     cut_short.record(_teardown(None))
     assert cut_short.report(phase=RequestPhase.RUNNING, cancelled=True) == TeardownReport(exited=False)
 
@@ -434,7 +434,7 @@ def test_claude_latch_reports_attempted_teardowns_conservatively():
     (None, False, TeardownReport(exited=True)),
 ])
 def test_claude_latch_without_an_sdk_client(phase, cancelled, expected):
-    assert RunTerminalLatch(Mock(), "r1").report(phase=phase, cancelled=cancelled) == expected
+    assert RunTerminalLatch(Mock(), "r1", before_done=Mock()).report(phase=phase, cancelled=cancelled) == expected
 
 
 def test_claude_teardown_measures_its_own_wall_time():
@@ -451,7 +451,7 @@ def test_claude_teardown_measures_its_own_wall_time():
 
 def test_claude_latch_publishes_once():
     publisher = Mock()
-    latch = RunTerminalLatch(publisher, "r1")
+    latch = RunTerminalLatch(publisher, "r1", before_done=Mock())
     latch.publish(UNATTEMPTED)
     latch.publish(REAPED)
     publisher.publish_run_done.assert_called_once_with("r1", teardown=UNATTEMPTED)

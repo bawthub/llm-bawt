@@ -238,7 +238,8 @@ def test_created_via_records_how_the_bot_was_created(monkeypatch, signed, user_i
 
 
 @pytest.mark.parametrize("query, signed, disposable, allowed", [
-    ("throwaway=true", True, False, True),   # bawt-testbot; the executor refuses an older bot
+    ("throwaway=true", True, True, True),    # bawt-testbot
+    ("throwaway=true", True, False, False),  # a person's bot, however new
     ("", True, True, True),                  # a test bot an agent made
     ("", True, False, False),                # anyone else's bot
     ("purge=false", True, True, False),

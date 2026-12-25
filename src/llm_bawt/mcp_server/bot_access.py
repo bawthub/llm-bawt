@@ -77,7 +77,11 @@ class ToolBotAccess:
         access = await self.resolver.resolve(trusted_caller())
         target = None
         if kind is Access.BOT:
-            target = access.require_target(values["bot_id"])
+            # Omitted means the caller's own.
+            bot_id = values["bot_id"] or (access.caller.bot_id if access.caller else None)
+            if not bot_id:
+                raise ValueError("bot_id is required: this call carries no signed bot identity")
+            target = access.require_target(bot_id)
             values["bot_id"] = target
         elif kind is Access.PROFILE and values.get("entity_type") != "user":
             target = access.require_target(values["entity_id"])

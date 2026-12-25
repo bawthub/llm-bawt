@@ -9,13 +9,14 @@ from typing import Any
 from agent_bridge.abort_contract import aborted_terminal_raw
 from agent_bridge.bridge_prompts import refresh_bridge_prompts
 from agent_bridge.events import AgentEventKind
+from agent_bridge.maintenance import is_compact_command
 from agent_bridge.private_home import files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
 from .send_errors import classify_terminal_error
-from .send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 from .send_route import TurnRoute
 from .send_session import TurnSession
 from .send_stream_events import StreamBlockState
@@ -55,7 +56,7 @@ class SendTurn:
     route: TurnRoute
     session: TurnSession
 
-    def __init__(self, bridge: Any, req: SendRequest, message: str) -> None:
+    def __init__(self, bridge: Any, req: ChatSendCommand, message: str) -> None:
         self.bridge = bridge
         self.req = req
         self.message = message
@@ -115,6 +116,10 @@ class SendTurn:
             req.attachments, self.request_id,
             files_root("claude", req.bot_slug, req.private_session))
         self.message = with_note(self.message, files_note)
+        if req.computer_locked and is_compact_command(self.message) and "@" in self.message:
+            # A command can't go to the CLI verbatim, and the CLI reads the
+            # file behind an "@/path" in one, so it runs without its text.
+            self.message = "/compact"
         # Unknown/inconsistent access paths fail here, before any SDK work.
         self.route = self.route.resolve(req.access_path_provider)
         # Inject MCP tool context so Claude passes the right identifiers.

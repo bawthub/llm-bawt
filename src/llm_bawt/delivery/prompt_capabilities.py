@@ -1,7 +1,7 @@
 """Scheduled prompt target validation shared by management and dispatch.
 
-This is capability validation, not authentication: BotManager exposes the same
-LAN-trusted registry used by ordinary chat, without a per-user access API.
+This is capability validation, not authentication: BotManager exposes the
+registry ordinary chat uses, without a per-user access API.
 """
 from __future__ import annotations
 

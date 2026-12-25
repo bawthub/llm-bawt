@@ -16,6 +16,7 @@ test_approval_persist.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -103,6 +104,12 @@ def _approve(store, request_id):
 # ---- default policy seeding ------------------------------------------------
 
 
+def _default_pattern(category: str) -> str:
+    from llm_bawt.approvals.defaults import _DEFAULT_POLICIES
+
+    return next(p["pattern"] for p in _DEFAULT_POLICIES if p["category"] == category)
+
+
 def test_seed_defaults_only_adds_shell_rules_and_is_idempotent():
     store = _store()
     assert store.seed_defaults() == 8  # six starter rules plus two stable shell denials
@@ -135,8 +142,6 @@ def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
 
 def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
     """TASK-3021: only a seed-written, untouched old rule upgrades."""
-    from llm_bawt.approvals.defaults import _SUPERSEDED_DEFAULT_PATTERNS
-
     old = r"git\s+push\b.*(--force|-f)\b"
     rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
             "action": "require_approval", "category": "git"}
@@ -149,7 +154,7 @@ def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
     assert store.seed_defaults() == 3  # two stable denials plus the upgrade
     upgraded = store.get(stale.id)
     assert upgraded is not None
-    assert upgraded.pattern == _SUPERSEDED_DEFAULT_PATTERNS[old]
+    assert upgraded.pattern == _default_pattern("git")
     assert upgraded.updated_by == "seed"
     for row, pattern in ((edited, old + "x"), (authored, old), (toggled, old)):
         kept = store.get(row.id)
@@ -160,8 +165,6 @@ def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
 def test_store_start_upgrades_existing_install_without_setup():
     """TASK-3021: seed_defaults runs only at first-run setup, so an existing
     install's untouched starter rule upgrades when the app's store starts."""
-    from llm_bawt.approvals.defaults import _SUPERSEDED_DEFAULT_PATTERNS
-
     old = r"git\s+push\b.*(--force|-f)\b"
     rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
             "action": "require_approval", "category": "git"}
@@ -170,24 +173,61 @@ def test_store_start_upgrades_existing_install_without_setup():
     authored = existing.create(rule, actor="operator")
     started = ToolApprovalPolicyStore(object(), engine=existing.engine)
     upgraded = started.get(stale.id)
-    assert upgraded is not None and upgraded.pattern == _SUPERSEDED_DEFAULT_PATTERNS[old]
+    assert upgraded is not None and upgraded.pattern == _default_pattern("git")
     kept = started.get(authored.id)
     assert kept is not None and kept.pattern == old
     assert len(started.list_all()) == 2  # no setup-only seeding at start
 
 
-@pytest.mark.parametrize("index", [0, 1])
-def test_store_start_upgrades_the_old_release_denials(index):
-    """TASK-3999: an install seeded with the narrow release rules gets the wider ones."""
-    from llm_bawt.approvals.defaults import _STABLE_SHELL_DEFAULT_POLICIES, _SUPERSEDED_DEFAULT_PATTERNS
+# Release rules exactly as older versions seeded them: the first ones, and the
+# start of the rewrite that let more commands through (TASK-3999, TASK-4167).
+_FIRST_MAKE_RULE = (
+    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?"
+    r"make\s+(?:-o\s+version-release\s+)?(?:rebuild-prod|snapshot-rebuild)\b"
+)
+_FIRST_DOCKER_RULE = (
+    r"(?i)^\s*(?:ssh\s+(?:-[a-z]+\s+)*[^\s;&|]+\s+['\"]?)?(?:cd\s+[^;&|]+\s*&&\s*)?docker\s+"
+    r"(?:(?:container\s+)?(?:stop|start|restart|rm|kill)\s+[^;&|]*\bbawthub-frontend-prod-1\b"
+    r"|compose\s+(?:-f\s+[^\s]+\s+)*(?:up|down|stop|restart|rm|build)\s+[^;&|]*\bfrontend-prod\b)"
+)
+
+
+@pytest.mark.parametrize("index,old", [(0, _FIRST_MAKE_RULE), (1, _FIRST_DOCKER_RULE)])
+def test_store_start_upgrades_the_old_release_denials(index, old):
+    """An untouched release rule follows the default; an edited one stays."""
+    from llm_bawt.approvals.defaults import _STABLE_SHELL_DEFAULT_POLICIES
 
     default = _STABLE_SHELL_DEFAULT_POLICIES[index]
-    old = next(o for o, new in _SUPERSEDED_DEFAULT_PATTERNS.items() if new == default["pattern"])
-    existing = _store()
-    existing._create_with_id(default["id"], {**{k: v for k, v in default.items() if k != "id"},
-                                             "pattern": old}, actor="seed")
-    started = ToolApprovalPolicyStore(object(), engine=existing.engine)
-    assert started.get(default["id"]).pattern == default["pattern"]
+    for edited in (False, True):
+        existing = _store()
+        existing._create_with_id(default["id"], {**{k: v for k, v in default.items() if k != "id"},
+                                                 "pattern": old}, actor="seed")
+        if edited:
+            existing.update(default["id"], {"severity": "high"}, actor="operator")
+        started = ToolApprovalPolicyStore(object(), engine=existing.engine)
+        assert started.get(default["id"]).pattern == (old if edited else default["pattern"])
+
+
+def test_every_replaced_starter_pattern_is_recorded_and_no_current_one_is():
+    """A default edited without recording the old text strands existing installs."""
+    from llm_bawt.approvals import defaults
+
+    current = {
+        rule.get("id") or rule["category"]: hashlib.sha256(rule["pattern"].encode()).hexdigest()
+        for rule in (*defaults._STABLE_SHELL_DEFAULT_POLICIES, *defaults._DEFAULT_POLICIES)
+    }
+    assert not set(current.values()) & defaults._SUPERSEDED_DEFAULT_PATTERNS
+    # Changing a pattern? Add its hash below to _SUPERSEDED_DEFAULT_PATTERNS first.
+    assert {name: digest[:12] for name, digest in current.items()} == {
+        "seed-agent-deny-local-prod-build": "c219819057c3",
+        "seed-agent-deny-direct-prod-container-mutation": "97f9e8109b92",
+        "filesystem": "8b27dd574cf5",
+        "privilege": "6025370a8afa",
+        "git": "6827650669e1",
+        "database": "bf80b0c466f7",
+        "system": "2b056429917d",
+        "network": "1d41f159e12f",
+    }
 
 
 def test_policy_update_expect_loses_to_a_concurrent_edit():

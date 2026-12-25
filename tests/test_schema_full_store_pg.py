@@ -25,9 +25,9 @@ pytestmark = pytest.mark.integration
 # Every shared table the migrations make.
 TABLES = set("""
     access_paths agent_content_lineage agent_content_turns agent_content_write_decisions
-    api_balance_ledger api_balances approval_approver_fanout bawthub_auth_secrets bot_admin_calls bot_dreams bot_profile_changes bot_profile_tags
-    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions commit_authoring_turns companion_moment_cursors
-    companion_moments companion_person_digests delivery_events entity_profile_attributes
+    api_balance_ledger api_balances approval_approver_fanout bawthub_auth_secrets bot_admin_calls bot_dreams bot_portraits bot_profile_changes bot_profile_tags
+    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions commit_authoring_turns companion_memory_updates companion_moment_cursors
+    companion_moments companion_person_digests computer_access delivery_events entity_profile_attributes
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
     guidance_proposals guidance_run_receipts history_read_cursors
@@ -40,6 +40,7 @@ TABLES = set("""
     prompt_template_versions prompt_templates quiesce_run_sightings response_audio runtime_settings scheduled_jobs
     schema_contracts schema_revision session_resumption_receipts sessions skill_assignments skill_sources system_events system_gates
     talk_reply_subscriptions task_chain_breaks task_chain_checks task_chain_events tool_approval_decisions tool_approval_policies
+    topic_reports topic_stories topic_watches
     tool_approval_policy_revisions tool_approval_requests tool_call_records
     tool_call_result_payloads turn_changed_files turn_diff_payloads turn_egress_requests turn_logs
     utility_usage vault_import_ledger worker_lifecycle_records working_memory_changes working_memory_items

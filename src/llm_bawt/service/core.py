@@ -108,6 +108,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             # inject the SDK model_id into the bridge config — this overrides
             # any legacy ``agent_backend_config.model`` (dropped on profile
             # save and no longer user-facing).
+            from ..agent_backends.bridge_command import route_config
             from ..bot_types import agent_backend_for_model_def
             from ..model_catalog import resolve_model_config
             default_alias = self._agent_model_ref()
@@ -124,22 +125,10 @@ class ServiceLLMBawt(BaseLLMBawt):
                     and model_def.get("model_id")
                 ):
                     self.client._bot_config["model"] = model_def["model_id"]
-                for field in ("endpoint_id", "harness"):
-                    if model_def.get(field) is not None:
-                        self.client._bot_config[field] = model_def[field]
-                # TASK-1295: the access path and its proxy provider are one
-                # catalog-issued pair (claude_code_bridge.native_auth). Only the
-                # catalog writes the provider, and always with its own path.
+                # The access path, its provider and URL are always the catalog's.
                 self.client._bot_config.pop("access_path_provider", None)
                 self.client._bot_config.pop("base_url", None)
-                if model_def.get("access_path") is not None:
-                    self.client._bot_config["access_path"] = model_def["access_path"]
-                    if model_def.get("access_path_provider") is not None:
-                        self.client._bot_config["access_path_provider"] = model_def["access_path_provider"]
-                    # TASK-3052: the dispatch sends a local path's base_url
-                    # (e.g. the connected Ollama server) to the proxy.
-                    if model_def.get("base_url"):
-                        self.client._bot_config["base_url"] = model_def["base_url"]
+                self.client._bot_config.update(route_config(model_def))
                 # Per-endpoint reasoning policy belongs to the normalized model
                 # catalog, not provider/model-name branches in bridge transport.
                 # Preserve an explicit per-bot override when present; otherwise
@@ -152,36 +141,6 @@ class ServiceLLMBawt(BaseLLMBawt):
                     and configured_effort.strip()
                 ):
                     self.client._bot_config["effort"] = configured_effort.strip().lower()
-                responses_transport = model_def.get("responses_transport")
-                if isinstance(responses_transport, str) and responses_transport.strip():
-                    self.client._bot_config["responses_transport"] = (
-                        responses_transport.strip().lower()
-                    )
-                # TASK-1915: catalog OpenRouter provider routing, re-validated
-                # by the shared normalizer (rows may predate API validation).
-                from agent_bridge.openrouter_routing import (
-                    normalize_openrouter_provider,
-                )
-
-                openrouter_provider = normalize_openrouter_provider(
-                    model_def.get("openrouter_provider")
-                )
-                if openrouter_provider is not None:
-                    self.client._bot_config["openrouter_provider"] = openrouter_provider
-                # TASK-1966: per-tool strict Responses schemas (catalog opt-in).
-                if model_def.get("responses_strict_tools") is True:
-                    self.client._bot_config["responses_strict_tools"] = True
-                # TASK-1976: apply_patch edit tool (catalog opt-in).
-                apply_patch = model_def.get("responses_apply_patch")
-                if apply_patch is True or apply_patch in ("freeform", "function"):
-                    self.client._bot_config["responses_apply_patch"] = (
-                        "freeform" if apply_patch is True else apply_patch
-                    )
-                provider_system_prompt = model_def.get("provider_system_prompt")
-                if isinstance(provider_system_prompt, str) and provider_system_prompt:
-                    self.client._bot_config["provider_system_prompt"] = (
-                        provider_system_prompt
-                    )
                 # TASK-2836: the per-bot quota fallback is always a Claude SDK
                 # endpoint, resolved here from the same catalog as the primary.
                 self.client._bot_config.pop("secondary_route", None)
@@ -707,7 +666,6 @@ class ServiceLLMBawt(BaseLLMBawt):
         author=None,
         history_write_session_id: str | None = None,
         context_prefix: str | None = None,
-        orientation_session_id: str | None = None,
     ) -> list[Message]:
         """Prepare messages for query including history and memory context.
 
@@ -780,16 +738,12 @@ class ServiceLLMBawt(BaseLLMBawt):
         # Build context with system prompt, memory, and history. context_suffix
         # (e.g. the TASK-391 attachment manifest) rides the OUTBOUND user
         # message only — the clean ``prompt`` was already persisted above.
-        setup_orientation = None
-        if orientation_session_id:
-            from .setup_orientation import orientation_prompt
+        from .first_run import week_prompt
 
-            setup_orientation = orientation_prompt(
-                self.config, bot_id=self.bot_id, user_id=self.user_id, session_id=orientation_session_id,
-            )
+        first_week = week_prompt(self.config, bot_id=self.bot_id, user_id=self.user_id)
         messages = self._build_context_messages(
             prompt, context_suffix=context_suffix, context_prefix=context_prefix,
-            **({"setup_orientation": setup_orientation} if setup_orientation else {}),
+            **({"first_week": first_week} if first_week else {}),
         )
 
         # TASK-225 LLM-boundary inlining: ``user_attachments`` is the

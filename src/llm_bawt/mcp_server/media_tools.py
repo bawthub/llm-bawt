@@ -407,6 +407,7 @@ async def media_add(
     name="media_queue",
     access=Access.NOT_HISTORY,
     description="Read combined Sonarr/Radarr/SABnzbd download queues, bounded per service.",
+    annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def media_queue(limit_per_service: int = 25) -> dict:
     """Combined download queue across Sonarr, Radarr, and SABnzbd.

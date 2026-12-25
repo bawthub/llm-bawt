@@ -17,7 +17,8 @@ from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.ops.operation_revision import OperationChanged
 from llm_bawt.ops.service import OpsService
 from tests.test_ops_service import FakeExecutor
-from tests.test_ops_store import _op_data, _store
+from tests.test_ops_store import _op_data
+from tests.support.stores import ops_store
 
 
 def operation(store, name):
@@ -59,7 +60,7 @@ def create_job(store, op, snapshot, *, quiesce=False):
     ({"enabled": False}, "disabled"),
 ])
 def test_create_refuses_changed_or_disabled_step_without_a_job(edit, expected):
-    store = _store()
+    store = ops_store()
     parent, step = operation(store, "parent"), operation(store, "step")
     snapshot = sequence_snapshot(store, parent, [step])
     store.update_operation(step.slug, edit)
@@ -75,7 +76,7 @@ def test_create_refuses_changed_or_disabled_step_without_a_job(edit, expected):
     {"command_script": '{"action":"start","container_name":"test"}'},
 ])
 def test_claim_refuses_changed_or_disabled_step(edit):
-    store = _store()
+    store = ops_store()
     parent, step = operation(store, "parent"), operation(store, "step")
     job = create_job(store, parent, sequence_snapshot(store, parent, [step]))
     store.update_operation(step.slug, edit)
@@ -86,7 +87,7 @@ def test_claim_refuses_changed_or_disabled_step(edit):
 
 @pytest.mark.parametrize("field, value", [("id", "wrong-id"), ("version", 999), ("script_hash", "wrong-hash")])
 def test_create_checks_every_step_catalog_identity(field, value):
-    store = _store()
+    store = ops_store()
     parent, first, last = (operation(store, name) for name in ("parent", "first", "last"))
     snapshot = sequence_snapshot(store, parent, [first, last])
     snapshot["sequence"]["steps"][1]["snapshot"]["operation"][field] = value
@@ -98,7 +99,7 @@ def test_create_checks_every_step_catalog_identity(field, value):
 @pytest.mark.parametrize("sequence_first", [False, True])
 @pytest.mark.parametrize("active_state", [JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING])
 def test_sequence_and_standalone_claims_serialize_in_both_orders(sequence_first, active_state):
-    store = _store()
+    store = ops_store()
     parent, step = operation(store, "parent"), operation(store, "step")
     sequence = create_job(store, parent, sequence_snapshot(store, parent, [step]))
     standalone = create_job(store, step, single_snapshot(store, step))
@@ -117,7 +118,7 @@ def test_sequence_and_standalone_claims_serialize_in_both_orders(sequence_first,
 
 
 def test_sequences_with_different_parents_and_a_shared_step_serialize():
-    store = _store()
+    store = ops_store()
     left, right, shared = (operation(store, name) for name in ("left", "right", "shared"))
     first = create_job(store, left, sequence_snapshot(store, left, [shared]))
     second = create_job(store, right, sequence_snapshot(store, right, [shared]))
@@ -128,7 +129,7 @@ def test_sequences_with_different_parents_and_a_shared_step_serialize():
 
 
 def test_disjoint_sequences_and_an_independent_single_operation_do_not_conflict():
-    store = _store()
+    store = ops_store()
     left, right, a, b, independent = (operation(store, name)
                                       for name in ("left", "right", "a", "b", "independent"))
     jobs = [
@@ -140,7 +141,7 @@ def test_disjoint_sequences_and_an_independent_single_operation_do_not_conflict(
 
 
 def test_ordinary_single_operation_max_concurrent_is_unchanged():
-    store = _store()
+    store = ops_store()
     op = operation(store, "single")
     jobs = [create_job(store, op, single_snapshot(store, op)) for _ in range(3)]
     assert store.claim_job(jobs[0].id, max_concurrent=2) is True
@@ -150,7 +151,7 @@ def test_ordinary_single_operation_max_concurrent_is_unchanged():
 
 @pytest.mark.parametrize("quiescing_reservation", [False, True])
 def test_a_sequence_reservation_does_not_block_a_step_claim(quiescing_reservation):
-    store = _store()
+    store = ops_store()
     parent, step = operation(store, "parent"), operation(store, "step")
     reserved = create_job(store, parent, sequence_snapshot(store, parent, [step]),
                           quiesce=quiescing_reservation)
@@ -163,7 +164,7 @@ def test_a_sequence_reservation_does_not_block_a_step_claim(quiescing_reservatio
 
 
 def test_create_and_claim_lock_all_catalog_rows_in_sorted_slug_order():
-    store = _store()
+    store = ops_store()
     parent, a, b = (operation(store, name) for name in ("z-parent", "a", "b"))
     snapshot = sequence_snapshot(store, parent, [b, a, b])
     locked = []

@@ -18,8 +18,8 @@ Bounded so a stuck Docker read can't pile up work:
   an approval after the timeout, so that outcome remains unknown to the caller.
   The slot frees only when the work really returns, keeping the bound real.
 
-The request route extends the existing authenticated control contract; it
-creates approval rows, never executes operations.
+The request route creates approval rows and the cancel route marks a running
+job to stop; neither executes operations.
 """
 from __future__ import annotations
 
@@ -34,9 +34,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 import uvicorn
 
-from .control_protocol import (BOT_KEY_PATH, CONTROL_PORT, EXECUTORS_PATH, MAX_BODY_BYTES, PREPARE_PATH, PROTOCOL_FIELD,
-                               PROTOCOL_VERSION, REQUEST_PATH, SERVER_BUDGET_SECONDS, control_token, refusal_status,
-                               token_matches)
+from .control_protocol import (BOT_KEY_PATH, CANCEL_PATH, CONTROL_PORT, EXECUTORS_PATH, MAX_BODY_BYTES, PREPARE_PATH,
+                               PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH, SERVER_BUDGET_SECONDS, control_token,
+                               refusal_status, token_matches)
 from .health_http import _HealthProtocol
 from .schema_revision import OpsSchemaStale, require_ops_schema
 from .service import OpsDispatchError
@@ -50,7 +50,8 @@ DEFAULT_BUDGET_SECONDS = SERVER_BUDGET_SECONDS
 READ_TIMEOUT_SECONDS = 5.0
 RETRY_AFTER_SECONDS = 2
 CONNECTION_LIMIT = 32
-ROUTES = {PREPARE_PATH: "POST", REQUEST_PATH: "POST", EXECUTORS_PATH: "GET", BOT_KEY_PATH: "GET"}
+ROUTES = {PREPARE_PATH: "POST", REQUEST_PATH: "POST", CANCEL_PATH: "POST", EXECUTORS_PATH: "GET",
+          BOT_KEY_PATH: "GET"}
 
 
 def control_concurrency() -> int:
@@ -77,7 +78,7 @@ def fail(status, code, message, headers=()):
 
 
 def create_control_app(control: "OpsControlServer") -> FastAPI:
-    """The two typed control routes; everything else is a protocol 404/405."""
+    """The typed control routes; everything else is a protocol 404/405."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
 
     @app.middleware("http")
@@ -118,6 +119,17 @@ def create_control_app(control: "OpsControlServer") -> FastAPI:
         if isinstance(body, Response):
             return body
         return await control.run_bounded(lambda: control.service().request_invocation(body))
+
+    @app.post(CANCEL_PATH)
+    async def cancel(request: Request):
+        body = await read_json(request)
+        if isinstance(body, Response):
+            return body
+        job_id, bot_id, reason = body.get("job_id"), body.get("bot_id"), body.get("reason")
+        if not (isinstance(job_id, str) and isinstance(bot_id, str) and (reason is None or isinstance(reason, str))):
+            return fail(400, "bad_request", "job_id and bot_id must be strings")
+        return await control.run_bounded(lambda: {
+            "outcome": control.service().cancel_own_job(job_id, bot_id=bot_id, reason=reason)[0]})
 
     return app
 

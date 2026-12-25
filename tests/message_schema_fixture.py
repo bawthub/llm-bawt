@@ -16,10 +16,5 @@ def install_message_search(conn) -> None:
     messages_revision().install_search(conn)
 
 
-def create_companion_tables(conn) -> None:
-    for ddl in alembic_state._script().get_revision("0023_companion_memory").module.TABLES.values():
-        conn.execute(text(ddl))
-
-
 def create_ownership_activations(conn) -> None:
     conn.execute(text(messages_revision().TABLES["memory_ownership_activations"]))

@@ -208,14 +208,17 @@ def _is_bare_completion(event: dict) -> bool:
 
 
 def sweep_all() -> None:
-    """Remove what ended private sessions left in Redis and in the database.
-    One failing does not keep the other from running."""
-    from . import private_records
+    """Remove what ended private sessions left in Redis, in the database and in
+    the media store. One failing does not keep the others from running."""
+    from . import private_media, private_records
 
     try:
         sweep()
     finally:
-        private_records.sweep()
+        try:
+            private_records.sweep()
+        finally:
+            private_media.sweep()
 
 
 def sweep_quietly() -> None:

@@ -55,7 +55,9 @@ class TranscriptCleanupRequest(BaseModel):
 
 
 def _clean(request: TranscriptCleanupRequest, model: str | None, use_backup: bool) -> str:
-    prompt = cleanup_input(request.text, [m.model_dump() for m in request.recent])
+    prompt = cleanup_input(
+        request.text, [m.model_dump() for m in request.recent], _vocabulary(get_service())
+    )
     response = complete_utility(
         RawCompletionRequest(
             prompt=prompt,
@@ -78,17 +80,21 @@ def speech_vocabulary() -> dict:
     and terms it primes recognition with."""
     service = get_service()
     enabled = bool(resolve_global_runtime_setting(service.config, "stt_final_pass_enabled", True))
+    return {"enabled": enabled, "words": _vocabulary(service)}
+
+
+def _vocabulary(service) -> list[str]:
+    """The names and terms people here say, for the re-read and the cleanup."""
     try:
         bot_names = [bot.name for bot in BotManager(service.config).list_bots()]
     except Exception as error:  # noqa: BLE001 - a partial list still helps
         logger.warning("speech vocabulary: bot list failed: %s", type(error).__name__)
         bot_names = []
-    words = build_vocabulary(
+    return build_vocabulary(
         resolve_global_runtime_setting(service.config, "stt_vocabulary") or "",
         bot_names,
         list(service._available_models or []),
     )
-    return {"enabled": enabled, "words": words}
 
 
 def _cleanup_settings(config) -> tuple[bool, str | None, bool]:

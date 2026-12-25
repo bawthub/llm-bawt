@@ -1,6 +1,4 @@
-"""PostgreSQL memory backend for llm-bawt with pgvector support.
-
-This backend uses PostgreSQL with the pgvector extension for semantic similarity search.
+"""PostgreSQL message storage for llm-bawt.
 
 Storage layout (TASK-571): two LIST-partitioned parent tables, one
 partition per bot:

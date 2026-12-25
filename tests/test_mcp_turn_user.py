@@ -40,7 +40,8 @@ def no_default_user(monkeypatch):
 
 
 @pytest.fixture
-def casey_turn(no_default_user):
+def casey_turn(no_default_user, monkeypatch):
+    monkeypatch.setattr("llm_bawt.sessions.private_prompts.private_session_of_turn", lambda _engine, _turn: None)
     # identity_only is what regular (non-agent) chat bots send.
     token = set_current_task_turn_capability(mint_task_turn_context(
         session_id=str(uuid.uuid4()), turn_id=f"turn-{uuid.uuid4().hex}", trigger_message_id=str(uuid.uuid4()),
@@ -54,6 +55,22 @@ def test_a_turn_acts_only_for_its_own_user(casey_turn, monkeypatch):
     assert turn_user.resolve_user_id(None) == turn_user.resolve_user_id(" casey ") == "casey"
     with pytest.raises(ValueError, match="not the person this turn serves"):
         turn_user.resolve_user_id("sam")
+
+
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("get_active_session", {}),
+    ("rotate_session", {}),
+    ("agent_context_health", {}),
+    ("agent_context_reset", {"session_policy": "reset_retain_history"}),
+])
+def test_session_tools_refuse_another_persons_thread(casey_turn, tool, arguments):
+    """TASK-4167: naming someone else is refused before anything is read or changed."""
+    from llm_bawt.mcp_server import server  # noqa: F401 - session_tools registers on its mcp
+    from llm_bawt.mcp_server import inter_bot_tools, session_tools
+
+    call = getattr(session_tools, tool, None) or getattr(inter_bot_tools, tool)
+    with pytest.raises(ValueError, match="not the person this turn serves"):
+        asyncio.run(call(bot_id="helper", user_id="sam", **arguments))
 
 
 def test_an_approved_call_belongs_to_the_person_who_approved_it(monkeypatch):
@@ -119,8 +136,9 @@ def test_home_audio_belongs_to_the_turn_user(casey_turn, monkeypatch):
     assert store.enqueue.call_args.args[0]["user_id"] == "casey"
 
 
-@pytest.mark.parametrize("origin", ["", "https://app.example.test"])
-def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin):
+@pytest.mark.parametrize("origin,private", [("", None), ("https://app.example.test", "private-1")])
+def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin, private):
+    monkeypatch.setattr(home_audio_tools, "current_private_session", lambda: private)
     client = MagicMock(render=AsyncMock(return_value=b"wav"))
     media = MagicMock()
     monkeypatch.setattr(home_audio_tools, "_voice", lambda bot_id, voice: "voice")
@@ -132,6 +150,7 @@ def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin):
     monkeypatch.setattr(home_audio_tools, "Config", lambda: SimpleNamespace(PUBLIC_ORIGIN=origin))
     result = asyncio.run(home_audio_tools.speech_generate(text="hi", bot_id="helper"))
     assert media.upload.call_args.kwargs["owner_user_id"] == "casey"
+    assert media.upload.call_args.kwargs["private_session"] == private
     # The user opens the signed-in route; bots download from the server.
     assert result["playback_url"] == f"{origin}/api/chat/uploads/ma_1#speech.wav"
     assert result["download_path"] == "/v1/uploads/ma_1"

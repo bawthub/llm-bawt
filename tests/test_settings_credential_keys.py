@@ -11,16 +11,13 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetupStore
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.providers import base as providers_base
 from llm_bawt.providers.base import CredentialStore
 from llm_bawt.service.routes import settings as settings_routes
+from tests.support.stores import settings_store
 from llm_bawt.service.schemas import (
     RuntimeSettingBatchItem,
     RuntimeSettingBatchUpsertRequest,
@@ -43,23 +40,17 @@ RESERVED_KEYS = [
 
 @pytest.fixture
 def store(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    settings_store = object.__new__(RuntimeSettingsStore)
-    settings_store.config = None
-    settings_store.engine = engine
+    settings = settings_store()
     service = ServiceStub(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
-    monkeypatch.setattr(settings_routes, "get_runtime_settings_store", lambda _config: settings_store)
+    monkeypatch.setattr(settings_routes, "get_runtime_settings_store", lambda _config: settings)
     monkeypatch.setattr(settings_routes, "_invalidate_bot_instance_cache", lambda *_a: None)
     monkeypatch.setattr(settings_routes, "_invalidate_all_instance_cache", lambda *_a: None)
     # Rows a CredentialStore wrote (ciphertext stand-ins) next to a normal setting.
-    settings_store.set_value("global", "*", PROVIDER_KEY, {"secret_enc": "enc:v1:original"})
-    settings_store.set_value("global", "*", INTEGRATION_KEY, {"secret_enc": "enc:v1:original"})
-    settings_store.set_value("global", "*", "ordinary_setting", 1)
-    return settings_store
+    settings.set_value("global", "*", PROVIDER_KEY, {"secret_enc": "enc:v1:original"})
+    settings.set_value("global", "*", INTEGRATION_KEY, {"secret_enc": "enc:v1:original"})
+    settings.set_value("global", "*", "ordinary_setting", 1)
+    return settings
 
 
 def _stored(store, key):

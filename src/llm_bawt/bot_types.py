@@ -8,6 +8,10 @@ from typing import Any
 # delivery, so ordinary starts must go through the shared delivery outbox.
 DURABLE_AGENT_HARNESSES = frozenset({"claude-code", "codex"})
 
+#: Primary harnesses whose quota failures can fall back to a Claude Code
+#: secondary (TASK-2836); the secondary itself always runs on claude-code.
+SECONDARY_PRIMARY_HARNESSES = frozenset({"claude-code", "claude-proxy", "codex"})
+
 
 def durable_agent_backend(bot: Any) -> str | None:
     """The bot's durable harness slug, or None when it cannot queue/steer."""

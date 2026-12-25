@@ -23,7 +23,8 @@ from llm_bawt.ops.worker import DockerAPI, run
 from tests.test_ops_source_state import (
     GitDocker, IMAGE, _Forge, commit, git, repo as source_repo_fixture,
 )
-from tests.test_ops_service import FakeExecutor, _store
+from tests.test_ops_service import FakeExecutor
+from tests.support.stores import ops_store
 
 
 @pytest.fixture
@@ -248,7 +249,7 @@ def test_service_freezes_runtime_binding_and_rejects_missing_argument(repo, tmp_
         def runtime_source_approval(self, spec, args):
             return bind_runtime_source(api, spec, args, container, tag="test")
 
-    store = _store()
+    store = ops_store()
     op = store.create_operation({
         "slug": "test.runtime", "enabled": True, "command_script": json.dumps(snapshot["spec"]),
         "args_schema_json": json.dumps({"type": "object", "additionalProperties": False,
@@ -311,7 +312,7 @@ def extended_service(repo, tmp_path, *, published=True, mixed=False, container=N
                 raise published
             return published
 
-    store = _store()
+    store = ops_store()
     op = store.create_operation({
         "slug": "test.extended", "enabled": True,
         "command_script": json.dumps(extended_spec(repo, mixed=mixed)),

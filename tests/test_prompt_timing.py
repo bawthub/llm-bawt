@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-from llm_bawt.service.scheduled_prompts.timing import PromptTiming, resolve_local, validate_cron
+from llm_bawt.utils.prompt_timing import PromptTiming, resolve_local, validate_cron
 
 
 def dt(value):

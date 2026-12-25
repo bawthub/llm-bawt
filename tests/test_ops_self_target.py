@@ -8,13 +8,13 @@ import pytest
 from llm_bawt.ops import JOB_ACCEPTED, JOB_QUEUED, OpsDispatchError, OpsService
 from llm_bawt.ops.models import JOB_LOST
 from llm_bawt.ops.card_lines import SELF_TARGET_CARD_LINE, with_card_lines
-from llm_bawt.ops.config_reconcile import ACTION as CONFIG_ACTION
 from llm_bawt.ops.executor import ExecutorError, ReconcileResult
 from llm_bawt.ops.image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION
 from llm_bawt.ops.self_target import (SELF_IDENTITY_UNKNOWN, SELF_STOP_UNRECOVERABLE,
                                       SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError, self_target)
 from tests.test_ops_executor import JOB as DOCKER_JOB, setup as docker_setup
-from tests.test_ops_service import FakeExecutor, _op_data, _store
+from tests.test_ops_service import FakeExecutor, _op_data
+from tests.support.stores import ops_store
 
 OWN_ID = "f" * 64
 OWN = ContainerIdentity(OWN_ID, "ops", "reconciler")
@@ -165,7 +165,7 @@ class SelfAwareExecutor(FakeExecutor):
 
 
 def _service(script, containers=None):
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(slug="test.self", command_script=script))
     executor = SelfAwareExecutor(containers)
     return OpsService(store, executor=executor), store, executor

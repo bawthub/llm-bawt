@@ -224,6 +224,9 @@ OPEN_WRITES = {
     "POST /v1/settings/batch",
     "POST /v1/bots",
     "DELETE PATCH PUT /v1/bots/{slug}/profile",
+    # ready_tools: the same values /v1/settings writes
+    "DELETE PATCH /v1/bots/{slug}/ready-tools",
+    "DELETE PATCH PUT /v1/ready-tools/{kind}/{slug}",
     "POST /v1/admin/reload-bots",
     "POST /v1/bots/{slug}/bawthub-cleanup",
     # task_retros
@@ -237,14 +240,19 @@ OPEN_WRITES = {
     "PUT /v1/bot-grants/{tag}/bots/{slug}",
     # bawthub_relay
     "DELETE PATCH POST PUT /v1/bawthub/api/{path:path}",
+    "POST /v1/bawthub/task-associations/resolve",
     # houses
     "POST /v1/houses/self/move-in",
     "POST /v1/houses/self/move-out",
+    "POST /v1/houses/self/pin",
     # skills
     "DELETE PUT /v1/skills/assignments",
     # setup
     "POST /v1/setup/seed",
     "POST /v1/setup/first-bot",
+    # setup_connection
+    "POST /v1/setup/connection",
+    "DELETE /v1/setup/connection/check",
     # setup_presets
     "POST PUT /v1/setup/bot-presets",
     # sessions
@@ -263,6 +271,7 @@ OPEN_WRITES = {
     "POST /v1/ops-approvals/{request_id}/withdraw",
     # profiles
     "DELETE PATCH /v1/profiles/attribute/{attribute_id}",
+    "DELETE PUT /v1/profiles/bot/{slug}/portrait",
     "PATCH /v1/profiles/{entity_type}/{entity_id}",
     "POST /v1/profiles/attribute",
     # recall_completion
@@ -305,6 +314,13 @@ OPEN_WRITES = {
     # bawthub_auth_secrets
     "POST /v1/bot-secrets",
     "POST /v1/bot-secrets/{short_name}/show",
+    # topic_reports: one person's own daily report
+    "PUT /v1/topic-reports/{bot_id}",
+    "PUT /v1/topic-reports/{bot_id}/phone-offer",
+    "POST /v1/topic-reports/{bot_id}/retry",
+    "POST /v1/topic-reports/{bot_id}/opened/{report_id}",
+    # computer_access: not open; require_person takes only the bearer, never a bot
+    "PUT /v1/admin/computer-access",
 }
 
 

@@ -8,7 +8,7 @@ settle. The producer itself has no claim, lease, retry, backoff, attempts or
 CAS. It runs in the app on the dispatcher leader's sweep (``LeaderSidePumps``).
 
 Per live member (``LIVE_MEMBER_SQL``) that is ``pending`` with no link, or
-``steering`` with a link to a dead row (design §3, r2 R1a), in one transaction:
+``steering`` with a link to a dead row, in one transaction:
 
 * ``lock_target(bot)``, then the member ``FOR UPDATE SKIP LOCKED``, re-read
   with the same selector. Turn rows are only read, never locked:
@@ -22,7 +22,7 @@ Per live member (``LIVE_MEMBER_SQL``) that is ``pending`` with no link, or
   lack ``next`` -> ``unsupported``; a binding that is unknown -> ``unconfirmed``; a pinned
   turn with no user -> ``unconfirmed`` (``turn_user_missing``: the steer's
   user must be the turn's own, and there is no fallback).
-* The link step (design §3). The run's rows are found by ``run_key``
+* The link step. The run's rows are found by ``run_key``
   (``control_request_id``). The newest absorbing row is linked; otherwise
   successor ``k`` (``run_key`` for 0, ``run_key:r<k>`` after) is enqueued
   and linked. A duplicate key is linked only when it is that run's absorbing
@@ -203,7 +203,7 @@ class QuiesceControlProducer:
 
     @staticmethod
     def _absorbs_as(conn, record, run_key: str, pin: Mapping[str, Any]) -> bool:
-        """A duplicate is this run's own absorbing control row (r2 S8)."""
+        """A duplicate is this run's own absorbing control row."""
         control = control_metadata(record)
         if getattr(record, "lane", None) != CONTROL_LANE or control.get("run_key") != run_key:
             return False

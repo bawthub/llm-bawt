@@ -329,6 +329,7 @@ class CredentialIntegrations:
             provider=integration_id, status=STATUS_CONNECTED, auth_method=AUTH_METHOD,
             meta=meta, secret=secret,
             connected_at=previous.connected_at if previous else None,
+            unreadable_secret=previous.unreadable_secret if previous and not readdressed else None,
         )
 
     def configure(self, integration_id: str, values: dict[str, object]) -> dict:

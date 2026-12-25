@@ -1,7 +1,9 @@
 """Bell entry for a new Playground artifact; best-effort.
 
 BawtHub's internal route upserts on the artifact id, so a retry can't add a
-second entry. Logs carry the artifact id and a status, never the title.
+second entry. A new version is posted with its ``revision``: BawtHub adds no
+entry for it, and puts an approved item back on the home page's Look at list
+(TASK-4144). Logs carry the artifact id and a status, never the title.
 """
 from __future__ import annotations
 
@@ -23,9 +25,10 @@ def artifact_link(artifact_id: str) -> str:
 
 
 async def record_artifact_bell(http: httpx.AsyncClient, *, artifact_id: str, bot_id: str,
-                               user_id: str, sender: str, title: str) -> bool:
+                               user_id: str, sender: str, title: str, revision: int) -> bool:
     body = {"artifactId": artifact_id, "botId": bot_id, "userId": user_id,
-            "title": f"{sender} sent you an artifact", "message": title, "link": LINK}
+            "title": f"{sender} sent you an artifact", "message": title, "link": LINK,
+            "revision": revision}
     try:
         response = await http.post(BELL_PATH, json=body)
     except httpx.HTTPError as error:

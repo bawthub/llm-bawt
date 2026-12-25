@@ -133,16 +133,28 @@ def enter(kind: str, bot: str, session_id: str | None, *, source_home: Path,
         return home
 
 
-def files_root(kind: str, bot: str, session_id: str | None) -> Path | None:
-    """Where a private turn's attachments are saved, or None for an ordinary
-    turn. Inside the session's home, so they go when it does; a home remade
-    here after its session ended is removed by the sweep."""
+def session_home(kind: str, bot: str, session_id: str | None) -> Path | None:
+    """The private session's home for files written before its turn starts, or
+    None for an ordinary turn. A home remade here after its session ended is
+    removed by the sweep."""
     if not session_id:
         return None
     home = _dir_for(kind, bot or "_", session_id)
     with _lock:
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    return home / "attachments"
+    return home
+
+
+def files_root(kind: str, bot: str, session_id: str | None) -> Path | None:
+    """Where a private turn's attachments are saved, or None for an ordinary
+    turn. Inside the session's home, so they go when it does."""
+    home = session_home(kind, bot, session_id)
+    return home / "attachments" if home else None
+
+
+def claude_transcripts(session_id: str) -> list[Path]:
+    """The transcripts of a Claude SDK session that ran in a private home."""
+    return list(ROOT.glob(f"claude/*/*/projects/*/{session_id}.jsonl"))
 
 
 def end(kind: str, bot: str, session_id: str) -> None:

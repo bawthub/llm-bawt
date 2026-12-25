@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..openai_stream import ChunkFormat
+from ..chat_response_adapter import failed_reply_status, mark_replaced_reply
 from ..delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from ..dependencies import get_service
 from ..logging import get_service_logger
@@ -26,6 +27,7 @@ from ..schemas import (
     ModelsResponse,
     UsageInfo,
 )
+from ...statuses import DELIVERY_REPLY_PENDING
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -118,6 +120,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
     "Client Context" section in the prompt builder, alongside the bot's
     own system prompt, user profile, memory, etc.
     """
+    request.drop_server_fields()
     # Override from path — ignore whatever the client sent
     request.bot_id = bot_id
     request.user = user_id
@@ -133,7 +136,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
 
     if request.stream:
         return StreamingResponse(
-            _stream_with_reply(service, request),
+            mark_replaced_reply(_stream_with_reply(service, request)),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -147,7 +150,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
         raise HTTPException(status_code=400, detail=str(e))
     except FailedModelReply as e:
         raise HTTPException(
-            status_code=502, detail=client_error_text(e, "botchat completion failed")) from e
+            status_code=failed_reply_status(e), detail=client_error_text(e, "botchat completion failed")) from e
     except Exception as e:
         raise internal_error(e, "botchat completion failed") from e
     if not is_accepted_receipt(response):
@@ -163,7 +166,7 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
             )],
             usage=UsageInfo(prompt_tokens=0, completion_tokens=0, total_tokens=0),
         )
-    if status in _PENDING_REPLY:
+    if status in DELIVERY_REPLY_PENDING:
         # Still running at the deadline: hand back the exact receipt.
         return JSONResponse(content={**response, "status": status}, status_code=202)
     raise HTTPException(status_code=502, detail=reply.get("error") or str(status).lower())
@@ -172,7 +175,6 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
 # OpenAI-compatible clients cannot follow a queued receipt, so botchat waits
 # for the exact admitted turn instead of bypassing the shared admission queue.
 BOTCHAT_REPLY_TIMEOUT_SECONDS = 300.0
-_PENDING_REPLY = frozenset({"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"})
 
 
 def _reply_model(request: ChatCompletionRequest) -> str:
@@ -216,7 +218,7 @@ async def _stream_with_reply(service, request: ChatCompletionRequest):
             status = str(reply.get("status") or "unresolved")
             error = RuntimeError(reply.get("error") or (
                 f"reply not ready ({status}); delivery {receipt.get('delivery_id') or receipt.get('turn_id')}"
-                if status in _PENDING_REPLY else status.lower()))
+                if status in DELIVERY_REPLY_PENDING else status.lower()))
             for failed in fmt.failed(error):
                 yield failed
             return

@@ -33,7 +33,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.media.serializers import public_urls
 
-from .attachment_tools import _uploads_base
+from llm_bawt.service_urls import web_url
 from .registry import mcp
 from .tool_access import Access
 from .task_images import ImageRefError, parse_image_ref
@@ -101,7 +101,7 @@ def _read_source(asset_id: str) -> bytes:
 async def _fetch_task_upload(path: str) -> bytes:
     """A task-UI upload from BawtHub's internal serve route (no sign-in there)."""
     async with httpx.AsyncClient(verify=shared_tls(), timeout=60.0, follow_redirects=False) as client:
-        resp = await client.get(f"{_uploads_base()}{path}")
+        resp = await client.get(f"{web_url()}{path}")
     if resp.status_code == 404:
         raise PdfConvertError(f"no stored upload at {path}")
     if resp.status_code != 200:
@@ -143,17 +143,22 @@ def _cached(key: str) -> dict[str, Any] | None:
 def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str | None) -> dict[str, Any]:
     from llm_bawt.media import get_media_store
 
+    from .turn_user import current_private_session
+
     store = get_media_store()
+    private_session = current_private_session()
     figures: list[dict[str, Any]] = []
     for index, figure in enumerate(result.get("figures") or [], start=1):
         entry: dict[str, Any] = {"index": index, "page": figure.get("page"), "caption": figure.get("caption")}
         if figure.get("png_base64"):
-            asset = store.upload(base64.b64decode(figure["png_base64"]), "image/png", _SOURCE, owner)
+            asset = store.upload(base64.b64decode(figure["png_base64"]), "image/png", _SOURCE, owner,
+                                 private_session=private_session)
             entry.update(_links(asset.id, "image"))
         figures.append(entry)
 
     markdown = _link_figures(result.get("markdown") or "", result.get("figure_mark") or "", figures)
-    md_asset = store.upload_file(markdown.encode("utf-8"), "text/markdown", _SOURCE, owner, filename=filename)
+    md_asset = store.upload_file(markdown.encode("utf-8"), "text/markdown", _SOURCE, owner, filename=filename,
+                                 private_session=private_session)
     manifest = {
         "markdown": {**_links(md_asset.id, "file"), "chars": len(markdown)},
         "figures": figures,
@@ -164,8 +169,9 @@ def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str
         "errors": result.get("errors") or [],
         "converted_at": time.time(),
     }
-    store.upload(json.dumps(manifest).encode("utf-8"), "application/json", _SOURCE, owner,
-                 kind="file", filename="pdf-convert-manifest.json", replace_key=key)
+    if not private_session:  # a private result ends with its session, so it is never reused
+        store.upload(json.dumps(manifest).encode("utf-8"), "application/json", _SOURCE, owner,
+                     kind="file", filename="pdf-convert-manifest.json", replace_key=key)
     return manifest
 
 
@@ -288,8 +294,9 @@ async def _convert_ref(ref: str, max_pages: int) -> dict[str, Any]:
         if not pdf.startswith(b"%PDF"):
             raise PdfConvertError(f"{value} is not a PDF")
         result = await _convert(pdf, pages)
+        owner = await asyncio.to_thread(_owner)
         manifest = await asyncio.to_thread(
-            _store_result, result, key=key, filename=_pdf_filename(row, stored), owner=_owner())
+            _store_result, result, key=key, filename=_pdf_filename(row, stored), owner=owner)
     except (PdfConvertError, ImageRefError) as exc:
         return {"ref": value, "error": str(exc)}
     except httpx.HTTPError as exc:

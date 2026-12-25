@@ -145,7 +145,7 @@ def test_setting_resolves_each_turn_and_zero_survives_payload(monkeypatch):
     from llm_bawt.clients.agent_backend_client import AgentBackendClient
     from llm_bawt.models.message import Message
     from llm_bawt.setting_definitions import SETTING_DEFINITIONS
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
     from agent_bridge.command_publisher import CommandPublisherMixin
 
     definition = SETTING_DEFINITIONS["question_answer_wait_seconds"]
@@ -186,7 +186,7 @@ def test_setting_resolves_each_turn_and_zero_survives_payload(monkeypatch):
     class Redis:
         async def xadd(self, stream, fields, **kwargs):
             assert fields["question_answer_wait_seconds"] == "0"
-            request = SendRequest.from_fields(fields)
+            request = ChatSendCommand.from_fields(fields)
             assert request.question_answer_wait_seconds == 0
             return "id"
 

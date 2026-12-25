@@ -16,12 +16,14 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
-from llm_bawt.bawthub_auth.task_api import API_PREFIX, task_api_url
+from llm_bawt.bawthub_auth.task_api import API_PREFIX
+from llm_bawt.service_urls import web_url
 
 from .inter_bot_sender import signed_actor
 
 logger = logging.getLogger(__name__)
 
+BASE_URL = web_url()
 TIMEOUT = 30.0
 
 _client: httpx.AsyncClient | None = None
@@ -176,7 +178,7 @@ def get_client() -> httpx.AsyncClient:
     if _client is None:
         _client = httpx.AsyncClient(
             verify=shared_tls(),
-            base_url=task_api_url(),
+            base_url=web_url(),
             timeout=TIMEOUT,
             headers={"Content-Type": "application/json"},
             auth=service_auth(),  # TASK-1472: BawtHub service bearer

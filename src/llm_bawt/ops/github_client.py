@@ -1,10 +1,10 @@
 """The ops service's one GitHub REST client.
 
-The release coordinator's gateway extends it with workflow calls; the release
-verifier reads through it. Every failure is a :class:`GitHubWorkflowError`.
+The release verifier and the release executor read through it. Every failure is a :class:`GitHubWorkflowError`.
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import re
@@ -141,6 +141,13 @@ class GitHubClient:
                 or not isinstance(sha, str) or not _SHA.fullmatch(sha)):
             raise GitHubWorkflowError("github_contract", f"branch {branch} has no valid commit SHA")
         return sha
+
+    def file_bytes(self, repository: str, path: str, sha: str) -> bytes:
+        """The file at ``path`` in commit ``sha``."""
+        value = self.get_json(f"/repos/{repository}/contents/{path}?ref={sha}")
+        if value.get("type") != "file" or value.get("encoding") != "base64":
+            raise GitHubWorkflowError("github_contract", f"{path} is not a readable file")
+        return base64.b64decode(value.get("content") or "")
 
     def artifact_json(self, repository: str, run_id: str, name: str, filename: str) -> dict[str, Any]:
         """``filename`` from the run's one unexpired artifact called ``name``."""

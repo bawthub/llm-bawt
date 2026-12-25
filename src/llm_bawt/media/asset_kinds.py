@@ -40,7 +40,7 @@ import hashlib
 import io
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
 from PIL import Image, ImageOps
@@ -100,6 +100,19 @@ FILES_DIR = "files"
 IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 
 OCTET_STREAM = "application/octet-stream"
+
+
+def image_format(raw: bytes) -> str | None:
+    """'png', 'jpeg', 'webp' or 'gif' from the first bytes; None for anything else."""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "webp"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
 
 
 class UnsupportedVariant(ValueError):
@@ -279,6 +292,17 @@ class AssetKind(ABC):
 
         :raises UnsupportedVariant: if this kind has no such variant.
         """
+
+    def owned_by(self, prepared: PreparedAsset, bot_id: str) -> PreparedAsset:
+        """The same picture as this private bot's own copy.
+
+        Assets with one sha share a row and its blobs, so a private copy is
+        keyed by the bot as well: it never joins, or lends its privacy to, the
+        same bytes stored by anyone else, and deleting one leaves the other.
+        """
+        sha = hashlib.sha256(f"private:{bot_id}:{prepared.sha256}".encode()).hexdigest()
+        blobs = tuple(replace(blob, key=self.blob_key(blob.variant, sha)) for blob in prepared.blobs)
+        return replace(prepared, sha256=sha, blobs=blobs)
 
     def require_variant(self, variant: str) -> None:
         if variant not in self.variants:

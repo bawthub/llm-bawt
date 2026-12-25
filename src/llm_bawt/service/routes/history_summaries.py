@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Query
 
 from ..dependencies import get_service
-from ..history_summarizer import build_history_summarizer, invalidate_bot_history
+from ..history_summarizer import build_history_summarizer, invalidate_bot_history, saved_job_settings
 from ..http_errors import internal_error
 from .service_auth import require_mutation_service_token
 from ..schemas import (
@@ -23,6 +23,13 @@ delete_router = APIRouter()
 _MUTATION = [Depends(require_mutation_service_token)]
 
 
+def _build_as_the_job(service, bot_id: str, *, model: str | None = None, **options):
+    """A summarizer with the scheduled job's saved settings, so both pick the same sessions."""
+    saved = saved_job_settings(service, bot_id)
+    return build_history_summarizer(
+        service, bot_id, model=model or saved.get("model") or None, overrides=saved, **options)
+
+
 @management_router.get("/v1/history/summarize/preview", response_model=SummarizePreviewResponse, tags=["History"])
 def preview_summarizable_sessions(
     bot_id: str = Query(None, description="Bot ID"),
@@ -33,7 +40,7 @@ def preview_summarizable_sessions(
     effective_bot_id = bot_id or service._default_bot
 
     try:
-        summarizer = build_history_summarizer(service, effective_bot_id, writes=False).summarizer
+        summarizer = _build_as_the_job(service, effective_bot_id, writes=False).summarizer
         sessions = summarizer.preview_summarizable_sessions()
 
         session_infos = []
@@ -77,7 +84,7 @@ def summarize_history(
     effective_bot_id = bot_id or service._default_bot
 
     try:
-        setup = build_history_summarizer(
+        setup = _build_as_the_job(
             service, effective_bot_id, job="history_summary_rebuild", model=model,
             heuristic_fallback=use_heuristic, batch=True,
             template_on_outage=use_heuristic,
@@ -116,7 +123,7 @@ def rebuild_history_summaries(
     effective_bot_id = bot_id or service._default_bot
 
     try:
-        setup = build_history_summarizer(
+        setup = _build_as_the_job(
             service, effective_bot_id, job="history_summary_rebuild", model=model,
             heuristic_fallback=use_heuristic, batch=True,
             template_on_outage=use_heuristic,

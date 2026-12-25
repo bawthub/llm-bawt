@@ -37,9 +37,6 @@ class RadarrClient(_BaseArrClient):
     async def list_movies(self) -> list[dict]:
         return await self._get(f"{self.api_prefix}/movie") or []
 
-    async def get_movie(self, movie_id: int) -> dict | None:
-        return await self._get(f"{self.api_prefix}/movie/{movie_id}")
-
     async def add_movie(
         self,
         lookup_result: dict,

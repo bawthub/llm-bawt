@@ -112,15 +112,30 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
     ))
 
 
+def bot_ready_tools(bot) -> tuple[str, ...]:
+    """The MCP tools this chat bot has as real definitions from turn one."""
+    from ..ready_tools import OWN_KEY, SHARED_KEY, combine
+
+    resolve = getattr(bot, "_resolve_setting", None) or (lambda _key, fallback: fallback)
+    return combine(resolve(SHARED_KEY, None), resolve(OWN_KEY, None),
+                   getattr(getattr(bot, "bot", None), "tags", None), chat=True).tools
+
+
 def warm_mcp_catalog(bot, turn_capability: str | None) -> None:
     """Discover the bot's BawtHub tools before the turn builds its tool list.
 
     tool_search's description lists their names (TASK-2839). The client caches
     the catalog for a few minutes, so this is usually a no-op; on failure the
     description just omits the names and tool_search reports the error.
+    Connected servers' ready tools are fetched here too (TASK-4143).
     """
+    if not turn_capability:
+        return
+    remote = getattr(bot, "remote_mcp", None)
+    if remote is not None:
+        remote.warm_ready(bot_ready_tools(bot), turn_capability)
     mcp = getattr(bot, "bawthub_mcp", None)
-    if mcp is None or not turn_capability:
+    if mcp is None:
         return
     try:
         mcp.catalog(turn_capability)
@@ -209,7 +224,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         bot_type = self._prompt_bot_type
         if stage == PER_TURN:
             # Per-turn context block parts are rebuilt every turn; none carries over.
-            self._turn_gap_note = self._turn_companion_moments = self._turn_companion_modules = None
+            self._turn_gap_note = self._turn_follow_up = self._turn_upset_note = None
         for spec in PROMPT_MANIFEST:
             if spec.stage != stage or bot_type not in spec.applies_to:
                 continue
@@ -465,12 +480,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # sections ride the copy, never the cached base).
         builder = self._prompt_builder.copy()
 
-        # NOTE: temporal grounding (build_temporal_context @ SectionPosition.DATETIME)
-        # was removed here (TASK-288). It changed every minute and sat near the TOP
-        # of the system prompt — the cacheable prefix — so it busted the prompt cache
-        # for agent bots on every turn and added per-turn variance for chatbots too.
-        # Relative-time grounding needs a proper redesign off the cacheable prefix
-        # (a separate future task); do NOT re-add it to the system prompt.
+        # Never add the current time to the system prompt: it changes every
+        # minute and breaks the cached prefix on every turn (TASK-288).
 
         # Walk the PER_TURN manifest entries onto the copy (TASK-489).
         self._walk_manifest(builder, prompt, PER_TURN)
@@ -486,7 +497,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
     def _build_context_messages(
         self, prompt: str, context_suffix: str | None = None,
         context_prefix: str | None = None,
-        *, setup_orientation: str | None = None,
+        *, first_week: str | None = None,
     ) -> list[Message]:
         """Build messages list with system prompt, memory context, and history.
 
@@ -506,10 +517,10 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # (TASK-487) so the effective-config inspector drives the SAME code path
         # and can never drift from what a live turn actually sends.
         builder = self._assemble_system_builder(prompt)
-        if setup_orientation:
+        if first_week:
             # Follow the existing instructions while leaving managed Working Memory
             # at the tail so prompt staleness can exclude its exact rendered bytes.
-            builder.add_section("setup_orientation", setup_orientation, position=SectionPosition.GLOBAL_INSTRUCTIONS)
+            builder.add_section("first_week", first_week, position=SectionPosition.GLOBAL_INSTRUCTIONS)
 
         # Response-style instruction derived from keywords in the user's message.
         # Lets the user shape any bot's answer inline without extra config.
@@ -701,7 +712,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 role="user",
                 content=f"[Context for this turn, not from the user]\n{gap_note}",
             ))
-            self._mark_companion_offers()
+            self._mark_follow_ups_sent()
         # TASK-3609: earlier quiet stretches keep a marker at their place, so
         # on later turns an old exchange and the new one don't read as
         # back to back. The current turn's gap is the note above.
@@ -803,6 +814,18 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         return uses_tool_loop(self, is_agent_backend=self._prompt_bot_type == "agent") and any(
             tool.name == name for tool in self._get_tool_definitions())
 
+    def _has_portrait(self) -> bool:
+        """Whether this bot has a portrait to make selfies from (TASK-4121)."""
+        if not self._db_available:
+            return False
+        try:
+            from ..media.bot_portraits import portrait_store
+
+            return portrait_store(self.config).exists(self.bot_id)
+        except Exception as e:  # noqa: BLE001 - never fail a turn over this
+            logger.warning("Portrait check failed for bot %s: %s", self.bot_id, e)
+            return False
+
     def _get_tool_definitions(self) -> list:
         """Local tool definitions plus ``tool_search`` for MCP discovery.
 
@@ -829,19 +852,25 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         )
         if has_mcp_discovery(self):
             from ..tools.definitions import (
-                CHAT_CORE_MCP_TOOLS, mcp_tools_to_tool_definitions, tool_search_tool,
+                mcp_tools_to_tool_definitions, tool_search_tool,
             )
 
             # Name the BawtHub tools a search can load (TASK-2839); a local
             # tool keeps its own name, as in ToolExecutor._mcp_catalog.
-            # Memory/history tools are full definitions from turn one
+            # The bot's ready tools are full definitions from turn one
             # (TASK-3194), sorted so the array stays cache-stable.
+            ready = bot_ready_tools(self)
             local = {tool.name for tool in tools}
             mcp = getattr(self, "bawthub_mcp", None)
             catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
-            core = sorted((t for t in catalog if t.name in CHAT_CORE_MCP_TOOLS), key=lambda t: t.name)
+            if any(t.name == "generate_image" for t in catalog) and self._has_portrait():
+                ready = (*ready, "generate_image")  # its selfies (TASK-4121)
+            core = sorted((t for t in catalog if t.name in ready), key=lambda t: t.name)
+            remote = getattr(self, "remote_mcp", None)
+            if remote is not None:
+                core += remote.ready(ready)
             tools.extend(mcp_tools_to_tool_definitions(core))
-            searchable = sorted(t.name for t in catalog if t.name not in CHAT_CORE_MCP_TOOLS)
+            searchable = sorted(t.name for t in catalog if t.name not in ready)
             tools.append(tool_search_tool(searchable))
         else:
             searchable = []

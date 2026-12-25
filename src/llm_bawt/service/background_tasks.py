@@ -40,6 +40,8 @@ class BackgroundTasksMixin:
         TaskType.GUIDANCE_RUN: "_process_guidance_run",
         TaskType.HISTORY_COMPACTION: "_process_history_compaction",
         TaskType.DREAMS: "_process_dreams",
+        TaskType.TOPIC_REPORTS: "_process_topic_reports",
+        TaskType.MEMORY_UPDATE: "_process_memory_update",
     }
 
     async def process_task(self, task: Task) -> TaskResult:
@@ -85,6 +87,16 @@ class BackgroundTasksMixin:
         from .jobs.dreams import run_dreams
 
         return run_dreams(self, task.bot_id)
+
+    def _process_topic_reports(self, task: Task) -> dict:
+        from .jobs.topic_reports import run_due
+
+        return run_due(self)
+
+    def _process_memory_update(self, task: Task) -> dict:
+        from .jobs.memory_update import run
+
+        return run(self, task.bot_id, **task.payload)
 
     def _process_profile_maintenance(self, task: Task) -> dict:
         """Process profile maintenance - curate candidate facts into a cited diff.
@@ -175,13 +187,6 @@ class BackgroundTasksMixin:
             result["resummarized"] = summarizer.resummarize_heuristic_summaries(
                 limit=RESUMMARIZE_PER_RUN)
 
-        # TASK-2725 step 3: a companion's summaries that left the prompt window
-        # fold into weekly and monthly digests instead of vanishing.
-        if client is not None and setup.settings.resolve("companion_memory", False) is True:
-            result["companion_digests"] = self._roll_up_companion_digests(
-                summarizer, client, bot_id, setup.settings)
-            result["companion_moments"] = self._extract_companion_moments(summarizer, client, bot_id)
-
         invalidate_bot_history(self, bot_id)
         return result
 
@@ -217,62 +222,6 @@ class BackgroundTasksMixin:
             pending = getattr(self, "_compaction_pending", None)
             if pending is not None:
                 pending.discard((bot_id, user_id))
-
-    def _roll_up_companion_digests(self, summarizer, client, bot_id: str, resolver) -> dict:
-        from ..memory import companion_digests
-        from ..setting_definitions import setting_default
-
-        try:
-            backend = summarizer._backend
-            return companion_digests.roll_up(
-                backend.engine, backend._messages_table_name, bot_id,
-                keep_recent=int(resolver.resolve("summary_count", setting_default("summary_count", 5))),
-                write=lambda build: companion_digests.write_digest(client, self.config, bot_id, build),
-            )
-        except Exception as e:  # noqa: BLE001 - digests never fail the summary job
-            log.warning("Companion digest rollup failed for %s: %s", bot_id, e)
-            return {"error": str(e)}
-
-    def _extract_companion_moments(self, summarizer, client, bot_id: str) -> dict:
-        from datetime import UTC, datetime
-
-        from ..memory import companion_moments
-
-        try:
-            backend = summarizer._backend
-            return companion_moments.extract_new_turns(
-                backend.engine, backend._messages_table_name, bot_id,
-                ask=lambda transcript, told_on, known: companion_moments.ask_model(
-                    client, self.config, bot_id, transcript, told_on, known),
-                now=datetime.now(UTC),
-                add_profile=lambda user_id, facts, source_id: self._add_profile_candidates(
-                    bot_id, user_id, facts, source_id),
-            )
-        except Exception as e:  # noqa: BLE001 - moments never fail the summary job
-            log.warning("Companion moment extraction failed for %s: %s", bot_id, e)
-            return {"error": str(e)}
-
-    def _add_profile_candidates(self, bot_id: str, user_id: str, facts: list,
-                                source_message_id: str) -> int:
-        """Record a companion's learned user facts for profile curation (TASK-2935).
-
-        They land as candidates, never live, so the 30-minute profile curation
-        decides what joins the profile. A trait learned with a personal (chat)
-        bot stays private to that bot (TASK-2723).
-        """
-        from ..bots import BotManager
-        from ..profiles import EntityType
-        from .dependencies import get_profile_manager
-
-        bot = BotManager(self.config).get_bot(bot_id)
-        owner = bot.slug if bot is not None and bot.bot_type == "chat" else None
-        manager = get_profile_manager(self.config)
-        for fact in facts:
-            manager.add_candidate(
-                EntityType.USER, user_id, fact.category, fact.key, fact.value,
-                confidence=fact.confidence, source="companion", source_message_id=source_message_id,
-                idempotent=True, owner_bot_id=owner)
-        return len(facts)
 
     def _process_media_assets_gc(self, task: Task) -> dict:
         """Garbage-collect orphan ``media_assets`` rows + their blobs (TASK-231).

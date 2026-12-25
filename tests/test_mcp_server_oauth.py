@@ -8,16 +8,16 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import SQLModel
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.providers.base import ConnectionRecord
 from llm_bawt.integrations.mcp_servers import oauth as oauth_module
 from llm_bawt.integrations.mcp_servers.oauth import McpOAuth, callback_path, check_destination, store_id
 from llm_bawt.integrations.mcp_servers.store import McpServer, McpServerError, validate_slug, validate_url
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.providers import crypto
+from llm_bawt.utils import public_http
+from tests.support.stores import settings_store
 
 ORIGIN = "https://hub.example.com"
 MCP_URL = "https://tools.example.net/mcp"
@@ -34,15 +34,12 @@ def resolver(monkeypatch):
         if host not in PUBLIC:
             raise OSError("unknown host")
         return PUBLIC[host]
-    monkeypatch.setattr(oauth_module, "_addresses", addresses)
+    monkeypatch.setattr(public_http, "_addresses", addresses)
 
 
 @pytest.fixture
 def store(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = settings_store()
     store = object.__new__(IntegrationStore)
     store._store = runtime
     cipher = Fernet(Fernet.generate_key())
@@ -378,6 +375,19 @@ def test_revoked_refresh_requires_reauthorization(store):
     remote.refresh_status = 400
     with pytest.raises(IntegrationError, match="reauthorization_required"):
         oauth.access_token(SERVER)
+
+
+def test_a_failed_renewal_keeps_a_sign_in_the_server_cannot_read(store, monkeypatch):
+    """TASK-4167: marking it for a new sign-in must not write the stored secret away."""
+    oauth = oauth_for(store, FakeRemote())
+    monkeypatch.setattr(oauth, "_announce", lambda *_args: None)
+    sign_in(oauth)
+    right = crypto._get_fernet
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
+    oauth._mark_reauth(SERVER, store.snapshot(store_id("tools")))
+    assert store.load(store_id("tools")).meta["reauth_required"] is True
+    monkeypatch.setattr(crypto, "_get_fernet", right)
+    assert store.load(store_id("tools")).secret["refresh_token"] == "refresh-1"
 
 
 def test_failed_renewal_shows_sign_in_again_once_until_a_new_sign_in(store, monkeypatch):

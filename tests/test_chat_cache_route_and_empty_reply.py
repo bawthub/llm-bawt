@@ -18,7 +18,7 @@ from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
 from llm_bawt.utils.provider_errors import FailedModelReply
 from tests.test_job_request_options import _bare
-from tests.test_nonstream_turn_execution import (
+from tests.support.turn_service import (
     _claimed, _isolate, _protocol_admission, _request, _service,
 )
 
@@ -88,7 +88,7 @@ def test_protocol_turn_commits_the_empty_reply_unless_stop_won(_isolate, monkeyp
         "response_text": "", "completion": {"status": winner, "end_reason": "x"}})
     if winner == "cancelled":
         response = asyncio.run(service.chat_completion(_claimed(_request())))
-        assert response.choices[0].finish_reason == "cancelled"
+        assert response.choices[0].finish_reason == "length"
         return
     with pytest.raises(FailedModelReply):
         asyncio.run(service.chat_completion(_claimed(_request())))

@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
+from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.bot_tags import BehaviorTag
@@ -31,12 +32,13 @@ from .tool_access import Access
 from ..memory.storage import get_storage
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
-from .turn_user import current_user_id
+from .turn_user import current_user_id, resolve_user_id
 from .task_api import path_id
+from ..statuses import DELIVERY_SETTLED
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
-_APP_BASE_URL = "http://localhost:8642"
+_APP_BASE_URL = app_url()
 # bots_deliveries_list is a bounded diagnostic list (TASK-1239).
 _DELIVERY_LIST_DEFAULT_LIMIT = 10
 _DELIVERY_LIST_MAX_LIMIT = 50
@@ -110,7 +112,6 @@ async def _get_json(path: str) -> dict | None:
         return response.json()
 
 
-_TERMINAL_DELIVERY = {"DELIVERED", "FAILED", "CANCELLED"}
 _now = time.monotonic  # patch point; never patch time.monotonic (event loop)
 
 
@@ -163,7 +164,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
     deadline = _now() + max(1.0, wait_seconds)
     current = receipt
     delay = 0.5
-    while str(current.get("status") or "").upper() not in _TERMINAL_DELIVERY:
+    while str(current.get("status") or "").upper() not in DELIVERY_SETTLED:
         remaining = deadline - _now()
         if remaining <= 0:
             return {
@@ -371,7 +372,7 @@ async def _enqueue_durable(
 async def _send_fanout(
     targets: Any, mode: SendMode, common: dict[str, Any], *, separate: bool,
 ) -> dict:
-    """One batch to every bot ``targets`` selects (TASK-1431 design r3 §7).
+    """One batch to every bot ``targets`` selects.
 
     In an awaited inbound turn the waiting sender already gets this turn's
     final answer, so it is left out of the batch and reported as skipped.
@@ -614,7 +615,7 @@ async def send_message_to_bot(
             return await _send_fanout(
                 targets, mode, common, separate=bool((separate_message_reason or "").strip()))
         target_bot_id = single
-        # The route applies the selector's target rules to this one bot (r3 §1.1).
+        # The route applies the selector's target rules to this one bot.
         common["from_selector"] = True
     if not (separate_message_reason or "").strip():
         origin_id = await _waited_reply_origin(sender_bot_id, target_bot_id)
@@ -794,10 +795,11 @@ async def agent_context_health(
     user_id: str | None = None,
 ) -> dict:
     """Inspect resident context estimate, headroom, thresholds, and capabilities."""
+    user_id = await asyncio.to_thread(resolve_user_id, user_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/agent-context/health",
-            params={k: v for k, v in {"bot_id": bot_id, "user": user_id or current_user_id()}.items() if v},
+            params={"bot_id": bot_id, "user": user_id},
             timeout=10.0,
         )
         response.raise_for_status()
@@ -819,12 +821,13 @@ async def agent_context_reset(
     user_id: str | None = None,
 ) -> dict:
     """Safely reset an idle agent session without deleting durable history."""
+    user_id = await asyncio.to_thread(resolve_user_id, user_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(
             f"{_APP_BASE_URL}/v1/agent-context/reset",
             json={
                 "bot_id": bot_id,
-                "user": user_id or current_user_id() or None,
+                "user": user_id,
                 "session_policy": session_policy,
                 "reason": reason,
             },

@@ -18,7 +18,7 @@ from llm_bawt.delivery.gate_steer_escalation import (
 )
 from llm_bawt.delivery.turn_gates import GateScope, release_gates
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
-from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import _activate, _open, _spec, gated  # noqa: F401  (gated is a fixture)
 from tests.test_user_stop_hold_pg import _user_chat as _shared_user_chat
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")

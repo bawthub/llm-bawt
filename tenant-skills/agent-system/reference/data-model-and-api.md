@@ -46,7 +46,8 @@ All under `/api/tasks/` (renamed from `/api/agents/` — old paths no longer exi
 | `tasks/[id]` | GET, PATCH, DELETE | Single task CRUD |
 | `tasks/[id]/steps` | POST | Create steps (single or batch) |
 | `tasks/[id]/steps/[stepId]` | PATCH, DELETE | Update/delete a step |
-| `tasks/[id]/dispatch` | POST | Send task to a bot for execution |
+| `tasks/[id]/dispatch` | POST | Start a bot on a task: `{botId, mode: execute\|plan\|review, note, freshContext, reopen}` (`review` needs a note) |
+| `tasks/[id]/dispatch/prompt` | POST | The prompt that dispatch would send, unsent: `{mode, note}` |
 | `tasks/[id]/promote` | POST | Convert task into a project |
 | `tasks/[id]/regenerate` | POST | AI-regenerate title + steps from description |
 | `tasks/[id]/dependencies` | GET, POST, DELETE | Task dependency management |
@@ -54,9 +55,7 @@ All under `/api/tasks/` (renamed from `/api/agents/` — old paths no longer exi
 | `projects` | GET, POST | List / Create projects |
 | `projects/[id]` | GET, PATCH, DELETE | Single project CRUD |
 | `projects/[id]/context` | GET | Plain-text project context for agents |
-| `projects/[id]/chat` | POST | Stream chat with project manager bot |
 | `activity` | GET | Activity log (filterable by type, actorId, taskId, projectId) |
-| `cron/project-manager` | POST | Automated planning + dispatch |
 | `docs` | GET | Agent-readable docs (optionally with `?task=ID`) |
 | `grid` | GET | Grid view data |
 
@@ -74,17 +73,18 @@ All under `/api/tasks/` (renamed from `/api/agents/` — old paths no longer exi
 
 ### File Locations
 
-- API routes: `frontend/src/app/api/tasks/`
-- Prisma schema: `frontend/prisma/schema.prisma` (models start around line 118)
-- Activity helper: `frontend/src/lib/agentActivity.ts`
+- API routes: `frontend/server/routes/tasks.ts` and the `task-*.ts` files beside it
+- Prisma schema: `frontend/prisma/schema.prisma`
+- Activity helper: `frontend/server/lib/agentActivity.ts`
 - Frontend pages: `frontend/src/app/(app)/(dashboard)/tasks/`
-- Task dispatch prompt: `frontend/src/app/tasks/taskDispatchPrompt.ts`
-- Docs endpoint: `frontend/src/app/api/tasks/docs/route.ts`
+- Dispatch and its prompt: `frontend/server/lib/taskDispatchService.ts`
+- Task edits from the UI: `frontend/src/app/tasks/taskEdits.ts`
+- Docs endpoint: `GET /api/tasks/docs` in `frontend/server/routes/tasks.ts`
 
 ## When Enhancing This System
 
-- **New endpoints**: Add route files under `frontend/src/app/api/tasks/`, follow the existing pattern (prisma queries, JSON responses, activity recording).
-- **Schema changes**: Edit `frontend/prisma/schema.prisma`, then run `npx prisma migrate dev --name description`.
+- **New endpoints**: Add a focused `frontend/server/routes/task-*.ts` module registered in `tasks.ts`, follow the existing pattern (prisma queries, JSON responses, activity recording).
+- **Schema changes**: Edit `frontend/prisma/schema.prisma`, and commit a migration for it ([how](../../bawthub/references/architecture.md)). Never run `prisma migrate dev` or `db push` on a shared database.
 - **New activity types**: Use `recordActivity()` from `lib/agentActivity.ts`. Follow the `noun.verb` naming convention (e.g. `task.created`, `step.status_changed`).
 - **Docs updates**: If you add new endpoints or change the workflow, update the `DOCS_TEMPLATE` in the docs route so agents stay informed.
-- **Frontend**: Agent UI lives in `frontend/src/app/(app)/(dashboard)/tasks/`. Uses TanStack Query for data fetching.
+- **Frontend**: Agent UI lives in `frontend/src/app/(app)/(dashboard)/tasks/`. Uses TanStack Query for data fetching. Every task edit goes through `useTaskMutation` in `taskEdits.ts`, which updates all open views at once; don't patch caches or refetch by hand.

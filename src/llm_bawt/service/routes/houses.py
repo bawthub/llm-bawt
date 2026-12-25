@@ -4,6 +4,8 @@
 * ``POST /v1/houses/self/move-in``  ``{"house": "h1"}`` or ``{}`` for any free one
   and, when the bot's house changed, one queued turn that carries on in it
   (:mod:`...delivery.house_continuation`); the result then says ``end_turn: true``
+  ``"pin": true`` also pins it, including a house the bot already lives in
+* ``POST /v1/houses/self/pin``      ``{"pinned": true|false}`` on the caller's own house
 * ``POST /v1/houses/self/move-out`` vacate the caller's own house
 
 The caller is the bot in the signed turn capability
@@ -34,6 +36,12 @@ router = APIRouter(tags=["System"])
 class MoveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     house: str | None = Field(default=None, max_length=64)
+    pin: bool = False
+
+
+class Pin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: bool
 
 
 def _turn(request: Request) -> TaskTurnContext:
@@ -160,8 +168,8 @@ async def move_in(request: Request):
     context = _turn(request)
     slug = context.bot_id.strip().lower()
     body = await read_body(request, MoveIn)
-    result = await _run(house_tenancy.move_in, _store(), slug, body.house, _state)
-    if result.changed:
+    result = await _run(house_tenancy.move_in, _store(), slug, body.house, _state, body.pin)
+    if result.changed or result.pin_changed:
         await asyncio.to_thread(_after_move, slug, result)
     out = result.as_dict()
     if result.changed and await asyncio.to_thread(_continue_in_house, context, result.house):
@@ -169,6 +177,16 @@ async def move_in(request: Request):
     if result.house:
         out.update((await _with_previews([result.house])).get(result.house, {}))
     return out
+
+
+@router.post("/v1/houses/self/pin")
+async def set_pin(request: Request):
+    slug = _caller(request)
+    body = await read_body(request, Pin)
+    result = await _run(house_tenancy.set_pin, _store(), slug, body.pinned)
+    if result.pin_changed:
+        await asyncio.to_thread(_after_move, slug, result)
+    return result.as_dict()
 
 
 @router.post("/v1/houses/self/move-out")

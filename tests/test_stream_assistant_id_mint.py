@@ -10,7 +10,7 @@ import pytest
 
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
 

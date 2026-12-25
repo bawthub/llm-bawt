@@ -4,10 +4,8 @@ A bot dreams about a person from 2 AM on that person's clock, and only if they
 talked to it since 2 AM the night before (TASK-4106). Someone still talking then
 gets theirs once they stop. A night missed until :data:`NIGHT_ENDS` is skipped.
 
-Every call goes to the model the bot is bound to, with the bot's personality,
-through a client that knows nothing of its conversation: no thread, tools,
-delivery or saved history. A bot whose model has no such client has no dreams;
-nothing else ever stands in for it.
+Every call goes to the bot's own model (``own_model``); a bot whose model can't
+be called alone has no dreams.
 
 The scheduler looks every :data:`CHECK_SECONDS`. That check has no
 ``scheduled_jobs`` row: a release that doesn't know a row's job type can't read
@@ -27,6 +25,7 @@ from ...memory import dreams
 from ...memory.dream_recipe import AVOID_LAST, MAX_TOKENS, DreamFailed, draw_scraps, make_dream
 from ...runtime_setting_resolution import resolve_bot_runtime_setting
 from ...user_time_zone import user_time_zone
+from .own_model import CannotAsk, active_chat_bots, can_ask, own_model, user_name
 
 log = logging.getLogger(__name__)
 
@@ -69,62 +68,11 @@ def _waiting(config: Any, engine, bot_id: str) -> list[dict[str, Any]]:
 
 def bots_owed_a_dream(service: Any) -> list[str]:
     """Active chat bots with Dreams on, a person to dream about tonight, and a model that can dream."""
-    from ...bot_tags import BehaviorTag, BotTags
-    from ...bots import BotManager
     from ...utils.db import get_shared_engine
 
     engine = get_shared_engine(service.config)
-    tags = BotTags(engine).snapshot()
-    return [bot.slug for bot in BotManager(service.config).list_bots()
-            if _dreams_on(service.config, bot) and not tags.has(bot.slug, BehaviorTag.INACTIVE)
-            and _waiting(service.config, engine, bot.slug)
-            and _can_dream(service, bot)]
-
-
-def _can_dream(service: Any, bot: Any) -> bool:
-    """Whether the bot's model can be called alone. No model, or one on a
-    subscription sign-in, is an ordinary bot that doesn't dream, not a failure."""
-    from ..background_clients import has_background_client
-
-    try:
-        return has_background_client(service.config, _model_ref(service, bot))
-    except ValueError as error:  # no model to use
-        log.debug("Bot %s has no model to dream with: %s", bot.slug, error)
-        return False
-
-
-def _model_ref(service: Any, bot: Any) -> str:
-    from ...model_catalog import bot_model_ref
-
-    return bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
-
-
-def _own_model(service: Any, bot: Any):
-    """``ask(prompt, temperature)`` on the bot's own model, or :class:`DreamFailed`."""
-    from ...core.base import bot_base_prompt
-    from ...models.message import Message
-
-    ref = _model_ref(service, bot)
-    client, _ = service._get_background_client(model_override=ref, job="dreams")
-    if client is None:
-        raise DreamFailed(f"{ref} can't be called outside a conversation")
-    personality = (bot_base_prompt(service.config, bot) or "").strip()
-
-    def ask(prompt: str, temperature: float) -> str:
-        messages = [Message(role="system", content=personality)] if personality else []
-        return client.query(messages=[*messages, Message(role="user", content=prompt)],
-                            plaintext_output=True, stream=False,
-                            max_tokens=MAX_TOKENS, temperature=temperature)
-
-    return ask
-
-
-def _user_name(service: Any, user_id: str) -> str:
-    from ...profiles import EntityType
-    from ..dependencies import get_profile_manager
-
-    profile = get_profile_manager(service.config).get_profile(EntityType.USER, user_id)
-    return " ".join((getattr(profile, "display_name", None) or "").split()) or "The person you talk with"
+    return [bot.slug for bot in active_chat_bots(service, _dreams_on)
+            if _waiting(service.config, engine, bot.slug) and can_ask(service, bot)]
 
 
 def _show(engine, held: dreams.Claim) -> None:
@@ -162,7 +110,8 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
                     return draw_scraps(conn, held)
 
             content, gist, recipe = make_dream(
-                _own_model(service, bot), bot_id=bot_id, user_name=_user_name(service, held.user_id),
+                own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS),
+                bot_id=bot_id, user_name=user_name(service, held.user_id),
                 draw=draw, recent=recent)
             with engine.begin() as conn:
                 saved = dreams.publish(conn, held, content=content, gist=gist, recipe=recipe, now=time.time())
@@ -171,7 +120,8 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
                 _show(engine, held)
         except Exception as error:  # noqa: BLE001 - retried later; the next person still gets theirs
             # A database error can carry the dream in its parameters.
-            detail = str(error) if isinstance(error, DreamFailed) else f"{type(error).__name__}: {safe_detail(error)}"
+            ours = isinstance(error, (DreamFailed, CannotAsk))
+            detail = str(error) if ours else f"{type(error).__name__}: {safe_detail(error)}"
             log.warning("Dream for bot %s failed (try %s): %s", bot_id, held.attempts, detail)
             result["failed"].append(detail)
             with engine.begin() as conn:

@@ -99,9 +99,7 @@ WORKDIR /app
 COPY pyproject.toml setup.cfg ./
 
 # Copy the full src tree.
-# Previously this only copied the three bridge packages, but the editable
-# `llm` CLI (installed via uv tool below) needs `llm_bawt` available too. The
-# whole src/ is only ~6 MB — not worth the granular COPY complexity.
+# The bridges import `llm_bawt` too, and the whole src/ is small.
 COPY src/ ./src/
 
 # Minimal venv with only what bridges need. Preserve the verified Python

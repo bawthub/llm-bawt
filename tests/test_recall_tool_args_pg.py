@@ -16,6 +16,7 @@ from llm_bawt.recall.drilldown import EvidenceDrilldown
 from llm_bawt.recall.ledger import PostgresLedger
 from llm_bawt.recall.postgres import RecallDatabase
 from llm_bawt.recall.task_source import TaskSource
+from llm_bawt.recall import tool_args
 from llm_bawt.recall.tool_args import SEARCH_SQL, ToolArgSource
 from llm_bawt.sessions.tool_call_store import SEARCH_INDEX
 from llm_bawt.utils import db
@@ -124,7 +125,7 @@ def test_the_search_uses_its_index_and_replaces_the_older_ones(engine):
     params = {"rare": "gizmo", "common": "docker", "lexemes": ["gizmo"], "weights": [1.0], "named": [],
               "named_weight": 3.0, "user": USER, "bots": ["peer"], "parts": ["peer"],
               "delivery_authors": ["peer"], "until": 1e12, "matched_limit": 10, "checked_limit": 10,
-              "read_limit": 10, "argument_chars": 100}
+              "read_limit": 10, "argument_chars": 100, "rare_after": 0, "common_after": 0}
     with engine.connect() as conn:
         indexes = set(conn.execute(text(
             "SELECT indexname FROM pg_indexes WHERE tablename = 'tool_call_records'")).scalars())
@@ -132,8 +133,26 @@ def test_the_search_uses_its_index_and_replaces_the_older_ones(engine):
         # for this transaction and see that the search can use its own.
         for name in indexes - {SEARCH_INDEX, "tool_call_records_pkey"}:
             conn.execute(text(f'DROP INDEX "{name}"'))
+        conn.execute(text("ALTER TABLE tool_call_records DROP CONSTRAINT tool_call_records_pkey CASCADE"))
         conn.execute(text("SET LOCAL enable_seqscan = off"))
         plan = "\n".join(row[0] for row in conn.execute(text("EXPLAIN " + SEARCH_SQL), params))
         conn.rollback()
-    assert plan.count(f"Bitmap Index Scan on {SEARCH_INDEX}") == 2
+    assert plan.count(f"Bitmap Index Scan on {SEARCH_INDEX}") == 4
     assert not indexes & {"ix_tool_call_records_bash_clone", "ix_tool_call_records_file_path_trgm"}
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 10])
+def test_older_calls_are_searched_only_when_the_newest_hold_too_few(engine, monkeypatch, limit):
+    """TASK-4190: where the newest calls end never changes what is found."""
+    rig = Rig(engine)
+    peer = f"peer{uuid.uuid4().hex[:10]}"
+    word = f"splitword{uuid.uuid4().hex[:8]}"
+    ids = [add_call(rig, bot=peer, trigger=peer_trigger(rig, peer), command=f"{word} step{n}") for n in range(4)]
+    scope = RecallScope(rig.bot, USER, rig.session, frozenset(), frozenset({rig.bot, peer}))
+    monkeypatch.setattr(tool_args, "MATCHED_CALLS", limit)
+    selection = ToolArgSource.selection
+    for newest in range(5):
+        after = int(ids[-1]) - newest
+        monkeypatch.setattr(ToolArgSource, "selection",
+                            staticmethod(lambda terms: {**selection(terms), "rare_after": after}))
+        assert [item.id for item in search(engine, word, scope)] == ids[::-1][:limit]

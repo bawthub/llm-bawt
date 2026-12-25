@@ -27,7 +27,7 @@ from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 from llm_bawt.service.usage.balance import ApiBalanceStore, anchored_balance
 from tests.pg_isolation import require_test_db_config
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

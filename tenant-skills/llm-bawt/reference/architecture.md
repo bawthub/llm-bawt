@@ -24,27 +24,29 @@ llm-bawt (port 8642)
 
 ```
 src/llm_bawt/
-├── service/            # api.py (FastAPI app), background_service.py (core orchestrator,
-│                       #   mixins), chat_streaming.py, chat_stream_worker.py,
-│                       #   turn_lifecycle.py, turn_logs.py, tasks.py (bg queue),
-│                       #   routes/, jobs/, usage/ (subscription usage endpoint)
-├── clients/            # base.py (LLM client ABC), openai_client.py, grok_client.py,
-│                       #   responses_client.py, agent_backend_client.py (Redis routing)
-├── memory/             # postgresql.py (pgvector), embeddings.py (HTTP → bridge),
-│                       #   consolidation.py, extraction/
-├── mcp_server/         # server.py (port 8001, runs INSIDE app container), task_tools.py,
-│                       #   media_tools.py, self_tools.py, storage.py
+├── service/            # api.py (FastAPI app), background_service.py (chat entry point),
+│                       #   turn_stream_worker.py and turn_terminal_*.py (one turn's run and end),
+│                       #   scheduler.py, routes/, jobs/, providers/ (connections), usage/
+├── delivery/           # Bot-to-bot messages: send, claim, steer, retry, settle
+├── core/               # base.py (one model call), prompt_builder.py, prompt_sections.py
+├── clients/            # One client per model API; agent_backend_client.py goes through Redis
+├── memory/             # Messages and summaries, session search, companion memory
+├── recall/  retrieval/ # History search behind context_recall and messages_find
+├── working_memory/     # Each bot's short todo list
+├── mcp_server/         # server.py (port 8001, runs INSIDE app container) and one *_tools.py per area
+├── ops/                # Service operations: admission, jobs, reconciler
 ├── search/             # Brave, Tavily, DuckDuckGo, Reddit
 ├── media/              # Media library (arr integration, object store)
-├── models/  adapters/  agent_backends/  tools/  integrations/  core/  shared/  utils/  cli/
+├── task_chain/  sessions/  bot_tags/  bot_access/  integrations/  playground/
+├── agent_backends/  adapters/  models/  tools/  shared/  utils/
 ├── bots.py             # Bot personality system (DB-driven)
-├── approval_policies.py  profiles.py  prompt_registry.py  runtime_settings.py
+└── approval_*.py  profiles.py  prompt_registry.py  runtime_settings.py  setting_definitions.py
 
 src/agent_bridge/       # Shared bridge package (approval engine, events, publisher,
                         #   subscriber, session queue)
 src/claude_code_bridge/ # Claude Agent SDK bridge
     └── proxy/          # Anthropic-compat proxy → reference/anthropic-proxy.md
-src/codex_bridge/       # Legacy native Codex backend (no mansion service)
+src/codex_bridge/       # Native Codex backend; runs as a child process of the Claude bridge container
 src/local_model_bridge/ # GPU inference + embeddings (ports 8683/8684)
 ```
 
@@ -95,7 +97,7 @@ format.
 
 ### Reading logs
 
-Containers log one line per event in logfmt: `<UTC ISO ts> <LEVEL> <component> <event> req=… bot=… task=… <fields>`, e.g. `2026-11-14T09:11:07.692Z INFO bridge tool_end req=req_delivery_… tool=Edit tool_use=toolu_… session=<bot>:<user> ms=52 error=False`. Grep the event name or a correlation field (`grep 'req=req_delivery_7f95'`, `grep ' ERROR '`), not prose. Every line a turn logs carries these fields. In the app, `req` is the turn id until the bridge run has its own id; the bridge lines and the rest of the turn then use that id. INFO means a state change worth having in an incident; per-poll, per-chunk and successful token/health checks are DEBUG. 2xx/3xx on polling paths are not access-logged; 4xx/5xx always are. Tokens, headers and message bodies are never logged. `LOG_FORMAT=json` switches to JSON. Older prose messages (`startup recovery check`, `quiesce control`, `cancel notice`) are still greppable as written. `docker logs` only covers the current container and is lost on recreate; where a deployment keeps copies, its local-infrastructure skill says where.
+Containers log one line per event in logfmt: `<UTC ISO ts> <LEVEL> <component> <event> req=… bot=… task=… <fields>`, e.g. `2026-11-14T09:11:07.692Z INFO bridge tool_end req=req_delivery_… tool=Edit tool_use=toolu_… session=<bot>:<user> ms=52 error=False`. Grep the event name or a correlation field (`grep 'req=req_delivery_7f95'`, `grep ' ERROR '`), not prose. INFO means a state change worth having in an incident; per-poll, per-chunk and successful token/health checks are DEBUG. 2xx/3xx on polling paths are not access-logged; 4xx/5xx always are. Tokens, headers and message bodies are never logged. `LOG_FORMAT=json` switches to JSON. Older prose messages (`startup recovery check`, `quiesce control`, `cancel notice`) are still greppable as written. `docker logs` only covers the current container and is lost on recreate; where a deployment keeps copies, its local-infrastructure skill says where.
 
 ## Agent Task Execution
 
@@ -103,7 +105,7 @@ BawtHub owns task state; llm-bawt is the execution engine. Dispatch = BawtHub ca
 
 ## Memory System
 
-pgvector, namespaced by `(bot_id, user_id)` — never cross-contaminate. Local MiniLM embeddings (no API calls). Temporal decay (facts ~180d, events ~30d half-life), contradiction supersede, consolidation dedup >0.85 similarity, access tracking. Exposed as MCP tools on port 8001 (server runs inside the app container).
+Everything is namespaced by `(bot_id, user_id)` and never crosses bots. Companion memory (`memory/companion_*.py`) keeps significant moments and digests; each turn offers at most two moments, chosen from the user's message, a due follow-up or an anniversary. Working memory is the bot's own short todo list (repo `docs/WORKING_MEMORY.md`). Older history comes back through `context_recall` and session search. All of it is exposed as MCP tools on port 8001 (the server runs inside the app container). Embeddings come from the local model bridge (`memory/embeddings.py`).
 
 ## Tool System
 
@@ -111,4 +113,4 @@ Native function calling (OpenAI/Grok) or ReAct text mode (GGUF/vLLM). Tools: `me
 
 ## Key Config
 
-`LLM_BAWT_SERVICE_PORT=8642` · `LLM_BAWT_POSTGRES_*` · `LLM_BAWT_REDIS_URL` · `LLM_BAWT_DEFAULT_BOT` · `LLM_BAWT_DEFAULT_MODEL_ALIAS` · `LLM_BAWT_MEMORY_DECAY_ENABLED` · `LLM_BAWT_SCHEDULER_ENABLED` · `OPENAI_API_KEY` · `LLM_BAWT_XAI_API_KEY`
+`LLM_BAWT_SERVICE_PORT=8642` · `LLM_BAWT_POSTGRES_*` · `LLM_BAWT_REDIS_URL` · `LLM_BAWT_DEFAULT_BOT` · `LLM_BAWT_DEFAULT_MODEL_ALIAS` · `LLM_BAWT_SCHEDULER_ENABLED` · `OPENAI_API_KEY` · `LLM_BAWT_XAI_API_KEY`

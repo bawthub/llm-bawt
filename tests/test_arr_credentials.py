@@ -47,9 +47,7 @@ CLIENTS = {"sonarr": SonarrClient, "radarr": RadarrClient, "sabnzbd": SabnzbdCli
 
 
 def _store(engine) -> IntegrationStore:
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.config = None
-    runtime.engine = engine
+    runtime = RuntimeSettingsStore.on_engine(engine)
     made = object.__new__(IntegrationStore)
     made._store = runtime
     return made

@@ -45,6 +45,7 @@ from llm_bawt.working_memory.store import Actor
 from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bot_tag_fixtures import PRIVATE_MODES, make_private
 from tests.service_stub import ServiceStub
+from tests.support.turn_context import turn_context
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -1326,7 +1327,7 @@ def test_task_pointer_actual_sent_prompt_keeps_pin_until_boundary(wm, ses, monke
                 "INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt)"
                 " VALUES (:id, now(), '/test', true, :bot, :user, 'ok', 'hi')"
             ), {"id": tid, "bot": wm.bots["on"], "user": wm.user})
-        ctx = SimpleNamespace(
+        ctx = turn_context(
             svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=wm.engine)),
             bot_id=wm.bots["on"], user_prompt="hi", bridge_reset_action=None,
             thread_binding={"thread_session_id": sid,
@@ -1392,7 +1393,7 @@ def test_disabled_fallback_then_compaction_notices_on_reenable(wm, ses):
         wm.settings.set_value("bot", wm.bots["on"], KEY, False)
         with wm.engine.begin() as conn:
             conn.execute(text("UPDATE turn_logs SET request_json='{}' WHERE id=:id"), {"id": original.pin_turn_id})
-        ctx = SimpleNamespace(
+        ctx = turn_context(
             is_agent_backend=True, bridge_reset_action=None, bot_id=wm.bots["on"], user_id=wm.user,
             thread_binding={"thread_session_id": sid}, request=SimpleNamespace(), user_prompt="hi",
             llm_bawt=SimpleNamespace(client=SimpleNamespace(_backend=SimpleNamespace(pins_system_prompt=True))),

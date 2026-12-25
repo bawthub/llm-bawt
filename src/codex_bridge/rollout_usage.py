@@ -240,22 +240,23 @@ class RolloutUsageReader:
             return self._codex_home
         return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
-    def locate(self, thread_id: str) -> Path | None:
+    def locate(self, thread_id: str, codex_home: Path | None = None) -> Path | None:
         if not _THREAD_ID_RE.match(thread_id or ""):
             return None
         cached = self._paths.get(thread_id)
         if cached is not None and cached.is_file():
             return cached
-        matches = sorted(
-            (self.codex_home / "sessions").glob(f"*/*/*/rollout-*-{thread_id}.jsonl")
-        )
+        home = codex_home or self.codex_home
+        matches = sorted((home / "sessions").glob(f"*/*/*/rollout-*-{thread_id}.jsonl"))
         if not matches:
             return None
         self._paths[thread_id] = matches[-1]
         return matches[-1]
 
-    def read_latest_turn(self, thread_id: str) -> RolloutTurnUsage | None:
-        path = self.locate(thread_id)
+    def read_latest_turn(
+        self, thread_id: str, codex_home: Path | None = None,
+    ) -> RolloutTurnUsage | None:
+        path = self.locate(thread_id, codex_home)
         if path is None:
             return None
         try:
@@ -265,8 +266,13 @@ class RolloutUsageReader:
             logger.warning("Codex rollout unreadable: %s", path, exc_info=True)
             return None
 
-    async def resolve(self, thread_id: str | None, sdk: TokenCounts) -> RolloutTurnUsage | None:
+    async def resolve(
+        self, thread_id: str | None, sdk: TokenCounts, codex_home: Path | None = None,
+    ) -> RolloutTurnUsage | None:
         """The latest turn's usage, once the rollout agrees with the SDK.
+
+        ``codex_home`` is the home the turn's codex ran in: a private session
+        has its own (``agent_bridge.private_home``), deleted when it ends.
 
         The CLI may still be flushing its last ``token_count`` when the SDK
         reports ``turn.completed``, so a mismatch is retried briefly.
@@ -276,7 +282,7 @@ class RolloutUsageReader:
             return None
         turn: RolloutTurnUsage | None = None
         for attempt in range(self._attempts):
-            turn = await asyncio.to_thread(self.read_latest_turn, thread_id)
+            turn = await asyncio.to_thread(self.read_latest_turn, thread_id, codex_home)
             if turn is not None and turn.matches_sdk(sdk):
                 return turn
             if attempt + 1 < self._attempts:

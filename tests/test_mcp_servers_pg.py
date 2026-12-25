@@ -33,8 +33,7 @@ def servers(private_pg, monkeypatch):
     cipher = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "encrypt", lambda value: cipher.encrypt(value.encode()).decode())
     monkeypatch.setattr(crypto, "decrypt", lambda value: cipher.decrypt(value.encode()).decode())
-    runtime = object.__new__(RuntimeSettingsStore)
-    runtime.engine = engine
+    runtime = RuntimeSettingsStore.on_engine(engine)
     credentials = object.__new__(IntegrationStore)
     credentials._store = runtime
     try:

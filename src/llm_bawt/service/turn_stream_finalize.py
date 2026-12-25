@@ -15,6 +15,7 @@ from .turn_stream_context import EMPTY_RESPONSE_ERROR, QUESTION_NOT_SAVED_ERROR,
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
+from ..statuses import TURN_STOPPED
 
 log = get_service_logger(__name__)
 
@@ -56,7 +57,7 @@ class TurnStreamFinalizer:
     def _turn_was_aborted(self) -> bool:
         try:
             current_turn = self.ctx.svc._turn_log_store.get_turn(self.ctx.turn_log_id)
-            return current_turn is not None and current_turn.status in ("aborted", "cancelling")
+            return current_turn is not None and current_turn.status in TURN_STOPPED | {"cancelling"}
         except Exception:
             return False
 
@@ -77,18 +78,18 @@ class TurnStreamFinalizer:
     def _usage_so_far(self) -> dict | None:
         ctx = self.ctx
         try:
-            usage = ctx.svc._resolve_turn_token_usage(ctx.llm_bawt, ctx.token_usage_holder[0])
+            usage = ctx.svc._resolve_turn_token_usage(ctx.llm_bawt, ctx.progress.token_usage)
         except Exception:
-            usage = ctx.token_usage_holder[0] if isinstance(ctx.token_usage_holder[0], dict) else None
+            usage = ctx.progress.token_usage if isinstance(ctx.progress.token_usage, dict) else None
         # TASK-3394: a chat client's usage never passes the agent usage event,
         # so the fresh-session action is stamped here for both bot types.
-        return stamp_auto_new(usage, getattr(ctx, "auto_new", None))
+        return stamp_auto_new(usage, ctx.auto_new)
 
     def finalize(self, *, prepared_messages: list[Any]) -> None:
         """No logger, publisher or persistence failure may strand the HTTP stream."""
         ctx = self.ctx
         try:
-            execution = getattr(ctx, "execution", None)
+            execution = ctx.execution
             if execution is not None and execution.detached_exit:
                 # TASK-1286 detached mode: no status, response, ended_at or
                 # turn_complete. The turn row stays open for the process that
@@ -102,12 +103,12 @@ class TurnStreamFinalizer:
                     from .quota_fallback_digest import record_after_followup
 
                     record_after_followup(ctx)
-                if ctx.is_agent_backend and getattr(ctx, "terminal_error_code", None):
+                if ctx.is_agent_backend and ctx.progress.terminal_error_code:
                     # TASK-2836 path C: after the terminal is durable, never on Stop.
                     from .quota_fallback import enqueue_after_failed_turn
 
                     enqueue_after_failed_turn(
-                        ctx, cancelled=bool(ctx.cancelled_holder[0] or self._turn_was_aborted()))
+                        ctx, cancelled=bool(ctx.progress.cancelled or self._turn_was_aborted()))
         finally:
             try:
                 put_queue_item_threadsafe(ctx.loop, ctx.chunk_queue, None)
@@ -127,28 +128,28 @@ class TurnStreamFinalizer:
         follower = ctx.terminal_follower
         follower.check()
         if ctx.terminal_history_session_id is None:
-            if (ctx.full_response_holder[0] or ctx.reasoning_holder[0]
-                    or ctx.tool_context_holder[0] or ctx.agent_attachments_holder):
+            if (ctx.progress.text or ctx.progress.reasoning
+                    or ctx.progress.tool_context or ctx.progress.attachments):
                 raise ValueError("unbound stream unexpectedly contains inference output")
             try:
                 result = follower.protocol.commit(
                     follower.lease, status="error", end_reason="setup_error",
-                    error_text=ctx.terminal_error_text or "Turn setup failed before history binding",
+                    error_text=ctx.progress.terminal_error_text or "Turn setup failed before history binding",
                 )
             except Exception:
                 log.exception("Protocol setup terminal commit failed for %s", ctx.turn_log_id)
                 return
             self._project_protocol_result(result)
             return
-        cancelled = ctx.cancelled_holder[0] or self._turn_was_aborted()
-        error_text = ctx.terminal_error_text
+        cancelled = ctx.progress.cancelled or self._turn_was_aborted()
+        error_text = ctx.progress.terminal_error_text
         suffix = ""
-        response = ctx.full_response_holder[0] or ""
-        question = ctx.question_id_holder[0]
+        response = ctx.progress.text or ""
+        question = ctx.progress.question_id
         if question:
             if self._answered_live(question):
                 question = None
-        elif not cancelled and not error_text and getattr(ctx, "question_save_failed", False):
+        elif not cancelled and not error_text and ctx.progress.question_save_failed:
             error_text = QUESTION_NOT_SAVED_ERROR
         if not cancelled and not error_text and ctx.bridge_reset_action == "reset_only":
             from ..utils.db import get_shared_engine
@@ -166,33 +167,33 @@ class TurnStreamFinalizer:
             status, reason = "aborted", "aborted"
         elif error_text:
             status, reason = "error", "upstream_error"
-            suffix = turn_failure_suffix(response, error_text, ctx.model_failure)
+            suffix = turn_failure_suffix(response, error_text, ctx.progress.model_failure)
             response = response.rstrip() + suffix
-        elif (response or question or ctx.approval_id_holder[0]
-              or moved_into_house(ctx.tool_call_details_holder)):
+        elif (response or question or ctx.progress.approval_id
+              or moved_into_house(ctx.progress.tool_calls)):
             status = "ok"
             reason = (
                 "question" if question else
-                "approval" if ctx.approval_id_holder[0] else
-                "approval_persist_failed" if ctx.approval_persist_failed_holder[0] else "stop"
+                "approval" if ctx.progress.approval_id else
+                "approval_persist_failed" if ctx.progress.approval_persist_failure else "stop"
             )
-        elif getattr(ctx, "empty_response", False):
+        elif ctx.progress.empty_response:
             status, reason, error_text = "error", "empty_response", EMPTY_RESPONSE_ERROR
         else:
             status, reason = "timeout", "error"
 
         content = prepare_terminal_content(
             ctx.svc, ctx.llm_bawt, response_text=response,
-            tool_context=ctx.tool_context_holder[0], tool_call_details=ctx.tool_call_details_holder,
+            tool_context=ctx.progress.tool_context, tool_call_details=ctx.progress.tool_calls,
             token_usage=self._usage_so_far(),
         )
         try:
             attachments = (
-                self._enrich_attachment_refs(ctx.agent_attachments_holder)
-                if ctx.agent_attachments_holder else None
+                self._enrich_attachment_refs(ctx.progress.attachments)
+                if ctx.progress.attachments else None
             )
         except Exception:
-            attachments = list(ctx.agent_attachments_holder) or None
+            attachments = list(ctx.progress.attachments) or None
         try:
             changed_files = ctx.svc._turn_log_store.changed_files_summary(ctx.turn_log_id)
         except Exception:
@@ -212,20 +213,20 @@ class TurnStreamFinalizer:
         try:
             result = follower.protocol.commit(
                 follower.lease, status=status, end_reason=reason, **content["terminal"],
-                reasoning=ctx.reasoning_holder[0] or None,
+                reasoning=ctx.progress.reasoning or None,
                 attachments=attachments,
                 error_text=error_text or (
-                    json.dumps(ctx.approval_persist_failed_holder[0])
-                    if ctx.approval_persist_failed_holder[0] else None
+                    json.dumps(ctx.progress.approval_persist_failure)
+                    if ctx.progress.approval_persist_failure else None
                 ),
-                tts_tail=tail, abort_cause=getattr(ctx, "abort_cause", None),
+                tts_tail=tail, abort_cause=ctx.progress.abort_cause,
                 completion_fields={
                     "question_id": question,
-                    "approval_id": ctx.approval_id_holder[0],
-                    "approval_persist_failed": ctx.approval_persist_failed_holder[0],
-                    "animation": ctx.animation_holder[0],
+                    "approval_id": ctx.progress.approval_id,
+                    "approval_persist_failed": ctx.progress.approval_persist_failure,
+                    "animation": ctx.progress.animation,
                     "changed_files": changed_files,
-                    "text_offset": ctx.stream_text_offset,
+                    "text_offset": ctx.progress.stream_text_offset,
                     "tts_text": tts_text,
                 },
             )
@@ -234,15 +235,15 @@ class TurnStreamFinalizer:
             log.exception("Protocol terminal commit failed for %s", ctx.turn_log_id)
             return
         self._project_protocol_result(result)
-        start = ctx.timing_holder[0]
+        start = ctx.progress.started_at
         try:
             ctx.svc._after_turn_ended(
                 llm_bawt=ctx.llm_bawt, turn_id=ctx.turn_log_id,
                 response_text=result.snapshot["response_text"],
-                tool_call_details=ctx.tool_call_details_holder or content["tool_calls"],
+                tool_call_details=ctx.progress.tool_calls or content["tool_calls"],
                 prepared_messages=prepared_messages, user_prompt=ctx.user_prompt,
                 model=ctx.model_alias, bot_id=ctx.bot_id, user_id=ctx.user_id,
-                elapsed_ms=((ctx.timing_holder[1] or time.time()) - start) * 1000 if start else 0.0,
+                elapsed_ms=((ctx.progress.finished_at or time.time()) - start) * 1000 if start else 0.0,
                 session_id=result.snapshot["history_session_id"],
             )
         except Exception:
@@ -256,13 +257,14 @@ class TurnStreamFinalizer:
         follower.close()
         # HTTP-side final rendering must use the winner too, not a losing local
         # response. Publication/history can only consume the durable snapshot.
-        ctx.full_response_holder[0] = result.snapshot["response_text"]
-        ctx.cancelled_holder[0] = result.snapshot["completion"]["status"] == "cancelled"
+        ctx.progress.text = result.snapshot["response_text"]
+        ctx.progress.cancelled = result.snapshot["completion"]["status"] == "cancelled"
+        ctx.progress.token_usage = result.snapshot["completion"]["token_usage"]
         if result.won:
             bump_after_finalize(ctx, result.snapshot["completion"]["token_usage"])
         try:
             project_execution_terminal_from_worker(
-                follower.protocol, ctx.turn_log_id, ctx._redis_sub, ctx.loop,
+                follower.protocol, ctx.turn_log_id, ctx.redis_sub, ctx.loop,
                 publish_lock=ctx.publish_lock,
             )
         except Exception:

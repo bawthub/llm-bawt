@@ -290,7 +290,7 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     from sqlmodel import Session
     from llm_bawt.service.scheduled_prompts.delivery import PromptDeliveryWorker
     from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore
-    from llm_bawt.service.scheduled_prompts.timing import PromptTiming
+    from llm_bawt.utils.prompt_timing import PromptTiming
     from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
     third = "test_route_c_" + uuid.uuid4().hex[:12]

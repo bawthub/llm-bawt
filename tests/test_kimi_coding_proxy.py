@@ -429,3 +429,11 @@ def test_local_engine_cost_is_zero_not_unknown_model_fallback():
     usage = {"input_tokens": 160_000, "cache_read_input_tokens": 150_000, "output_tokens": 2_000}
     assert _estimate_proxy_cost_usd("local/qwen3.8:27b-256k", usage) == 0.0
     assert _estimate_proxy_cost_usd("claude-opus-5-5", usage) is None
+
+
+def test_a_grok_model_without_a_known_price_is_unpriced():
+    from claude_code_bridge._bridge_helpers import _estimate_proxy_cost_usd
+
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert _estimate_proxy_cost_usd("xai/grok-4.5", usage) == 2.0
+    assert _estimate_proxy_cost_usd("xai/grok-99", usage) is None

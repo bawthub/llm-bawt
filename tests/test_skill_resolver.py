@@ -16,7 +16,6 @@ from llm_bawt.skills.resolver import (
     Assignment,
     BotFacts,
     Caps,
-    canonical_mode,
     newly_over_cap,
     resolve,
 )
@@ -136,13 +135,8 @@ def test_legacy_rows_keep_global_rows_and_change_nothing_without_them():
                        ("a", "b", "c")) == [*converted[:1], _global("c", "disable"), *converted[1:]]
 
 
-def test_legacy_mode_names_resolve_like_the_new_ones():
-    assert [canonical_mode(m) for m in ("available", "off", "injected", "enable", "bogus")] == [
-        "enable", "disable", "inject", "enable", None]
+def test_a_row_with_an_unknown_mode_is_ignored():
     source = _Source({"a": 10, "b": 10, "c": 10})
-    legacy = resolve(_facts(), [_bot("a", "inject"), _bot("b", "off")], source, CAPS)
-    current = resolve(_facts(), [_bot("a", "inject"), _bot("b", "disable")], source, CAPS)
-    assert legacy.manifest() == current.manifest()
     assert resolve(_facts(), [_bot("a", "bogus")], source, CAPS).entries == ()
 
 

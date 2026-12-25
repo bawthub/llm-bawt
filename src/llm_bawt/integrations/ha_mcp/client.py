@@ -223,7 +223,7 @@ class HomeAssistantNativeClient:
         try:
             result = self._run_async(self._call_tool_async(credentials, name, arguments))
         except Exception as e:
-            logger.error(f"HA tool call failed: {name}({arguments}): {error_text(e)}")
+            logger.error(f"HA tool call failed: {name}({', '.join(arguments)}): {error_text(e)}")
             raise HAToolError(f"Error calling HA tool {name}: {error_text(e)}") from e
         text = self._extract_text(result)
         if getattr(result, "is_error", False) is True:

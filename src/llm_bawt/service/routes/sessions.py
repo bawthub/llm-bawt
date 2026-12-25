@@ -674,8 +674,8 @@ async def put_agent_session_key(
     ``session_metadata.agent_session_key_models``. Both maps merge so one
     backend can never overwrite another backend's resume metadata.
 
-    Bot-scoped, not user-scoped: the caller is a trusted bridge on the LAN
-    that knows the thread id from the dispatch command; the originating turn
+    Bot-scoped, not user-scoped: the caller is a bridge that
+    knows the thread id from the dispatch command; the originating turn
     already passed user-ownership validation at /v1/chat/completions.
     """
     effective_bot = get_effective_bot_id(bot_id)

@@ -19,7 +19,7 @@ from llm_bawt.delivery import cancel_notice as cn
 from llm_bawt.utils.bot_lock import lock_target
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_gates_pg import gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -267,7 +267,7 @@ def test_cancel_all_notifies_every_sender_of_the_held_rows(notices):
 @pytest.mark.integration
 def test_the_notice_survives_a_freeze_and_waits_behind_it(notices):
     from llm_bawt.delivery.turn_gates import GateScope
-    from tests.test_turn_gates_pg import _activate, _spec
+    from tests.support.gates import _activate, _spec
 
     sender, target = notices.bot(), notices.bot()
     source = _send(notices, sender, target)

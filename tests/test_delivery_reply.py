@@ -47,7 +47,7 @@ def lookup(record, turn=None, **overrides):
 def delivery(status="QUEUED", **overrides):
     data = dict(id="delivery-test", status=status, target_bot_id="bot", sender_bot_id="owner",
                 author_entity_type="user", author_entity_id="owner",
-                user_message_id="message", turn_id="turn-test",
+                user_message_id="message", turn_id="turn-test", delivery_mode="turn",
                 metadata={"ordinary_chat": {"digest": "test"}}, last_error=None)
     data.update(overrides)
     return SimpleNamespace(**data)

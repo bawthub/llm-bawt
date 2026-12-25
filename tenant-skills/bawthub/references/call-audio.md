@@ -10,7 +10,7 @@ Each reply has exactly one speaker, and the route changes only when Android's ca
 
 | Player | Code | Speaks | Must not speak |
 |---|---|---|---|
-| Live call | `useVoiceCallEngine.ts`, server `bawthub/llm/llm_utils.py` (StatelessLLMStream), `bawthub/handler.py` (`speak_delivered`) | Replies to the call's own utterances, including one steered into a turn that was already running; finished replies it didn't start, once it is free | Anything chat voice already owns; a reply older than the chat's current place |
+| Live call | `useVoiceCallEngine.ts`, server `bawthub/llm/llm_utils.py` (StatelessLLMStream), `bawthub/handler.py` (`speak_delivered`) | Replies to the call's own utterances, including one steered into a turn that was already running; finished replies it didn't start, once it is free | Anything chat voice already owns; a reply finished before the call opened, once the chat has moved on |
 | Chat voice (read replies aloud) | server `bawthub/tts/chat_tts_driver.py`, client `useStreamingVoice.ts` | Turns the call didn't start and wasn't handed: other bots' deliveries, continuations, typed turns; replies an ended call left unspoken | A turn whose `trigger_message_id` is a call turn (`call_turns.is_call_turn`), and the rest of a turn once a call utterance steers into it (`steer_lifecycle` started, its `message_id` a call turn) |
 | Response replay | `ResponseRecorder` + replay button | Only on tap | Automatically during a call |
 
@@ -18,9 +18,10 @@ Each reply has exactly one speaker, and the route changes only when Android's ca
 
 ## Order and hang-up
 
-- A call never speaks replies out of chat order. `call_turns.py` keeps, per user and bot, when the newest turn the user started or reply the call spoke began; a waiting reply whose turn began earlier stays text only (`is_out_of_order`). Compare turn start times, not when a reply finished or arrived.
-- A reply the call hasn't started speaking when it ends is released (`release_from_call`), and `held_turns.py` lets chat voice read it once from its start. If a new call opens first, that call speaks it. A reply already playing stays stopped.
-- The backend log line "Not speaking an older delivered reply, the chat has moved on" explains a reply that stayed silent.
+- A call never drops a reply silently. Once free it speaks what came after the chat's newest spoken turn, so the answer to the latest question goes first, then what was missed, oldest first (`handler._next_delivered`). `call_turns.py` keeps, per user and bot, when that newest turn began (`is_out_of_order`): compare turn start times, not when a reply finished or arrived. Chat voice, outside a call, still leaves an out-of-order reply as text.
+- At most `MAX_WAITING_REPLIES` are read; older ones stay in the chat, with an on-screen notice and the log line "Leaving N older waiting replies as text".
+- Talking over an agent before any of its answer was heard, or in the quiet while it works, releases the unheard part back to the same call (`_keep_unheard`, log line "Talked over before it was heard"). Unheard text written before the caller's words joined the turn leads into that answer (`Reply.lead_in`). A reply cut off mid-speech stays cut, Stop talking drops it, and a chat bot's own answer gives way to the caller's next words.
+- A reply the call hasn't started speaking when it ends is released (`release_from_call`), and `held_turns.py` lets chat voice read it once from its start. A call ended in the quiet while a bot works releases only what is written after that quiet began. If a new call opens first, that call speaks it. A reply cut off while it is speaking stays stopped.
 
 ## Which mic and speaker
 

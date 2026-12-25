@@ -14,8 +14,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
-from sqlmodel import Session, create_engine, select
-from sqlalchemy.pool import StaticPool
+from sqlmodel import Session
 
 from llm_bawt.ops import (
     JOB_CANCELLED,
@@ -24,29 +23,14 @@ from llm_bawt.ops import (
     JOB_QUEUED,
     JOB_RUNNING,
     JOB_SUCCEEDED,
-    JOB_TERMINAL_STATES,
     OpsJob,
-    OpsOperation,
     OpsStore,
 )
 from llm_bawt.ops.seeds import SEEDS, seed_all
 from llm_bawt.ops.store import OpsStoreUnavailable
 from llm_bawt.profiles import EntityProfile, EntityType
 from llm_bawt.system_events import SystemEventEmitter
-from tests.ops_tables import create_ops_tables
-
-_OK = True
-
-
-def _store():
-    store = object.__new__(OpsStore)
-    store.engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    create_ops_tables(store.engine)
-    return store
+from tests.support.stores import ops_store
 
 
 def _op_data(**over):
@@ -71,7 +55,7 @@ def _op_data(**over):
 # ---- CRUD ------------------------------------------------------------------
 
 def test_create_operation_writes_row_with_script_hash():
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data(), actor="operator")
     assert row.slug == "test.restart-thing"
     assert row.version == 1
@@ -81,7 +65,7 @@ def test_create_operation_writes_row_with_script_hash():
 
 
 def test_create_operation_rejects_duplicate_slug():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data())
     raised = False
     try:
@@ -92,7 +76,7 @@ def test_create_operation_rejects_duplicate_slug():
 
 
 def test_get_operation_by_slug_and_by_id():
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data())
     assert store.get_operation_by_slug("test.restart-thing").id == row.id
     assert store.get_operation(row.id).id == row.id
@@ -102,7 +86,7 @@ def test_get_operation_by_slug_and_by_id():
 
 
 def test_update_operation_bumps_version_and_rehashes_script():
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data())
     orig_hash = row.script_hash
     updated = store.update_operation(
@@ -116,7 +100,7 @@ def test_update_operation_bumps_version_and_rehashes_script():
 
 
 def test_soft_delete_operation_disables_and_marks():
-    store = _store()
+    store = ops_store()
     row = store.create_operation(_op_data())
     assert store.soft_delete_operation(row.id) is True
     fresh = store.get_operation(row.id)
@@ -127,7 +111,7 @@ def test_soft_delete_operation_disables_and_marks():
 
 
 def test_list_operations_filters_enabled_and_soft_deleted():
-    store = _store()
+    store = ops_store()
     store.create_operation(_op_data(slug="a.enabled", enabled=True))
     store.create_operation(_op_data(slug="b.disabled", enabled=False))
     c = store.create_operation(_op_data(slug="c.deleted", enabled=True))
@@ -146,7 +130,7 @@ def test_list_operations_filters_enabled_and_soft_deleted():
 
 
 def test_create_operation_rejects_invalid_json():
-    store = _store()
+    store = ops_store()
     raised = False
     try:
         store.create_operation(_op_data(args_schema_json="not-json"))
@@ -156,8 +140,7 @@ def test_create_operation_rejects_invalid_json():
 
 
 def test_none_engine_raises_on_write():
-    store = object.__new__(OpsStore)
-    store.engine = None
+    store = OpsStore.on_engine(None)
     raised = False
     try:
         store.create_operation(_op_data())
@@ -169,7 +152,7 @@ def test_none_engine_raises_on_write():
 # ---- Seeding ---------------------------------------------------------------
 
 def test_seed_is_idempotent_per_slug():
-    store = _store()
+    store = ops_store()
     seed = _op_data(slug="seedy", enabled=True)
     row = store.seed_operation_if_missing(seed)
     assert row is not None
@@ -183,7 +166,7 @@ def test_seed_is_idempotent_per_slug():
 
 
 def test_seed_all_bootstraps_canonical_catalog():
-    store = _store()
+    store = ops_store()
     inserted, skipped = seed_all(store)
     assert set(inserted) == {seed["slug"] for seed in SEEDS}
     assert skipped == []
@@ -200,7 +183,7 @@ def test_seed_all_bootstraps_canonical_catalog():
 
 
 def test_winning_job_transitions_append_once_without_args_or_output():
-    store = _store()
+    store = ops_store()
     EntityProfile.__table__.create(store.engine, checkfirst=True)
     with Session(store.engine) as session:
         session.add(EntityProfile(entity_type=EntityType.USER, entity_id="test-user"))
@@ -225,7 +208,7 @@ def test_winning_job_transitions_append_once_without_args_or_output():
 
 
 def test_create_job_snapshots_operation_version_and_hash():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     job = store.create_job(
         operation=op,
@@ -242,7 +225,7 @@ def test_create_job_snapshots_operation_version_and_hash():
 
 
 def test_create_job_idempotent_on_idempotency_key():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     first = store.create_job(
         operation=op, args_json="{}", display_args_json="{}",
@@ -257,7 +240,7 @@ def test_create_job_idempotent_on_idempotency_key():
 
 
 def test_job_state_transitions_forward_only():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     job = store.create_job(
         operation=op, args_json="{}", display_args_json="{}", idempotency_key="j1",
@@ -278,7 +261,7 @@ def test_job_state_transitions_forward_only():
 
 
 def test_mark_terminal_idempotent_and_does_not_regress():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     job = store.create_job(
         operation=op, args_json="{}", display_args_json="{}", idempotency_key="j1",
@@ -291,7 +274,7 @@ def test_mark_terminal_idempotent_and_does_not_regress():
 
 
 def test_mark_terminal_refuses_non_terminal_state():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     job = store.create_job(
         operation=op, args_json="{}", display_args_json="{}", idempotency_key="j1",
@@ -305,7 +288,7 @@ def test_mark_terminal_refuses_non_terminal_state():
 
 
 def test_find_active_jobs_excludes_terminal():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     j1 = store.create_job(
         operation=op, args_json="{}", display_args_json="{}", idempotency_key="j1",
@@ -328,7 +311,7 @@ def test_quiesce_api_exposes_scope_for_idle_bots_not_in_turn_roster():
 
 
 def test_live_jobs_include_old_active_and_only_fresh_outcomes():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     active = store.create_job(operation=op, args_json="{}", display_args_json="{}", idempotency_key="active")
     fresh = store.create_job(operation=op, args_json="{}", display_args_json="{}", idempotency_key="fresh")
@@ -342,7 +325,7 @@ def test_live_jobs_include_old_active_and_only_fresh_outcomes():
 
 
 def test_list_jobs_filters():
-    store = _store()
+    store = ops_store()
     op = store.create_operation(_op_data())
     op2 = store.create_operation(_op_data(slug="other.thing"))
     j1 = store.create_job(
@@ -373,49 +356,3 @@ def test_every_seed_ships_disabled():
     """Safety: no operator-runnable ops without a human enable click."""
     for seed in SEEDS:
         assert seed["enabled"] is False, seed["slug"]
-
-
-if __name__ == "__main__":
-    import sys
-    import traceback
-
-    if not _OK:
-        print(f"SKIP test_ops_store: {_SKIP_REASON}")
-        sys.exit(0)
-
-    fns = [v for k, v in sorted(globals().items())
-           if k.startswith("test_") and callable(v)]
-    passed = failed = 0
-    for fn in fns:
-        try:
-            fn()
-            passed += 1
-        except Exception:  # noqa: BLE001
-            failed += 1
-            print(f"FAIL {fn.__name__}")
-            traceback.print_exc()
-    print(f"\n{passed} passed, {failed} failed ({len(fns)} total)")
-    sys.exit(1 if failed else 0)
-
-
-def _seed(slug):
-    return dict(next(seed for seed in SEEDS if seed["slug"] == slug))
-
-
-def test_seed_inherits_install_interpolation_env_from_sibling_row():
-    """TASK-2305: new rows for a Compose service take the install's HOME."""
-    store = _store()
-    sibling = _seed("llm-bawt.recreate-local-model-bridge")
-    spec = json.loads(sibling["command_script"])
-    spec["compose_config"]["interpolation_env"] = {"HOME": "/home/operator"}
-    store.seed_operation_if_missing({**sibling, "command_script": json.dumps(spec)})
-    for slug in ("llm-bawt.deploy-local-model-bridge-image", "llm-bawt.rollback-local-model-bridge-image"):
-        row = store.seed_operation_if_missing(_seed(slug))
-        assert json.loads(row.command_script)["compose_config"]["interpolation_env"] == {"HOME": "/home/operator"}
-
-
-def test_seed_without_sibling_env_is_unchanged():
-    store = _store()
-    seed = _seed("llm-bawt.deploy-local-model-bridge-image")
-    row = store.seed_operation_if_missing(seed)
-    assert row.command_script == seed["command_script"]

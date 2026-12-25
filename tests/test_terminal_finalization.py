@@ -10,12 +10,13 @@ import asyncio
 import pytest
 
 from llm_bawt.utils.speech_text import StreamingTTSScrubber
+from llm_bawt.service.session_lifecycle.auto_new import AutoNewDecision
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.service.turn_terminal_finalize import (
     prepare_terminal_content, project_execution_terminal,
 )
-from tests.test_turn_terminal_protocol import insert_turn, protocol, read
-from tests.test_turn_termination import finalizer_context
+from tests.support.terminal_turns import insert_turn, protocol, read
+from tests.support.turn_context import finalizer_context
 
 __all__ = ["protocol"]
 
@@ -31,10 +32,10 @@ def stream_case(protocol, monkeypatch):
     ctx = finalizer_context(store, monkeypatch, partial=" final **reply** ")
     ctx.turn_log_id = turn
     ctx.terminal_history_session_id = row.history_session_id
-    ctx.terminal_error_text = None
+    ctx.progress.terminal_error_text = None
     ctx.terminal_follower = Mock(protocol=protocol, lease=protocol.claim(turn))
-    ctx._redis_sub, ctx.loop, ctx.publish_lock = object(), object(), object()
-    ctx.stream_text_offset = 23
+    ctx.redis_sub, ctx.loop, ctx.publish_lock = object(), object(), object()
+    ctx.progress.stream_text_offset = 23
     ctx.llm_bawt = SimpleNamespace(
         adapter=SimpleNamespace(clean_output=lambda text: text.strip()),
     )
@@ -59,13 +60,13 @@ def snapshot(protocol, ctx):
 
 def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_case):
     ctx, finalizer, project, bump = stream_case
-    ctx.tool_context_holder[0] = "[Read]\nfrozen result"
-    ctx.reasoning_holder[0] = "frozen reasoning"
-    ctx.agent_attachments_holder[:] = [{"asset_id": "image"}]
-    ctx.approval_id_holder[0] = "approval"
-    ctx.animation_holder[0] = "happy"
+    ctx.progress.tool_context = "[Read]\nfrozen result"
+    ctx.progress.reasoning = "frozen reasoning"
+    ctx.progress.attachments[:] = [{"asset_id": "image"}]
+    ctx.progress.approval_id = "approval"
+    ctx.progress.animation = "happy"
     ctx.tts_scrubber = StreamingTTSScrubber()
-    prefix = ctx.tts_scrubber.feed(ctx.full_response_holder[0])
+    prefix = ctx.tts_scrubber.feed(ctx.progress.text)
     before_offset = ctx.tts_scrubber.offset
 
     def observe_committed(*args, **kwargs):
@@ -89,9 +90,9 @@ def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_
     project.side_effect = observe_committed
     finalizer.finalize(prepared_messages=[])
     project.assert_called_once_with(
-        protocol, ctx.turn_log_id, ctx._redis_sub, ctx.loop, publish_lock=ctx.publish_lock,
+        protocol, ctx.turn_log_id, ctx.redis_sub, ctx.loop, publish_lock=ctx.publish_lock,
     )
-    assert ctx.full_response_holder[0] == "final **reply**"
+    assert ctx.progress.text == "final **reply**"
     assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
     bump.assert_called_once()
 
@@ -103,7 +104,7 @@ def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_
 ])
 def test_a_bare_reset_freezes_the_app_confirmation(protocol, stream_case, monkeypatch, action, error, expected):
     ctx, finalizer, *_ = stream_case
-    ctx.bridge_reset_action, ctx.terminal_error_text = action, error
+    ctx.bridge_reset_action, ctx.progress.terminal_error_text = action, error
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: protocol.engine)
     monkeypatch.setattr("llm_bawt.service.session_lifecycle.receipt.NewSessionReceipt.frozen_text",
                         lambda engine, *, turn_id: "app confirmation")
@@ -112,7 +113,7 @@ def test_a_bare_reset_freezes_the_app_confirmation(protocol, stream_case, monkey
     if expected is None:
         assert "app confirmation" not in frozen and read(protocol.engine, ctx.turn_log_id).status == "error"
     else:
-        assert frozen == expected == ctx.full_response_holder[0]
+        assert frozen == expected == ctx.progress.text
 
 
 def test_a_failed_confirmation_lookup_commits_nothing(protocol, stream_case, monkeypatch):
@@ -127,6 +128,17 @@ def test_a_failed_confirmation_lookup_commits_nothing(protocol, stream_case, mon
     assert ctx.chunk_queue == [None]
 
 
+def test_a_fresh_session_start_is_saved_with_the_usage(protocol, stream_case):
+    """TASK-3394: a chat client's usage passes no usage event, so only the ending can stamp it."""
+    ctx, finalizer, *_ = stream_case
+    ctx.svc._resolve_turn_token_usage.side_effect = lambda _llm, explicit: explicit or {"input_tokens": 7}
+    ctx.auto_new = AutoNewDecision(0, 0, 0, 0, None, reason="idle_gap")
+    finalizer.finalize(prepared_messages=[])
+    usage = snapshot(protocol, ctx)["completion"]["token_usage"]
+    assert (usage["input_tokens"], usage["context_action"], usage["context_action_reason"]) == (
+        7, "auto_new", "idle_gap")
+
+
 def test_stream_stop_winner_is_the_only_history_and_publication_source(protocol, stream_case):
     ctx, finalizer, project, bump = stream_case
     winner = protocol.interrupt(
@@ -134,15 +146,15 @@ def test_stream_stop_winner_is_the_only_history_and_publication_source(protocol,
     ).snapshot
     finalizer.finalize(prepared_messages=[])
     assert snapshot(protocol, ctx) == winner
-    assert ctx.full_response_holder[0] == "Stop-owned partial"
-    assert ctx.cancelled_holder[0]
+    assert ctx.progress.text == "Stop-owned partial"
+    assert ctx.progress.cancelled
     bump.assert_not_called()
     project.assert_called_once()
 
 
 def test_stream_error_is_marked_in_the_saved_reply(protocol, stream_case):
     ctx, finalizer, *_ = stream_case
-    ctx.terminal_error_text = "backend failed"
+    ctx.progress.terminal_error_text = "backend failed"
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
     assert frozen["completion"]["status"] == "error"
@@ -160,8 +172,8 @@ def test_stream_error_is_marked_in_the_saved_reply(protocol, stream_case):
 ])
 def test_upstream_error_speech_retains_failure_marker_and_offsets(protocol, stream_case, partial):
     ctx, finalizer, *_ = stream_case
-    ctx.full_response_holder[0] = partial
-    ctx.terminal_error_text = "Backend unavailable."
+    ctx.progress.text = partial
+    ctx.progress.terminal_error_text = "Backend unavailable."
     ctx.tts_scrubber = StreamingTTSScrubber()
     prefix = ctx.tts_scrubber.feed(partial)
     finalizer.finalize(prepared_messages=[])
@@ -179,7 +191,7 @@ def test_upstream_error_speech_retains_failure_marker_and_offsets(protocol, stre
 
 def test_an_approval_that_could_not_be_saved_is_the_turns_reason(protocol, stream_case):
     ctx, finalizer, *_ = stream_case
-    ctx.approval_persist_failed_holder[0] = {"error": "approval DB unavailable"}
+    ctx.progress.approval_persist_failure = {"error": "approval DB unavailable"}
     finalizer.finalize(prepared_messages=[])
     completion = snapshot(protocol, ctx)["completion"]
     assert completion["end_reason"] == "approval_persist_failed"
@@ -189,8 +201,8 @@ def test_an_approval_that_could_not_be_saved_is_the_turns_reason(protocol, strea
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, cancelled):
     ctx, finalizer, *_ = stream_case
-    ctx.full_response_holder[0] = ""
-    ctx.cancelled_holder[0] = cancelled
+    ctx.progress.text = ""
+    ctx.progress.cancelled = cancelled
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
     assert frozen["response_text"] == ""
@@ -199,8 +211,8 @@ def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, can
 
 def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
     ctx, finalizer, *_ = stream_case
-    ctx.full_response_holder[0] = ""
-    ctx.empty_response = True
+    ctx.progress.text = ""
+    ctx.progress.empty_response = True
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
     assert frozen["completion"]["status"] == "error"
@@ -212,8 +224,8 @@ def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
 @pytest.mark.parametrize("reason", ["question", "approval"])
 def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reason):
     ctx, finalizer, project, _ = stream_case
-    ctx.full_response_holder[0] = ""
-    getattr(ctx, f"{reason}_id_holder")[0] = "deferred-id"
+    ctx.progress.text = ""
+    setattr(ctx.progress, f"{reason}_id", "deferred-id")
     ctx.svc._pending_question_store = SimpleNamespace(get=lambda _id: None)
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
@@ -226,7 +238,7 @@ def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reaso
 
 def test_a_question_that_was_not_saved_ends_the_turn_with_that_error(protocol, stream_case):
     ctx, finalizer, *_ = stream_case
-    ctx.question_save_failed = True
+    ctx.progress.question_save_failed = True
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
     assert frozen["completion"]["status"] == "error"
@@ -240,8 +252,8 @@ def test_a_question_that_was_not_saved_ends_the_turn_with_that_error(protocol, s
 ], ids=["moved", "already-there", "failed"])
 def test_textless_turn_ended_by_a_house_move_is_completed(protocol, stream_case, result, is_error, status):
     ctx, finalizer, *_ = stream_case
-    ctx.full_response_holder[0] = ""
-    ctx.tool_call_details_holder[:] = [{
+    ctx.progress.text = ""
+    ctx.progress.tool_calls[:] = [{
         "tool": "mcp__bawthub__self_house", "parameters": {"action": "move_in"}, "call_id": "call-1",
         "result": json.dumps({"result": json.dumps(result)}), "is_error": is_error,
     }]
@@ -294,8 +306,8 @@ def test_unbound_stream_failure_never_prepares_cached_usage_or_invents_history(p
     turn = insert_turn(protocol.engine, unbound=True)
     ctx.turn_log_id, ctx.terminal_history_session_id = turn, None
     ctx.terminal_follower = Mock(protocol=protocol, lease=protocol.claim(turn))
-    ctx.full_response_holder[0] = ""
-    ctx.terminal_error_text = "session bind failed"
+    ctx.progress.text = ""
+    ctx.progress.terminal_error_text = "session bind failed"
     ctx.svc._resolve_turn_token_usage.side_effect = AssertionError("no cached usage")
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
@@ -349,7 +361,7 @@ def test_a_leased_turn_still_compacts_and_writes_the_debug_log(protocol, stream_
     project.side_effect = lambda *args, **kwargs: order.saved()
     ctx.svc = svc
     # The loaded pool alone is under the threshold; this reply crosses it.
-    ctx.full_response_holder[0] = "word " * 400
+    ctx.progress.text = "word " * 400
     ctx.llm_bawt.history_manager = SimpleNamespace(
         messages=[], compaction=CompactionWindow(threshold=50, target=10))
     if stopped:
@@ -379,7 +391,7 @@ def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case):
     from llm_bawt.delivery.retry import restart_abort_cause
 
     ctx, finalizer, *_ = stream_case
-    ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN
+    ctx.progress.cancelled, ctx.progress.abort_cause = True, HOST_SHUTDOWN
     finalizer.finalize(prepared_messages=[])
     row = read(protocol.engine, ctx.turn_log_id)
     assert row.status == "aborted" and restart_abort_cause(row) == HOST_SHUTDOWN

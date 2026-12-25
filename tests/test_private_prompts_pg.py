@@ -17,7 +17,7 @@ from llm_bawt.sessions.private_prompts import (
     PLACEHOLDER, PROMPT_KEY, PrivatePromptLost, PrivatePromptStore,
 )
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
-from tests.test_turn_terminal_protocol import end_turn, start_run
+from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 SECRET = "the-private-words"

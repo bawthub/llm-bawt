@@ -36,6 +36,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from ..service_urls import DEFAULT_INTERNAL_URL, INTERNAL_URL_ENV
 from .middleware import PRE_AUTH_KEY, TURN_HEADER, Principal
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,6 @@ RESOURCE_ENV = "LLM_BAWT_MCP_OAUTH_RESOURCE"
 ISSUER_ENV = "LLM_BAWT_MCP_OAUTH_ISSUER"
 PRINCIPALS_ENV = "LLM_BAWT_MCP_OAUTH_PRINCIPALS"
 INTROSPECT_URL_ENV = "LLM_BAWT_MCP_OAUTH_INTROSPECT_URL"
-DEFAULT_INTERNAL_URL_ENV = "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL"
 INTROSPECT_PATH = "/internal/auth/mcp-introspect"
 METADATA_PREFIX = "/.well-known/oauth-protected-resource"
 # Authorization-server routes an OAuth client may try on the MCP host itself.
@@ -90,8 +90,8 @@ def load_config(environ=None) -> OAuthConfig | None:
         logger.error("MCP OAuth: %s and %s must both be plain http(s) URLs; OAuth stays off",
                      RESOURCE_ENV, ISSUER_ENV)
         return None
-    base = (env.get(INTROSPECT_URL_ENV) or env.get(DEFAULT_INTERNAL_URL_ENV)
-            or "http://frontend-prod:3002").strip().rstrip("/")
+    base = (env.get(INTROSPECT_URL_ENV) or env.get(INTERNAL_URL_ENV)
+            or DEFAULT_INTERNAL_URL).strip().rstrip("/")
     url = base if base.endswith(INTROSPECT_PATH) else base + INTROSPECT_PATH
     principals = frozenset(p.strip() for p in env.get(PRINCIPALS_ENV, "").split(",") if p.strip())
     if not urlsplit(issuer).path:

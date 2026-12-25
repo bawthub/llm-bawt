@@ -195,6 +195,11 @@ class VLLMClient(LLMClient):
                 "  3. Try reducing gpu_memory_utilization\n"
                 "  4. For quantized models, verify quantization format matches model"
             )
+            if "trust_remote_code" in str(e) and not engine_params["trust_remote_code"]:
+                self.console.print(
+                    "[yellow]This model needs Python code from its own repository. If you trust that "
+                    "repository, set trust_remote_code: true in the model's serving config.[/yellow]"
+                )
             logger.exception("vLLM model loading failed")
             raise
 

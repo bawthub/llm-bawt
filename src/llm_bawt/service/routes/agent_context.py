@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -68,7 +70,7 @@ def get_agent_context_health(
 
 @router.post("/v1/agent-context/reset", tags=["Agent Context"])
 async def reset_agent_context(body: ContextResetRequest):
-    service, bot, user_id, _backend, _ = _resolve(body.bot_id, body.user)
+    service, bot, user_id, _backend, _ = await asyncio.to_thread(_resolve, body.bot_id, body.user)
     from ..session_lifecycle.api import NewSessionAPI
     from ..session_lifecycle.intent import Continuity, Origin
 

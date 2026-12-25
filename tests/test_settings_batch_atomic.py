@@ -12,12 +12,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlalchemy import text
 
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.routes import settings as settings_routes
+from tests.support.stores import settings_store
 from llm_bawt.service.schemas import (
     RuntimeSettingBatchItem,
     RuntimeSettingBatchUpsertRequest,
@@ -30,10 +28,8 @@ LONG_KEY = "k" * 129
 
 @pytest.fixture
 def env(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
+    store = settings_store()
+    engine = store.engine
     # A real database error on one key, standing in for a constraint the
     # route cannot see in advance.
     with engine.begin() as conn:
@@ -41,9 +37,6 @@ def env(monkeypatch):
             "CREATE TRIGGER refuse_boom BEFORE INSERT ON runtime_settings "
             "WHEN NEW.key = 'boom' BEGIN SELECT RAISE(ABORT, 'boom refused'); END"
         ))
-    store = object.__new__(RuntimeSettingsStore)
-    store.config = None
-    store.engine = engine
     invalidated: list[tuple[str, ...]] = []
     service = ServiceStub(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
@@ -124,3 +117,27 @@ def test_failed_batch_does_not_invalidate_caches(env):
         ))
     assert env.invalidated == []
     assert env.store.get_scope_settings("bot", "examplebot") == {}
+
+
+@pytest.mark.parametrize("key, value", [
+    ("request_output_reserve", "4k"),
+    ("request_output_reserve", True),
+    ("history_scope", "sometimes"),
+])
+def test_a_setting_takes_only_its_own_type(env, key, value):
+    """Audit F143: a bad global number failed every chat bot's turns."""
+    with pytest.raises(HTTPException) as refused:
+        settings_routes.upsert_runtime_setting(RuntimeSettingUpsertRequest(
+            scope_type="global", key=key, value=value))
+    assert refused.value.status_code == 400
+    assert key not in _global(env)
+
+
+def test_a_setting_of_its_own_type_an_unset_one_and_an_unregistered_one_are_saved(env):
+    settings_routes.batch_upsert_runtime_settings(_batch(
+        {"scope_type": "global", "key": "request_output_reserve", "value": 8192},
+        {"scope_type": "global", "key": "history_scope", "value": None},
+        {"scope_type": "global", "key": "ui_color", "value": 7},
+    ))
+    saved = _global(env)
+    assert (saved["request_output_reserve"], saved["history_scope"], saved["ui_color"]) == (8192, None, 7)

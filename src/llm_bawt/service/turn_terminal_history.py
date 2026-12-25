@@ -8,6 +8,7 @@ from sqlalchemy import select
 from ..message_authorship import AuthorReference
 from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_protocol import FollowerFenceLost
+from ..statuses import TURN_UNSUCCESSFUL
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ def project_terminal_history(snapshot: dict, rows) -> None:
         completion = snapshot["completion"]
         if (snapshot.get("history_session_id") is not None
                 or completion.get("session_id") is not None
-                or completion.get("status") not in {"cancelled", "aborted", "timeout", "error"}
+                or completion.get("status") not in TURN_UNSUCCESSFUL
                 or snapshot.get("response_text") or snapshot.get("reasoning")
                 or snapshot.get("tool_context") or snapshot.get("attachments")
                 or snapshot.get("tts_tail")):

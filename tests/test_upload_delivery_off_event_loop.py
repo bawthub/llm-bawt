@@ -57,7 +57,8 @@ def _upload(monkeypatch, blocking):
     # target_bot is a truthy Query object, which TASK-3360's check refuses, and
     # an unpassed library would send the picture to the media library.
     return uploads.upload_asset(
-        _JsonRequest(), source="chat_upload", target_bot=None, library=False, x_entity_id="fixture-user", file=None)
+        _JsonRequest(), source="chat_upload", target_bot=None, library=False, made_by=None,
+        session_id=None, x_entity_id="fixture-user", turn_context=None, file=None)
 
 
 def test_upload_storage_write_keeps_loop_runnable(monkeypatch):

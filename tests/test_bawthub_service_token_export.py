@@ -26,6 +26,7 @@ from llm_bawt.bawthub_auth import (
 
 DERIVED = "fixture-derived-token-" + "e" * 42
 OVERRIDE = "fixture-override-token-0123456789"
+READER = os.getuid() + 1  # someone other than the app
 
 
 @pytest.fixture
@@ -92,8 +93,10 @@ def test_failed_replace_keeps_the_old_file_and_cleans_up(derived, target, monkey
 def test_chowns_to_the_reader_uid(derived, target, monkeypatch):
     calls = []
     monkeypatch.setattr(os, "chown", lambda path, uid, gid: calls.append((uid, gid)))
-    assert _export(target, **{EXPORT_UID_ENV: "1001"}) is ExportResult.WRITTEN
-    assert calls == [(1001, -1)]
+    assert _export(target, **{EXPORT_UID_ENV: str(READER)}) is ExportResult.WRITTEN
+    # Its new owner reads it, and so does the local-model bridge through the app's group.
+    assert calls == [(READER, os.getegid())]
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
 
 
 def test_reader_group_makes_the_export_0640_to_that_gid(derived, target, monkeypatch):

@@ -70,7 +70,11 @@ class PolicyUpsert(BaseModel):
     order_index: int | None = None
 
     def writable(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
+        # A sent null clears the two optional texts; for the rest it means "not given".
+        return {
+            k: v for k, v in self.model_dump(exclude_unset=True).items()
+            if v is not None or k in ("category", "approval_prompt")
+        }
 
 
 class ResolveRequest(BaseModel):
@@ -95,11 +99,20 @@ class ResolveRequest(BaseModel):
 # Policy CRUD
 # ---------------------------------------------------------------------------
 
+CODEX_NOT_COVERED = "This rule doesn't apply to bots that run on Codex."
+
+
+def _policy_view(row) -> dict[str, Any]:
+    """The rule as answered to callers; ``note`` is never part of the stored revision."""
+    covers_codex = (row.backend_scope or "*").strip().lower() in ("*", "codex")
+    return {**row.to_api(), "note": CODEX_NOT_COVERED if covers_codex else None}
+
+
 @router.get("/v1/tool-approval-policies", tags=["Approval Policies"])
 def list_policies():
     store = _store()
     rows = store.list_all()
-    return {"policies": [r.to_api() for r in rows], "total": len(rows)}
+    return {"policies": [_policy_view(r) for r in rows], "total": len(rows)}
 
 
 @router.get("/v1/tool-approval-policies/bundle", tags=["Approval Policies"])
@@ -124,7 +137,7 @@ def create_policy(body: PolicyUpsert):
         row = store.create(body.writable())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return row.to_api()
+    return _policy_view(row)
 
 
 @router.post("/v1/tool-approval-policies/seed-defaults", tags=["Approval Policies"], dependencies=_SERVICE)
@@ -226,7 +239,7 @@ def get_policy(policy_id: str):
     row = store.get(policy_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Policy '{policy_id}' not found")
-    return row.to_api()
+    return _policy_view(row)
 
 
 @router.patch("/v1/tool-approval-policies/{policy_id}", tags=["Approval Policies"], dependencies=_SERVICE)
@@ -238,7 +251,7 @@ def update_policy(policy_id: str, body: PolicyUpsert):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if row is None:
         raise HTTPException(status_code=404, detail=f"Policy '{policy_id}' not found")
-    return row.to_api()
+    return _policy_view(row)
 
 
 @router.delete("/v1/tool-approval-policies/{policy_id}", tags=["Approval Policies"], dependencies=_SERVICE)

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from threading import Lock
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
 
 from llm_bawt.service import dependencies
 from llm_bawt.service.background_service import BackgroundService
-from llm_bawt.service.routes import history
+from llm_bawt.service.routes import history, history_pages
 
 
 class FakeMemoryClient:
@@ -31,7 +32,8 @@ class FakeMemoryClient:
 
 
 @pytest.fixture(autouse=True)
-def reset_service():
+def reset_service(monkeypatch):
+    monkeypatch.setattr(history_pages, "get_media_generation_store", MagicMock())
     dependencies.set_service(None)
     yield
     dependencies.set_service(None)
@@ -40,6 +42,7 @@ def reset_service():
 def fake_service(client: FakeMemoryClient):
     service = BackgroundService.__new__(BackgroundService)
     service._default_bot = "nova"
+    service.config = None
     service._available_models = []
     service._bg_client_lock = Lock()
     service._llm_bawt_cache = {

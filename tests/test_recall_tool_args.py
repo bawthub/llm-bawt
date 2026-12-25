@@ -31,7 +31,8 @@ class Database:
         if self.error:
             raise self.error
         if statement == TERMS_SQL:
-            return [{"lexeme": term, "frequency": self.frequencies.get(term, 0.0), "calls": 1000.0}
+            return [{"lexeme": term, "frequency": self.frequencies.get(term, 0.0), "calls": 1000.0,
+                     "first_id": 1, "last_id": 1000}
                     for term in params["terms"]]
         return self.rows
 
@@ -117,7 +118,8 @@ async def test_nothing_to_search_for_reads_nothing_and_a_failure_is_not_no_match
 
 def test_rare_words_and_unlikely_pairs_select_and_common_words_are_bounded():
     def rows(**frequencies):
-        return [{"lexeme": lexeme, "frequency": frequency, "calls": 100_000.0}
+        return [{"lexeme": lexeme, "frequency": frequency, "calls": 100_000.0,
+                 "first_id": 1_000, "last_id": 201_000}
                 for lexeme, frequency in sorted(frequencies.items(), key=lambda item: item[1])]
     selection = ToolArgSource.selection(rows(gizmo=0.0, widget=0.01, relay=0.03, docker=0.4))
     assert selection["rare"] == "gizmo | (widget & relay)"
@@ -127,6 +129,12 @@ def test_rare_words_and_unlikely_pairs_select_and_common_words_are_bounded():
     # One word is always searched, however common.
     assert ToolArgSource.selection(rows(docker=0.4))["common"] == "docker"
     assert RARE_FREQUENCY > 0
+    # The newest calls come first: a quarter of them for rare words, and for common
+    # ones the part expected to hold enough matches (1500 of the 4% that match).
+    assert selection["rare_after"] == 151_000
+    assert selection["common_after"] == 126_000
+    # Too few calls to hold that many matches: all of them are "new".
+    assert ToolArgSource.selection([{**rows(widget=0.01)[0], "calls": 100.0}])["common_after"] == 1_000
 
 
 def test_the_window_opens_on_whole_words_only():

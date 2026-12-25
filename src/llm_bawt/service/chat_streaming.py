@@ -34,6 +34,7 @@ from ..delivery.turn_admission import (
     TargetBusy,
     turn_start_extensions,
 )
+from .turn_execution import TurnCancel
 from .turn_handle import TurnHandle
 from .turn_stream_context import TurnStreamContext
 from .turn_stream_worker import TurnStreamWorker
@@ -197,37 +198,12 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             return TurnHandle(model_alias, refusal=ValueError("No user message found in request"))
 
         chunk_queue: asyncio.Queue = asyncio.Queue()
-        full_response_holder = [""]  # Use list to allow mutation in nested function
         # TTS scrub decision — computed ONCE here (single source of truth via
         # should_scrub_for_tts), tracked on the turn, and shared by every
         # downstream consumer: the turn_start flag, the block-boundary scrubber
         # that emits `tts_delta` events, and the persisted `tts_scrubbed` column.
         tts_scrub = should_scrub_for_tts(llm_bawt.bot)
         tts_scrubber = StreamingTTSScrubber() if tts_scrub else None
-        reasoning_holder = [""]  # TASK-301: accumulated model reasoning, persisted display-only
-        animation_holder = [None]   # Populated by the embedding classifier (TASK-215)
-        tool_context_holder = [""]  # Store tool context from native tool calls
-        tool_call_details_holder: list[dict] = []
-        timing_holder = [0.0, 0.0]  # [start_time, end_time]
-        cancelled_holder = [False]  # Track if we were cancelled
-        token_usage_holder: list[dict | None] = [None]  # Captures upstream SDK token usage for turn_complete
-        # {asset_id, kind} refs for media the agent backend persisted during the
-        # turn (e.g. Playwright screenshots) — attached to the assistant reply.
-        agent_attachments_holder: list[dict] = []
-        # TASK-269: tool_use_id of an AskUserQuestion the agent deferred this
-        # turn.  Set when an await_tool_result chunk arrives; consumed at turn
-        # completion to mark end_reason="question" + question_id on the turn log
-        # and in the turn_complete event so the UI renders a QuestionMessage.
-        question_id_holder: list[str | None] = [None]
-        # TASK-292: request_id of an approval-gated tool call deferred this turn.
-        # Set when an approval_required chunk arrives; consumed at turn
-        # completion to mark end_reason="approval" so the UI keeps the card.
-        approval_id_holder: list[str | None] = [None]
-        # TASK-306 Section A: structured failure when a gated tool's approval
-        # row could NOT be durably committed. When set, the turn ends honestly
-        # (end_reason="approval_persist_failed") and the user is told the gate
-        # did not reach them — never a silent success.
-        approval_persist_failed_holder: list[dict | None] = [None]
 
         # Capture the event loop before entering the thread
         loop = asyncio.get_running_loop()
@@ -240,7 +216,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         # Admission must succeed before _start_generation cancels the prior
         # chat generation. Agent turns use independent execution handles.
-        cancel_event = threading.Event()
+        cancel_event = TurnCancel()
         done_event = threading.Event()
 
         # Abort routing retains the ordinary per-bot/user bridge key; explicit
@@ -383,6 +359,14 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         if not is_agent_backend:
             from .session_lifecycle.execution import NewSessionExecution
 
+            # TASK-4160: stop the reply this message cuts off, and wait for it
+            # to be saved, before anything reads history. Read earlier, the
+            # history lacks that reply: the model sees its question unanswered
+            # and answers it again, and /new summarizes without it.
+            cancel_event, done_event = await self._start_generation(
+                bot_id, cancel_event=cancel_event, done_event=done_event,
+            )
+            llm_bawt.invalidate_history_cache()
             chat_reset = await run_in_thread(
                 NewSessionExecution.prepare_chat,
                 self, llm_bawt, request, bot_id=bot_id,
@@ -392,9 +376,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 # Bind history AND the terminal UI event to the exact keyed
                 # successor, not an active thread selected on a later turn.
                 request = request.model_copy(update={"session_id": chat_reset.session_id})
-            cancel_event, done_event = await self._start_generation(
-                bot_id, cancel_event=cancel_event, done_event=done_event,
-            )
 
         task_turn_capability: str | None = None
         bridge_reset_action: str | None = None
@@ -516,15 +497,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             except Exception as _link_err:
                 log.debug("set_answered_turn failed for %s: %s", answered_question_id, _link_err)
 
-        # Capture Redis subscriber for direct publish from the background
-        # thread — ensures tool events (and turn_complete) reach Redis even
-        # if the SSE generator is cancelled (client disconnect / page refresh).
-        _redis_sub = self._redis_subscriber
-
-        _approval_handled: set[str] = set()
-        _await_handled: set[str] = set()
-        _upstream_model = [None]  # Actual model reported by agent backend
-        _tool_event_coordinator = ToolEventCoordinator(self._turn_log_store.engine)
         _turn_ctx = TurnStreamContext(
             svc=self,
             request=request,
@@ -555,29 +527,15 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             cancel_event=cancel_event,
             done_event=done_event,
             chunk_queue=chunk_queue,
-            tts_scrub=tts_scrub,
             tts_scrubber=tts_scrubber,
-            full_response_holder=full_response_holder,
-            reasoning_holder=reasoning_holder,
-            animation_holder=animation_holder,
-            tool_context_holder=tool_context_holder,
-            tool_call_details_holder=tool_call_details_holder,
-            timing_holder=timing_holder,
-            cancelled_holder=cancelled_holder,
-            token_usage_holder=token_usage_holder,
-            agent_attachments_holder=agent_attachments_holder,
-            question_id_holder=question_id_holder,
-            approval_id_holder=approval_id_holder,
-            approval_persist_failed_holder=approval_persist_failed_holder,
-            _redis_sub=_redis_sub,
-            _tool_event_coordinator=_tool_event_coordinator,
-            _approval_handled=_approval_handled,
-            _await_handled=_await_handled,
-            _upstream_model=_upstream_model,
+            # The worker thread publishes to Redis itself, so tool events and
+            # turn_complete arrive even when the reader has disconnected.
+            redis_sub=getattr(self, "_redis_subscriber", None),
+            tool_event_coordinator=ToolEventCoordinator(self._turn_log_store.engine),
+            execution=terminal_scope.follower.execution,
             terminal_follower=terminal_scope.follower,
             terminal_history_session_id=session_id,
         )
-        _turn_ctx.execution = terminal_scope.follower.execution
         _turn_worker = TurnStreamWorker(_turn_ctx)
 
         # Announce turn kickoff to the unified SSE stream BEFORE the worker

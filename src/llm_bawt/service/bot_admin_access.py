@@ -103,6 +103,7 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", "/v1/memory/forget", scope="bot", user_in="body"),
     _rule("POST", "/v1/memory/restore", scope="bot", user_in="query"),
     _rule("PATCH DELETE", f"/v1/memory/companion/moments/{SEG}", scope="bot"),
+    _rule("POST", f"/v1/memory/companion/(?:update|moments/{SEG}/restore)", scope="bot"),
     _rule("POST", "/v1/history/summarize(?:/rebuild)?", scope="bot"),
     _rule("DELETE", f"/v1/history/summary/{SEG}", scope="bot"),
     _rule("POST", f"/v1/turn-logs/(?P<turn>{SEG})/wipe", scope="turn"),

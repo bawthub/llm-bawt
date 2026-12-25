@@ -86,11 +86,11 @@ def test_idle_private_home_is_swept(homes, monkeypatch):
 
 
 def test_private_session_field_round_trips_to_the_claude_send_request():
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     base = {"request_id": "r", "session_key": "bot:u", "bot_id": "bot", "message": "hi", "model": "m"}
-    assert SendRequest.from_fields(base).private_session is None
-    assert SendRequest.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
+    assert ChatSendCommand.from_fields(base).private_session is None
+    assert ChatSendCommand.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
 
 
 def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch, tmp_path):
@@ -195,3 +195,27 @@ def test_private_attachments_live_in_the_home_and_go_with_it(homes):
     assert saved.read_bytes() == b"x" and str(saved) in note
     ph.end("claude", "bot", "priv-1")
     assert not home.exists()
+
+
+def test_a_private_sessions_seeded_history_stays_in_its_home(homes):
+    """Audit F138: the seed went to the bot's normal home, where nothing deletes
+    it and the private turn can't resume it, and readers never looked here."""
+    from agent_bridge.continuity import SeedFraming
+    from claude_code_bridge._bridge_helpers import _session_transcript_path
+    from claude_code_bridge.session_ops import ClaudeSessionMixin
+
+    class Bridge(ClaudeSessionMixin):
+        _cwd = "/work"
+
+    normal = Path.home() / ".claude" / "projects"
+    history = [{"role": "user", "content": "a secret"}]
+    framing = SeedFraming(briefing="{context}", ack="ok")
+    path = Bridge()._write_seed_transcript(
+        "sid-1", history, framing, ph.session_home("claude", "bot", "priv-1"))
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+
+    assert path == home / "projects" / "-work" / "sid-1.jsonl"
+    assert _session_transcript_path("sid-1") == path
+    assert not normal.exists()
+    ph.end("claude", "bot", "priv-1")
+    assert _session_transcript_path("sid-1") is None

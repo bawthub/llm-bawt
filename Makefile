@@ -118,7 +118,7 @@ check-uv: ## Verify uv is installed
 
 .PHONY: dev dev-llama
 
-dev: check-uv ## [uv] Sync .venv with all extras (dev, mcp, service, search, memory, hf, tui)
+dev: check-uv ## [uv] Sync .venv with all extras (dev, mcp, service, search, memory, hf)
 	@echo "$(BLUE)Syncing .venv with all extras...$(NC)"
 	uv sync --frozen --inexact --extra dev --extra mcp --extra service --extra search --extra memory --extra huggingface
 	@echo "$(GREEN)✓ .venv synced$(NC)"
@@ -294,11 +294,11 @@ endif  # not Windows
 # DEV TOOLS
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-.PHONY: lint format typecheck test test-cov test-integration test-pg-acceptance test-all test-offline contract-guard test-offline-integration test-sdk-probe test-profile test-target test-snapshot test-stress test-timing-report test-sweep gate gate-receipt test-service test-paid
+.PHONY: lint format test test-cov test-integration test-pg-acceptance test-all test-offline contract-guard test-offline-integration test-sdk-probe test-profile test-target test-rules test-snapshot test-stress test-timing-report test-sweep gate gate-receipt test-service test-paid
 
 # Every scenario enters the same locked runner; CI calls these targets too.
 # Dev tools share that locked, isolated env: the shared .venv has no dev extra
-# (no ruff/mypy) and must not be re-synced from a target (TASK-1666).
+# (no ruff) and must not be re-synced from a target (TASK-1666).
 DEV_ENV := uv run --isolated --frozen --extra dev --extra service --extra mcp --extra search --extra memory
 TEST_RUNNER := python3 -m scripts.heavy_guard runner -- $(DEV_ENV) python -m scripts.test_suite
 
@@ -307,9 +307,6 @@ lint: ## Lint with ruff
 
 format: ## Format with ruff
 	$(DEV_ENV) ruff format src/
-
-typecheck: ## Type-check with mypy
-	python3 -m scripts.heavy_guard full -- $(DEV_ENV) mypy src/
 
 test: ## Fast hermetic unit suite; enforce setup+call+teardown <1s
 	$(TEST_RUNNER) unit
@@ -347,6 +344,9 @@ test-target: ## Safe explicit nodes, e.g. make test-target NODES=tests/test_ops_
 test-focused: ## Explicit nodes in a disposable test container (the llm-bawt.test-run focused suite)
 	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES)
 
+test-rules: ## Tests that read the whole repo, which any change can break (the focused suite's "rules" job)
+	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) rules
+
 # Gate exactly BASE + patches in a throwaway worktree outside ~/dev (TASK-1137).
 # PATCHES="/abs/one.patch ..." applies patch files in order.
 SNAPSHOT_SUITE := $(if $(SUITE),$(SUITE),$(if $(NODES),target,offline))
@@ -356,7 +356,7 @@ test-snapshot: ## Gate BASE + patches in a throwaway worktree: make test-snapsho
 		$(foreach p,$(PATCHES),--patch '$(p)') \
 		$(foreach n,$(NODES),--node '$(n)')
 
-# Optional diagnostic, not a SHIP gate (TASK-1457): 2 pinned CPUs, CI's workers and time budgets.
+# Optional diagnostic, not a SHIP gate (TASK-1457): 2 pinned CPUs, CI's workers.
 test-stress: ## Diagnostic: changed tests REPEAT (10) times as CI runs them: make test-stress [STRESS_BASE=origin/master] [FILES=...]
 	$(TEST_RUNNER) stress $(if $(STRESS_BASE),--stress-base '$(STRESS_BASE)') \
 		$(if $(REPEAT),--repeat '$(REPEAT)') $(FILES)
@@ -403,7 +403,7 @@ migrate-schema-snapshot: ## Regenerate migrations/baseline_schema.sql (PGHOST/PG
 .PHONY: clean clean-all
 
 clean: ## Remove build artifacts and caches
-	$(RM_RF) dist build *.egg-info .pytest_cache .mypy_cache .ruff_cache
+	$(RM_RF) dist build *.egg-info .pytest_cache .ruff_cache
 ifeq ($(DETECTED_OS),Windows)
 	-for /d /r . %%d in (__pycache__) do @if exist "%%d" rmdir /s /q "%%d"
 else

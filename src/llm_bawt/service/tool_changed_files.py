@@ -9,6 +9,7 @@ from agent_bridge.changed_files import is_file_modifying_tool
 from .changed_files.identity import WorkspaceIdentityResolver
 from .changed_files.summary import turn_summary
 from .changed_files.store import ChangedFileInput, ChangedFilesStore, decode_file_changes
+from ..sessions.persistence import persistence_for_turn
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,10 @@ class ToolChangedFilesCoordinator:
         source_id = event.get("tool_use_id") or event.get("call_id")
         if source_id:
             files[0].source_tool_call_ids = [str(source_id)]
-        saved = self.store.save_turn_files(
+        # The rows and diffs hold whole file texts, so a private turn saves none
+        # and its chat has no changed-files list (TASK-4167).
+        saved = persistence_for_turn(str(turn_id)).record(
+            self.store.save_turn_files,
             turn_id=str(turn_id),
             bot_id=event.get("bot_id"),
             user_id=event.get("user_id"),

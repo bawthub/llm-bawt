@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 from llm_bawt.memory.history import Message
+from tests.support.turn_context import stream_request, turn_context
 
 
 def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
@@ -33,28 +34,11 @@ def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
     monkeypatch.setattr("llm_bawt.service.turn_stream_worker.TurnUsageCoordinator", Mock())
     monkeypatch.setattr("llm_bawt.service.turn_stream_worker.put_queue_item_threadsafe", Mock())
     monkeypatch.setattr("llm_bawt.service.turn_stream_worker.TurnStreamFinalizer.finalize", Mock())
-    ctx = SimpleNamespace(
-        svc=service, _redis_sub=None, _upstream_model=[None],
-        agent_attachments_holder=[], animation_holder=[None], approval_id_holder=[None],
-        approval_persist_failed_holder=[False], assistant_message_id=None,
-        attachments_to_persist=[], bot_id="codex", cancel_event=Event(),
-        cancelled_holder=[False], chunk_queue=None, done_event=Event(),
-        full_response_holder=[""], inject_seed_messages=[], is_agent_backend=True,
-        llm_bawt=llm_bawt, loop=None, media_store=None, model_alias="fixture",
-        question_id_holder=[None], reasoning_holder=[""],
-        request=SimpleNamespace(client_system_context=None, ha_mode=False,
-                                include_summaries=True, tts_mode=False,
-                                inject_user_prefix=False, session_id=None,
-                                animations=None, avatar_visible=False,
-                                inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None),
-        timing_holder=[0, 0], token_usage_holder=[None], tool_call_details_holder=[],
-        tool_context_holder=[""], trigger_message_id=None, tts_scrub=None,
-        tts_scrubber=None, turn_log_id="turn", user_attachments=[],
-        user_author=None, user_id="operator", user_prompt="/new",
-        thread_binding={"thread_session_id": "new-thread"},
-        bridge_reset_action="reset_only", bridge_prompt=None, chat_reset=None,
-        task_turn_capability=None, execution=None, terminal_follower=Mock(),
-        terminal_history_session_id="new-thread",
+    ctx = turn_context(
+        svc=service, llm_bawt=llm_bawt, request=stream_request(include_summaries=True, animations=None),
+        inject_seed_messages=[], user_prompt="/new", bridge_reset_action="reset_only",
+        thread_binding={"thread_session_id": "new-thread"}, terminal_history_session_id="new-thread",
+        terminal_follower=Mock(),
     )
     TurnStreamWorker(ctx)._stream_to_queue()
     assert captured["inject_messages"] == []

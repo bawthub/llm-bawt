@@ -16,7 +16,7 @@ from llm_bawt.service.turn_quota_snapshot import (
     record_turn_quota,
 )
 from llm_bawt.service.usage.canonical import STATUS_OK, ProviderUsage, UsageBalance, UsageLimit
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 PATH = "test-path"
 USAGE = {"input_tokens": 10, "output_tokens": 5, "access_path": {"key": PATH}}
@@ -51,9 +51,7 @@ def _store():
     engine = create_engine("sqlite://")
     from llm_bawt.sessions.tool_call_store import ToolCallRecord
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__])
-    store = TurnLogStore.__new__(TurnLogStore)
-    store.engine = engine
-    store.config = SimpleNamespace(model_catalog=None)
+    store = TurnLogStore.on_engine(engine, SimpleNamespace(model_catalog=None))
     return store
 
 

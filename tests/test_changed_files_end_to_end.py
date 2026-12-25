@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import pytest
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from agent_bridge.changed_files import ToolChangedFileCapture
 from llm_bawt.service.changed_files.summary import _net_zero_chain, turn_summary
@@ -14,6 +15,7 @@ from llm_bawt.service.changed_files.store import (
 )
 from llm_bawt.service.changed_files.identity import WorkspaceIdentityResolver
 from llm_bawt.service.tool_changed_files import ToolChangedFilesCoordinator
+from llm_bawt.sessions.persistence import EphemeralSink, bind_turn
 
 
 class StubResolver:
@@ -134,6 +136,21 @@ def test_overlapping_turns_keep_only_their_declared_files(tmp_path: Path, coordi
     assert [f["path"] for f in turn_summary(coordinator.store, "turn-b")["files"]] == [str(b)]
 
 
+def test_a_private_turn_saves_nothing_of_the_files_it_edits(tmp_path: Path, coordinator):
+    private, ordinary = f"turn-{uuid.uuid4().hex}", f"turn-{uuid.uuid4().hex}"
+    bind_turn(private, EphemeralSink("private-session"))
+    path = tmp_path / "notes.txt"
+    for turn_id in (private, ordinary):
+        path.write_text("before\n")
+        capture = ToolChangedFileCapture(cwd=tmp_path)
+        call = {"request_id": turn_id, "tool_use_id": "t", "tool_name": "Edit"}
+        capture.start(**call, arguments={"file_path": str(path)})
+        path.write_text("hush-marker\n")
+        saved = coordinator.persist(_event(turn_id, capture.finish(**call)))
+        diffs = [p for p in (tmp_path / "diffs").rglob("*") if p.is_file()]
+        assert (saved is None, _rows(coordinator, turn_id) == [], diffs == []) == ((turn_id == private,) * 3)
+
+
 def test_metadata_fallback_uses_completed_tool_arguments(coordinator):
     persisted = coordinator.persist({
         "turn_id": "turn-meta",
@@ -220,8 +237,6 @@ def _event(turn: str, finished=None, path: Path | None = None) -> dict:
 
 
 def _rows(coordinator, turn: str) -> list[TurnChangedFile]:
-    from sqlmodel import Session, select
-
     with Session(coordinator.store.engine) as session:
         return list(session.exec(select(TurnChangedFile).where(TurnChangedFile.turn_id == turn)))
 
