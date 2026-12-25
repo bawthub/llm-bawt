@@ -234,6 +234,35 @@ def test_summaries_opened_into_messages_still_leave_the_summary_count(monkeypatc
         f"s{i}" for i in range(20 - opened - 3, 20 - opened)]
 
 
+@pytest.mark.parametrize("session_id", [None, "a-thread"])
+@pytest.mark.parametrize("stored, kept", [(400, 3), (30, 0)])
+def test_brief_summaries_read_further_back_when_opening_uses_them_up(monkeypatch, session_id, stored, kept):
+    monkeypatch.setitem(SETTINGS, "history_tokens", 4000)
+    bawt, backend = _bawt()
+    summaries = [Message(role="summary", content=f"summary {i}", timestamp=float(i), db_id=f"s{i}")
+                 for i in range(stored)]
+    limits = []
+
+    def newest(*, summary_limit, **_kw):
+        limits.append(summary_limit)
+        return summaries[-summary_limit:] + backend.rows[1:]
+
+    backend.get_context_window = backend.load_session_scoped = newest
+    backend.get_messages_for_summary = lambda key: [
+        Message(role=role, content="word " * 13, timestamp=float(key[1:]), db_id=f"{key}-{role}")
+        for role in ("user", "assistant")]
+
+    seed = build_context_seed("bot", None, _service(), llm_bawt=bawt, session_id=session_id)
+
+    ids = [m["source_id"] for m in seed["messages"]]
+    opened = sum(i.endswith("-user") for i in ids)
+    assert opened > 43 if kept else opened == stored
+    assert [i for i in ids if i in {s.db_id for s in summaries}] == [
+        f"s{i}" for i in range(stored - opened - kept, stored - opened)]
+    # A pool that ran out is not read again.
+    assert limits == ([43, 172] if kept else [43])
+
+
 def test_chat_bot_seed_preview_keeps_the_full_pool():
     # Codex finding 3: previewing a chat bot's seed must not replace its
     # shared cache with a seed-only slice.

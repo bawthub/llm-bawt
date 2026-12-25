@@ -7,6 +7,7 @@ import logging
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Callable, Any
 
 from ..clients.base import LLMClient
@@ -111,6 +112,8 @@ class HistoryManager:
         # TASK-2999: what bounded the last assembly, for the seed preview.
         self.last_assembly: dict | None = None
         self._summary_source_cache: dict[str, list] = {}
+        # The last read's summary limit and how to repeat it; None when it had none.
+        self._more_summaries: tuple[int, Callable[..., list]] | None = None
         # The explicitly opened thread the pool came from, and its fork point.
         self._loaded_thread: tuple[str | None, dict | None] = (None, None)
 
@@ -158,9 +161,21 @@ class HistoryManager:
 
     def _read_messages(
         self, *, since_minutes: int | None, session_id: str | None,
-        window: tuple[int, int] | None, fork_from: dict | None,
+        window: tuple[int, int] | None, fork_from: dict | None, summary_limit: int | None = None,
     ) -> list:
-        """The rows :meth:`load_history` asks the database for; raises on failure."""
+        """The rows :meth:`load_history` asks the database for; raises on failure.
+
+        ``summary_limit`` replaces the usual one. ``_more_summaries`` is left
+        set when the read was limited, to repeat it with a larger one.
+        """
+        self._more_summaries = None
+
+        def limited(limit: int) -> int:
+            self._more_summaries = (limit, partial(
+                self._read_messages, since_minutes=since_minutes, session_id=session_id,
+                window=window, fork_from=fork_from))
+            return limit
+
         backend = self._db_backend
         # TASK-284 (reverted design): session threads are PROVENANCE METADATA
         # ONLY — a queryable session_id for restoring a conversation, never a
@@ -189,16 +204,18 @@ class HistoryManager:
                     return forked
             return backend.load_session_scoped(
                 since_minutes=since_minutes, session_id=session_id,
-                user_id=self.user_id, summary_limit=self._summary_limit(),
+                user_id=self.user_id,
+                summary_limit=limited(self._summary_limit() if summary_limit is None else summary_limit),
             )
         if window and window[0] > 0 and since_minutes is None:
             try:
                 return backend.get_context_window(
                     token_budget=int(window[0]),
-                    summary_limit=max(0, int(window[1])),
+                    summary_limit=limited(max(0, int(window[1])) if summary_limit is None else summary_limit),
                     user_id=self.user_id,
                 )
             except Exception as e:  # noqa: BLE001 - optimization only
+                self._more_summaries = None
                 logger.warning(
                     "Bounded history read failed for bot=%s user=%s; "
                     "using the full read: %s", self.bot_id, self.user_id, e,
@@ -350,6 +367,21 @@ class HistoryManager:
             )
         return cache[summary_id]
 
+    def _load_older_summaries(self) -> bool:
+        """Add summaries older than a limited read returned; False when there are none."""
+        limit, read = self._more_summaries or (0, None)
+        loaded = {m.db_id for m in self.messages if m.role == "summary"}
+        if read is None or limit <= 0 or len(loaded) < limit:
+            return False
+        try:
+            rows = read(summary_limit=limit * 4)
+        except Exception as e:  # noqa: BLE001 - what is loaded still makes a context
+            logger.warning("Older summaries could not be read for bot=%s: %s", self.bot_id, e)
+            return False
+        older = [m for m in rows if m.role == "summary" and m.db_id not in loaded]
+        self.messages[:0] = older
+        return bool(older)
+
     def _dreams(self) -> list:
         """This bot's dreams with this user that belong to the loaded pool (TASK-4061).
 
@@ -419,31 +451,38 @@ class HistoryManager:
             seed = (seed_size, float(seed_anchor or time.time()))
         if inline:
             self.compaction = compaction
-        payload = select_context(
-            self.messages,
-            limits=ContextLimits(
-                history_tokens=int(self._setting("history_tokens")),
-                max_age_hours=int(self._setting("history_max_age_hours")),
-                summary_count=int(self._setting("summary_count")),
-                compact_summaries=bool(self._setting("compact_context")),
-            ),
-            default_system=lambda: system_message(self.config),
-            max_tokens=max_tokens,
-            inline=inline,
-            include_history=include_history,
-            include_summaries=include_summaries,
-            session_id=session_id,
-            compaction=compaction,
-            seed=None if seed is None else SeedWindow(
-                *seed, ceiling=self._seed_ceiling(max_tokens, compaction),
-            ),
-            read_source=(
-                self._summary_source
-                if callable(getattr(self._db_backend, "get_messages_for_summary", None)) else None
-            ),
-            dreams=self._dreams(),
-            bot_id=self.bot_id,
+        limits = ContextLimits(
+            history_tokens=int(self._setting("history_tokens")),
+            max_age_hours=int(self._setting("history_max_age_hours")),
+            summary_count=int(self._setting("summary_count")),
+            compact_summaries=bool(self._setting("compact_context")),
         )
+        while True:
+            payload = select_context(
+                self.messages,
+                limits=limits,
+                default_system=lambda: system_message(self.config),
+                max_tokens=max_tokens,
+                inline=inline,
+                include_history=include_history,
+                include_summaries=include_summaries,
+                session_id=session_id,
+                compaction=compaction,
+                seed=None if seed is None else SeedWindow(
+                    *seed, ceiling=self._seed_ceiling(max_tokens, compaction),
+                ),
+                read_source=(
+                    self._summary_source
+                    if callable(getattr(self._db_backend, "get_messages_for_summary", None)) else None
+                ),
+                dreams=self._dreams(),
+                bot_id=self.bot_id,
+            )
+            # Opening summaries into messages can use up a limited read. Read
+            # further back until summary_count remain or there are no more.
+            left = (payload.assembly or {}).get("summaries_available")
+            if left is None or left >= max(1, limits.summary_count) or not self._load_older_summaries():
+                break
         self.last_assembly = payload.assembly
         return payload
 

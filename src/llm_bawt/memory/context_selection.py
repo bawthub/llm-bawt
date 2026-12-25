@@ -139,12 +139,13 @@ def raw_history_cap(budget: int, history_tokens: int) -> int:
     return budget if history_tokens <= 0 else min(history_tokens, budget)
 
 
-# Fewer tokens than the messages behind a summary normally hold.
+# Fewer tokens than the messages behind a summary normally hold. When they hold
+# less, HistoryManager reads further back.
 _SUMMARY_SOURCE_TOKENS = 100
 
 
 def summary_read_limit(summary_count: int, raw_cap: int) -> int:
-    """How many of the newest summaries a bounded read must return.
+    """How many of the newest summaries a bounded read should return.
 
     The newest summaries are opened back into their messages while those fit
     ``raw_cap``, and ``summary_count`` counts only the ones left (TASK-2999).
