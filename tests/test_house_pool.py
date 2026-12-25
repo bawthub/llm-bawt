@@ -158,7 +158,8 @@ def test_mansion_parent_supplies_identical_session_paths():
     assert "${HOME}/dev:/home/bridge/dev" in parent["volumes"]
     assert "${HOME}/dev:${HOME}/dev" in parent["volumes"]
     assert "${HOME}/.config/claude-code-bridge:/home/bridge/.claude" in parent["volumes"]
-    assert "${HOME}/.config/claude-code-bridge/.claude.json:/home/bridge/.claude.json" in parent["volumes"]
+    state = next(v for v in parent["volumes"] if isinstance(v, dict) and v["target"] == "/home/bridge/.claude.json")
+    assert state["source"] == "${HOME}/.config/claude-code-bridge/.claude.json"
 
 
 def test_effective_dev_account_mount_preserved(config):

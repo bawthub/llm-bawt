@@ -91,6 +91,10 @@ services:
       - LLM_BAWT_WORKSPACE_BRIDGE_URL=${LLM_BAWT_WORKSPACE_BRIDGE_URL:-http://claude-code-bridge:8681}
       # TASK-701/793: trusted current-turn MCP tools write through BawtHub's
       # container-only association API, sending the BawtHub service bearer.
+      - LLM_BAWT_TASK_API_URL=${LLM_BAWT_TASK_API_URL:-http://frontend-prod:3000}
+      - LLM_BAWT_APP_BASE_URL=${LLM_BAWT_APP_BASE_URL:-http://localhost:8642}
+      # Seconds to reuse provider usage readings (docs/usage-endpoint.md).
+      - LLM_BAWT_USAGE_CACHE_TTL=${LLM_BAWT_USAGE_CACHE_TTL:-120}
       - BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL=${BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL:-http://frontend-prod:3002}
       # TASK-1485: browser_check_session mints a short non-admin session on
       # one BawtHub frontend (its internal port, service bearer) for bots'
@@ -169,7 +173,6 @@ services:
       - LLM_BAWT_SERVICE_HOST
       - LLM_BAWT_SERVICE_PORT
       - SERVICE_PORT
-      - LLM_BAWT_HISTORY_DURATION_SECONDS
       - LLM_BAWT_HISTORY_RELOAD_TTL_SECONDS
       - LLM_BAWT_MODEL_CACHE_DIR
       - LLM_BAWT_LLAMA_CPP_N_CTX
@@ -470,7 +473,13 @@ services:
       # Keep the existing SDK cwd/mount; Codex remains excluded from this pilot.
       - ${HOME}/dev:${HOME}/dev
       - ${HOME}/.config/claude-code-bridge:/home/bridge/.claude
-      - ${HOME}/.config/claude-code-bridge/.claude.json:/home/bridge/.claude.json
+      # The two single files refuse to start when missing; the short form would
+      # make a directory in their place.
+      - type: bind
+        source: ${HOME}/.config/claude-code-bridge/.claude.json
+        target: /home/bridge/.claude.json
+        bind:
+          create_host_path: false
       # TASK-636: credential bind mount REMOVED — the bridge fetches tokens
       # from the app's broker endpoint (DB-backed, encrypted at rest).
       # Bridge SSH identity. By default the bridge generates its own key in this
@@ -479,7 +488,12 @@ services:
       # (provider-connect credential helper). BRIDGE_SSH_DIR mounts an existing
       # directory instead, read-only: every bot can read the keys in it.
       - ${BRIDGE_SSH_DIR:-bridge-ssh}:/home/bridge/.ssh${BRIDGE_SSH_DIR:+:ro}
-      - ${HOME}/.config/claude-code-bridge/ssh_config:/etc/ssh/ssh_config:ro
+      - type: bind
+        source: ${HOME}/.config/claude-code-bridge/ssh_config
+        target: /etc/ssh/ssh_config
+        read_only: true
+        bind:
+          create_host_path: false
       # TASK-636: codex auth.json bind mount REMOVED — the proxy adapter
       # resolves tokens via the broker endpoint (DB-backed, encrypted at rest).
       # Shared agent scripts (bw-secret etc.) — live, no rebuild needed
