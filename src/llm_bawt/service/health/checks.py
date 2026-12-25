@@ -41,6 +41,9 @@ _RANK = {OK: 0, DEGRADED: 1, DOWN: 2}
 # A queued job with no preflight error should be claimed within a few
 # reconciler ticks (default 5s); an active job is re-reconciled every tick.
 QUEUED_STALE_SECONDS = 120
+# How long a queued job's own note of what it waits for counts as normal. The
+# note isn't renewed, so a stopped reconciler would leave it standing.
+QUEUED_PROGRESS_SECONDS = 3600
 ACTIVE_UNRECONCILED_SECONDS = 120
 # An approved ops_run is admitted within a tick or two. The reconciler cannot
 # report its own absence, so the app watches the oldest unadmitted approval.
@@ -118,13 +121,23 @@ def _operation_cap(store, job) -> tuple[int, int] | None:
     return (len(holders), cap) if cap is not None and len(holders) >= cap else None
 
 
+def _progress_detail(job) -> str | None:
+    """What a queued job says it is waiting for, if it does."""
+    try:
+        progress = json.loads(getattr(job, "progress_json", None) or "{}")
+    except ValueError:
+        return None
+    return (progress.get("detail") or None) if isinstance(progress, dict) else None
+
+
 def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operation_cap) -> dict:
     """Jobs the pipeline should have moved but has not.
 
     blocked  = QUEUED with a preflight error (operator must fix prerequisites)
     stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS while it
                could run: its operation is below its own cap (TASK-3824).
-               Otherwise it is only waiting.
+               Otherwise it is only waiting, as is a job that says what it
+               waits for (an image download, a live call).
     stranded = active but not reconciled recently (reconciler not running)
 
     Jobs of one operation with the same problem share one line.
@@ -156,6 +169,10 @@ def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operat
         waiting = "1 job waiting its turn" if len(caps) == 1 else f"{len(caps)} jobs waiting their turn"
         problems.append(f"{slug}: {waiting}, {running} of {limit} running")
     for job in free:
+        waiting_for = _progress_detail(job)
+        if waiting_for and (_age_seconds(job.submitted_at, now) or 0) <= QUEUED_PROGRESS_SECONDS:
+            problems.append(f"{job.operation_slug}: {waiting_for}")
+            continue
         status = max(status, DEGRADED, key=_RANK.__getitem__)
         problems.append(f"{job.operation_slug} queued but unclaimed")
     for state in (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING):

@@ -111,6 +111,20 @@ def test_queue_stale_is_degraded():
     assert row["status"] == DEGRADED and row["reason"] == "a queued but unclaimed"
 
 
+def test_a_queued_job_that_says_what_it_waits_for_is_ok_for_an_hour():
+    def check(age, progress):
+        job = _job("a", submitted=age)
+        job.progress_json = progress
+        return check_ops_queue(_store({JOB_QUEUED: [job]}), NOW)
+
+    note = '{"state": "waiting", "detail": "downloading the image"}'
+    row = check(600, note)
+    assert row["status"] == OK and row["reason"] == "a: downloading the image"
+    for age, progress in ((4000, note), (600, None), (600, "{}"), (600, "not json")):
+        row = check(age, progress)
+        assert row["status"] == DEGRADED and row["reason"] == "a queued but unclaimed"
+
+
 def test_queue_at_operation_cap_is_waiting_but_a_free_slot_is_degraded():
     """TASK-3824, on real rows: the claim's own cap rule decides."""
     import json
