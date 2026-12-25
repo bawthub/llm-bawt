@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.retrieval.query import (
-    MAX_EXACT, MAX_QUERY_CHARS, InvalidQuery, ladder, literal_param, literal_sql, parse,
+    MAX_EXACT, MAX_QUERY_CHARS, InvalidQuery, ladder, literal_param, literal_sql, parse, topic_terms,
 )
 
 
@@ -32,6 +32,14 @@ def test_words_keep_order_dedupe_and_drop_booleans():
     parsed = parse("stop button OR stop the restart AND ok")
     assert parsed.words == ("stop", "button", "the", "restart")
     assert parsed.explicit_or
+
+
+def test_words_of_every_alphabet_are_whole():
+    """Audit F142: "café" was searched as "caf" and "東京" not at all."""
+    query = "Café größe Привет 東京 ok"
+    assert parse(query).words == ("Café", "größe", "Привет", "東京")
+    assert topic_terms(query) == ["café", "größe", "привет", "東京"]
+    assert parse("größe_ändern").parts == ("größe", "ändern")
 
 
 def test_exact_tokens_dedupe_case_insensitively_and_cap():

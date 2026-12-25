@@ -20,7 +20,7 @@ import re
 from itertools import combinations, islice
 
 from llm_bawt.memory.read_scope import PUBLIC_HISTORY_AUTHORITY
-from llm_bawt.retrieval.query import topic_terms
+from llm_bawt.retrieval.query import LEXEME, topic_terms
 from llm_bawt.retrieval.tool_call_scrub import scrub_text
 from llm_bawt.service.tool_call_store import (
     FILE_PATH_SQL, FILE_PATH_TOOLS_SQL, SEARCH_INDEX, SEARCH_TOOLS_SQL, SEARCH_VECTOR_SQL,
@@ -156,9 +156,9 @@ def word_pattern(lexeme: str) -> re.Pattern:
     word start (a capital inside a camelCase name is one), so "37" isn't found
     inside a hash, and "copi" finds "copy"."""
     if lexeme.isdigit():
-        return re.compile(rf"(?<![A-Za-z0-9]){lexeme}(?![A-Za-z0-9])")
+        return re.compile(rf"(?<![^\W_]){lexeme}(?![^\W_])")
     stem = f"{lexeme[:-1]}[iy]" if lexeme.endswith("i") else lexeme
-    return re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z]))(?i:{stem})")
+    return re.compile(rf"(?:(?<![^\W_])|(?<=[a-z0-9])(?=[A-Z]))(?i:{stem})")
 
 
 def best_window(body: str, weights: dict[str, float]) -> tuple[int, float]:
@@ -215,7 +215,7 @@ class ToolArgSource(SourceProvider):
         asked = [term for term in topic_terms(query) if term not in NOISE_TERMS]
         terms = await self._read(TERMS_SQL, {"terms": asked}) if asked else []
         # Lexemes go into a tsquery by name, so only plain words may.
-        terms = [row for row in terms if re.fullmatch(r"[a-z0-9]+", row["lexeme"])]
+        terms = [row for row in terms if LEXEME.fullmatch(row["lexeme"])]
         if not terms:
             return []
         selection = self.selection(terms)

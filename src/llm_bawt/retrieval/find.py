@@ -35,7 +35,7 @@ from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
 from llm_bawt.memory.dreams import CONTEXT_MARK
 from llm_bawt.memory.read_scope import FIND_FROM
 
-from .query import InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
+from .query import LEXEME, InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
 from .handles import HandleExpired, HandleStore, Owner
 from .ranked import dream_search, match_any
 
@@ -58,7 +58,6 @@ MAX_INT = 9_999_999
 SPEAKERS = frozenset({"user", "bot", "delivery"})
 RELAXABLE = ("bot", "speaker", "since")
 BROWSE = Rung("browse", (), (), "", 0)
-_LEXEME = re.compile(r"[a-z0-9]+")
 _SPACE = re.compile(r"\s+")
 
 
@@ -409,7 +408,7 @@ class MessageFinder:
         ), {"w": " ".join(words), "pw": " ".join(part_words)}).mappings().one()
 
         def clean(values) -> tuple[str, ...]:
-            return tuple(v for v in (values or []) if _LEXEME.fullmatch(v))
+            return tuple(v for v in (values or []) if LEXEME.fullmatch(v))
         return clean(row["w"]), clean(row["pw"])
 
     @staticmethod
