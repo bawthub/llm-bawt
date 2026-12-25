@@ -86,6 +86,10 @@ _SNAPSHOT_IDENTITY = {
 }
 _PATH_TOKEN = re.compile(r"(?:(?<=^)|(?<=[\s'\"=:(]))(/[^\s'\"`;|&<>()$*?]+)")
 _SAFE_REF_PART = re.compile(r"[^A-Za-z0-9._-]+")
+# Their secret-named files are packages' own, not the user's.
+_DEPENDENCY_DIRS = {
+    "site-packages", "node_modules", ".pnpm-store", "venv", "__pycache__", ".mypy_cache", ".git",
+}
 _PATH_ARG_KEYS = ("file_path", "path", "notebook_path", "cwd")
 
 
@@ -150,6 +154,46 @@ def find_tree_root(path: Path) -> Path | None:
         if (candidate / ".git").exists():
             return candidate
     return None
+
+
+def _is_dependency_dir(name: str) -> bool:
+    name = name.lower()
+    return name in _DEPENDENCY_DIRS or name.startswith(".venv")
+
+
+def _names_sensitive(rel: str) -> bool:
+    return any(
+        part == ".env" or part.startswith(".env.") or part.endswith(".key") or "secret" in part
+        for part in rel.lower().split("/")
+    )
+
+
+def _ignored_sensitive_files(root: Path) -> set[str]:
+    """Git-ignored files with a sensitive name, outside dependency and cache trees.
+
+    Git names a wholly ignored directory without entering it, and only the ones
+    that aren't dependency trees are searched here. Letting Git filter instead
+    makes it walk every file in ``node_modules`` and ``.venv`` first.
+    """
+    listed = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    found: set[str] = set()
+    for entry in listed.decode("utf-8", "surrogateescape").split("\0"):
+        rel = entry.rstrip("/")
+        parents = rel.split("/") if entry.endswith("/") else rel.split("/")[:-1]
+        if not rel or any(_is_dependency_dir(part) for part in parents):
+            continue
+        if not entry.endswith("/"):
+            found.add(rel)
+            continue
+        for current, dirs, files in os.walk(root / rel):
+            if ".git" in dirs or ".git" in files:
+                dirs.clear()  # another repository, which Git doesn't enter either
+                continue
+            links = [name for name in dirs if os.path.islink(os.path.join(current, name))]
+            dirs[:] = [name for name in dirs if name not in links and not _is_dependency_dir(name)]
+            base = os.path.relpath(current, root)
+            found.update(f"{base}/{name}" for name in (*files, *links))
+    return {rel for rel in found if _names_sensitive(rel)}
 
 
 def _inode_key(path: Path) -> tuple[int, int] | None:
@@ -496,23 +540,8 @@ class TurnSnapshotObserver:
         }
         state.tracked_paths.update(tracked)
         candidates = set(paths) | excluded | tracked
-        # Include ignored sensitive files for stat-only attribution. Exclude
-        # dependency/cache trees in Git so their secret-named files never enter
-        # the candidate set. This does not change tracked/source attribution.
-        ignored = _git(
-            root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
-            ":(icase,glob)**/.env", ":(icase,glob)**/.env.*",
-            ":(icase,glob)**/.env/**", ":(icase,glob)**/.env.*/**",
-            ":(icase,glob)**/*.key", ":(icase,glob)**/*.key/**",
-            ":(icase,glob)**/*secret*", ":(icase,glob)**/*secret*/**",
-            ":(exclude,icase,glob)**/site-packages/**",
-            ":(exclude,icase,glob)**/node_modules/**",
-            ":(exclude,icase,glob)**/.venv*/**",
-            ":(exclude,icase,glob)**/venv/**",
-            ":(exclude,icase,glob)**/__pycache__/**",
-            ":(exclude,icase,glob)**/.git/**",
-        )
-        candidates.update(p.decode("utf-8", "surrogateescape") for p in ignored.split(b"\0") if p)
+        # Include ignored sensitive files for stat-only attribution.
+        candidates.update(_ignored_sensitive_files(root))
         if len(candidates - tracked) > MAX_STATUS_PATHS:
             raise SnapshotTooLarge("too many untracked candidate paths")
         state.sensitive_paths.update(
@@ -631,14 +660,13 @@ class TurnSnapshotObserver:
             return "no_start_snapshot", []
         if not state.root.exists():
             return "tree_removed", []
-        busy = self._overlapped(state, turn.turn_id)
+        self._prune_refs(state)
+        if self._overlapped(state, turn.turn_id):
+            return "ineligible_shared_tree_busy", []
         try:
             end = self._snapshot(state, turn.turn_id, "end")
         except SnapshotTooLarge:
             return "skipped_too_many_paths", []
-        self._prune_refs(state)
-        if busy:
-            return "ineligible_shared_tree_busy", []
         if self._head_movement_is_own(state, state.start, end, turn.bot_id):
             sensitive_changes = [
                 p for p in sorted(state.start.sensitive_paths.keys() | end.sensitive_paths.keys())

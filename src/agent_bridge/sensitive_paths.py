@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 _SOURCE_SUFFIXES = {".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".sh"}
@@ -13,6 +14,7 @@ _SECRET_NAMES = {
 }
 
 
+@lru_cache(maxsize=65536)  # each snapshot asks about every tracked path, several times
 def is_sensitive_path(path: str, *, tracked: bool = False) -> bool:
     """Protect data paths without suppressing ordinary tracked source diffs."""
     normalized = PurePosixPath(path.replace("\\", "/"))

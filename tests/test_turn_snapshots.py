@@ -406,7 +406,7 @@ def test_marker_from_previous_bridge_process_is_dead(repo: Path) -> None:
 
 @pytest.mark.parametrize("directory", [
     "site-packages", "node_modules", ".venv", ".venv-bridge", ".venv310",
-    "venv", "__pycache__", ".git", "NODE_MODULES",
+    "venv", "__pycache__", ".git", "NODE_MODULES", ".pnpm-store", ".mypy_cache",
 ])
 @pytest.mark.parametrize("prefix", ["", "nested/"])
 def test_ignored_dependencies_never_become_sensitive_candidates(
@@ -425,6 +425,28 @@ def test_ignored_dependencies_never_become_sensitive_candidates(
     files, receipts = obs.finish("r-dependencies")
     assert files == []
     assert receipts[0]["status"] == "unchanged"
+
+
+def test_sensitive_files_inside_ignored_folders_are_still_seen(repo: Path) -> None:
+    (repo / "ignored" / "deep" / "node_modules").mkdir(parents=True)
+    (repo / "ignored" / "deep" / "node_modules" / "secret.js").write_text("x\n")
+    (repo / "ignored" / "deep" / ".env").write_text("x\n")
+    (repo / "ignored" / "notes.txt").write_text("x\n")
+    (repo / "ignored" / "my-secrets").symlink_to(repo.parent)
+    other = repo / "ignored" / "other-repo"
+    other.mkdir()
+    git(other, "init", "-q")
+    (other / ".env").write_text("x\n")
+    assert turn_snapshots._ignored_sensitive_files(repo) == {"ignored/deep/.env", "ignored/my-secrets"}
+
+
+def test_busy_tree_takes_no_end_snapshot(repo: Path, monkeypatch) -> None:
+    a, b = TurnSnapshotObserver(), TurnSnapshotObserver()
+    bash(a, "ra", "sed a.txt", repo, bot="al")
+    bash(b, "rb", "sed b.txt", repo, bot="byte")
+    monkeypatch.setattr(b, "_snapshot", lambda *_: pytest.fail("snapshot taken for a busy tree"))
+    files, receipts = b.finish("rb")
+    assert files == [] and receipts[0]["status"] == "ineligible_shared_tree_busy"
 
 
 def test_fresh_worktree_dependency_creation_keeps_real_ignored_env_metadata(
