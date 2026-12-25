@@ -8,9 +8,14 @@ publish was indistinguishable from a user Stop.
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import Mock
 
+import pytest
+
 from agent_bridge.abort_contract import HOST_SHUTDOWN
+from agent_bridge.changed_file_lifecycle import ChangedFileLifecycleMixin
+from agent_bridge.events import AgentEventKind
 from agent_bridge.run_contract import UNATTEMPTED, TeardownReport
 from agent_bridge.session_queue import SessionQueue
 from claude_code_bridge.bridge import ClaudeCodeBridge
@@ -107,6 +112,53 @@ def test_shutdown_during_sdk_setup_is_stamped(monkeypatch):
         await asyncio.gather(send, return_exceptions=True)
         assert _terminal_raw(harness, "turn-request", teardown=UNATTEMPTED).raw == SHUTDOWN
     asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+class _FileWorkHarness(_SendHarness):
+    """A send in a code folder: the real event queue, with a slow end snapshot."""
+
+    SHUTDOWN_SEND_GRACE_SECONDS = 5.0
+    _publish_run_event_with_changed_file = ChangedFileLifecycleMixin._publish_run_event_with_changed_file
+
+    def __init__(self):
+        super().__init__()
+        del self._end_changed_file_request  # the real one
+        self.snapshot = threading.Event()
+        observer = Mock()
+        observer.observing.return_value = True
+        observer.finish.side_effect = lambda *a, **kw: (self.snapshot.wait(5), ([], []))[1]
+        self._turn_snapshot_observer = lambda: observer
+
+    def ending(self):
+        """What a reader sees: the final event and ``done``, in order."""
+        return [
+            call.args[1].raw if call[0] == "publish_run_event" else call.kwargs["teardown"]
+            for call in self._publisher.mock_calls
+            if call[0] == "publish_run_done"
+            or call[0] == "publish_run_event" and call.args[1].kind == AgentEventKind.ASSISTANT_DONE
+        ]
+
+
+@pytest.mark.parametrize("snapshot_outlasts_grace", [False, True])
+def test_shutdown_reports_a_cut_off_turn_before_its_done(monkeypatch, snapshot_outlasts_grace):
+    """Audit N002: readers stop at ``done``, so the cancelled marker comes first."""
+    async def run():
+        harness = _FileWorkHarness()
+        sdk = _SDKStream()
+        monkeypatch.setattr("claude_code_bridge.send_handler.ClaudeSDKClient", lambda **kw: sdk)
+        send = harness.send()
+        await sdk.waiting.wait()
+        if snapshot_outlasts_grace:
+            harness.SHUTDOWN_SEND_GRACE_SECONDS = 0.05
+        else:
+            threading.Timer(0.05, harness.snapshot.set).start()
+        await ClaudeCodeBridge._cancel_sends_for_shutdown(harness)
+        expected = [SHUTDOWN, TeardownReport(exited=False) if snapshot_outlasts_grace else UNATTEMPTED]
+        assert harness.ending() == expected
+        harness.snapshot.set()
+        await asyncio.gather(send, return_exceptions=True)
+        assert harness.ending() == expected  # each exactly once
+    asyncio.run(asyncio.wait_for(run(), timeout=8))
 
 
 # -- ClaudeCodeBridge.stop ordering -------------------------------------------

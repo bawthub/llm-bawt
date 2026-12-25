@@ -83,7 +83,10 @@ class ClaudeSendAdmissionMixin:
             await self._ack(async_redis, msg_id)
             return
         self._publisher.publish_run_accepted(request_id, session_key)
-        terminal = RunTerminalLatch(self._publisher, request_id, owner=asyncio.current_task())
+        terminal = RunTerminalLatch(
+            self._publisher, request_id, owner=asyncio.current_task(),
+            before_done=self._release_final_event,
+        )
         self._run_terminals[request_id] = terminal
         cancelled = False
         try:

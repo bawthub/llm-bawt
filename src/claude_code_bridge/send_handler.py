@@ -129,9 +129,10 @@ class ClaudeSendMixin(
                 if self._session_queue.cancel_cause(
                     turn.session_key, turn.request_id,
                 ) == HOST_SHUTDOWN:
-                    # Publish before the teardown below: the bridge's
-                    # stop must fit its grace (run_terminal.py).
-                    terminal.publish(UNATTEMPTED)
+                    # Publish without waiting for the teardown below: the
+                    # bridge's stop must fit its grace (run_terminal.py).
+                    self._publish_after_queued_events(
+                        turn.request_id, lambda: terminal.publish(UNATTEMPTED))
                 raise
             except Exception as e:
                 if turn.cancelled:

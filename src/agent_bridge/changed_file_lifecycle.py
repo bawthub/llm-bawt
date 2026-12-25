@@ -213,10 +213,16 @@ class ChangedFileLifecycleMixin:
             self._publisher.publish_run_event(request_id, event)
             return
 
+        ends_run = event.kind in _TERMINAL_KINDS
+        if ends_run:
+            self._held_final_events()[request_id] = event
+
         async def publish() -> None:
-            if event.kind in _TERMINAL_KINDS:
+            if ends_run:
                 for file_event in await self._command_file_events(request_id, event):
                     self._publisher.publish_run_event(request_id, file_event)
+                self._release_final_event(request_id)
+                return
             self._publisher.publish_run_event(request_id, event)
             if ends_file_tool:
                 file_event = await asyncio.to_thread(
@@ -225,6 +231,31 @@ class ChangedFileLifecycleMixin:
                     self._publisher.publish_run_event(request_id, file_event)
 
         self._after_file_work(request_id, publish)
+
+    def _held_final_events(self) -> dict[str, AgentEvent]:
+        """Request id -> its final event, while that waits behind file work."""
+        return self.__dict__.setdefault("_held_finals", {})
+
+    def _release_final_event(self, request_id: str) -> None:
+        """Publish the run's final event if it is still waiting.
+
+        Readers stop at ``done``, so nothing may publish ``done`` without this:
+        a final event after it is never read, and a cut-off run looks finished.
+        """
+        event = self._held_final_events().pop(request_id, None)
+        if event is not None:
+            self._publisher.publish_run_event(request_id, event)
+
+    def _publish_after_queued_events(self, request_id: str, publish: Callable[[], None]) -> None:
+        """Call ``publish`` once the run's queued events are out; now if none are."""
+        if request_id not in self._file_work():
+            publish()
+            return
+
+        async def step() -> None:
+            publish()
+
+        self._after_file_work(request_id, step)
 
     def _file_work(self) -> dict[str, asyncio.Task]:
         """Request id -> its last queued step, while one is still running."""
