@@ -108,6 +108,10 @@ def test_a_bots_picks_and_switches_and_reset(env):
     added = env.patch("chatty", add=["mcp__bawthub__tasks_board", "docs__search_docs"])
     assert added.status_code == 200 and added.json()["changed"]
     assert env.on("chatty")["tasks_board"] == env.on("chatty")["docs__search_docs"] == ["bot"]
+    # Named for a person without asking any server; a connected server's summary comes with its live list.
+    named = {t["name"]: (t["title"], t["summary"]) for t in added.json()["tools"]}
+    assert named["tasks_board"] == TOOL_TITLES["tasks_board"]
+    assert named["docs__search_docs"] == ("Search docs", None)
     env.patch("chatty", switch_off=["context_recall"], remove=["tasks_board"])
     assert set(env.on("chatty")) == {*CHAT_DEFAULT, "docs__search_docs"} - {"context_recall"}
     # Adding a tool the bot already inherits switches it on and stores no pick.

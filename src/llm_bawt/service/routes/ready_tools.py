@@ -2,7 +2,7 @@
 
 One bot (its default and tag lists plus its own changes):
 
-* ``GET    /v1/bots/{slug}/ready-tools``: every listed tool and where it comes from.
+* ``GET    /v1/bots/{slug}/ready-tools``: every listed tool, its plain name and where it comes from.
 * ``PATCH  /v1/bots/{slug}/ready-tools``: ``{add, remove, switch_off, switch_on}``.
 * ``DELETE /v1/bots/{slug}/ready-tools``: drop the bot's own changes.
 * ``GET    /v1/bots/{slug}/tools``: what it can have ready, by server, asked live.

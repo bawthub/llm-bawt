@@ -166,7 +166,8 @@ class ReadyToolsAdmin:
             "bot": target.slug, "kind": "chat" if chat else "claude", "supported": reason is None,
             "reason": reason, "local_model": self._local_model(profile), "max": rules.MAX_READY,
             "tools": [] if reason else [
-                {"name": name, "sources": list(sources), "on": name not in ready.off}
+                {"name": name, **dict(zip(("title", "summary"), _named(name))), "sources": list(sources),
+                 "on": name not in ready.off}
                 for name, sources in ready.sources.items()],
             "left_out": [] if reason else list(ready.left_out),
             "changed": bool(picks or off),
@@ -403,6 +404,12 @@ class ReadyToolsAdmin:
         if target.kind == "bot":
             return self.servers.resolve_one(target.slug, granted.slug)
         return next((s for s in self.servers.resolve_for_bot("", [target.slug]) if s.slug == granted.slug), None)
+
+
+def _named(name: str) -> tuple[str, str | None]:
+    """A listed tool's plain name and summary; a connected server's summary comes with its live list."""
+    parts = split_tool_name(name)
+    return TOOL_TITLES.get(name) or (_readable(parts[1] if parts else name), None)
 
 
 def _readable(name: str) -> str:
