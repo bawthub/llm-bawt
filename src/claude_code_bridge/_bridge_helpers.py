@@ -59,7 +59,6 @@ _XAI_RATES = {
     "grok-4.20": (1.25, 2.50, 0.20, 1.25),
     "grok-build": (1.0, 2.0, 0.20, 1.0),
 }
-_XAI_DEFAULT_RATES = (2.0, 6.0, 0.5, 2.0)
 
 
 def _estimate_proxy_cost_usd(model: str | None, usage: dict | None) -> float | None:
@@ -80,11 +79,9 @@ def _estimate_proxy_cost_usd(model: str | None, usage: dict | None) -> float | N
         return 0.0
     if not m.startswith("xai/"):
         return None
-    rates = _XAI_DEFAULT_RATES
-    for key, r in _XAI_RATES.items():
-        if key in m:
-            rates = r
-            break
+    rates = next((r for key, r in _XAI_RATES.items() if key in m), None)
+    if rates is None:
+        return None
     in_rate, out_rate, cr_rate, cw_rate = rates
     inp = int(usage.get("input_tokens", 0) or 0)
     cr = int(usage.get("cache_read_input_tokens", 0) or usage.get("cache_read_tokens", 0) or 0)
