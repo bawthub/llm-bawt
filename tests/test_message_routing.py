@@ -44,7 +44,7 @@ def rig(monkeypatch):
     ))
     monkeypatch.setattr(store.config.__class__, "ensure_model_catalog", lambda self: catalog)
     dispatcher = SimpleNamespace(store=store, announce_admitted=Mock())
-    service = SimpleNamespace(config=store.config, _inter_bot_dispatcher=dispatcher)
+    service = SimpleNamespace(config=store.config, dispatcher=dispatcher)
     router = MessageRouter(service)
     ctx = SimpleNamespace(router=router, bots=bots, slugs=slugs, owner=owner,
                           store=store, dispatcher=dispatcher, tagged=list(slugs))

@@ -21,6 +21,7 @@ from llm_bawt.service.session_lifecycle.intent import (
 )
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.working_memory.session_state import mode_from_flag, require_mode
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -154,13 +155,12 @@ def test_claimed_delivery_mode(metadata, policy, mode):
 
 def _service(record):
     store = SimpleNamespace(get=lambda delivery_id: record if delivery_id == "delivery-1" else None)
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+    return ServiceStub(dispatcher=SimpleNamespace(store=store))
 
 
 def test_typed_new_mode_comes_from_the_durable_delivery():
     clean = SimpleNamespace(metadata={}, session_policy="reset_without_history")
     assert NewSessionExecution.working_memory_mode(_service(clean), None) == "pinned"
-    assert NewSessionExecution.working_memory_mode(SimpleNamespace(), "delivery-1") == "pinned"
     assert NewSessionExecution.working_memory_mode(_service(clean), "delivery-1") == "suppressed"
     typed = SimpleNamespace(metadata={"new_session_intent": NewSessionLifecycle._encode(
         _intent(continuity=Continuity.CLEAN))}, session_policy="reset_without_history")

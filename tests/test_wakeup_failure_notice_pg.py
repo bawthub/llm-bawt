@@ -51,7 +51,7 @@ class Worker(PromptDeliveryWorker):
 
     def __init__(self, store):
         self.engine = store.engine
-        self.service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+        self.service = SimpleNamespace(dispatcher=SimpleNamespace(store=store))
         self._notices = []
         self._failed_pending = []
 

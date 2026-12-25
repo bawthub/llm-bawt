@@ -11,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from rich.console import Console
 
+from tests.service_stub import ServiceStub, dispatcher_stub
+
 ACK = {
     "object": "chat.completion.queued", "status": "QUEUED",
     "delivery_id": "delivery-review", "turn_id": "turn-delivery-review",
@@ -22,7 +24,14 @@ ACK = {
 def test_botchat_does_not_label_queued_acceptance_as_completed_http_200(monkeypatch):
     from llm_bawt.service.routes import botchat
 
-    service = SimpleNamespace(chat_completion=AsyncMock(return_value=dict(ACK)))
+    still_queued = SimpleNamespace(
+        id=ACK["delivery_id"], turn_id=ACK["turn_id"], user_message_id=ACK["user_message_id"],
+        target_bot_id="review-bot", author_entity_type="user", author_entity_id="review-user",
+        status="QUEUED", delivery_mode=None, metadata={"ordinary_chat": {"text": "hello"}},
+    )
+    service = ServiceStub(dispatcher=dispatcher_stub(still_queued),
+                          chat_completion=AsyncMock(return_value=dict(ACK)))
+    monkeypatch.setattr(botchat, "BOTCHAT_REPLY_TIMEOUT_SECONDS", 0)
     monkeypatch.setattr(botchat, "get_service", lambda: service)
     app = FastAPI()
     app.include_router(botchat.router)

@@ -277,7 +277,7 @@ def _service(record=None, error=None):
             raise error
         return record
 
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(get=get)))
+    return SimpleNamespace(dispatcher=SimpleNamespace(store=SimpleNamespace(get=get)))
 
 
 def test_scheduler_identity_comes_from_the_delivery_record():

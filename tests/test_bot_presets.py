@@ -15,6 +15,7 @@ from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, stage_catalog
 from llm_bawt.service import setup_preset_state
 from llm_bawt.service.routes import setup_presets as routes
 from llm_bawt.service.setup_coordinator import SetupCoordinators
+from tests.service_stub import ServiceStub
 
 
 def _pack(**over):
@@ -203,7 +204,7 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), req
         created.append(payload)
         return payload
 
-    service = SimpleNamespace(config=MagicMock(name="config"))
+    service = ServiceStub(config=MagicMock(name="config"))
     def team(_config):
         bots = tuple(s for s in coordinators if s in profiles.slugs)
         return SetupCoordinators(required=required and not bots, bots=bots,
@@ -267,7 +268,7 @@ def test_generated_subset_and_guide_apply_once(guide, generated_catalog):
         patch.object(routes, "prepare_first_chat", return_value="Offer an introduction") as prompt,
         patch.object(routes, "record_choice", return_value=delivery) as choice,
     ):
-        routes.get_service()._inter_bot_dispatcher = dispatcher
+        routes.get_service().dispatcher = dispatcher
         client = _client()
         body = {"selection": ["stock/alpha", "stock/beta"], "guide_me": guide}
         first = client.post("/v1/setup/bot-presets?user_id=owner", json=body)

@@ -42,8 +42,8 @@ def steerable(row) -> bool:
 
 
 def _dispatcher(service):
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
+    dispatcher = service.dispatcher
+    if dispatcher.store.engine is None:
         return None
     return dispatcher
 

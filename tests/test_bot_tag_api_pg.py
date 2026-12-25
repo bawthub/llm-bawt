@@ -27,6 +27,7 @@ from llm_bawt.service.routes import models as model_routes
 from llm_bawt.service.routes import settings
 from tests.bot_tag_fixtures import bots_revision, tag
 from tests.pg_lock_wait import wait_blocked_by
+from tests.service_stub import ServiceStub
 from tests.test_bot_tags_pg import LEGACY, legacy_profiles, rig, upsert  # noqa: F401
 
 
@@ -39,7 +40,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def api(rig, monkeypatch):  # noqa: F811
     store = rig.store()
-    service = SimpleNamespace(config=None)
+    service = ServiceStub(config=None)
     ctx = SimpleNamespace(rig=rig, store=store, published=[], reloads=[])
 
     async def publish(_service, slug):

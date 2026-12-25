@@ -21,6 +21,7 @@ from llm_bawt.service.leader_side_pumps import CONTROL_RECHECK_CAP_SECONDS, Lead
 from llm_bawt.delivery.system_gate_admission import ControlGrantRefused, ControlTarget
 from llm_bawt.steer_capabilities import ALL_STEER_CAPS, LEGACY_STEER_CAPS, NEXT
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
+from tests.service_stub import ServiceStub
 
 GRANT = DeliveryControlGrant(bot_id="bot", turn_id="turn", delivery_id="d1", claim_token="tok")
 PINNED = ControlTarget(request_id="req-pinned", backend="claude-code", session_key="sess-pinned",
@@ -33,7 +34,7 @@ def _service(steer_store_factory):
                            agent_request_id="req-current", trigger_message_id="trigger")
     store = steer_store_factory(turn)
     engine = store.engine
-    return SimpleNamespace(_turn_log_store=store, config=None, get_memory_client=lambda *_a: None), engine
+    return ServiceStub(_turn_log_store=store, config=None, get_memory_client=lambda *_a: None), engine
 
 
 def _request(**overrides):
@@ -254,7 +255,7 @@ class Producer:
 
 def _pumps(producer):
     dispatcher = Dispatcher()
-    pumps = LeaderSidePumps(SimpleNamespace(_inter_bot_dispatcher=dispatcher), SimpleNamespace(engine=None),
+    pumps = LeaderSidePumps(ServiceStub(dispatcher=dispatcher), SimpleNamespace(engine=None),
                             quiesce_control=producer)
     return pumps, dispatcher
 

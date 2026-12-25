@@ -116,7 +116,7 @@ def test_the_leader_pass_announces_each_notice_and_wakes_only_when_there_are_som
     woken, emitted = [], []
     dispatcher = SimpleNamespace(wake=lambda *args: woken.append(args))
     pump = SimpleNamespace(run_pass=lambda: notice.PassResult(notified=list(notified)))
-    side = LeaderSidePumps(SimpleNamespace(_inter_bot_dispatcher=dispatcher),
+    side = LeaderSidePumps(SimpleNamespace(dispatcher=dispatcher),
                            SimpleNamespace(engine=None), cancel_notices=pump)
 
     async def emit(record):

@@ -30,9 +30,9 @@ log = logging.getLogger(__name__)
 
 def build_receipt_sender(service) -> QuiesceReceiptSender | None:
     """The sender for this app, or None where receipts cannot be sent (no
-    dispatcher, or a non-PostgreSQL ops store)."""
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
+    delivery database, or a non-PostgreSQL ops store)."""
+    dispatcher = service.dispatcher
+    if dispatcher.store.engine is None:
         return None
     ops = get_ops_service(service.config)
     engine = getattr(ops.store, "engine", None)

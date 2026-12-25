@@ -23,9 +23,9 @@ COMBINE_SECONDS = 3.0
 
 
 def build_checker(service) -> ChainChecker | None:
-    """The checker for this app, or None without a dispatcher on PostgreSQL."""
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    engine = getattr(getattr(dispatcher, "store", None), "engine", None)
+    """The checker for this app, or None without PostgreSQL."""
+    dispatcher = service.dispatcher
+    engine = dispatcher.store.engine
     if engine is None or engine.dialect.name != "postgresql":
         return None
     store = get_runtime_settings_store(service.config)
@@ -51,7 +51,7 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
         try:
             checker = checker or build_checker(service)
             if checker is None:
-                return "no dispatcher or no PostgreSQL"
+                return "no PostgreSQL"
             await asyncio.to_thread(checker.run_pass, recheck_breaks=recheck)
             if recheck:
                 breaks_checked = time.monotonic()

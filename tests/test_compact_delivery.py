@@ -24,7 +24,7 @@ def delivery_route(monkeypatch):
     store.payload.return_value = {}
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="fixture-user"),
-                              _inter_bot_dispatcher=dispatcher)
+                              dispatcher=dispatcher)
     bot = SimpleNamespace(agent_backend="claude-code", harness="claude-code")
     monkeypatch.setattr(route, "get_service", lambda: service)
     monkeypatch.setattr(send, "BotManager", lambda config: SimpleNamespace(get_bot=lambda slug: bot))

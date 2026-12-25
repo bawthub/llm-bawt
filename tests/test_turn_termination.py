@@ -20,6 +20,7 @@ from llm_bawt.service.turn_terminal_protocol import FollowerLease, TurnTerminalP
 from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
 from tests.test_turn_terminal_protocol import end_turn, insert_turn
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -143,7 +144,7 @@ def test_abort_is_persisted_before_request_scoped_rpc(store, monkeypatch):
                                 state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     rpc = AsyncMock(side_effect=send_rpc)
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     assert asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy")) == "aborted:cancelled"
     assert store.get_turn("turn").status == "aborted"
     payload = json.loads(store.get_turn("turn").request_json)
@@ -171,7 +172,7 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
     monkeypatch.setattr(llm_bawt.bots, "BotManager", lambda config: SimpleNamespace(get_bot=lambda bot: SimpleNamespace(agent_backend="claude-code")))
     rpc = AsyncMock(side_effect=TimeoutError() if rpc_reply is None else None, return_value=rpc_reply)
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     assert asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer=None)) == f"aborted:{bridge_state}"
     row = store.get_turn("turn")
     assert (row.status, row.end_reason) == ("aborted", "aborted") and row.ended_at is not None
@@ -185,7 +186,7 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
 
 
 def finalizer_context(store, monkeypatch, *, partial="partial"):
-    svc = SimpleNamespace(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {},
+    svc = ServiceStub(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {},
                           _extract_agent_backend_tool_calls=lambda **kwargs: [],
                           _after_turn_ended=lambda **kwargs: None)
     ctx = SimpleNamespace(svc=svc, turn_log_id="turn", bridge_reset_action=None, timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
@@ -260,7 +261,7 @@ def test_stop_provenance_is_recorded_and_survives_the_settle(store, monkeypatch)
                              state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=AsyncMock(return_value=reply)))
     provenance = {"input": "pointer", "pointer_type": "touch", "chat_open_ms": 1700, "visible_ms": 900, "resumed_ms": 400}
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy", provenance=provenance))
     audit = json.loads(store.get_turn("turn").request_json)["abort_request"]
     assert audit["provenance"] == provenance

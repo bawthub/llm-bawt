@@ -103,7 +103,7 @@ def _hydrate_turn_meta_for_page(
     if not assistant_ids:
         return {}
 
-    store = getattr(service, "_turn_log_store", None)
+    store = service._turn_log_store
     engine = getattr(store, "engine", None)
     if engine is None:
         return {}
@@ -146,7 +146,7 @@ def _legacy_steer_sources(
     service, bot_id: str, user_id: str | None, message_ids: list[str],
 ) -> dict[str, str]:
     """Recover older unanchored bot steers only when admission proves it."""
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if not user_id or not message_ids or engine is None:
         return {}
     from sqlalchemy import bindparam, text
@@ -462,7 +462,7 @@ def _hydrate_response_audio_for_page(page_messages: list[dict], owner_user_id: s
 def _dreams_for_page(service, bot_id: str, page_messages: list[dict], user_id: str | None) -> list[HistoryDream]:
     """The dreams that followed this page's messages. Nonfatal."""
     ids = [str(m["id"]) for m in page_messages if m.get("id") and m.get("role") == "user"]
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if not user_id or not ids or engine is None:
         return []
     from ...memory import dreams
@@ -523,7 +523,7 @@ def _build_history_response(
     from ..side_chat import read_side_ids
 
     side_ids = read_side_ids(
-        getattr(getattr(service, "_turn_log_store", None), "engine", None),
+        getattr(service._turn_log_store, "engine", None),
         {msg.get("session_id") for msg in page_messages},
     )
     heard_by_id = segments_for_page(service, effective_bot_id, page_messages)

@@ -44,6 +44,7 @@ from llm_bawt.delivery.turn_admission import (
 )
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
+from tests.service_stub import ServiceStub
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +107,7 @@ class FakeTurnStore(SharedFakeTurnStore):
         super().__init__(busy=busy)
 
 
-class FakeService:
+class FakeService(ServiceStub):
     def __init__(self, store, turn_store, *, save_busy=False):
         self._tool_approval_policy_store = store
         self._turn_log_store = turn_store
@@ -503,8 +504,8 @@ def _sqlite_delivery_claim(turns):
         bot_id="snark", inter_bot_turn_id=turn_id, user_message_id="msg-1",
         inter_bot_bridge_request_id="req-1",
     )
-    service = SimpleNamespace(
-        _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=turns.engine)),
+    service = ServiceStub(
+        dispatcher=SimpleNamespace(store=SimpleNamespace(engine=turns.engine)),
     )
     return request, service, turn_admission_claim(service, request)
 
@@ -639,13 +640,13 @@ def test_admission_claim_fails_closed_without_a_fence_capable_store():
     from llm_bawt.service.inter_bot_claims import turn_admission_claim
 
     request = _request()
-    assert turn_admission_claim(SimpleNamespace(), request) is None
+    assert turn_admission_claim(ServiceStub(), request) is None
     request._internal_approval_claim = ("req", "token")
     with pytest.raises(RuntimeError, match="refusing unfenced"):
-        turn_admission_claim(SimpleNamespace(_tool_approval_policy_store=object()), request)
+        turn_admission_claim(ServiceStub(_tool_approval_policy_store=object()), request)
     delivery = SimpleNamespace(inter_bot_delivery_id="delivery-1")
     with pytest.raises(RuntimeError, match="refusing unfenced"):
-        turn_admission_claim(SimpleNamespace(), delivery)
+        turn_admission_claim(ServiceStub(), delivery)
 
 
 # ---------------------------------------------------------------------------

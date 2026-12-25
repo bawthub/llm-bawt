@@ -86,7 +86,7 @@ def speech_vocabulary() -> dict:
     words = build_vocabulary(
         resolve_global_runtime_setting(service.config, "stt_vocabulary") or "",
         bot_names,
-        list(getattr(service, "_available_models", None) or []),
+        list(service._available_models or []),
     )
     return {"enabled": enabled, "words": words}
 

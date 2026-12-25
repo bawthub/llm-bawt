@@ -12,9 +12,9 @@ class RuntimeHealthChecks:
         self.service = service
 
     def deliveries(self, now=None):
-        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
-        if dispatcher is None or dispatcher.store.engine is None:
-            return health_check("deliveries.queue", DOWN, "delivery dispatcher/database unavailable")
+        dispatcher = self.service.dispatcher
+        if dispatcher.store.engine is None:
+            return health_check("deliveries.queue", DOWN, "delivery database unavailable")
         leader = dispatcher._leader_task
         if leader is None or leader.done():
             return health_check("deliveries.queue", DOWN, "delivery leadership task is not running")
@@ -29,7 +29,7 @@ class RuntimeHealthChecks:
     def scheduler(self):
         if not self.service.config.SCHEDULER_ENABLED:
             return [health_check("scheduler", OK, "disabled by configuration")]
-        scheduler = getattr(self.service, "_scheduler", None)
+        scheduler = self.service._scheduler
         if scheduler is None or not scheduler._running:
             return [health_check("scheduler", DOWN, "enabled but scheduler is not running")]
         # Maintenance intentionally awaits model work; a delayed full sweep is

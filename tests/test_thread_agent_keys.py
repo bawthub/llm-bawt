@@ -333,7 +333,7 @@ from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMi
 
 
 class _Bridge(BridgeSessionResetMixin):
-    pass
+    _turn_log_store = None
 
 
 def _fake_llm_bawt(

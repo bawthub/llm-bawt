@@ -23,6 +23,7 @@ from llm_bawt.service.schemas import (
     RuntimeSettingBatchUpsertRequest,
     RuntimeSettingUpsertRequest,
 )
+from tests.service_stub import ServiceStub
 
 LONG_KEY = "k" * 129
 
@@ -44,7 +45,7 @@ def env(monkeypatch):
     store.config = None
     store.engine = engine
     invalidated: list[tuple[str, ...]] = []
-    service = SimpleNamespace(config=None, _default_bot="examplebot")
+    service = ServiceStub(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
     monkeypatch.setattr(settings_routes, "get_runtime_settings_store", lambda _config: store)
     monkeypatch.setattr(

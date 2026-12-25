@@ -29,6 +29,7 @@ from llm_bawt.service.turn_termination import TurnAbortCoordinator
 from tests import virtual_clock
 from tests.sqlite_support import fast_sqlite_engine
 from tests.test_turn_terminal_protocol import current_lease, end_turn, insert_turn
+from tests.service_stub import ServiceStub
 
 # Hang guard for waits on this test's own threads: a broken path fails here
 # instead of hanging; a healthy one returns in milliseconds.
@@ -62,7 +63,7 @@ def execution(store, turn="A", agent=True):
 
 
 def service(store):
-    return SimpleNamespace(_turn_log_store=store, config=None, _redis_subscriber=None)
+    return ServiceStub(_turn_log_store=store, config=None, _redis_subscriber=None)
 
 
 @pytest.mark.parametrize("backend", ["codex", "local"])

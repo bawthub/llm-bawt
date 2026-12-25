@@ -25,9 +25,7 @@ class OpsBlockedNotifier:
     def notify(self, row, result: dict) -> None:
         if result.get("state") != "queued" or not result.get("error_text"):
             return
-        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            raise RuntimeError("Ops blocked notification delivery dispatcher unavailable")
+        dispatcher = self.service.dispatcher
         # Keep the key and the text stable across sweeps and restarts.
         error = str(result["error_text"])
         job_id = str(result["job_id"])

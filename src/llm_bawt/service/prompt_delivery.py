@@ -65,8 +65,8 @@ class PromptDeliveryWorker:
         self._failed_pending = []
 
     async def sweep(self):
-        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
-        if dispatcher is None or dispatcher.store.engine is None:
+        dispatcher = self.service.dispatcher
+        if dispatcher.store.engine is None:
             return
         # All DB/queue work is bounded and off the event loop; inference is
         # exclusively the existing dispatcher's independently-owned turn task.
@@ -83,7 +83,6 @@ class PromptDeliveryWorker:
     def _sweep(self, dispatcher):
         now = datetime.now(timezone.utc)
         records = []
-        self._dispatcher = dispatcher
         self._notices = []
         if self._last_retention is None or (now - self._last_retention).total_seconds() >= 3600:
             from .prompt_retention import prune_prompt_runs
@@ -212,9 +211,9 @@ class PromptDeliveryWorker:
         skip and its notice commit together and a retry cannot send it twice.
         """
         creator = snapshot.get("creator_bot_id")
-        dispatcher = getattr(self, "_dispatcher", None)
-        if not creator or dispatcher is None:
+        if not creator:
             return
+        dispatcher = self.service.dispatcher
         record, _ = send_system_notice(
             dispatcher.store, creator, skipped_notice(snapshot, run_id, reason),
             key=f"wakeup-skipped:{run_id}", kind="WAKEUP_SKIPPED",
@@ -249,10 +248,7 @@ class PromptDeliveryWorker:
         the occurrence stays terminal either way.
         """
         pending, self._failed_pending = self._failed_pending, []
-        dispatcher = (getattr(self, "_dispatcher", None)
-                      or getattr(self.service, "_inter_bot_dispatcher", None))
-        if dispatcher is None:
-            return
+        dispatcher = self.service.dispatcher
         for run_id, snapshot, state, error in pending:
             for target in recipients(snapshot):
                 message = failed_notice(snapshot, run_id, state, error, target)

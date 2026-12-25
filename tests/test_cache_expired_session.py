@@ -186,7 +186,7 @@ def test_the_minimum_size_is_global_only():
 def _service(producer, author="user"):
     record = SimpleNamespace(metadata={"_request_identity_producer": producer},
                              author=SimpleNamespace(entity_type=author))
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+    return SimpleNamespace(dispatcher=SimpleNamespace(
         store=SimpleNamespace(get=lambda _id: record)))
 
 

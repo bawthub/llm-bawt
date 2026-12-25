@@ -93,7 +93,7 @@ async def wait_for_wake(event: asyncio.Event | None, timeout: float) -> bool:
 
 
 def hub_of(service: Any) -> WakeHub | None:
-    return getattr(service, "_commit_wake_hub", None)
+    return service._commit_wake_hub
 
 
 def subscribe(service: Any) -> asyncio.Event | None:

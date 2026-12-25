@@ -208,7 +208,7 @@ def test_auto_rotation_of_a_warm_session_carries_the_real_seed(monkeypatch, back
 
 def _delivery_service(producer):
     record = SimpleNamespace(metadata={"_request_identity_producer": producer})
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+    return SimpleNamespace(dispatcher=SimpleNamespace(
         store=SimpleNamespace(get=lambda _id: record)))
 
 

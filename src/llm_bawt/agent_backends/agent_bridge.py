@@ -137,12 +137,8 @@ async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> None:
     try:
         from ..service.dependencies import get_service
 
-        dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            logger.warning("bot steer lifecycle %s: no delivery dispatcher", payload.get("steer_rpc_id"))
-            return
         await asyncio.to_thread(
-            apply_bot_steer_lifecycle, dispatcher, payload,
+            apply_bot_steer_lifecycle, get_service().dispatcher, payload,
             target_turn_id=getattr(execution, "turn_id", None),
         )
     except Exception:

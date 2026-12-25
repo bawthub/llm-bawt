@@ -58,7 +58,7 @@ def recon(gated, monkeypatch):  # noqa: F811
     monkeypatch.setattr("llm_bawt.bots.get_bot",
                         lambda slug: SimpleNamespace(secondary_endpoint_id=7))
     gated.service = SimpleNamespace(
-        _turn_log_store=gated.store, _inter_bot_dispatcher=_Dispatcher(deliveries),
+        _turn_log_store=gated.store, dispatcher=_Dispatcher(deliveries),
         config=SimpleNamespace(ensure_model_catalog=_Catalog))
     return gated
 

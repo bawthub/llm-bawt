@@ -107,7 +107,7 @@ def delivery_host():
         conn.execute(text(
             "CREATE TABLE tool_call_records (turn_id TEXT, created_at TIMESTAMP, ended_at FLOAT)"))
     service = host()
-    service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(engine=engine), _leader_task=task())
+    service.dispatcher = SimpleNamespace(store=SimpleNamespace(engine=engine), _leader_task=task())
     yield service
     engine.dispose()
 
@@ -119,7 +119,7 @@ def insert(service, status, *, age=0, delay=None, lease=60, target="rook", sende
            task_id=None, turn_id=None, author="bot", lane="normal"):
     """``delay`` sets available_at relative to NOW; by default it is created_at, as on enqueue."""
     n = next(_SEQ)
-    with service._inter_bot_dispatcher.store.engine.begin() as conn:
+    with service.dispatcher.store.engine.begin() as conn:
         conn.execute(text("""INSERT INTO inter_bot_deliveries (ordinal, id, status, target_bot_id,
                 sender_bot_id, author_entity_type, author_entity_id, task_id, turn_id, created_at,
                 updated_at, available_at, lease_expires_at, lane)
@@ -135,7 +135,7 @@ def insert(service, status, *, age=0, delay=None, lease=60, target="rook", sende
 
 
 def open_turn(service, bot, *, age=60, status="streaming", turn_id=None):
-    with service._inter_bot_dispatcher.store.engine.begin() as conn:
+    with service.dispatcher.store.engine.begin() as conn:
         conn.execute(text("INSERT INTO turn_logs VALUES (:id,:bot,:status,NULL,NULL,NULL,NULL,'u',:created,NULL,NULL,'main')"),
                      {"id": turn_id or f"turn-{bot}-{age}", "bot": bot, "status": status,
                       "created": NOW-timedelta(seconds=age)})
@@ -300,7 +300,7 @@ def test_deliveries_surface_expired_leases_not_historical_failures(delivery_host
     assert row["status"] == "degraded"
     assert "lease expired" in row["reason"]
     assert "failed in the last hour" not in row["reason"]
-    delivery_host._inter_bot_dispatcher._leader_task = task(True)
+    delivery_host.dispatcher._leader_task = task(True)
     assert RuntimeHealthChecks(delivery_host).deliveries(NOW)["status"] == "down"
 
 

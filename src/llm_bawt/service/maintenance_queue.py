@@ -24,8 +24,8 @@ from ..utils.bot_lock import lock_target
 class MaintenanceQueue:
     def __init__(self, service, *, dispatcher=None):
         self.service = service
-        self.dispatcher = dispatcher or getattr(service, "_inter_bot_dispatcher", None)
-        self.store = self.dispatcher.store if self.dispatcher else None
+        self.dispatcher = dispatcher or service.dispatcher
+        self.store = self.dispatcher.store
 
     async def enqueue_user(self, request, turn):
         """Called before ended-at validation so an HTTP retry reattaches safely."""

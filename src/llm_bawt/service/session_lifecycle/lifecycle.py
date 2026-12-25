@@ -37,8 +37,8 @@ class NewSessionLifecycle:
 
     def __init__(self, service: Any):
         self.service = service
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is None or dispatcher.store.engine is None:
+        dispatcher = service.dispatcher
+        if dispatcher.store.engine is None:
             raise RuntimeError("new-session delivery service is unavailable")
         self.dispatcher = dispatcher
         self.store = dispatcher.store

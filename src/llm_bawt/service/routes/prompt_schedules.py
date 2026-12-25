@@ -20,7 +20,7 @@ async def publish_change(user, identifier):
     import logging
     try:
         service = get_service()
-        subscriber = getattr(service, "_redis_subscriber", None)
+        subscriber = service._redis_subscriber
         if subscriber is not None:
             await subscriber.publish_tool_event("system", user, {
                 "_type": "prompt_schedule_changed", "user_id": user,

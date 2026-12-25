@@ -25,6 +25,7 @@ from llm_bawt.ops.quiesce import cancel_quiesce_job
 from llm_bawt.ops.quiesce_status import attach_members, live_holds
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_quiesce_pg import _as_caller, _receipt_deliveries, rig  # noqa: F401  (fixture)
+from tests.service_stub import ServiceStub
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -279,14 +280,14 @@ def test_the_app_receipt_loop_announces_a_cancelled_jobs_receipt(rig, monkeypatc
     rig.driver.step(job_id)
     assert cancel_quiesce_job(rig.engine, job_id, actor="fixture-user")[0] == "cancelled"
 
-    dispatcher = InterBotDeliveryDispatcher(SimpleNamespace(config=rig.store.config))
+    dispatcher = InterBotDeliveryDispatcher(ServiceStub(config=rig.store.config))
     emitted = []
 
     async def emit(record):
         emitted.append((record.id, record.status))
     dispatcher._emit = emit
     monkeypatch.setattr(outbox, "get_ops_service", lambda _config: rig.service)
-    app = SimpleNamespace(_inter_bot_dispatcher=dispatcher, config=rig.store.config)
+    app = ServiceStub(dispatcher=dispatcher, config=rig.store.config)
 
     async def one_pass():
         dispatcher._loop = asyncio.get_running_loop()

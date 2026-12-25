@@ -49,7 +49,7 @@ def test_listener_wakes_subscribers_and_recovers_a_dropped_connection(private_ap
     async def main():
         dispatcher = SimpleNamespace(wakes=0)
         dispatcher.wake = lambda: setattr(dispatcher, "wakes", dispatcher.wakes + 1)
-        service = SimpleNamespace(_commit_wake_hub=WakeHub(), _inter_bot_dispatcher=dispatcher)
+        service = SimpleNamespace(_commit_wake_hub=WakeHub(), dispatcher=dispatcher)
         wake = service._commit_wake_hub.subscribe()
         task = asyncio.create_task(run_commit_wake_listener(service, engine))
         assert await wait_for_wake(wake, 5)  # the connect wake

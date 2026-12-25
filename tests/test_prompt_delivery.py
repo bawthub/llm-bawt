@@ -29,6 +29,7 @@ from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
 from tests.turn_fakes import finished_turn
+from tests.service_stub import ServiceStub
 
 NOW = datetime.now(timezone.utc)
 BOT = "disposable-schedule-bot"
@@ -139,9 +140,9 @@ def rig(tmp_path, monkeypatch):
                      {"bot": BOT, "owner": OWNER})
     delivery = LocalDeliveryStore(engine)
     turns = {}
-    service = SimpleNamespace(config=config, _turn_log_store=SimpleNamespace(get_turn=turns.get))
+    service = ServiceStub(config=config, _turn_log_store=SimpleNamespace(get_turn=turns.get))
     dispatcher = SimpleNamespace(store=delivery, _emit=AsyncMock(), wake=lambda target: None)
-    service._inter_bot_dispatcher = dispatcher
+    service.dispatcher = dispatcher
     worker = PromptDeliveryWorker(engine, service)
     yield SimpleNamespace(engine=engine, bot=bot, catalog=catalog, service=service,
                           worker=worker, dispatcher=dispatcher, delivery=delivery, turns=turns)
@@ -871,7 +872,7 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     payload["inter_bot_claim_token"] = "claim-test"
     service = BackgroundService.__new__(BackgroundService)
     service.config = rig.service.config
-    service._inter_bot_dispatcher = rig.dispatcher
+    service.dispatcher = rig.dispatcher
     service._turn_log_store = FakeTurnStore(get_turn=rig.turns.get)
     service._resolve_request_model = Mock(side_effect=AssertionError("Personal model resolver used"))
     service._get_llm_bawt = Mock(side_effect=AssertionError("Personal cached instance used"))
@@ -976,7 +977,9 @@ def test_prompt_instance_uses_override_without_personal_model_or_client_mutation
     assert instance.config is not config
     assert rig.service._session_model_overrides == {(BOT, OWNER): "personal-model"}
     assert rig.bot.default_model == "first" and rig.bot.endpoint_id == 1
-    binding = BridgeSessionResetMixin()._bind_agent_thread(instance, request)
+    binder = BridgeSessionResetMixin()
+    binder._turn_log_store = None
+    binding = binder._bind_agent_thread(instance, request)
     assert binding["explicit_thread"] and binding["thread_session_id"] == "automation"
     assert binding["thread_resume_id"] == "sdk-automation"
     assert "thread_session_id" not in instance.client._bot_config

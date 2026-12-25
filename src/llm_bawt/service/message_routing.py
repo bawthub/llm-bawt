@@ -55,8 +55,8 @@ class MessageRouter:
 
     def __init__(self, service):
         self.service = service
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is None or dispatcher.store.engine is None:
+        dispatcher = service.dispatcher
+        if dispatcher.store.engine is None:
             raise RuntimeError("Durable delivery database unavailable")
         self.dispatcher = dispatcher
         self.engine = dispatcher.store.engine

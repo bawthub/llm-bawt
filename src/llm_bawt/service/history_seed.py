@@ -250,7 +250,7 @@ def build_context_seed(
         from .side_chat import read_side_ids, side_blocks
 
         side_ids = read_side_ids(
-            getattr(getattr(service, "_turn_log_store", None), "engine", None),
+            getattr(service._turn_log_store, "engine", None),
             {getattr(m, "session_id", None) for m in seed_msgs},
         )
         if side_ids:

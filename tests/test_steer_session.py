@@ -13,6 +13,7 @@ from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
 from llm_bawt.delivery.steer_session import owned_turn_sessions
 from tests.store_tables import create_store_tables
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -33,7 +34,7 @@ def rig(monkeypatch):
     memory = SimpleNamespace(add_message=Mock(), get_short_term_manager=lambda: SimpleNamespace(
         _backend=SimpleNamespace(set_interrupt_anchor=anchor),
     ))
-    service = SimpleNamespace(config=object(), get_memory_client=lambda *_: memory,
+    service = ServiceStub(config=object(), get_memory_client=lambda *_: memory,
                               _turn_log_store=SimpleNamespace(engine=engine, get_turn=lambda _: copy(turn)))
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
@@ -162,7 +163,7 @@ def test_delivery_inheritance_precedes_bridge_rpc_and_failure_blocks_it(rig, mon
 
     store = ContentProvenanceStore(create_store_tables(rig.engine))
     monkeypatch.setattr(content_lineage, "get_content_provenance_store", lambda _: store)
-    rig.service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(engine=rig.engine))
+    rig.service.dispatcher = SimpleNamespace(store=SimpleNamespace(engine=rig.engine))
     origin = ContentTurn("fixture-sender", "operator", "sender-turn", "sender-trigger")
     store.expose(origin)
     with rig.engine.begin() as conn:
@@ -377,7 +378,7 @@ def test_real_maintenance_enqueue_uses_and_revalidates_owned_destination(rig, mo
         return SimpleNamespace(id="delivery", turn_id="successor", user_message_id=kwargs["user_message_id"]), False
 
     store = SimpleNamespace(engine=rig.engine, enqueue=Mock(side_effect=enqueue), payload=lambda _: payloads["payload"])
-    rig.service._inter_bot_dispatcher = SimpleNamespace(store=store, wake=Mock(), _emit=AsyncMock())
+    rig.service.dispatcher = SimpleNamespace(store=store, wake=Mock(), _emit=AsyncMock())
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _: SimpleNamespace(
         get_bot=lambda _: SimpleNamespace(agent_backend="claude-code")))
     req = request(message_id=str(uuid.uuid4()), message="/compact", session_id="other" if change == "selected" else "durable-A")

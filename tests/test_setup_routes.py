@@ -311,7 +311,7 @@ def test_setup_orientation_receives_only_bound_user_and_is_announced_after_creat
         patch.object(setup_routes, "_write_first_bot_settings"),
         patch.object(setup_routes, "record_choice", return_value=record) as choice,
     ):
-        env.service._inter_bot_dispatcher = dispatcher
+        env.service.dispatcher = dispatcher
         response = _client().post("/v1/setup/first-bot?user_id=setup-owner", json={**_FIRST_BOT, "guide_me": guide_me})
     assert response.status_code == 200, response.text
     choice.assert_called_once_with(connection, profile, opted_in=guide_me, user_id="setup-owner",
@@ -370,7 +370,7 @@ def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
         patch.object(setup_routes, "get_runtime_settings_store", return_value=MagicMock()),
     ):
         env.service.config.DEFAULT_BOT = env_default
-        env.service._inter_bot_dispatcher = dispatcher
+        env.service.dispatcher = dispatcher
         response = _client().post("/v1/setup/first-bot?user_id=setup-owner",
                                   json={**_FIRST_BOT, "guide_me": True, "voice_enabled": False})
     assert response.status_code == 200, response.text

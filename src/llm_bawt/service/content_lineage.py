@@ -61,7 +61,7 @@ class DeliverySource:
 
 def delivery_origins(service, delivery_id: str, target: ContentTurn) -> list[DeliverySource]:
     """Read the claimed head and its actual batch followers, not metadata IDs."""
-    delivery_store = service._inter_bot_dispatcher.store
+    delivery_store = service.dispatcher.store
     with delivery_store.engine.connect() as conn:
         rows = conn.execute(text("""
             SELECT * FROM inter_bot_deliveries

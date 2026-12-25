@@ -35,11 +35,7 @@ def _reset_intent(service: Any, delivery_id: str | None) -> dict:
     """This reset's persisted ``new_session_intent`` ({} when there is none)."""
     if not delivery_id:
         return {}
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    store = getattr(dispatcher, "store", None)
-    if store is None:
-        return {}
-    record = store.get(delivery_id)
+    record = service.dispatcher.store.get(delivery_id)
     raw = ((getattr(record, "metadata", None) or {}).get("new_session_intent")
            if record is not None else None)
     return raw if isinstance(raw, dict) else {}

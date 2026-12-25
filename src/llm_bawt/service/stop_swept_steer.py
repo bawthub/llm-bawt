@@ -66,7 +66,7 @@ def readmit_stop_swept_steer(service: Any, meta: dict[str, Any], *, bot_id: str,
     from .schemas import ChatCompletionRequest
 
     message_id = str(meta["message_id"])
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if engine is None:
         raise RuntimeError("stop-swept steer: no admission database")
     fields = _readmit_fields(engine, meta, bot_id=bot_id, message_id=message_id)
@@ -84,8 +84,8 @@ def readmit_stop_swept_steer(service: Any, meta: dict[str, Any], *, bot_id: str,
         service, request, bot_id=bot_id, user_id=user_id, user_prompt=content,
         allow_steer=False,
     )
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is not None and decision.delivery_id:
+    dispatcher = service.dispatcher
+    if decision.delivery_id:
         try:
             record = dispatcher.store.get(decision.delivery_id)
             if record is not None and record.status == "QUEUED":

@@ -57,7 +57,7 @@ def hook(env, monkeypatch):
     dispatcher = SimpleNamespace(talk_replies=SimpleNamespace(register=lambda s: ("PENDING", False)),
                                  wake=lambda bot: None)
     monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(
-        chat_completion=complete, _inter_bot_dispatcher=dispatcher))
+        chat_completion=complete, dispatcher=dispatcher))
     return turns
 
 

@@ -102,7 +102,7 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
         audience = user_id.strip() if user_id and actor == user_id.strip() else None
         if guide_me and (not audience or actor.startswith("bot:")):
             raise HTTPException(status_code=403, detail="Choose an administrator before starting the introduction")
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        dispatcher = service.dispatcher
         prompt = await run_in_threadpool(prepare_first_chat, service.config) if guide_me else None
         delivery = None
         coordinators, required = state["_coordinators"], state["coordinator_required"]
@@ -112,7 +112,7 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
             nonlocal delivery
             delivery = record_choice(
                 conn, profile, opted_in=bool(guide_me), user_id=audience,
-                prompt=prompt, store=dispatcher.store if dispatcher is not None else None,
+                prompt=prompt, store=dispatcher.store,
             )
 
         voice = await run_in_threadpool(_voice_installed, service)

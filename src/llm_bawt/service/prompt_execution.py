@@ -61,12 +61,11 @@ def is_unpinned_card_wakeup(record) -> bool:
 def prompt_delivery_record(service, request):
     """Identify automation only from the already validated durable receipt."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if not delivery_id or dispatcher is None:
+    if not delivery_id:
         return None
-    record = dispatcher.store.get(delivery_id)
+    record = service.dispatcher.store.get(delivery_id)
     if record and (getattr(record, "metadata", None) or {}).get("prompt_schedule"):
-        payload = dispatcher.store.payload(record.id) or {}
+        payload = service.dispatcher.store.payload(record.id) or {}
         chat = record.metadata["prompt_schedule"].get("execution") == CHAT_EXECUTION
         if chat or is_unpinned_card_wakeup(record):
             # An ordinary chat turn in the owner's active conversation (TASK-2817),

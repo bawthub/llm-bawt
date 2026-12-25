@@ -96,11 +96,8 @@ def request_reply_channel_note(service: Any, request: Any) -> str | None:
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:
         return None
-    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
-    if store is None:
-        return None
     try:
-        return delivery_reply_channel_note(store.get(delivery_id))
+        return delivery_reply_channel_note(service.dispatcher.store.get(delivery_id))
     except Exception as error:  # the note is advisory; it must never fail the turn
         logger.warning("reply-channel note for delivery %s unavailable: %s", delivery_id, error)
         return None

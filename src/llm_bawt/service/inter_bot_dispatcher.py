@@ -565,7 +565,7 @@ class InterBotDeliveryDispatcher:
 
     def _schedule_eligible_targets(self, eligible: list[str]) -> None:
         """Start a drain task per eligible target."""
-        subscriber = getattr(self.service, "_redis_subscriber", None)
+        subscriber = self.service._redis_subscriber
         if subscriber is None or not getattr(subscriber, "connected", False):
             # Silent-dead-consumer guard: if the Redis subscriber isn't
             # connected we cannot dispatch, but that must not be an invisible
@@ -1163,7 +1163,7 @@ class InterBotDeliveryDispatcher:
         # TASK-1308: logged before the Redis checks, so a missing or failing
         # subscriber can't drop it.
         log_delivery_event(record)
-        subscriber = getattr(self.service, "_redis_subscriber", None)
+        subscriber = self.service._redis_subscriber
         if subscriber is None:
             return
         if record.status in SETTLED_DELIVERY_STATUSES:

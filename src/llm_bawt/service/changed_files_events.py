@@ -197,7 +197,7 @@ class ChangedFilesPublisher:
     def _watched_candidates(self) -> list[Key]:
         """The next rotating window of watched and active conversations."""
         keys: list[Key] = list(self._watched)
-        engine = getattr(getattr(self.service, "_turn_log_store", None), "engine", None)
+        engine = getattr(self.service._turn_log_store, "engine", None)
         if engine is not None:
             from sqlalchemy import text as sa_text
 
@@ -247,7 +247,7 @@ class ChangedFilesPublisher:
 
     async def _publish(self, key: Key, *, force: bool) -> bool:
         bot_id, user_id, session_id = key
-        subscriber = getattr(self.service, "_redis_subscriber", None)
+        subscriber = self.service._redis_subscriber
         if subscriber is None or user_id.startswith("_"):
             return False
         at = now_ms()
@@ -276,7 +276,7 @@ class ChangedFilesPublisher:
 def publisher_of(service: Any) -> ChangedFilesPublisher | None:
     if service is None:
         return None
-    publisher = getattr(service, "_changed_files_publisher", None)
+    publisher = service._changed_files_publisher
     if publisher is None:
         publisher = ChangedFilesPublisher(service)
         try:

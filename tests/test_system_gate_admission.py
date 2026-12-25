@@ -20,6 +20,7 @@ from llm_bawt.delivery.turn_admission import SystemGateRefused
 from llm_bawt.delivery.turn_gates import GateBlock
 from tests.test_prompt_delivery import rig  # noqa: F401 (pytest fixture registration)
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
+from tests.service_stub import ServiceStub
 
 UNTIL = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 FREEZE = GateBlock(id=7, mode="deny", owner_kind="operator", owner_id="op-1",
@@ -136,7 +137,7 @@ def _steer_service(prompt="work"):
                            ended_at=None, status="streaming", agent_session_key=None,
                            trigger_message_id=None)
     engine = object()
-    return SimpleNamespace(_turn_log_store=SimpleNamespace(get_turn=lambda _id: turn, engine=engine)), engine
+    return ServiceStub(_turn_log_store=SimpleNamespace(get_turn=lambda _id: turn, engine=engine)), engine
 
 
 def _steer(service, message="hi"):
@@ -279,7 +280,7 @@ def test_held_steer_requeues_same_target_without_spending_an_attempt(monkeypatch
         requeue=lambda *args, **kw: requeued.append((args, kw)) or SimpleNamespace(status="QUEUED"),
         fail_claim=lambda *args: failed.append(args),
     )
-    dispatcher.service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="operator"))
+    dispatcher.service = ServiceStub(config=SimpleNamespace(DEFAULT_USER="operator"))
 
     async def heartbeat(*_args):
         await asyncio.sleep(3600)
@@ -388,7 +389,7 @@ def test_the_public_route_reads_the_capability_header(
 
     bot = SimpleNamespace(slug=sender, agent_backend="claude-code", harness="claude-code")
     monkeypatch.setattr(send, "BotManager", lambda _cfg: SimpleNamespace(get_bot=lambda _slug: bot))
-    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="operator")))
+    monkeypatch.setattr(route, "get_service", lambda: ServiceStub(config=SimpleNamespace(DEFAULT_USER="operator")))
     store = SimpleNamespace(enqueue=enqueue, get=lambda _id: record, payload=lambda _id: {})
     monkeypatch.setattr(route, "_dispatcher", lambda: SimpleNamespace(store=store, _emit=emit, wake=lambda _t: None))
     app = FastAPI()

@@ -200,7 +200,7 @@ def test_the_consumer_settles_on_the_runs_own_turn(monkeypatch):
 
     seen = []
     dispatcher = SimpleNamespace()
-    monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(_inter_bot_dispatcher=dispatcher))
+    monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(dispatcher=dispatcher))
     monkeypatch.setattr(lifecycle, "apply_bot_steer_lifecycle",
                         lambda d, p, *, target_turn_id: seen.append((d, p, target_turn_id)) or REOPENED)
     payload = _payload("cancelled", proof="sweep_receipt")
@@ -217,7 +217,7 @@ def test_the_consumer_never_breaks_the_event_stream(monkeypatch, failure):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(
-        _inter_bot_dispatcher=None if failure == "no_dispatcher" else SimpleNamespace()))
+        dispatcher=None if failure == "no_dispatcher" else SimpleNamespace()))
     monkeypatch.setattr(lifecycle, "apply_bot_steer_lifecycle", boom)
     asyncio.run(agent_bridge._settle_bot_steer(_payload("started"), SimpleNamespace(turn_id=TURN)))
 

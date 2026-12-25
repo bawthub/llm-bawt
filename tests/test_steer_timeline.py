@@ -12,6 +12,7 @@ from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.steer_timeline import SteerTimeline
 from tests.steer_session_fixture import steer_store_factory
+from tests.service_stub import ServiceStub
 
 __all__ = ["steer_store_factory"]
 
@@ -25,7 +26,7 @@ def timeline():
             author_entity_type TEXT, author_entity_id TEXT,
             interrupt_source_message_id TEXT, interrupt_content_offset INTEGER
         )"""))
-    service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=engine))
+    service = ServiceStub(_turn_log_store=SimpleNamespace(engine=engine))
     result = SteerTimeline(service, bot_id="target", user_id="operator", turn_id="turn-live", message_id="message-steer")
     yield result
     engine.dispose()
@@ -153,7 +154,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
                            trigger_message_id="trigger")
     memory = SimpleNamespace(get_message_by_id=lambda id: {"session_id": "session-target"},
                              add_message=lambda *args: calls.append(("persist", args)))
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: memory)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)
@@ -197,7 +198,7 @@ def test_delivery_steer_sends_wire_suffix_but_persists_clean_text(monkeypatch, s
                            trigger_message_id="trigger")
     memory = SimpleNamespace(get_message_by_id=lambda id: {"session_id": "session-target"},
                              add_message=lambda *args: persisted.append(args))
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: memory)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)
@@ -243,7 +244,7 @@ def test_run_finishing_is_a_definite_409_without_composer_retries(monkeypatch, s
     turn = SimpleNamespace(id="turn-live", bot_id="target", user_id="operator", ended_at=None,
                            status="streaming", agent_session_key="session-key", agent_request_id="req",
                            trigger_message_id="trigger")
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: None)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": False, "error": "run_finishing"}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)

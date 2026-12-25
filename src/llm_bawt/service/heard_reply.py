@@ -20,7 +20,7 @@ def segments_for_page(service, bot_id: str, page_messages: list[dict]) -> dict[s
     """Heard and unheard pieces of each cut reply on a history page. Nonfatal."""
     cut = {str(m["id"]): m["content"] for m in page_messages
            if m.get("role") == "assistant" and m.get("id") and INTERRUPTION_MARK in (m.get("content") or "")}
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if not cut or engine is None:
         return {}
     try:

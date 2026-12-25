@@ -189,7 +189,7 @@ def check_mcp_tool_registry() -> dict:
 
 
 def check_system_events(service) -> dict:
-    emitter = getattr(service, "_system_events", None)
+    emitter = service._system_events
     if emitter is None:
         return health_check("system.events", DOWN, "event ledger unavailable")
     count, age = emitter.pending_health()
@@ -364,7 +364,7 @@ def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
             ("scheduler", runtime.scheduler),
             ("background.loops", lambda: [check_loops()]),
             ("ops.admission", lambda: [check_ops_admission(
-                getattr(service, "_tool_approval_policy_store", None))]),
+                service._tool_approval_policy_store)]),
             ("mcp.tool_registry", lambda: [check_mcp_tool_registry()]),
             ("system.events", lambda: [check_system_events(service)]),
         ])

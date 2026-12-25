@@ -25,9 +25,7 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
 
     def wake_all() -> None:
         hub.fire()
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is not None:
-            dispatcher.wake()
+        service.dispatcher.wake()
 
     try:
         while True:

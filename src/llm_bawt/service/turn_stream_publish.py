@@ -165,7 +165,7 @@ class TurnStreamPublishMixin:
             return
         _approval_handled.add(req_id)
         tool_args = chunk.get("arguments") or {}
-        store = getattr(self, "_tool_approval_policy_store", None)
+        store = self._tool_approval_policy_store
 
         persist_failure: dict | None = None
         if store is not None:

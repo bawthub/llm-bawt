@@ -17,6 +17,7 @@ from llm_bawt.memory import image_captions
 from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.service.maintenance_health import maintenance_health
+from tests.service_stub import ServiceStub
 
 
 def test_clean_caption_one_plain_line():
@@ -235,7 +236,7 @@ def test_only_the_images_own_failure_uses_an_attempt(monkeypatch, reply, up, rea
         return up
 
     store = SimpleNamespace(read_variant=read_variant)
-    assert asyncio.run(captioner.process_one(None, None, store, describe, answers)) == wait
+    assert asyncio.run(captioner.process_one(ServiceStub(), None, store, describe, answers)) == wait
     assert done == [finished]
 
 

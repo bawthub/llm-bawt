@@ -35,7 +35,7 @@ def delivered_message():
         store=SimpleNamespace(enqueue=Mock(return_value=(object(), False))),
         announce_admitted=Mock(),
     )
-    notice.OpsBlockedNotifier(SimpleNamespace(_inter_bot_dispatcher=dispatcher)).notify(
+    notice.OpsBlockedNotifier(SimpleNamespace(dispatcher=dispatcher)).notify(
         SimpleNamespace(id="approval-1", bot_id="fixture-bot", user_id="fixture-user"),
         {"job_id": "job-1", "operation": "fixture.op", "state": "queued",
          "error_text": "missing prerequisite"},

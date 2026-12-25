@@ -285,7 +285,7 @@ def test_ordinary_queue_keeps_only_the_first_verified_admission(rig, monkeypatch
     claim = deliveries.claim_next(rig.bot, claim_owner="inspection-test", steer_capable=False)
     assert claim.id == decision.delivery_id and claim.status == "DISPATCHING"
     queued = ChatCompletionRequest.model_validate({**payload, "inter_bot_claim_token": claim.claim_token})
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+    service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
     # Even a fresh first-party web proof cannot upgrade a dispatcher claim.
     queued._inspection_web_admission = new_proof
     assert validate_inter_bot_claim(service, queued) == AuthorReference.user(rig.user)
@@ -388,7 +388,7 @@ def _stop_swept(message_id, content, session_id, *, readmit=True):
 def _stop_service(turns, deliveries, queue):
     dispatcher = SimpleNamespace(store=deliveries, announce_admitted=Mock(), wake=Mock())
     return SimpleNamespace(_turn_log_store=turns, _ordinary_turn_queue=queue,
-                           _inter_bot_dispatcher=dispatcher)
+                           dispatcher=dispatcher)
 
 
 def _history_count(rig, *ids):
@@ -932,7 +932,7 @@ def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatc
     service = _service(Mock(side_effect=AssertionError("queued request reached inference")))
     service._turn_log_store = turns
     service._ordinary_turn_queue = OrdinaryTurnQueue(turns, deliveries)
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=deliveries, announce_admitted=Mock(), wake=Mock(),
     )
     message_id, assistant_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -968,9 +968,9 @@ def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatc
         service._persist_turn_log.assert_not_called()
         service._maybe_summarize_on_new.assert_not_called()
         service._maybe_rotate_agent_session.assert_not_called()
-        service._inter_bot_dispatcher.announce_admitted.assert_called_once()
-        assert service._inter_bot_dispatcher.announce_admitted.call_args.args[0].id == receipt["delivery_id"]
-        service._inter_bot_dispatcher.wake.assert_not_called()
+        service.dispatcher.announce_admitted.assert_called_once()
+        assert service.dispatcher.announce_admitted.call_args.args[0].id == receipt["delivery_id"]
+        service.dispatcher.wake.assert_not_called()
     finally:
         with deliveries.engine.begin() as conn:
             conn.execute(sa_text("DELETE FROM inter_bot_deliveries WHERE target_bot_id=:bot"),
@@ -1108,7 +1108,7 @@ def test_delivery_consumption_fence_rejects_reclaimed_claim_on_postgres(pg_turns
         request = ChatCompletionRequest.model_validate({
             **payload, "inter_bot_claim_token": first.claim_token,
         })
-        service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+        service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
         old_claim = turn_admission_claim(service, request)
         assert deliveries.requeue(record.id, first.claim_token, "reclaim", delay_seconds=0)
         successor = deliveries.claim_next(bot, claim_owner="worker-2", steer_capable=False)
@@ -1184,7 +1184,7 @@ def test_delivery_claim_fence_locks_out_concurrent_requeue(pg_turns):
         request = ChatCompletionRequest.model_validate({
             **deliveries.payload(record.id), "inter_bot_claim_token": claimed.claim_token,
         })
-        service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+        service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
         claim = turn_admission_claim(service, request)
         outcomes = []
         with turns.engine.begin() as conn:

@@ -23,6 +23,7 @@ from llm_bawt.service.approval_continuations import (
 from tests.approval_tables import create_approval_tables
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
+from tests.service_stub import ServiceStub
 
 
 async def dispatch_pass(service, store):
@@ -84,7 +85,7 @@ def _ready_row(store, *, tool_name="ops_run", result=None):
     return store.claim_continuation(row.id)
 
 
-class FakeService:
+class FakeService(ServiceStub):
     def __init__(self, error=None):
         from llm_bawt.content_provenance import ContentProvenanceStore
 
@@ -269,11 +270,11 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
         if duplicate:
             assert admitted[key] == kwargs  # identity payload remains stable
         admitted[key] = kwargs
-        return SimpleNamespace(id=key), duplicate
+        return SimpleNamespace(id=key, target_bot_id=kwargs["target_bot_id"]), duplicate
 
-    dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue),
+    dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue, engine=None),
                                  announce_admitted=Mock(), wake=Mock())
-    service._inter_bot_dispatcher = dispatcher
+    service.dispatcher = dispatcher
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     asyncio.run(dispatch_pass(service, store))
@@ -311,7 +312,7 @@ def test_blocked_ops_warning_failure_leaves_receipt_pending_for_retry(monkeypatc
     service = OpsServiceHost({"job_id": "job-1", "state": "queued", "terminal": False,
                               "error_text": "missing mount"})
     enqueue = Mock(side_effect=RuntimeError("outbox temporarily unavailable"))
-    service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue))
+    service.dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue))
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     asyncio.run(dispatch_pass(service, store))
@@ -329,7 +330,7 @@ def test_nonblocked_ops_never_enqueue_preflight_warning(state, error):
     from llm_bawt.service.ops_blocked_notification import OpsBlockedNotifier
 
     enqueue = Mock()
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(enqueue=enqueue)))
+    service = ServiceStub(dispatcher=SimpleNamespace(store=SimpleNamespace(enqueue=enqueue)))
     OpsBlockedNotifier(service).notify(SimpleNamespace(), {"state": state, "error_text": error})
     enqueue.assert_not_called()
 
@@ -966,9 +967,9 @@ class Deliveries:
 def _failed_after(turn, *, error=None, failures=99):
     store = _store()
     service = SetupFailsService(store, failures=failures, **turn)
-    service._inter_bot_dispatcher = Deliveries(store.engine, error)
+    service.dispatcher = Deliveries(store.engine, error)
     row = _ready_row(store)
-    return row, _dispatch_until_settled(service, store, row), service._inter_bot_dispatcher
+    return row, _dispatch_until_settled(service, store, row), service.dispatcher
 
 
 def test_the_bot_is_told_once_when_its_result_could_not_be_delivered(monkeypatch):

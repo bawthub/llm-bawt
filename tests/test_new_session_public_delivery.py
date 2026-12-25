@@ -31,7 +31,7 @@ def test_public_policy_send_uses_one_typed_admission(monkeypatch, policy, mode, 
                             get=Mock(return_value=record), payload=Mock(return_value={"prefer_steer": False}))
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     config = SimpleNamespace(DEFAULT_USER="operator")
-    service = SimpleNamespace(config=config, _inter_bot_dispatcher=dispatcher)
+    service = SimpleNamespace(config=config, dispatcher=dispatcher)
     monkeypatch.setattr(route, "get_service", lambda: service)
     captured = {}
 

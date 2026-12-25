@@ -39,6 +39,7 @@ from llm_bawt.service.routes import agent_context, history_approval_notice, sess
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import mint_task_turn_context
+from tests.service_stub import ServiceStub
 
 UNSET = SimpleNamespace(DEFAULT_USER=None)
 
@@ -229,7 +230,7 @@ def test_context_tools_and_self_model_fall_back_to_the_owner(owner, requests):
 
 
 def test_routes_without_a_user_resolve_the_owner(owner, monkeypatch):
-    service = SimpleNamespace(config=UNSET)
+    service = ServiceStub(config=UNSET)
     monkeypatch.setattr(sessions, "get_service", lambda: service)
     assert sessions._resolve_user(None) == "casey"
     assert sessions._resolve_user("sam") == "sam"
@@ -286,7 +287,7 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
     monkeypatch.setattr(AuthorReference, "user", author)
     monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_a: None)
     monkeypatch.setattr(chat_streaming, "continuation_author", lambda _request: None)
-    service = SimpleNamespace(config=UNSET, _default_bot="helper")
+    service = ServiceStub(config=UNSET, _default_bot="helper")
 
     with pytest.raises(_Seen):
         asyncio.run(chat_streaming.ChatStreamingMixin._start_turn(
@@ -298,8 +299,8 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
                          [(None, None, "casey"), (None, "sam", "sam"), ("riley", "sam", "riley")])
 def test_a_reply_is_awaited_for_the_same_user(owner, monkeypatch, receipt_user, named, expected):
     receipt = {"delivery_id": "d1", "user_message_id": "u1", "user_id": receipt_user}
-    service = SimpleNamespace(config=UNSET, _default_bot="helper", _turn_log_store=None,
-                              _inter_bot_dispatcher=SimpleNamespace(store=object()))
+    service = ServiceStub(config=UNSET, _default_bot="helper", _turn_log_store=None,
+                              dispatcher=SimpleNamespace(store=object()))
     wait = AsyncMock(return_value={})
     monkeypatch.setattr(chat_response_adapter, "wait_for_receipt_reply", wait)
     resolve = MagicMock(return_value=None)
@@ -326,7 +327,7 @@ def test_a_voice_step_listens_on_the_same_users_stream(owner, named, expected):
         return
         yield
 
-    service = SimpleNamespace(config=UNSET, _default_bot="helper", chat_completion_stream=nothing,
+    service = ServiceStub(config=UNSET, _default_bot="helper", chat_completion_stream=nothing,
                               _redis_subscriber=SimpleNamespace(ui_stream=ui_stream))
 
     async def run():
@@ -364,5 +365,5 @@ def test_history_badges_are_read_for_the_named_user_or_the_owner(owner, monkeypa
     execute.return_value.mappings.return_value.all.return_value = []
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: engine)
     monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda _config: engine)
-    assert hydrate(SimpleNamespace(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
+    assert hydrate(ServiceStub(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
     assert execute.call_args.args[1]["owner"] == expected

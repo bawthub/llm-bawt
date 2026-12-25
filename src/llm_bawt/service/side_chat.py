@@ -357,7 +357,7 @@ async def publish_side_ended_by_new(service: Any, bot_id: str, user_id: str, pro
 
 async def publish_side(service: Any, bot_id: str, user_id: str, side: dict | None) -> None:
     """Tell every open window the side chat's current state; best effort."""
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         return
     try:

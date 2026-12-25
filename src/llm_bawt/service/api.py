@@ -188,6 +188,16 @@ async def lifespan(app):
     from ..utils.commit_wake import WakeHub
     from .commit_wake_listener import run_commit_wake_listener
     service._commit_wake_hub = WakeHub()
+    # Created before any loop that may wake it; started once the transport is up.
+    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from .recovery.sweep import RecoverySweep, StartupRecoveryCheck
+
+    # TASK-1232: the startup recovery check. It runs once, when this process
+    # takes dispatcher leadership, after the dispatcher's first
+    # recover_expired; never on a timer.
+    service.dispatcher = InterBotDeliveryDispatcher(service, startup_recovery=StartupRecoveryCheck(
+        RecoverySweep(model_engine, started_at=process_started_at),
+    ))
     # One committed ledger feeds both the bounded read API and Redis outbox.
     # Bootstrap off-loop; a schema outage keeps history visibly unavailable.
     from ..system_events import SystemEventEmitter
@@ -297,19 +307,7 @@ async def lifespan(app):
     # Durable callbacks target agent harnesses and require the shared Redis
     # transport. Start recovery only after subscriber initialization; when Redis
     # is unavailable rows remain QUEUED and no retry attempt is consumed.
-    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
-    from .recovery.sweep import RecoverySweep, StartupRecoveryCheck
-
-    # TASK-1232: the startup recovery check. It runs once, when this process
-    # takes dispatcher leadership, after the dispatcher's first
-    # recover_expired; never on a timer.
-    startup_recovery = StartupRecoveryCheck(RecoverySweep(
-        model_engine, started_at=process_started_at,
-    ))
-    service._inter_bot_dispatcher = InterBotDeliveryDispatcher(
-        service, startup_recovery=startup_recovery,
-    )
-    service._inter_bot_dispatcher.start()
+    service.dispatcher.start()
     start_loop("commit-wake-listener", run_commit_wake_listener(service, model_engine))
     # TASK-2109: one loop turns commit wakes into browser `state_changed` events.
     from .state_events import MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
@@ -465,9 +463,9 @@ async def abandon_redis_subscriber(service, subscriber) -> None:
 
     if get_agent_subscriber() is subscriber:
         set_agent_subscriber(None)
-    if getattr(service, "_redis_subscriber", None) is subscriber:
+    if service._redis_subscriber is subscriber:
         service._redis_subscriber = None
-    task = getattr(service, "_tool_persist_task", None)
+    task = service._tool_persist_task
     if task is not None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -489,17 +487,15 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
     shutdown is never counted as a delivery failure.
     """
     phases: list = [("home audio worker", home_audio_worker.stop)]
-    if hasattr(service, "_ollama_reachability_stop"):
+    if service._ollama_reachability_stop is not None:
         phases.append(("ollama reachability stop", service._ollama_reachability_stop.set))
-    if hasattr(service, "_ollama_pulls"):
+    if service._ollama_pulls is not None:
         phases.append(("ollama downloads", service._ollama_pulls.stop))
-    if hasattr(service, "_terminal_recovery_stop"):
+    if service._terminal_recovery_stop is not None:
         phases.append(("terminal recovery stop", service._terminal_recovery_stop.set))
     if scheduler:
         phases.append(("scheduler", scheduler.stop))
-    dispatcher = service._inter_bot_dispatcher
-    if dispatcher is not None:
-        phases.append(("inter-bot dispatcher", dispatcher.stop))
+    phases.append(("inter-bot dispatcher", service.dispatcher.stop))
     phases.append(("background tasks", stop_loops))
     if redis_subscriber:
         async def close_redis() -> None:

@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.media import assets
 from llm_bawt.service import history_scheduler
 from llm_bawt.service.routes import history_pages, sessions
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def fixture(monkeypatch):
         ]:
             conn.execute(text(ddl))
     monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda config: engine)
-    service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="alice"), _default_bot="bot")
+    service = ServiceStub(config=SimpleNamespace(DEFAULT_USER="alice"), _default_bot="bot")
     calls = []
     event.listen(engine, "before_cursor_execute", lambda conn, cursor, sql, params, context, many: calls.append((sql, params)))
     yield engine, service, calls

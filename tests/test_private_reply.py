@@ -57,7 +57,7 @@ def _service(turn, *, receipt=None, engine=None, reader=None):
     return SimpleNamespace(
         chat_completion=completion, chat_completion_stream=stream, _default_bot="test-bot",
         config=SimpleNamespace(DEFAULT_USER="test-user"),
-        _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(get=lambda _id: record)),
+        dispatcher=SimpleNamespace(store=SimpleNamespace(get=lambda _id: record)),
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn, engine=engine),
         _redis_subscriber=SimpleNamespace(ui_stream=lambda *_: reader) if reader else None)
 

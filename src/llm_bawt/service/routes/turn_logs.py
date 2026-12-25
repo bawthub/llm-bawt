@@ -439,7 +439,7 @@ def list_turn_logs(
 
     # TASK-269: embed the persisted question for turns that ended on one, so the
     # UI can render a QuestionMessage straight from history hydration.
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     questions_by_turn: dict[str, dict] = {}
     if pq_store is not None:
         for row in rows:
@@ -455,7 +455,7 @@ def list_turn_logs(
                 questions_by_turn[row.id] = pq_store.row_to_dict(qrow)
 
     # TASK-1074: mid-turn joiners get the current transient phase (never stored).
-    live_phases = getattr(service, "_live_turn_phases", None)
+    live_phases = service._live_turn_phases
     steer_caps_by_turn = _in_flight_steer_caps(service, rows)
     # Enrich, never filter: another-session busy work must not look idle.
     from ...delivery.steer_session import owned_turn_sessions
@@ -674,7 +674,7 @@ async def bot_latest_activity(
     ``text_delta``, so their assistant text can't be reconstructed here.
     """
     service = get_service()
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         raise HTTPException(
             status_code=503, detail="Redis event stream unavailable"
@@ -889,7 +889,7 @@ def _question_for_turn(service, row) -> dict | None:
     """Embedded question dict for a turn that ended on one (TASK-269)."""
     if getattr(row, "end_reason", None) != "question":
         return None
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         return None
     qrow = None

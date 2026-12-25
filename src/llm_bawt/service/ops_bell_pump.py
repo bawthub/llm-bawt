@@ -69,7 +69,7 @@ async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_ht
     from ..utils.background_loops import this_loop
 
     health = this_loop()
-    hub = getattr(service, "_commit_wake_hub", None)
+    hub = service._commit_wake_hub
     wake = hub.subscribe() if hub is not None else None
     # Retries come due on the backstop timer, not a commit.
     interval = BACKSTOP_SECONDS if wake is not None else RETRY_POLL_SECONDS

@@ -286,9 +286,8 @@ def auto_new_source_allowed(service: Any, request: Any) -> bool:
         return True
     if getattr(request, "inter_bot_session_policy", None):
         return False
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
     try:
-        record = dispatcher.store.get(inbound) if dispatcher is not None else None
+        record = service.dispatcher.store.get(inbound)
     except Exception:
         return False
     if record is None:
@@ -314,9 +313,8 @@ def sent_by_person(service: Any, request: Any) -> bool:
     inbound = getattr(request, "inter_bot_delivery_id", None)
     if not inbound:
         return True
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
     try:
-        record = dispatcher.store.get(inbound) if dispatcher is not None else None
+        record = service.dispatcher.store.get(inbound)
     except Exception:
         return False
     metadata = getattr(record, "metadata", None) or {}

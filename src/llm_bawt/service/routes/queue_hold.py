@@ -24,9 +24,7 @@ def _bot(bot_id: str) -> str:
 
 
 def _wake(bot_id: str) -> None:
-    dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
-    if dispatcher is not None:
-        dispatcher.wake(bot_id)
+    get_service().dispatcher.wake(bot_id)
 
 
 @router.get("/v1/bots/{bot_id}/queue-hold", tags=["Inter-Bot Deliveries"])
@@ -50,9 +48,8 @@ async def cancel_all_queue_hold(bot_id: str):
     cancelled = await asyncio.to_thread(cancel_all, _engine(), _bot(bot_id))
     if cancelled is None:
         raise HTTPException(status_code=409, detail="No live queue hold")
-    dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
-    if dispatcher is not None:
-        for record in cancelled:
-            await dispatcher._emit(record)
+    dispatcher = get_service().dispatcher
+    for record in cancelled:
+        await dispatcher._emit(record)
     _wake(_bot(bot_id))
     return {"bot_id": _bot(bot_id), "cancelled": [record.id for record in cancelled]}

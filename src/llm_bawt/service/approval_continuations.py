@@ -108,7 +108,7 @@ def _terminal_ops_result(service, row) -> dict[str, Any] | None:
 
 def _persist_terminal_ops_tool_result(service, row, result: Any) -> None:
     """Make the original tool card agree with the final ops outcome."""
-    turn_store = getattr(service, "_turn_log_store", None)
+    turn_store = service._turn_log_store
     engine = getattr(turn_store, "engine", None)
     if engine is None or not row.tool_use_id:
         return
@@ -288,7 +288,7 @@ async def _report_undelivered(service, row, identity) -> None:
     try:
         if await asyncio.to_thread(is_private_session, _continuation_session(row)):
             return  # a delivery row would save the notice
-        turn_store = getattr(service, "_turn_log_store", None)
+        turn_store = service._turn_log_store
         turn = (await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
                 if turn_store is not None else None)
         if turn is not None and turn.status == "aborted":
@@ -306,7 +306,7 @@ async def dispatch_mcp_result_continuation(
     ``on_admitted`` is called once this delivery holds the bot's idle slot.
     """
     token = row.continuation_claim_token
-    turn_store = getattr(service, "_turn_log_store", None)
+    turn_store = service._turn_log_store
     row = await _renew_unsent_identity(store, turn_store, row)
     identity = _continuation_identity(row)
     payload = (

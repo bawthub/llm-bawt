@@ -181,7 +181,7 @@ def _delivery_claim(deliveries, claimed):
     request = ChatCompletionRequest.model_validate({
         **deliveries.payload(claimed.id), "inter_bot_claim_token": claimed.claim_token,
     })
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+    service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
     return turn_admission_claim(service, request)
 
 

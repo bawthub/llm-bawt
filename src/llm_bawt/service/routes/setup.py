@@ -232,7 +232,7 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
         audience = user_id.strip() if user_id and actor == user_id.strip() else None
         if body.guide_me and (not audience or actor.startswith("bot:")):
             raise HTTPException(status_code=403, detail="Choose an administrator before starting the introduction")
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        dispatcher = service.dispatcher
         prompt = await run_in_threadpool(prepare_first_chat, service.config) if body.guide_me else None
         delivery = None
         preferences = _setup_preferences(body)
@@ -247,7 +247,7 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
             if body.guide_me is not None:
                 delivery = record_choice(
                     conn, profile, opted_in=body.guide_me, user_id=audience,
-                    prompt=prompt, store=dispatcher.store if dispatcher is not None else None,
+                    prompt=prompt, store=dispatcher.store,
                 )
 
         try:

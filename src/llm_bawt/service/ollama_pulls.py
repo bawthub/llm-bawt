@@ -195,7 +195,7 @@ class OllamaPulls:
             await self._save()
         # Stamped with the snapshot it labels: windows drop an older one.
         self._as_of = max(self._as_of + 1, _now())
-        subscriber = getattr(self._service, "_redis_subscriber", None)
+        subscriber = self._service._redis_subscriber
         if subscriber is None:
             return
         try:

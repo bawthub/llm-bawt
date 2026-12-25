@@ -298,8 +298,8 @@ async def handle_nextcloud_webhook(request: Request) -> dict:
             if source_type is not None:
                 from ...service.talk_reply_outbox import TalkReplySubscription
 
-                dispatcher = service._inter_bot_dispatcher
-                if dispatcher is None or dispatcher.talk_replies is None:
+                dispatcher = service.dispatcher
+                if dispatcher.talk_replies is None:
                     raise RuntimeError("Talk reply outbox unavailable")
                 # Register before returning an ACK. A finished turn is also
                 # picked up by the next sweep, including after process restart.

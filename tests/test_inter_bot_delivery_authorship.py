@@ -150,7 +150,7 @@ class _Store:
 
 
 def _service(store):
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+    return SimpleNamespace(dispatcher=SimpleNamespace(store=store))
 
 
 def test_request_note_comes_from_the_claimed_delivery_record() -> None:
@@ -163,7 +163,7 @@ def test_request_note_comes_from_the_claimed_delivery_record() -> None:
 
 @pytest.mark.parametrize("service,request_", [
     (_service(_Store(_record())), SimpleNamespace(inter_bot_delivery_id=None)),
-    (SimpleNamespace(_inter_bot_dispatcher=None), SimpleNamespace(inter_bot_delivery_id="d")),
+    (SimpleNamespace(dispatcher=None), SimpleNamespace(inter_bot_delivery_id="d")),
     (_service(_Store(error=RuntimeError("db down"))), SimpleNamespace(inter_bot_delivery_id="d")),
 ])
 def test_request_note_is_absent_for_ordinary_turns_and_lookup_failures(service, request_) -> None:

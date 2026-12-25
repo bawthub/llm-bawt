@@ -402,18 +402,19 @@ def test_a_new_receipt_is_announced_and_a_duplicate_only_wakes():
     assert dispatcher.calls == [("announce", "d1"), ("wake", "byte")]
 
 
-def test_the_receipt_outbox_is_off_without_a_dispatcher_or_a_postgres_ops_store(monkeypatch):
+def test_the_receipt_outbox_is_off_without_a_database_or_a_postgres_ops_store(monkeypatch):
     import llm_bawt.service.ops_receipt_outbox as outbox
 
-    assert outbox.build_receipt_sender(SimpleNamespace(_inter_bot_dispatcher=None)) is None
+    no_database = SimpleNamespace(dispatcher=SimpleNamespace(store=SimpleNamespace(engine=None)))
+    assert outbox.build_receipt_sender(no_database) is None
     sqlite = SimpleNamespace(store=SimpleNamespace(engine=SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))))
     monkeypatch.setattr(outbox, "get_ops_service", lambda _config: sqlite)
-    service = SimpleNamespace(_inter_bot_dispatcher=_Dispatcher(), config=None)
+    service = SimpleNamespace(dispatcher=_Dispatcher(), config=None)
     assert outbox.build_receipt_sender(service) is None
     postgres = SimpleNamespace(store=SimpleNamespace(engine=SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))))
     monkeypatch.setattr(outbox, "get_ops_service", lambda _config: postgres)
     sender = outbox.build_receipt_sender(service)
-    assert sender.ops is postgres and sender.deliveries is service._inter_bot_dispatcher.store
+    assert sender.ops is postgres and sender.deliveries is service.dispatcher.store
     assert sender.on_enqueued is not None
 
 

@@ -36,7 +36,7 @@ async def _dismiss_live_question_for_message(service: Any, turn_id: str, bot_id:
     AskUserQuestion call waits for its answer. Dismissing the form lets the
     run continue and deliver the user's message at once.
     """
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         return False
     try:

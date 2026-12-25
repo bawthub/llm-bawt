@@ -20,6 +20,7 @@ from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, live_setup_snaps
 from llm_bawt.utils import db
 from tests.private_postgres import PORT
 from tests.test_bot_tags_pg import legacy_profiles, rig  # noqa: F401
+from tests.service_stub import ServiceStub
 
 pytestmark = pytest.mark.integration
 
@@ -192,7 +193,7 @@ def _setup_client(monkeypatch, store):
         writes.append(payload["slug"])
         return store.upsert(payload, create_only=True, before_create=before_create)
 
-    service = SimpleNamespace(config=object())
+    service = ServiceStub(config=object())
     monkeypatch.setattr(routes, "get_service", lambda: service)
     monkeypatch.setattr(setup_preset_state, "get_runtime_settings_store", lambda _: settings)
     monkeypatch.setattr(routes, "get_bot_profile_store", lambda _: store)

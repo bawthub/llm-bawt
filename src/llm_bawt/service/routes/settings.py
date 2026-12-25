@@ -78,7 +78,7 @@ RETIRED_BALANCE_SETTINGS = frozenset({"anthropic_api_monthly_budget_usd", "anthr
 
 def _optional_default_bot(service) -> str | None:
     # TASK-2404: global-scope settings must work before first-run setup.
-    return getattr(service, "_default_bot_override", None) or optional_default_bot_id(service.config)
+    return service._default_bot_override or optional_default_bot_id(service.config)
 
 
 def _normalize_scope(scope_type: str, scope_id: str | None, default_bot: str | None) -> tuple[str, str]:
@@ -265,7 +265,7 @@ def _effective_bot_settings(service, slug: str, shared=None) -> dict[str, object
 
 async def _publish_bot_profile_changed(service, slug: str) -> None:
     """Notify open UI windows after the database write and cache reload succeed."""
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         logger.warning("Bot profile changed for %s but the event stream is unavailable", slug)
         return
@@ -676,7 +676,7 @@ async def _publish_runtime_switch_threads(
     service, slug: str, rotated: list[tuple[str | None, str]],
 ) -> None:
     """Tell each affected user's UI about its fresh thread (best-effort)."""
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None or not rotated:
         return
     for user_id, new_session_id in rotated:

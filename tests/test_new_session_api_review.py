@@ -25,7 +25,7 @@ def api(monkeypatch):
                           agent_backend_config={}, default_model="fixture")
     config = SimpleNamespace(DEFAULT_USER="default-owner", get_model_context_window=lambda _: 100000)
     service = SimpleNamespace(config=config, _publish_thread_switched=Mock(),
-                              _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=object())))
+                              dispatcher=SimpleNamespace(store=SimpleNamespace(engine=object())))
     def manager(_config):
         return SimpleNamespace(get_bot=lambda _slug: bot)
     monkeypatch.setattr(bots, "BotManager", manager)

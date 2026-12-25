@@ -259,18 +259,14 @@ class NewSessionExecution:
 
         Read like ``scheduled_history_scope``: only the server-stamped
         ``new_session_intent`` decides (docs/WORKING_MEMORY.md 10.1), never a
-        request field. A /new without a delivery, or a bare harness client
-        without a durable store, is a human /new and pins (N1).
+        request field. A /new without a delivery is a human /new and pins (N1).
         """
         from ...working_memory.session_state import PINNED
         from .lifecycle import NewSessionLifecycle
 
         if not delivery_id:
             return PINNED
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            return PINNED
-        record = dispatcher.store.get(delivery_id)
+        record = service.dispatcher.store.get(delivery_id)
         if record is None:
             raise ValueError("durable /new delivery is missing")
         return NewSessionLifecycle.working_memory_mode(record.metadata, record.session_policy)
@@ -286,12 +282,7 @@ class NewSessionExecution:
         """
         if not delivery_id:
             return None
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            # Bare harness clients have no durable store; deployed /new
-            # deliveries are always dispatched through one.
-            return None
-        record = dispatcher.store.get(delivery_id)
+        record = service.dispatcher.store.get(delivery_id)
         if record is None:
             raise ValueError("durable /new delivery is missing")
         raw = record.metadata.get("new_session_intent")
@@ -520,7 +511,7 @@ class NewSessionExecution:
         """
         if not delivery_id:
             return
-        store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
+        store = service.dispatcher.store
         if getattr(store, "engine", None) is None:
             # Bare harness clients have no durable store and no receipt.
             return

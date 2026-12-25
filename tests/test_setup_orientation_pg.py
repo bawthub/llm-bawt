@@ -120,7 +120,7 @@ def test_two_setup_submissions_commit_only_one_first_chat(private_app_pg):
     request = ChatCompletionRequest.model_validate({
         **deliveries.payload(row.id), "inter_bot_claim_token": claimed.claim_token,
     })
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+    service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
     author = validate_inter_bot_claim(service, request)
     assert author.entity_type == "system" and author.entity_id == SETUP_ORIENTATION_AUTHOR_ID
 

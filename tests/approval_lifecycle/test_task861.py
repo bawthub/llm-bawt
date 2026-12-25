@@ -27,6 +27,7 @@ from tests.test_mcp_approval_continuations import FakeTurnStore
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -335,7 +336,7 @@ def test_client_owner_gets_explicit_grant_failure_not_success(client, store):
     assert saved.continuation_owner == "client"
 
 
-class SessionService:
+class SessionService(ServiceStub):
     # These legacy continuation cases do not opt into protocol admission.
     config = SimpleNamespace(REDIS_URL=None)
 
@@ -344,7 +345,7 @@ class SessionService:
         if name == "_turn_log_store":
             self._turn_log_store = FakeTurnStore()
             return self._turn_log_store
-        raise AttributeError(name)
+        return super().__getattr__(name)
 
     def get_memory_client(self, bot_id, user_id):
         return SimpleNamespace(get_session=lambda session_id: {

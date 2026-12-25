@@ -193,7 +193,7 @@ async def _wait(seconds: float) -> None:
 
 
 async def _publish(service: Any, owner: str | None, asset_id: str, caption: str) -> None:
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None or not owner:
         return
     try:

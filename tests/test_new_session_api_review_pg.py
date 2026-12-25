@@ -37,7 +37,7 @@ RETAINED = [{"source_id": "m1", "role": "user", "content": "earlier", "timestamp
 def bind_seed(store, delivery_id, seed):
     """What ``prepare_agent`` records for the bridge ack to match (TASK-1579)."""
     NewSessionExecution.record_seed(
-        SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store)), delivery_id, seed,
+        SimpleNamespace(dispatcher=SimpleNamespace(store=store)), delivery_id, seed,
     )
 
 

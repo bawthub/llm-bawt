@@ -519,7 +519,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # Capture Redis subscriber for direct publish from the background
         # thread — ensures tool events (and turn_complete) reach Redis even
         # if the SSE generator is cancelled (client disconnect / page refresh).
-        _redis_sub = getattr(self, "_redis_subscriber", None)
+        _redis_sub = self._redis_subscriber
 
         _approval_handled: set[str] = set()
         _await_handled: set[str] = set()

@@ -232,7 +232,7 @@ def chat_tool_result(request: ToolResultRequest) -> ToolResultResponse:
     it, but the continuation must be dispatched via the new endpoint/flow.
     """
     service = get_service()
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is not None and request.tool_use_id:
         try:
             pq_store.record_answer(
@@ -359,7 +359,7 @@ def _question_turn_dead(service: Any, turn_id: str) -> bool:
     orphan settlement, error) leaves the form expired: answering it must not
     be delivered into the dead SDK call or start a reply from nowhere.
     """
-    store = getattr(service, "_turn_log_store", None)
+    store = service._turn_log_store
     if store is None or not turn_id:
         return False
     turn = store.get_turn(turn_id)
@@ -389,7 +389,7 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
     answers are idempotent and never start a second continuation.
     """
     service = get_service()
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         raise HTTPException(status_code=503, detail="Question store unavailable")
 
@@ -578,7 +578,7 @@ def list_pending_questions(
     read-only card).
     """
     service = get_service()
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         return PendingQuestionList(data=[])
     capped = max(1, min(int(limit or 50), 200))
@@ -624,7 +624,7 @@ async def answer_spoken(request: SpokenAnswerRequest) -> SpokenAnswerResponse:
     from ...spoken_answer import answerable_by_voice, match_spoken_option, parse_questions, question_key
 
     service = get_service()
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         return SpokenAnswerResponse(answered=False)
     rows = await asyncio.to_thread(pq_store.list_awaiting, bot_id=request.bot_id, user_id=request.user_id, limit=50)

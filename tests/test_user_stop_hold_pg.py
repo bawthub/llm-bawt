@@ -30,6 +30,7 @@ from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
 from tests.test_turn_terminal_protocol import start_run
+from tests.service_stub import ServiceStub
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -221,7 +222,7 @@ def _stop(gated, turn_id, source="chat_stop"):
 
     from llm_bawt.service.turn_abort import abort_turn
 
-    service = SimpleNamespace(_turn_log_store=gated.store, config=gated.store.config, _redis_subscriber=None)
+    service = ServiceStub(_turn_log_store=gated.store, config=gated.store.config, _redis_subscriber=None)
     return asyncio.run(abort_turn(service, gated.store.get_turn(turn_id), source=source, peer=None))
 
 

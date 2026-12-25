@@ -152,7 +152,7 @@ def _rig(monkeypatch, *, store, others=(), intent=None, cached="h1"):
     monkeypatch.setattr("llm_bawt.bots._check_reload", lambda: None)
     service = SimpleNamespace(
         config=SimpleNamespace(), invalidate_bot_instances=calls.invalidated.append,
-        _inter_bot_dispatcher=SimpleNamespace(store=Deliveries(intent)),
+        dispatcher=SimpleNamespace(store=Deliveries(intent)),
     )
     llm = SimpleNamespace(bot=SimpleNamespace(house=cached),
                           client=SimpleNamespace(_bot_config={"house": cached, "bot_id": "b"}))

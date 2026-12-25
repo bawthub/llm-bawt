@@ -143,7 +143,7 @@ def state_changed_event(topics: Iterable[str]) -> dict | None:
 async def publish_state_changed(service: Any, topics: Iterable[str]) -> bool:
     """Publish on the global config stream. Never raises; False when not sent."""
     event = state_changed_event(topics)
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if event is None or subscriber is None:
         return False
     try:
@@ -183,7 +183,7 @@ def live_jobs_event(jobs: list[dict] | None, as_of: int) -> dict:
 
 async def publish_live_jobs(service: Any) -> bool:
     """Publish the live job list on the global stream. Never raises."""
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         return False
     as_of = int(time.time() * 1000)
@@ -326,7 +326,7 @@ class StateWatcher:
 
 
 def watcher_of(service: Any) -> StateWatcher | None:
-    return getattr(service, "_state_watcher", None)
+    return service._state_watcher
 
 
 def mark(service: Any, *topics: str) -> None:

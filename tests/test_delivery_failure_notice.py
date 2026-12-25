@@ -134,7 +134,7 @@ def test_leader_announces_failure_notices_and_wakes_only_for_new_notices(notifie
         return PassResult(notified=list(notified))
 
     side = LeaderSidePumps(
-        SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(wake=lambda: woken.append(True))),
+        SimpleNamespace(dispatcher=SimpleNamespace(wake=lambda: woken.append(True))),
         SimpleNamespace(engine=None), failure_notices=SimpleNamespace(run_pass=run_pass),
     )
 

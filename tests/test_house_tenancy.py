@@ -16,6 +16,7 @@ from llm_bawt.house_retirement import RESERVATIONS
 from llm_bawt.house_tenancy import (
     HouseMoveRefused, HouseState, list_houses, move_in, move_out, read_house_state,
 )
+from tests.service_stub import ServiceStub
 
 
 class Store:
@@ -377,7 +378,7 @@ def api(monkeypatch):
     monkeypatch.setattr(routes, "_store", lambda: store)
     monkeypatch.setattr(routes, "_state", LIVE)
     monkeypatch.setattr(house_tenancy, "_private_bots", lambda store: frozenset())
-    monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config="cfg"))
+    monkeypatch.setattr(routes, "get_service", lambda: ServiceStub(config="cfg"))
     monkeypatch.setattr(house_lease, "_refresh_bot",
                         lambda service, llm, slug: calls.append(("refresh", slug)))
     monkeypatch.setattr(house_lease, "request_recycle",

@@ -44,6 +44,7 @@ from llm_bawt.working_memory.service import WorkingMemoryService
 from llm_bawt.working_memory.store import Actor
 from llm_bawt.prompt_synced_defaults import shipped_body
 from tests.bot_tag_fixtures import PRIVATE_MODES, make_private
+from tests.service_stub import ServiceStub
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -414,7 +415,7 @@ def test_owner_rest_refuses_fleet_callers_on_a_private_bot(wm, monkeypatch):
 
 
 def test_setting_validation_single_and_batch(wm, monkeypatch):
-    service = SimpleNamespace(config=wm.settings.config, _default_bot=wm.bots["on"])
+    service = ServiceStub(config=wm.settings.config, _default_bot=wm.bots["on"])
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
     monkeypatch.setattr(settings_routes, "_invalidate_bot_instance_cache", lambda *_a: None)
     monkeypatch.setattr(settings_routes, "_invalidate_all_instance_cache", lambda *_a: None)

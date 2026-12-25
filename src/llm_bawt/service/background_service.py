@@ -7,11 +7,13 @@ Core orchestrator that composes focused mixins:
 - BackgroundTasksMixin  — background task processing
 """
 
+from __future__ import annotations
+
 import asyncio
 import threading
 import time
 from queue import PriorityQueue
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..utils.bot_identity import configured_default_bot_id, optional_default_bot_id
 from ..utils.config import Config
@@ -22,6 +24,18 @@ from .logging import get_service_logger
 from .schemas import ServiceStatusResponse
 from .tasks import Task, TaskResult
 from .turn_lifecycle import TurnLifecycleMixin
+
+if TYPE_CHECKING:
+    from agent_bridge.subscriber import RedisSubscriber
+
+    from ..house_watcher import HouseWatcher
+    from ..system_events import SystemEventEmitter
+    from ..utils.commit_wake import WakeHub
+    from .changed_files_events import ChangedFilesPublisher
+    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from .ollama_pulls import OllamaPulls
+    from .scheduler import JobScheduler
+    from .state_events import StateWatcher
 
 log = get_service_logger(__name__)
 
@@ -35,6 +49,22 @@ class BackgroundService(
     """
     The main background service that processes async tasks.
     """
+
+    # Set while the app starts, before any request or loop runs.
+    _dispatcher: InterBotDeliveryDispatcher | None = None
+    _commit_wake_hub: WakeHub | None = None
+    _house_watcher: HouseWatcher | None = None
+    _ollama_pulls: OllamaPulls | None = None
+    # None when the feature is off or its backing service is unavailable.
+    _redis_subscriber: RedisSubscriber | None = None
+    _system_events: SystemEventEmitter | None = None
+    _scheduler: JobScheduler | None = None
+    _state_watcher: StateWatcher | None = None
+    _changed_files_publisher: ChangedFilesPublisher | None = None
+    _commit_wake_waiter: Any | None = None
+    _tool_persist_task: asyncio.Task | None = None
+    _terminal_recovery_stop: asyncio.Event | None = None
+    _ollama_reachability_stop: threading.Event | None = None
 
     def __init__(self, config: Config):
         self.config = config
@@ -89,7 +119,6 @@ class BackgroundService(
         # TASK-1074: last transient phase per in-flight turn (memory only).
         from ..agent_backends.upstream_status import LiveTurnPhases
         self._live_turn_phases = LiveTurnPhases()
-        self._inter_bot_dispatcher: Any | None = None
         # Persistent registry of in-flight AskUserQuestion pauses.  Lets the
         # chat UI hydrate open pickers on page load / second tab / after a
         # bridge restart instead of relying solely on the live SSE event.
@@ -136,6 +165,17 @@ class BackgroundService(
     @_default_bot.setter
     def _default_bot(self, value: str | None) -> None:
         self._default_bot_override = value or None
+
+    @property
+    def dispatcher(self) -> InterBotDeliveryDispatcher:
+        """The message dispatcher; every install has one from startup on."""
+        if self._dispatcher is None:
+            raise RuntimeError("The message dispatcher has not been created yet")
+        return self._dispatcher
+
+    @dispatcher.setter
+    def dispatcher(self, value: InterBotDeliveryDispatcher) -> None:
+        self._dispatcher = value
 
     @property
     def uptime_seconds(self) -> float:

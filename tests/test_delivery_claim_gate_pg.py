@@ -96,7 +96,7 @@ class _Durable:
         self.dispatcher.store = deliveries
         self.dispatcher.service = SimpleNamespace(
             config=deliveries.config, start_turn=self._stream,
-            _turn_log_store=ctx.store, _inter_bot_dispatcher=self.dispatcher,
+            _turn_log_store=ctx.store, dispatcher=self.dispatcher,
         )
 
         async def heartbeat(*_a):

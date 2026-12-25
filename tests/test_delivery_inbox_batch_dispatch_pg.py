@@ -111,7 +111,7 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
     dispatcher._loop = None
     dispatcher._wake_event = asyncio.Event()
     service.start_turn = capture
-    service._inter_bot_dispatcher = dispatcher
+    service.dispatcher = dispatcher
     with pytest.raises(Captured):
         asyncio.run(dispatcher._dispatch(claimed))
 

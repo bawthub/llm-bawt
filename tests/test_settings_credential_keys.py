@@ -8,7 +8,6 @@ rows; the provider and integration APIs are the only way in.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -27,6 +26,7 @@ from llm_bawt.service.schemas import (
     RuntimeSettingBatchUpsertRequest,
     RuntimeSettingUpsertRequest,
 )
+from tests.service_stub import ServiceStub
 
 PROVIDER_KEY = "provider_connection:example"
 INTEGRATION_KEY = "integration_connection:example"
@@ -50,7 +50,7 @@ def store(monkeypatch):
     settings_store = object.__new__(RuntimeSettingsStore)
     settings_store.config = None
     settings_store.engine = engine
-    service = SimpleNamespace(config=None, _default_bot="examplebot")
+    service = ServiceStub(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
     monkeypatch.setattr(settings_routes, "get_runtime_settings_store", lambda _config: settings_store)
     monkeypatch.setattr(settings_routes, "_invalidate_bot_instance_cache", lambda *_a: None)

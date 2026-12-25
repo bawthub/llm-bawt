@@ -81,8 +81,7 @@ def admit_agent_request(
     queued_request = request
     queue = getattr(service, "_ordinary_turn_queue", None)
     if queue is None:
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        queue = OrdinaryTurnQueue(service._turn_log_store, getattr(dispatcher, "store", None))
+        queue = OrdinaryTurnQueue(service._turn_log_store, service.dispatcher.store)
     return queue.decide(
         request=queued_request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
         chat_reset=chat_reset, **({} if allow_steer else {"allow_steer": False}),
@@ -113,8 +112,8 @@ def admit_ordinary_agent_turn(
         service, request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
         chat_reset=not is_agent_backend,
     )
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is not None and decision.delivery_id:
+    dispatcher = service.dispatcher
+    if decision.delivery_id:
         record = dispatcher.store.get(decision.delivery_id) if decision.delivery_status == "QUEUED" else None
         if record is not None and record.status == "QUEUED":
             dispatcher.announce_admitted(record)

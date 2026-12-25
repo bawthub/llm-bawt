@@ -80,7 +80,7 @@ def _followup(status="completed", metadata=None):
     disp = SimpleNamespace(store=SimpleNamespace(get=lambda _id: record))
     ctx = SimpleNamespace(
         request=SimpleNamespace(inter_bot_delivery_id="d1"), turn_log_id="t2",
-        svc=SimpleNamespace(_turn_log_store=store, _inter_bot_dispatcher=disp),
+        svc=SimpleNamespace(_turn_log_store=store, dispatcher=disp),
         full_response_holder=["fixed it"], tool_call_details_holder=[])
     return ctx, sink
 

@@ -8,7 +8,7 @@ from llm_bawt.service.inter_bot_claims import trigger_delivery, trigger_sent_at
 
 def _service(record):
     store = SimpleNamespace(get=lambda _id: record)
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+    return SimpleNamespace(dispatcher=SimpleNamespace(store=store))
 
 
 def test_queued_turn_reports_delivery_creation_time():

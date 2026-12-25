@@ -195,7 +195,7 @@ async def campus_snapshot():
         if client is not None:
             await client.aclose()
 
-    watcher = getattr(service, "_house_watcher", None)
+    watcher = service._house_watcher
     watched = dict(watcher.states.state) if watcher is not None else {}
     tenants: dict[str, list[str]] = {}
     hidden: dict[str, int] = {}

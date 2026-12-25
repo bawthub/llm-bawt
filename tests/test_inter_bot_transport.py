@@ -285,7 +285,7 @@ def test_spoofed_delivery_correlation_is_rejected_before_turn_start():
     service = BackgroundService.__new__(BackgroundService)
     service._default_bot = "snark"
     service._turn_log_store = MagicMock(spec=[])
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=SimpleNamespace(validate_claim=lambda **_kwargs: False)
     )
     request = ChatCompletionRequest(
@@ -314,7 +314,7 @@ def test_spoofed_delivery_correlation_is_rejected_on_stream_path():
     service = BackgroundService.__new__(BackgroundService)
     service._default_bot = "snark"
     service._turn_log_store = MagicMock(spec=[])
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=SimpleNamespace(validate_claim=lambda **_kwargs: False)
     )
     request = ChatCompletionRequest(

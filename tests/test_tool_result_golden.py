@@ -535,7 +535,7 @@ async def _legacy_route() -> dict:
 
     record = _delivery()
     store = SimpleNamespace(engine=object(), get=lambda delivery_id: record)
-    router = MessageRouter(SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store)))
+    router = MessageRouter(SimpleNamespace(dispatcher=SimpleNamespace(store=store)))
     receipt = router._receipt({
         "id": "route-1", "actor_entity_type": "bot", "actor_entity_id": record.sender_bot_id,
         "selected_bot_id": record.target_bot_id, "model_endpoint_id": 7, "model_ref": "sample-model",

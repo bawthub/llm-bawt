@@ -70,8 +70,8 @@ def enqueue(dispatcher: Any, context: Any, house: str) -> Any:
     not end this one. Never raises: the move is already committed.
     """
     try:
-        store = getattr(dispatcher, "store", None)
-        engine = getattr(store, "engine", None)
+        store = dispatcher.store
+        engine = store.engine
         if engine is None or context.identity_only:
             return None
         with engine.connect() as conn:

@@ -27,7 +27,7 @@ def setup(monkeypatch):
     store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr(lineage, "get_content_provenance_store", lambda config: store)
     service = SimpleNamespace(
-        config=object(), _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)),
+        config=object(), dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)),
         _tool_approval_policy_store=SimpleNamespace(get_request=Mock(return_value=None)),
     )
     yield engine, rows, store, service

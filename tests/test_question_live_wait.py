@@ -17,6 +17,7 @@ from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
 from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def app(monkeypatch, store):
     subscriber.sent = []
     subscriber.bridge = None
     subscriber.send_tool_result = send_tool_result
-    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(_pending_question_store=store))
+    monkeypatch.setattr(chat, "get_service", lambda: ServiceStub(_pending_question_store=store))
     monkeypatch.setattr(
         "llm_bawt.agent_backends.agent_bridge.get_agent_subscriber",
         lambda: subscriber,
@@ -543,7 +544,7 @@ def test_live_dismiss_resolves_future(store, app):
 
 
 def _with_turn(monkeypatch, store, turn):
-    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(
+    monkeypatch.setattr(chat, "get_service", lambda: ServiceStub(
         _pending_question_store=store,
         _turn_log_store=SimpleNamespace(get_turn=lambda _tid: turn),
     ))
@@ -681,7 +682,7 @@ def test_user_message_releases_live_question_form(store, app):
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=5)
         pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
         await asyncio.sleep(0)
-        service = SimpleNamespace(_pending_question_store=store)
+        service = ServiceStub(_pending_question_store=store)
         assert await steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
         assert (await pending).message == shipped_body("chat.question_superseded")
         assert store.get("t1").status == "skipped"
@@ -694,7 +695,7 @@ def test_user_message_releases_live_question_form(store, app):
 
 def test_user_message_leaves_deferred_question_alone(store, app):
     add(store, live=False)
-    service = SimpleNamespace(_pending_question_store=store)
+    service = ServiceStub(_pending_question_store=store)
     assert not asyncio.run(steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
     assert store.get("t1").status == "awaiting"
     assert app.sent == []

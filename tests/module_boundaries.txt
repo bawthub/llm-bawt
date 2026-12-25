@@ -51,6 +51,7 @@ mcp_server.ops_tools -> service.dependencies
 mcp_server.schedule_tools -> service.prompt_schedule_identity
 mcp_server.schedule_tools -> service.prompt_schedule_management
 mcp_server.schedule_tools -> service.prompt_timing
+media.clients.base -> service.usage.background_spend
 media.model_captioner -> service.maintenance_health
 media.prompt_expansion -> service.schemas
 memory.guidance_run -> service.schemas
