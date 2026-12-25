@@ -59,13 +59,11 @@ _TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/()\[\]-]{0,255}")
 MAX_TESTS = 100
 #: How much of a failed ``warn_only`` job's output a receipt shows; its job entry keeps the rest.
 WARNING_CHARS = 3000
-#: How long a finished result waits for a ``warn_only`` job to get memory. The tests' own memory
-#: frees only as they end, so on a full host this is when such a job can first start.
-WARNING_QUEUE_SECONDS = 60
-NOT_ADMITTED = f"not run: no free memory within {WARNING_QUEUE_SECONDS} s of the tests finishing"
-#: How long it then waits for one that is running, counted from the later of the tests' end and its start.
-WARNING_GRACE_SECONDS = 120
-NOT_FINISHED = f"not finished: stopped after {WARNING_GRACE_SECONDS} s with the tests done"
+#: How long a finished result waits, in all, for a ``warn_only`` job. One still queued counts too:
+#: the tests' own memory frees only as they end, so on a full host that is when it can first start.
+WARNING_GRACE_SECONDS = 60
+NOT_ADMITTED = f"not run: no free memory within {WARNING_GRACE_SECONDS} s of the tests finishing"
+NOT_FINISHED = f"not finished: stopped {WARNING_GRACE_SECONDS} s after the tests did"
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
 DISK_SCRATCH = "/scratch"
@@ -1384,13 +1382,12 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
         threads = {job["name"]: threading.Thread(target=one, args=(job,), daemon=True) for job in jobs}
         # A warn_only job starts once the others hold their memory, so it never takes theirs. When
-        # they end, one still queued gets a short wait for memory and one running a short grace;
-        # then the cleanup below removes it.
+        # they end, one still queued or running gets a short grace, then the cleanup below removes it.
         later = [job for job in jobs if job.get("warn_only")]
         for job in jobs:
             if job not in later:
                 threads[job["name"]].start()
-        limit_from, was_queued = None, False
+        tests_ended = None
         while True:
             check_cancel()  # the finally below stops every thread and container
             if later and all(admitted(job) for job in jobs if job not in later):
@@ -1401,11 +1398,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             if not later and not alive:
                 break
             if not later and all(job.get("warn_only") for job in alive):
-                queued = all(waiting(job) for job in alive)
-                if limit_from is None or (was_queued and not queued):  # the tests ended, or it got its memory
-                    limit_from = time.monotonic()
-                was_queued = queued
-                if time.monotonic() - limit_from >= (WARNING_QUEUE_SECONDS if queued else WARNING_GRACE_SECONDS):
+                tests_ended = tests_ended or time.monotonic()
+                if time.monotonic() - tests_ended >= WARNING_GRACE_SECONDS:
                     break
             for job in alive[:1]:
                 threads[job["name"]].join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable

@@ -288,7 +288,7 @@ def test_a_warning_job_gets_the_memory_the_tests_free_as_they_end(monkeypatch):
 
 
 def test_a_warning_job_that_finds_no_memory_is_skipped_after_a_short_wait(monkeypatch):
-    monkeypatch.setattr(test_run, "WARNING_QUEUE_SECONDS", 0)
+    monkeypatch.setattr(test_run, "WARNING_GRACE_SECONDS", 0.5)
     monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: time.sleep(0.01))
     api, snapshot, receipt = _warned({})
     snapshot["spec"]["suites"]["gate"][-1]["memory_mb"] = 65536
