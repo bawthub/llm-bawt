@@ -16,9 +16,11 @@ Git tree at the start of the turn and again at the end, and diff the two.
   using it is *ineligible*: both turns' snapshots would contain each other's
   edits, so nothing is attributed (tool-reported Edit/Write rows still count).
 * HEAD may advance only through commits made during the turn *by this
-  turn's bot* (author name or email local part); those stay in the diff. Any
-  other HEAD movement — a rebase, checkout, a fast-forward of someone else's
-  commits — makes the tree ineligible rather than attributing others' work.
+  turn's bot* (author name or email local part); those stay in the diff. After
+  any other HEAD movement (a branch switch, a rebase, a fast-forward of someone
+  else's commits) the end is compared with the newest commit this turn did not
+  make instead, leaving out files that were already modified or that look as
+  they did at the start. Commits left behind on another branch are not listed.
 * Tool calls that provably cannot write (``readonly_commands``) register no
   marker, so a reviewer's ``git diff`` or Read does not make the tree busy.
 * Only registered bridge turns are visible to the concurrency rule.  An
@@ -72,6 +74,9 @@ GIT_TIMEOUT_SECONDS = 20
 # Commits older than the turn's first use of a tree (with clock slack) were not
 # made during the turn.
 COMMIT_CLOCK_SLACK_SECONDS = 5
+# A turn with more commits of its own than this is not told apart from others' work.
+MAX_OWN_COMMITS = 200
+_UNFINISHED_GIT_WORK = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 
 _SNAPSHOT_IDENTITY = {
     "GIT_AUTHOR_NAME": "bawt-turn-snapshot",
@@ -634,16 +639,22 @@ class TurnSnapshotObserver:
         self._prune_refs(state)
         if busy:
             return "ineligible_shared_tree_busy", []
-        if not self._head_movement_is_own(state, state.start, end, turn.bot_id):
-            return "ineligible_head_moved", []
-        sensitive_changes = [
-            p for p in sorted(state.start.sensitive_paths.keys() | end.sensitive_paths.keys())
-            if state.start.sensitive_paths.get(p) != end.sensitive_paths.get(p)
-        ]
-        if end.tree == state.start.tree and not sensitive_changes:
+        if self._head_movement_is_own(state, state.start, end, turn.bot_id):
+            sensitive_changes = [
+                p for p in sorted(state.start.sensitive_paths.keys() | end.sensitive_paths.keys())
+                if state.start.sensitive_paths.get(p) != end.sensitive_paths.get(p)
+            ]
+            entries = self._diff(state, state.start.tree, end.tree)
+        else:
+            # The move itself may have rewritten sensitive files; only their
+            # stat is known, so none of them is attributed.
+            sensitive_changes = []
+            own = self._entries_after_move(state, state.start, end, turn.bot_id)
+            if own is None:
+                return "ineligible_head_moved", []
+            entries = own
+        if not entries and not sensitive_changes:
             return ("excluded_only" if state.excluded_paths else "unchanged"), []
-        raw = _git(state.root, "diff-tree", "-r", "-z", "--no-renames", "--raw", state.start.tree, end.tree)
-        entries = self._parse_raw_diff(raw)
         files: list[dict[str, Any]] = []
         for old_mode, new_mode, old_blob, new_blob, status, rel in entries:
             if rel in state.excluded_paths:
@@ -673,6 +684,50 @@ class TurnSnapshotObserver:
         if state.excluded_paths:
             return ("observed_partial" if files else "excluded_only"), files
         return "observed", files
+
+    def _diff(self, state: TreeState, old: str, new: str) -> list[tuple[str, str, str, str, str, str]]:
+        return self._parse_raw_diff(
+            _git(state.root, "diff-tree", "-r", "-z", "--no-renames", "--raw", old, new))
+
+    def _entries_after_move(
+        self, state: TreeState, start: Snapshot, end: Snapshot, bot_id: str | None,
+    ) -> list[tuple[str, str, str, str, str, str]] | None:
+        """This turn's own edits after HEAD moved to others' work; None when that can't be told."""
+        if not bot_id or start.head is None or end.head is None:
+            return None
+        if any((state.git_dir / name).exists() for name in _UNFINISHED_GIT_WORK):
+            return None  # the files hold somebody's half-applied commits
+        base = self._newest_commit_not_made(state, end.head, start.taken_at, bot_id)
+        if base is None:
+            return None
+
+        def stripped(commit: str) -> str:
+            # Snapshots leave sensitive files out, so what they are compared with must too.
+            return self._write_tree(state, [], base_tree=_git_text(state.root, "rev-parse", f"{commit}^{{tree}}"))
+
+        already_modified = {entry[5] for entry in self._diff(state, stripped(start.head), start.tree)}
+        differs_from_start = {entry[5] for entry in self._diff(state, start.tree, end.tree)}
+        return [entry for entry in self._diff(state, stripped(base), end.tree)
+                if entry[5] in differs_from_start and entry[5] not in already_modified]
+
+    @staticmethod
+    def _newest_commit_not_made(state: TreeState, tip: str, since: float, bot_id: str) -> str | None:
+        """Walk back from ``tip`` over the commits this turn's bot wrote during the turn.
+
+        A rebase or cherry-pick keeps the author and author date, so older or
+        others' commits stop the walk however fresh their committer date is.
+        """
+        out = _git_text(
+            state.root, "rev-list", "--first-parent", f"--max-count={MAX_OWN_COMMITS}", "--no-commit-header",
+            "--format=%H%x00%P%x00%at%x00%an%x00%ae", tip,
+        )
+        wanted = bot_id.strip().lower()
+        for line in out.splitlines():
+            sha, parents, written, name, email = line.split("\0")
+            own = wanted in (name.strip().lower(), email.strip().lower().split("@", 1)[0])
+            if len(parents.split()) != 1 or not own or int(written) < since - COMMIT_CLOCK_SLACK_SECONDS:
+                return sha
+        return None
 
     @staticmethod
     def _parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str, str, str]]:

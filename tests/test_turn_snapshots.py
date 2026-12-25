@@ -139,10 +139,10 @@ def test_pulled_in_older_commits_are_not_attributed(repo: Path, tmp_path: Path) 
     git(repo, "pull", "-q", "--ff-only", str(other), "main")
     files, receipts = obs.finish("r1")
     assert files == []
-    assert receipts[0]["status"] == "ineligible_head_moved"
+    assert receipts[0]["status"] == "unchanged"
 
 
-def test_rebase_onto_other_work_is_ineligible(repo: Path) -> None:
+def test_rebase_onto_other_work_credits_nothing(repo: Path) -> None:
     old = {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z", "GIT_AUTHOR_DATE": "2020-01-01T00:00:00Z"}
     (repo / "a.txt").write_text("someone else's main work\n")
     git(repo, "commit", "-qam", "main", env=old)
@@ -152,8 +152,75 @@ def test_rebase_onto_other_work_is_ineligible(repo: Path) -> None:
     obs = TurnSnapshotObserver()
     bash(obs, "r1", "bawt-wt sync proj TASK-1", repo)
     git(repo, "rebase", "-q", "main")
-    _, receipts = obs.finish("r1")
-    assert receipts[0]["status"] == "ineligible_head_moved"
+    files, receipts = obs.finish("r1")
+    assert files == [] and receipts[0]["status"] == "unchanged"
+
+
+NOVA = {"GIT_AUTHOR_NAME": "nova", "GIT_AUTHOR_EMAIL": "nova@bots.x"}
+
+
+def others_branch(repo: Path) -> None:
+    """``other`` is one fresh commit by someone else ahead of ``main``, which stays checked out."""
+    git(repo, "checkout", "-q", "-b", "other")
+    (repo / "b.txt").write_text("theirs\n")
+    (repo / ".env").write_text("tracked by mistake\n")
+    git(repo, "add", "-f", ".")
+    git(repo, "commit", "-q", "-m", "theirs", env={"GIT_AUTHOR_NAME": "gavel", "GIT_AUTHOR_EMAIL": "gavel@bots.x"})
+    git(repo, "checkout", "-q", "main")
+
+
+def test_edits_after_a_branch_switch_are_kept_and_the_switch_is_not(repo: Path) -> None:
+    """TASK-4136: a bot starts each task by switching its one workspace."""
+    others_branch(repo)
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "bawt-wt start proj TASK-1", repo)
+    git(repo, "checkout", "-q", "-b", "task", "other")
+    (repo / "a.txt").write_text("one\nTWO\n")
+    git(repo, "commit", "-qam", "mine", env=NOVA)
+    (repo / "new.py").write_text("print()\n")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert {n: f["change_kind"] for n, f in by_path(files).items()} == {"a.txt": "modified", "new.py": "added"}
+    assert base64.b64decode(by_path(files)["a.txt"]["before_b64"]) == b"one\ntwo\n"
+
+
+def test_a_rebase_keeps_this_turns_commits_and_not_older_ones(repo: Path) -> None:
+    others_branch(repo)
+    (repo / "old.py").write_text("from an earlier turn\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "older", env={**NOVA, "GIT_AUTHOR_DATE": "2020-01-01T00:00:00Z"})
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "sed -i s/two/TWO/ a.txt && git commit -am x && git rebase other", repo)
+    (repo / "a.txt").write_text("one\nTWO\n")
+    git(repo, "commit", "-qam", "mine", env=NOVA)
+    git(repo, "rebase", "-q", "other")
+    files, _ = obs.finish("r1")
+    assert list(by_path(files)) == ["a.txt"]
+
+
+def test_work_already_there_before_a_move_is_left_out(repo: Path) -> None:
+    others_branch(repo)
+    (repo / "a.txt").write_text("unfinished\n")
+    (repo / "notes.md").write_text("unfinished\n")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "git checkout other && edit", repo)
+    git(repo, "checkout", "-q", "other")
+    (repo / "a.txt").write_text("unfinished, and more\n")  # whose part is whose can't be told
+    (repo / "b.txt").write_text("mine\n")
+    files, _ = obs.finish("r1")
+    assert list(by_path(files)) == ["b.txt"]
+
+
+def test_a_move_that_stopped_halfway_credits_nothing(repo: Path) -> None:
+    others_branch(repo)
+    (repo / "b.txt").write_text("clash\n")
+    git(repo, "commit", "-qam", "clash", env=NOVA)
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "git rebase other", repo)
+    with pytest.raises(subprocess.CalledProcessError):
+        git(repo, "rebase", "-q", "other")
+    files, receipts = obs.finish("r1")
+    assert files == [] and receipts[0]["status"] == "ineligible_head_moved"
 
 
 def test_worktree_created_mid_turn_has_no_false_edits(repo: Path) -> None:
@@ -279,7 +346,7 @@ def test_fresh_commits_by_another_author_are_not_attributed(repo: Path, tmp_path
     git(other, "commit", "-qam", "publish", env={"GIT_AUTHOR_NAME": "gavel", "GIT_AUTHOR_EMAIL": "gavel@bots.x"})
     git(repo, "pull", "-q", "--ff-only", str(other), "main")
     files, receipts = obs.finish("r1")
-    assert files == [] and receipts[0]["status"] == "ineligible_head_moved"
+    assert files == [] and receipts[0]["status"] == "unchanged"
 
 
 def test_refs_kept_only_for_observed_trees(repo: Path, tmp_path: Path) -> None:
