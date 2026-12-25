@@ -87,8 +87,15 @@ def test_settled_text_streams_before_the_end() -> None:
 
 def test_code_like_text_is_not_held() -> None:
     f = StreamingEmoteFilter()
-    assert f.process("use std::vector and 2 * 3") == "use std::vector and 2"
-    assert f.process(" = 6\n") + f.flush() == " * 3 = 6"
+    assert f.process("use std::vector and 2 * 3") == "use std::vector and 2 * 3"
+    assert f.process(" = 6\n") + f.flush() == " = 6"
+
+
+def test_a_star_bullet_is_not_held() -> None:
+    f = StreamingEmoteFilter()
+    assert f.process("Here is a list:\n* first item\n") == "Here is a list:\n* first item"
+    assert f.process("* second") == "\n* second"
+    assert len(f._raw) < 10
 
 
 def test_a_long_reply_keeps_only_unsettled_text() -> None:

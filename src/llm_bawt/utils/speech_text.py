@@ -66,6 +66,9 @@ _NON_SPACE_RE = re.compile(r'\S')
 def _pending_star(text: str) -> int:
     k = 0
     while (i := text.find('*', k)) != -1:
+        if text[i + 1:i + 2].isspace():
+            k = i + 1  # a list bullet or a times sign: ``\*(?=\S)`` never opens here
+            continue
         # A match from i ends at the next '*' and then looks one char past it;
         # a line break or another char settles it sooner.
         stop = _STAR_STOP_RE.search(text, i + 1)
