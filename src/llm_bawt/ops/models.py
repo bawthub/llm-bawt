@@ -537,8 +537,8 @@ class OpsJob(SQLModel, table=True):
 
 
 # TASK-1233 (f): the operator-facing phase of a quiesce job. While QUIESCING
-# it is the driver's last recorded phase (``quiesce_json.phase``): waiting_slot,
-# preflight_blocked, draining (some held turn not yet drained) or
+# it is the driver's last recorded phase (``quiesce_json.phase``): waiting_call,
+# waiting_slot, preflight_blocked, draining (some held turn not yet drained) or
 # dispatch_pending (all drained, dispatch not yet taken). After that it follows
 # the job state. ``drained``/``total`` count the driver's last roster read at
 # ``observed_at``; between steps they can lag the live turns by one interval.
@@ -561,12 +561,21 @@ def _quiesce_phase(job: "OpsJob", receipt: dict[str, Any]) -> dict[str, Any]:
             "total": len(roster), "observed_at": receipt.get("observed_at")}
 
 
+def call_wait_seconds(receipt: dict[str, Any]) -> float:
+    """How long a live call kept this quiesce job from opening its hold (TASK-4244)."""
+    wait = receipt.get("call_wait")
+    if not wait:
+        return 0.0
+    return (datetime.fromisoformat(wait["until"]) - datetime.fromisoformat(wait["since"])).total_seconds()
+
+
 def _open_deadline(job: "OpsJob") -> str | None:
     """When a not-yet-opened QUIESCING job fails quiesce_timeout (null once opened)."""
     if job.state != JOB_QUIESCING or job.quiesce_gate_id is not None or job.submitted_at is None:
         return None
     try:
-        timeout = int(json.loads(job.invocation_snapshot_json)["quiesce"]["timeout_seconds"])
+        timeout = (int(json.loads(job.invocation_snapshot_json)["quiesce"]["timeout_seconds"])
+                   + call_wait_seconds(json.loads(job.quiesce_json or "{}")))
     except (json.JSONDecodeError, TypeError, KeyError, ValueError):
         return None  # no readable snapshot: the driver fails the job; nothing to count down
     submitted = job.submitted_at if job.submitted_at.tzinfo else job.submitted_at.replace(tzinfo=timezone.utc)

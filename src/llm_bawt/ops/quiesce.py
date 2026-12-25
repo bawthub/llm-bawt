@@ -13,7 +13,8 @@ moves it forward one bounded step at a time:
 2. **Open.** No gate yet: a disabled operation fails the job (no action
    submitted); a job still unopened ``quiesce_timeout_seconds`` after
    submission fails ``quiesce_timeout`` (a preflight that keeps failing, noted
-   by :meth:`QuiesceDriver.note_unopened`, or a slot that never frees); a
+   by :meth:`QuiesceDriver.note_unopened`, or a slot that never frees; time
+   spent in :meth:`QuiesceDriver.wait_for_call` doesn't count); a
    reached concurrency cap waits with a visible note; otherwise
    ``activate_hold`` opens a job-owned hold gate (id = generation) and the
    quiesce deadline starts on the DB clock.
@@ -34,8 +35,8 @@ cancelled, by :meth:`QuiesceDriver.release_terminal` (reconciler sweep).
 
 **Visibility (TASK-1233 (f)).** Each step that changes the job's phase
 records ``quiesce_json.phase = {name, since}`` (DB clock) and logs one INFO
-line: waiting_slot | preflight_blocked | draining | dispatch_pending (all
-drained, dispatch CAS not yet taken) | dispatched | failed | cancelled.
+line: waiting_call | waiting_slot | preflight_blocked | draining |
+dispatch_pending (all drained, dispatch CAS not yet taken) | dispatched | failed | cancelled.
 :func:`cancel_quiesce_job` is the operator cancel before dispatch: same lock
 order as a step, a QUIESCING -> CANCELLED CAS, then every gate generation is
 released. PostgreSQL only.
@@ -58,7 +59,8 @@ from ..delivery.turn_admission import activate_hold
 from ..delivery.turn_gates import (GateScope, GateSpec, extend_gate, gate_drain_status,
                                   release_gates)
 from .events import append_job_transition_by_id
-from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES)
+from .models import (JOB_CANCELLED, JOB_DISPATCHING, JOB_FAILED, JOB_QUIESCING, JOB_TERMINAL_STATES,
+                     call_wait_seconds)
 from .quiesce_prompts import END_TURN_NEW_TURN_KEY, END_TURN_NO_RECEIPT_KEY
 from .store import (lock_snapshot_operations, sequence_conflict, slot_cap_reached, slot_holders,
                     snapshot_changed_reason)
@@ -430,10 +432,11 @@ class QuiesceDriver:
         """A job that has not opened its hold within ``quiesce_timeout_seconds``
         of submission fails: nothing else bounds a preflight that keeps failing
         or a slot that never frees, and its caller waits for the receipt."""
+        waited = call_wait_seconds(json.loads(job["quiesce_json"] or "{}"))
         return bool(conn.execute(text(
             "SELECT clock_timestamp() >= CAST(:submitted AS timestamptz) + (:timeout * interval '1 second')"
         ), {"submitted": job["submitted_at"],
-            "timeout": float(snapshot["quiesce"]["timeout_seconds"])}).scalar())
+            "timeout": snapshot["quiesce"]["timeout_seconds"] + waited}).scalar())
 
     def _fail_unopened(self, conn, job, note: str | None, *, receipt=None) -> StepResult:
         detail = f"; last: {note}" if note else ""
@@ -455,6 +458,23 @@ class QuiesceDriver:
             self._phase(job, receipt, "preflight_blocked")
             self._write(conn, job["id"], {"error_text": error, "quiesce_json": json.dumps(receipt)})
             return StepResult("preflight_blocked")
+
+    def wait_for_call(self, job_id: str, *, note: str, limit_seconds: float, gave_up: str) -> StepResult:
+        """Keep the hold unopened while a call is live, so no bot is held
+        meanwhile; fail once calls have kept it waiting ``limit_seconds``."""
+        with self.engine.begin() as conn:
+            job = self._claim(conn, job_id)
+            if job is None:
+                return StepResult("not_owner")
+            if job["quiesce_gate_id"] is not None:
+                return StepResult("opened")
+            receipt, now = self._receipt(job), _utc_iso(job["db_now"])
+            receipt["call_wait"] = {"since": now, **receipt.get("call_wait", {}), "until": now}
+            if call_wait_seconds(receipt) >= limit_seconds:
+                return self._fail(conn, job, gave_up, receipt=receipt)
+            self._phase(job, receipt, "waiting_call")
+            self._write(conn, job["id"], {"error_text": note, "quiesce_json": json.dumps(receipt)})
+            return StepResult("waiting_call")
 
     def refuse_unopened(self, job_id: str, error: str) -> StepResult:
         """Fail a not-yet-opened job at once: its pinned worker provably cannot

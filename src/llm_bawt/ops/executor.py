@@ -48,6 +48,10 @@ HELPER_MIN_AGE_SECONDS = 3600.0
 #: The commit this image was built from (Dockerfile.app-cpu).
 SOURCE_SHA_FILE = Path("/app/.image-source-sha")
 REVISION_LABEL = "org.opencontainers.image.revision"
+#: Run inside a web app container: the count answers loopback only. The image has node, not always curl.
+_LIVE_CALLS_JS = ("fetch('http://localhost:'+(process.env.PORT||5173)+'/api/health/live-calls',"
+                  "{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).then(b=>console.log(JSON.stringify(b)))"
+                  ".catch(()=>process.exit(1))")
 
 
 def baked_source_sha() -> str:
@@ -137,6 +141,11 @@ class Executor(ABC):
         can read them (TASK-1171)."""
         raise ExecutorError(f"{self.kind()} executor cannot inspect a target's Compose identity")
 
+    def live_calls(self, services) -> int:
+        """Calls live now through these web app services (:mod:`.call_guard`).
+        Never raises: what can't be read counts as none."""
+        return 0
+
 
 def worker_request(job_id: str, snapshot: dict, fence: dict | None = None) -> dict:
     """The immutable worker request. ``fence`` (TASK-1233 quiesce:
@@ -208,6 +217,22 @@ class DockerExecutor(Executor):
             return self.client.containers.get(spec["container_name"]).attrs["Image"]
         except Exception as exc:
             raise ExecutorError(f"cannot inspect deploy target {spec['container_name']}: {exc}") from exc
+
+    def live_calls(self, services):
+        total = 0
+        for service in sorted(services):
+            try:
+                for container in self.client.containers.list(
+                        filters={"label": f"com.docker.compose.service={service}"}):
+                    if is_ops_worker(container.labels):
+                        continue
+                    result = container.exec_run(["node", "-e", _LIVE_CALLS_JS], stdout=True, stderr=False)
+                    if result.exit_code != 0:
+                        raise ValueError(f"exit code {result.exit_code}")
+                    total += int(json.loads(result.output)["calls"])
+            except Exception as exc:  # noqa: BLE001 - an unreadable count never holds a job
+                logger.warning("live calls of %s could not be read: %s: %s", service, type(exc).__name__, exc)
+        return total
 
     def local_image(self, image_id):
         try:

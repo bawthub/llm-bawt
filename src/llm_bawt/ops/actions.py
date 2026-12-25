@@ -30,6 +30,9 @@ from .restart_health import HEALTH_KEYS, validate_health
 from .runtime_source import valid_runtime_binding, validate_runtime_args, validate_runtime_source
 from .validation import display_args
 
+#: The argument, and snapshot key, that skips waiting for a live call (:mod:`.call_guard`).
+IGNORE_LIVE_CALL = "ignore_live_call"
+
 
 class Action:
     """One kind of operation. The defaults are the cautious answer, and are what
@@ -97,7 +100,8 @@ class Action:
 
     def shown_args(self, snapshot: dict) -> dict:
         """The resolved arguments with every secret masked."""
-        return display_args(snapshot["resolved_args"], json.dumps(snapshot["schema"]))
+        shown = display_args(snapshot["resolved_args"], json.dumps(snapshot["schema"]))
+        return {**shown, IGNORE_LIVE_CALL: True} if snapshot.get(IGNORE_LIVE_CALL) else shown
 
     def step_targets(self, snapshot: dict) -> list[dict] | None:
         """The bound target specs of an operation that runs other operations."""

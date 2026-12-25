@@ -46,11 +46,23 @@ keys, test run, operation sequence, release and freeze.
 A worker outlives a restart of the app, the bridges or the reconciler itself.
 Reading a job never changes it; only the reconciler does.
 
+### Waiting for a live call
+
+A job that stops or replaces the app, the voice server or a web app doesn't start
+while a call is live. It says "waiting for a call to end" (`progress.detail`, or
+the `waiting_call` phase of a quiesce job, which holds no bots meanwhile) and runs
+by itself afterwards. After 30 minutes it fails with `live_call`. A release waits
+the same way before its deploy. If the calls can't be counted, the job goes ahead.
+For an emergency, pass `ignore_live_call: true`: every such operation takes it,
+though its row doesn't list it, and the approval card says the call will be cut
+off. The wait happens before the job starts, so a call that begins in the few
+seconds after that is still cut. The rules are in `ops/call_guard.py`.
+
 ### Quiesce
 
 A row with quiesce on holds the bots in its scope, waits for their running turns
-and resumes them afterwards. `quiesce.phase` on the job says where it is:
-`opening`, `waiting_slot`, `preflight_blocked`, `draining` or `dispatch_pending`.
+and resumes them afterwards. `quiesce.phase` on the job says where it is: `opening`,
+`waiting_call`, `waiting_slot`, `preflight_blocked`, `draining` or `dispatch_pending`.
 `quiesce_timeout` means the hold did not open or drain in time;
 `quiesce_lost` means it lapsed. Neither did anything to the target.
 
@@ -107,6 +119,7 @@ and has to read the job later.
 | `mount_source_changed` | A bind mount now points somewhere else on the host |
 | `renderer_image_missing` | The pinned Docker CLI image could not be pulled |
 | `release_unverified` | The build run, receipt or tag did not match |
+| `live_call` | A call was still running after 30 minutes. Nothing ran |
 | `gpu_handoff_required` | Video owns the GPU, so voice services may not start |
 | `self_identity_unknown` | The reconciler cannot find its own container; every Docker job is refused |
 | `self_stop_unrecoverable` | The reconciler cannot stop or remove itself. Restarting it is fine |

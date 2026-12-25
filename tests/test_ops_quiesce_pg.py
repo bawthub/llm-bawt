@@ -813,3 +813,36 @@ def test_a_created_job_notifies_and_a_rolled_back_one_does_not(rig):
         assert waiter.received == [first, second]
     finally:
         waiter.close()
+
+
+# -- a live call (TASK-4244) --------------------------------------------------
+
+def test_a_live_call_keeps_the_hold_unopened_and_does_not_count_against_it(rig, monkeypatch):
+    from llm_bawt.ops import call_guard
+
+    live = {"call": True}
+    monkeypatch.setattr(call_guard, "call_live", lambda executor, snapshot: live["call"])
+    job_id = rig.job()
+    waiting = rig.service.get_job_status(job_id)
+    assert (waiting["state"], waiting["quiesce"]["phase"]["name"]) == ("quiescing", "waiting_call")
+    assert waiting["error_text"] == call_guard.WAITING and not rig.held() and not rig.gates_of(job_id)
+
+    def waited(seconds):
+        rig.sql("UPDATE ops_jobs SET submitted_at = now() - :s * interval '1 second', quiesce_json ="
+                " jsonb_set(quiesce_json::jsonb, '{call_wait,since}', to_jsonb((now() - :s * interval '1 second')"
+                "::text))::text WHERE id = :id", s=seconds, id=job_id)
+
+    waited(1000)  # Far past its 300 s to open, all of it spent on the call.
+    assert rig.service.get_job_status(job_id)["state"] == "quiescing"
+    live["call"] = False
+    assert rig.service.get_job_status(job_id)["state"] in ("quiescing", "accepted")
+    assert rig.gates_of(job_id)
+
+
+def test_a_call_that_never_ends_fails_a_quiesce_job(rig, monkeypatch):
+    from llm_bawt.ops import call_guard
+
+    monkeypatch.setattr(call_guard, "call_live", lambda executor, snapshot: True)
+    monkeypatch.setattr(call_guard, "LIMIT_SECONDS", 0)
+    job = rig.service.get_job_status(rig.job())
+    assert (job["state"], job["error_text"]) == ("failed", call_guard.GAVE_UP) and not rig.held()

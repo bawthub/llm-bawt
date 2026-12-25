@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .restart_announce import is_restart, redis_announcer
-from . import actions, host_key
+from . import actions, call_guard, host_key
 from .executor import DockerExecutor, Executor
 from .executor_types import (ConfigCheckError, ExecutorError, OpsDispatchError, ReleaseImagePulling,
                              WorkerOutdated)
@@ -81,6 +81,7 @@ class OpsService:
         self.store = store
         self.approval_store = None
         self._reconcile_failing: dict[str, float] = {}  # job id -> monotonic time of its first failed read
+        self._call_waited: dict[str, float] = {}  # job id -> seconds a live call held it, until it is claimed
         # Only the reconciler process drives quiesce jobs (TASK-1233); every
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
@@ -156,7 +157,8 @@ class OpsService:
 
     def list_operations_for_agent(self, *, include_disabled=False):
         # TASK-1707: never offer what only a GPU handoff can run.
-        return [row.to_agent_summary() for row in self.store.list_operations(include_disabled=include_disabled)
+        return [call_guard.advertise(row.to_agent_summary(), row.command_script)
+                for row in self.store.list_operations(include_disabled=include_disabled)
                 if not _handoff_only(row)]
 
     def list_operation_summaries(self, *, include_disabled=False):
@@ -229,7 +231,9 @@ class OpsService:
         try:
             spec = actions.validate_spec(op.command_script)
             action = actions.find(spec["action"])
-            inputs = action.normalize_args({} if args is None else args)
+            inputs, ignore_live_call = call_guard.split_override(
+                spec, {} if args is None else args, op.args_defaults_json)
+            inputs = action.normalize_args(inputs)
             merged = validate_args(inputs, op.args_schema_json, op.args_defaults_json)
             for field in ("container_name_from_arg", "compose_service_from_arg"):
                 if field in spec and not merged.get(spec[field]):
@@ -246,6 +250,8 @@ class OpsService:
         snapshot = {"snapshot_version": 1, "operation": op.to_api(), "spec": spec,
                     "schema": json.loads(op.args_schema_json), "defaults": json.loads(op.args_defaults_json),
                     "input_args": {} if args is None else args, "resolved_args": merged, "execution": execution}
+        if ignore_live_call:
+            snapshot[call_guard.IGNORE_LIVE_CALL] = True  # The approval card says so.
         try:
             action.bind(self, executor, snapshot)
         except ConfigCheckError as exc:
@@ -301,7 +307,10 @@ class OpsService:
                 raise ValueError("snapshot schema/defaults mismatch")
             if detached["spec"] != actions.validate_spec(op["command_script"]):
                 raise ValueError("snapshot spec mismatch")
-            inputs = actions.for_snapshot(detached).normalize_args(args)
+            inputs, ignore_live_call = call_guard.split_override(detached["spec"], args, op["args_defaults_json"])
+            if detached.get(call_guard.IGNORE_LIVE_CALL, False) is not ignore_live_call:
+                raise ValueError("snapshot live call override mismatch")
+            inputs = actions.for_snapshot(detached).normalize_args(inputs)
             if detached["resolved_args"] != validate_args(inputs, op["args_schema_json"], op["args_defaults_json"]):
                 raise ValueError("snapshot resolved args mismatch")
             for key in ("executor_kind", "target_host", "run_as_user", "working_directory", "timeout_seconds",
@@ -446,6 +455,8 @@ class OpsService:
             current = self.store.get_job(job.id) if owned else None
             if current is None or current.state != JOB_QUEUED:
                 return  # Another pass is preflighting it, or one already claimed it.
+            if self._held_by_call(current, snapshot, executor):
+                return
             try:
                 executor.preflight(snapshot)
                 self.gpu.check_handoff(job, snapshot)
@@ -460,7 +471,7 @@ class OpsService:
                 # QUEUED for an operator fixing prerequisites, with a visible reason,
                 # until the preflight deadline fails it (TASK-1169 S1e).
                 self.store.note_queued_error(job.id, str(exc))
-                delay = int(snapshot["execution"].get("start_delay_seconds") or 0)
+                delay = int(snapshot["execution"].get("start_delay_seconds") or 0) + self._call_waited.get(job.id, 0)
                 self.store.fail_stale_queued(job.id, deadline_seconds=preflight_deadline_seconds() + delay)
                 return
             if occupied:
@@ -483,7 +494,27 @@ class OpsService:
             if not self.store.claim_job(job.id, max_concurrent=snapshot["execution"].get("max_concurrent")):
                 self.houses.unreserve(job.id, snapshot)
                 return
+        self._call_waited.pop(job.id, None)
         self._submit(job, snapshot, executor)
+
+    def _held_by_call(self, job, snapshot, executor) -> bool:
+        """TASK-4244: keep a job queued while a call runs through its target.
+        True when it may not start on this pass."""
+        noted = json.loads(job.progress_json or "{}")
+        since = _timestamp(noted["since"]) if noted.get("reason") == "live_call" else None
+        now = datetime.now(timezone.utc)
+        waited = (now - since).total_seconds() if since else 0.0
+        if not call_guard.call_live(executor, snapshot):
+            if since:
+                self._call_waited[job.id] = self._call_waited.get(job.id, 0.0) + waited
+                self.store.note_queued_error(job.id, None)
+            return False
+        if since is None:
+            self.store.note_queued_progress(job.id, {"state": "waiting", "reason": "live_call",
+                                                     "detail": call_guard.WAITING, "since": now.isoformat()})
+        elif waited >= call_guard.LIMIT_SECONDS:
+            self.store.mark_terminal(job.id, state=JOB_FAILED, error_text=call_guard.GAVE_UP)
+        return True
 
     def _submit(self, job, snapshot, executor, fence=None):
         """Submit a job already moved to DISPATCHING (claim or quiesce CAS)."""
@@ -514,6 +545,10 @@ class OpsService:
         snapshot = json.loads(job.invocation_snapshot_json)
         executor = self._executor_for(snapshot)
         if job.quiesce_gate_id is None:
+            if call_guard.call_live(executor, snapshot):
+                self.quiesce_driver.wait_for_call(job.id, note=call_guard.WAITING, gave_up=call_guard.GAVE_UP,
+                                                  limit_seconds=call_guard.LIMIT_SECONDS)
+                return
             try:
                 executor.preflight(snapshot)
                 self.gpu.check_handoff(job, snapshot)

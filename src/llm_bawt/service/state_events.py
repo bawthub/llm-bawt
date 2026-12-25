@@ -88,9 +88,10 @@ MIN_INTERVAL_SECONDS = 1.0
 _FINGERPRINTS: dict[str, str] = {
     OPS_JOBS: (
         "SELECT (SELECT count(*) FROM ops_jobs), (SELECT max(finished_at) FROM ops_jobs),"
-        # A running release job's summary moves with each step of the release.
+        # A running release job's summary moves with each step of the release,
+        # and a queued job's progress says what it waits for.
         " (SELECT md5(coalesce(string_agg(id || ':' || state || CASE WHEN host_unit_name LIKE 'release:%'"
-        "  THEN coalesce(progress_json, '') ELSE '' END, ',' ORDER BY id), ''))"
+        "  OR state = 'queued' THEN coalesce(progress_json, '') ELSE '' END, ',' ORDER BY id), ''))"
         "  FROM ops_jobs WHERE finished_at IS NULL)"
     ),
     GPU: (

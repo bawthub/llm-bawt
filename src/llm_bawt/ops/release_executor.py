@@ -30,6 +30,7 @@ from ..service.providers.github_deploy import GitHubReleaseDispatchAdapter
 from ..utils.config import Config
 from . import actions
 from . import release_view as view
+from .actions import IGNORE_LIVE_CALL
 from .executor import DispatchResult, Executor, ExecutorError, ReconcileResult
 from .executor_types import OpsDispatchError
 from .freeze_executor import FreezeExecutor
@@ -381,7 +382,8 @@ class ReleaseExecutor(Executor):
             raise _End(view.DEPLOY_DECLINED, "release_authority_invalid", str(exc), recover=True) from exc
         run_id = str(summary["github_run_id"])
         try:
-            prepared = self.ops.prepare_invocation(slug, {"workflow_run_id": run_id})
+            ignore_call = {IGNORE_LIVE_CALL: True} if snapshot.get(IGNORE_LIVE_CALL) else {}
+            prepared = self.ops.prepare_invocation(slug, {"workflow_run_id": run_id, **ignore_call})
             release = prepared["release"]
             if release["release_request_id"] != release_request_id(job_id):
                 raise _End(view.LOST, "deploy_binding_mismatch", f"run {run_id} was built for another release")
@@ -428,8 +430,8 @@ class ReleaseExecutor(Executor):
             self.ops.get_job_status(child.id)
             child = self.ops.store.get_job(child.id)
         if child.state not in JOB_TERMINAL_STATES:
-            if child.error_text:
-                raise _Later("deploy_waiting", child.error_text)
+            if waiting := child.error_text or _loads(child.progress_json).get("detail"):
+                raise _Later("deploy_waiting", waiting)
             return
         self._deploy_ended(child, approved)
 
