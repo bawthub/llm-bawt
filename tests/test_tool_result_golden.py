@@ -722,6 +722,8 @@ def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_compact(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inter_bot_tools, "resolve_user_id", lambda user: "sample-user")
+
     class Routes(_DeliveryRoutes):
         async def get(self, url, **kwargs):
             assert url.endswith("/v1/agent-context/health")
