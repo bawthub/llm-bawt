@@ -570,7 +570,7 @@ def test_run_recorded_after_the_snapshot_refuses_the_purge(db, monkeypatch):
                 other.exec_driver_sql("INSERT INTO job_runs VALUES ('r-late','j-late','source','PENDING')")
             real(self.conn, self.tables).guard(bots)
 
-    from llm_bawt import prompt_purge
+    from llm_bawt.prompts import purge as prompt_purge
     real = prompt_purge.PromptPurgeGuard
     monkeypatch.setattr(prompt_purge, "PromptPurgeGuard", LateRun)
     with pytest.raises(ex.PurgeRefused):

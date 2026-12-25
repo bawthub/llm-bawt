@@ -34,7 +34,7 @@ def stopped_app(rig, private_redis, persisted_master_key, tmp_path, monkeypatch)
     monkeypatch.setenv("LLM_BAWT_REDIS_URL", f"unix://{private_redis}")
     monkeypatch.setenv("BAWTHUB_SERVICE_TOKEN", "test-service-token")
     monkeypatch.setenv("SKILL_SOURCES_ROOT", str(tmp_path / "skills"))
-    monkeypatch.setattr(api, "_ensure_mcp_server", lambda config: None)
+    monkeypatch.setattr(api, "ensure_mcp_server", lambda config: None)
     monkeypatch.setattr(embeddings, "generate_embedding", lambda text: None)
     thresholds = gc.get_threshold()
     try:
@@ -47,7 +47,7 @@ def stopped_app(rig, private_redis, persisted_master_key, tmp_path, monkeypatch)
 
 def test_every_background_loop_starts_and_stops(stopped_app, monkeypatch):
     preloaded = []
-    monkeypatch.setattr(startup_imports, "load_first_chat_modules", lambda: preloaded.append(True))
+    monkeypatch.setattr(startup_imports, "load_app_modules", lambda: preloaded.append(True))
     with stopped_app as client:
         assert preloaded  # TASK-3879: before the app takes its first chat
         loops = dict(background_loops._loops)
