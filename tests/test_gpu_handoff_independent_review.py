@@ -74,6 +74,7 @@ def test_repeated_unconfirmed_voice_offers_preserve_calibration(review_setup):
 
 def test_public_calibration_admission_survives_repeated_voice_offers(review_setup, monkeypatch):
     from types import SimpleNamespace
+    from fastapi import Request
     from llm_bawt.media.schemas import MediaGenerationRequest
     from llm_bawt.service.routes import media
 
@@ -98,6 +99,6 @@ def test_public_calibration_admission_survives_repeated_voice_offers(review_setu
         with pytest.raises(AdmissionReached):
             await media.create_generation(MediaGenerationRequest(
                 prompt="review", provider="local-video", media_type="video",
-                calibration_generation=reservation), http_request=None)
+                calibration_generation=reservation), http_request=Request({"type": "http", "headers": []}))
 
     asyncio.run(run())

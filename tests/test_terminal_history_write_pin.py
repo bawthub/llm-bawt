@@ -5,11 +5,19 @@ from unittest.mock import Mock
 import pytest
 
 from llm_bawt.models.message import Message
+from llm_bawt.service import first_run
 from llm_bawt.service.core import ServiceLLMBawt
+
+
+@pytest.fixture(autouse=True)
+def no_settings_database(monkeypatch):
+    # Every turn looks up the first week's guidance; without a database there is none.
+    monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda _config: SimpleNamespace(engine=None))
 
 
 def service(*, explicit=None):
     bawt = ServiceLLMBawt.__new__(ServiceLLMBawt)
+    bawt.config, bawt.bot_id, bawt.user_id = SimpleNamespace(), "helper", "operator"
     bawt._session_id_override = explicit
     history = [
         Message(role="user", content="unsummarized prior-session context"),

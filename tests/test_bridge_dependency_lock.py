@@ -29,17 +29,7 @@ MUST_MATCH = frozenset({"claude-agent-sdk"})
 # Classified against the running bridge on 2026-11-14 (import every
 # claude_code_bridge module, then map loaded modules to distributions).
 KNOWN_DRIFT = {
-    "annotated-doc": ("0.0.5", "0.0.4"),  # transitive: fastapi
-    "annotated-types": ("0.8.0", "0.7.0"),  # transitive: pydantic
-    "attrs": ("26.1.0", "25.4.0"),  # transitive: jsonschema/referencing (mcp)
     "fastapi": ("0.141.1", "0.135.1"),  # DIRECT: imported by bridge code
-    "packaging": ("26.3", "26.0"),  # transitive: openai-codex; not loaded by bridge code
-    "psycopg2-binary": ("2.9.13", "2.9.11"),  # llm-bawt requirement; not loaded by bridge code
-    "pydantic": ("2.13.5", "2.12.5"),  # transitive: fastapi/mcp/openai
-    "pydantic-core": ("2.46.5", "2.41.5"),  # transitive: pydantic
-    "rpds-py": ("2026.6.3", "0.30.0"),  # transitive: jsonschema/referencing (mcp)
-    "sse-starlette": ("3.4.11", "3.3.2"),  # transitive: mcp
-    "typing-inspection": ("0.4.4", "0.4.2"),  # transitive: pydantic/fastapi/mcp
 }
 
 
@@ -102,12 +92,13 @@ def _lock(**packages: str) -> str:
     return "\n".join(f'[[package]]\nname = "{n}"\nversion = "{v}"\n' for n, v in packages.items())
 
 
-def test_detector_catches_each_kind_of_drift():
+def test_detector_catches_each_kind_of_drift(monkeypatch):
+    monkeypatch.setitem(KNOWN_DRIFT, "gone-package", ("2.0", "1.0"))
     lock = _lock(**{"claude-agent-sdk": "0.2.160", "fastapi": "0.135.1", "redis": "8.1.0"})
     pins = "claude-agent-sdk==0.2.160\nfastapi==0.141.1\nredis==8.1.0\n"
     known = drift_problems(pins, lock)
     assert all("fastapi" not in p for p in known)  # recorded drift is accepted
-    assert any("annotated-doc" in p and "no longer" in p for p in known)
+    assert any("gone-package" in p and "no longer" in p for p in known)
 
     assert any(p.startswith("claude-agent-sdk:") for p in drift_problems(
         pins.replace("0.2.160", "0.2.172"), lock))
