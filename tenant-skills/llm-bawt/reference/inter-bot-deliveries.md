@@ -8,7 +8,7 @@
   delivery. At claim time it steers the target's running turn only when
   `turn_task` attributes that turn to the row's `task_id`; any other running
   turn turns the row into a wait-for-turn-end row for good
-  (`inter_bot_auto_delivery.py`). An idle target starts one turn. Returns a
+  (`delivery/auto.py`). An idle target starts one turn. Returns a
   stable `delivery_id` immediately. HTTP callers get it by omitting
   `prefer_steer` (or `auto_delivery=true`; batch `mode="auto"`).
 - `delivery="steer_or_idle"`: steers any active Claude Code turn in place,

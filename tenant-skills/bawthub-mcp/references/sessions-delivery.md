@@ -16,6 +16,9 @@ history. session_policy is reset_retain_history or reset_without_history.
 Capabilities vary by backend; inspect them first. `<mcp>agent_context_compact` queues
 one Claude /compact turn for idle execution; use a stable idempotency_key.
 
+When sessions compact or start fresh on their own, and how to raise the limits:
+[session limits](../../llm-bawt/reference/session-limits.md).
+
 ## Durable bot messaging
 
 `<mcp>bots_send_message(target_bot_id, message, sender_bot_id=<self>)` defaults to
@@ -120,8 +123,12 @@ nudge) use `<mcp>schedule_wakeup`, never harness timers (Claude Code `CronCreate
 `/new` and compaction. `<mcp>schedule_wakeup` writes a prompt schedule (visible on
 the Schedules page) owned by your signed user.
 
-- `create`: `message` plus exactly one of `at` (ISO-8601 with offset),
-  `in_minutes` or `cron` (+ `timezone`, IANA). `target_bot_id` defaults to
+- `create`: `message` plus exactly one of `at` (ISO-8601), `in_minutes` or
+  `cron`. An `at` without an offset and a `cron` are the user's local time;
+  pass `timezone` (IANA) only for a time somewhere else. The result's `fires`
+  is the local time in words: tell the user that. If the user's zone isn't
+  known the tool says so; ask, don't assume UTC. `label` is the name on the
+  Schedules page (default: how the message starts). `target_bot_id` defaults to
   you; another bot must be known and not private. `task_id` tags it and the
   delivered message starts `[Scheduled wake-up from <you>, TASK-N]`. Runs in a
   fresh context without memory augment/extract; a run missed by up to 7
@@ -173,20 +180,6 @@ a Codex switch starts a fresh provider session. Only switch when the user asked
 for it, and say what you switched to (cost and context window differ by
 endpoint). Mira is refused unless she is the caller. Switching another bot
 sends the continuation as from you.
-
-## Creating a bot or a role
-
-When the user asks for one, make it; if it is your own idea, ask first. A
-refusal comes back as `error` and `message`: tell the user that reason.
-
-- `<mcp>bots_create(name, system_prompt, description, tags, slug, avatar, endpoint_id)`:
-  the new bot uses your model and runtime unless `endpoint_id` names another
-  from your runtime's list (`<mcp>bots_profile_patch` on yourself without `changes`).
-- `<mcp>bots_role_create(name, description, instructions, slug)`: a role tag with
-  the instructions its bots follow. It has no capabilities; a person adds those.
-  Give it to a bot with `tags` in `<mcp>bots_create`, or
-  `<mcp>bots_profile_patch`.
-- The private tag, grant tags and grant-manager roles are refused.
 
 ## Editing another bot's profile or tags
 

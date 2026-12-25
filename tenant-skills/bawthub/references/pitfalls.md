@@ -74,12 +74,12 @@ reconnect is normal). If a user reports unexplained SSE drops, check
 
 ### Prisma schema publication can leave DEV APIs returning 503
 
-For a publish changing `prisma/schema.prisma`, apply the reviewed DB change
-(`make db-push-ui` using the candidate schema), then fast-forward the shared
-checkout and immediately run `bawthub.restart-frontend` through `<mcp>ops_run`, back
-to back. DEV startup regenerates the Prisma client; until source and client
-match, the API drift guard refuses requests. Do not leave the restart for a later
-handoff. Before the publication receipt, probe DEV `/api/tasks/board`:
+A schema change ships with its committed migration, and the dev load applies it
+before the new frontend starts. On a dev surface running from source, run
+`make db-migrate-ui` in the updated checkout, then immediately
+`bawthub.restart-frontend` through `<mcp>ops_run`: startup regenerates the
+Prisma client, and until source and client match, the API drift guard refuses
+requests. Before the publication receipt, probe DEV `/api/tasks/board`:
 **401 unauthenticated is healthy; 503 is not**.
 
 ### Vite HMR websocket must reach the dev host

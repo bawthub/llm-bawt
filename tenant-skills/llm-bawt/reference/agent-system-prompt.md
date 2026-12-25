@@ -25,7 +25,7 @@ agent early-return ~L590):
   user message** (+ optional per-turn prefixes) and the `system_prompt` as a
   **separate field**. It does **NOT** assemble or send conversation history.
 - **Chatbots:** the code past the early return runs
-  `history_manager.get_context_messages(...)` and packs prior
+  `history_manager.build_context_payload(...)` and packs prior
   user/assistant/summary/tool messages into the array.
 
 **Conversation continuity for agents** comes from the **claude CLI's own
@@ -128,10 +128,7 @@ were removed in TASK-288:
    **Removed (TASK-288)** — dropped entirely from the live builder for agents
    **and** chatbots; the `build_temporal_context` import is gone from `base.py`.
    Time-grounding is to be redesigned later off the cacheable prefix (follow-up
-   task). NOTE: a second, **dead** temporal injection still exists in
-   `core/pipeline.py:285-292` — `RequestPipeline` is unwired (only a docstring
-   calls `.execute()`); nothing in the live path runs it. Left as-is; flagged as
-   a cleanup follow-up.
+   task).
 2. **Response-style block** — `core/base.py` (~L538) scanned the **user message**
    for `tldr` / `eli5` / `deep dive` and mutated the **system prompt** (backwards
    coupling). **Moved (TASK-288)** — it's now computed as a local and stamped on
@@ -176,10 +173,11 @@ wire copy, keep the original stored. This is the pattern any "ride the user
 message" injection must follow.
 
 **Task-dispatch prompts** (`agents.task_spec`, `agents.task_execution`,
-`agents.project_plan`, `agents.review`, `agents.docs`) — bodies in
-`agent_backends/prompts.py`, registered in `prompt_registry.py`. These are
-**not** in the chat flow; BawtHub's `frontend/.../taskDispatchPrompt.ts` fetches
-and renders them on task dispatch. Irrelevant to per-turn persona/caching.
+`agents.project_plan`, `agents.review`, `agents.docs`) — shipped like every
+prompt ([one text file each](product-defaults.md)). These are
+**not** in the chat flow; BawtHub's server (`frontend/server/lib/taskDispatchService.ts`)
+fetches and renders the spec, execution and review prompts on task dispatch.
+Irrelevant to per-turn persona/caching.
 
 ## 7. The fixes: TASK-288 (2026-06-21) and the TASK-1318 session pin (§7b)
 
@@ -282,4 +280,4 @@ adopt their current render on the first turn after deploy (`legacy_adopt`).
 
 **→ `reference/agent-system-prompt.md`** before debugging persona loss, "why isn't my prompt change taking effect," or cache cost on agent bots. Key facts: agents get NO history from llm-bawt (only current message + system prompt; continuity = the CLI's on-disk transcript via `resume=`); the system prompt is **pinned per session** (TASK-1318; committed in `9e874dc`, live only after the app and agent-bridge restarts — check the reference's status line). The CLI freezes the prompt at session start, so llm-bawt sends the pinned bytes on every pin-enabled, session-backed turn whose pin resolves (resets, session-less turns and pin-store errors send the fresh render), and an edit lands only at the session's next boundary: `/new`, reset, model switch, first run, or the first turn after a manual `/compact`. The pinned bytes are also the cacheable prefix, so keep the prompt byte-stable (stable prefix ≈ 10% cost).
 
-**Shared agent rules ("## Shared agent operating rules", every agent bot) = prompt key `agents.global_prompt`**, gated by the global runtime setting `agent_global_prompt_enabled` (chat bots never see it). Effective text comes from the prompt registry: a tenant override or the current packaged product default. Edit the live registry body through its API or BawtHub Prompt Registry; each ordinary save is an explicit override and creates a version-history entry. Reverting a saved body is still an override; reset resumes following the product. Approved portable edits can be exported once into the canonical source fixture, never manually maintained in both places; see [product defaults](product-defaults.md). An edit reaches each agent at that agent's next session boundary (`/new`, reset, model switch, first run, or the first turn after a manual `/compact`), not on its next turn. Each boundary then pays one cache rebuild, so batch edits; don't drip them.
+**Shared agent rules ("## Shared agent operating rules", every agent bot) = prompt key `agents.global_prompt`** (chat bots never see it). Effective text comes from the prompt registry: a tenant override or the current packaged product default. Edit the live registry body through its API or BawtHub Prompt Registry; each ordinary save is an explicit override and creates a version-history entry. Reverting a saved body is still an override; reset resumes following the product. Approved portable edits can be exported once into the canonical source fixture, never manually maintained in both places; see [product defaults](product-defaults.md). An edit reaches each agent at that agent's next session boundary (`/new`, reset, model switch, first run, or the first turn after a manual `/compact`), not on its next turn. Each boundary then pays one cache rebuild, so batch edits; don't drip them.

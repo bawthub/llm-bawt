@@ -65,6 +65,30 @@ def test_bundle_has_no_private_references():
     assert hits == []
 
 
+def _source_text() -> str:
+    paths = [ROOT / "Makefile", ROOT / ".env.docker", *ROOT.glob("*.yml"),
+             *(ROOT / "src").rglob("*.py"), *(ROOT / "scripts").iterdir()]
+    return "\n".join(p.read_text(errors="ignore") for p in paths if p.is_file())
+
+
+def test_llm_bawt_guides_name_files_and_settings_that_exist():
+    """TASK-4000: a deleted module or setting must leave the guides too."""
+    source = _source_text()
+    config = (ROOT / "src/llm_bawt/utils/config.py").read_text()
+    stale = []
+    for path in sorted(BUNDLE.rglob("*.md")):
+        text = path.read_text()
+        where = path.relative_to(BUNDLE)
+        stale += [f"{where}: {name}" for name in sorted(set(re.findall(
+            r"(?<![\w/.-])src/(?:llm_bawt|\w+_bridge)/[\w./-]*\w", text)))
+            if not (ROOT / name).exists()]
+        stale += [f"{where}: {name}" for name in sorted(set(re.findall(
+            r"\bLLM_BAWT_[A-Z0-9_]*[A-Z0-9]\b", text)))
+            if name not in source
+            and not re.search(rf"^    {name.removeprefix('LLM_BAWT_')}\b", config, re.M)]
+    assert stale == []
+
+
 def test_both_tenant_images_bake_the_bundle_at_one_path():
     for dockerfile in ("Dockerfile.app-cpu", "Dockerfile.agent-bridge"):
         text = (ROOT / dockerfile).read_text()

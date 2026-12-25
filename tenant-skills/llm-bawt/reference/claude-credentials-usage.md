@@ -4,8 +4,8 @@
 
 Canonical, multi-provider plan-usage (Claude `/usage`-style limits) for the UI.
 `?provider=claude` (one provider) · `?bot_id=<slug>` (resolve provider) · no
-filter (all registered). Only **Claude** is implemented; z.ai/codex are
-stubs. Code: `src/llm_bawt/service/usage/`. **Full config + troubleshooting:
+filter (all registered). Claude, ChatGPT, Z.AI and Kimi
+report usage windows; Moonshot, OpenRouter, xAI, OpenAI and Anthropic API keys report a balance. Code: `src/llm_bawt/service/usage/`. **Full config + troubleshooting:
 `docs/usage-endpoint.md` in llm-bawt.**
 
 **Claude credential model (TASK-635, live 2026-07-21): ONE app-owned login

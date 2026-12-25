@@ -9,6 +9,10 @@ Use MCP for normal tool operations. Do not substitute direct HTTP/DB writes or
 shell scripts when a supported tool exists. If the tool is unavailable, report
 that failure; an approval denial is never permission for a fallback.
 
+**User asks for a password:** run `bw-secret --show 'NAME or username'` by itself, with no
+check first (if it isn't found: `command | bawt-secret --show LABEL [USERNAME]`), then say
+the card is up. Until v0.1.222 the card shows on the dev surface only, so say that too.
+
 ## No tool for it: bh api before pgq
 
 When no MCP tool covers what the UI can do, call the API with `bh api`
@@ -16,6 +20,14 @@ When no MCP tool covers what the UI can do, call the API with `bh api`
 existing permissions). Find the endpoint with `bh api endpoints <word>`,
 inspect it with `bh api describe`, see `bh api --help`. pgq is for reads no endpoint covers, never for writes
 an endpoint exists for. If an endpoint refuses you, report that gap.
+
+Admin and signed-in-only routes (voices and voice settings, the user's
+preferences, models, skill sources, updates and more) work too while the
+operator has "Let bots change admin settings" ticked under Ops → Approvals;
+it is off by default. You act only for your turn's user, and each change is
+logged under your name. Approvals, sign-in settings, saved credentials and
+that switch always stay closed to bots: ask the operator, never work around
+them.
 
 ## Tool names: `<mcp>` is your harness prefix
 

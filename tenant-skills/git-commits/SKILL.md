@@ -29,6 +29,8 @@ Edit files with Edit/Write so the changes show in BawtHub's changes panel. Don't
 3. Check `git diff --cached`, write the message to a file outside the repository, and commit with `git commit -F <file>`.
 4. Confirm the result with `git show --stat`.
 
+Replace, don't add beside. Before writing new code, search the repository for something that already does the job. Extend it, or move its callers over and delete the old version in the same change, along with anything your change leaves unused. If the old version can't go yet, tell the user what is left.
+
 One commit holds one coherent change. Keep the subject around 70 characters, say what changed, and explain the reason in the body when it isn't obvious. Name the BawtHub task (`TASK-N`) when there is one and the repository's style allows it. If git has no author name or email, ask the user which to use; don't invent one or change their global configuration.
 
 Don't bypass hooks with `--no-verify`. Fix what they report, or tell the user why you can't.

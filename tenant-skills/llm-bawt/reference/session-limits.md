@@ -1,0 +1,87 @@
+# Session limits: when an agent session compacts or starts fresh
+
+Read this before answering "why did it start a new session", "what is the
+context limit" or "can we raise it". Several separate numbers are involved, and
+the model's own window is rarely the one that acts.
+
+## The numbers
+
+| What | Where it is set | Default | What it does |
+|---|---|---|---|
+| Model window | catalog `models.default_context_window` | per model | What the model can hold. Compacts nothing by itself; it caps the other limits. |
+| Compact threshold | catalog `models.compact_threshold`, else global `agent_compact_threshold` | 200000 | How large we let an agent session get. Not a per-bot setting. |
+| Native compact point | the CLI, from the threshold | threshold minus 33K on Claude Code (250K → 217K, 500K → 467K) | The CLI summarizes the session in place, even mid-turn. |
+| Start fresh before compacting | `agent_auto_new` (per bot), `agent_auto_new_percent` (global) | on, 80% | A turn that **ended** above this share of the threshold makes the next turn a new session. |
+| Start fresh on expired cache | `agent_auto_new_cache_expired` (per bot), `agent_auto_new_cache_min_tokens` (global) | off, 100000 | See below. |
+| Cache lifetime | `prompt_cache_ttl` (per bot or global), `5m` or `1h` | unset, so the CLI decides | How long after its last request a session's prompt stays cached. |
+| Idle gap | `conversation_gap_hours` | 0.5 for chat bots | Agents use it only when their own bot row sets it. |
+| Nearly full, bot message | `agent_context_critical_percent`, `agent_context_critical_policy` | 90%, reset and keep history | A bot message to a nearly full session resets it first. Usually unreachable, because starting fresh acts earlier. |
+
+Installations change these, so read the live values:
+
+```sh
+pgq llm-bawt -c "select scope_type, scope_id, key, value_json from runtime_settings where key in ('agent_compact_threshold','agent_auto_new','agent_auto_new_percent','agent_auto_new_cache_expired','agent_auto_new_cache_min_tokens','prompt_cache_ttl','conversation_gap_hours','history_tokens') order by 3, 2"
+pgq llm-bawt -c "select key, default_context_window, compact_threshold from models order by 1"
+```
+
+What a session really ran with is in `turn_logs.token_usage_json`:
+`context_window` and `auto_compact_threshold`.
+
+## Which one acts first
+
+At the start of a turn, in this order (`fresh_session_due`):
+
+1. **Idle gap**, if it applies to the bot.
+2. **Start fresh before compacting** (Claude Code and Codex). With a 250K
+   threshold at 70%, that is 175K. It normally fires before compaction, so this
+   is the limit people notice. Raising the threshold moves it too.
+3. **Expired cache** (Claude Code only).
+
+Native compaction is the fallback for a single turn that outgrows the threshold.
+
+Starting fresh works like a typed `/new <message>`: the old thread is summarized
+and the usual recap carries over. It never happens in an explicitly opened
+thread, on retries, setup or maintenance turns, or when the sender chose the
+session policy. If a limit can't be read, the session is kept.
+
+## Expired cache
+
+A new session starts only when all of these are true:
+
+- a **person** wrote the message. Bot messages, schedules, job receipts and
+  approvals keep the session;
+- the session's own recorded cache expiry has passed. Unknown expiry keeps it;
+- the session is larger than `agent_auto_new_cache_min_tokens`.
+
+It is independent of the compact threshold. So it does not limit a session that
+only bots write to: that one can grow to the start-fresh point, and each message
+after the cache expires re-reads all of it uncached.
+
+## Size of the new session
+
+An ordinary recap is bounded by `history_tokens` and `summary_count`
+([history flow](history-context-flow.md#6-sizing-knobs--how-much-history-and-how-many-summaries)).
+A sized one (`/new 7d`, `/new 300k`) may use about 40% of the model window or the
+compact threshold, whichever is smaller.
+
+## Raising a limit
+
+- Set `compact_threshold` on the model (100,000 to 1,000,000) with
+  `PUT /v1/models/catalog/models/{key}`, keeping its other fields. The global
+  setting changes every model that has no value of its own.
+- Keep `default_context_window` at the provider's real figure.
+- The cost is usage: a larger session re-reads more on every request, and much
+  more after its cache expires.
+- Confirm on a finished turn in `turn_logs`, not from the settings.
+
+## Code
+
+| Topic | File (`src/`) |
+|---|---|
+| Start-fresh decisions, who counts as a person | `llm_bawt/service/session_lifecycle/auto_new.py` |
+| Cache expiry | `llm_bawt/service/session_lifecycle/cache_expiry.py` |
+| Resolving the threshold for a bot | `llm_bawt/service/core.py` |
+| Passing it to the CLI | `claude_code_bridge/context_env.py`, `codex_bridge/context_window.py` |
+| Reset for bot messages | `llm_bawt/delivery/send.py` (`_preventive_policy`) |
+| New-session size | `llm_bawt/service/routes/history_seed.py` |
+| Defaults and help text | `llm_bawt/setting_definitions.py` |

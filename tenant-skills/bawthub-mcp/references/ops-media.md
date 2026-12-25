@@ -118,6 +118,17 @@ media; bytes are copied) or inline content up to 1 MB. It stays in the user's
 Playground until they delete it. Signed caller only, sent as that bot. A bell entry
 links to the page. Use it for something worth looking at, not routine results.
 
+`<mcp>playground_read(id=None, query=None, offset=0)` is how a bot without a shell
+finds and reads what is there. Without `id` it lists the 20 newest items (title,
+sender, kind, date, id) outside Trash; each `query` word must match the title, note or
+sender. With `id` it returns up to 8,000 characters of text; pass `next_offset` back as
+`offset` to continue. HTML comes back as the page's words, without markup or anything
+its scripts draw, and pictures inside it are not shown. A picture item (JPEG, PNG, GIF or
+WebP) comes back as the picture itself, scaled down, with its title and note; a model that
+can't read images gets a notice instead. SVGs, PDFs, video and other files return only
+their title and note. It never marks an item read. A private bot's items are visible only to that bot. To edit
+an item, use `bh-playground pull` below.
+
 Revise as a file, never by retyping it inline. Inline `content` is only for a
 small first send. For any later change, to your artifact or another bot's:
 
@@ -143,7 +154,8 @@ A mockup of BawtHub UI opts into the app's own CSS with
 `<meta name="bawthub-styles" content="app">` in its HTML: the viewer and the chat card
 preview then load the app's compiled stylesheet and theme variables, so the app's
 real classes and copied component markup look like the app. Only classes the app
-already uses are styled; use inline `style` for new looks. Without the meta the page
+already uses are styled. How to build one:
+[ui-ux-guidelines](../../ui-ux-guidelines/SKILL.md). Without the meta the page
 renders plain, as any other web page. The flag lives in the HTML, so revisions keep it.
 
 ## Secrets from the user
@@ -158,6 +170,23 @@ it. `bawt-secret` exits 1 when the secret is missing or expired: ask again.
 Names are lowercase `[a-z0-9_.-]`; reusing a name lets the user replace it.
 The user manages them in Settings → Bot secrets.
 
+## Showing the user a password
+
+When the user asks for a password or key you can reach, never type, print or read
+it yourself. One command or call puts a card in chat, and Show or Copy there sends
+the value from the encrypted store straight to their browser. The label says what it
+is; the username is shown as plain text.
+
+- In the bots' vault: `bw-secret --show 'NAME or username'`. Don't check for the command
+  first; "command not found" means this installation has no bots' vault.
+- Kept elsewhere (another vault, a file): `some-command | bawt-secret --show LABEL [USERNAME]`.
+- Already a bot secret: `<mcp>secret_show(name, label, username="")`.
+
+Run the command alone: its whole output is the card, so anything else printed with it
+leaves plain text instead. The copy expires after 60 minutes; an expired card needs a
+new run. `not_stored` means nothing is saved under that name. Then say the card is up,
+without repeating anything from it. The card shows on the dev surface only until v0.1.222.
+
 ## Speech and home audio
 
 `<mcp>home_audio_devices()` lists allowlisted Home Assistant targets and a voice-catalog
@@ -167,6 +196,11 @@ URL. Entity IDs matter: the Basement Speaker currently has the legacy entity ID
 - `<mcp>speech_generate(text, bot_id, voice?)` renders a durable PCM WAV without playing
   it. Omitted voice uses that bot's configured default; missing/unavailable voices
   fail rather than silently switching voices. Returns asset_id and duration.
+  Give a person `playback_url`, unchanged: its `#speech.wav` ending makes chat and
+  Playground markdown show a player in place. `download_path` is for bots (it needs the
+  API key). To share several samples, send an HTML artifact with
+  `<audio controls src="/api/chat/uploads/<asset_id>">`; the Playground viewer loads
+  those with the user's session.
 - `<mcp>home_audio_enqueue(target, bot_id, idempotency_key, text=..., voice=...)` renders
   and plays asynchronously; alternatively pass `asset_id` from <mcp>speech_generate.
   Exactly one of text or asset_id. Reuse a key for retries of the SAME request.
@@ -301,3 +335,48 @@ that deployment needs no session: open the UI directly as the selected picker
 user (a sign-in mode of `enroll` with no verified identity is normal there, not
 a blocker). Treat only a real 401/403 on the action you are testing as a
 blocker, and report its route and status.
+
+The account's saved preferences are shared by every bot's checks, so set up the
+page yourself instead of trusting what it opens with, and don't save changes.
+
+**A pinned chat pane** beside the page (desktop width, on `origin`):
+
+```js
+await page.setViewportSize({ width: 1440, height: 900 });
+await page.goto(origin + '/chat/<bot>');
+await page.evaluate(b => localStorage.setItem('chat-split-view', JSON.stringify({ state: { extraPanes: [], orientation: 'columns', pinnedBot: b, autopilotOff: [] }, version: 1 })), '<pinned bot>');
+await page.reload();
+// afterwards: localStorage.removeItem('chat-split-view')
+```
+
+**An avatar with a chosen bot and model.** `/avatar` shows the pinned bot, else the
+saved selected bot; `?bot=` works only with `?desktop=1`. Override both for this page only.
+Model paths: `GET /api/avatar/models`.
+
+```js
+await page.route('**/api/preferences', async r => {
+  if (r.request().method() !== 'GET') return r.fulfill({ json: {} });
+  const res = await r.fetch(), j = await res.json();
+  Object.assign(j.preferences || j, { 'bawthub-selected-bot': '<bot>', 'avatar-model-path': '/models/<Model>.vrm' });
+  return r.fulfill({ response: res, json: j });
+});
+await page.goto(origin + '/avatar');
+await page.waitForTimeout(9000);   // the page then reads "<Bot> · <Model>"
+// afterwards: await page.unroute('**/api/preferences')
+```
+
+## Throwaway test bots
+
+Pick a connected endpoint id live (they change), for the harness you want: `chat`,
+`claude-code` or `codex`:
+
+```sh
+bh api get /v1/models/catalog/endpoints harness=chat --raw | python3 -c '
+import json, sys
+for e in json.load(sys.stdin)["endpoints"]:
+    if (e.get("connection") or {}).get("connected") and (e.get("eligibility") or {}).get("eligible"):
+        print(e["id"], e["model_key"], e["access_path_key"])'
+
+bawt-testbot create <slug> --endpoint <id> --prompt 'Answer in one short sentence.'   # add --harness claude-code to match
+bawt-testbot delete <slug>    # removes the bot and all its data; only within 48 h of creating it
+```

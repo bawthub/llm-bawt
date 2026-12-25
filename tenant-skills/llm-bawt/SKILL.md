@@ -39,6 +39,7 @@ The Claude bridge ends a turn after 300 s with no SDK output, and a turn holding
 | Agent persona loss, prompt change not taking effect, cache cost, `agents.global_prompt` edits | `reference/agent-system-prompt.md` |
 | Prompt assembly order, every bot flag's prompt impact | `reference/system-prompt-generation.md` |
 | History, summaries, session seeding | `reference/history-context-flow.md` |
+| Context limits, compaction, why a bot started a new session, expired prompt cache, raising a model's limit | [reference/session-limits.md](reference/session-limits.md) |
 | Conversation storage, session scoping, tool-call rendering, model catalog | `reference/data-model.md` |
 | Anything that runs on a timer, "is X running" | `reference/background-jobs.md` |
 | Security findings | `reference/security-model.md` |

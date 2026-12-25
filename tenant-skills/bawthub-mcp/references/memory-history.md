@@ -7,12 +7,18 @@ For history, use `<mcp>context_recall` with messages and `tasks`, then
 
 - **Active work:** `<mcp>tasks_board` shows compact lanes and counts; open only the
   relevant task with `<mcp>tasks_get_context`. See [tasks.md](tasks.md#board-focus-and-archive).
+- **How to run something:** look in the relevant skill or reference first. Recall is
+  for what was said, decided or reported.
 - **Past decisions or conversation:** `<mcp>context_recall(request={"query": "…"})`
   uses a separate utility-model context and returns bounded cited quotes, not a
   transcript. Its default `sources` are messages and `tasks`. Use `tasks` for shared task evidence and optionally narrow with `task_ids`.
+  Opt-in sources: `task_details` (reviews and step outputs) and `tool_args` (the
+  commands bots ran and the files they read, wrote or edited; attempted, not
+  proof it worked).
   Inspect the coverage for every requested source. `no_match` is meaningful
   only with complete successful coverage; `insufficient_evidence` and unavailable
-  sources are not absence. A historical owner quote does not prove current WIP.
+  sources are not absence. `partly_answered` lists what is still `missing`; ask
+  again for that part. A historical owner quote does not prove current WIP.
   Follow-ups repeat `sources`/`task_ids`, retain intent and refresh evidence.
 - **Locate a literal, identifier or time window across permitted bots, browse
   recent history, or follow up insufficient recall:** `<mcp>messages_find` returns
@@ -41,10 +47,7 @@ by summaries. Without session_id the existing summary-aware history path applies
 
 ## History writes
 
-`messages_add` inserts history, not an execution. Supply session_id or user_id
-for the intended thread; roles are user/assistant/system. message_id and Unix
- timestamp are optional. Attachments use asset reference objects such as
-`{"asset_id":"ma_...","kind":"image"}`; they are not inline file bytes.
+The app writes conversation history itself; no tool adds or deletes messages.
 
 Preview before bulk changes:
 - <mcp>messages_preview_recent / <mcp>messages_preview_since_minutes show affected windows.

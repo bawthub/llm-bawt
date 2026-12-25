@@ -3,6 +3,11 @@
 The owning implementation/runbook is llm-bawt `docs/PRODUCT_DEFAULTS.md`.
 Use it for the domain inventory, migration guarantees and exact commands.
 
+- No prompt text in Python. Every instruction sent to a model is one file,
+  `src/llm_bawt/prompt_defaults/synced/<key>.txt`, with its title and required
+  slots in `prompt_definitions*.py`. Read it with `prompt_text(key, ...)` in the
+  app and `bridge_prompt(key, ...)` in a bridge; both return the saved edit, else
+  the file. Tool descriptions, results and errors stay with their tool.
 - Read and edit the live registry once for an immediate tenant change. Ordinary
   saves, including no-op saves, are overrides; body equality never cancels that
   intent. DB edit history and product content versions are different.

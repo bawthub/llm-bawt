@@ -19,10 +19,7 @@ the agent bridges bolt on.
   with only the current user message** (no history, no summaries); chat bots
   append windowed history + summaries.
 - **The live entry point is `BaseLLMBawt.query()` → `_build_context_messages()`**
-  in `src/llm_bawt/core/base.py`. `core/pipeline.py` (`RequestPipeline`) is a
-  parallel implementation that the current `query()` **does not invoke** — the
-  base.py docstring calling it "the RequestPipeline" is stale. Don't edit
-  pipeline.py expecting production impact; verify first.
+  in `src/llm_bawt/core/base.py`.
 - **Agent bots get downstream augmentation layers** the app prompt builder never
   sees: a `<runtime-context>` model block, an optional access-path + harness
   provider system message, a `## MCP Tool Context` block, and the Claude Agent
@@ -47,7 +44,6 @@ the agent bridges bolt on.
 
   | pos | constant | section name(s) |
   |----:|----------|-----------------|
-  | -1  | `DATETIME` | `temporal_context` — **removed from live prompt (TASK-288)**, still used by pipeline.py |
   | 0   | `USER_CONTEXT` | `user_context` |
   | 1   | `BOT_TRAITS` | `bot_traits` |
   | 2   | `BASE_PROMPT` | `base_prompt` |
@@ -55,6 +51,7 @@ the agent bridges bolt on.
   | 4   | `TOOLS` | `tools` |
   | 5   | `CLIENT_CONTEXT` | `client_context` |
   | 6   | `GLOBAL_INSTRUCTIONS` | `global_instructions`, `agent_global_prompt` |
+  | 7   | `WORKING_MEMORY` | the bot's working-memory list |
   | 50  | `CUSTOM` | `tts_output` and any bot-specific additions |
 
   > Position 6 is shared by two different sections (`global_instructions` and
@@ -76,7 +73,7 @@ Added at bot init, cached on `self._prompt_builder`:
 | `user_context` | 0 | `_db_available and profile_manager` | `## About the User\n{summary}` | `profile_manager.get_user_profile_summary(user_id)` |
 | `bot_traits` | 1 | `_db_available and profile_manager` | `## Your Developed Traits\n{summary}` | `profile_manager.get_bot_profile_summary(bot_id)` |
 | `base_prompt` | 2 | always (if body non-empty) | the bot's personality prompt **or active persona** | `_resolve_base_prompt()` |
-| `global_instructions` | 6 | `bot.requires_memory` | `GLOBAL_SYSTEM_PROMPT` (conversation-recall + cross-bot memory/search guidance) | `prompt_builder.GLOBAL_SYSTEM_PROMPT` |
+| `global_instructions` | 6 | `bot.requires_memory` | conversation-recall + cross-bot memory/search guidance | prompt `chat.global_recall_guidance` |
 
 **Persona resolution (`_resolve_base_prompt`, TASK-477):** if
 `bot.prompt_override_id` points to a valid, non-empty row whose
@@ -96,11 +93,11 @@ Starts from `self._prompt_builder.copy()`, then conditionally adds:
 | `tools` | 4 | **chat bots only**, plus `tool_format != "none"` AND `bot.uses_tools` | Native agent harnesses own their tool schemas/protocol and receive no app-generated tool prompt. Chat bots use the model-specific ReAct/native prompt from `get_tools_prompt(tool_format=...)`. Memory, history and profile come only from BawtHub MCP through `tool_search`; there are no local wrappers. |
 | `client_context` | 5 | `self._client_system_context` set | `## Client Context\n{...}` — e.g. HA device list passed by the caller. |
 | `tts_output` | 50 | `_tts_mode` **and NOT agent backend** | `chat.tts_output_instructions` from prompt registry. Agent bots get a user-message prefix instead (see §6) — injecting both double-doses the constraint. |
-| `agent_global_prompt` | 6 | **agent backend** AND `agent_global_prompt_enabled` setting true | `agents.global_prompt`, bot-scoped resolve → global fallback. Empty body injects nothing even when flag on. Rides the cacheable prefix. |
+| `agent_global_prompt` | 6 | **agent backend** | `agents.global_prompt`, bot-scoped resolve → global fallback. Empty body injects nothing. `agents.install_notes` (this installation only) follows it in the same section. Rides the cacheable prefix. |
 
 `temporal_context` (date/time) is **deliberately NOT added here** (TASK-288) — it
 changed every minute at the top of the prompt and busted the cache. The removal
-comment lives at base.py:511-516; do not re-add it to the system prompt.
+comment lives in `core/base.py`; do not re-add it to the system prompt.
 
 After building, `system_content = builder.build()` becomes the `system` message.
 
@@ -117,7 +114,7 @@ if self.model_definition.get("type") in ("agent_backend", "claude-code"):
 ```
 
 ### Chat bots (base.py:725-786)
-- `history = self.history_manager.get_context_messages(max_tokens=budget)`.
+- `payload = self.history_manager.build_context_payload(..., max_tokens=budget)`.
   Budget = `max_context_tokens` setting, or auto `ctx_window - max_output`.
 - Iterate history: include `user`, `assistant`, and `summary` roles, plus
   `system` messages that start with `[Tool Results]`/`[Tools used:`.
@@ -248,9 +245,9 @@ Fields in `bot_profiles` (see `bots.py`, `runtime_settings.py`). "Prompt impact"
 
 | Flag | Type / default | Prompt impact |
 |------|----------------|---------------|
-| `system_prompt` | text / "You are a helpful assistant." | **`base_prompt` section** (pos 2), unless persona override active. |
+| `system_prompt` | text / empty | **`base_prompt` section** (pos 2), unless persona override active. |
 | `prompt_override_id` | int / NULL | **Replaces** `base_prompt` body with a persona template (TASK-477). NULL = base. |
-| `requires_memory` | bool / true | Gates `global_instructions` (GLOBAL_SYSTEM_PROMPT), cold-start memory, and profile sections. It grants no tools; chat bots reach memory through BawtHub MCP only when `uses_tools` is on. |
+| `requires_memory` | bool / true | Gates `global_instructions`, cold-start memory, and profile sections. It grants no tools; chat bots reach memory through BawtHub MCP only when `uses_tools` is on. |
 | `uses_tools` | bool / false | Chat bots: gates the app-generated tools section, including BawtHub MCP discovery (`tool_search`) for memory, history and profile. Without it a chat bot has no tools. Native agents receive no app-generated tools section because Claude Code/Codex own their schemas and protocol. |
 | `uses_search` | bool / false | Adds web-search tools **inside** the tools section (requires `uses_tools`). |
 | `uses_home_assistant` | bool / false | Adds HA tools inside the tools section (requires `uses_tools`). |
@@ -259,7 +256,6 @@ Fields in `bot_profiles` (see `bots.py`, `runtime_settings.py`). "Prompt impact"
 | `include_summaries` | bool / true | **DEAD legacy.** Chat-only per-request shim that can only force summaries *off*. Inert on agents. |
 | `tts_mode` (default) / request `tts_mode` | bool / false | Chat: adds `tts_output` section. Agent: adds `chat.agent_voice_prefix` user-message prefix instead. |
 | `voice_optimized` | bool / false | **Not a prompt flag** — post-processes the *response* (scrub markdown/emotes for TTS). |
-| `agent_global_prompt_enabled` (runtime setting) | bool / false | Agent bots: adds `agent_global_prompt` section (`agents.global_prompt`). |
 | `agent_backend` | str / NULL | Selects the bridge (claude-code/codex). Determines the augmentation layers in §5. No app-side section of its own. |
 | `agent_backend_config.model` | str | claude-code: injected as `<runtime-context>` block. Hard-required (no fallback). |
 | `agent_backend_config.seed_summary_on_new_session` | bool / false | **DEAD legacy.** Superseded by `history_scope` on the seed path (§7). |
@@ -307,9 +303,6 @@ section content directly.
 - **Inspecting the live prompt** → `PromptBuilder.get_verbose_summary()`
   lists sections, positions, and sizes. The agent bridges log
   the system-prompt length per turn.
-- **Editing pipeline.py expecting a behavior change** → don't. The live path is
-  `base.py`; `RequestPipeline` is dormant. Verify with a grep for an actual
-  `RequestPipeline(...).run()` call before relying on it.
 
 ---
 
