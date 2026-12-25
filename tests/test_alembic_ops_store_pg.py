@@ -22,7 +22,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0043_bot_portraits"
+HEAD = "0044_finish_drops"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -292,3 +292,50 @@ def test_a_later_job_column_reaches_a_database_past_0002(make_db, stamped, colum
     stamp(engine, stamped)
     assert alembic_state.upgrade_on_startup(new_process(engine)) == HEAD
     assert ops_store.OpsStore(None, engine=new_process(engine)).list_jobs(limit=1) == []
+
+
+def test_skipped_drops_are_retried_and_only_dead_fallbacks_cleared(make_db):
+    from tests.test_alembic_bots_pg import INSERT_BOT
+
+    engine = make_db()
+    alembic_state.upgrade_on_startup(engine)
+    revision = revision_module("0044_finish_drops")
+    with engine.begin() as conn:
+        run = conn.exec_driver_sql
+        for index in revision.INDEXES:
+            table = ("system_events" if "events" in index else
+                     "turn_logs" if "turn_logs" in index else "tool_call_records")
+            run(f"CREATE INDEX {index} ON {table} (id)")
+        run("ALTER TABLE turn_changed_files ADD COLUMN overlapping BOOLEAN, ADD COLUMN manifest_truncated BOOLEAN")
+        run("INSERT INTO models (key, vendor, display_name, default_context_window)"
+            " VALUES ('fixture-model', 'fixture', 'Fixture', 1000)")
+        run("INSERT INTO access_paths (key, vendor, protocol, auth_mechanism)"
+            " VALUES ('fixture-path', 'anthropic', 'anthropic-messages', 'api-key')")
+        endpoint = run("INSERT INTO model_endpoints (model_id, access_path_id) SELECT m.id, a.id"
+                       " FROM models m, access_paths a WHERE m.key = 'fixture-model' AND a.key = 'fixture-path'"
+                       " RETURNING id").scalar_one()
+        for slug, fallback in (("live", endpoint), ("dead", endpoint + 1000)):
+            run(INSERT_BOT.format(slug))
+            run("UPDATE bot_profiles SET harness = 'claude-code', endpoint_id = %s, secondary_endpoint_id = %s"
+                " WHERE slug = %s", (endpoint, fallback, slug))
+    # A fallback saved after the migration read the dead one stays.
+    with engine.connect() as conn:
+        assert conn.execute(revision.CLEAR_FALLBACK, {"slug": "live", "dead": endpoint + 1000}).rowcount == 0
+
+    def finish():
+        stamp(engine, revision.down_revision)
+        assert alembic_state.upgrade_on_startup(new_process(engine)) == HEAD
+        with engine.connect() as conn:
+            fallbacks = conn.exec_driver_sql("SELECT slug, secondary_endpoint_id FROM bot_profiles"
+                                             " WHERE slug IN ('live', 'dead') ORDER BY slug").all()
+            assert fallbacks == [("dead", None), ("live", endpoint)]
+            assert not conn.execute(text("SELECT indexname FROM pg_indexes WHERE indexname = ANY(:n)"),
+                                    {"n": list(revision.INDEXES)}).all()
+            return conn.execute(text("SELECT count(*) FROM information_schema.columns"
+                                     " WHERE table_name = 'turn_changed_files' AND column_name = ANY(:n)"),
+                                {"n": list(revision.COLUMNS)}).scalar_one()
+
+    with engine.connect() as busy:
+        busy.exec_driver_sql("SELECT 1 FROM turn_changed_files")  # an open read holds the table
+        assert finish() == 2  # still starts, with the unused columns left
+    assert finish() == 0
