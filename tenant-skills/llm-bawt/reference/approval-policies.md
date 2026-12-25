@@ -11,7 +11,7 @@ clients remain outside a universal bridge hook.
 
 ### TASK-861 architecture and rollout
 
-- `approval_policies.py` is a facade over model, policy-store, request-store,
+- The `approvals/` package has separate model, policy-store, request-store,
   validation and defaults modules. Policies have immutable create/update/delete
   revisions. Preview is non-executing; status reports coverage, not installed
   bridge versions. Repo `docs/approval-policies.md` is the current contract.

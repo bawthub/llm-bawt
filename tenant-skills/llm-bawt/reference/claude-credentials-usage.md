@@ -40,7 +40,7 @@ feeds EVERYTHING — usage AND claude-code bridge inference.**
   displaces a working login. Usage reads only the login, so the meter still
   shows Reconnect while bots run on the fallback; a Reconnect switches back.
   Store or replace it on the host:
-  `docker exec -i llm-bawt-app python -c "import sys; from llm_bawt.service.providers.claude_setup_token import ClaudeSetupTokenAdapter as A; from llm_bawt.utils.config import Config; print(A(Config()).set_api_key(sys.stdin.read().strip()))" < <token-file>`
+  `docker exec -i llm-bawt-app python -c "import sys; from llm_bawt.providers.claude_setup_token import ClaudeSetupTokenAdapter as A; from llm_bawt.utils.config import Config; print(A(Config()).set_api_key(sys.stdin.read().strip()))" < <token-file>`
   (it validates the token against Anthropic before saving).
 - **NEVER re-add a second refresher** (bridge-side or otherwise): two writers
   racing one rotate-on-use chain = `invalid_grant`, the exact failure TASK-635

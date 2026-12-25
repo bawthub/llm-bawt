@@ -37,10 +37,12 @@ src/llm_bawt/
 ├── ops/                # Service operations: admission, jobs, reconciler
 ├── search/             # Brave, Tavily, DuckDuckGo, Reddit
 ├── media/              # Media library (arr integration, object store)
+├── approvals/          # Tool approval rules, requests and their results
+├── prompts/            # Prompt registry and shipped prompt texts
 ├── task_chain/  sessions/  bot_tags/  bot_access/  integrations/  playground/
 ├── agent_backends/  adapters/  models/  tools/  shared/  utils/
 ├── bots.py             # Bot personality system (DB-driven)
-└── approval_*.py  profiles.py  prompt_registry.py  runtime_settings.py  setting_definitions.py
+└── profiles.py  runtime_settings.py  setting_definitions.py
 
 src/agent_bridge/       # Shared bridge package (approval engine, events, publisher,
                         #   subscriber, session queue)
