@@ -372,11 +372,37 @@ def test_a_bridge_that_never_answers_holds_up_no_sweep():
             await asyncio.wait_for(pumps.run_pass(_noop_emit), 5)
             await asyncio.sleep(0)
         assert calls == ["abort"]  # one pass at a time
-        assert pumps.running_tasks() == [pumps.quiesce_bridge_task]
+        assert not pumps.quiesce_bridge_task.done()
         stuck.set()
         await pumps.quiesce_bridge_task
         await pumps.run_pass(_noop_emit)
         await pumps.quiesce_bridge_task
-        assert calls == ["abort", "abort"] and pumps.running_tasks() == []
+        assert calls == ["abort", "abort"]
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_stop_lets_a_stamped_bots_only_stop_go_out(monkeypatch, answers):
+    """The stamp is committed first and never retried, so a restart used it up (TASK-4168)."""
+    monkeypatch.setattr("llm_bawt.service.leader_side_pumps.BRIDGE_PASS_STOP_SECONDS", 5 if answers else 0.01)
+    events = []
+
+    class Aborter:
+        async def run_pass(self, _service):
+            events.append("stamped")
+            await asyncio.sleep(0.05 if answers else 60)
+            events.append("stop sent")
+
+    async def scenario():
+        pumps, _ = _pumps(Producer(SimpleNamespace(linked=0, enqueued=0, retry_in=None)))
+        pumps.quiesce_aborts = Aborter()
+        await pumps.run_pass(_noop_emit)
+        await asyncio.sleep(0)
+        assert events == ["stamped"]
+        assert pumps.quiesce_bridge_task not in pumps.running_tasks()  # the dispatcher cancels those
+        await asyncio.wait_for(pumps.stop(), 2)
+        assert pumps.quiesce_bridge_task.done()
+
+    asyncio.run(scenario())
+    assert events == (["stamped", "stop sent"] if answers else ["stamped"])
