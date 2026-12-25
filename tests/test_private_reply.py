@@ -154,3 +154,22 @@ def test_speech_during_a_busy_private_turn_waits_for_its_own_reply(store):
     """Private messages never steer, so the call is told it is queued."""
     service = _service(_finish(), receipt={**RECEIPT, "busy": True, "steer_capable": False}, reader=_Reader())
     assert asyncio.run(_stream(service, voice_input=True)) == REPLY
+
+
+def test_a_message_merged_into_a_private_turn_gets_that_reply(store):
+    """TASK-4014: its messages have no saved rows to prove where it went."""
+    service = _service(_finish(), engine=object(), receipt={**RECEIPT, "user_message_id": "prompt-2"})
+    deliveries = service._inter_bot_dispatcher.store
+    deliveries.engine = object()
+    record = deliveries.get("delivery-1")
+    record.__dict__.update(user_message_id="prompt-2", turn_id="turn-2", delivery_mode="steer",
+                           target_turn_id="turn-1", transport_accepted_at=datetime.now(timezone.utc))
+    with pytest.raises(adapter.HTTPException):  # not in that conversation
+        asyncio.run(adapter.completion_response(service, _request()))
+    persistence.persistence_for_turn("turn-1").add_memory_message(None, "user", "and this?", message_id="prompt-2")
+    response = asyncio.run(adapter.completion_response(service, _request()))
+    assert response.choices[0].message.content == REPLY
+    store.end("private-1")
+    with pytest.raises(adapter.HTTPException) as failure:
+        asyncio.run(adapter.completion_response(service, _request()))
+    assert (failure.value.status_code, failure.value.detail) == (502, delivery_reply.PRIVATE_REPLY_GONE)

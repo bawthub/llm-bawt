@@ -251,7 +251,8 @@ def test_delivery_in_flight_is_observed_until_terminal(monkeypatch):
     record = SimpleNamespace(id="delivery-1", status="IN_FLIGHT", last_error=None,
                              target_bot_id="test-bot", author_entity_type="user",
                              author_entity_id="operator", user_message_id=RECEIPT["user_message_id"],
-                             turn_id="turn-1", metadata={"ordinary_chat": {"digest": "test"}})
+                             turn_id="turn-1", delivery_mode="turn",
+                             metadata={"ordinary_chat": {"digest": "test"}})
     delivery = SimpleNamespace(get=lambda _id: record)
     polled = asyncio.Event()
     resume = asyncio.Event()

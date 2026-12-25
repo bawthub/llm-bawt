@@ -40,7 +40,7 @@ def source(status="DELIVERED", *, message_id="original", text="Exact answer"):
     return SimpleNamespace(
         id="delivery-original", status=status, sender_bot_id="nova", target_bot_id="nova",
         author_entity_type="user", author_entity_id="operator",
-        user_message_id=message_id, turn_id="turn-original",
+        user_message_id=message_id, turn_id="turn-original", delivery_mode="turn",
         metadata={"ordinary_chat": {"digest": "original"}}, last_error=None,
     ), SimpleNamespace(
         ended_at=datetime.now(timezone.utc), status="ok", error_text=None,
@@ -129,3 +129,23 @@ async def test_terminal_delivery_sends_truthful_status_once_not_fabricated_answe
     assert "without a verified answer" in calls[0]["message"]
     assert status in calls[0]["message"]
     assert "Exact answer" not in calls[0]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked_in_talk", [True, False])
+async def test_a_message_merged_into_a_running_reply_posts_that_reply_once(monkeypatch, asked_in_talk):
+    """TASK-4014: skipped when the turn's own message is answered in the same room."""
+    from llm_bawt.service import talk_reply_outbox
+
+    outbox, calls = setup(monkeypatch)
+    outbox.answers = lambda message_id, sub: message_id == "first" and asked_in_talk
+    receipt = {"status": "IN_FLIGHT", "merged_into_message_id": "first"}
+    monkeypatch.setattr(talk_reply_outbox, "resolve_delivery_reply", lambda *_a, **_kw: receipt)
+    if not asked_in_talk:
+        await outbox.drain(None, None)
+        assert outbox.state == "PENDING" and calls == []
+        receipt.update(status="DELIVERED", response_text="Both answers")
+    await outbox.drain(None, None)
+    await outbox.drain(None, None)
+    assert outbox.state == "SENT" and outbox.claims == 1
+    assert [call["message"] for call in calls] == ([] if asked_in_talk else ["Both answers"])

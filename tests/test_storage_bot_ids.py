@@ -114,16 +114,16 @@ def test_stop_swept_message_is_recovered_from_history(rows):
     assert (fields["content"], fields["session_id"]) == ("hi", "s")
 
 
-def test_voice_steer_reply_finds_its_bound_conversation(rows):
-    from llm_bawt.service.delivery_reply import _voice_steer_reply
+def test_a_merged_reply_finds_its_bound_conversation(rows):
+    from llm_bawt.service.delivery_reply import _merged_reply
 
     turn = SimpleNamespace(id="t", bot_id=SLUG, user_id="u", trigger_message_id="m1", ended_at=1,
                            status="ok", error_text=None, response_text="answer", agent_request_id="r")
     record = SimpleNamespace(id="d", target_turn_id="t", user_message_id="m2", transport_accepted_at=1,
                              metadata={})
-    receipt = _voice_steer_reply(SimpleNamespace(engine=rows), record,
-                                 SimpleNamespace(get_turn=lambda _id: turn),
-                                 bot_id=SLUG, user_id="u", include_binding=False)
+    receipt = _merged_reply(SimpleNamespace(engine=rows), record,
+                            SimpleNamespace(get_turn=lambda _id: turn),
+                            bot_id=SLUG, user_id="u", include_binding=False)
     assert (receipt["status"], receipt["response_text"]) == ("DELIVERED", "answer")
 
 

@@ -29,6 +29,11 @@ def test_subscription_survives_reopen_and_only_one_worker_claims_send(private_ap
         with pytest.raises(ValueError, match="different reply destination"):
             outbox.register(wrong)
         assert subscription in TalkReplyOutbox(engine).pending()
+        later = TalkReplySubscription(**{**vars(subscription), "message_id": str(uuid.uuid4())})
+        assert outbox.answers(message_id, later)
+        assert not outbox.answers(later.message_id, subscription)
+        assert not outbox.answers(message_id, TalkReplySubscription(
+            **{**vars(later), "conversation_token": "other-room"}))
         with ThreadPoolExecutor(max_workers=2) as workers:
             claims = list(workers.map(outbox.claim, [message_id, message_id]))
         assert sorted(claims) == [False, True]

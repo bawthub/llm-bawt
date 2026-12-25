@@ -589,11 +589,13 @@ def test_voice_selected_session_is_rechecked_at_claim_not_just_receipt(rig):
 
 
 @pytest.mark.integration
-def test_voice_reply_observes_only_the_persisted_injections_exact_target(rig):
+@pytest.mark.parametrize("voice", [True, False])
+def test_a_merged_reply_comes_only_from_the_persisted_injections_exact_target(rig, voice):
+    """TASK-4014: typed messages and API callers get it too, not just calls."""
     from llm_bawt.service.delivery_reply import resolve_delivery_reply
 
     turns, deliveries, queue = _voice_queue(rig)
-    request, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)
+    request, decision = _voice_send(rig, queue, voice_input=voice, session_id=rig.session_id)
     claimed = deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True)
     assert claimed.target_turn_id == rig.turn_id
     assert deliveries.mark_transport_accepted(claimed.id, claimed.claim_token)
@@ -628,7 +630,8 @@ def test_voice_reply_observes_only_the_persisted_injections_exact_target(rig):
         conn.execute(sa_text("UPDATE turn_logs SET ended_at=now(),status='ok',response_text='exact answer' WHERE id=:id"),
                      {"id": rig.turn_id})
     assert reply() == {"delivery_id": decision.delivery_id, "status": "DELIVERED", "turn_id": rig.turn_id,
-                       "user_message_id": request.user_message_id, "response_text": "exact answer"}
+                       "user_message_id": request.user_message_id, "response_text": "exact answer",
+                       "merged_into_message_id": rig.message_id}
     with rig.engine.begin() as conn:
         conn.execute(sa_text("UPDATE messages SET interrupt_source_message_id='unrelated' WHERE bot_id=:bot AND id=:message"),
                      {"bot": rig.bot, "message": request.user_message_id})

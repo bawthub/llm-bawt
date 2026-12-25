@@ -375,6 +375,11 @@ class EphemeralSink(SessionPersistence):
             ]
         return fields
 
+    def session_holding(self, *message_ids: str) -> str | None:
+        """This conversation's id while it still holds all these messages."""
+        held = {message.db_id for message in self._store.messages(self.session_id)}
+        return self.session_id if held.issuperset(message_ids) else None
+
     def reply_text(self, turn):
         held = {message.db_id: message.content for message in self._store.messages(self.session_id)}
         if turn.assistant_message_id in held:
