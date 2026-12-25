@@ -4,6 +4,7 @@
 # one without touching the file it names. Every focused ops run also runs these
 # (TASK-4173): put a new one here.
 RULE_CHECKS = tuple(f"tests/test_{name}.py" for name in (
+    "suite_manifest",  # names any file below that is gone; the runner skips it
     "no_bot_slug_literals",
     "no_custom_tag_literals",
     "no_person_literals",
@@ -24,7 +25,7 @@ RULE_CHECKS = tuple(f"tests/test_{name}.py" for name in (
     "capability_registry",
     "mcp_catalog",
     "mcp_tool_imports",
-    "delivery_imports",
+    "module_boundaries",
     "redis_clients",
     "shared_tls",
     "bridge_dependency_lock",

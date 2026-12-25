@@ -344,8 +344,10 @@ test-target: ## Safe explicit nodes, e.g. make test-target NODES=tests/test_ops_
 test-focused: ## Explicit nodes in a disposable test container (the llm-bawt.test-run focused suite)
 	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES)
 
-test-rules: ## Tests that read the whole repo, which any change can break (the focused suite's "rules" job)
-	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) rules
+# Lint runs even when a test fails, and last, so its errors are in the job's output tail.
+test-rules: ## Lint, and tests that read the whole repo, which any change can break (the focused suite's "rules" job)
+	@tests=0; LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) rules || tests=$$?; \
+	$(MAKE) --no-print-directory lint && exit $$tests
 
 # Gate exactly BASE + patches in a throwaway worktree outside ~/dev (TASK-1137).
 # PATCHES="/abs/one.patch ..." applies patch files in order.
