@@ -297,9 +297,10 @@ def test_a_warning_job_still_running_after_the_grace_is_stopped(monkeypatch):
     hung, attach = threading.Event(), api.attach_stream
 
     def stream(cid, idle_timeout=...):
-        if api._role(cid) == "job-rules":
-            hung.wait(30)
-        return attach(cid, idle_timeout=idle_timeout)
+        attached = attach(cid, idle_timeout=idle_timeout)
+        if api._role(cid) == "job-rules":  # attaching returns at once; a hung job blocks the read
+            attached.read = lambda _limit: hung.wait(30) and b""
+        return attached
 
     monkeypatch.setattr(api, "attach_stream", stream)
     try:
