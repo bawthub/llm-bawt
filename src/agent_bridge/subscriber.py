@@ -19,7 +19,7 @@ from llm_bawt.utils.error_text import FailureLog
 
 from .command_publisher import CommandPublisherMixin
 from .consumer_group import GroupReader
-from .user_events import publish_user_event
+from .user_events import publish_user_event, publish_user_rows
 from .houses import follow_up_stream
 from .events import AgentEvent, AgentEventKind
 from .run_contract import DONE_FIELD, RunContractError, RunTerminal, run_terminal_key
@@ -614,16 +614,9 @@ class RedisSubscriber(CommandPublisherMixin):
 
     async def publish_user_rows_event(self, user_id: str, event: dict) -> str | None:
         """TASK-3183: publish changed rows that only ``user_id``'s windows may read."""
-        from .publisher import USER_ROWS_MAXLEN, USER_ROWS_PREFIX
-
-        stream_key = f"{USER_ROWS_PREFIX}{user_id}"
         try:
-            stream_id = await self._pub_redis.xadd(
-                stream_key,
-                {"payload": json.dumps(event, ensure_ascii=False, default=str)},
-                maxlen=USER_ROWS_MAXLEN,
-                approximate=True,
-            )
+            stream_id = await publish_user_rows(
+                self._pub_redis, user_id, json.dumps(event, ensure_ascii=False, default=str))
             self._publishing.succeeded()
             return stream_id
         except Exception as exc:

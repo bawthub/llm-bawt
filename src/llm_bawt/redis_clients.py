@@ -50,19 +50,26 @@ def app_redis(config: Any = None) -> Any:
     return connect(url) if url else None
 
 
-def publish_ui_event(bot_id: str, user_id: str, event: dict[str, Any], config: Any = None) -> bool:
-    """Send one event to a user's open windows. Never raises: windows catch up on resync.
+def publish_ui_event(bot_id: str | None, user_id: str, event: dict[str, Any], config: Any = None) -> bool:
+    """Send one event to a user's open windows, on ``bot_id``'s stream or, for None, the user's own.
+
+    Windows read only the streams of real bots, so an event about no bot needs None.
+    Never raises: windows catch up on resync.
 
     Blocking, so call it from a worker thread. True when Redis accepted it.
     """
-    from agent_bridge.user_events import publish_user_event
+    from agent_bridge.user_events import publish_user_event, publish_user_rows
 
     try:
         client = app_redis(config)
         if client is None:
             return False
         with closing(client):
-            publish_user_event(client, bot_id, user_id, json.dumps(event, ensure_ascii=False, default=str))
+            payload = json.dumps(event, ensure_ascii=False, default=str)
+            if bot_id is None:
+                publish_user_rows(client, user_id, payload)
+            else:
+                publish_user_event(client, bot_id, user_id, payload)
         return True
     except Exception:  # noqa: BLE001 - live delivery is an extra; the stored row is the truth
         logger.warning("%s event for %s/%s not published", event.get("_type"), bot_id, user_id, exc_info=True)
