@@ -271,6 +271,7 @@ OPEN_WRITES = {
     "POST /v1/ops-approvals/{request_id}/withdraw",
     # profiles
     "DELETE PATCH /v1/profiles/attribute/{attribute_id}",
+    "DELETE PUT /v1/profiles/bot/{slug}/portrait",
     "PATCH /v1/profiles/{entity_type}/{entity_id}",
     "POST /v1/profiles/attribute",
     # recall_completion
