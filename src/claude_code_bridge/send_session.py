@@ -8,7 +8,7 @@ from typing import Any
 
 from agent_bridge.private_home import session_home
 
-from .send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -31,7 +31,7 @@ class TurnSession:
     cold_seeded: bool = False
 
     @classmethod
-    async def open(cls, bridge: Any, req: SendRequest, model: str, *, reset: bool) -> TurnSession:
+    async def open(cls, bridge: Any, req: ChatSendCommand, model: str, *, reset: bool) -> TurnSession:
         """Resume the thread's session, or seed a new one from the app's history.
 
         The app resolved the thread's stored SDK session id (model-checked);
@@ -62,7 +62,7 @@ class TurnSession:
             )
         return session
 
-    async def restart(self, bridge: Any, req: SendRequest, model: str) -> None:
+    async def restart(self, bridge: Any, req: ChatSendCommand, model: str) -> None:
         """Drop a wedged SDK session; the next init persists its replacement
         to the same durable thread."""
         self.resume_id = None
@@ -76,7 +76,7 @@ class TurnSession:
         if self.resume_id is None and req.bridge_reset_action == "reset_follow_up":
             raise RuntimeError(f"new-session seed failed on retry: {(seed or {}).get('reason')}")
 
-    async def _seed(self, bridge: Any, req: SendRequest, model: str) -> dict | None:
+    async def _seed(self, bridge: Any, req: ChatSendCommand, model: str) -> dict | None:
         seed = await bridge._seed_new_session(
             req.bot_slug, model, injected=req.inject_messages,
             thread_session_id=req.thread_session_id,

@@ -223,7 +223,7 @@ def test_init_bot_threads_strict_flag_only_when_true(monkeypatch):
 
 def test_strict_flag_command_to_proxy_context_round_trip(monkeypatch):
     from claude_code_bridge.proxy.routes import messages
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
     from claude_code_bridge.send_stream import ClaudeStreamMixin
     from tests.test_openrouter_provider_routing import _FIELDS, _published_command
 
@@ -231,9 +231,9 @@ def test_strict_flag_command_to_proxy_context_round_trip(monkeypatch):
     assert command["responses_strict_tools"] == "1"
     assert "responses_strict_tools" not in _published_command()
 
-    req = SendRequest.from_fields({**_FIELDS, "responses_strict_tools": "1"})
-    assert req.strict_tools is True
-    assert SendRequest.from_fields(_FIELDS).strict_tools is False
+    req = ChatSendCommand.from_fields({**_FIELDS, "responses_strict_tools": "1"})
+    assert req.responses_strict_tools is True
+    assert ChatSendCommand.from_fields(_FIELDS).responses_strict_tools is False
 
     class Mixin(ClaudeStreamMixin):
         _proxy_base_url = "http://127.0.0.1:12345"
@@ -241,7 +241,7 @@ def test_strict_flag_command_to_proxy_context_round_trip(monkeypatch):
     env = Mixin()._build_sdk_env(
         use_proxy=True, model=req.model, subagent_model=None, force_refresh=False,
         bot_id="snark", session_key="snark:operator", thread_session_id="thread-1",
-        request_id="request-1", strict_tools=req.strict_tools,
+        request_id="request-1", strict_tools=req.responses_strict_tools,
     )
     headers = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
     assert headers[STRICT_TOOLS_HEADER] == "1"

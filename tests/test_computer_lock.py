@@ -17,10 +17,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from agent_bridge import computer_lock as lock
+from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.publisher import COMMANDS_STREAM
 from claude_code_bridge.approval_ops import ClaudeApprovalMixin
-from claude_code_bridge.send_request import SendRequest
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from llm_bawt import computer_access as access
 from llm_bawt.bawthub_auth import TokenCheck
@@ -125,9 +125,9 @@ def test_the_command_carries_any_lock_state_and_nothing_when_open(state, sent):
 
 @pytest.mark.parametrize("value, locked", [(None, False), ("locked", True), ("unknown", True),
                                            ("", True), ("a word from a later release", True)])
-def test_any_field_value_locks_the_claude_turn(value, locked):
+def test_any_field_value_locks_the_turn(value, locked):
     fields = FIELDS if value is None else {**FIELDS, lock.FIELD: value}
-    assert SendRequest.from_fields(fields).computer_locked is locked
+    assert ChatSendCommand.from_fields(fields).computer_locked is locked
 
 
 # ---- claude --------------------------------------------------------------------

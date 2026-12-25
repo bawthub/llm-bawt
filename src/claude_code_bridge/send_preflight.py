@@ -12,21 +12,21 @@ from agent_bridge.maintenance import is_new_command
 
 from .compact_policy import apply_compact_default, is_bare_compact
 from .compact_prompt_lookup import fetch_compact_prompt
-from .send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
 
 @dataclass(slots=True)
 class SendPreflight:
-    request: SendRequest
+    request: ChatSendCommand
     message: str
     reset_requested: bool
 
 
 async def prepare_parsed_send(
     bridge: Any,
-    request: SendRequest,
+    request: ChatSendCommand,
     msg_id: str,
     async_redis: Any,
     *,
@@ -76,7 +76,7 @@ async def prepare_parsed_send(
         session_key=request.session_key,
         request_id=request.request_id,
         model=request.model,
-        context_window=request.bot_context_window,
+        context_window=request.context_window,
         inject_messages=request.inject_messages,
         inject_seed_framing=request.inject_seed_framing,
         reset_skills=request.reset_skills,

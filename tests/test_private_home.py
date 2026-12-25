@@ -86,11 +86,11 @@ def test_idle_private_home_is_swept(homes, monkeypatch):
 
 
 def test_private_session_field_round_trips_to_the_claude_send_request():
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     base = {"request_id": "r", "session_key": "bot:u", "bot_id": "bot", "message": "hi", "model": "m"}
-    assert SendRequest.from_fields(base).private_session is None
-    assert SendRequest.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
+    assert ChatSendCommand.from_fields(base).private_session is None
+    assert ChatSendCommand.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
 
 
 def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch, tmp_path):

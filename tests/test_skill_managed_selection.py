@@ -154,24 +154,24 @@ def test_publisher_validates_the_selection_onto_the_command():
 
 
 def test_claude_bridge_reads_the_selection_field():
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     raw = ManagedSelection.from_manifest(MANIFEST).to_field()
-    assert SendRequest.from_fields({"session_key": "b:s", SELECTION_FIELD: raw}).skill_selection == raw
-    assert SendRequest.from_fields({"session_key": "b:s"}).skill_selection is None
+    assert ChatSendCommand.from_fields({"session_key": "b:s", SELECTION_FIELD: raw}).skill_selection == raw
+    assert ChatSendCommand.from_fields({"session_key": "b:s"}).skill_selection is None
 
 
 def test_injected_skills_ride_their_own_command_field():
     # TASK-1691: independent of the selection, so an inject-only bot names them too.
     from agent_bridge.skill_selection import INJECTED_FIELD
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     fields = _publish(injected_skills=["git-commits", "peer-review"])
     assert fields[INJECTED_FIELD] == "git-commits,peer-review" and SELECTION_FIELD not in fields
     assert INJECTED_FIELD not in _publish(injected_skills=[])
     with pytest.raises(SkillSelectionError):
         _publish(injected_skills=["../x"])
-    assert SendRequest.from_fields(
+    assert ChatSendCommand.from_fields(
         {"session_key": "b:s", INJECTED_FIELD: "git-commits"}).injected_skills == "git-commits"
 
 

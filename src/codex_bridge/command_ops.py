@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from pathlib import Path
@@ -9,9 +8,10 @@ from typing import Any
 
 from agent_bridge import computer_lock
 from agent_bridge.bridge_shell import BridgeShell
-from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env, files_root
+from agent_bridge.chat_command import ChatSendCommand
+from agent_bridge.private_home import codex_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, turn_dir, with_note
-from agent_bridge.user_scope import session_bot, session_user
+from agent_bridge.user_scope import session_user
 from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import RESET_CONFIRMATION, is_new_command, new_command_follow_up
@@ -66,25 +66,13 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
     async def _run_send(
         self, fields: dict, msg_id: str, async_redis,
     ) -> None:
-        request_id = fields.get("request_id", "")
-        session_key = fields.get("session_key", "")
-        bot_slug = (fields.get("bot_id", "") or "").strip() or session_bot(session_key)
-        message = fields.get("message", "")
-        system_prompt = fields.get("system_prompt") or None
-        system_prompt_delivery = (fields.get("system_prompt_delivery") or "").strip() or None
-        model = fields.get("model") or self._default_model
-        task_turn_capability = (fields.get("task_turn_capability") or "").strip()
-        # Frontend-supplied user-message UUID; stamped on every emitted event
-        # so the frontend can bucket tool activity under the originating user
-        # message without falling back to turn_id heuristics.
-        trigger_message_id = (fields.get("trigger_message_id") or "").strip() or None
-        attachments_raw = fields.get("attachments", "")
-        attachments: list[dict] = []
-        if attachments_raw:
-            try:
-                attachments = json.loads(attachments_raw)
-            except json.JSONDecodeError:
-                pass
+        command = ChatSendCommand.from_fields(fields)
+        request_id, session_key = command.request_id, command.session_key
+        bot_slug = command.bot_slug
+        message, system_prompt = command.message, command.system_prompt
+        model = command.model or self._default_model
+        task_turn_capability = command.task_turn_capability
+        trigger_message_id = command.trigger_message_id
 
         if not request_id or not message or (task_turn_capability and not session_key):
             logger.warning(
@@ -96,36 +84,21 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
         if trigger_message_id:
             self._trigger_message_ids[request_id] = trigger_message_id
 
-        # Parse per-thread binding fields (TASK-638).
-        thread_session_id = (fields.get("thread_session_id") or "").strip() or None
-        thread_resume_id = (fields.get("thread_resume_id") or "").strip() or None
-        if thread_resume_id and ":" in thread_resume_id:
-            logger.warning("Ignoring routing-key thread_resume_id for %s: %s", bot_slug, thread_resume_id)
-            thread_resume_id = None
-        explicit_thread = (fields.get("explicit_thread") or "").strip() in ("1", "true")
+        thread_session_id = command.thread_session_id
+        explicit_thread = command.explicit_thread
 
-        from agent_bridge.continuity import (
-            RESET_SKILLS_FIELD,
-            SEED_FRAMING_FIELD,
-            SeedFraming,
-            reset_skills_from_field,
-        )
-        from .reset_evidence import CodexResetEvidence, parse_seed
+        from agent_bridge.continuity import SeedFraming
+        from .reset_evidence import CodexResetEvidence
 
         try:
-            reset_evidence = CodexResetEvidence.from_fields(
-                fields, thread_session_id=thread_session_id,
-                explicit_thread=explicit_thread, thread_resume_id=thread_resume_id,
-            )
+            if "inject_messages" in command.invalid:
+                raise ValueError("Invalid Codex continuity seed")
+            reset_evidence = CodexResetEvidence.from_command(command)
             # App-selected continuity seed (TASK-1579), applied only when this
-            # send opens a fresh provider thread.
-            seed = reset_evidence.seed if reset_evidence is not None else parse_seed(fields)
-            # The app resolves framing for every non-empty seed; never improvise one.
-            seed_framing = SeedFraming.require(
-                SeedFraming.from_field(fields.get(SEED_FRAMING_FIELD)), seed,
-            )
-            # TASK-1750: the app's skill facts, so the ack names the receipt's skills.
-            reset_skills = reset_skills_from_field(fields.get(RESET_SKILLS_FIELD))
+            # send opens a fresh provider thread. The app resolves framing for
+            # every non-empty seed; never improvise one.
+            seed = command.inject_messages
+            seed_framing = SeedFraming.require(command.inject_seed_framing, seed)
         except ValueError as exc:
             self._publish_event(request_id, session_key, 1,
                                 kind=AgentEventKind.ERROR, text=str(exc), model=model)
@@ -192,9 +165,10 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
                 # TASK-3368: every attachment is saved for the agent's file tools;
                 # only images go to the model inline, the rest is just a path.
-                private_session = (fields.get(PRIVATE_FIELD) or "").strip() or None
+                private_session = command.private_session
                 turn_files_root = files_root("codex", bot_slug, private_session)
-                attachments, files_note = await prepare_turn_files(attachments, request_id, turn_files_root)
+                attachments, files_note = await prepare_turn_files(
+                    command.attachments, request_id, turn_files_root)
                 image_dir = turn_dir(request_id, turn_files_root)
                 message = with_note(message, files_note)
 
@@ -209,7 +183,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     self._publish_event(
                         request_id, session_key, 1,
                         kind=AgentEventKind.ASSISTANT_DONE,
-                        text=format_seed_ack({"clean_start": True}, reset_skills),
+                        text=format_seed_ack({"clean_start": True}, command.reset_skills),
                         model=model,
                         extra_raw={"new_session_ack": reset_evidence.acknowledgment()},
                     )
@@ -225,7 +199,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 # Session resolution: the app resolved the thread's stored
                 # SDK session id (model-checked). None → cold-start.
                 resume_id: str | None = (
-                    None if reset_requested else thread_resume_id
+                    None if reset_requested else command.thread_resume_id
                 )
                 if resume_id:
                     logger.info(
@@ -243,7 +217,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     self._session_queue.cancel_event(session_key) if session_key else None
                 )
                 fresh_session_retry = False
-                computer_locked = computer_lock.is_locked(fields.get(computer_lock.FIELD))
+                computer_locked = command.computer_locked
                 # A fresh thread opens on the app's seed before its first turn.
                 seed_pending = bool(seed) and not resume_id
                 seeded_id: str | None = None
@@ -268,19 +242,17 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             codex_environment = {**codex_environment, **private_env}
                         # TASK-1309: the session's pinned skill selection, every attempt.
                         from agent_bridge.skill_codex import codex_config_overrides
-                        from agent_bridge.skill_selection import SELECTION_FIELD, ManagedSelection
+                        from agent_bridge.skill_selection import ManagedSelection
                         from .context_window import compact_config_overrides
                         # TASK-2610: granted remote MCP servers, only with a turn capability.
-                        from agent_bridge.remote_mcp import FIELD as REMOTE_MCP_FIELD, parse_remote_mcp
                         from .local_plugins import configured_mcp_servers, remote_mcp_config_overrides
-                        remote_mcp = (parse_remote_mcp(fields.get(REMOTE_MCP_FIELD))
-                                      if task_turn_capability else ())
+                        remote_mcp = command.remote_mcp if task_turn_capability else ()
                         config_overrides = (
                             *codex_config_overrides(
-                                ManagedSelection.from_field(fields.get(SELECTION_FIELD)),
+                                ManagedSelection.from_field(command.skill_selection),
                                 env=codex_environment,
                             ),
-                            *compact_config_overrides(fields.get("compact_threshold")),
+                            *compact_config_overrides(command.compact_threshold),
                             *remote_mcp_config_overrides(remote_mcp),
                             *(computer_lock.codex_overrides(configured_mcp_servers(codex_environment))
                               if computer_locked else ()),
@@ -324,7 +296,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                                 request_id, session_key, seq,
                                 kind=AgentEventKind.ASSISTANT_DONE,
                                 text=format_seed_ack(
-                                    {**stats_from_messages(seed), "seeded": True}, reset_skills,
+                                    {**stats_from_messages(seed), "seeded": True}, command.reset_skills,
                                 ),
                                 model=model,
                                 extra_raw={"new_session_ack": reset_evidence.acknowledgment()},
@@ -341,7 +313,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     # a delivery mode it is pasted every turn (TASK-288). A thread
                     # this send seeded is fresh: its items carry no prompt.
                     attempt_system_prompt = system_prompt_for_attempt(
-                        system_prompt, system_prompt_delivery,
+                        system_prompt, command.system_prompt_delivery,
                         resuming=bool(resume_id) and resume_id != seeded_id,
                     )
                     # TASK-288 observability: log the system_prompt value AS SENT
@@ -351,7 +323,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     logger.info(
                         "Codex prompt: resume=%s delivery=%s system_prompt_sent=%s",
                         bool(resume_id) and resume_id != seeded_id,
-                        system_prompt_delivery or "every_turn",
+                        command.system_prompt_delivery or "every_turn",
                         f"{len(attempt_system_prompt)} chars" if attempt_system_prompt else "none",
                     )
                     prompt_input, tmp_image_paths = self._build_prompt_input(

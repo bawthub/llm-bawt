@@ -117,9 +117,9 @@ def test_redis_command_carries_db_derived_claude_timeout() -> None:
 
 
 def test_claude_request_parses_mcp_timeout() -> None:
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
-    request = SendRequest.from_fields({
+    request = ChatSendCommand.from_fields({
         "request_id": "req-1",
         "session_key": "snark:operator",
         "bot_id": "snark",
@@ -132,7 +132,7 @@ def test_claude_request_parses_mcp_timeout() -> None:
 
 
 def test_claude_request_normalizes_catalog_transport_policy() -> None:
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     fields = {
         "request_id": "req-1",
@@ -142,10 +142,10 @@ def test_claude_request_normalizes_catalog_transport_policy() -> None:
         "model": "openai_chatgpt/gpt-6-astra",
     }
 
-    assert SendRequest.from_fields({
+    assert ChatSendCommand.from_fields({
         **fields, "responses_transport": " SSE ",
     }).responses_transport == "sse"
-    assert SendRequest.from_fields({
+    assert ChatSendCommand.from_fields({
         **fields, "responses_transport": "unknown",
     }).responses_transport is None
 

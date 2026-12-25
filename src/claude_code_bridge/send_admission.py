@@ -33,7 +33,7 @@ from agent_bridge.session_queue import Admission
 
 from .run_terminal import RunTerminalLatch
 from .send_preflight import prepare_parsed_send
-from .send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -49,7 +49,7 @@ class ClaudeSendAdmissionMixin:
     """Owns ``_handle_send``: admission, preflight, then :meth:`_run_send`."""
 
     async def _handle_send(self, fields: dict, msg_id: str, async_redis) -> None:
-        request = SendRequest.from_fields(fields)
+        request = ChatSendCommand.from_fields(fields)
         if not request.request_id or not request.message:
             logger.warning("Invalid send command: missing request_id or message")
             await self._ack(async_redis, msg_id)

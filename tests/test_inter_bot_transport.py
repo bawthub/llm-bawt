@@ -222,8 +222,8 @@ def test_empty_seed_is_serialized_as_explicit_decision():
     ))
     assert commands[0]["inject_messages"] == "[]"
 
-    from claude_code_bridge.send_request import SendRequest
-    parsed = SendRequest.from_fields(commands[0])
+    from agent_bridge.chat_command import ChatSendCommand
+    parsed = ChatSendCommand.from_fields(commands[0])
     assert parsed.inject_messages == []
 
 

@@ -16,7 +16,7 @@ from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
 from .send_errors import classify_terminal_error
-from .send_request import SendRequest
+from agent_bridge.chat_command import ChatSendCommand
 from .send_route import TurnRoute
 from .send_session import TurnSession
 from .send_stream_events import StreamBlockState
@@ -56,7 +56,7 @@ class SendTurn:
     route: TurnRoute
     session: TurnSession
 
-    def __init__(self, bridge: Any, req: SendRequest, message: str) -> None:
+    def __init__(self, bridge: Any, req: ChatSendCommand, message: str) -> None:
         self.bridge = bridge
         self.req = req
         self.message = message

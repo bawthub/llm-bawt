@@ -75,10 +75,10 @@ def test_room_freeze_locks_commits_even_with_a_git_skill_in_context():
 
 def test_room_freeze_rides_the_command_into_the_request():
     from agent_bridge.room_freeze import ROOM_FREEZE_FIELD
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     assert ROOM_FREEZE_FIELD == "room_freeze"
-    assert "room_freeze" in SendRequest.__dataclass_fields__
+    assert "room_freeze" in ChatSendCommand.__dataclass_fields__
 
 
 def test_gate_passes_read_only_git():

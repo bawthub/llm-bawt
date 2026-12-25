@@ -23,7 +23,7 @@ Registry seed/reset body (one line; editable in **Tools → Prompts** under
 `send_preflight.prepare_parsed_send` checks for a bare command after `/new` preprocessing,
 fetches the current global prompt through the app registry, and then constructs
 the SDK prompt. It never caches it across compactions; edits take effect in the
-same resumed conversation without session restart. `SendRequest.message`
+same resumed conversation without session restart. `ChatSendCommand.message`
 remains the original input; attribution/history are not rewritten. The bridge
 contains only the registry key, NOT a hardcoded fallback copy of this text.
 

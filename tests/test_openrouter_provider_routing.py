@@ -192,14 +192,14 @@ _FIELDS = {
 
 
 def test_send_request_parses_and_ignores_invalid_openrouter_provider(caplog):
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
-    assert SendRequest.from_fields(
+    assert ChatSendCommand.from_fields(
         {**_FIELDS, "openrouter_provider": COMPACT}
     ).openrouter_provider == ROUTING
-    assert SendRequest.from_fields(_FIELDS).openrouter_provider is None
+    assert ChatSendCommand.from_fields(_FIELDS).openrouter_provider is None
     with caplog.at_level(logging.WARNING):
-        parsed = SendRequest.from_fields(
+        parsed = ChatSendCommand.from_fields(
             {**_FIELDS, "openrouter_provider": '{"ignore":"Wafer"}'}
         )
     assert parsed.openrouter_provider is None
@@ -224,13 +224,13 @@ def test_custom_header_carries_compact_routing_only_when_present():
 
 def test_command_to_header_to_proxy_context_round_trip(monkeypatch):
     from claude_code_bridge.proxy.routes import messages
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
     from claude_code_bridge.send_stream import ClaudeStreamMixin
 
     class Harness(ClaudeStreamMixin):
         _proxy_base_url = "http://127.0.0.1:12345"
 
-    req = SendRequest.from_fields({**_FIELDS, "openrouter_provider": COMPACT})
+    req = ChatSendCommand.from_fields({**_FIELDS, "openrouter_provider": COMPACT})
     env = Harness()._build_sdk_env(
         use_proxy=True,
         model=req.model,

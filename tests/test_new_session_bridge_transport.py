@@ -134,12 +134,12 @@ def test_claude_request_parses_the_reset_skills_field():
     import json
 
     from agent_bridge.continuity import RESET_SKILLS_FIELD
-    from claude_code_bridge.send_request import SendRequest
+    from agent_bridge.chat_command import ChatSendCommand
 
     fields = {"request_id": "r", "session_key": "bot:test", "message": "/new",
               "bridge_reset_action": "reset_only", "thread_session_id": "s",
               RESET_SKILLS_FIELD: json.dumps(SKILLS)}
-    assert SendRequest.from_fields(fields).reset_skills == SKILLS
+    assert ChatSendCommand.from_fields(fields).reset_skills == SKILLS
 
 
 @pytest.mark.parametrize("action,message,expected", [
