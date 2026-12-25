@@ -478,7 +478,8 @@ def test_a_person_ends_only_the_hold_from_their_own_stop(gated):
 
     # Two people's stops share one hold: it is neither's.
     for people, allowed in ((["alice"], {"alice"}), (["alice", "alice"], {"alice"}), (["alice", "bob"], set()),
-                            (["alice", "bob", "alice"], set()), ([None], set())):
+                            (["alice", "bob", "alice"], set()), ([None], set()),
+                            (["alice", None], set()), ([None, "alice"], set())):
         for action in (resume, cancel_all):
             for person in ("alice", "bob"):
                 bot = gated.bot()
