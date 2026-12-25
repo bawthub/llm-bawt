@@ -16,9 +16,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from llm_bawt.calls import live_voice
 from llm_bawt.memory.message_store import SessionOwnerDenied
-from llm_bawt.service import live_voice
 from llm_bawt.service.dependencies import get_service, require_known_bot
+from llm_bawt.service.usage.live_voice import charge_call
 
 from .service_auth import read_body, require_service_token
 
@@ -84,5 +85,5 @@ async def save_line(request: Request):
 async def report_usage(request: Request):
     usage = await read_body(request, CallUsage)
     engine = get_service()._turn_log_store.engine
-    cost = await run_in_threadpool(lambda: live_voice.charge_call(engine, **usage.model_dump()))
+    cost = await run_in_threadpool(lambda: charge_call(engine, **usage.model_dump()))
     return {"cost_usd": None if cost is None else float(cost)}

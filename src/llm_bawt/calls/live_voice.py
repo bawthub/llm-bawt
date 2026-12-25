@@ -3,17 +3,15 @@
 A bot whose ``live_voice_model`` runtime setting names a model is answered on
 calls by that model: it talks, and hands anything it can't answer to the bot as
 an ordinary turn. The voice backend runs the call; this module gives it what to
-say it is, keeps the lines the live voice spoke itself, and charges the time.
+say it is and keeps the lines the live voice spoke itself. The time is charged in
+``service/usage/live_voice.py``.
 
 Such a line is stored as an ordinary message with an id starting ``lv-``, which
 is how :func:`add_call_lines` finds what an agent's own transcript never saw.
 """
 from __future__ import annotations
 
-import json
 import logging
-from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import text
@@ -27,10 +25,6 @@ SETTING_KEY = "live_voice_model"
 INSTRUCTIONS_KEY = "chat.live_voice"
 NOTICE_KEY = "agents.live_voice_notice"
 LINE_ID = r"^lv-[0-9a-f]{32}$"
-
-#: US dollars per active minute. A model missing here is charged as unpriced.
-USD_PER_MINUTE = {"gpt-live-1.2": Decimal("0.05")}
-ACCESS_PATH = "openai-api"
 
 HISTORY_LINES = 20
 HISTORY_LINE_CHARS = 600
@@ -145,37 +139,3 @@ def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, use
     lines = "\n".join(f"{'User' if role == 'user' else 'You'}: {_clip(content, HISTORY_LINE_CHARS)}"
                       for role, content in rows)
     return append_to_last_user(messages, prompt_text(NOTICE_KEY, bot_id, {"lines": lines}))
-
-
-def call_cost(model: str, seconds: float) -> Decimal | None:
-    from .usage.balance import _CENT_FRACTION
-
-    rate = USD_PER_MINUTE.get(model)
-    return None if rate is None else (rate * Decimal(str(seconds)) / 60).quantize(_CENT_FRACTION)
-
-
-def charge_call(engine, *, call_id: str, model: str, seconds: float, started_at: float) -> Decimal | None:
-    """Charge a call's running total; each report replaces the last, so repeats are safe."""
-    from ..utils.commit_wake import notify_in_transaction
-    from .usage.balance import SOURCE_MAINTENANCE, balance_adapter_for_path, charge_ledger_entry
-
-    cost = call_cost(model, seconds)
-    adapter = balance_adapter_for_path(ACCESS_PATH)
-    if adapter is None or engine is None or engine.dialect.name != "postgresql":
-        return cost
-    with engine.begin() as conn:
-        # Reports of one call can overlap; the total only ever grows.
-        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"live_voice:{call_id}"})
-        charged = conn.execute(text("SELECT cost_usd FROM api_balance_ledger WHERE turn_id = :t"),
-                               {"t": f"live:{call_id}"}).scalar()
-        if cost is not None and charged is not None and charged >= cost:
-            return charged
-        charge_ledger_entry(
-            conn, entry_id=f"live:{call_id}", adapter=adapter, path=ACCESS_PATH,
-            created_at=datetime.fromtimestamp(started_at, timezone.utc), cost=cost,
-            # The app pushes a balance moved by a charge outside a turn only for this source.
-            source=SOURCE_MAINTENANCE,
-            usage_json=json.dumps({"model": model, "kind": "live_voice", "cost_source": "list_price"}),
-        )
-        notify_in_transaction(conn)
-    return cost

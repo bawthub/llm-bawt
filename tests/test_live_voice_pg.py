@@ -12,10 +12,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
+from llm_bawt.calls import live_voice
 from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
-from llm_bawt.service import live_voice
 from llm_bawt.service.routes import live_voice as route
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
