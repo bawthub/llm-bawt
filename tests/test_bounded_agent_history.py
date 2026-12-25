@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent_bridge.maintenance import SeedSize
 from llm_bawt.models.message import Message
 from llm_bawt.service import core as service_core
 from llm_bawt.service.core import ServiceLLMBawt
@@ -125,6 +126,26 @@ def test_an_unreadable_history_scope_seeds_nothing():
 
     bawt.config_resolver = SimpleNamespace(resolve_config_setting=unreadable)
     assert build_context_seed("bot", None, _service(), llm_bawt=bawt)["messages"] == []
+
+
+@pytest.mark.parametrize("threshold, capped_at", [
+    (250_000, 98_400),  # 40% of what the session can hold before it compacts
+    (None, 398_400),    # no threshold: the model's own window
+])
+def test_a_sized_seed_on_a_1m_model_stays_below_the_compact_threshold(threshold, capped_at):
+    bawt, backend = _bawt()
+    bawt.client._bot_config = {"compact_threshold": threshold}
+    service = _service()
+    service.config.resolve_context_budget = lambda _alias: (1_000_000, 4_000, 996_000)
+
+    seed = build_context_seed(
+        "bot", None, service, llm_bawt=bawt, seed_size=SeedSize(tokens=900_000))
+
+    assert seed["stats"]["seed_size"]["cap_tokens"] == capped_at
+    read = backend.calls[0][1]
+    assert read == (246_000 if threshold else 900_000)
+    # The screen still shows the model's real window.
+    assert seed["budget"]["context_window"] == 1_000_000
 
 
 def test_seed_read_is_reused_only_once():

@@ -67,6 +67,19 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
     return (raw_history_cap(int(budget), history_tokens), summaries)
 
 
+def _seed_budget(llm_bawt, budget: int, reserve: int) -> int:
+    """The prompt budget a seed may use (TASK-4133).
+
+    An agent session compacts at its compact threshold however large the model's
+    window is, so a seed sized to a 1M window would be compacted on its first turn.
+    """
+    bot_config = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
+    threshold = int(bot_config.get("compact_threshold") or 0)
+    if budget <= 0 or threshold <= 0:
+        return budget
+    return min(budget, max(1, threshold - reserve))
+
+
 def binding_limit(assembly: dict | None) -> str | None:
     """Name the limit that bounded a seed assembly (TASK-2999). Pure.
 
@@ -156,6 +169,7 @@ def build_context_seed(
     context_window, effective_reserve, budget = service.config.resolve_context_budget(
         model_alias
     )
+    seed_budget = _seed_budget(llm_bawt, budget, effective_reserve)
     if fork_from:
         llm_bawt.history_manager.load_history(session_id=session_id, fork_from=fork_from)
     elif session_id:
@@ -168,7 +182,7 @@ def build_context_seed(
         # bot's shared cache must keep the full pool its inline assembly uses.
         agent_window = getattr(llm_bawt, "history_window", None)
         window = (
-            _seed_window(llm_bawt, budget, seed_size)
+            _seed_window(llm_bawt, seed_budget, seed_size)
             if callable(agent_window) and agent_window() is not None
             else None
         )
@@ -205,7 +219,7 @@ def build_context_seed(
         include_history=include_history,
         include_summaries=include_summaries,
         delivery="seed",
-        max_tokens=budget,
+        max_tokens=seed_budget,
         seed_size=seed_size,
     )
     seed_msgs = payload.seed_messages
