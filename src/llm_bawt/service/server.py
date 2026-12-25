@@ -1,12 +1,5 @@
-"""Background service compatibility re-exports."""
+"""Entry point of the ``llm-bawt-service`` command and of uvicorn."""
 
-from .api import DEFAULT_HTTP_PORT, SERVICE_VERSION, app, main
-from .background_service import BackgroundService
+from .api import app, main
 
-__all__ = [
-    "BackgroundService",
-    "app",
-    "main",
-    "DEFAULT_HTTP_PORT",
-    "SERVICE_VERSION",
-]
+__all__ = ["app", "main"]

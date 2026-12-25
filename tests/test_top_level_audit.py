@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from llm_bawt import bots, runtime_settings
+from llm_bawt.utils import speech_text
 
 
 def configured_store(monkeypatch, store):
@@ -28,7 +29,7 @@ def test_registry_reload_does_not_dispose_shared_engine(monkeypatch):
     ("*line one\nline two*", "*line one\nline two*"),
 ])
 def test_emote_removal_preserves_ordinary_text(raw, expected):
-    assert bots.strip_emotes(raw) == expected
+    assert speech_text.strip_emotes(raw) == expected
 
 
 def test_purge_evicts_actual_partition_caches(monkeypatch):

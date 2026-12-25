@@ -125,7 +125,7 @@ class TurnExecution:
         self, *, backend: str, session_key: str, request_id: str, steer_caps: str | None = None,
     ) -> None:
         # Persist the actual request-local identity before command publication,
-        # never from the bot's shared _active_request_id or first model output.
+        # never from shared bot state or the first model output.
         # ``steer_caps`` (TASK-1243) is the run's encoded steer capabilities.
         self.terminal_follower.check()
         self.store.bind_agent_bridge(

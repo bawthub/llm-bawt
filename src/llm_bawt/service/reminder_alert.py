@@ -89,7 +89,7 @@ class ReminderAlerts:
             return [self._alert(session, row, now) for row in rows]
 
     def _alert(self, session, occurrence, now) -> Alert:
-        from ..bots import scrub_for_tts
+        from ..utils.speech_text import scrub_for_tts
 
         snapshot = occurrence.snapshot_json
         bot_id = str(snapshot["bot_id"])

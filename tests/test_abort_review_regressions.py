@@ -320,7 +320,7 @@ def _real_native_worker(store, monkeypatch, stream):
 
 
 def test_non_voice_optimized_worker_keeps_visual_markdown_and_emits_clean_audio(store, monkeypatch):
-    from llm_bawt.bots import StreamingTTSScrubber, should_scrub_for_tts
+    from llm_bawt.utils.speech_text import StreamingTTSScrubber, should_scrub_for_tts
 
     raw = "## **Hello**\n\nSee [docs](https://example.com)."
     def stream(*args, **kwargs):

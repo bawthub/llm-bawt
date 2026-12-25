@@ -14,14 +14,13 @@ from .dependencies import (
 from .embedded_mcp import ensure_mcp_server
 from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
+from .schemas_status import SERVICE_VERSION
 from ..utils.background_loops import LoopHealth, start_loop, stop_loops
 
 log = get_service_logger(__name__)
 
 # Configuration
 DEFAULT_HTTP_PORT = 8642
-SERVICE_VERSION = "0.1.0"
-
 DEFAULT_WORKERS = 20
 
 

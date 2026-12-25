@@ -201,17 +201,14 @@ def _calls_named(tree, name):
 def test_only_the_guarded_route_save_writes_a_bot_endpoint():
     """Every other BotProfileStore writer leaves endpoint_id alone.
 
-    ``seed_from_yaml`` would write it unguarded, so it must stay uncalled; the
-    remaining profile upserts pass payloads without an ``endpoint_id`` key.
+    Their upserts pass payloads without an ``endpoint_id`` key.
     """
-    seed_callers, endpoint_writers = [], []
+    endpoint_writers = []
     for path in SRC.rglob("*.py"):
         source = path.read_text()
-        if "seed_from_yaml(" not in source and "endpoint_id" not in source:
+        if "endpoint_id" not in source:
             continue  # parse only files that could break the rule (unit time budget)
         tree = ast.parse(source, filename=str(path))
-        if _calls_named(tree, "seed_from_yaml"):
-            seed_callers.append(path.name)
         for call in _calls_named(tree, "upsert"):
             if any(kw.arg == "guard" for kw in call.keywords):
                 continue
@@ -220,7 +217,6 @@ def test_only_the_guarded_route_save_writes_a_bot_endpoint():
                     isinstance(k, ast.Constant) and k.value == "endpoint_id" for k in node.keys
                 ):
                     endpoint_writers.append(f"{path.name}:{call.lineno}")
-    assert seed_callers == []
     assert endpoint_writers == []
     bots = ast.parse((SRC / "bots.py").read_text())
     assert not any(

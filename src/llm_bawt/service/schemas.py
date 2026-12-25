@@ -8,8 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, PrivateAttr, StrictBool, field_validator
 
 from ..inspection_admission import WebInspectionAdmission
-
-SERVICE_VERSION = "0.1.0"
+from .schemas_status import SERVICE_VERSION
 
 # =============================================================================
 # OpenAI-Compatible Schemas

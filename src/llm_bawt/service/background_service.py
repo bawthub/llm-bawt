@@ -25,8 +25,6 @@ from .turn_lifecycle import TurnLifecycleMixin
 
 log = get_service_logger(__name__)
 
-SERVICE_VERSION = "0.1.0"
-
 
 class BackgroundService(
     InstanceManagerMixin,

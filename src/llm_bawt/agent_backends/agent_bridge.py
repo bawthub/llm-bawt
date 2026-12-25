@@ -249,7 +249,6 @@ class AgentBridgeBackend(AgentBackend):
         # Per-request state is stored in threading.local to avoid races
         # between concurrent stream_raw() calls (e.g. different bots).
         self._thread_local = threading.local()
-        self._active_request_id: str | None = None
 
     @functools.cached_property
     def _config(self) -> Config:
@@ -327,7 +326,6 @@ class AgentBridgeBackend(AgentBackend):
         timeout = int(config.get("timeout_seconds", 600))
         configured_request_id = str(config.get("request_id") or "").strip()
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
-        self._active_request_id = request_id  # diagnostics only; never abort authority
         execution = config.get("turn_execution")
         if execution is not None:  # the turn's own worker, whose context ends with it
             bind_log_context(req=request_id, session=session_key)

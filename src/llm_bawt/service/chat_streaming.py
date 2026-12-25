@@ -12,10 +12,7 @@ from agent_bridge.logfmt import bind_log_context, log_context
 from agent_bridge.maintenance import is_new_command
 
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
-from ..bots import (
-    StreamingTTSScrubber,
-    should_scrub_for_tts,
-)
+from ..utils.speech_text import StreamingTTSScrubber, should_scrub_for_tts
 from ..default_user import request_user_id
 from .inter_bot_claims import continuation_author, trigger_delivery, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
