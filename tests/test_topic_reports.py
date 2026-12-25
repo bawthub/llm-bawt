@@ -130,6 +130,17 @@ def test_a_line_the_story_does_not_support_becomes_its_headline(text):
     assert items[0]["text"] == "Loop fails"
 
 
+@pytest.mark.parametrize("line,kept", [
+    ("Pope Rowan prayed for peace in Russia.", False),  # the story only says Pope
+    ("The Pope, Francis, prayed for peace.", False),  # not the same as France
+    ("Pope prayed as the Russian and Ukrainian truce held, the U.S. said.", True),
+    ("The truce held. Pope prayed for peace.", True),
+])
+def test_a_name_the_story_never_gave_becomes_its_headline(line, kept):
+    told = story("Pope prays for peace", summary="A truce between Russia and Ukraine held, the US and France said.")
+    assert writer._line(line, told) == (line if kept else told.title)
+
+
 def test_numbers_from_the_story_are_kept():
     items, _ = write(answer({"id": 1, "text": "2 loops, 1200 missions."}))
     assert items[0]["text"] == "2 loops, 1200 missions."
@@ -152,6 +163,7 @@ def test_times_are_said_in_the_readers_zone():
     now = datetime(2026, 1, 5, 23, 30, tzinfo=UTC)
     assert writer.when(datetime(2026, 1, 6, 0, tzinfo=UTC), "America/New_York", now) == "at 7:00 PM"
     assert writer.when(datetime(2026, 1, 6, 12, tzinfo=UTC), "America/New_York", now) == "tomorrow at 7:00 AM"
+    assert writer.when(datetime(2026, 1, 12, 12, tzinfo=UTC), "America/New_York", now) == "on Monday, January 12, at 7:00 AM"
 
 
 def test_a_report_message_escapes_feed_text_and_names_what_is_missing():
@@ -178,6 +190,15 @@ def test_the_next_slot_keeps_wall_time_across_a_clock_change():
     assert store.next_slot(watch, before) == datetime(2026, 3, 8, 11, tzinfo=UTC)
     weekly = {**watch, "cadence": "weekly"}  # NOW is a Monday
     assert store.next_slot(weekly, NOW + timedelta(hours=1)) == datetime(2026, 1, 12, 12, tzinfo=UTC)
+
+
+def test_a_weekly_report_does_not_come_again_the_day_it_was_made():
+    early = datetime(2026, 1, 5, 8, tzinfo=UTC)  # 3 AM Monday, four hours before the daily time
+    watch = {"local_time": "07:00", "timezone": "America/New_York", "cadence": "weekly", "updated_at": early}
+    assert store.next_slot(watch, early, last=early) == datetime(2026, 1, 12, 12, tzinfo=UTC)
+    assert store.next_slot(watch, early) == datetime(2026, 1, 5, 12, tzinfo=UTC)
+    daily = {**watch, "cadence": "daily"}
+    assert store.next_slot(daily, early, last=early) == datetime(2026, 1, 5, 12, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("choice", [("gossip", "07:00", "UTC"), ("space", "7:00", "UTC"), ("space", "25:00", "UTC"),

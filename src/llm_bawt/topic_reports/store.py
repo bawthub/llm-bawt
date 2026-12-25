@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,10 +37,16 @@ def check_choice(topic: str, local_time: str, timezone: str) -> None:
         raise WatchError("That time zone isn't known.") from error
 
 
-def next_slot(watch: dict[str, Any], now: datetime) -> datetime:
-    """The next report time after ``now``. A weekly watch keeps the day it was made weekly."""
+def next_slot(watch: dict[str, Any], now: datetime, *, last: datetime | None = None) -> datetime:
+    """The next report time after ``now``. A weekly watch keeps the day it was made weekly.
+
+    ``last`` is when the latest report was made: a weekly one never comes twice in a day.
+    """
     hour, minute = watch["local_time"].split(":")
     zone = ZoneInfo(watch["timezone"])
+    if watch["cadence"] == "weekly" and last is not None:
+        next_day = last.astimezone(zone).date() + timedelta(days=1)
+        now = max(now, datetime.combine(next_day, time(), zone).astimezone(UTC))
     day = "*" if watch["cadence"] == "daily" else watch["updated_at"].astimezone(zone).isoweekday() % 7
     slot = PromptTiming(kind="cron", timezone=watch["timezone"],
                         cron_expression=f"{int(minute)} {int(hour)} * * {day}").next_after(now)
@@ -87,7 +93,9 @@ def change(conn, bot_id: str, user_id: str, *, now: datetime, state: str | None 
     updated["updated_at"] = now
     # A first report nobody has seen yet still comes right away.
     waiting = watch["state"] == "on" and watch["due_at"] is not None and watch["due_at"] <= now
-    due = None if updated["state"] != "on" else watch["due_at"] if waiting else next_slot(updated, now)
+    report = latest(conn, watch["id"])
+    last = report["slot"] if report and report["status"] != "no_sources" else None
+    due = None if updated["state"] != "on" else watch["due_at"] if waiting else next_slot(updated, now, last=last)
     conn.execute(text(
         "UPDATE topic_watches SET state = :state, topic = :topic, local_time = :local_time, timezone = :timezone,"
         " cadence = :cadence, due_at = :due, updated_at = :now WHERE id = :id"),
@@ -185,7 +193,7 @@ def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict],
                  {"id": watch["id"], "old": now - KEEP_STORIES})
     due = None
     if current["state"] == "on":
-        due = next_slot(current, now)
+        due = next_slot(current, now, last=now)
         if status == "no_sources":
             due = min(due, now + RETRY)
         if (current["topic"] != watch["topic"] and current["due_at"] is not None

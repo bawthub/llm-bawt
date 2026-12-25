@@ -25,12 +25,42 @@ def _numbers(text: str) -> set[str]:
     return {number.replace(",", "") for number in re.findall(r"\d+(?:[.,]\d+)*", text)}
 
 
+def _plain_word(word: str) -> str:
+    return re.sub(r"['’]s?$", "", word).replace(".", "").casefold()
+
+
+def _same_place(one: str, other: str) -> bool:
+    """"Russian" for "Russia", "Ukrainians" for "Ukraine"; never "Francis" for "France"."""
+    stem = re.sub(r"[aeo]$", "", other)
+    return len(stem) >= 4 and re.fullmatch(re.escape(stem) + r"(?:i|s|(?:an|ian|ean|ish|ese|ic)s?)?", one) is not None
+
+
+def _names_added(line: str, told: str) -> bool:
+    """Whether ``line`` has a name its story never gave, like a first name the model knows.
+
+    A sentence's first word has a capital either way, so it can't be judged.
+    """
+    words = r"[^\W\d_](?:[\w'’]|\.(?=\w))*"
+    known = {_plain_word(word) for word in re.findall(words, told)}
+    for match in re.finditer(words, line):
+        before = line[:match.start()].rstrip(" \"'“‘(")
+        if not match.group()[0].isupper() or not before or before[-1] in ".!?:":
+            continue
+        name = _plain_word(match.group())
+        if name not in known and not any(_same_place(name, word) or _same_place(word, name) for word in known):
+            return True
+    return False
+
+
 def _line(text: Any, story: Story) -> str:
     """The model's line, or the story's own headline when the line can't be trusted."""
     line = plain(text if isinstance(text, str) else "", MAX_LINE)
     if not line or re.search(r"https?:|www\.|[\[\]`]", line):
         return story.title
-    return line if _numbers(line) <= _numbers(f"{story.title} {story.summary}") else story.title
+    told = f"{story.title} {story.summary}"
+    if not _numbers(line) <= _numbers(told) or _names_added(line, f"{told} {story.source}"):
+        return story.title
+    return line
 
 
 def headline(story: Story) -> dict[str, Any]:
@@ -84,9 +114,11 @@ def clock(moment: datetime, zone: str) -> str:
 
 
 def when(moment: datetime, zone: str, now: datetime) -> str:
-    """"at 3:00 PM" today, "tomorrow at 7:00 AM", or the weekday."""
+    """"at 3:00 PM" today, "tomorrow at 7:00 AM", or the weekday, with its date from a week on."""
     days = (moment.astimezone(ZoneInfo(zone)).date() - now.astimezone(ZoneInfo(zone)).date()).days
-    day = "" if days <= 0 else "tomorrow " if days == 1 else f"on {moment.astimezone(ZoneInfo(zone)):%A} "
+    local = moment.astimezone(ZoneInfo(zone))
+    date = f", {local:%B} {local.day}," if days >= 7 else ""
+    day = "" if days <= 0 else "tomorrow " if days == 1 else f"on {local:%A}{date} "
     return f"{day}at {clock(moment, zone)}"
 
 

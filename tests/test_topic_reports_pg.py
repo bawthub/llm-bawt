@@ -222,3 +222,11 @@ def test_the_bots_next_turn_sees_the_report_until_it_answers(env, monkeypatch):
     with env.engine.begin() as conn:
         job.post_message(conn, bot_id=BOT, session_id=session, content="An ordinary reply")
     assert seen() == []
+
+
+def test_made_weekly_after_todays_report_the_next_one_is_a_week_away(env):
+    env.answer = ONE
+    run(env)
+    with env.engine.begin() as conn:
+        store.change(conn, BOT, USER, now=datetime.now(UTC), cadence="weekly")
+    assert datetime.fromisoformat(view(env)["next_at"]) > datetime.now(UTC) + timedelta(days=5)
