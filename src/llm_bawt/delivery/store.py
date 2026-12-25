@@ -409,14 +409,25 @@ class InterBotDeliveryStore:
         """Dead-letter accepted queued runs outside Redis's recovery horizon."""
         if self.engine is None:
             return []
-        with self.engine.begin() as conn:
-            rows = settle_where(
-                conn, FAILED,
-                "d.status='QUEUED' AND d.transport_accepted_at < now() - interval '7 days'",
-                error=EXPIRED_ACCEPTED_ERROR, reason_code="recovery_window_expired")
-            for row in rows:
-                settle_expired_accepted(conn, row)
-        return [DeliveryRecord.from_mapping(row) for row in rows]
+        expired = "d.status='QUEUED' AND d.transport_accepted_at < now() - interval '7 days'"
+        with self.engine.connect() as conn:
+            ids = conn.execute(sa_text(
+                f"SELECT d.id FROM inter_bot_deliveries d WHERE {expired} ORDER BY d.ordinal")).scalars().all()
+        failed: list[DeliveryRecord] = []
+        for delivery_id in ids:
+            # Each in its own transaction, as in recover_expired: one bad row
+            # must not stop every bot's queue.
+            try:
+                with self.engine.begin() as conn:
+                    rows = settle_where(conn, FAILED, f"d.id=:id AND {expired}", {"id": delivery_id},
+                                        error=EXPIRED_ACCEPTED_ERROR, reason_code="recovery_window_expired")
+                    for row in rows:
+                        settle_expired_accepted(conn, row)
+            except Exception:
+                logger.exception("Couldn't expire delivery %s; the next scan retries it", delivery_id)
+                continue
+            failed.extend(DeliveryRecord.from_mapping(row) for row in rows)
+        return failed
 
     def eligible_targets(self, limit: int = 100) -> list[str]:
         if self.engine is None:

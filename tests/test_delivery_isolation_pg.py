@@ -39,6 +39,48 @@ def test_a_row_that_cannot_be_recovered_does_not_stop_the_sweep(delivery_store, 
     assert bad.id in caplog.text
 
 
+def test_a_row_that_cannot_expire_does_not_stop_the_queue_scan(delivery_store, monkeypatch, caplog):  # noqa: F811
+    from llm_bawt.delivery import store as store_module
+
+    store, sender, target = delivery_store
+    bad, good = (_enqueue(store, sender, f"{target}-{name}", name)[0] for name in ("bad", "good"))
+    waiting, _ = _enqueue(store, sender, target, "still due")
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE inter_bot_deliveries SET transport_accepted_at=now() - interval '8 days' "
+                          "WHERE id IN (:bad, :good)"), {"bad": bad.id, "good": good.id})
+    expire = store_module.settle_expired_accepted
+
+    def one_bad_row(conn, row):
+        if row["id"] == bad.id:
+            raise AttributeError("payload is not an object")
+        expire(conn, row)
+
+    monkeypatch.setattr(store_module, "settle_expired_accepted", one_bad_row)
+    assert waiting.target_bot_id in store.eligible_targets()
+    assert store.get(good.id).status == "FAILED" and store.get(bad.id).status == "QUEUED"
+    assert bad.id in caplog.text
+
+
+def test_a_reset_whose_receipt_fails_does_not_stop_the_later_ones(delivery_store, monkeypatch, caplog):  # noqa: F811
+    from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
+
+    store, sender, target = delivery_store
+    bad, good = (_enqueue(store, sender, f"{target}-{name}", name)[0] for name in ("bad", "good"))
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE inter_bot_deliveries SET status='DELIVERED', delivery_mode='turn', "
+                          "session_policy='reset_retain_history', updated_at=now() - interval '1 year' "
+                          "WHERE id IN (:bad, :good)"), {"bad": bad.id, "good": good.id})
+
+    def settle(_engine, record):
+        if record.id == bad.id:
+            raise KeyError("metadata")
+        return record
+
+    monkeypatch.setattr(NewSessionRecovery, "settle_receipt", staticmethod(settle))
+    assert [row.id for row in NewSessionRecovery.reconcile_receipts(store.engine)] == [good.id]
+    assert bad.id in caplog.text
+
+
 def test_running_out_of_attempts_ends_the_reserved_turn(delivery_store):  # noqa: F811
     store, sender, target = delivery_store
     delivery, _ = _enqueue(store, sender, target, "last try", max_attempts=1)
