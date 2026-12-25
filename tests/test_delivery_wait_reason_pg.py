@@ -19,7 +19,7 @@ from llm_bawt.service.gate_change_republisher import next_expiry_wait, republish
 from llm_bawt.service.inter_bot_delivery_events import lifecycle_event
 from llm_bawt.delivery.turn_gates import GATE_CHANGED_CHANNEL, GateScope, release_gates
 from llm_bawt.delivery.user_stop_hold import hold_spec
-from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401
+from tests.support.gates import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

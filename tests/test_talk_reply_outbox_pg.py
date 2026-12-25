@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from llm_bawt.service.talk_reply_outbox import TalkReplyOutbox, TalkReplySubscription
 from llm_bawt.utils.db import get_shared_engine
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 
 @pytest.mark.integration

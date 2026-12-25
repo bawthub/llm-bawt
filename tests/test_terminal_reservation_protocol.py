@@ -11,7 +11,7 @@ from llm_bawt.service.turn_terminal_protocol import (
     protocol_reservation_fields,
 )
 from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
-from tests.test_turn_terminal_protocol import insert_turn, protocol, read  # noqa: F401
+from tests.support.terminal_turns import insert_turn, protocol, read  # noqa: F401
 
 
 def reserved(store, **overrides):

@@ -14,7 +14,7 @@ from llm_bawt.memory.message_store import TerminalMessageConflict
 from llm_bawt.service.turn_terminal_history import project_terminal_history
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost
 from tests.support.message_rows import message_rows
-from tests.test_turn_terminal_protocol import insert_turn
+from tests.support.terminal_turns import insert_turn
 
 __all__ = ["message_rows"]
 

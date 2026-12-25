@@ -16,7 +16,7 @@ from llm_bawt.service.turn_quota_snapshot import (
     record_turn_quota,
 )
 from llm_bawt.service.usage.canonical import STATUS_OK, ProviderUsage, UsageBalance, UsageLimit
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 PATH = "test-path"
 USAGE = {"input_tokens": 10, "output_tokens": 5, "access_path": {"key": PATH}}

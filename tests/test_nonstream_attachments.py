@@ -11,7 +11,7 @@ from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.models.message import Message
 from llm_bawt.service import chat_streaming, stream_request_attachments, turn_attachments
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _isolate, _request, _service  # noqa: F401
+from tests.support.turn_service import _isolate, _request, _service  # noqa: F401
 
 PNG = base64.b64encode(b"png bytes").decode()
 DATA_URL = f"data:image/png;base64,{PNG}"

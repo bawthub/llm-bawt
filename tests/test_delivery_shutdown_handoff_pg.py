@@ -16,7 +16,7 @@ from llm_bawt.delivery.retry import restart_retry_recovered
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
-from tests.test_turn_terminal_protocol import end_turn, start_run
+from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

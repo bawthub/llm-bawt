@@ -16,7 +16,7 @@ from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_terminal_finalize import prepare_terminal_content
-from tests.test_nonstream_turn_execution import _isolate, _service
+from tests.support.turn_service import _isolate, _service
 from llm_bawt.service.turn_stream_context import TurnProgress
 
 __all__ = ["_isolate"]

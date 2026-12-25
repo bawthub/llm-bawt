@@ -13,7 +13,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.schemas import ChatMessage
 from agent_bridge.continuity import RESET_CONFIRMATION
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
 

@@ -27,7 +27,7 @@ from tests.support.message_rows import (
     FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, check_metadata_contract,
     check_retry_contract, one_upsert, row,
 )
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["rig", "_isolate"]
 pytestmark = [

@@ -12,7 +12,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service import chat_turn_files, stream_request_attachments, turn_attachments
 from llm_bawt.service.chat_turn_files import chat_file_note
 from llm_bawt.service.schemas import ChatMessage
-from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
+from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
 

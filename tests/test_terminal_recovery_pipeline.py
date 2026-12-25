@@ -18,7 +18,7 @@ from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
 from tests.test_terminal_projection import history_rows
 from tests.support.private_redis import private_redis  # noqa: F401
 from tests.test_terminal_replay import done, event
-from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
+from tests.support.terminal_turns import expire, insert_turn, publishing, read
 
 pytestmark = [pytest.mark.integration, pytest.mark.offline_integration]
 

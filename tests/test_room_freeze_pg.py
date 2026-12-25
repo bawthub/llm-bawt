@@ -20,7 +20,7 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.delivery.turn_admission import SystemGateRefused
 from llm_bawt.delivery.turn_gates import GateScope, GateScopeError, GateSpec, room_gate_ids
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
-from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

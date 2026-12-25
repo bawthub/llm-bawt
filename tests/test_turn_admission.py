@@ -17,7 +17,6 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
-from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.approval_policies import (
     CONT_DELIVERED,
     CONT_PENDING,
@@ -44,6 +43,7 @@ from llm_bawt.delivery.turn_admission import (
 )
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
+from tests.support.gates import _mcp_claim
 
 
 # ---------------------------------------------------------------------------
@@ -56,33 +56,6 @@ def _store():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     return approval_store(engine)
-
-
-def _mcp_claim(store, request_id="req-mcp-1"):
-    args = {"operation": "demo", "args": {}}
-    context = {
-        "session_id": "session-1", "turn_id": "turn-1",
-        "trigger_message_id": "message-1", "bot_id": "snark", "user_id": "operator",
-        "issued_at": 1, "agent_request_id": "agent-request-1",
-        "session_key": "snark:operator", "backend": "claude-code", "tool_use_id": "toolu-1",
-    }
-    row = store.record_mcp_request(
-        request_id=request_id, tool_use_id="toolu-1", mcp_server="bawthub",
-        bot_id="snark", user_id="operator", turn_id="turn-1",
-        trigger_message_id="message-1", session_key="snark:operator",
-        backend="claude-code", tool_name="generic", tool_arguments=args,
-        subject="subject", grant_key="g", policy_id=None, severity="high",
-        prompt="Approve?", invocation_hash=canonical_invocation_hash("generic", args),
-        continuation_capable=True, caller_context_json=json.dumps(context),
-    )
-    store.resolve_request(row.id, status=REQ_APPROVED)
-    claimed = store.claim_mcp_execution(row.id)
-    store.complete_mcp_execution(
-        row.id, result_json='{"answer": 42}', is_error=False,
-        claim_token=claimed.execution_claim_token,
-    )
-    store.enqueue_continuation(row.id)
-    return store.claim_continuation(row.id)
 
 
 def _harness_claim(store, status, request_id="h-1"):

@@ -11,7 +11,7 @@ from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost
 from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY, turn_payload
-from tests.test_turn_terminal_protocol import protocol, insert_turn, read, expire  # noqa: F401
+from tests.support.terminal_turns import protocol, insert_turn, read, expire  # noqa: F401
 
 
 @pytest.fixture

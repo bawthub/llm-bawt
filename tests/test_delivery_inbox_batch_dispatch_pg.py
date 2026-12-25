@@ -15,7 +15,7 @@ from llm_bawt.delivery.turn_admission import turn_start_extensions, write_reserv
 from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from tests.test_delivery_inbox_batch_pg import _claim, _opt_in, _send
 from tests.test_delivery_inbox_batch_review_pg import _shutdown
-from tests.test_turn_gates_pg import gated  # noqa: F401
+from tests.support.gates import gated  # noqa: F401
 from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

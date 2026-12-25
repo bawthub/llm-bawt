@@ -11,7 +11,7 @@ from tests.test_delivery_inbox_batch_pg import _claim, _opt_in, _send
 from tests.test_inter_bot_delivery_events_pg import _events, ledger  # noqa: F401
 from tests.test_inter_bot_delivery_events_pg import _send as ledger_send
 from tests.test_inter_bot_delivery_retry import SHUTDOWN
-from tests.test_turn_gates_pg import gated  # noqa: F401
+from tests.support.gates import gated  # noqa: F401
 from tests.test_user_stop_hold_pg import _user_chat
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

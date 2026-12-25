@@ -9,7 +9,7 @@ from tests.delivery_support import fail_queued
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_delivery_inbox_batch_pg import _opt_in, _send, _claim
 from tests.test_delivery_steer_past_held_head_pg import _wait_for_turn_end
-from tests.test_turn_gates_pg import _open, gated  # noqa: F401, F811
+from tests.support.gates import _open, gated  # noqa: F401, F811
 from tests.test_user_stop_hold_pg import _hold, _user_chat
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

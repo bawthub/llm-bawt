@@ -26,7 +26,7 @@ from tests.context_rows import context_rows
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.support.message_rows import capture_sql
 from tests.test_message_native_upsert_pg import history_runtime, owned_insert, real_storage
-from tests.test_nonstream_turn_execution import _service
+from tests.support.turn_service import _service
 from tests.turn_ending_fake import install_fake_ending
 
 __all__ = ["rig", "history_runtime", "real_storage"]

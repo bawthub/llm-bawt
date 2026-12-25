@@ -28,7 +28,7 @@ from tests.test_terminal_projection import history_rows
 from tests.support.private_redis import private_redis  # noqa: F401
 from tests.test_terminal_recovery_pipeline import pipeline  # noqa: F401
 from tests.test_terminal_replay import done, event
-from tests.test_turn_terminal_protocol import read
+from tests.support.terminal_turns import read
 
 DURABLE = "Looking.\n\nFound one."
 FULL = "Looking.\n\nFound one.\n\nAll done."

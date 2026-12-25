@@ -22,7 +22,7 @@ from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.delivery.turn_admission import SystemGateRefused, TargetBusy, lock_target
 from llm_bawt.delivery.turn_gates import GateScope, insert_gate, release_gates
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401
+from tests.support.gates import _activate, _spec, gated  # noqa: F401
 from tests.turn_fakes import finished_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")

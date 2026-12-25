@@ -17,9 +17,9 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.delivery.turn_admission import AdmissionClaim, AdmissionFenceLost, TargetBusy
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_turn_admission import _mcp_claim
+from tests.support.gates import _mcp_claim
 from tests.turn_fakes import finished_turn
-from tests.test_turn_terminal_protocol import end_turn, start_run
+from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -925,7 +925,7 @@ def test_terminal_takeover_blocks_bridge_binding_under_row_lock(pg_turns):
 def test_ordinary_agent_new_enqueues_without_http_execution(pg_turns, monkeypatch, stream, busy):
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
-    from tests.test_nonstream_turn_execution import _service
+    from tests.support.turn_service import _service
 
     turns, bot = pg_turns
     deliveries = InterBotDeliveryStore(pg_turns[0].config)

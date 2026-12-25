@@ -24,7 +24,7 @@ from llm_bawt.service.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_observe import RunObservation
 from llm_bawt.service.turn_terminal_protocol import protocol_insert_fields
 from tests.test_new_session_typed_pg import _admit, _dispatcher
-from tests.test_turn_terminal_protocol import expire, publishing, read
+from tests.support.terminal_turns import expire, publishing, read
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

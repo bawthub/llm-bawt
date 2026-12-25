@@ -22,7 +22,7 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.delivery.turn_admission import (
     ADMISSION_KEY, AdmissionClaim, AdmissionUnavailable, TurnAdmission, turn_start_extensions,
 )
-from tests.test_nonstream_turn_execution import _service
+from tests.support.turn_service import _service
 
 MSG = "00000000-0000-4000-8000-000000000001"
 QUEUED = {

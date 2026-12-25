@@ -27,7 +27,7 @@ from llm_bawt.delivery.turn_gates import (
     has_execution_evidence,
     initial_control_state,
 )
-from tests.test_nonstream_turn_execution import _service
+from tests.support.turn_service import _service
 
 
 def _block(mode="hold", reason="restart-bridge claude-code"):

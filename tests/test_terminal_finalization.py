@@ -15,7 +15,7 @@ from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.service.turn_terminal_finalize import (
     prepare_terminal_content, project_execution_terminal,
 )
-from tests.test_turn_terminal_protocol import insert_turn, protocol, read
+from tests.support.terminal_turns import insert_turn, protocol, read
 from tests.support.turn_context import finalizer_context
 
 __all__ = ["protocol"]

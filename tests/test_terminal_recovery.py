@@ -22,7 +22,7 @@ from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence, reco
 from llm_bawt.service.turn_terminal_observe import RunObservation
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol
 from llm_bawt.service import turn_terminal_recovery as mod
-from tests.test_turn_terminal_protocol import insert_turn, read
+from tests.support.terminal_turns import insert_turn, read
 
 
 @pytest.fixture
@@ -221,7 +221,7 @@ def test_missing_interaction_receipt_does_not_replay_it(harness):
 def test_evidence_loader_rejects_expired_owner(harness):
     h = harness
     lease = h.protocol.claim(h.turn)
-    from tests.test_turn_terminal_protocol import expire
+    from tests.support.terminal_turns import expire
     expire(h.engine, h.turn)
     with pytest.raises(FollowerFenceLost):
         load_recovery_evidence(h.protocol, lease)

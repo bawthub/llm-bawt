@@ -77,7 +77,7 @@ def turn_log_store(path):
 
 def running_turn(store, turn="A", *, agent=True):
     """Admit *turn* and return the execution that owns it."""
-    from tests.test_turn_terminal_protocol import insert_turn
+    from tests.support.terminal_turns import insert_turn
 
     insert_turn(store.engine, id=turn, bot_id="test", user_id="operator", expired_owner=False)
     owner = TurnExecution(turn, threading.Event(), is_agent=agent, store=store)

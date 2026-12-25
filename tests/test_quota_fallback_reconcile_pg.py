@@ -12,7 +12,7 @@ from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service import quota_fallback as qf
 from llm_bawt.service.quota_fallback_reconcile import QuotaFallbackReconcile
-from tests.test_turn_gates_pg import gated  # noqa: F401 -- shared fixture
+from tests.support.gates import gated  # noqa: F401 -- shared fixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 _EXIT = {"backend": "codex", "request_id": "r1", "source": "a", "exited": True}

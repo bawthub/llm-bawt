@@ -18,7 +18,7 @@ from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
 from llm_bawt.utils.provider_errors import FailedModelReply
 from tests.test_job_request_options import _bare
-from tests.test_nonstream_turn_execution import (
+from tests.support.turn_service import (
     _claimed, _isolate, _protocol_admission, _request, _service,
 )
 

@@ -16,7 +16,7 @@ from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPaylo
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
-from tests.test_turn_terminal_protocol import end_turn, insert_turn
+from tests.support.terminal_turns import end_turn, insert_turn
 
 
 @pytest.fixture

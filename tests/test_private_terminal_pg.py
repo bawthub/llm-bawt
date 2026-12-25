@@ -18,7 +18,7 @@ from llm_bawt.service.turn_terminal_projection import project_committed_terminal
 from llm_bawt.sessions import persistence
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.support.private_redis import private_redis
-from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
+from tests.support.terminal_turns import expire, insert_turn, publishing, read
 
 __all__ = ["private_redis", "rig"]
 pytestmark = pytest.mark.integration

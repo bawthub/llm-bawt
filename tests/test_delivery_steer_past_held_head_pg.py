@@ -13,7 +13,7 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.delivery.preclaim import WAITING_FOR_TURN_END
 from tests.test_delivery_claim_gate_pg import _enqueue
-from tests.test_turn_gates_pg import _open, gated  # noqa: F401  (gated is a fixture)
+from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

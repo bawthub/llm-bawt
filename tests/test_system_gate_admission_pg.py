@@ -14,7 +14,7 @@ from sqlalchemy import text as sa_text
 from llm_bawt.delivery.system_gate_admission import SteerGateRefused, check_steer
 from llm_bawt.delivery.turn_admission import SystemGateRefused
 from llm_bawt.delivery.turn_gates import GateScope
-from tests.test_turn_gates_pg import _activate, _open, _spec, gated  # noqa: F401
+from tests.support.gates import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

@@ -15,7 +15,7 @@ from sqlalchemy import text as sa_text
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from llm_bawt.service.turn_execution import TurnExecution
 from llm_bawt.delivery.turn_gates import GateScope, execution_exit_record, stamp_member_exit
-from tests.test_turn_gates_pg import (  # noqa: F401 — gated is a fixture
+from tests.support.gates import (  # noqa: F401 — gated is a fixture
     _activate,
     _bind,
     _delete_turns,
@@ -25,7 +25,7 @@ from tests.test_turn_gates_pg import (  # noqa: F401 — gated is a fixture
     _spec,
     gated,
 )
-from tests.test_turn_terminal_protocol import end_turn
+from tests.support.terminal_turns import end_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 

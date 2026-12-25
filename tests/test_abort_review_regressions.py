@@ -29,7 +29,7 @@ from llm_bawt.service.turn_termination import TurnAbortCoordinator
 from llm_bawt.service.turn_stream_context import TurnProgress
 from tests import virtual_clock
 from tests.support.turn_context import stream_worker, turn_log_store
-from tests.test_turn_terminal_protocol import current_lease, end_turn, insert_turn
+from tests.support.terminal_turns import current_lease, end_turn, insert_turn
 
 # Hang guard for waits on this test's own threads: a broken path fails here
 # instead of hanging; a healthy one returns in milliseconds.
