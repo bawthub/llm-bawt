@@ -1,6 +1,6 @@
 """Generic ops MCP tools (TASK-639).
 
-Three tools, deliberately narrow so the agent surface stays stable as the
+Four tools, deliberately narrow so the agent surface stays stable as the
 catalog grows:
 
 * :func:`ops_list_operations` — discover what operations exist right now.
@@ -9,11 +9,8 @@ catalog grows:
 * :func:`ops_job_status` — poll a running/terminal job.
 * :func:`ops_quiesce_ack` — a held turn answers a quiesce steer (TASK-1233).
 
-These tools do NOT own their own approval gating — the approval-aware
-FastMCP interceptor (Slice E) evaluates a policy against every call before
-the function runs. Until the interceptor is wired the tools remain
-approval-agnostic: the operator can gate the same three tools via a
-classic bridge-hook policy on ``ops_run``/``ops_job_status`` names.
+They don't gate themselves: the approval interceptor
+(``approval_interceptor.py``) checks the approval policy before each call runs.
 """
 
 from __future__ import annotations

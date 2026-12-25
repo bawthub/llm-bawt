@@ -49,7 +49,7 @@ RUN uv sync --locked --no-dev --no-install-project \
 # dependency set above is already cached.
 COPY src/ ./src/
 COPY server.sh ./
-# Alembic config + revisions (TASK-631); run `alembic ...` from /app.
+# Alembic config + revisions (TASK-631); upgrade with `make migrate`.
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
 # The ops entrypoint checks the baked source and migration bytes against this pin.

@@ -16,7 +16,7 @@ Evidence must be a user-role row in a session owned by the proposal's user,
 classified HUMAN at high or medium confidence and not a typed command.
 Automation, bot traffic, legacy unknowns and other users' rows never count.
 The mandate is the user's; a proposal may not change it or add keys. Only the
-proposal's own user may decide it, never a bot. No caller uses this module.
+proposal's own user may decide it, never a bot.
 """
 from __future__ import annotations
 

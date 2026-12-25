@@ -1,8 +1,8 @@
 """Skill catalog and exception routes (TASK-1309).
 
 Skill content is read-only here (it is authored in git). These routes read it
-and edit the per-bot and per-tag exceptions to "every skill enabled". Like
-the rest of ``/v1/*`` this surface is LAN-trusted. Every rule lives in
+and edit the per-bot and per-tag exceptions to "every skill enabled". Callers
+authenticate like the rest of ``/v1/*`` (docs/API_AUTH.md). Every rule lives in
 ``llm_bawt.skills``.
 """
 from __future__ import annotations

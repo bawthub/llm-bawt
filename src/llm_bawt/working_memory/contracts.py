@@ -184,7 +184,7 @@ def normalize_refs(value: Any) -> list[dict[str, str]]:
 
 
 def normalize_task_ref(value: Any) -> str:
-    """Format check only; the task's existence is not looked up (slice 1)."""
+    """Format check only; the task's existence is not looked up here."""
     ref = str(value or "").strip()
     if not _TASK_ID.fullmatch(ref):
         raise _invalid("initiative_task_id must be a task key (TASK-N or a task id)")

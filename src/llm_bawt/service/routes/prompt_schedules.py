@@ -1,4 +1,4 @@
-"""User-owned prompt schedule API; ordinary LAN trust and UI identity boundary."""
+"""User-owned prompt schedule API; BawtHub supplies the signed-in user."""
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID

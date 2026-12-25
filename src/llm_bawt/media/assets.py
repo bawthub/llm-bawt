@@ -8,7 +8,7 @@ metadata is persisted here.
 TASK-222 foundation — read together with:
 
 - ``media_generations`` table (legacy job-tracker; different concern).
-- ``{bot}_messages.attachments`` JSONB column added in the same migration:
+- ``messages.attachments`` JSONB column:
   every chat-history row carries a tiny array of ``{"asset_id": "ma_...",
   "kind": "image"}`` references that join back to this table on read.
 

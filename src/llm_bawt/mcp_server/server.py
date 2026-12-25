@@ -14,7 +14,7 @@ Tools are namespaced by prefix:
 Run standalone:
     uv run python -m llm_bawt.mcp_server
 Or via entry point (after install):
-    llm-memory
+    llm-mcp-server
 """
 
 from __future__ import annotations

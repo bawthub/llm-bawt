@@ -11,7 +11,7 @@
   a separate turn after this one ends. ``when_idle`` is mandatory: the default
   steer mode would inject the prompt into the still-running old-model turn.
 
-The tool addresses ``bot_id`` like the other ``self_*`` tools (LAN trust model).
+The tool addresses ``bot_id`` like the other ``self_*`` tools.
 When a trusted current-turn capability is present, the caller is recorded as
 ``changed_by`` and used as the continuation's sender, so a cross-bot switch is
 attributed correctly. A bot tagged ``private`` (TASK-1329) is refused unless it

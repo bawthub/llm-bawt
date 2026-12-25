@@ -23,8 +23,8 @@ def list_system_events(
 ):
     """Only one user per read. BawtHub's proxy binds user_id to requestUser.
 
-    llm-bawt /v1/* is internal and intentionally unauthenticated; never link
-    this endpoint directly from a browser without the BawtHub identity guard.
+    The API credential (docs/API_AUTH.md) names the calling service, not this
+    user, so never link here from a browser without BawtHub's identity guard.
     """
     response.headers["Cache-Control"] = "private, no-store"
     if after is not None and before is not None:

@@ -151,7 +151,7 @@ class OrphanPartitionPlanner:
         if (len(rows) != len(PARENT_TABLES) or
                 {row["relname"] for row in rows} != set(PARENT_TABLES) or
                 any(row["relkind"] != "p" for row in rows)):
-            raise ValueError("Expected three partitioned parents in the current schema")
+            raise ValueError(f"Expected {len(PARENT_TABLES)} partitioned parents in the current schema")
         return {row["relname"]: dict(row) for row in rows}
 
     @staticmethod

@@ -1,4 +1,4 @@
-"""Typed, owner-scoped message routing API (LAN trust boundary)."""
+"""Typed, owner-scoped message routing API; BawtHub supplies the user."""
 from __future__ import annotations
 
 from typing import Literal

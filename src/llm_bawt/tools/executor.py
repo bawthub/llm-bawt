@@ -1,18 +1,8 @@
 """Tool executor for LLM tool calls.
 
 Executes tool calls by routing them to the appropriate backend
-(llm-bawt MCP server, profiles, web search, model management, etc.) and returning formatted results.
-
-Consolidated tools (10 total):
-- memory: action-based (search/store/delete)
-- history: action-based (search/recent/forget) with date filtering
-- profile: action-based (get/set/delete)
-- self: action-based (get/set/delete) for bot personality development
-- search: type-based (web/news/reddit)
-- news: action-based (search/headlines) via NewsAPI
-- web_fetch: fetch and read web page content via Crawl4AI
-- model: action-based (list/current/switch)
-- time: current time
+and returning formatted results. The built-in tools are declared in
+``tools/definitions.py``; everything else comes from an MCP server.
 """
 
 import logging

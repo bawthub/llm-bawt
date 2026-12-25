@@ -17,27 +17,29 @@ and the adapter registry is in
 | `...&force=true` | Bypass cache |
 | `PUT /v1/usage/{provider}/balance` `{"amount_usd": 157}` | Set "$X left as of now" (anchor providers only) |
 | `DELETE /v1/usage/{provider}/balance` | Clear the anchor |
+| `GET /v1/usage/utility?days=1` | Utility-model calls per UTC day and caller |
+| `GET /v1/usage/tool-waste?days=7` | Tool-result totals per bot, protected bots left out |
 
 A `bot_id`/`access_path` query echoes the resolved route as `access_path_key`.
 Balance writes return the provider's report: `404` for an unknown provider,
 `409` for a provider that reports its own balance or has none, `400` unless
-`amount_usd` is a positive finite number below 10^9.
+`amount_usd` is a finite number from 0 up to, but not including, 10^9.
 
 ## Registered providers
 
-The registry currently includes:
+One adapter per provider, in `usage/adapters/`:
 
-- `claude` (`anthropic-oauth` subscription windows)
-- `anthropic_api` (`anthropic-api` prepaid balance, anchor mode)
-- `zai`
-- `openai_chatgpt`
-- `xai` (`xai-chat`/`xai-responses` prepaid balance from the separate
-  `xai-management` connection when configured; manual anchor otherwise)
-- `openai_api` (`openai-api`/`openai-responses` prepaid balance, anchor mode)
-- `openrouter` (`openrouter-anthropic` prepaid balance, anchor mode: its credit
-  endpoint needs a management key, and the connected key is an inference key)
-- `moonshot` (`moonshot-anthropic` prepaid balance from Moonshot's balance API;
-  registered only when a Moonshot OpenPlatform key is configured)
+| Provider | Access paths | Reports | Reads it with |
+|---|---|---|---|
+| `claude` (`claude-2`, … for further accounts) | `anthropic-oauth` (`anthropic-oauth-2`, …) | subscription windows | the Claude login in Providers |
+| `openai_chatgpt` | `openai-oauth` | subscription windows | the ChatGPT login in Providers |
+| `zai` | `zai-anthropic` | subscription windows | the Z.AI key |
+| `kimi_coding` | `kimi-coding-chat` | subscription windows | the Kimi For Coding key |
+| `moonshot` | `moonshot-anthropic` | balance, from the provider | the Moonshot key |
+| `openrouter` | `openrouter-anthropic`, `openrouter-chat` | balance, from the provider | the OpenRouter key |
+| `xai` | `xai-chat`, `xai-responses` | balance, from the provider when `xai-management` is connected, otherwise entered by hand | the management key |
+| `anthropic_api` | `anthropic-api` | balance, entered by hand, plus spend | the `anthropic-admin` key, for spend only |
+| `openai_api` | `openai-api`, `openai-responses` | balance, entered by hand | nothing |
 
 Support level differs by adapter. The canonical response carries `kind`:
 `subscription_windows` uses `limits[]`, while `balance` uses `balance` (and
@@ -48,7 +50,7 @@ paths are unavailable; a model name alone never selects a subscription
 credential. Local engines and the custom `openai-compatible` path have no
 known billing account and stay unavailable.
 
-## Prepaid API balances (TASK-1461)
+## Prepaid API balances
 
 Implemented in
 [src/llm_bawt/service/usage/balance.py](../src/llm_bawt/service/usage/balance.py).
@@ -125,60 +127,27 @@ source debits the balance; the per-turn counter does. Failed report reads are
 unavailable, never silently replaced with zero spend or a different account's
 subscription quota.
 
-## xAI prepaid balance (TASK-1942)
+## xAI prepaid balance
 
-Connect **xAI management (balance reporting)** as a separate provider account
-(`xai-management`), not as the `xai` inference key. The existing Providers
-accounts UI accepts its masked management-key field; no team/deployment ID is
-hardcoded. `POST /v1/providers/xai-management/connect/api-key` uses the existing
-`{"api_key": "<management key>"}` contract. Credentials use the encrypted
-`provider_connection:xai-management` DB row, with `management_key` in the secret
-and discovered `team_id` in metadata. Public connection views never return the
-key; the generic inference token broker refuses this non-inference adapter.
+Connect **xAI management (balance reporting)** in Providers (`xai-management`).
+It is separate from the `xai` inference key, stored encrypted as
+`provider_connection:xai-management`, and never handed out by the inference token
+broker. Connecting checks both read-only endpoints before it saves:
 
-Only two official read-only endpoints are used, with Bearer management-key auth:
+1. `GET https://management-api.x.ai/auth/management-keys/validation` finds the
+   key's team. A key scoped to an organization is refused.
+2. `GET https://management-api.x.ai/v1/billing/teams/{team_id}/prepaid/balance`
+   reads the balance. The key needs xAI's prepaid-balance read permission; a `403`
+   says so and leaves an earlier working connection in place.
 
-1. `GET https://management-api.x.ai/auth/management-keys/validation`: resolve a
-   **team-scoped** key using `scope=SCOPE_TEAM`, `scopeId`. The deprecated
-   `teamId` shape is accepted only without a conflicting explicit scope.
-   Organization-scoped keys are rejected rather than using an organization ID
-   as a team. Validation itself needs no ACL and is not proof of balance access.
-2. `GET https://management-api.x.ai/v1/billing/teams/{team_id}/prepaid/balance`:
-   connection validation also probes this endpoint before saving. Configure
-   only the required prepaid-balance read permission in xAI Console. The public
-   reference does **not** publish its exact ACL string; this implementation
-   does not invent one or require a wildcard/write grant. A `403` remains an
-   explicit permission failure and does not replace a working saved connection.
+`total.val` is signed **USD cents**, negative for money in the account: a $10
+purchase reads `"-1000"`. Remaining credit is `-total.val / 100`, not the absolute
+value; a positive total is an overdrawn account.
 
-The balance schema is `{"total": {"val": "<signed int64 cents>"}, "changes": [...]}`.
-`total.val` is **USD cents**, not dollars or microdollars. xAI's documented
-prepaid ledger has negative purchases/refunds and positive spend; its successful
-$10 purchase example returns `total.val="-1000"`. Thus available credit is
-`-Decimal(total.val)/100`, **not** `abs(total.val)`: zero is valid and a positive
-ledger total remains negative credit. We ignore transaction details, fabricate
-no deposit/debit/anchor, and never subtract this app's spend from that balance.
-This sign mapping follows the published ledger/example, not a live account
-probe; secret-safe live read-only verification is a separately authorized step.
-
-The usage provider remains `xai`, with `source=provider_reported` and
-`manual_balance_supported=false`; PUT/DELETE anchor routes return `409` while
-management reporting is configured. Native zero uses the existing `$0.00` UI.
-Missing/malformed data, revoked credentials, network failures and permission
-errors report unavailable, never zero or a silent fallback to manual estimates.
-A same-source `429` may expose the explicitly cached last-good snapshot as in
-other providers. Report reuse is bounded to 10 seconds; source/credential/team
-identity is checked even within that window and after an in-flight fetch, so
-rotating keys, switching teams, disconnecting or enabling management reporting
-cannot reuse a different source's balance. Identity fingerprints contain no
-plaintext credential. Turn completion asks for a provider refresh, not a local
-deduction. Without a management connection, existing clearly labeled manual
-anchor/countdown behavior remains; connecting/disconnecting reporting does not
-modify or delete that anchor, or change inference credentials.
-
-Sources verified before implementation (public docs only):
-- https://docs.x.ai/developers/management-api-guide
-- https://docs.x.ai/developers/rest-api-reference/management/auth.md
-- https://docs.x.ai/developers/rest-api-reference/management/billing.md
+While the management key is connected the balance can't be set by hand (`409`),
+and a failed read is shown as unavailable, never as zero or as the hand-entered
+amount. Reports are reused for up to 10 seconds, and only for the same key and
+team. Disconnecting returns to the hand-entered balance, recounted from the ledger.
 
 ## ChatGPT / Codex usage
 
@@ -196,77 +165,32 @@ the adapter returns `status=usage_stale` with `cached=true`. This means the
 quota values are old, not that the credential is broken. Credential expiry and
 refresh-chain health remain authoritative under `GET /v1/providers/health`.
 
-## Claude credential model
+## Claude login
 
-Claude usage is separate from Claude inference.
+The usage read needs a login with the `user:profile` scope. Each Claude account is
+one encrypted `provider_connection:claude…` row, written by the Claude login on the
+Providers page; no login file on disk is read. The app is the only thing that
+refreshes it: on demand, and in a loop that renews it 20 minutes before it expires
+([claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py), with the rules
+every login shares in
+[rotating_login.py](../src/llm_bawt/service/usage/rotating_login.py)).
 
-- The bridge inference token (`CLAUDE_CODE_OAUTH_TOKEN`) is not sufficient for
-  `/api/oauth/usage`.
-- The usage adapter needs a `claude login` style OAuth bundle with
-  `user:profile` scope.
-
-Credential handling is implemented in
-[claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py), on the renewal
-rules every login shares in
-[rotating_login.py](../src/llm_bawt/service/usage/rotating_login.py).
-
-### One login, stored in the database (TASK-635, TASK-636)
-
-The deployment's one Claude credential is the encrypted
-`provider_connection:claude` row, written by the Claude login on the Providers
-page. Login files on disk are never read. The app is the sole refresher
-(serialized, plus a proactive lifespan loop that refreshes at
-`expiresAt - 20min`). Consumers are read-only:
-
-- the usage adapter (same process),
-- the claude-code bridge, through `GET /v1/providers/claude/token`
-  (`BRIDGE_CLAUDE_TOKEN_SECRET` guards it via `X-Bridge-Token`).
-
-The bridge never refreshes — the old dual-login (`claude-sub` + `claude-usage`)
-and its refresh-rotation race are gone.
-
-### TASK-845: recover rotation inside an active native Claude turn
-
-TASK-636 moved the authoritative bundle to the encrypted provider connection
-row; the app remains the sole refresher. TASK-671 fetches a fresh token when
-starting a turn, but that token can be revoked while the SDK is executing tools.
-Restarting/replaying the whole turn is unsafe once tools or text have run.
-
-With the bridge's loopback server and app broker configured, native Claude SDK
-requests now pass through `/claude-oauth/v1/messages` (also `count_tokens`).
-This is a byte-preserving HTTP gateway, **not** a Responses API translator:
-model IDs, beta headers, signed thinking and the SDK's tool loop remain native.
-
-- Read the broker token for **each HTTP request**, including requests after tools.
-- On an HTTP 401, ask the app for recovery using
-  `force=true&rejected_token_sha256=<digest>`. Under its refresh lock, the app
-  reuses a newer token if one already exists; only the current rejected token
-  triggers another rotation. Concurrent rejected-A callers therefore reuse B.
-- Retry that rejected HTTP request at most once, before any response is
-  forwarded. Never retry a partial stream or restart the SDK turn. Repeated
-  401s retain the existing terminal credential-error/reconnect contract.
-- Broker outage does not silently use an old bootstrap bearer. The gateway
-  reports unavailability. Deployments without an app broker, or with the
-  loopback proxy explicitly disabled, retain the legacy direct path (and its
-  startup-only recovery limitation).
-
-Activation requires app reload **before** the explicitly approved bridge
-reload, so conditional refresh is present before the gateway uses it. Source
-changes alone do not update either already-running process. No dependency or
-image rebuild is needed.
-
-Verification: `test_oauth_rotation_persistence.py`, `test_claude_oauth_rotation.py`,
-`test_claude_oauth_gateway.py`,
-and the opt-in `RUN_CLAUDE_OAUTH_SDK_PROBE=1` test in
-`test_claude_oauth_gateway_sdk.py` (installed CLI, fake upstream, isolated HOME,
-one local Read; no live provider traffic/credentials or bot sessions).
+The Claude bridge asks the app for the current token through
+`GET /v1/providers/claude/token` (guarded by `X-Bridge-Token`). Claude requests go
+through the bridge's own `/claude-oauth` gateway, which fetches the token for every
+HTTP request and forwards the bytes unchanged, so a token renewed in the middle of
+a turn is picked up. On a `401` the gateway asks the app for a new token once and
+retries that request once, before any of the response is forwarded. It never
+restarts the turn.
 
 ## Relevant environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_BAWT_USAGE_CACHE_TTL` | `120` | Cache TTL in seconds |
-| `ZAI_API_KEY` | unset | Required for live z.ai usage |
+
+Provider keys come from Providers. Older environment variables such as `ZAI_API_KEY`
+are read only while no key is stored there.
 
 ## Quick check
 
@@ -275,13 +199,13 @@ curl -s 'http://localhost:8642/v1/usage?provider=claude' | jq
 curl -s 'http://localhost:8642/v1/usage' | jq '.providers[] | {provider,status,available}'
 ```
 
-## Common Claude failures
+## Statuses
 
 | Status | Meaning |
 |---|---|
-| `stale` | Shared credential exists but its access token expired |
+| `stale` | The Claude login expired and couldn't be refreshed; reconnect it in Providers |
 | `usage_stale` | Cached quota values are shown because a live usage refresh failed; credential health is separate |
-| `unauthorized` | Missing bundle or wrong scope |
+| `unauthorized` | No login or key is connected, or it lacks the needed permission |
 | `rate_limited` | Upstream usage endpoint returned `429` |
 | `error` | Network or unexpected upstream failure |
-| `not_implemented` | Placeholder adapter rather than a live implementation |
+| `not_implemented` | No adapter reports on that access path |

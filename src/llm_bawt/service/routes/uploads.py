@@ -35,10 +35,8 @@ Auth model
   ``owner_user_id`` and used by ``DELETE`` to gate access.
 - ``DELETE`` requires ``X-Entity-Id`` to match the asset's owner; mismatch
   returns ``403 Forbidden``.
-- ``GET`` is *unauthenticated* by design. Asset IDs are ``ma_<ulid>`` and
-  the underlying paths are sha256-derived (unguessable), which mirrors the
-  bawthub ``Upload`` model's behaviour. If you want stronger ACLs, do not
-  put the asset URL in a place where unauthenticated callers can see it.
+- ``GET`` has no owner check. Like the rest of ``/v1/*`` it needs an API
+  credential, or a signed playback link for that asset (docs/API_AUTH.md).
 
 Limits
 ------
@@ -592,8 +590,7 @@ def list_assets(
 ):
     """Tenant media registry for the admin browser; deletion remains owner-scoped.
 
-    The internal service is LAN-trusted, like the existing asset GET routes.
-    No S3 credentials or raw blob listing are exposed.
+    Like the asset GET routes it has no owner check (docs/API_AUTH.md). No S3 credentials or raw blob listing are exposed.
     """
     from ...media.serializers import asset_row_to_attachment_dict, public_urls
 

@@ -92,8 +92,8 @@ service = [
     "httpx>=0.26.0",
     # CPU-only catalog handlers import hub metadata without the GPU extras.
     "huggingface-hub>=0.25.0,<2",
-    # TASK-639: ops catalog talks to the Docker socket via the SDK. Mounted
-    # by docker-compose.yml so no daemon config change is needed.
+    # TASK-639: ops catalog talks to the Docker socket via the SDK. Only
+    # docker-compose.ops.yml mounts it.
     "docker>=7.0",
 ]
 

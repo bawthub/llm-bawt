@@ -1212,7 +1212,7 @@ def test_submission_result_reports_requested_durable_mode(delivery_store):
     )
 
     assert default_result["delivery"] == "steer_or_idle"
-    assert "steer an active Claude turn" in default_result["note"]
+    assert "steer a running turn" in default_result["note"]
     assert idle_result["delivery"] == "when_idle"
     assert "when that bot is idle" in idle_result["note"]
 

@@ -184,7 +184,7 @@ def render_section(engine, *, bot_id: str, user_id: str, session_id: str | None,
     nothing but still reports its state. A storage failure renders the
     unavailable line, never the empty one, with ``version`` None.
     """
-    if not _bot_policy_allows(engine, bot_id):  # tags first: private reads no row
+    if not _bot_policy_allows(engine, bot_id):
         return None
     try:
         if session_mode(engine, session_id) == SUPPRESSED:

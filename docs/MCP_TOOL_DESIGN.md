@@ -75,87 +75,11 @@ invoice. Results, skill contents, system instructions and provider framing are
 excluded. A skill costs context only after loading it. A names-only discovery
 index and a fully loaded tool catalog have different costs.
 
-The caps in `tests/test_mcp_catalog.py` leave about 5% headroom (TASK-3993:
-measured 5,716 description and 16,671 total tokens, caps 6,000 and 17,500), so an
-ordinary new tool or field needs no cap change. Raising one is a deliberate choice,
-explained in the commit. The measurements below are history, not current limits.
+The current caps are the constants in `tests/test_mcp_catalog.py`. They leave some
+headroom, so an ordinary new tool or field needs no change. Raising one is a deliberate
+choice, explained in the commit; never delete a warning to fit.
 
-TASK-888 baseline: 87 tools, 19,070 tokens; descriptions 8,705, schemas 7,904.
-First compatibility-preserving refactor: 10,250 total (-46.25%); descriptions
-2,916 (-66.50%), schemas 5,693 (-27.97%). No functionality removed.
-Regression budget: 11,400 total for this catalog. TASK-900 adds explicit paid
-`x_search` with typed time bounds and pagination; the measured combined catalog
-is 11,239 tokens (up approximately 160). The 3,200-description-token cap stays
-unchanged. X is not included in implicit fan-out, preserving cost visibility.
-The previous budget was 11,200. The home-audio addition adds five
-tools (discovery, silent generation, enqueue, status, cancel), approximately 600
-tokens; measured combined working-tree catalog: 93 tools / 11,081 tokens,
-3,152 description tokens. This also includes the independently added initiative
-tool. Read/mutate boundaries and audible/asynchronous warnings remain intact.
-Increasing limits requires an explicit explanation with measurements; do not
-delete warnings to meet a budget. TASK-1082 adds the optional short `key` field
-to `sessions_rotate` for atomic queued `/new` retry identity: compact full-load
-catalog measured 11,626 tokens (+8 from 11,618); the test cap is now 11,626.
-The keyed rotation and its predecessor link commit in one session transaction.
-TASK-1126 corrects task/step/project identifier wording from "UUID" (wrong:
-BawtHub ids are cuids) to "ID (cuid)" and documents short `TASK-N` dependency
-refs: compact full-load catalog measured 11,645 tokens (+19 from 11,626); the
-test cap is now 11,645. TASK-1147 adds typed task review list/add tools with
-separate read/write contracts, author attribution and retry guidance: measured
-98 tools, 3,380 description tokens and 11,945 total tokens (+300 over 11,645).
-The updated test caps are 3,380 description and 11,945 total tokens.
-TASK-1188 adds `accept_pointer: bool = False` to `sessions_rotate` so accepted
-new-session transitions can atomically stamp the bot pointer through the MCP
-storage adapter. Measured full-load catalog: 11,957 total tokens (+12 schema
-tokens); the total cap is 11,957, with the description cap unchanged. Keyed
-replays do not re-stamp the pointer. No warnings were removed to meet the cap.
-
-TASK-1210 adds typed `context_recall` (bounded read-only isolated evidence research)
-and reconciles the missing description contract for the already-registered
-TASK-1202 `bots_route_message`. The latter was a baseline catalog regression,
-not a new routing feature. Measured with `scripts/mcp_catalog_report.py` on local
-source: **100 tools, 3,482 description tokens, 7,039 input-schema tokens,
-12,404 full-definition tokens**. Caps are now 3,482 / 12,404 (+102 / +447 over
-3,380 / 11,957); the per-description cap remains 100. Recall contributes 250
-full-definition tokens and retains authority, shared-task opt-in, metadata-only,
-expiry and utility-model warnings. No existing warnings were removed. This is
-local discovery, not live activation, and is not a provider billing measurement.
-See `docs/ISOLATED_RECALL.md` for source/output budgets and failure contracts.
-
-TASK-1239 makes `bots_deliveries_list` a bounded diagnostic list: compact rows
-(`to_compact()`: ~15 scalar fields, clipped `preview`/`last_error`, no metadata),
-default limit 10 (max 50), user chat queue rows and self-addressed
-(sender == target) rows excluded unless `include_chat`,
-plus `bot_id` (either direction), `active_only`, comma-separated `status`,
-`task_id` and `since_minutes` filters applied in SQL before LIMIT. The HTTP
-route keeps its full default shape (`view=full`, chat included) for BawtHub.
-Measured against the live catalog snapshot: **3,514 description / 12,520
-full-definition tokens** (+32 / +116 over 3,482 / 12,404); caps updated. The
-growth is the filter schema that lets one call replace two unfiltered list
-calls that measured ~10k and ~8.6k result tokens.
-
-TASK-1233 adds `ops_quiesce_ack(status, note=None)`: a turn held by an ops
-quiesce answers its steer with `stopping` or `cannot_stop`. Identity comes from
-the signed per-turn capability, never from arguments. Measured: **3,545
-description / 12,611 full-definition tokens** (+31 / +91 over 3,514 / 12,520);
-caps updated. No existing warnings were removed.
-
-TASK-1313 types step `status` as the `StepStatus` enum (PENDING, RUNNING,
-COMPLETED, FAILED, SKIPPED) on the `steps_add`/`steps_set`/`tasks_create` step
-objects and on `steps_update.status`. Free-string statuses such as IN_PROGRESS,
-DONE and BLOCKED used to reach BawtHub and come back as HTTP 500s. Measured:
-**3,545 description / 12,683 full-definition tokens** (+0 / +72 over 3,545 /
-12,611, about 18 per enum); the total cap is updated. Descriptions are unchanged.
-
-TASK-1281 adds `working_memory_list`, `working_memory_create` and
-`working_memory_update` (docs/WORKING_MEMORY.md §6.1). Identity comes only from
-the signed per-turn capability. The summaries state the idempotency-key, cap
-and CAS contract in-band. The schemas carry the typed status/kind/clear enums
-and a strict `Ref` object, so malformed writes fail at the schema boundary.
-Measured: **3,680 description / 13,451 full-definition tokens** (+135 / +768
-over 3,545 / 12,683); caps updated. Every tool is gated per bot by
-`working_memory_enabled`, so the schema cost buys a refusal path on bots
-without it, not new behavior.
+## Ops results while a job holds the caller
 
 The `ops_run` and `ops_job_status` results also carry `caller_instruction`:
 `null`, or, while a quiescing job holds the calling bot's own scope,
@@ -167,15 +91,14 @@ caller learns the outcome:
 - `new_turn`: the terminal receipt arrives as a new turn. An approved job's
   continuation delivers it, and a direct job pushes it through its receipt
   callback (`docs/OPERATIONS_RUNNER.md` § Quiesce receipt callback).
-- `none` (TASK-1233 (f)): a direct job holds the caller, but the caller's turn
+- `none`: a direct job holds the caller, but the caller's turn
   had no session to bind a callback to. Nothing is pushed; the message tells it
   to call `ops_job_status` with the job id in a later turn.
 
 `message` is prompt-registry text resolved for the caller's bot
-(`ops.quiesce_end_turn.new_turn`, `ops.quiesce_end_turn.no_receipt`). This is
-a result field only; tool descriptions and schemas are unchanged.
+(`ops.quiesce_end_turn.new_turn`, `ops.quiesce_end_turn.no_receipt`).
 
-## Bounded task read results (TASK-1781)
+## Bounded task read results
 
 Task read defaults are bounded summaries, not raw records or all step outputs.
 `tasks_get` and `tasks_get_context` share the same explicit `path`, character
@@ -194,37 +117,8 @@ Current owner/blocker/next-action excerpts remain in summaries; omitted history
 and incomplete fields are labeled and carry exact detail paths. `/task` can
 reconstruct the original raw record, preserving unknown fields. Changing source
 content refuses a continuation rather than silently joining different versions.
-See [MCP_SERVER.md](MCP_SERVER.md#notes-on-task-tools) for result-shape migration.
-
-Local discovery measured **116 tools, 4,546 description tokens and 17,173
-full-definition tokens** (+47/+429 over the previous 4,499/16,744 caps). Five
-typed detail arguments on each task reader buy complete bounded access in place
-of 170k+ character default dumps. No warnings or existing fields were removed;
-regression caps match this measured footprint. This is not live discovery or a
-provider billing measurement.
-
-This is a read-result contract, not TASK-1740's approved-operation continuation
-message frame. The latter's authorship, framing and editable guidance are not
-changed or reused as a paging protocol. Harness size enforcement remains intact.
-No service activation or fresh runtime discovery is implied by source tests.
-
-TASK-1389 adds `ops_approval_withdraw(request_id, reason)`, a signed requester's
-cancel-only path with no approval grant and no decision parameter. It cannot
-cancel another requester's card or approved/running work. Measured locally:
-**118 tools, 4,919 description tokens, 18,145 full-definition tokens**, +38/+89
-over 4,881/18,056. Caps match this measurement; no warnings were removed.
-This source measurement does not imply live activation.
-
-TASK-1755 adds one `tool_calls` lookup: list recent calls, or select an id for
-detail, with results behind explicit `include_result`. The fresh history-read
-boundary covers arguments as well as results; best-effort scrubbing is not a
-secrecy guarantee. Measured local discovery: **120 tools, 5,036 description
-tokens, 11,253 input-schema tokens, 18,565 full-definition tokens**. Compared
-with the prior caps (4,959 / 18,249), the increase is +77 / +316. The typed
-list/detail selectors replace hand-written database queries without adding a
-second tool. No existing warnings were removed. See
-[TOOL_CALL_LOOKUP.md](TOOL_CALL_LOOKUP.md) for bounds, paging and integrity.
-This is source discovery, not activation or a provider billing measurement.
+See [MCP_SERVER.md](MCP_SERVER.md#notes-on-task-tools) for the result shapes and
+[TOOL_CALL_LOOKUP.md](TOOL_CALL_LOOKUP.md) for reading past tool calls.
 
 ## Provider loading caveat
 
@@ -235,22 +129,16 @@ may support deferral (Anthropic) or inline schemas for unsupported backends.
 The SDK may choose a subset before translation. Therefore inspecting catalog
 size or a defer_loading flag alone cannot establish a turn's billed input.
 Verify actual request-level metadata before claiming provider-side savings.
-No provider-loading behavior is changed by this refactor.
 
 ## Optional catalog entries
 
-TASK-2523 adds `inspect_bawthub_tasks` only to the opt-in, single-process
-sign-in tenant stack. The default catalog remains 128 tools, 5,273 description
-tokens and 19,901 full-definition tokens. Enabled: 129 / 5,318 / 19,993,
-a delta of 45 description and 92 full-definition tokens (o200k_base).
-The default caps are unchanged; the optional tool has its own budget and MCP
-protocol tests. Discovery alone grants nothing: an owner-authorized recent
-turn and current renderer grant are checked again on each call.
+`inspect_bawthub_tasks` is registered only in the opt-in sign-in stack and has its own
+budget and tests. Discovery alone grants nothing: each call checks again for a recent
+owner-authorized turn and a current grant.
 
-### Registered SSH hosts (TASK-2569)
+### Registered SSH hosts
 
-`host_access_list` is discoverable by default (+55 description tokens, +83
-full-definition tokens). A trusted turn from this installation is required;
+`host_access_list` is discoverable by default. A trusted turn from this installation is required;
 there are no scope arguments. The tool reads up to 25 entries from Settings →
 Host access without probing a host or reading SSH configuration. An empty list
 is distinct from an unavailable registry. Checks are historical, entirely
@@ -265,4 +153,3 @@ prove live activation. Activate only through an authorized app operation, then
 re-run the live report. Skills must be available on the target harness before
 calling the skill-linked catalog operational. A resumed SDK may retain previously
 loaded tool schemas; verify fresh discovery rather than deleting user sessions.
-No restart, commit or deployment is implied by a catalog cleanup request.

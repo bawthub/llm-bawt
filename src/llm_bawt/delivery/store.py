@@ -1,7 +1,8 @@
 """Durable, ordered inter-bot message delivery.
 
 The delivery row is the canonical outbox record.  Normal chat turns remain the
-execution mechanism: the dispatcher claims one FIFO head per target, invokes the
+execution mechanism: the dispatcher claims one row per target at a time (order:
+:func:`~llm_bawt.delivery.preclaim.head_candidate`), invokes the
 usual ``BackgroundService.chat_completion`` path, and correlates that turn by a
 stable user-message/turn identity.  PostgreSQL owns durability and arbitration;
 Redis is used only for best-effort lifecycle fanout.
@@ -69,7 +70,7 @@ def submission_result(
         "when_idle": "Delivery is durable and will start one normal target turn when that bot is idle.",
         "auto": ("Delivery is durable. It steers the target's running turn only if that turn "
                  "is on the same task; otherwise it starts the target's next turn."),
-        "steer_or_idle": "Delivery is durable and will steer an active Claude turn or start one safe idle fallback turn.",
+        "steer_or_idle": "Delivery is durable and will steer a running turn or start one safe idle fallback turn.",
     }
     result = record.to_api(duplicate=duplicate)
     result.update({

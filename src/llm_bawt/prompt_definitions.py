@@ -1101,7 +1101,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="agent_execution",
         metadata={"notes": (
             "Added to the outbound message of a scheduler turn for an opted-in bot "
-            "(TASK-1281, OI-R5): scheduled automation should not act on working memory. "
+            "(TASK-1281): scheduled automation should not act on working memory. "
             "An instruction, not an execution ban. Bot overrides supported."
         )},
     ),

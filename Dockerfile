@@ -73,7 +73,7 @@ RUN uv pip install 'diffusers==0.40.0' 'ftfy>=6.0' 'imageio>=2.30' 'imageio-ffmp
 COPY src/ ./src/
 COPY server.sh ./
 COPY docker/agent-bridge-constraints.txt ./docker/
-# Alembic config + revisions (TASK-631); run `alembic ...` from /app.
+# Alembic config + revisions (TASK-631); upgrade with `make migrate`.
 COPY alembic.ini ./
 COPY migrations/ ./migrations/
 RUN chmod +x server.sh

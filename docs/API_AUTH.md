@@ -53,6 +53,7 @@ Checked in this order; the first that matches names the caller.
 | `X-LLM-Bawt-Key: <principal>.<key>` | `key:<principal>` | BawtHub web and voice, bridges, the app's own client, houses, host scripts |
 | `Authorization: Bearer <service token>` | `service:bawthub-service` | BawtHub service calls |
 | `X-Bridge-Token` | `bridge:bridge-<gate>` | bridge-gated routes (for example the git-credential broker) |
+| A signed link: `/v1/uploads/<asset>?v=…&exp=…&sig=…` | `home-audio-playback` | home speakers, which can't send a header. Reads that one file until it expires, an hour at most |
 
 A malformed, invalid, revoked or repeated `X-LLM-Bawt-Key` is refused in every
 mode except `off`; a turn capability is identity only.

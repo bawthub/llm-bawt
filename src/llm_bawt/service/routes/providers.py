@@ -706,10 +706,8 @@ async def github_git_credential(
     """Internal: return App or encrypted tenant PAT git credentials.
 
     The tenant bridge configures ``credential.helper`` to curl this endpoint.
-    Reachable only within the deployment's internal network: the app talks to
-    other services by compose service name, and only the frontend (:3000) is
-    forwarded to the LAN — the app port is not routed to the internet. The
-    ``X-Bridge-Token`` git-credential gate (``bridge_gate``) adds a token check.
+    The caller must pass the ``X-Bridge-Token`` git-credential gate
+    (``bridge_gate``); Compose may publish the app port on the network.
     With ``repository=OWNER/REPO``, resolve the App installation for that repo
     and restrict the token to it, without changing global installation state.
     Omission retains the legacy selected-installation behavior in App mode.

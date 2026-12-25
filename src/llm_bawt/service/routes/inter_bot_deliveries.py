@@ -64,8 +64,8 @@ async def create_delivery(body: DeliveryCreate, request: Request = None):  # typ
     Service callers (BawtHub task dispatch) may also pin the trigger UUID, the
     target thread and memory retrieval. Those privileged fields are refused
     with 403 ``privileged_field`` on a request carrying a bot turn capability.
-    That stops tool-level injection, not a direct curl to this unauthenticated
-    route (TASK-1420).
+    That stops tool-level injection, not a direct call by a client that holds an
+    API key.
     """
     return _respond(*await _sender().admit(body, request))
 

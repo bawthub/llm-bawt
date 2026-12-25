@@ -7,7 +7,8 @@ session; writers never ask "is this session private?" themselves.
 
 ``DurableSink`` writes every record straight to its store. A private session
 (``sessions.is_private``) gets ``EphemeralSink``: its messages live only in
-Redis for a day, and nothing else about its content is kept.
+this process's memory until the session ends, sits idle for
+``PRIVATE_IDLE_SECONDS`` or the app restarts, and nothing else about its content is kept.
 """
 
 from __future__ import annotations

@@ -118,7 +118,7 @@ check-uv: ## Verify uv is installed
 
 .PHONY: dev dev-llama
 
-dev: check-uv ## [uv] Sync .venv with all extras (dev, mcp, service, search, memory, hf, tui)
+dev: check-uv ## [uv] Sync .venv with all extras (dev, mcp, service, search, memory, hf)
 	@echo "$(BLUE)Syncing .venv with all extras...$(NC)"
 	uv sync --frozen --inexact --extra dev --extra mcp --extra service --extra search --extra memory --extra huggingface
 	@echo "$(GREEN)✓ .venv synced$(NC)"

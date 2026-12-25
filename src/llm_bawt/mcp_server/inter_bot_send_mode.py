@@ -4,9 +4,9 @@ Every send is durable. The flags only choose three orthogonal things:
 
 * **delivery** — ``auto``, the default (steer a running turn only when it is
   on the same task as ``task_id``, else start the target's next turn; TASK-2773),
-  ``steer_or_idle`` (steer an active Claude turn, else one idle turn),
+  ``steer_or_idle`` (steer a running turn, else one idle turn),
   ``when_idle`` (never steer; one separate idle turn) or ``steer_only`` (steer
-  an active Claude turn, else settle as not needed; never a turn).
+  a running turn, else settle as not needed; never a turn).
 * **wait** — whether the caller blocks (bounded) for the target turn's reply.
 * **addressing** — exactly one of ``target_bot_id`` or ``targets``
   (:func:`require_one_recipient`).

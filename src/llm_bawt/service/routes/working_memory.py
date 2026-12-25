@@ -1,4 +1,4 @@
-"""Owner REST path for working memory (docs/WORKING_MEMORY.md 6.2; LAN trust boundary).
+"""Owner REST path for working memory (docs/WORKING_MEMORY.md 6.2).
 
 A private bot's items are owner-only: bots and the bridge key are refused (TASK-2985). A bot that isn't opted in stays readable and
 editable here, so the user can clean up after disabling it (7). There is no create.

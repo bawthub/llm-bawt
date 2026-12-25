@@ -1,6 +1,6 @@
 """Playground REST (TASK-2190, mailbox model TASK-2195).
 
-LAN trust boundary, like the other owner routes: BawtHub proxies these with
+Like the other owner routes, BawtHub proxies these with
 the signed-in user as ``user``. Every route is scoped to that user. Listing
 returns metadata only. Opening marks an artifact read and mints a view token
 for its content; it can be reopened any time until it is deleted forever.

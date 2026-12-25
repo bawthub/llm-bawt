@@ -125,11 +125,11 @@ class DeliveryCreate(_DeliveryFields):
     reply_mode: Literal["async", "waited"] = "async"
     prefer_steer: bool = Field(
         default=True,
-        description="Steer an active Claude turn; false waits for one safe idle turn.",
+        description="Steer a running turn; false waits for one safe idle turn.",
     )
     steer_only: bool = Field(
         default=False,
-        description="Steer an executing Claude turn or do nothing; never starts a turn.",
+        description="Steer a running turn or do nothing; never starts a turn.",
     )
     auto_delivery: bool | None = Field(
         default=None,
@@ -337,7 +337,7 @@ def _steer_only_receipt(
         return 202, result
     if result.get("success"):
         result["note"] = (
-            "Delivery is durable and will steer the target's executing Claude turn; "
+            "Delivery is durable and will steer the target's running turn; "
             "if none is running it settles as not needed and never starts a turn.")
     return status_code, result
 
@@ -532,8 +532,8 @@ class DeliverySender:
         Service callers (BawtHub task dispatch) may also pin the trigger UUID, the
         target thread and memory retrieval. Those privileged fields are refused
         with 403 ``privileged_field`` on a request carrying a bot turn capability.
-        That stops tool-level injection, not a direct curl to this unauthenticated
-        route (TASK-1420).
+        That stops tool-level injection, not a direct call by a client that holds an
+        API key.
         """
         target = body.target_bot_id.strip().lower()
         sender = body.sender_bot_id.strip().lower() or "unknown"

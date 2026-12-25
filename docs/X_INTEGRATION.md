@@ -14,8 +14,7 @@ never replaces an existing credential.
 
 Storage is the existing `CredentialStore`: global runtime-setting row
 `provider_connection:x`, with Fernet-encrypted `secret_enc` containing `api_key`.
-No environment fallback, schema migration, frontend storage, or token-broker
-endpoint is added. Public descriptors never contain the token. The app's
+There is no environment-variable fallback. Public descriptors never contain the token. The app's
 existing encryption-key persistence requirements apply.
 
 Use Reconnect to rotate; Disconnect deletes the row. Search resolves the token
@@ -38,7 +37,7 @@ fan-out: X calls are paid and must be explicit.
   and next_token. Pagination is another explicit paid call; no retries or
   automatic pagination. User expansions are omitted to avoid extra billable
   user resources.
-- No persistence of search datasets is added. Existing chat/tool-result
+- Search results aren't stored as datasets. Existing chat/tool-result
   retention still applies; this is not a bulk archive or training pipeline.
 
 Missing connection, rejected token (401), credits (402), access denial (403),
@@ -46,14 +45,3 @@ rate limit (429), invalid query (400), transport failure and malformed response
 have explicit error codes. Successful zero results are distinct from failure.
 Upstream error bodies and transport exception text are not exposed, preventing
 accidental token disclosure. There is no fallback to web search.
-
-## Verification
-
-Backend: `pytest -q tests/test_x_integration.py tests/test_provider_api_keys.py
- tests/test_setup_routes.py tests/test_mcp_catalog.py` (on one line).
-Frontend: typecheck plus `tsx --test src/app/providers/ProviderConnections.test.tsx
- src/app/setup/api.test.ts src/app/setup/firstRun.test.ts` (on one line).
-
-Live activation requires the app source reload via the authorized ops action;
-then verify provider descriptor at `/v1/providers/x`, MCP `tools/list` contains
-`x_search`, and a bounded live call through MCP. UI uses dev Vite/HMR.

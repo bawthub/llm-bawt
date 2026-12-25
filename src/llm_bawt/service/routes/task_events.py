@@ -4,9 +4,8 @@ BawtHub owns task and project state and calls these after its outermost
 transaction commits. The events go out on the existing global unified stream,
 the same one ``bot_profile_changed`` uses, so every open window invalidates
 its affected views. These are closed event types with narrow payloads, one
-route each. There is no generic publish endpoint. The
-LAN/compose network boundary is the auth for ``/v1/*``
-(``reference/security-model.md``).
+route each. There is no generic publish endpoint. Callers
+authenticate like the rest of ``/v1/*`` (docs/API_AUTH.md).
 """
 
 from __future__ import annotations

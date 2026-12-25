@@ -1,8 +1,8 @@
 """Shipped prompt defaults: one ``<key>.txt`` per built-in prompt.
 
 ``prompt_defaults/synced/<key>.txt`` is the only copy of a prompt's shipped text
-(TASK-3975); edit that file to change a default. ``llm-bawt prompts sync-export``
-(see :mod:`llm_bawt.prompt_sync`) writes approved live edits to the same files.
+(TASK-3975); edit that file to change a default. ``python -m llm_bawt.prompt_sync export``
+writes approved live edits to the same files.
 ``manifest.json`` there registers keys that have no Python definition (title,
 category, format, required vars).
 
