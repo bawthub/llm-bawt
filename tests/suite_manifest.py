@@ -27,6 +27,8 @@ RULE_CHECKS = tuple(f"tests/test_{name}.py" for name in (
     "delivery_imports",
     "redis_clients",
     "shared_tls",
+    "bridge_dependency_lock",
+    "secret_files",
     "settings_locations",
     "prompt_text",
     "prompt_deprecation",
