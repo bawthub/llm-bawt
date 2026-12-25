@@ -386,6 +386,14 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         if not is_agent_backend:
             from .session_lifecycle.execution import NewSessionExecution
 
+            # TASK-4160: stop the reply this message cuts off, and wait for it
+            # to be saved, before anything reads history. Read earlier, the
+            # history lacks that reply: the model sees its question unanswered
+            # and answers it again, and /new summarizes without it.
+            cancel_event, done_event = await self._start_generation(
+                bot_id, cancel_event=cancel_event, done_event=done_event,
+            )
+            llm_bawt.invalidate_history_cache()
             chat_reset = await run_in_thread(
                 NewSessionExecution.prepare_chat,
                 self, llm_bawt, request, bot_id=bot_id,
@@ -395,9 +403,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 # Bind history AND the terminal UI event to the exact keyed
                 # successor, not an active thread selected on a later turn.
                 request = request.model_copy(update={"session_id": chat_reset.session_id})
-            cancel_event, done_event = await self._start_generation(
-                bot_id, cancel_event=cancel_event, done_event=done_event,
-            )
 
         task_turn_capability: str | None = None
         bridge_reset_action: str | None = None

@@ -80,6 +80,7 @@ def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundServic
         history_manager=SimpleNamespace(_db_backend=backend),
         _get_generation_kwargs=dict,
         prepare_messages_for_query=Mock(return_value=[]),
+        invalidate_history_cache=Mock(),
     ))
     return service
 
