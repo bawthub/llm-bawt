@@ -69,10 +69,10 @@ async def _request_switch(body: dict) -> dict:
 @mcp.tool(
     access=Access.ACTS_ON_BOT,
     description=(
-        "Hand the user's live voice call to another bot. Use only when the user, in this call, "
-        "asks to talk to that bot ('put Sam on'). Call it right away and write nothing before or "
-        "after: the other bot picks up by voice. to_bot: the name they said. note: 1-2 sentences "
-        "on what you were discussing. An unknown name moves nothing; ask the user which bot."
+        "Hand the user's live voice call to another bot, only when the user, in this call, asks to "
+        "talk to that bot ('put Sam on'); mentioning a bot is not asking. Call it right away and write "
+        "nothing else: the other bot picks up by voice. to_bot: the name they said or "
+        "confirmed; if unclear or unknown, ask, don't guess. note: 1-2 sentences on your discussion."
     ),
 )
 async def call_switch(bot_id: str, to_bot: str, note: str | None = None) -> dict:
