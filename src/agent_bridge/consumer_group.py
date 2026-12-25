@@ -35,8 +35,10 @@ def is_missing_group(exc: BaseException) -> bool:
 RETIRED_UI_GROUP_PREFIX = "ui:"
 
 
-async def ensure_group(redis: Any, stream: str, group: str, *, start_id: str) -> None:
+async def ensure_group(redis: Any, stream: str, group: str, *, start_id: str) -> bool:
     """Create ``group`` on ``stream`` (and the stream) unless it already exists.
+
+    Returns whether it was created.
 
     Refuses ``ui:*`` names: the per-window groups are retired (TASK-1582), and a
     recreating reader must not bring them back.
@@ -45,9 +47,11 @@ async def ensure_group(redis: Any, stream: str, group: str, *, start_id: str) ->
         raise ValueError(f"refusing to create retired UI consumer group {group!r}")
     try:
         await redis.xgroup_create(stream, group, id=start_id, mkstream=True)
+        return True
     except ResponseError as exc:
         if not str(exc).startswith("BUSYGROUP"):
             raise
+        return False
 
 
 ACK_ATTEMPTS = 3
@@ -171,15 +175,21 @@ class GroupReader:
         return results or []
 
     async def _recreate(self, exc: ResponseError) -> None:
+        """Restore what is really gone; one missing stream fails the whole read."""
         self.recreations += 1
         if not self._recreate_streams:
             present = [s for s in self.streams if await self._redis.exists(s)]
+            gone = [s for s in self.streams if s not in present]
             await self.follow(present)
+            if gone:
+                logger.info("Consumer group %s stopped reading deleted streams: %s",
+                            self.group, ", ".join(gone))
+        recreated = []
         for stream in self.streams:
             start_id = self._last_ids.get(stream, "$")
-            logger.warning(
-                "Consumer group %s on %s is missing (%s); recreating from %s",
-                self.group, stream, exc, start_id,
-            )
-            await ensure_group(self._redis, stream, self.group, start_id=start_id)
+            if await ensure_group(self._redis, stream, self.group, start_id=start_id):
+                recreated.append(f"{stream} from {start_id}")
             await self._record_boundary(stream)
+        if recreated:
+            logger.warning("Consumer group %s was missing (%s); recreated on %s",
+                           self.group, exc, ", ".join(recreated))

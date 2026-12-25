@@ -1,6 +1,6 @@
 """PostgreSQL tests for TASK-1252 S1: idle inbox batches settle as one unit.
 
-An idle opted-in bot's head claim takes the plain rows behind it into the
+An idle agent bot's head claim takes the plain rows behind it into the
 same turn. Followers never head the queue and carry no lease; a trigger
 settles them with their head on every head status change.
 """
@@ -77,8 +77,29 @@ def test_idle_backlog_becomes_one_turn(gated):
 
 
 @pytest.mark.integration
-def test_not_opted_in_keeps_one_turn_per_row(gated):
+def test_an_agent_bot_batches_up_to_the_row_cap_by_default(gated):
+    from llm_bawt.delivery.batch import MAX_ROWS
+
     bot = gated.bot()
+    deliveries, a = _send(gated, bot, "first")
+    rest = [_send(gated, bot, f"more {n}")[1].id for n in range(MAX_ROWS)]
+
+    head = _claim(deliveries, bot)
+
+    assert head.id == a.id
+    assert head.metadata["batch_member_ids"] == rest[:MAX_ROWS - 1]
+    assert "the newest one wins" in head.metadata["batch_prompt"]
+    assert _rows(deliveries, rest[-1:])[rest[-1]]["status"] == "QUEUED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("chat_bot", [True, False])
+def test_a_chat_bot_or_an_opted_out_agent_keeps_one_turn_per_row(gated, chat_bot):
+    if chat_bot:
+        bot = gated.bot(bot_type="chat", backend=None)
+    else:
+        bot = gated.bot()
+        _opt_in(gated, bot, on=False)
     deliveries, a = _send(gated, bot, "A")
     _, b = _send(gated, bot, "B")
 

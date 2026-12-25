@@ -144,6 +144,38 @@ def test_deleted_group_is_recreated_without_replay_or_loss():
     asyncio.run(run())
 
 
+def test_one_missing_stream_is_one_log_line(caplog):
+    """A deleted bot's stream must not look like every chat lost its group (TASK-4181)."""
+    chats = ["events:a:user", "events:b:user", "events:gone:user"]
+
+    async def run():
+        redis = FakeStreams()
+        for chat in chats:
+            redis.add(chat, {"n": "1"})
+        reader = GroupReader(redis, "persist", "w", chats, initial_id="0", recreate_streams=False)
+        await reader.ensure()
+        await reader.read(count=10, block=1)
+
+        redis.delete_stream("events:gone:user")
+        assert await reader.read(count=10, block=1) == []
+        assert reader.streams == chats[:2]
+        deleted = list(caplog.records)
+        caplog.clear()
+
+        redis.groups.clear()  # every group really lost
+        assert await reader.read(count=10, block=1) == []
+        later = [redis.add(chat, {"n": "2"}) for chat in chats[:2]]
+        assert _ids(await reader.read(count=10, block=1)) == later
+        return deleted, list(caplog.records)
+
+    with caplog.at_level("INFO", logger="agent_bridge.consumer_group"):
+        deleted, lost = asyncio.run(run())
+    assert [(r.levelname, "events:gone:user" in r.getMessage()) for r in deleted] == [("INFO", True)]
+    assert "events:a:user" not in deleted[0].getMessage()
+    assert [r.levelname for r in lost] == ["WARNING"]
+    assert all(chat in lost[0].getMessage() for chat in chats[:2])
+
+
 def test_deleted_stream_is_recreated():
     async def run():
         redis = FakeStreams()

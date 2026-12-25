@@ -198,8 +198,10 @@ OPEN_WRITES = {
     "DELETE PATCH /v1/prompt-schedules/{identifier}",
     "POST /v1/prompt-schedules/{identifier}/pause",
     "POST /v1/prompt-schedules/{identifier}/resume",
+    "POST /v1/prompt-schedules/{identifier}/restore",
     "POST /v1/prompt-schedules/{identifier}/run-now",
     "POST /v1/prompt-schedules/{identifier}/runs/{run_id}/cancel",
+    "POST /v1/prompt-schedules/{identifier}/runs/{run_id}/dismiss",
     # message_routing
     "PUT /v1/message-routing/config",
     "POST /v1/message-routing/preview",

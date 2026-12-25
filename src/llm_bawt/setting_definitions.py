@@ -437,7 +437,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "inbox_batch": SettingDefinition(
         key="inbox_batch",
         type="bool",
-        default=False,
+        default=True,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
