@@ -962,7 +962,7 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
         # Only the caller's tests (frontend node tests and/or Python tests).
         "focused": [{"name": "focused", "targets": ["ci-focused"], "postgres": True, "tests_var": "TESTS",
                      "memory_mb": 6144},
-                    {"name": "rules", "targets": ["ci-rules"], "postgres": True, "memory_mb": 8192,
+                    {"name": "rules", "targets": ["ci-rules"], "postgres": True, "memory_mb": 6144,
                      "warn_only": True}]},
 }
 
