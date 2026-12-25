@@ -794,10 +794,11 @@ async def agent_context_health(
     user_id: str | None = None,
 ) -> dict:
     """Inspect resident context estimate, headroom, thresholds, and capabilities."""
+    user = user_id or await asyncio.to_thread(current_user_id)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/agent-context/health",
-            params={k: v for k, v in {"bot_id": bot_id, "user": user_id or current_user_id()}.items() if v},
+            params={k: v for k, v in {"bot_id": bot_id, "user": user}.items() if v},
             timeout=10.0,
         )
         response.raise_for_status()
@@ -824,7 +825,7 @@ async def agent_context_reset(
             f"{_APP_BASE_URL}/v1/agent-context/reset",
             json={
                 "bot_id": bot_id,
-                "user": user_id or current_user_id() or None,
+                "user": user_id or await asyncio.to_thread(current_user_id) or None,
                 "session_policy": session_policy,
                 "reason": reason,
             },

@@ -70,7 +70,7 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
     from llm_bawt.media.serializers import public_urls
     if not text.strip():
         raise ValueError("Speech text must not be blank")
-    owner = resolve_user_id(user_id)  # before rendering, so no output is lost
+    owner = await asyncio.to_thread(resolve_user_id, user_id)  # before rendering, so no output is lost
     config = Config()
     resolved = await asyncio.to_thread(_voice, bot_id, voice)
     settings = await asyncio.to_thread(HomeAudioSettings.load, config)
@@ -112,7 +112,7 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
         raise ValueError("Target is not allowed; use home_audio_devices")
     resolved = await asyncio.to_thread(_voice, bot_id, voice) if text else None
     payload = {"target": target, "bot_id": bot_id, "text": text, "asset_id": asset_id,
-               "voice": resolved, "user_id": resolve_user_id(user_id)}
+               "voice": resolved, "user_id": await asyncio.to_thread(resolve_user_id, user_id)}
     store = await asyncio.to_thread(_store, config)
     return await asyncio.to_thread(store.enqueue, payload, idempotency_key)
 

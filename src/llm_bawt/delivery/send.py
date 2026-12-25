@@ -574,7 +574,8 @@ class DeliverySender:
         _refuse_unusable_pins(body, bot, target, privileged, remote=remote)
         backend = (bot.agent_backend or bot.harness) if bot else None
         try:
-            user_id = resolve_delivery_user(
+            user_id = await asyncio.to_thread(
+                resolve_delivery_user,
                 self.service.config,
                 author.entity_id if author.entity_type == "user" else body.owner_user_id,
                 caller.user_id if caller is not None else None,

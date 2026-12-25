@@ -73,7 +73,8 @@ async def _get_active_session(bot_id: str) -> dict:
     from ..utils.config import Config
 
     context = _trusted_caller()
-    user = resolve_delivery_user(Config(), None, context.user_id if context else None)
+    user = await asyncio.to_thread(
+        resolve_delivery_user, Config(), None, context.user_id if context else None)
     async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(
             f"{_APP_BASE_URL}/v1/sessions/active", params={"bot_id": bot_id, "user": user}, timeout=10.0,

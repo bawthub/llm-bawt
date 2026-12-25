@@ -270,7 +270,7 @@ class MediaStorage:
             scratch_path = Path(scratch)
             video_tmp = scratch_path / "in.bin"
             thumb_tmp = scratch_path / "out.jpg"
-            video_tmp.write_bytes(video_data)
+            await asyncio.to_thread(video_tmp.write_bytes, video_data)
 
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -294,7 +294,7 @@ class MediaStorage:
                 return None
 
             try:
-                return thumb_tmp.read_bytes()
+                return await asyncio.to_thread(thumb_tmp.read_bytes)
             except FileNotFoundError:
                 logger.error("ffmpeg returned 0 but no thumbnail file was produced")
                 return None

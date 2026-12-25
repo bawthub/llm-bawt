@@ -38,6 +38,7 @@ from llm_bawt.service.routes import agent_context, history_approval_notice, hist
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import mint_task_turn_context
+from llm_bawt.utils.config import Config
 
 UNSET = SimpleNamespace(DEFAULT_USER=None)
 
@@ -45,19 +46,24 @@ UNSET = SimpleNamespace(DEFAULT_USER=None)
 @pytest.fixture
 def owner(monkeypatch):
     """The stored owner; DEFAULT_USER is unset. Set ``.id`` to change it."""
-    state = SimpleNamespace(id="casey", reads=0)
+    state = SimpleNamespace(id="casey", reads=0, on_loop=False)
 
     def read():
         state.reads += 1
+        if asyncio._get_running_loop() is not None:
+            state.on_loop = True
         if isinstance(state.id, Exception):
             raise state.id
         return state.id
 
     monkeypatch.delenv("LLM_BAWT_DEFAULT_USER", raising=False)
+    # A developer's own .env must not answer for the owner.
+    monkeypatch.setitem(Config.model_config, "env_file", None)
     monkeypatch.setattr(default_user, "_process_config", lambda: UNSET)
     monkeypatch.setattr(default_user, "_read_owner", read)
     monkeypatch.setattr(default_user, "_owner", ("", 0.0))
-    return state
+    yield state
+    assert not state.on_loop, "the owner was read from the database on the event loop"
 
 
 @pytest.fixture

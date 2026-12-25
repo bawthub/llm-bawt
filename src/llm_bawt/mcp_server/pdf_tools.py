@@ -288,8 +288,9 @@ async def _convert_ref(ref: str, max_pages: int) -> dict[str, Any]:
         if not pdf.startswith(b"%PDF"):
             raise PdfConvertError(f"{value} is not a PDF")
         result = await _convert(pdf, pages)
+        owner = await asyncio.to_thread(_owner)
         manifest = await asyncio.to_thread(
-            _store_result, result, key=key, filename=_pdf_filename(row, stored), owner=_owner())
+            _store_result, result, key=key, filename=_pdf_filename(row, stored), owner=owner)
     except (PdfConvertError, ImageRefError) as exc:
         return {"ref": value, "error": str(exc)}
     except httpx.HTTPError as exc:

@@ -297,7 +297,7 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
         raise HTTPException(status_code=502, detail="provider error")
     if not result.ok:
         raise HTTPException(status_code=400, detail=result.detail or "invalid API key")
-    record = adapter.store.load(provider_id)
+    record = await run_in_threadpool(adapter.store.load, provider_id)
     from ..usage import credential_saved
 
     await credential_saved(provider_id, key_changed=previous is None or record is None or record.secret != previous)

@@ -695,7 +695,7 @@ class InterBotDeliveryDispatcher:
         except PrivatePromptLost as exc:
             await self._commit(self.store.fail_claim, record.id, claim_token, str(exc))
             return
-        user_id = resolve_delivery_user(self.service.config, payload.get("user"))
+        user_id = await asyncio.to_thread(resolve_delivery_user, self.service.config, payload.get("user"))
         # TASK-1251: the claimed row names the steer RPC this attempt uses.
         steer = SteerGeneration.of(record)
         heartbeat = asyncio.create_task(

@@ -1,6 +1,7 @@
 """The companion app answers a ``computer_use`` request (TASK-3790)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal
 
@@ -34,7 +35,7 @@ class ComputerReply(BaseModel):
 async def reply_computer(request_id: str, body: ComputerReply, user: str | None = Query(None)):
     """Accept one companion's reply. Unknown, closed, taken or another user's request: 404."""
 
-    user_id = _resolve_user(user)
+    user_id = await asyncio.to_thread(_resolve_user, user)
     if not control.valid_request_id(request_id):
         raise HTTPException(status_code=404, detail="request not found")
     try:

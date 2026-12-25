@@ -321,7 +321,7 @@ async def schedule_wakeup(
     if problem:
         return _error("invalid_request", problem)
     target = (target_bot_id or bot).strip().lower()
-    refusal = _target_refusal(target, bot)
+    refusal = await asyncio.to_thread(_target_refusal, target, bot)
     if refusal:
         return _error("refused", refusal)
     task = short_task_ref(task_id)
