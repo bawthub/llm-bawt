@@ -314,7 +314,8 @@ def _real_native_worker(store, monkeypatch, stream):
     ctx.loop = SimpleNamespace(call_soon_threadsafe=lambda fn, value: fn(value))
     chunks, events = [], []
     ctx.chunk_queue = SimpleNamespace(put_nowait=chunks.append)
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: chunks.append(value))
+    # To the queue it is given: a late worker of another test ends into its own.
+    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.put_nowait(value))
     monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", lambda self, event: events.append(event))
     return TurnStreamWorker(ctx), ctx, owner, chunks, events
 
