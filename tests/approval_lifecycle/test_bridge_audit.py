@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from test_task861 import store, client  # noqa: F401 — isolated SQLite/API fixtures
-from tests.test_approval_bridge_gate import _bridge
+from tests.test_approval_bridge_gate import _bridge, _publish_with
 from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge as backend_module
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 
 
@@ -25,9 +26,9 @@ def event_from_gate(*, command="dd of=/dev/sda token=DO_NOT_LOG"):
             tool_use_id=kw.get("tool_use_id"), tool_arguments=kw.get("tool_arguments"),
             provider="claude-code", raw=kw.get("extra_raw", {}),
         ))
-    bridge._publish_event = publish
+    _publish_with(bridge, publish)
     args = ("Bash", {"command": command, "secret": "DO_NOT_LOG"})
-    asyncio.run(bridge._evaluate_tool_gate_hook(*args, "tool-1", "req-1", "session-1", [0]))
+    asyncio.run(bridge.approvals.evaluate(*args, "tool-1", "req-1", "session-1", [0]))
     return events[0]
 
 
@@ -113,7 +114,8 @@ def test_reload_publication_not_installation(client, monkeypatch, recipients):
     publish = AsyncMock(return_value=recipients)
     if recipients == "failure":
         publish.side_effect = RuntimeError("offline")
-    monkeypatch.setattr(routes, "_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
     body = client.post("/v1/admin/reload-tool-approval-policies").json()
     assert body["published"] is isinstance(recipients, int)
     assert body["bridge_installed"] == "unknown" and body["status"] != "reloaded"
@@ -134,26 +136,26 @@ def test_grant_consumption_audit_and_transport_outage():
     from tests.test_approval_bridge_gate import _grant, _continuation
     bridge = _bridge()
     arguments = {"command": "rm -rf /home/x"}
-    decision = bridge._decide_approval("Bash", arguments)
+    decision = bridge.approvals.decide("Bash", arguments)
     _grant(bridge, decision.grant_key)
     events = []
-    bridge._publish_event = lambda *a, **kw: events.append(kw)
-    assert asyncio.run(bridge._evaluate_tool_gate_hook(
+    _publish_with(bridge, lambda *a, **kw: events.append(kw))
+    assert asyncio.run(bridge.approvals.evaluate(
         "Bash", arguments, "retry-tool", _continuation(), "s", [0])) == {}
     audits = [e["extra_raw"] for e in events if e["kind"] == AgentEventKind.APPROVAL_DECISION]
     assert [a["outcome"] for a in audits] == ["require_approval", "grant_allowed"]
     assert all(a["invocation_hash"] == decision.grant_key for a in audits)
     def offline(*a, **kw):
         raise RuntimeError("offline")
-    bridge._publish_event = offline
-    assert asyncio.run(bridge._evaluate_tool_gate_hook(
+    _publish_with(bridge, offline)
+    assert asyncio.run(bridge.approvals.evaluate(
         "Bash", {"command": "ls"}, "tool", "r", "s", [0])) == {}
-    result = asyncio.run(bridge._evaluate_tool_gate_hook(
+    result = asyncio.run(bridge.approvals.evaluate(
         "Bash", {"command": "dd of=/dev/sda"}, "tool", "r", "s", [0]))
     assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-    bridge._approval_fail_closed, bridge._policy_fetch_ok = True, False
-    bridge._publish_event = lambda *a, **kw: events.append(kw)
-    asyncio.run(bridge._evaluate_tool_gate_hook("Bash", {}, "tool", "r", "s", [0]))
+    bridge.approvals.fail_closed, bridge.approvals.fetch_ok = True, False
+    _publish_with(bridge, lambda *a, **kw: events.append(kw))
+    asyncio.run(bridge.approvals.evaluate("Bash", {}, "tool", "r", "s", [0]))
     assert events[-1]["extra_raw"]["outcome"] == "policy_unavailable"
 
 

@@ -14,6 +14,7 @@ import pytest
 
 from llm_bawt.agent_backends import agent_bridge
 from llm_bawt.service import api
+from tests.service_stub import ServiceStub
 
 
 class _Subscriber:
@@ -38,7 +39,7 @@ def _restore_global():
 async def test_failed_setup_unpublishes_stops_drain_and_closes():
     sub = _Subscriber()
     drain = asyncio.create_task(asyncio.sleep(3600))
-    service = SimpleNamespace(_redis_subscriber=sub, _tool_persist_task=drain)
+    service = ServiceStub(_redis_subscriber=sub, _tool_persist_task=drain)
     agent_bridge.set_agent_subscriber(sub)
 
     await api.abandon_redis_subscriber(service, sub)
@@ -53,7 +54,7 @@ async def test_failed_setup_unpublishes_stops_drain_and_closes():
 @pytest.mark.asyncio
 async def test_failure_before_publication_still_closes_and_leaves_others_alone():
     sub, other = _Subscriber(), _Subscriber()
-    service = SimpleNamespace(_redis_subscriber=other)
+    service = ServiceStub(_redis_subscriber=other)
     agent_bridge.set_agent_subscriber(other)
 
     await api.abandon_redis_subscriber(service, sub)
@@ -66,7 +67,7 @@ async def test_failure_before_publication_still_closes_and_leaves_others_alone()
 @pytest.mark.asyncio
 async def test_a_failing_close_is_logged_not_raised():
     sub = _Subscriber(close_raises=True)
-    service = SimpleNamespace(_redis_subscriber=sub)
+    service = ServiceStub(_redis_subscriber=sub)
     agent_bridge.set_agent_subscriber(sub)
 
     await api.abandon_redis_subscriber(service, sub)

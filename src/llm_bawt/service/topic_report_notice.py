@@ -11,7 +11,7 @@ import logging
 
 from sqlalchemy import text
 
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from .first_run import OFFERS, offer_in
 

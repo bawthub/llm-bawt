@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.service.routes.turn_logs import _turn_workers
-from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.worker_lifecycle_store import WorkerLifecycleRecord

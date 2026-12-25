@@ -8,7 +8,7 @@ import time
 
 
 from ..system_events import SystemEventEmitter
-from .commit_wake import BACKSTOP_SECONDS, wait_for_wake
+from ..utils.commit_wake import BACKSTOP_SECONDS, wait_for_wake
 from ..redis_clients import connect
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ async def run_system_event_outbox(
     worker thread. Redis timeouts bound how long a locked batch holds a DB slot.
     """
     client = connect(redis_url)
-    from .runtime_health import this_loop
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
     wake = hub.subscribe() if hub is not None else None

@@ -335,7 +335,7 @@ def test_compaction_resumes_after_proxy_recovery():
 
 def test_legacy_proxy_path_drops_waiting():
     harness = _ProxyHarness()
-    harness.publish_proxy_status("req_1", {"state": "waiting"})
-    harness.publish_proxy_status("req_1", {"state": "stalled", "message": "x"})
+    harness.proxy.publish_status("req_1", {"state": "waiting"})
+    harness.proxy.publish_status("req_1", {"state": "stalled", "message": "x"})
 
     assert [e["extra_raw"]["upstream_status"]["state"] for e in harness.events] == ["stalled"]

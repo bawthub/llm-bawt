@@ -135,13 +135,13 @@ class ClaudeStreamMixin:
 
     def _uses_claude_oauth_gateway(self) -> bool:
         """Keep standalone env/file credentials on the legacy direct path."""
-        return bool(self._proxy_base_url and os.environ.get("LLM_BAWT_API_URL"))
+        return bool(self.proxy.base_url and os.environ.get("LLM_BAWT_API_URL"))
 
     def _oauth_gateway_base_url(self, route: NativeAuthRoute) -> str | None:
         """The gateway URL when this bridge runs one and ``route`` may use it."""
         if route.oauth_gateway_eligible and self._uses_claude_oauth_gateway():
             # TASK-3033: a later Claude account has its own gateway path.
-            return f"{self._proxy_base_url}/claude-oauth{getattr(route, 'gateway_suffix', '')}"
+            return f"{self.proxy.base_url}/claude-oauth{getattr(route, 'gateway_suffix', '')}"
         return None
 
     def _build_sdk_env(
@@ -228,7 +228,7 @@ class ClaudeStreamMixin:
         # travel in the env (TASK-3975).
         sdk_env.update(hook_prompts_env(HOOK_PROMPT_KEYS))
         if use_proxy:
-            sdk_env["ANTHROPIC_BASE_URL"] = self._proxy_base_url  # type: ignore[assignment]
+            sdk_env["ANTHROPIC_BASE_URL"] = self.proxy.base_url  # type: ignore[assignment]
             # The SDK still requires *some* auth token to send; the
             # proxy ignores it. Use a sentinel that obviously isn't
             # a real Anthropic key so logs don't confuse anyone.
@@ -294,7 +294,7 @@ class ClaudeStreamMixin:
             logger.debug(
                 "Routing turn through proxy: model=%s base=%s "
                 "subagent_model=%s",
-                model, self._proxy_base_url, effective_subagent_model,
+                model, self.proxy.base_url, effective_subagent_model,
             )
         else:
             # Native Anthropic: the endpoint's access path picks the credential
@@ -369,11 +369,11 @@ class ClaudeStreamMixin:
         # TASK-3162: route the browser through the local proxy so the run's
         # Playwright session is closed at teardown (the CLI never closes it).
         playwright = mcp_servers.get("playwright")
-        if run_id and self._proxy_base_url and isinstance(playwright, dict) and playwright.get("url"):
+        if run_id and self.proxy.base_url and isinstance(playwright, dict) and playwright.get("url"):
             from .proxy import browser_sessions
 
             browser_sessions.configure(str(playwright["url"]))
-            playwright["url"] = browser_sessions.run_url(self._proxy_base_url, run_id)
+            playwright["url"] = browser_sessions.run_url(self.proxy.base_url, run_id)
         bawthub = mcp_servers.get("bawthub")
         if (model.startswith("local/") and isinstance(bawthub, dict)
                 and bawthub.get("type") == "http"):

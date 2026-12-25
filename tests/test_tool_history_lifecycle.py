@@ -7,7 +7,7 @@ from sqlmodel import SQLModel, Session, create_engine
 
 from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.routes import turn_logs as routes
-from llm_bawt.service.tool_call_store import ToolCallRecord
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
 
 
 @pytest.mark.parametrize("ended", [False, True])

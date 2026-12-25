@@ -90,7 +90,7 @@ def current_generation() -> int:
 
 
 def derive_for_generation(generation: int) -> str:
-    from .providers import crypto  # noqa: PLC0415 - loads the root on demand
+    from ..providers import crypto  # noqa: PLC0415 - loads the root on demand
 
     generation = validate_generation(generation)
     label = LABEL if generation == 0 else f"{LABEL}/generation/{generation}"

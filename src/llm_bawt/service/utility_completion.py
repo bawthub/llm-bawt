@@ -134,7 +134,7 @@ def _complete_utility(
     else:
         job = f"{caller}_completion".replace("-", "_")
     if not requested_model:
-        from .maintenance_health import record_unconfigured
+        from .health.maintenance import record_unconfigured
         record_unconfigured(job, "maintenance_model", fallback=False)
         raise HTTPException(status_code=503, detail="No maintenance model configured")
     client, model_alias = service._get_background_client(
@@ -150,7 +150,7 @@ def _complete_utility(
             validate_model_budget(request, service.config, model_alias)
         except BudgetUnavailable as error:
             # A configuration fault, not a bad request: fail visibly (TASK-1795).
-            from .maintenance_health import maintenance_health
+            from .health.maintenance import maintenance_health
             maintenance_health().record_failure(
                 job, "budget_unavailable", f"no model budget for {model_alias}: {error}",
                 model=model_alias, provider=None, credential=None)
@@ -208,7 +208,7 @@ def _complete_utility(
     except Exception as error:
         if timeout_seconds is not None:
             from .maintenance_fallback import PrimaryDown
-            from .maintenance_health import safe_detail
+            from .health.maintenance import safe_detail
             if isinstance(error, PrimaryDown):
                 raise HTTPException(status_code=503, detail=PRIMARY_DOWN_DETAIL) from None
             log.warning("Bounded utility completion failed (%s)", safe_detail(error))

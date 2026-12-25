@@ -4,7 +4,7 @@ The recipient of a bot message needs to know whether its final response
 reaches the sender. A waited delivery returns that response to the sender's
 tool call; an async delivery does not, so an answer must be sent back with
 ``bots_send_message``. Each note is a prompt-registry key resolved per
-delivery (:mod:`llm_bawt.prompt_text`), so it is visible and editable in
+delivery (:mod:`llm_bawt.prompts.text`), so it is visible and editable in
 BawtHub's Prompt Registry.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _sender_is_inactive(sender_bot_id: str) -> bool:
 
 def resolve_reply_channel_note(reply_mode: str, *, sender_bot_id: str, target_bot_id: str | None) -> str:
     """Return the live reply-channel note for ``reply_mode``."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(_KEY_BY_MODE[reply_mode], target_bot_id, {"sender_bot_id": sender_bot_id})
 
@@ -96,11 +96,8 @@ def request_reply_channel_note(service: Any, request: Any) -> str | None:
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:
         return None
-    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
-    if store is None:
-        return None
     try:
-        return delivery_reply_channel_note(store.get(delivery_id))
+        return delivery_reply_channel_note(service.dispatcher.store.get(delivery_id))
     except Exception as error:  # the note is advisory; it must never fail the turn
         logger.warning("reply-channel note for delivery %s unavailable: %s", delivery_id, error)
         return None

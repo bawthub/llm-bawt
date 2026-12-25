@@ -17,7 +17,7 @@ from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
 from ..openrouter_models import job_effort
-from ..prompt_text import system_message
+from ..prompts.text import system_message
 from ..tools.formats.dsml import (
     START_RE as DSML_START_RE,
     held_suffix_start as dsml_held_suffix_start,
@@ -42,7 +42,7 @@ class _ConnectReportingTransport(httpx.HTTPTransport):
         try:
             return super().handle_request(request)
         except httpx.ConnectError as error:
-            from ..service.providers.ollama import report_unreachable
+            from ..providers.ollama import report_unreachable
 
             try:
                 report_unreachable(self._base_url, error)
@@ -107,7 +107,7 @@ class OpenAIClient(LLMClient):
 
     def _get_api_key(self) -> str | None:
         """The encrypted OpenAI connection, without deployment env fallback."""
-        from ..service.providers.api_key import resolve_api_key
+        from ..providers.api_key import resolve_api_key
 
         return resolve_api_key(self.config, "openai-api")
 

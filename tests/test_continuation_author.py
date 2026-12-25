@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_bawt.approval_policies import REQ_RESPONDED
+from llm_bawt.approvals.models import REQ_RESPONDED
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.approval_continuations import dispatch_mcp_result_continuation
 from llm_bawt.service.inter_bot_claims import continuation_author, validate_inter_bot_claim

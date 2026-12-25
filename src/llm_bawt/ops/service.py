@@ -194,7 +194,7 @@ class OpsService:
         """The ops process creates cards; admission-only callers never fall back."""
         if self.admission_only:
             return self.preparer.request_invocation(envelope)
-        from ..approval_policies import ApprovalDuplicatePending, ApprovalPersistError
+        from ..approvals.models import ApprovalDuplicatePending, ApprovalPersistError
         from .approval_request import request_invocation
         from .invocation_attestation import AttestationError
 

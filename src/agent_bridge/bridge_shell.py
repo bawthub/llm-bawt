@@ -67,6 +67,8 @@ class BridgeShell:
 
     _command_task: asyncio.Task | None = None
     _command_ready = False
+    #: The one shutdown in progress, for a bridge that shares it between callers.
+    _stopping: asyncio.Future | None = None
     _house_slot: HouseSlot | None = None
 
     # ----- What a bridge adds ---------------------------------------------
@@ -98,7 +100,7 @@ class BridgeShell:
         return bool(
             self._command_ready
             and task is not None and not task.done()
-            and not getattr(self, "_stopping", None)
+            and self._stopping is None
         )
 
     async def start(self) -> None:

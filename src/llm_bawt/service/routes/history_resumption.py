@@ -9,10 +9,10 @@ def hydrate_resumptions_for_page(service, bot_id: str, messages: list[dict],
     if not any(m.get("id") and m.get("role") == "user" for m in messages):
         return {}
     try:
-        from ...media.assets import _build_engine
+        from ...utils.db import get_shared_engine
         from ..session_resumption import for_messages
 
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return {}
         return for_messages(engine, bot_id=bot_id, messages=messages, user_id=user_id)

@@ -173,7 +173,7 @@ def test_nested_store_factory_does_not_deadlock(monkeypatch) -> None:
 def test_memory_client_cache_is_single_flight_and_keeps_user_dimension(
     monkeypatch,
 ) -> None:
-    from llm_bawt.mcp_server import client as client_module
+    from llm_bawt.memory import client as client_module
 
     constructed: list[tuple[str, str | None]] = []
     constructed_lock = threading.Lock()
@@ -213,7 +213,7 @@ def test_memory_client_cache_is_single_flight_and_keeps_user_dimension(
 def test_memory_storage_caches_are_instance_owned_and_single_flight(
     monkeypatch,
 ) -> None:
-    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.memory import storage as storage_module
     from llm_bawt.memory import postgresql
 
     backend_builds: list[str] = []

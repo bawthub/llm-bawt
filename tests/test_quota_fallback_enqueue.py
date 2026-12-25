@@ -54,7 +54,7 @@ def _ctx(code="usage_exhausted", status="error", harness="codex", row=None, tool
     disp = _Dispatcher()
     row = row or _row(status, backend=harness, code=code)
     turns = SimpleNamespace(get_turn=lambda _id: row)
-    svc = SimpleNamespace(_inter_bot_dispatcher=disp, _turn_log_store=turns,
+    svc = SimpleNamespace(dispatcher=disp, _turn_log_store=turns,
                           config=SimpleNamespace(ensure_model_catalog=_Catalog))
     return turn_context(
         svc=svc, llm_bawt=SimpleNamespace(bot=SimpleNamespace(harness=harness)), bot_id="b1", user_id="u1", turn_log_id="t1", terminal_error_code=code,
@@ -169,7 +169,7 @@ def test_fallback_session_key_is_isolated():
 
 def _svc(record):
     store = SimpleNamespace(get=lambda _id: record)
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+    return SimpleNamespace(dispatcher=SimpleNamespace(store=store))
 
 
 def test_fallback_record_selection():

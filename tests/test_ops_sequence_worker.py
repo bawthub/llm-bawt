@@ -234,7 +234,7 @@ def test_reconciliation_retains_ledger_and_never_replays(tmp_path, monkeypatch, 
 
 def test_queued_failure_has_a_full_parent_ledger_and_terminal_callback(tmp_path):
     from llm_bawt.service.approval_continuations import _terminal_ops_result
-    from llm_bawt.approval_policies import KIND_MCP
+    from llm_bawt.approvals.models import KIND_MCP
     from llm_bawt.ops.service import OpsService
     from tests.test_ops_service import FakeExecutor
 
@@ -291,7 +291,7 @@ def test_one_terminal_callback_preserves_all_six_steps_after_service_recreation(
     sequence.read_ledger(ledger)
     store = approval_store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "accepted"})
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))

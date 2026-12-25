@@ -103,7 +103,7 @@ class CancelNoticePump(NoticePump):
 
     def _decide(self, candidate: dict[str, Any]) -> DeliveryRecord | bool:
         """Stamp one row and notify its sender, in one transaction."""
-        from .turn_admission import lock_target  # turn_admission imports the delivery store
+        from ..utils.bot_lock import lock_target  # turn_admission imports the delivery store
 
         with self.engine.begin() as conn:
             for bot_id in sorted({candidate["target_bot_id"], candidate["sender_bot_id"]}):
@@ -160,6 +160,6 @@ def excerpt(message: str | None) -> str:
 
 def notice_text(bot_id: str, variables: dict[str, Any], *, started: bool = False) -> str:
     """The live sender notice."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(STARTED_PROMPT_KEY if started else PROMPT_KEY, bot_id, variables)

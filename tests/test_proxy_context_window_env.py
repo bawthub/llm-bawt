@@ -21,10 +21,11 @@ from claude_code_bridge.context_env import (
 )
 from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
+from tests.claude_bridge_parts import proxy_runs
 
 
 class _Harness(ClaudeStreamMixin):
-    _proxy_base_url = "http://127.0.0.1:12345"
+    proxy = proxy_runs("http://127.0.0.1:12345")
 
 
 def _env(

@@ -66,7 +66,7 @@ def test_refuses_without_valid_turn(client, headers):
 
 
 def test_association_lookup_reaches_only_the_internal_resolve_route(client, monkeypatch):
-    monkeypatch.setattr(bawthub_relay, "_INTERNAL_URL", "http://hub.test:3002")
+    monkeypatch.setattr(bawthub_relay, "internal_url", lambda: "http://hub.test:3002")
     body = {"triggerMessageIds": ["m1"]}
     res = client.post("/v1/bawthub/task-associations/resolve?x=1", json=body,
                       headers={"X-LLM-Bawt-Task-Turn-Context": "good", "X-Agent-Bot-Id": "otherbot",

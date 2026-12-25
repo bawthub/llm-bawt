@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service import scheduler
-from llm_bawt.service.prompt_schedule_management import schedule_identifier, wakeup_create_key
+from llm_bawt.service.scheduled_prompts.management import schedule_identifier, wakeup_create_key
 from llm_bawt.service.scheduler import JobStatus, JobType
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
@@ -132,7 +132,8 @@ def test_the_previous_release_can_read_every_job_this_one_keeps(existing, monkey
     monkeypatch.setattr(scheduler, "RuntimeSettingsResolver",
                         lambda config: SimpleNamespace(resolve=lambda _key, fallback=None: fallback))
     scheduler.init_default_jobs(existing, SimpleNamespace(
-        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60))
+        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
+        THREADS_AUTO_ARCHIVE_DAYS=30))
     kept = {job_type for job_type, in _rows(existing, "SELECT job_type::text FROM scheduled_jobs")}
     assert "HISTORY_SUMMARIZATION" in kept and kept <= known
 

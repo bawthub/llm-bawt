@@ -18,15 +18,15 @@ from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidId
 from ..sessions.persistence import is_private_session
 from ..utils.bot_partition import sanitize_table_name
 from .owned_thread import run_in_thread
-from ..delivery.turn_admission import lock_target
+from ..utils.bot_lock import lock_target
 from ..statuses import TURN_STOPPED, TURN_SUCCEEDED
 
 
 class MaintenanceQueue:
     def __init__(self, service, *, dispatcher=None):
         self.service = service
-        self.dispatcher = dispatcher or getattr(service, "_inter_bot_dispatcher", None)
-        self.store = self.dispatcher.store if self.dispatcher else None
+        self.dispatcher = dispatcher or service.dispatcher
+        self.store = self.dispatcher.store
 
     async def enqueue_user(self, request, turn):
         """Called before ended-at validation so an HTTP retry reattaches safely."""

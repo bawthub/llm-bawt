@@ -88,7 +88,7 @@ def test_harness_only_durable_bot_is_queued_and_announced(monkeypatch, row_statu
     dispatcher = SimpleNamespace(wake=Mock(), announce_admitted=Mock(),
                                  store=SimpleNamespace(get=Mock(return_value=row)))
     decision = admit_ordinary_agent_turn(
-        SimpleNamespace(_inter_bot_dispatcher=dispatcher),
+        SimpleNamespace(dispatcher=dispatcher),
         SimpleNamespace(agent_backend=None, harness="codex"), _request(),
         is_agent_backend=True, admission_claim=None, bot_id="caid", user_id="operator",
         user_prompt="hello", trigger_message_id=MSG,
@@ -217,7 +217,7 @@ def _botchat(monkeypatch, *, stream=False, **store_kw):
     service = SimpleNamespace(
         chat_completion=AsyncMock(return_value=dict(QUEUED)),
         chat_completion_stream=stream_receipt,
-        _inter_bot_dispatcher=SimpleNamespace(store=deliveries), _turn_log_store=turns,
+        dispatcher=SimpleNamespace(store=deliveries), _turn_log_store=turns,
     )
     monkeypatch.setattr(botchat, "get_service", lambda: service)
     app = FastAPI()

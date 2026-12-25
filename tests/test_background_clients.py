@@ -17,7 +17,7 @@ from llm_bawt.model_catalog import (
 )
 from llm_bawt.models.message import Message
 from llm_bawt.service import background_clients as bc
-from llm_bawt.service import maintenance_health as mh
+from llm_bawt.service.health import maintenance as mh
 
 # (access path key, vendor, protocol, auth, engine_kind, base_url)
 PATHS = [
@@ -122,7 +122,7 @@ def test_xai_chat_utility_uses_chat_completions_without_reasoning_effort():
     svc._bg_client_cache, svc._bg_client_lock = {}, threading.Lock()
     svc._maintenance_reasoning_effort = lambda: "high"
 
-    with patch("llm_bawt.service.providers.registry.access_path_adapter",
+    with patch("llm_bawt.providers.registry.access_path_adapter",
                return_value=_adapter("xk", "xai")), \
          patch("llm_bawt.clients.openai_client.OpenAI", return_value=sdk), \
          patch("openai.OpenAI", return_value=sdk), \
@@ -155,7 +155,7 @@ def test_no_auth_chat_endpoint_never_gets_the_platform_openai_key():
     cfg = _config(_catalog(paths=[
         ("local-oai", "local", "chat-completions", "none", None, "http://l.example:2/v1")]))
     model_def = bc.resolve_background_model(cfg, "m-local-oai")
-    with patch("llm_bawt.service.providers.api_key.resolve_api_key",
+    with patch("llm_bawt.providers.api_key.resolve_api_key",
                return_value="sk-platform-openai") as platform, \
          patch("llm_bawt.clients.openai_client.OpenAI") as sdk:
         bc.build_background_client(cfg, model_def, "x")
@@ -181,7 +181,7 @@ def _adapter(key="sk-test", pid="prov"):
 def test_anthropic_api_key_comes_from_the_access_path_owner():
     cfg = _config(_catalog())
     model_def = bc.resolve_background_model(cfg, "m-anthropic-api")
-    with patch("llm_bawt.service.providers.registry.access_path_adapter",
+    with patch("llm_bawt.providers.registry.access_path_adapter",
                return_value=_adapter()) as owner, \
          patch("llm_bawt.clients.anthropic_messages_client.Anthropic") as sdk:
         client, kind = bc.build_background_client(cfg, model_def, "m-anthropic-api")
@@ -194,7 +194,7 @@ def test_anthropic_api_key_comes_from_the_access_path_owner():
 def test_api_key_path_without_a_connected_key_is_rejected_visibly():
     cfg = _config(_catalog())
     model_def = bc.resolve_background_model(cfg, "m-openrouter-anthropic")
-    with patch("llm_bawt.service.providers.registry.access_path_adapter",
+    with patch("llm_bawt.providers.registry.access_path_adapter",
                return_value=_adapter(key=None)), \
          pytest.raises(bc.UnsupportedBackgroundModel, match="no connected API key"):
         bc.build_background_client(cfg, model_def, "x")
@@ -391,9 +391,9 @@ def test_spending_limit_falls_back_to_a_non_xai_backup_end_to_end(monkeypatch, b
     svc.config.TEMPERATURE = 0.5
     svc.config.get_model_max_tokens = lambda alias: 100
     svc._bg_client_cache, svc._bg_client_lock = {}, threading.Lock()
-    with patch("llm_bawt.service.providers.registry.access_path_adapter",
+    with patch("llm_bawt.providers.registry.access_path_adapter",
                side_effect=lambda cfg, key: owners.get(key)), \
-         patch("llm_bawt.service.providers.base.CredentialStore") as store, \
+         patch("llm_bawt.providers.base.CredentialStore") as store, \
          patch("llm_bawt.clients.openai_client.OpenAIClient", chat), \
          patch("llm_bawt.clients.anthropic_messages_client.Anthropic", return_value=sdk):
         store.return_value.load.return_value = None

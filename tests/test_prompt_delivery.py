@@ -21,14 +21,15 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.delivery.prompt_capabilities import resolve_prompt_target
-from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
-from llm_bawt.service.prompt_delivery_state import receipt
-from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
-from llm_bawt.service.prompt_timing import PromptTiming
+from llm_bawt.service.scheduled_prompts.delivery import CARD_CURRENT, PromptDeliveryWorker
+from llm_bawt.service.scheduled_prompts.delivery_state import receipt
+from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from llm_bawt.utils.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
 from tests.turn_fakes import finished_turn
+from tests.service_stub import ServiceStub
 
 NOW = datetime.now(timezone.utc)
 BOT = "disposable-schedule-bot"
@@ -139,9 +140,9 @@ def rig(tmp_path, monkeypatch):
                      {"bot": BOT, "owner": OWNER})
     delivery = LocalDeliveryStore(engine)
     turns = {}
-    service = SimpleNamespace(config=config, _turn_log_store=SimpleNamespace(get_turn=turns.get))
+    service = ServiceStub(config=config, _turn_log_store=SimpleNamespace(get_turn=turns.get))
     dispatcher = SimpleNamespace(store=delivery, _emit=AsyncMock(), wake=lambda target: None)
-    service._inter_bot_dispatcher = dispatcher
+    service.dispatcher = dispatcher
     worker = PromptDeliveryWorker(engine, service)
     yield SimpleNamespace(engine=engine, bot=bot, catalog=catalog, service=service,
                           worker=worker, dispatcher=dispatcher, delivery=delivery, turns=turns)
@@ -180,7 +181,7 @@ def test_scheduled_task_identity_survives_snapshot_and_enqueue(rig):
 @pytest.mark.parametrize("reason", ["Skipped: TASK-9 is completed", None])
 def test_stale_wakeup_skips_at_fire_time_with_its_reason(rig, monkeypatch, reason):
     """TASK-2056: the sweep reads task state outside the locks and skips stale wake-ups."""
-    from llm_bawt.service import prompt_delivery
+    from llm_bawt.service.scheduled_prompts import delivery as prompt_delivery
 
     seen = []
 
@@ -342,7 +343,7 @@ def test_failed_user_schedule_sends_no_wakeup_notice(rig):
 def test_failure_before_enqueue_notifies(rig, monkeypatch):
     """A wake-up that fails during preparation is reported the same way."""
     import llm_bawt.bots as bots
-    from llm_bawt.service import prompt_delivery
+    from llm_bawt.service.scheduled_prompts import delivery as prompt_delivery
 
     monkeypatch.setattr(prompt_delivery, "wakeup_stale_reason", lambda *a: None)
     _, run = reserve(rig, once=True, creator=BOT, task="TASK-9")
@@ -819,7 +820,7 @@ def test_missing_persisted_receipt_is_unknown_not_recreated(rig):
 
 def test_prompt_seed_only_reads_automation_owner_instance(rig):
     from unittest.mock import Mock
-    from llm_bawt.service.prompt_execution import build_prompt_seed
+    from llm_bawt.service.scheduled_prompts.execution import build_prompt_seed
     from llm_bawt.models.message import Message
 
     load = Mock()
@@ -858,7 +859,8 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     from llm_bawt.service.background_service import BackgroundService
     from llm_bawt.service.schemas import ChatCompletionRequest
     import llm_bawt.service.chat_streaming as streaming
-    from llm_bawt.service import prompt_execution, stream_execution_selection
+    from llm_bawt.service.scheduled_prompts import execution as prompt_execution
+    from llm_bawt.service import stream_execution_selection
     from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 
     install_fake_ending(monkeypatch)
@@ -871,7 +873,7 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     payload["inter_bot_claim_token"] = "claim-test"
     service = BackgroundService.__new__(BackgroundService)
     service.config = rig.service.config
-    service._inter_bot_dispatcher = rig.dispatcher
+    service.dispatcher = rig.dispatcher
     service._turn_log_store = FakeTurnStore(get_turn=rig.turns.get)
     service._resolve_request_model = Mock(side_effect=AssertionError("Personal model resolver used"))
     service._get_llm_bawt = Mock(side_effect=AssertionError("Personal cached instance used"))
@@ -888,7 +890,7 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     )
     monkeypatch.setattr(stream_execution_selection, "create_prompt_instance", lambda svc, req: (req.model, isolated))
     monkeypatch.setattr(prompt_execution, "build_prompt_seed", lambda *a: [])
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", lambda *a, **kw: None)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", lambda *a, **kw: None)
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_task_turn_context", lambda **kw: "test-context")
     monkeypatch.setattr(streaming, "ToolEventCoordinator", lambda engine: None)
@@ -938,7 +940,7 @@ def test_bare_delivery_success_is_not_inference_success(rig):
 
 def test_prompt_instance_uses_override_without_personal_model_or_client_mutation(rig, monkeypatch):
     from llm_bawt.clients.agent_backend_client import AgentBackendClient
-    from llm_bawt.service.prompt_execution import PromptLLMBawt, create_prompt_instance
+    from llm_bawt.service.scheduled_prompts.execution import PromptLLMBawt, create_prompt_instance
     from llm_bawt.service.schemas import ChatCompletionRequest
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
     import llm_bawt.core.initialization as initialization
@@ -976,7 +978,9 @@ def test_prompt_instance_uses_override_without_personal_model_or_client_mutation
     assert instance.config is not config
     assert rig.service._session_model_overrides == {(BOT, OWNER): "personal-model"}
     assert rig.bot.default_model == "first" and rig.bot.endpoint_id == 1
-    binding = BridgeSessionResetMixin()._bind_agent_thread(instance, request)
+    binder = BridgeSessionResetMixin()
+    binder._turn_log_store = None
+    binding = binder._bind_agent_thread(instance, request)
     assert binding["explicit_thread"] and binding["thread_session_id"] == "automation"
     assert binding["thread_resume_id"] == "sdk-automation"
     assert "thread_session_id" not in instance.client._bot_config
@@ -985,7 +989,7 @@ def test_prompt_instance_uses_override_without_personal_model_or_client_mutation
 def test_automation_history_excludes_global_summaries_and_fails_closed():
     from unittest.mock import Mock
     from llm_bawt.models.message import Message
-    from llm_bawt.service.prompt_execution import PromptHistoryManager
+    from llm_bawt.service.scheduled_prompts.execution import PromptHistoryManager
     history = PromptHistoryManager.__new__(PromptHistoryManager)
     loader = Mock(return_value=[
         Message(role="summary", content="Personal secret", session_id="personal"),

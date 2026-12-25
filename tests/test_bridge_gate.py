@@ -251,7 +251,7 @@ def test_mixed_traffic_does_not_recommend_enforcing():
 def test_collect_includes_gate_rows(monkeypatch):
     from types import SimpleNamespace
 
-    from llm_bawt.service import health_checks
+    from llm_bawt.service.health import checks as health_checks
 
     monkeypatch.setattr(health_checks, "check_database", lambda _: {"name": "database", "status": "ok"})
     monkeypatch.setattr(health_checks, "check_redis", lambda _: {"name": "redis", "status": "ok"})
@@ -322,7 +322,7 @@ def test_export_failure_never_raises(tmp_path):
 def test_derived_token_follows_the_root(monkeypatch):
     from cryptography.fernet import Fernet
 
-    from llm_bawt.service.providers import crypto
+    from llm_bawt.providers import crypto
 
     keys = iter([Fernet.generate_key(), Fernet.generate_key()])
     monkeypatch.setattr(crypto, "_load_or_create_key", lambda **_: next(keys))
@@ -414,7 +414,7 @@ def test_vault_password_route_opens_only_for_the_vault_token(monkeypatch):
 
 def test_generic_token_broker_never_serves_the_vault_password(monkeypatch):
     """Codex: /v1/providers/vaultwarden/token must not bypass the vault gate."""
-    from llm_bawt.service.providers.vaultwarden import VaultwardenAdapter
+    from llm_bawt.providers.vaultwarden import VaultwardenAdapter
     from llm_bawt.service.routes import providers
 
     password = "v" * 9  # synthetic

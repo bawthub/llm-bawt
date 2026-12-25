@@ -21,7 +21,7 @@ def test_approved_continuation_carries_all_original_arguments():
 
 
 def test_all_continuation_guidance_resolves_from_registry_at_call_time(monkeypatch):
-    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
     keys = {"approvals.approved_guidance", "approvals.denied_guidance",
             "approvals.responded_guidance", "approvals.no_response_guidance",
@@ -36,7 +36,7 @@ def test_all_continuation_guidance_resolves_from_registry_at_call_time(monkeypat
             message = "{message}" if key == "approvals.responded_guidance" else ""
             return SimpleNamespace(body=f"registry:{key}:{{shown}}:{message}\n{{tool_name}}")
 
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: Resolver())
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: Resolver())
     assert build_continuation_prompt(True, "call", "Bash", bot_id="test-bot").startswith("registry:approvals.approved_guidance:call:\n")
     assert build_continuation_prompt(False, "call", "Bash", bot_id="test-bot").startswith("registry:approvals.denied_guidance:call:\n")
     assert build_respond_prompt("ok", "call", "Bash", bot_id="test-bot").startswith("registry:approvals.responded_guidance:call:ok\n")
@@ -45,7 +45,7 @@ def test_all_continuation_guidance_resolves_from_registry_at_call_time(monkeypat
 
 def _saved_guidance(monkeypatch, body):
     resolver = SimpleNamespace(resolve=lambda key, **scope: SimpleNamespace(body=body))
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
 
 
 @pytest.mark.parametrize("approved", [True, False])

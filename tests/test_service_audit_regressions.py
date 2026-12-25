@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.health_checks import DEGRADED, DOWN, check_ops_queue
+from llm_bawt.service.health.checks import DEGRADED, DOWN, check_ops_queue
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.service.tasks import Task, TaskType
@@ -91,14 +91,15 @@ def test_catalog_reload_rebuilds_same_background_endpoint(monkeypatch, reload_du
 
 
 def test_reload_route_uses_catalog_invalidation(monkeypatch):
+    from llm_bawt.service import model_catalog_reload
     from llm_bawt.service.routes import models
     svc = _make_service()
     svc.invalidate_model_catalog = Mock(return_value=3)
     svc._load_available_models = Mock()
-    monkeypatch.setattr(models, "get_service", lambda: svc)
-    monkeypatch.setattr("llm_bawt.service.dependencies.get_model_catalog_engine", lambda _: object())
-    monkeypatch.setattr("llm_bawt.memory.model_catalog_migration.ensure_model_catalog", lambda _: None)
-    monkeypatch.setattr("llm_bawt.model_catalog.ModelCatalogStore", lambda _: SimpleNamespace(load=lambda: []))
+    monkeypatch.setattr(model_catalog_reload, "get_service", lambda: svc)
+    monkeypatch.setattr("llm_bawt.service.model_catalog_reload.get_model_catalog_engine", lambda _: object())
+    monkeypatch.setattr("llm_bawt.service.model_catalog_reload.ensure_model_catalog", lambda _: None)
+    monkeypatch.setattr("llm_bawt.service.model_catalog_reload.ModelCatalogStore", lambda _: SimpleNamespace(load=lambda: []))
     assert models.reload_models_catalog()["cleared_instances"] == 3
     svc.invalidate_model_catalog.assert_called_once_with()
 
@@ -165,7 +166,7 @@ def test_retained_reset_carries_timeout_fallback_into_seed(monkeypatch, summariz
     service = service_with({})
     service._maybe_summarize_on_new = Mock(return_value=summarized)
     seed = Mock(return_value={"messages": []})
-    monkeypatch.setattr("llm_bawt.service.routes.history.build_context_seed", seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", seed)
     result = NewSessionExecution.prepare_agent(
         service, llm, SimpleNamespace(inter_bot_session_policy="reset_retain_history", inter_bot_seed_session_id="old"),
         bot_id="fixture", user_prompt="task", model_alias="m", thread_binding={"thread_session_id": "new"},

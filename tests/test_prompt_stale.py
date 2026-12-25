@@ -13,7 +13,7 @@ from llm_bawt.service.job_parameters import IdleContextResetParameters
 from llm_bawt.service.jobs import idle_context_reset
 from llm_bawt.service.jobs.idle_context_candidates import IdleContextCandidates
 from llm_bawt.service.jobs.idle_context_reset import IdleContextResetJob
-from llm_bawt.service.prompt_stale import PREAMBLE, STALE_KEY, changed_sections, public_view, settled
+from llm_bawt.service.scheduled_prompts.stale import PREAMBLE, STALE_KEY, changed_sections, public_view, settled
 from llm_bawt.service.session_lifecycle.intent import NewSessionResult, Outcome, Stage
 from tests.bot_tag_fixtures import static_tags
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from cryptography.fernet import Fernet
 
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 
 @pytest.fixture
@@ -151,7 +151,7 @@ def test_default_guard_refuses_over_existing_ciphertext(isolated, monkeypatch, t
         conn.execute(text("CREATE TABLE runtime_settings (value_json TEXT)"))
         conn.execute(text("""INSERT INTO runtime_settings VALUES ('"enc:v1:abc"')"""))
     _db(monkeypatch, configured=True, engine=engine)
-    from llm_bawt.service.providers.base import CredentialStore
+    from llm_bawt.providers.base import CredentialStore
 
     assert CredentialStore.durable_key_problem() is not None
     assert not (isolated / ".config" / "llm-bawt" / "secret.key").exists()

@@ -114,7 +114,7 @@ def record_gate(store, name: str, received: dict[str, Any], caller_context: dict
         raise GateRefused("caller_mismatch: bot_id must be your own bot slug")
     arguments = bind(dict(received))
     invocation_hash = canonical_invocation_hash(name, arguments)
-    row, created = store.record_mcp_request(
+    row, created = store.mcp.record_mcp_request(
         request_id=request_id(caller_context["backend"], caller_context["tool_use_id"], invocation_hash),
         tool_use_id=caller_context["tool_use_id"], mcp_server="bawthub",
         bot_id=caller_context["bot_id"], user_id=caller_context["user_id"],

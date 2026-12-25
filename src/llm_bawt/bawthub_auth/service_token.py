@@ -38,7 +38,7 @@ from pathlib import Path
 
 import httpx
 
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 from .voice_credential import derive_voice_credential
 

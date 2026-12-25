@@ -15,7 +15,7 @@ from llm_bawt.integrations.connections import (
     callback_path, keep_failure_code,
 )
 from llm_bawt.integrations.youtube import YouTube, snippet_fields, thumbnail_bytes
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 from tests.support.stores import settings_store
 
 ORIGIN = "https://dev.example.com"

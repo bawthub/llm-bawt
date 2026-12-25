@@ -186,7 +186,7 @@ def test_unreadable_counts_never_hold_a_job():
 
 def _release(args):
     from sqlmodel import Session
-    from llm_bawt.approval_models import REQ_APPROVED, ToolApprovalRequest
+    from llm_bawt.approvals.models import REQ_APPROVED, ToolApprovalRequest
 
     rig = release_rig()
     rig.docker.live = 1

@@ -1,7 +1,7 @@
 """Prompt-registry text for working memory (docs/WORKING_MEMORY.md 5.4, 8.1, 9.3)."""
 from __future__ import annotations
 
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 SECTION_KEY = "agents.working_memory.section"
 SECTION_EMPTY_KEY = "agents.working_memory.section_empty"

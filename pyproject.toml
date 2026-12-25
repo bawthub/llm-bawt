@@ -39,7 +39,7 @@ dependencies = [
     "boto3>=1.34.0",
     # Provider-connect credential store (encryption at rest) + GitHub App
     # installation-token JWT signing (RS256). Imports are lazy in
-    # service/providers/*, so these stay out of the hot path until a provider
+    # providers/*, so these stay out of the hot path until a provider
     # is connected.
     "cryptography>=42.0.0",
     "pyjwt[crypto]>=2.8.0",

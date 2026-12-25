@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from llm_bawt.service.chat_pending_questions import PendingQuestion
+from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
 from tests.test_alembic_ops_store_pg import HEAD, make_db  # noqa: F401

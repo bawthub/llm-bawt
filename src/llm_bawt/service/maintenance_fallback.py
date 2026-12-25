@@ -41,7 +41,7 @@ from typing import Any, Callable
 
 from ..utils.provider_errors import causes, is_timeout
 from .logging import get_service_logger
-from .maintenance_health import (
+from .health.maintenance import (
     SPENDING_LIMIT, MaintenanceHealth, MonitoredClient, _status_of, classify_failure,
     maintenance_health,
 )

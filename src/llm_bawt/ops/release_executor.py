@@ -25,8 +25,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..approval_models import KIND_MCP, REQ_APPROVED
-from ..service.providers.github_deploy import GitHubReleaseDispatchAdapter
+from ..approvals.models import KIND_MCP, REQ_APPROVED
+from ..providers.github_deploy import GitHubReleaseDispatchAdapter
 from ..utils.config import Config
 from . import actions, call_guard
 from . import release_view as view
@@ -252,7 +252,7 @@ class ReleaseExecutor(Executor):
                 or parent.operation_slug != snapshot["operation"]["slug"]
                 or canonical_json(_loads(parent.invocation_snapshot_json)) != canonical_json(snapshot)):
             raise ValueError("the release job differs from what is running")
-        request = self._approvals().get_request(parent.approval_request_id) if parent.approval_request_id else None
+        request = self._approvals().requests.get_request(parent.approval_request_id) if parent.approval_request_id else None
         if (request is None or request.status != REQ_APPROVED or request.operations_snapshot_json is None
                 or canonical_json(_loads(request.operations_snapshot_json)) != canonical_json(snapshot)
                 or request.user_id != parent.caller_user_id or request.turn_id != parent.caller_turn_id):

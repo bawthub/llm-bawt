@@ -113,7 +113,7 @@ async def test_read_only_tree_is_not_carried(repo: Path, tmp_path: Path) -> None
     await _event(bridge, "r1", SimpleNamespace(type="turn.completed", usage=None))
     await bridge._end_changed_file_request("r1")
     assert _command_rows(_published(bridge, "r1")) == []
-    assert getattr(bridge, "_turn_snapshot_carried", {}).get(SESSION) is None
+    assert SESSION not in (bridge._turn_snapshot_carried or {})
 
     observe = AsyncMock()
     bridge._observe_tool_for_turn_snapshot = observe  # type: ignore[method-assign]

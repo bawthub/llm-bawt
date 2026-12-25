@@ -28,7 +28,7 @@ import time
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from ...providers.bridge_keys import ZaiEnvelopeError, ZaiKeyAdapter, is_zai_no_plan_envelope
+from ....providers.bridge_keys import ZaiEnvelopeError, ZaiKeyAdapter, is_zai_no_plan_envelope
 from ..base import UsageAdapter
 from .stored_key import stored_api_key
 from ..canonical import (

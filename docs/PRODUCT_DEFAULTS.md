@@ -26,7 +26,7 @@ no additional framework is needed for this contract.
 A built-in prompt's shipped text is `src/llm_bawt/prompt_defaults/synced/<key>.txt`,
 its only copy: no Python constant holds prompt text. To change a default, edit that
 file. Code that sends a prompt reads it with `prompt_text(key, bot_id, variables)`
-(`llm_bawt/prompt_text.py`), which returns the saved edit or, when that is missing,
+(`llm_bawt/prompts/text.py`), which returns the saved edit or, when that is missing,
 blank, lacks a required slot or can't be read, the shipped text.
 
 Resolution is exact scoped override, then global tenant value, then the current

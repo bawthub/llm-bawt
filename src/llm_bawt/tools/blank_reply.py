@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 if TYPE_CHECKING:
     from ..models.message import Message

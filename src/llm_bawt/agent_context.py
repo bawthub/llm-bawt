@@ -45,7 +45,7 @@ class AgentContextCapabilities:
 
 
 def _prompt_stale(metadata: dict) -> dict | None:
-    from .service.prompt_stale import STALE_KEY, public_view
+    from .service.scheduled_prompts.stale import STALE_KEY, public_view
 
     return public_view(metadata.get(STALE_KEY))
 

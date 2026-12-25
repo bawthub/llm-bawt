@@ -10,8 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.mcp_server import storage as storage_module
-from llm_bawt.mcp_server.client import MemoryClient
+from llm_bawt.memory import storage as storage_module
+from llm_bawt.memory.client import MemoryClient
 from llm_bawt.memory.summarization import HistorySummarizer
 from llm_bawt.service.routes import history_summaries, memory
 from llm_bawt.service.routes.service_auth import web_user

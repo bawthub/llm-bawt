@@ -12,10 +12,7 @@ from agent_bridge.logfmt import bind_log_context, log_context
 from agent_bridge.maintenance import is_new_command
 
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
-from ..bots import (
-    StreamingTTSScrubber,
-    should_scrub_for_tts,
-)
+from ..utils.speech_text import StreamingTTSScrubber, should_scrub_for_tts
 from ..default_user import request_user_id
 from .inter_bot_claims import continuation_author, trigger_delivery, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
@@ -360,8 +357,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-2502: the lineage marker is model-only (outbound context_prefix);
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:
+            from ..sessions.turn_task_attribution import stamp_turn_task
             from .turn_early_reads import in_background
-            from .turn_task_attribution import stamp_turn_task
 
             # Accounting only: the reply never waits for it.
             in_background(stamp_turn_task(
@@ -596,7 +593,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             [user_author, assistant_author],
         )
 
-        from .routes.history_scheduler import live_scheduler_origin
+        from .history_scheduler import live_scheduler_origin
         trigger_record = await asyncio.to_thread(trigger_delivery, self, request)
         await _turn_worker._publish_unified({
             "_type": "turn_start",

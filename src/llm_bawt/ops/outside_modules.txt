@@ -12,9 +12,10 @@ llm_bawt.api_auth.keys
 llm_bawt.api_auth.middleware
 llm_bawt.api_auth.mode
 llm_bawt.api_auth.playback
-llm_bawt.approval_events
-llm_bawt.approval_mcp_store shared
-llm_bawt.approval_models
+llm_bawt.approvals
+llm_bawt.approvals.events
+llm_bawt.approvals.mcp_store shared
+llm_bawt.approvals.models
 llm_bawt.bot_identities
 llm_bawt.bot_profile_changes
 llm_bawt.bot_tags
@@ -34,36 +35,38 @@ llm_bawt.delivery.steer_fence shared
 llm_bawt.delivery.store shared
 llm_bawt.delivery.turn_admission shared
 llm_bawt.delivery.turn_gates shared
-llm_bawt.house_retirement
-llm_bawt.house_tenancy
+llm_bawt.houses
+llm_bawt.houses.retirement
+llm_bawt.houses.tenancy
 llm_bawt.inspection_admission
 llm_bawt.maintenance_delivery shared
 llm_bawt.message_authorship
 llm_bawt.profiles
-llm_bawt.prompt_definitions
-llm_bawt.prompt_definitions_notes
-llm_bawt.prompt_synced_defaults
-llm_bawt.prompt_template_text
-llm_bawt.prompt_text
+llm_bawt.prompts
+llm_bawt.prompts.definitions
+llm_bawt.prompts.definitions_notes
+llm_bawt.prompts.synced_defaults
+llm_bawt.prompts.template_text
+llm_bawt.prompts.text
+llm_bawt.providers
+llm_bawt.providers.api_key
+llm_bawt.providers.base
+llm_bawt.providers.crypto
+llm_bawt.providers.github_deploy
 llm_bawt.redis_clients
 llm_bawt.request_identity shared
 llm_bawt.runtime_settings
 llm_bawt.secret_files
 llm_bawt.service
-llm_bawt.service.commit_wake
 llm_bawt.service.logging
-llm_bawt.service.private_attachments
-llm_bawt.service.providers
-llm_bawt.service.providers.api_key
-llm_bawt.service.providers.base
-llm_bawt.service.providers.crypto
-llm_bawt.service.providers.github_deploy
 llm_bawt.service.tasks
-llm_bawt.service.tool_call_store shared
 llm_bawt.service.turn_termination shared
 llm_bawt.sessions
 llm_bawt.sessions.persistence
+llm_bawt.sessions.private_attachments
 llm_bawt.sessions.private_prompts
+llm_bawt.sessions.tool_call_store shared
+llm_bawt.sessions.turn_log_schema
 llm_bawt.settings_locations
 llm_bawt.shared
 llm_bawt.shared.logfmt
@@ -73,7 +76,9 @@ llm_bawt.system_events shared
 llm_bawt.utils
 llm_bawt.utils.alembic_state
 llm_bawt.utils.bot_identity
+llm_bawt.utils.bot_lock
 llm_bawt.utils.bot_partition
+llm_bawt.utils.commit_wake
 llm_bawt.utils.config
 llm_bawt.utils.database_store
 llm_bawt.utils.db

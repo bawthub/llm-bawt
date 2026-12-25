@@ -183,14 +183,9 @@ def _reply_model(request: ChatCompletionRequest) -> str:
 
 async def _await_reply(service, request: ChatCompletionRequest, receipt: dict) -> dict:
     """Bounded wait on the receipt's own delivery/turn; never a second submit."""
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    deliveries = getattr(dispatcher, "store", None)
-    if deliveries is None and receipt.get("delivery_id"):
-        # Cannot observe the outbox from here; report it as still pending.
-        return {"status": str(receipt.get("status") or "QUEUED")}
     try:
         return await wait_for_receipt_reply(
-            deliveries, service._turn_log_store, receipt,
+            service.dispatcher.store, service._turn_log_store, receipt,
             bot_id=receipt.get("bot_id") or request.bot_id,
             user_id=receipt.get("user_id") or request.user,
             timeout_seconds=BOTCHAT_REPLY_TIMEOUT_SECONDS,

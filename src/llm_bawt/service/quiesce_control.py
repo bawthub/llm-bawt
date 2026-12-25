@@ -49,7 +49,7 @@ from ..delivery.control_lane import (
 )
 from ..steer_capabilities import NEXT, encode_caps
 from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
-from ..delivery.turn_admission import lock_target
+from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import REVOKED_UNSTARTED
 
 log = logging.getLogger(__name__)
@@ -237,7 +237,7 @@ class QuiesceControlProducer:
     def run_pass(self) -> ProducerPass:
         """Link every due member. Sync: the caller runs it off the event loop."""
         from ..ops.quiesce_prompts import QUIESCE_REQUEST_KEY
-        from ..prompt_text import prompt_text
+        from ..prompts.text import prompt_text
 
         messages: dict[str, str] = {}
         linked = enqueued = 0

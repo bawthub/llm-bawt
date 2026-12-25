@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from ..commit_wake import notify_in_transaction
+from ...utils.commit_wake import notify_in_transaction
 
 router = APIRouter()
 
@@ -25,8 +25,7 @@ class ChainEvent(BaseModel):
 def _engine():
     from ..dependencies import get_service
 
-    dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
-    engine = getattr(getattr(dispatcher, "store", None), "engine", None)
+    engine = get_service().dispatcher.store.engine
     if engine is None or engine.dialect.name != "postgresql":
         raise HTTPException(status_code=503, detail="chain check unavailable")
     return engine

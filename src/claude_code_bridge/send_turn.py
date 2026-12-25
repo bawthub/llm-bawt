@@ -73,7 +73,7 @@ class SendTurn:
         # TASK-1074: transient turn phase (waiting/reasoning/compacting/…);
         # registered so in-process proxy statuses route through it too.
         self.phase = TurnPhaseTracker(self._publish_phase, model=req.model)
-        bridge._turn_phase_trackers[self.request_id] = self.phase
+        bridge.proxy.phases[self.request_id] = self.phase
         self.actual_model: str = req.model  # updated from SystemMessage if available
         # Map tool_use_id -> tool name (the SDK's ToolResultBlock doesn't echo
         # the name, only the id) so we can recognise a Playwright screenshot
@@ -101,7 +101,7 @@ class SendTurn:
     def use_route(self, route: TurnRoute) -> None:
         self.route = route
         if route.use_proxy:
-            self.bridge._proxy_request_sessions[self.request_id] = self.session_key
+            self.bridge.proxy.sessions[self.request_id] = self.session_key
 
     @property
     def cancelled(self) -> bool:
@@ -169,9 +169,7 @@ class SendTurn:
             error,
             direct_anthropic=self.route.claude_subscription,
             proxy_provider=self.route.proxy_provider,
-            proxy_tool_error=getattr(
-                self.bridge, "_proxy_tool_errors", {},
-            ).get(self.request_id),
+            proxy_tool_error=self.bridge.proxy.tool_errors.get(self.request_id),
             subscription_provider=(
                 claude_accounts.provider_for_access_path(self.route.access_path) or "claude"
             ),

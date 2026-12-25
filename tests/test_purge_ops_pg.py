@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from llm_bawt.approval_models import (
+from llm_bawt.approvals.models import (
     ApprovalPersistError,
     CONT_DELIVERED,
     CONT_DISPATCHING,
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.fixture
 def stores(private_app_pg):
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.ops.store import OpsStore
 
     approvals = ToolApprovalPolicyStore(private_app_pg)
@@ -48,12 +48,12 @@ def stores(private_app_pg):
 
 def _ops_run(store, *, approved=True) -> str:
     request_id = f"req-{uuid.uuid4().hex}"
-    store.record_mcp_request(**_mcp_req(
+    store.mcp.record_mcp_request(**_mcp_req(
         request_id=request_id, tool_use_id=f"toolu_{uuid.uuid4().hex}", turn_id=f"turn-{uuid.uuid4().hex}",
         invocation_hash=uuid.uuid4().hex * 2,
     ))
     if approved:
-        store.resolve_request(request_id, status=REQ_APPROVED, resolved_by="operator", continuation_owner="server")
+        store.requests.resolve_request(request_id, status=REQ_APPROVED, resolved_by="operator", continuation_owner="server")
     return request_id
 
 
@@ -64,10 +64,10 @@ def _row(store, request_id) -> ToolApprovalRequest:
 
 def _dispatching(store) -> tuple[str, str]:
     request_id = _ops_run(store)
-    claim = store.claim_mcp_execution(request_id)
-    store.complete_mcp_execution(request_id, result_json='{"ok": true}', is_error=False,
+    claim = store.mcp.claim_mcp_execution(request_id)
+    store.mcp.complete_mcp_execution(request_id, result_json='{"ok": true}', is_error=False,
                                  claim_token=claim.execution_claim_token)
-    continuation = store.claim_continuation(request_id)
+    continuation = store.mcp.claim_continuation(request_id)
     assert continuation is not None and continuation.continuation_state == CONT_DISPATCHING
     return request_id, continuation.continuation_claim_token
 
@@ -85,7 +85,7 @@ def _insert_job(store, *, state, approval_request_id=None) -> str:
 
 def _purge_between_read_and_write(monkeypatch, store) -> list:
     """Commit a purge on another connection right after the writer's first row read."""
-    from llm_bawt import approval_mcp_store
+    from llm_bawt.approvals import mcp_store as approval_mcp_store
 
     fired: list = []
 
@@ -109,14 +109,14 @@ def _assert_purged(store, request_id) -> ToolApprovalRequest:
     row = _row(store, request_id)
     assert row.status == REQ_CANCELLED
     assert row.continuation_state == CONT_SUPPRESSED and row.continuation_claim_token is None
-    assert store.claim_continuation(request_id) is None
-    assert request_id not in {r.id for r in store.find_pending_continuations(include_dispatching_older_than_s=0)}
+    assert store.mcp.claim_continuation(request_id) is None
+    assert request_id not in {r.id for r in store.mcp.find_pending_continuations(include_dispatching_older_than_s=0)}
     return row
 
 
 def test_enqueue_cannot_reenqueue_a_request_purged_after_its_read(stores, monkeypatch):
     request_id = _ops_run(stores)
-    claim = stores.claim_mcp_execution(request_id)
+    claim = stores.mcp.claim_mcp_execution(request_id)
     # A committed result whose enqueue never ran (the stranded-result shape).
     with stores.engine.begin() as conn:
         conn.execute(sa_text("""
@@ -125,17 +125,17 @@ def test_enqueue_cannot_reenqueue_a_request_purged_after_its_read(stores, monkey
         """), {"id": request_id, "not_needed": CONT_NOT_NEEDED})
     assert claim is not None
     fired = _purge_between_read_and_write(monkeypatch, stores)
-    stores.enqueue_continuation(request_id)
+    stores.mcp.enqueue_continuation(request_id)
     assert fired, "barrier never ran"
     _assert_purged(stores, request_id)
 
 
 def test_completion_snapshot_taken_before_a_purge_cannot_enqueue(stores, monkeypatch):
     request_id = _ops_run(stores)
-    claim = stores.claim_mcp_execution(request_id)
+    claim = stores.mcp.claim_mcp_execution(request_id)
     fired = _purge_between_read_and_write(monkeypatch, stores)
     with pytest.raises(ApprovalPersistError):
-        stores.complete_mcp_execution(request_id, result_json='{"ok": true}', is_error=False,
+        stores.mcp.complete_mcp_execution(request_id, result_json='{"ok": true}', is_error=False,
                                       claim_token=claim.execution_claim_token)
     assert fired, "barrier never ran"
     row = _assert_purged(stores, request_id)
@@ -145,8 +145,8 @@ def test_completion_snapshot_taken_before_a_purge_cannot_enqueue(stores, monkeyp
 
 def test_approved_claimant_past_its_claim_cannot_start_work_after_a_purge(stores):
     request_id = _ops_run(stores)
-    claim = stores.claim_mcp_execution(request_id)
-    fence = stores.execution_fence(request_id, claim.execution_claim_token)
+    claim = stores.mcp.claim_mcp_execution(request_id)
+    fence = stores.mcp.execution_fence(request_id, claim.execution_claim_token)
     purge_ops(stores.engine, stamp=RunStamp.new("snark"))
     with Session(stores.engine) as session, pytest.raises(ApprovalPersistError):
         fence(session)
@@ -155,8 +155,8 @@ def test_approved_claimant_past_its_claim_cannot_start_work_after_a_purge(stores
 
 def test_work_the_fence_admitted_before_a_purge_is_cancelled(stores):
     request_id = _ops_run(stores)
-    claim = stores.claim_mcp_execution(request_id)
-    fence = stores.execution_fence(request_id, claim.execution_claim_token)
+    claim = stores.mcp.claim_mcp_execution(request_id)
+    fence = stores.mcp.execution_fence(request_id, claim.execution_claim_token)
     with Session(stores.engine) as session:
         fence(session)
         session.commit()
@@ -180,16 +180,16 @@ def test_dispatching_writers_suppress_a_purged_continuation(stores, writer):
     assert [entry["id"] for entry in report["unrecallable"]] == [request_id]
     assert (_row(stores, request_id).status, _row(stores, request_id).continuation_state) == (REQ_CANCELLED, CONT_DISPATCHING)
     if writer == "failed_retry":
-        stores.mark_continuation_failed(request_id, error="target busy", claim_token=token)
+        stores.mcp.mark_continuation_failed(request_id, error="target busy", claim_token=token)
     else:
-        assert stores.defer_continuation_claim(request_id, claim_token=token, reason="busy", delay_seconds=0)
+        assert stores.mcp.defer_continuation_claim(request_id, claim_token=token, reason="busy", delay_seconds=0)
     _assert_purged(stores, request_id)
 
 
 def test_a_dispatching_continuation_that_lands_after_a_purge_stays_delivered(stores):
     request_id, token = _dispatching(stores)
     purge_ops(stores.engine, stamp=RunStamp.new("snark"))
-    stores.mark_continuation_delivered(request_id, claim_token=token)
+    stores.mcp.mark_continuation_delivered(request_id, claim_token=token)
     assert _row(stores, request_id).continuation_state == CONT_DELIVERED
 
 
@@ -200,9 +200,9 @@ def test_an_undecided_card_is_cancelled_not_denied_and_stays_cancelled(stores):
     row = _assert_purged(stores, request_id)
     assert row.resolved_by == "snark" and row.resolution_message.startswith(PURGED_BY_OPERATOR)
     # First decision wins: a late approve can't revive it.
-    stores.resolve_request(request_id, status=REQ_APPROVED, resolved_by="operator", continuation_owner="server")
+    stores.requests.resolve_request(request_id, status=REQ_APPROVED, resolved_by="operator", continuation_owner="server")
     assert _row(stores, request_id).status == REQ_CANCELLED
-    assert stores.claim_mcp_execution(request_id) is None
+    assert stores.mcp.claim_mcp_execution(request_id) is None
 
 
 def test_dry_run_reports_and_changes_nothing(stores):
@@ -224,7 +224,7 @@ def test_dry_run_reports_and_changes_nothing(stores):
 def test_a_purged_cards_stored_resolution_and_tool_card_carry_the_cancelled_result(stores):
     """Vex C1: without a stored result, an undecided card stayed actionable and
     an approved ops_run awaiting admission showed "awaiting result" forever."""
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     undecided = _ops_run(stores, approved=False)
     awaiting = _ops_run(stores)

@@ -22,23 +22,16 @@ from mcp.types import CallToolResult, TextContent, Tool
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult, policy_result
 from .. import computer_access
 from .bot_access import ToolBotAccess
-from .bot_access_identity import local_model_turn, trusted_caller
+from .bot_access_identity import trusted_caller
 from .content_provenance import ToolContentProvenance
 from .inter_bot_sender import with_identity_note
 from .tool_access import Access
 from agent_bridge.computer_lock import HELD_MCP_TOOLS, HELD_MESSAGE
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
-from llm_bawt.ready_tools import OWN_KEY, SHARED_KEY, combine
+from llm_bawt.ready_tools.preload import mark_ready, resolve_always_loaded
 
 logger = logging.getLogger(__name__)
-
-# TASK-2970/2972: Claude Code defers every MCP tool behind ToolSearch unless
-# the server marks it with this _meta key. ready_tools.py says which tools get it.
-# Bot identity is fixed for an SDK session, so each bot's list stays byte-stable
-# for caching.
-ALWAYS_LOAD_META = "anthropic/alwaysLoad"
-
 
 # A compact pointer on every tool works even when discovery loads one schema only.
 # Group references are loaded on demand, not injected with the whole catalog.
@@ -76,15 +69,6 @@ def published_schema(schema: dict[str, Any], keep: frozenset[str] | None) -> dic
     return result
 
 
-# Last good list per bot and model locality: a transient DB error keeps a bot's
-# tools array (and so its cached prompt prefix) unchanged instead of flipping
-# to the default.
-_last_resolved: dict[tuple[str, bool], frozenset[str]] = {}
-
-
-PRELOAD_RESOLVE_TIMEOUT = 2.0  # seconds; a slow DB keeps the last good list
-
-
 def _caller_bot() -> str | None:
     try:
         caller = trusted_caller()
@@ -93,50 +77,6 @@ def _caller_bot() -> str | None:
     except Exception:
         pass  # bad/expired header: unknown caller
     return None
-
-
-def _resolve_from_db(bot_id: str | None, local_model: bool) -> frozenset[str]:
-    from llm_bawt.bot_tags.facade import BotTags
-    from llm_bawt.runtime_setting_resolution import resolve_bot_runtime_setting, resolve_global_runtime_setting
-    from llm_bawt.utils.config import Config
-
-    config = Config()
-    shared = resolve_global_runtime_setting(config, SHARED_KEY)
-    own = resolve_bot_runtime_setting(config, bot_id, OWN_KEY) if bot_id else None
-    tags = frozenset()
-    if bot_id and not local_model:
-        snapshot = BotTags().snapshot()
-        if not snapshot.available:
-            raise RuntimeError("tag snapshot unavailable")
-        tags = snapshot.tags.get(bot_id, frozenset())
-    return frozenset(combine(shared, own, tags, local_model=local_model).tools)
-
-
-async def resolve_always_loaded(bot_id: str | None = None) -> frozenset[str]:
-    """This request's preload set, for ``bot_id`` or the signed caller. Never
-    raises and never blocks the event loop: the DB reads run off-loop with a
-    short bound; any failure or timeout keeps the caller's last good list so its
-    cached prompt prefix doesn't flip."""
-    bot_id = bot_id or _caller_bot()
-    local_model = local_model_turn.get()
-    key = (bot_id or "", local_model)
-    try:
-        result = await asyncio.wait_for(
-            asyncio.to_thread(_resolve_from_db, bot_id, local_model), PRELOAD_RESOLVE_TIMEOUT)
-    except Exception as exc:
-        logger.warning("Always-loaded tools unresolved (%s); keeping last list",
-                       type(exc).__name__)
-        return _last_resolved.get(key, frozenset(combine(None, local_model=local_model).tools))
-    _last_resolved[key] = result
-    return result
-
-
-def mark_ready(tool: Tool, ready: bool) -> Tool:
-    """``tool`` with exactly this preload mark; a server's own is never kept."""
-    meta = {k: v for k, v in (tool.meta or {}).items() if k != ALWAYS_LOAD_META}
-    if ready:
-        meta[ALWAYS_LOAD_META] = True
-    return tool.model_copy(update={"meta": meta or None})
 
 
 def _image_generation_ready() -> bool:
@@ -346,7 +286,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         unset = await unavailable_setup_tools()
         if unset:
             tools = [tool for tool in tools if tool.name not in unset]
-        preload = await resolve_always_loaded()
+        preload = await resolve_always_loaded(_caller_bot())
         return [
             mark_ready(tool.model_copy(update={
                 "input_schema": published_schema(

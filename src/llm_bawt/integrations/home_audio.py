@@ -17,7 +17,7 @@ import httpx
 
 from llm_bawt.bawthub_auth import voice_backend_auth
 from llm_bawt.integrations.ha_credentials import resolve_ha_credentials
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 
 

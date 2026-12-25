@@ -53,8 +53,7 @@ def _reply_error(reply: dict[str, Any]) -> tuple[int, str]:
 
 async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt: dict) -> dict:
     """Read one original result; loss of evidence is never permission to replay."""
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    deliveries = getattr(dispatcher, "store", None)
+    deliveries = service.dispatcher.store
     if receipt.get("delivery_id") and deliveries is None:
         raise DeliveryReplyMismatch("Original delivery store unavailable")
     return await wait_for_receipt_reply(
@@ -288,7 +287,7 @@ async def completion_stream(
 
     voice_deadline = asyncio.get_running_loop().time() + VOICE_STEP_TIMEOUT_SECONDS
     if request.voice_input:
-        subscriber = getattr(service, "_redis_subscriber", None)
+        subscriber = service._redis_subscriber
         if subscriber is not None:
             try:
                 # A unique cursor cannot supersede a chat tab or another call.

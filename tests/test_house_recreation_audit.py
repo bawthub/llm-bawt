@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from llm_bawt.house_watcher import DOWN, RECREATING, UP, HouseStates, HouseWatcher
+from llm_bawt.houses.watcher import DOWN, RECREATING, UP, HouseStates, HouseWatcher
 
 
 def test_reseed_reconciles_a_failed_recreation():
@@ -19,7 +19,7 @@ def test_reseed_reconciles_a_failed_recreation():
 @pytest.mark.parametrize("leases,expected", [({}, DOWN), ({("h1", "backend"): "new"}, UP)])
 async def test_recreation_deadline_reads_leases_without_reconnect(monkeypatch, leases, expected):
     clock = SimpleNamespace(now=0.0)
-    monkeypatch.setattr("llm_bawt.house_watcher.time.monotonic", lambda: clock.now)
+    monkeypatch.setattr("llm_bawt.houses.watcher.time.monotonic", lambda: clock.now)
     watcher = HouseWatcher.__new__(HouseWatcher)
     watcher.states = HouseStates()
     watcher._read_leases = AsyncMock(return_value=leases)
@@ -39,7 +39,7 @@ async def test_recreation_deadline_reads_leases_without_reconnect(monkeypatch, l
 @pytest.mark.asyncio
 async def test_reconcile_preserves_newer_events_and_failed_reads(monkeypatch):
     clock = SimpleNamespace(now=0.0)
-    monkeypatch.setattr("llm_bawt.house_watcher.time.monotonic", lambda: clock.now)
+    monkeypatch.setattr("llm_bawt.houses.watcher.time.monotonic", lambda: clock.now)
     watcher = HouseWatcher.__new__(HouseWatcher)
     watcher.states = HouseStates()
     watcher._emit = AsyncMock()

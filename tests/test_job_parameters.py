@@ -271,7 +271,7 @@ def test_retry_after_settings_edit_reattaches_without_replacing_original_policy(
     engine = MagicMock()
     engine.begin.return_value.__enter__.return_value.execute.return_value.mappings.return_value.first.return_value = {"id": "existing"}
     store = SimpleNamespace(engine=engine, enqueue=Mock())
-    service = SimpleNamespace(config=object(), _inter_bot_dispatcher=SimpleNamespace(store=store))
+    service = SimpleNamespace(config=object(), dispatcher=SimpleNamespace(store=store))
     # This admission/idempotency fixture has no real DB-backed configuration.
     # Preserve mode-capability admission without opening RuntimeSettingsStore.
     monkeypatch.setattr(config_resolver, "ConfigResolver", lambda *args, **kwargs:

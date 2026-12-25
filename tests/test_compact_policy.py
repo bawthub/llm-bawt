@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from claude_code_bridge.compact_policy import apply_compact_default, is_bare_compact
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from claude_code_bridge.send_stream import ClaudeStreamMixin
+from tests.claude_bridge_parts import proxy_runs
 
 COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
@@ -48,7 +49,7 @@ def _preflight(message):
     bridge = SimpleNamespace(
         _trigger_message_ids={},
         _preprocess_new_command=AsyncMock(side_effect=lambda text, **kw: text),
-        _publish_event=Mock(), _publisher=Mock(),
+        _publish_event=Mock(), _publisher=Mock(), _app_api_url="",
     )
     fields = {"message": message, "request_id": "compact-test", "model": "fixture-model"}
 
@@ -108,7 +109,7 @@ def test_mcp_compact_reaches_same_default_without_changing_delivery_contract(mon
 def test_no_global_auto_compact_guidance_or_cap(monkeypatch):
     """Automatic compaction must not inherit a default from unrelated turns."""
     harness = ClaudeStreamMixin()
-    harness._proxy_base_url = "http://fixture"
+    harness.proxy = proxy_runs("http://fixture")
     env = harness._build_sdk_env(
         use_proxy=True, model="fixture/model", subagent_model=None,
         force_refresh=False, bot_id="fixture", session_key="fixture",

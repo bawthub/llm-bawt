@@ -298,7 +298,7 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
     info = DependencyInfo()
 
     # OpenAI
-    from ..service.providers.api_key import resolve_stored_api_key  # noqa: PLC0415
+    from ..providers.api_key import resolve_stored_api_key  # noqa: PLC0415
 
     try:
         info.openai_key_set = bool(resolve_stored_api_key(config, "openai-api"))

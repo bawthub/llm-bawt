@@ -319,7 +319,7 @@ def delivery_route(monkeypatch):
     store.payload.return_value = {}
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="operator"),
-                              _inter_bot_dispatcher=dispatcher)
+                              dispatcher=dispatcher)
     bot = SimpleNamespace(agent_backend="claude-code", harness="claude-code")
     known = {"al", "snark", "outside"}
     monkeypatch.setattr(route, "get_service", lambda: service)
@@ -500,7 +500,7 @@ def test_explicit_continue_survives_admission_and_keeps_the_session(
     metadata = delivery_route.enqueue.call_args.kwargs["metadata"]
     assert metadata["_session_policy_explicit"] is explicit
     record = SimpleNamespace(metadata={**metadata, "_request_identity_producer": "bot"})
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+    service = SimpleNamespace(dispatcher=SimpleNamespace(
         store=SimpleNamespace(get=lambda _id: record)))
     request = SimpleNamespace(inter_bot_delivery_id="fixture-delivery", inter_bot_session_policy=None)
     assert auto_new_source_allowed(service, request) is (not explicit)

@@ -140,7 +140,7 @@ def test_claimed_nonstream_delivery_gets_outbound_only_reply_note(_isolate, mode
                              message_kind=None, target_bot_id="caid", metadata={})
     lookups: list[str] = []
     service = _service(Mock(return_value=["done"]), model_type=model_type)
-    service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(
+    service.dispatcher = SimpleNamespace(store=SimpleNamespace(
         get=lambda delivery_id: lookups.append(delivery_id) or record,
     ))
     asyncio.run(service.chat_completion(_claimed(_request())))
@@ -185,7 +185,7 @@ def test_execution_is_released_when_the_query_raises(_isolate) -> None:
     except Exception:
         pass
     assert seen["live"] is True
-    assert turn_executions.get(seen["turn_id"]) is None
+    _assert_turn_removed(seen["turn_id"])
 
 
 def test_chat_backend_nonstream_turn_does_not_register(_isolate) -> None:
@@ -296,7 +296,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
                     "session_id": "source-session",
                 }},
             })
-        service._inter_bot_dispatcher = SimpleNamespace(
+        service.dispatcher = SimpleNamespace(
             store=SimpleNamespace(engine=engine, get=Mock(return_value=None)),
         )
         if origin == "exposed-delivery":
@@ -406,7 +406,7 @@ def test_rejected_agent_new_has_no_thread_side_effects(explicit, monkeypatch, _i
         }
     seed = Mock(return_value=[])
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", seed)
     monkeypatch.setattr(
         "llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
         AsyncMock(return_value=("/new", [], [], None)),
@@ -474,8 +474,8 @@ def test_accepted_agent_new_seeds_outgoing_then_routes_to_fresh_thread(monkeypat
         return {"messages": [{"role": "user", "content": "outgoing context"}]}
 
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", seed)
-    monkeypatch.setattr("llm_bawt.service.routes.history.build_context_seed", retained_seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", retained_seed)
     monkeypatch.setattr("llm_bawt.service.chat_streaming.ToolEventCoordinator",
                         Mock(side_effect=StopAfterSetup))
     prompt = "/new" if mode == "typed" else "do the task"
@@ -796,7 +796,7 @@ def test_protocol_nonstream_freezes_actual_bridge_metadata(monkeypatch):
     assert candidate["reasoning"] == "thinking"
     assert candidate["token_usage"]["input_tokens"] == 11
     assert candidate["completion_fields"]["approval_id"] == "approval"
-    service._tool_approval_policy_store.record_request.assert_called_once()
+    service._tool_approval_policy_store.requests.record_request.assert_called_once()
 
 
 @pytest.mark.parametrize("stream", [True, False])

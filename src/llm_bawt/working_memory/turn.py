@@ -49,11 +49,8 @@ def scheduler_turn(service: Any, request: Any) -> bool | None:
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:
         return False
-    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
-    if store is None:
-        return None
     try:
-        record = store.get(delivery_id)
+        record = service.dispatcher.store.get(delivery_id)
     except Exception as error:
         logger.warning("working memory: delivery %s unreadable: %s", delivery_id, error)
         return None

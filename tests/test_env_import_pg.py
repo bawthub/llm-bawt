@@ -12,8 +12,8 @@ from sqlalchemy import text
 from llm_bawt import env_import
 from llm_bawt.env_import import SPECS, EnvImporter, remove_names
 from llm_bawt.integrations.connections import IntegrationStore
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import (
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import (
     AUTH_API_KEY,
     STATUS_CONNECTED,
     STATUS_DISCONNECTED,

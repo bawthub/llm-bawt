@@ -29,10 +29,11 @@ from mcp.types import ToolAnnotations
 from ..api_auth.mcp_oauth import VOICE_PREFIX, current_oauth_caller, is_voice_path
 from ..bot_access.policy import BotAccessError, BotPolicyResolver
 from ..bot_tags.vocabulary import BehaviorTag
-from ..bots import BotManager, scrub_for_tts
+from ..bots import BotManager
 from ..service_urls import app_url
 from ..statuses import DELIVERY_REPLY_PENDING
 from ..utils.bot_identity import MissingBotIdentity, configured_default_bot_id
+from ..utils.speech_text import scrub_for_tts
 from .task_api import NOT_SENT, NotJsonResponse, WriteUnconfirmed, api_get, api_post
 
 logger = logging.getLogger(__name__)

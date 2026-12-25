@@ -16,7 +16,7 @@ from ..http_errors import internal_error
 from ..unsaved_reply import ReplyNotSettled, hide_unsaved_reply
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .service_auth import read_body, require_mutation_service_token, web_user
-from .history_scheduler import hydrate_scheduler_for_page
+from ..history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
 
@@ -104,7 +104,7 @@ def _hydrate_turn_meta_for_page(
     if not assistant_ids:
         return {}
 
-    store = getattr(service, "_turn_log_store", None)
+    store = service._turn_log_store
     engine = getattr(store, "engine", None)
     if engine is None:
         return {}
@@ -147,7 +147,7 @@ def _legacy_steer_sources(
     service, bot_id: str, user_id: str | None, message_ids: list[str],
 ) -> dict[str, str]:
     """Recover older unanchored bot steers only when admission proves it."""
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if not user_id or not message_ids or engine is None:
         return {}
     from sqlalchemy import bindparam, text
@@ -311,9 +311,9 @@ def _load_sorted_visible_messages(
         # Match the timeline/around owner rule without changing the legacy
         # unscoped history contract. Do not infer ownership from message author.
         from sqlalchemy import text
-        from ...media.assets import _build_engine
+        from ...utils.db import get_shared_engine
 
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             raise HTTPException(status_code=503, detail="Session ownership unavailable")
         with engine.connect() as conn:
@@ -339,7 +339,7 @@ class _WindowAnchorNotFound(LookupError):
 
 
 def _hydrate_window_authors(rows: list[dict], bot_id: str) -> list[dict]:
-    from ...mcp_server.storage import get_storage
+    from ...memory.storage import get_storage
 
     return get_storage().hydrate_message_authors(rows, bot_id=bot_id)
 
@@ -372,10 +372,10 @@ def _load_window_via_sql(
     database collation. Authors are hydrated for the returned page only.
     """
     from sqlalchemy import text
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
 
-    engine = _build_engine(service.config)
+    engine = get_shared_engine(service.config)
     if engine is None:
         return None
 
@@ -463,7 +463,7 @@ def _hydrate_response_audio_for_page(page_messages: list[dict], owner_user_id: s
 def _dreams_for_page(service, bot_id: str, page_messages: list[dict], user_id: str | None) -> list[HistoryDream]:
     """The dreams that followed this page's messages. Nonfatal."""
     ids = [str(m["id"]) for m in page_messages if m.get("id") and m.get("role") == "user"]
-    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    engine = getattr(service._turn_log_store, "engine", None)
     if not user_id or not ids or engine is None:
         return []
     from ...memory import dreams
@@ -524,7 +524,7 @@ def _build_history_response(
     from ..side_chat import read_side_ids
 
     side_ids = read_side_ids(
-        getattr(getattr(service, "_turn_log_store", None), "engine", None),
+        getattr(service._turn_log_store, "engine", None),
         {msg.get("session_id") for msg in page_messages},
     )
     heard_by_id = segments_for_page(service, effective_bot_id, page_messages)

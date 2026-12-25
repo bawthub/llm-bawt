@@ -7,9 +7,9 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlmodel import Session, create_engine, select
 
-from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
-from llm_bawt.service.prompt_schedule_store import PromptScheduleStore, db_utc
-from llm_bawt.service.prompt_timing import PromptTiming
+from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore, db_utc
+from llm_bawt.utils.prompt_timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun, JobScheduler, JobType, ScheduledJob
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 

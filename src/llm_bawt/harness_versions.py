@@ -20,7 +20,7 @@ import re
 from typing import Any
 
 from .campus_events import HARNESS_LATEST_CHANGED, HARNESS_VERSIONS_CHANGED
-from .house_watcher import LEASE_RE
+from .houses.watcher import LEASE_RE
 
 log = logging.getLogger(__name__)
 

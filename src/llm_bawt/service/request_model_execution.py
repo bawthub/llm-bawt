@@ -70,14 +70,13 @@ def create_bound_instance(service, request):
 def routed_delivery_record(service, request):
     """Trust only a claimed delivery and its already-persisted request envelope."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if not delivery_id or dispatcher is None:
+    if not delivery_id:
         return None
-    record = dispatcher.store.get(delivery_id)
+    record = service.dispatcher.store.get(delivery_id)
     routed = (record.metadata or {}).get("message_route") if record else None
     if not isinstance(routed, dict):
         return None
-    payload = dispatcher.store.payload(delivery_id) or {}
+    payload = service.dispatcher.store.payload(delivery_id) or {}
     binding = routed.get("session_binding")
     if (request.bot_id != record.target_bot_id or request.user != routed.get("owner_user_id")
             or request.model != routed.get("model_ref")

@@ -27,8 +27,8 @@ def setup(monkeypatch):
     store = ContentProvenanceStore(create_store_tables(engine))
     monkeypatch.setattr(lineage, "get_content_provenance_store", lambda config: store)
     service = SimpleNamespace(
-        config=object(), _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)),
-        _tool_approval_policy_store=SimpleNamespace(get_request=Mock(return_value=None)),
+        config=object(), dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)),
+        _tool_approval_policy_store=SimpleNamespace(requests=SimpleNamespace(get_request=Mock(return_value=None))),
     )
     yield engine, rows, store, service
     engine.dispose()
@@ -91,7 +91,7 @@ def test_delivery_and_retry_inherit_known_sender_before_recipient_admission(setu
     ]
     # TASK-2502: stable rule lives once in the system prompt, not per delivery.
     assert set(envelope["data"]) == {"delivery_id", "sender_bot_ids", "source_turns"}
-    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompts.synced_defaults import shipped_body
     tool_context = shipped_body("agents.mcp_tool_context_template")
     assert "source=fleet-delivery" in tool_context
     assert "not external tool results" in tool_context
@@ -159,7 +159,7 @@ def test_approval_source_and_private_claim_carry_original_exposure(setup):
         trigger_message_id=sender.trigger_message_id,
     )
     continuation = ContentTurn("sender", "owner", "continuation", "continuation-trigger")
-    service._tool_approval_policy_store.get_request.return_value = approval
+    service._tool_approval_policy_store.requests.get_request.return_value = approval
     store.expose(sender)
     lineage.inherit_admitted_request(
         service, SimpleNamespace(_internal_approval_claim=("approval", "verified-claim")), continuation,
@@ -193,7 +193,7 @@ def test_busy_approval_result_uses_authoritative_owner_and_holds_recipient(setup
         row["metadata_json"]["approval_continuation_id"] = "other"
     elif invalid in {"bot", "user"}:
         setattr(approval, f"{invalid}_id", "wrong-owner")
-    service._tool_approval_policy_store.get_request.return_value = (
+    service._tool_approval_policy_store.requests.get_request.return_value = (
         None if invalid == "missing" else approval
     )
     with engine.begin() as conn:
@@ -232,7 +232,7 @@ def test_mixed_fleet_and_busy_approval_batch_keeps_each_purpose(setup):
     busy.update(sender_bot_id="system", sender_turn_id=None, author_entity_id="system",
                 metadata_json={lineage.APPROVAL_ORIGIN_KEY: "approval",
                                "approval_continuation_id": "approval"})
-    service._tool_approval_policy_store.get_request.return_value = approval
+    service._tool_approval_policy_store.requests.get_request.return_value = approval
     with engine.begin() as conn:
         conn.execute(rows.insert(), [delivery(fleet), busy])
     store.expose(fleet)

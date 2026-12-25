@@ -260,7 +260,7 @@ _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 def draft_with_utility(base: Mapping[str, Any], evidence: Sequence[Mapping[str, Any]], *,
                        timeout_seconds: float = 120.0, max_tokens: int = 4000) -> dict[str, Any]:
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
     from ..service.schemas import RawCompletionRequest
     from ..service.utility_completion import complete_utility
 

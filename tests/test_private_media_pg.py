@@ -98,7 +98,7 @@ def test_a_private_picture_is_usable_unlisted_and_gone_when_the_session_ends(env
 
 def test_a_private_bots_picture_in_a_private_session_keeps_both_rules(env, monkeypatch):
     """Its own copy, marked as that bot's, and still deleted with the session."""
-    monkeypatch.setattr("llm_bawt.service.private_attachments.bot_is_private", lambda bot: bot == "quiet")
+    monkeypatch.setattr("llm_bawt.sessions.private_attachments.bot_is_private", lambda bot: bot == "quiet")
     sid = env.session(True)
     outside = env.add(made_by="quiet").json()["asset_id"]
     plain = env.add(session_id=sid).json()["asset_id"]

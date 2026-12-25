@@ -6,8 +6,8 @@ from sqlalchemy import BigInteger, Boolean, String, Text
 
 from llm_bawt.profiles import EntityProfile
 from llm_bawt.runtime_settings import BotProfile
-from llm_bawt.service.chat_pending_questions import PendingQuestion
-from llm_bawt.service.tool_call_store import ToolCallRecord
+from llm_bawt.sessions.chat_pending_questions import PendingQuestion
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
 
 
 def test_fresh_schema_column_contract():

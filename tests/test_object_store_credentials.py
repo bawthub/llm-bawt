@@ -21,9 +21,10 @@ from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.media import object_store_credentials as creds
 from llm_bawt.media.object_store import BlobBackendUnavailable, S3BlobBackend, S3Config, get_blob_backend
 from llm_bawt.media.object_store_credentials import ObjectStoreUnavailable, StoredS3Config, resolve_s3_config
-from llm_bawt.service import changed_files_store, connection_secrets, tool_call_store
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import STATUS_DISCONNECTED
+from llm_bawt.service.changed_files import store as changed_files_store
+from llm_bawt.sessions import tool_call_store
+from llm_bawt.providers import connection_secrets, crypto
+from llm_bawt.providers.base import STATUS_DISCONNECTED
 from tests.support.stores import settings_store
 
 STORED_SECRET = "stored-s3-secret-do-not-echo"

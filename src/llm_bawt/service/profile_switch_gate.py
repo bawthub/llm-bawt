@@ -16,7 +16,8 @@ pinned at activation, so leaving the scope never drops a member.
 from __future__ import annotations
 
 from ..runtime_settings import BotProfile, ProfileRuntime
-from ..delivery.turn_admission import lock_target, refuse_if_gated
+from ..delivery.turn_admission import refuse_if_gated
+from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import GateActor
 
 PROFILE_SWITCH_ACTOR = GateActor("reserve")

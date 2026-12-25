@@ -15,7 +15,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 import uvicorn
 
-from claude_code_bridge.approval_ops import ClaudeApprovalMixin
+from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
 from claude_code_bridge.bootstrap import _normalize_mcp_settings
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from llm_bawt import task_turn_context
@@ -25,6 +25,7 @@ from llm_bawt.mcp_server.task_association import TaskTurnCapabilityMiddleware
 from llm_bawt.ops.host_access import create_host
 from llm_bawt.utils import db
 from tests.ops_tables import create_ops_tables
+from tests.claude_bridge_parts import tool_approvals
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_probe, pytest.mark.skipif(
     os.environ.get("RUN_HOST_ACCESS_SDK_PROBE") != "1", reason="opt-in isolated SDK host inventory probe",
@@ -74,6 +75,7 @@ async def test_fresh_default_turn_discovers_and_calls_inventory(tmp_path, monkey
     create_host(engine, dict(label="Build box", host="build.example.test", port=2222, login_user="builder"))
     monkeypatch.setattr(host_access_tools, "get_shared_engine", lambda _config: engine)
     monkeypatch.setattr(db, "get_shared_engine", lambda _config: None)  # no policy DB needed
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: signer)
     capability = task_turn_context.mint_for_agent_turn(
@@ -107,7 +109,7 @@ async def test_fresh_default_turn_discovers_and_calls_inventory(tmp_path, monkey
         monkeypatch.setenv("CLAUDE_CODE_BAWTHUB_MCP_URL", f"{mcp_url}/mcp")
         default_servers = _normalize_mcp_settings({})["mcpServers"]
         # Exercise the stock BawtHub connector without starting unrelated MCP servers.
-        class FixtureBridge(ClaudeApprovalMixin, ClaudeStreamMixin):
+        class FixtureBridge(ClaudeToolHooksMixin, ClaudeStreamMixin):
             _backend_name = "claude-code"
             _permission_mode = "bypassPermissions"
             _add_dirs = []
@@ -119,6 +121,7 @@ async def test_fresh_default_turn_discovers_and_calls_inventory(tmp_path, monkey
                 return observe
 
         bridge = FixtureBridge()
+        bridge.approvals = tool_approvals(cwd=str(tmp_path))
         bridge._mcp_servers = {"bawthub": default_servers["bawthub"]}
         bridge._cwd = str(tmp_path)
         pre_tool_use = bridge._make_pre_tool_use_hook(

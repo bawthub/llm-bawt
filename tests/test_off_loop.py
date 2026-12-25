@@ -30,10 +30,13 @@ def test_off_loop_runs_off_the_loop_thread_and_keeps_context():
 
 
 def test_storage_session_and_message_methods_run_off_the_loop():
-    from llm_bawt.mcp_server.storage import MemoryStorage
+    from llm_bawt.memory.storage_admin import HistoryAdmin
+    from llm_bawt.memory.storage_sessions import SessionStorage
 
-    for name in ("get_session", "get_active_session", "rotate_session",
-                 "update_session_metadata", "get_message_by_id"):
-        fn = getattr(MemoryStorage, name)
+    for name, fn in (("get_session", SessionStorage.get_session),
+                     ("get_active_session", SessionStorage.get_active_session),
+                     ("rotate_session", SessionStorage.rotate_session),
+                     ("update_session_metadata", SessionStorage.update_session_metadata),
+                     ("get_message_by_id", HistoryAdmin.get_message_by_id)):
         assert asyncio.iscoroutinefunction(fn), name
         assert getattr(fn, "__wrapped__", None) is not None, f"{name} is not @off_loop"

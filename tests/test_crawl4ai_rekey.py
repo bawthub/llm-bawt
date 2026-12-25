@@ -12,7 +12,8 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.service import crawl4ai_rekey as rekey
 from llm_bawt.service import crawl4ai_token_export as tokens
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -104,7 +105,7 @@ def test_settings_api_refuses_generation_key(monkeypatch, scope):
     from llm_bawt.service.schemas import RuntimeSettingUpsertRequest
 
     writes = []
-    monkeypatch.setattr(settings, "get_service", lambda: SimpleNamespace(config=None, _default_bot="fixture"))
+    monkeypatch.setattr(settings, "get_service", lambda: ServiceStub(config=None, _default_bot="fixture"))
     monkeypatch.setattr(settings, "get_runtime_settings_store", lambda _: SimpleNamespace(
         engine=object(), set_value=lambda *args: writes.append(args)))
     with pytest.raises(HTTPException) as error:

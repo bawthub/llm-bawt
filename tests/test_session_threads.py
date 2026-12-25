@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
+from tests.service_stub import dispatcher_stub, new_session_record
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -35,6 +36,9 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 class _Bridge(BridgeSessionResetMixin):
     """Bare mixin host recording _rotate_chat_session calls."""
+
+    _turn_log_store = None
+    dispatcher = dispatcher_stub(new_session_record())
 
     def __init__(self, rotate_result: bool = True):
         self.rotate_calls: list[str] = []
@@ -111,7 +115,7 @@ def test_chat_new_refuses_false_confirmation_and_follow_up(monkeypatch, command)
         NewSessionExecution.prepare_chat(
             b, _llm(backend), request, bot_id="byte", user_id="owner", user_prompt=command,
         )
-    # No durable dispatcher on this bare host: the mode resolves to pinned.
+    # A plain /new delivery resolves to pinned.
     assert calls == [{"idempotency_key": "failed-reset", "working_memory_mode": "pinned"}]
 
 

@@ -45,9 +45,15 @@ class ChangedFileLifecycleMixin:
     misattributes.
     """
 
+    # Made on first use, so a bridge that never captures holds none of them.
+    _turn_snapshot_carried: dict[str, list[str]] | None = None
+    _turn_snapshots: TurnSnapshotObserver | None = None
+    _tool_changed_file_capture: ToolChangedFileCapture | None = None
+    _file_work_tail: dict[str, asyncio.Task] | None = None
+
     async def _begin_turn_snapshot(self, request_id: str, session_key: str | None) -> None:
         """Turn-start hook: take start snapshots of the session's carried trees."""
-        carried = getattr(self, "_turn_snapshot_carried", {}).get(session_key or "")
+        carried = (self._turn_snapshot_carried or {}).get(session_key or "")
         for root in list(carried or ()):
             await self._observe_tool_for_turn_snapshot(
                 request_id, session_key, {"tool_name": "turn_start", "tool_input": {}, "cwd": root},
@@ -63,7 +69,7 @@ class ChangedFileLifecycleMixin:
                  if r.get("tree") and r.get("status") in {"observed", "observed_partial"}]
         if not roots:
             return
-        carried = getattr(self, "_turn_snapshot_carried", None)
+        carried = self._turn_snapshot_carried
         if carried is None:
             carried = {}
             self._turn_snapshot_carried = carried
@@ -71,7 +77,7 @@ class ChangedFileLifecycleMixin:
         carried[session_key] = merged[:CARRIED_TREES_PER_SESSION]
 
     def _turn_snapshot_observer(self) -> TurnSnapshotObserver:
-        observer = getattr(self, "_turn_snapshots", None)
+        observer = self._turn_snapshots
         if observer is None:
             observer = TurnSnapshotObserver()
             self._turn_snapshots = observer
@@ -137,9 +143,9 @@ class ChangedFileLifecycleMixin:
         return self._turn_snapshot_observer().finish(request_id, covered=covered)
 
     def _changed_file_capture(self) -> ToolChangedFileCapture:
-        capture = getattr(self, "_tool_changed_file_capture", None)
+        capture = self._tool_changed_file_capture
         if capture is None:
-            capture = ToolChangedFileCapture(cwd=getattr(self, "_cwd", "/app"))
+            capture = ToolChangedFileCapture(cwd=self._cwd)
             self._tool_changed_file_capture = capture
         return capture
 
@@ -259,7 +265,9 @@ class ChangedFileLifecycleMixin:
 
     def _file_work(self) -> dict[str, asyncio.Task]:
         """Request id -> its last queued step, while one is still running."""
-        return self.__dict__.setdefault("_file_work_tail", {})
+        if self._file_work_tail is None:
+            self._file_work_tail = {}
+        return self._file_work_tail
 
     def _after_file_work(self, request_id: str, step: Callable[[], Awaitable[None]]) -> asyncio.Task:
         """Run ``step`` after everything already queued for this request."""

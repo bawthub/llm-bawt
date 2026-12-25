@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.house_tenancy import HouseMoveRefused, HouseState, move_in, move_out, set_pin
+from llm_bawt.houses.tenancy import HouseMoveRefused, HouseState, move_in, move_out
+from llm_bawt.houses.tenancy import set_pin
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_bot_tags_pg import rig, upsert  # noqa: F401
 
@@ -113,7 +114,7 @@ def test_a_pinned_bot_leaves_and_its_pin_goes_with_it(rig):  # noqa: F811
 
 def test_profile_patch_cannot_assign_a_reserved_house(rig):  # noqa: F811
     from llm_bawt.house_reconcile_runtime import operate
-    from llm_bawt.house_retirement import HouseAssignmentRetiring
+    from llm_bawt.houses.retirement import HouseAssignmentRetiring
 
     store = rig.store()
     agent(store, "fixture-a")
@@ -129,7 +130,7 @@ def test_profile_patch_cannot_assign_a_reserved_house(rig):  # noqa: F811
 
 
 def test_profile_assignment_waiting_on_lock_sees_committed_reservation(rig):  # noqa: F811
-    from llm_bawt.house_retirement import RESERVATIONS, HouseAssignmentRetiring
+    from llm_bawt.houses.retirement import RESERVATIONS, HouseAssignmentRetiring
 
     store = rig.store()
     agent(store, "fixture-a")

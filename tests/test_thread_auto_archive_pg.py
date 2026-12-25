@@ -154,7 +154,7 @@ def test_scheduler_builds_archive_task():
     from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
     from llm_bawt.service.tasks import TaskType
 
-    job = ScheduledJob(job_type=JobType.THREAD_AUTO_ARCHIVE, bot_id="system")
-    task = JobScheduler._build_task_for_job(None, job, {"days": 12, "user_id": "system"})
+    job = ScheduledJob(job_type=JobType.THREAD_AUTO_ARCHIVE, bot_id="system", config_json='{"days": 12}')
+    task = JobScheduler(None, None)._create_task_for_job(job)
     assert task.task_type == TaskType.THREAD_AUTO_ARCHIVE
-    assert task.payload == {"days": 12}
+    assert task.payload == {"days": 12, "user_id": "system"}

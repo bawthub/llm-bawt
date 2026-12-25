@@ -45,7 +45,7 @@ class HandoverTicket:
         return HandoverTicket(self.to_bot, self.user_id)
 
     def mint(self) -> str:
-        from .service.providers.crypto import _get_fernet
+        from .providers.crypto import _get_fernet
 
         payload = {"purpose": "call-handover", "to_bot": self.to_bot, "user_id": self.user_id,
                    "from_name": self.from_name, "note": self.note}
@@ -54,7 +54,7 @@ class HandoverTicket:
     @classmethod
     def open(cls, token: str, *, to_bot: str, user_id: str) -> "HandoverTicket | None":
         """The ticket, or None unless it is ours, fresh and for this bot and user."""
-        from .service.providers.crypto import _get_fernet
+        from .providers.crypto import _get_fernet
 
         try:
             payload = json.loads(_get_fernet().decrypt(token.encode("ascii"), ttl=TICKET_SECONDS))
@@ -154,7 +154,7 @@ def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | 
     """
     if not handover:
         return suffix
-    from .prompt_text import prompt_text
+    from .prompts.text import prompt_text
 
     if _field(handover, "opening"):
         note = prompt_text(OPENING_KEY, bot_id)

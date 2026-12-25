@@ -40,7 +40,7 @@ class DirectTurnUsage:
                  max_output_tokens: int | None = None) -> None:
         # Reuse the maintenance path's provider normalization and catalog rates;
         # a missing rate is unknown, not a made-up model-name fallback.
-        from ..service.providers.registry import access_path_billing_mode
+        from ..providers.registry import access_path_billing_mode
 
         self.pricing = definition.get("pricing")
         self.context_window = context_window

@@ -9,8 +9,8 @@ from pathlib import Path
 from shutil import copyfile, rmtree
 from tempfile import mkdtemp
 
-from ..prompt_sync import _fetch_selected, export_report
-from ..prompt_synced_defaults import MANIFEST_NAME, SYNCED_DIR
+from ..prompts.sync import _fetch_selected, export_report
+from ..prompts.synced_defaults import MANIFEST_NAME, SYNCED_DIR
 from .bot_presets import GENERATED_CATALOG, PresetError
 from .setup_live_source import is_slug, read_live_setup_source, read_live_setup_source_pgq
 from .setup_role_dependencies import portable_role_prompt_revisions

@@ -7,7 +7,7 @@ import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.ops import invocation_attestation as attestation, secret_exports
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 TOKEN = "synthetic-control-token"
 ARGS = {"operation": "sample.restart", "args": {"target": "fixture"}}

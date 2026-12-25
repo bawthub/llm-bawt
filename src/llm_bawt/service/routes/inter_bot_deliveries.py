@@ -39,9 +39,8 @@ OwnerUser = Annotated[str | None, Query(min_length=1, description="Only this per
 
 
 def _dispatcher():
-    service = get_service()
-    dispatcher = service._inter_bot_dispatcher
-    if dispatcher is None or dispatcher.store.engine is None:
+    dispatcher = get_service().dispatcher
+    if dispatcher.store.engine is None:
         raise HTTPException(status_code=503, detail="Inter-bot delivery service unavailable")
     return dispatcher
 

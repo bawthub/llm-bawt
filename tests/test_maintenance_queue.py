@@ -14,7 +14,7 @@ from agent_bridge.maintenance import is_compact_command
 from claude_code_bridge.active_run import ClaudeActiveRun
 from llm_bawt.maintenance_delivery import MaintenanceBarrier
 from llm_bawt.service.maintenance_queue import MaintenanceQueue
-from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 
@@ -68,7 +68,7 @@ def rig():
                           "('one','fixture',1,'QUEUED','next','{}',NULL,NULL,'normal')"))
     subscriber = SimpleNamespace(publish_tool_event=AsyncMock(return_value="1-0"))
     store = SimpleNamespace(engine=engine, config=None)
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store), _redis_subscriber=subscriber)
+    service = SimpleNamespace(dispatcher=SimpleNamespace(store=store), _redis_subscriber=subscriber)
     queue = MaintenanceQueue(service)
     yield SimpleNamespace(engine=engine, queue=queue, subscriber=subscriber)
     engine.dispose()
@@ -243,7 +243,7 @@ def test_unsupported_user_submission_fails_visibly_before_acceptance(monkeypatch
     client = SimpleNamespace(get_message_by_id=lambda _: (
         {} if case == "missing_source_session" else {"session_id": "original"}))
     service = SimpleNamespace(config=None, get_memory_client=lambda *a: client,
-                              _inter_bot_dispatcher=SimpleNamespace(store=store))
+                              dispatcher=SimpleNamespace(store=store))
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _: SimpleNamespace(
         get_bot=lambda _: SimpleNamespace(agent_backend=(
             "unsupported" if case == "unsupported_backend" else "claude-code"))))
@@ -284,7 +284,7 @@ def test_user_route_preserves_uuid_session_bytes_and_retry(monkeypatch, steer_st
                              add_message=lambda role, content, session, _, mid, *a: messages.update({mid: (content, session)}))
     store = SimpleNamespace(engine=True, enqueue=Mock(side_effect=enqueue), payload=payloads.get)
     dispatcher = SimpleNamespace(store=store, wake=Mock(), _emit=AsyncMock())
-    service = SimpleNamespace(_inter_bot_dispatcher=dispatcher, config=None,
+    service = SimpleNamespace(dispatcher=dispatcher, config=None,
                               _turn_log_store=steer_store_factory(turn, "original-session"),
                               get_memory_client=lambda *a: client)
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _: SimpleNamespace(

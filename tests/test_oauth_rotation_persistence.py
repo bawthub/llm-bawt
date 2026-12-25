@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from llm_bawt.service.providers.chatgpt_app import ChatGPTAppLogin
-from llm_bawt.service.usage.claude_oauth import ClaudeLogin
-from llm_bawt.service.usage.codex_oauth import CodexLogin
-from llm_bawt.service.usage.rotating_login import token_sha256
+from llm_bawt.providers.chatgpt_app import ChatGPTAppLogin
+from llm_bawt.providers.claude_oauth import ClaudeLogin
+from llm_bawt.providers.codex_oauth import CodexLogin
+from llm_bawt.providers.rotating_login import token_sha256
 from tests.oauth_login_fakes import LoginHarness, chatgpt_app_bundle, claude_bundle, codex_bundle
 
 

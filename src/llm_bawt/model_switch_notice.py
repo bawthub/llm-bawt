@@ -63,7 +63,7 @@ def notice_model(marker: Any, decision: Any, current_model: str | None) -> str |
 
 
 def render_notice(model: str, bot_id: str | None) -> str:
-    from .prompt_text import prompt_text
+    from .prompts.text import prompt_text
 
     return prompt_text(MODEL_SWITCH_NOTICE_KEY, bot_id, {"model": model})
 

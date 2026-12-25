@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.service import session_resumption as receipts
 from llm_bawt.service.session_lifecycle.admission import accept_session_binding
 from llm_bawt.delivery.turn_admission import AdmissionFenceLost
+from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -264,10 +265,10 @@ def test_history_enrichment_does_not_bootstrap_missing_table(db, monkeypatch):
 
     with db.begin() as conn:
         conn.exec_driver_sql("DROP TABLE session_resumption_receipts")
-    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: db)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: db)
     statements = []
     event.listen(db, "before_cursor_execute", lambda _c, _cur, stmt, *_: statements.append(stmt))
-    assert hydrate_resumptions_for_page(SimpleNamespace(config=None), "fixture", [{"id": "prompt", "role": "user"}]) == {}
+    assert hydrate_resumptions_for_page(ServiceStub(config=None), "fixture", [{"id": "prompt", "role": "user"}]) == {}
     assert statements and all(s.lstrip().upper().startswith("SELECT") for s in statements)
 
 
@@ -277,14 +278,14 @@ def test_shared_history_builder_keeps_receipt_on_exact_user_anchor(db, monkeypat
     receipt = accept(db)
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO messages VALUES ('prompt','fixture','old','user')")
-    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: db)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: db)
     for name in ("_hydrate_attachments_for_page", "_hydrate_reasoning_for_page", "_hydrate_turn_meta_for_page",
                  "_hydrate_interrupt_anchors_for_page", "hydrate_scheduler_for_page", "hydrate_approver_notices_for_page"):
         monkeypatch.setattr(pages, name, lambda *_a: {})
     monkeypatch.setattr(pages, "_message_author_payload", lambda _m: {"entity_type": "user", "entity_id": "owner"})
     messages = [dict(id="prompt", role="user", content="continue", timestamp=10),
                 dict(id="prior", role="assistant", content="old", timestamp=9)]
-    result = pages._build_history_response(SimpleNamespace(config=None), "fixture", messages, messages, 2,
+    result = pages._build_history_response(ServiceStub(config=None), "fixture", messages, messages, 2,
                                           has_older=True, has_newer=True, anchor_id="prompt", origin_user_id="owner")
     assert result.messages[0].session_resumption.model_dump() == receipt
     assert result.messages[1].session_resumption is None

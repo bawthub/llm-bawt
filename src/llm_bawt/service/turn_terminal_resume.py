@@ -159,7 +159,7 @@ def _follow_run(service, loop, evidence, follower) -> None:
     """Worker thread: read the run to its end through the live event path."""
     from ..agent_backends.agent_bridge import AgentBridgeBackend, get_agent_subscriber
     from ..agent_backends.registry import get_backend
-    from ..bots import StreamingTTSScrubber
+    from ..utils.speech_text import StreamingTTSScrubber
     from .tool_changed_files import ToolChangedFilesCoordinator
     from .tool_event_coordinator import ToolEventCoordinator
     from .turn_usage import TurnUsageCoordinator

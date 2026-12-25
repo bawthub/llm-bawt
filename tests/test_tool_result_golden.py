@@ -62,6 +62,7 @@ from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from tests.store_tables import create_store_tables
+from tests.storage_stub import storage_stub, unconnected_storage
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
 
@@ -316,7 +317,7 @@ def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
         "started_at": datetime(2026, 1, 1, 8, tzinfo=timezone.utc), "ended_at": row.started_at,
         "archived_at": row.started_at,
     }))
-    storage = SimpleNamespace(list_sessions=AsyncMock(return_value=[session, archived]),
+    storage = storage_stub(list_sessions=AsyncMock(return_value=[session, archived]),
                               get_session=AsyncMock(return_value=session),
                               get_active_session=AsyncMock(return_value=session))
     monkeypatch.setattr(_session_tools, "get_storage", lambda: storage)
@@ -329,12 +330,10 @@ async def _no_dreams(rows, *_, **__):
 def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.entity_presentation import EntityPresentationResolver
     from llm_bawt.mcp_server import server
-    from llm_bawt.mcp_server.storage import MemoryStorage
 
-    storage = MemoryStorage.__new__(MemoryStorage)
-    monkeypatch.setattr(storage, "_get_backend", lambda bot_id, **_: _MessageBackend(), raising=False)
-    monkeypatch.setattr(storage, "_require_engine", lambda: object(), raising=False)
-    monkeypatch.setattr(storage, "with_dreams", _no_dreams, raising=False)
+    storage = unconnected_storage(object())
+    monkeypatch.setattr(storage, "get_backend", lambda bot_id, **_: _MessageBackend())
+    monkeypatch.setattr(storage.admin, "with_dreams", _no_dreams)
     monkeypatch.setattr(EntityPresentationResolver, "_profiles", lambda self, ids: {
         ("user", "sample-user"): {"display_name": "Sample User", "color": "#336699", "avatar": None, "avatar_render": None}})
     monkeypatch.setattr(EntityPresentationResolver, "_bots", lambda self, ids: {
@@ -345,7 +344,7 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
     """The prompt-schedule route's reply: the real ``schedule_view`` of the saved row."""
-    from llm_bawt.service.prompt_schedule_management import schedule_view
+    from llm_bawt.service.scheduled_prompts.management import schedule_view
 
     job = SimpleNamespace(id="schedule-1", bot_id=body["bot_id"], enabled=True,
                           next_run_at=datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc))
@@ -415,6 +414,7 @@ def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
     """The app route's own projections (card, detail, result) over a seeded row."""
     from fastapi.encoders import jsonable_encoder
     from llm_bawt.mcp_server import bot_grant_tools
+    from llm_bawt.service.ops_approval_card import ops_approval_card
     from llm_bawt.service.routes import ops_approvals as route
 
     pending = _approval_row("apr-1")
@@ -425,12 +425,12 @@ def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def reply(path: str) -> Any:
         if path == "/v1/ops-approvals":
-            return route.OpsApprovalList(data=[route._card(pending)])
+            return route.OpsApprovalList(data=[ops_approval_card(pending)])
         if path.endswith("/resolve"):
             return route._result(approved, {"awaiting_admission": True})
         if path.endswith("/withdraw"):
             return route._result(withdrawn)
-        return route.approver_detail(approved, route._card(approved), approver="sample-reviewer")
+        return route.approver_detail(approved, ops_approval_card(approved), approver="sample-reviewer")
 
     async def fake_request(method: str, path: str, body: dict | None, capability: str) -> SimpleNamespace:
         payload = jsonable_encoder(reply(path))
@@ -535,7 +535,7 @@ async def _legacy_route() -> dict:
 
     record = _delivery()
     store = SimpleNamespace(engine=object(), get=lambda delivery_id: record)
-    router = MessageRouter(SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store)))
+    router = MessageRouter(SimpleNamespace(dispatcher=SimpleNamespace(store=store)))
     receipt = router._receipt({
         "id": "route-1", "actor_entity_type": "bot", "actor_entity_id": record.sender_bot_id,
         "selected_bot_id": record.target_bot_id, "model_endpoint_id": 7, "model_ref": "sample-model",
@@ -631,7 +631,7 @@ def _seed_image(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _seed_house(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import MagicMock
-    from llm_bawt import house_retirement, house_tenancy
+    from llm_bawt.houses import retirement as house_retirement, tenancy as house_tenancy
 
     store = MagicMock()
     store.get.return_value = SimpleNamespace(slug="sample-reviewer", bot_type="agent", agent_backend="claude-code",
@@ -698,7 +698,7 @@ def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
         return 3
 
     monkeypatch.setattr(self_tools, "history_caller_user", lambda bot, user: "sample-user")
-    monkeypatch.setattr(self_tools, "get_storage", lambda: SimpleNamespace(
+    monkeypatch.setattr(self_tools, "get_storage", lambda: storage_stub(
         get_messages=get_messages, count_messages=count_messages,
         with_dreams=_no_dreams))
 
@@ -920,7 +920,7 @@ def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     synthesis; only the database scope, sources and model are faked."""
     from llm_bawt.recall import service as recall_service
     from llm_bawt.recall.contracts import Evidence, RecallScope, SourceProvider, Synthesizer
-    from llm_bawt.prompt_synced_defaults import shipped_body
+    from llm_bawt.prompts.synced_defaults import shipped_body
 
     DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
     from llm_bawt.mcp_server import recall_tools

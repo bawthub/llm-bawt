@@ -138,7 +138,7 @@ def test_only_an_install_that_never_had_a_bot_starts_locked(env):
         ensure_bot_partitions(conn, "older")
         conn.execute(text("INSERT INTO messages (bot_id, id, role, content, timestamp)"
                           " VALUES ('older', 'm', 'user', 'hi', 1)"))
-        first_run.lock_if_new(conn, BOT)
+        computer_access.lock_if_new(conn, BOT)
     assert computer_access.lock_state(env.engine) is None
     with env.engine.begin() as conn:
         conn.execute(text("DELETE FROM messages"))

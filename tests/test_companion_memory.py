@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 
@@ -68,7 +68,7 @@ def test_companion_base_only_when_setting_on_and_bot_scoped():
 
 
 def test_summary_tone_kept_in_prompt():
-    from llm_bawt.utils.context_selection import compact_summary
+    from llm_bawt.memory.context_selection import compact_summary
 
     text = ("Summary: Talked about their mom's surgery.\nKey Details: N/A\nIntent: N/A\n"
             "Tone: worried, a bit scared\nOpen Loops: surgery results Friday")

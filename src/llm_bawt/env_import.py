@@ -52,7 +52,7 @@ from typing import Any
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.integrations.credential_integrations import AUTH_METHOD, CREDENTIAL_INTEGRATIONS, CredentialIntegrations
-from llm_bawt.service.providers.base import AUTH_API_KEY, STATUS_CONNECTED, ConnectionRecord, CredentialStore
+from llm_bawt.providers.base import AUTH_API_KEY, STATUS_CONNECTED, ConnectionRecord, CredentialStore
 
 logger = logging.getLogger(__name__)
 

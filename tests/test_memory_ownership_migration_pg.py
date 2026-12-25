@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.mcp_server.storage import MemoryStorage
+from llm_bawt.memory.storage import MemoryStorage
 from llm_bawt.memory import ownership_migration as migration
 from llm_bawt.profiles import EntityType, ProfileManager
 from llm_bawt.runtime_settings import BotProfileStore
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 def history_rig(private_app_pg):  # noqa: F811
     storage = MemoryStorage(private_app_pg)
     bot = f"ownership-{uuid4().hex[:12]}"
-    return storage, storage._get_backend(bot, provision_schema=True), bot
+    return storage, storage.get_backend(bot, provision_schema=True), bot
 
 
 @pytest.fixture

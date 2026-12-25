@@ -12,7 +12,7 @@ import time
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 from .mcp_inventory import render_tool_context
 
@@ -25,6 +25,9 @@ CACHE_SECONDS = 300.0
 class McpToolContextMixin:
     """Adds ``_get_mcp_tool_context`` to a bridge that has ``_app_api_url``."""
 
+    #: Bot slug -> (when it was read, text); made on the first read.
+    _mcp_ctx_cache: dict[str, tuple[float, str]] | None = None
+
     async def _get_mcp_tool_context(self, bot_slug: str, user_id: str = "") -> str:
         """The rendered block, WITHOUT a leading separator."""
         return render_tool_context(await self._mcp_tool_context_body(bot_slug), bot_slug, user_id)
@@ -35,7 +38,7 @@ class McpToolContextMixin:
         Only an answer is cached (TASK-2286). When the app can't be reached the
         bot keeps the last answer, or the shipped default if there is none.
         """
-        cache: dict[str, tuple[float, str]] | None = getattr(self, "_mcp_ctx_cache", None)
+        cache = self._mcp_ctx_cache
         if cache is None:
             cache = self._mcp_ctx_cache = {}
         cached = cache.get(bot_slug)

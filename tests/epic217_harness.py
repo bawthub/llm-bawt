@@ -48,7 +48,7 @@ Ground truth cited (verified byte-for-byte on echo's running tree, 2026-07-02):
     src/llm_bawt/memory/postgresql.py:561   PostgreSQLMemoryBackend.add_message(...) -> None
     src/llm_bawt/memory/postgresql.py:619-623  session.commit(); except: rollback; log.error  <-- SILENT SWALLOW
     src/llm_bawt/memory/postgresql.py:2431  PostgreSQLShortTermManager.add_message(...) -> str (returns mid regardless)
-    src/llm_bawt/utils/history.py:382-396   HistoryManager.add_message: mints uuid4 if no id; uses backend return
+    src/llm_bawt/memory/history.py:382-396   HistoryManager.add_message: mints uuid4 if no id; uses backend return
     src/llm_bawt/service/core.py:387-389    prepare_messages_for_query -> history_manager.add_message(message_id=...)
     src/llm_bawt/service/background_service.py:276  trigger_message_id = request.user_message_id or uuid4()
 """

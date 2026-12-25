@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from llm_bawt.service.connection_secrets import ConnectionSecret
+from llm_bawt.providers.connection_secrets import ConnectionSecret
 from tests.support.stores import settings_store
 
 
@@ -31,7 +31,7 @@ def stub_stored_keys(monkeypatch, outcomes: dict[str, object]) -> list[str]:
             return None
         return ConnectionSecret(kind=kind, id=connection_id, meta={}, secret={"api_key": outcome})
 
-    monkeypatch.setattr("llm_bawt.service.connection_secrets.read_connection", fake_read)
+    monkeypatch.setattr("llm_bawt.providers.connection_secrets.read_connection", fake_read)
     monkeypatch.setattr(
         "llm_bawt.service.dependencies.get_service",
         lambda: SimpleNamespace(config=SimpleNamespace()),
@@ -48,7 +48,7 @@ def real_credential_store(monkeypatch) -> Iterator[tuple[object, Callable[[], No
     """
     from cryptography.fernet import Fernet
 
-    from llm_bawt.service.providers import base, crypto
+    from llm_bawt.providers import base, crypto
 
     runtime = settings_store()
     engine = runtime.engine

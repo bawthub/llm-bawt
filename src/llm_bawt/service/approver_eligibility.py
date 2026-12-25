@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 
-from ..approval_models import KIND_MCP, OPS_RUN_TOOL
+from ..approvals.models import KIND_MCP, OPS_RUN_TOOL
 from ..bot_tags import BehaviorTag, grants
 from ..bot_tags.facade import BotTags
 from ..sessions.persistence import is_private_session

@@ -13,7 +13,7 @@ from sqlalchemy import text
 from ...bot_tags import BehaviorTag, sql_allowed
 from ...utils.bot_partition import storage_id_sql
 from ..job_parameters import IdleContextResetParameters
-from ..prompt_stale import STALE_KEY, marker_value, settled
+from ..scheduled_prompts.stale import STALE_KEY, marker_value, settled
 
 # Privacy boundary: private and inactive bots are excluded in the target CTE,
 # before any session or turn is read for them (BOT_TAGS.md §5.3).

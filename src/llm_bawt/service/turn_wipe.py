@@ -29,7 +29,7 @@ from sqlalchemy import text
 
 from ..memory.dreams import wipe_for_messages
 from ..utils.bot_partition import sanitize_table_name
-from .tool_call_store import delete_unreferenced_blobs
+from ..sessions.tool_call_store import delete_unreferenced_blobs
 from .turn_terminal_protocol import terminal_tools_message_id
 
 #: What a finished queue row shows instead of a wiped message.

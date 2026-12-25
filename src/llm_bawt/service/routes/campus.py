@@ -40,7 +40,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from ...house_pool_config import POOL_FILE_ENV, configured_pool, mansion_origin  # noqa: F401
+from ...houses.pool_config import POOL_FILE_ENV, configured_pool, mansion_origin  # noqa: F401
 from ...redis_clients import connect_async
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ def house_rows(pool: list[dict] | None, leases: dict[str, set[str]] | None,
 
     ``previews`` None means the preview keys couldn't be read.
     """
-    from ...house_watcher import DOWN, UNKNOWN, UP
+    from ...houses.watcher import DOWN, UNKNOWN, UP
 
     configured = {h["id"]: h for h in pool or []}
     hidden = hidden or {}
@@ -148,7 +148,7 @@ async def campus_snapshot():
     from ...bot_location import resolve_locations
     from ...campus_events import SEQ_KEY, version_of, visibility
     from ...harness_versions import read_all, read_latest
-    from ...house_watcher import LEASE_RE, read_previews
+    from ...houses.watcher import LEASE_RE, read_previews
     from ..dependencies import get_bot_profile_store, get_service
     from ..model_discovery import declared_codex_client_version
 
@@ -195,7 +195,7 @@ async def campus_snapshot():
         if client is not None:
             await client.aclose()
 
-    watcher = getattr(service, "_house_watcher", None)
+    watcher = service._house_watcher
     watched = dict(watcher.states.state) if watcher is not None else {}
     tenants: dict[str, list[str]] = {}
     hidden: dict[str, int] = {}

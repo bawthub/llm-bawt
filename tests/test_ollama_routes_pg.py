@@ -9,8 +9,9 @@ from sqlalchemy import text
 
 from llm_bawt.memory import model_catalog_migration as catalog
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service import dependencies, maintenance_default, ollama_routes
-from llm_bawt.service.providers import ollama
+from llm_bawt.service import dependencies, maintenance_default
+from llm_bawt.service.ollama import routes as ollama_routes
+from llm_bawt.providers import ollama
 from llm_bawt.service.routes import model_catalog as routes
 
 pytestmark = pytest.mark.integration
@@ -35,6 +36,7 @@ def engine(private_app_pg, monkeypatch):
     monkeypatch.setattr(routes, "_refresh_catalog", lambda: None)
     monkeypatch.setattr(maintenance_default, "_reload_catalog", lambda _config: None)
     monkeypatch.setattr(dependencies, "get_model_catalog_engine", lambda _config: engine)
+    monkeypatch.setattr(ollama, "_catalog_engine", lambda _config: engine)
     monkeypatch.setattr(ollama, "access_server", lambda *_: ("http://box:11434", {}))
     return engine
 

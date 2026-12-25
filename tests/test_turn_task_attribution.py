@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service import turn_task_attribution as attribution
+from llm_bawt.sessions import turn_task_attribution as attribution
 
 
 @pytest.mark.parametrize(("payload", "expected"), [

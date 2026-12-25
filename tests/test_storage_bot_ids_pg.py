@@ -33,7 +33,7 @@ def engine(private_pg, private_module_db):
 
 
 def test_sweep_includes_hyphenated_and_plain_bots(engine):
-    from llm_bawt.service.changed_files_events import ChangedFilesPublisher
+    from llm_bawt.service.changed_files.events import ChangedFilesPublisher
 
     publisher = ChangedFilesPublisher(SimpleNamespace(_turn_log_store=SimpleNamespace(engine=engine)))
     assert set(publisher._watched_candidates()) == {

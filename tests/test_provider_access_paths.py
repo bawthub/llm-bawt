@@ -12,8 +12,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
-from llm_bawt.service.providers import registry
-from llm_bawt.service.providers.base import ProviderAdapter
+from llm_bawt.providers import registry
+from llm_bawt.providers.base import ProviderAdapter
 
 #: Stated independently of the adapters: access path -> owning provider id.
 EXPECTED_OWNERS = {
@@ -65,7 +65,7 @@ def test_billing_mode_is_explicit_static_owner_metadata(key, expected):
     with (
         patch.object(ProviderAdapter, "__init__", side_effect=AssertionError("constructed adapter")),
         patch.object(ProviderAdapter, "health", side_effect=AssertionError("probed health")),
-        patch("llm_bawt.service.providers.base.CredentialStore", side_effect=AssertionError("read credentials")),
+        patch("llm_bawt.providers.base.CredentialStore", side_effect=AssertionError("read credentials")),
     ):
         assert registry.access_path_billing_mode(key) == expected
     if key in registry._ACCESS_PATH_OWNERS:
@@ -73,7 +73,7 @@ def test_billing_mode_is_explicit_static_owner_metadata(key, expected):
 
 
 def test_billing_mode_does_not_infer_metering_from_api_key_auth():
-    from llm_bawt.service.providers.api_key import ApiKeyAdapter
+    from llm_bawt.providers.api_key import ApiKeyAdapter
 
     class UnclassifiedKeyAdapter(ApiKeyAdapter):
         access_path_keys = ("future-api",)

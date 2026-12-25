@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from llm_bawt.service import usage as usage_registry
-from llm_bawt.service.providers.anthropic_key import AnthropicKeyAdapter
+from llm_bawt.providers.anthropic_key import AnthropicKeyAdapter
 from llm_bawt.service.routes import settings as setting_routes
 from llm_bawt.service.routes import usage as usage_routes
 from llm_bawt.service.usage.adapters.anthropic_api import AnthropicApiUsageAdapter, cost_totals
@@ -525,7 +525,7 @@ def test_every_pay_per_token_api_key_path_reports_an_anchored_balance(provider, 
 async def test_api_key_report_follows_the_connected_credential(monkeypatch):
     from types import SimpleNamespace
 
-    from llm_bawt.service.providers.base import STATUS_CONNECTED
+    from llm_bawt.providers.base import STATUS_CONNECTED
     from llm_bawt.service.usage.adapters import OpenAIApiUsageAdapter, XaiUsageAdapter
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env")  # never another provider's key

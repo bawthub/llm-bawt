@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.media import assets
 from llm_bawt.service.routes import history_pages, history_timeline
 from llm_bawt.service.routes.history_timeline import (
     build_timeline,
@@ -80,9 +79,9 @@ def window_db(monkeypatch):
                 "INSERT INTO messages_p_bot (id, role, content, timestamp, session_id) "
                 "VALUES (:id, :role, :content, :timestamp, :session_id)"
             ), r)
-    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, bot_id: rows)
-    service = SimpleNamespace(config=SimpleNamespace())
+    service = SimpleNamespace(config=SimpleNamespace(), _turn_log_store=None)
     yield service, rows
     engine.dispose()
 
@@ -406,7 +405,7 @@ def test_timeline_rows_empty_before_new_bot_partition_exists():
 
 def test_timeline_summary_schema_defaults_and_cap():
     from pydantic import ValidationError
-    from llm_bawt.service.schemas_history_timeline import TimelinePromptsResponse, TimelineStoredSummary
+    from llm_bawt.service.schemas.history_timeline import TimelinePromptsResponse, TimelineStoredSummary
 
     response = TimelinePromptsResponse(bot_id="b", user_id="u", date=None,
         session_id="s", tz="UTC", prompts=[], truncated=False)

@@ -302,6 +302,7 @@ def test_opening_the_store_records_only_the_current_revision(tmp_path):
 def test_http_pagination_attribution_and_conflict(system, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import ops as routes
     store, service, _, op = system
     op = store.update_operation(op.id, {"approval_required": False})
@@ -332,6 +333,7 @@ def test_http_pagination_attribution_and_conflict(system, monkeypatch):
 def test_http_live_jobs_retains_short_outcome_beyond_idle_poll(system, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import ops as routes
     from llm_bawt.ops import JOB_FAILED, JOB_SUCCEEDED
 
@@ -365,13 +367,13 @@ def ops_gate(system, monkeypatch):
     from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY, mint_mcp_call_context
     from llm_bawt import task_turn_context as codec
     from tests.approval_tables import approval_store
-    from llm_bawt.mcp_server import ops_tools, registry, task_association
+    from llm_bawt.mcp_server import ops_tools, registry, server, task_association
 
     monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     store, service, executor, op = system
     approvals = approval_store(store.engine)
     service.approval_store = approvals
-    registry.ensure_tools_registered()
+    server.ensure_tools_registered()
     monkeypatch.setattr(ops_tools, "_get_ops_service", lambda: service)
     monkeypatch.setattr(registry.mcp, "_approval_store_provider", lambda: approvals)
     monkeypatch.setattr(registry.mcp, "_approval_publisher", lambda payload: None)
@@ -408,7 +410,7 @@ def approved_ops(system, ops_gate):
     pending = call({"operation": op.slug, "args": {}})
     assert pending["status"] == "approval_required"
     assert not executor.calls and store.count_jobs() == 0
-    row = approvals.get_request(pending["approval_request_id"])
+    row = approvals.requests.get_request(pending["approval_request_id"])
     assert json.loads(row.operations_snapshot_json)["resolved_args"] == {"name": "original"}
     return approvals, row
 
@@ -423,7 +425,7 @@ def _admit(approvals, service, **kwargs):
 def test_real_interception_approval_ops_execution_preserves_snapshot(system, approved_ops, monkeypatch):
     """TASK-1220: the app records the decision; the reconciler admits the job."""
     from llm_bawt.mcp_server.approval_interceptor import current_approved_caller_context
-    from llm_bawt.approval_policies import EXEC_PENDING, EXEC_SUCCEEDED, CONT_PENDING
+    from llm_bawt.approvals.models import EXEC_PENDING, EXEC_SUCCEEDED, CONT_PENDING
 
     store, service, executor, op = system
     approvals, row = approved_ops
@@ -446,7 +448,7 @@ def test_real_interception_approval_ops_execution_preserves_snapshot(system, app
     job = store.get_job_by_key(row.id)
     assert job.operation_version == 1 and job.caller_bot_id == "ops-test"
     assert job.approval_request_id == row.id and job.caller_user_id == "unit-user"
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.continuation_state == CONT_PENDING
     assert final.execution_state == EXEC_SUCCEEDED and not final.result_is_error
     assert json.loads(final.result_json)["state"] == "accepted"
@@ -469,7 +471,7 @@ def test_edit_supersedes_pending_card_and_enqueues_typed_refusal(system, approve
     store, service, executor, op = system
     approvals, row = approved_ops
     store.update_operation(op.slug, edit)
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.status == "superseded" and final.execution_state == "failed"
     assert final.continuation_state == "pending"
     assert "[operation_changed]" in final.execution_error
@@ -486,7 +488,7 @@ def test_edit_after_decision_is_refused_during_durable_admission(system, approve
     _approve_via_route(approvals, row.id, monkeypatch)
     store.update_operation(op.slug, {"timeout_seconds": 71})
     assert _admit(approvals, service) == 1
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.status == "approved" and final.execution_state == "failed"
     assert "[operation_changed]" in final.execution_error
     assert not executor.calls and store.count_jobs() == 0
@@ -499,7 +501,7 @@ def test_stale_snapshot_recorded_after_edit_is_refused_at_approval(system, ops_g
     store.update_operation(op.slug, {"timeout_seconds": 71})
     monkeypatch.setattr(service, "prepare_invocation", lambda *args: snapshot)
     pending = call({"operation": op.slug, "args": {}})
-    row = approvals.get_request(pending["approval_request_id"])
+    row = approvals.requests.get_request(pending["approval_request_id"])
     assert row.status == "pending"
     data = _approve_via_route(approvals, row.id, monkeypatch)
     assert not data["ok"] and data["status"] == "superseded"
@@ -546,7 +548,7 @@ def test_invalid_catalog_edit_does_not_invalidate_pending_card(system, approved_
     approvals, row = approved_ops
     with pytest.raises(ValueError):
         store.update_operation(op.slug, {"timeout_seconds": 0})
-    assert approvals.get_request(row.id).status == "pending"
+    assert approvals.requests.get_request(row.id).status == "pending"
     assert store.get_operation_by_slug(op.slug).version == 1
 
 
@@ -560,25 +562,28 @@ def test_catalog_edit_leaves_unrelated_pending_card_untouched(system, ops_gate):
     original = call({"operation": op.slug, "args": {}}, "first")
     unrelated = call({"operation": other.slug, "args": {}}, "second")
     store.update_operation(op.slug, {"timeout_seconds": 71})
-    assert approvals.get_request(original["approval_request_id"]).status == "superseded"
-    assert approvals.get_request(unrelated["approval_request_id"]).status == "pending"
+    assert approvals.requests.get_request(original["approval_request_id"]).status == "superseded"
+    assert approvals.requests.get_request(unrelated["approval_request_id"]).status == "pending"
 
 
 def _approve_via_route(approvals, request_id, monkeypatch, decision="approve"):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
     from types import SimpleNamespace
 
     monkeypatch.setattr(routes, "_store", lambda: approvals)
-    monkeypatch.setattr(routes, "_subscriber", lambda: None)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: None)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: None)
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kwargs: None))
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kwargs: None))
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)
     app.include_router(routes.router)
     with TestClient(app) as client:
         response = client.post(f"/v1/chat/approvals/{request_id}/resolve", json={
-            "user_id": approvals.get_request(request_id).user_id, "decision": decision})
+            "user_id": approvals.requests.get_request(request_id).user_id, "decision": decision})
     assert response.status_code == 200
     return response.json()
 
@@ -593,7 +598,7 @@ def test_identical_pending_ops_run_is_refused_not_duplicated(system, ops_gate):
     assert first["status"] == "approval_required"
     assert second["status"] == "approval_pending" and second["is_error"] is True
     assert second["approval_request_id"] == first["approval_request_id"]
-    assert approvals.count_requests(status="pending") == 1
+    assert approvals.requests.count_requests(status="pending") == 1
     different = call({**args, "idempotency_key": "other-key"}, tool_use_id="toolu_third")
     assert different["status"] == "approval_required"
     assert not executor.calls and store.count_jobs() == 0
@@ -607,7 +612,7 @@ def test_caller_key_survives_approval_and_collapses_repeat_to_one_job(system, op
     first = call(args, tool_use_id="toolu_first")
     _approve_via_route(approvals, first["approval_request_id"], monkeypatch)
     assert _admit(approvals, service) == 1
-    receipt = json.loads(approvals.get_request(first["approval_request_id"]).result_json)
+    receipt = json.loads(approvals.requests.get_request(first["approval_request_id"]).result_json)
     assert receipt["idempotency_key"] == "TASK-958-restart-app-1"
     job = store.get_job_by_key("TASK-958-restart-app-1")
     assert job is not None and job.approval_request_id == first["approval_request_id"]
@@ -618,25 +623,25 @@ def test_caller_key_survives_approval_and_collapses_repeat_to_one_job(system, op
     assert again["approval_request_id"] != first["approval_request_id"]
     _approve_via_route(approvals, again["approval_request_id"], monkeypatch)
     assert _admit(approvals, service) == 1
-    replay = json.loads(approvals.get_request(again["approval_request_id"]).result_json)
+    replay = json.loads(approvals.requests.get_request(again["approval_request_id"]).result_json)
     assert replay["job_id"] == job.id
     assert len(executor.calls) == 1 and store.count_jobs() == 1
 
 
 @pytest.mark.parametrize("snapshot_json", [None, "", "{}", "null", "[]"])
 def test_admission_missing_or_empty_snapshot_fails_without_dispatch(system, approved_ops, snapshot_json):
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
         current.operations_snapshot_json = snapshot_json
         session.add(current)
         session.commit()
     assert _admit(approvals, service) == 1
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_FAILED and final.result_is_error
     assert json.loads(final.result_json)["error"].startswith("[snapshot_invalid]")
     assert final.continuation_state == CONT_PENDING
@@ -646,35 +651,35 @@ def test_admission_missing_or_empty_snapshot_fails_without_dispatch(system, appr
 def test_app_recovery_leaves_approved_ops_run_to_admission(system, approved_ops):
     """M2: the app's recovery never executes an approved ops_run."""
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_PENDING
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_PENDING
     from llm_bawt.service.approval_continuations import recover_approval_requests
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
         current.resolved_at = datetime.now(timezone.utc) - timedelta(seconds=30)
         session.add(current)
         session.commit()
     asyncio.run(recover_approval_requests(approvals))
-    assert approvals.get_request(row.id).execution_state == EXEC_PENDING
+    assert approvals.requests.get_request(row.id).execution_state == EXEC_PENDING
     assert store.count_jobs() == 0 and not executor.calls
     assert _admit(approvals, service) == 1 and store.count_jobs() == 1
 
 
 def test_app_recovery_still_completes_denied_ops_run(system, approved_ops):
     """M2: only APPROVED ops_run is excluded; a stranded denial still completes."""
-    from llm_bawt.approval_policies import REQ_DENIED, EXEC_PENDING, EXEC_SKIPPED
+    from llm_bawt.approvals.models import REQ_DENIED, EXEC_PENDING, EXEC_SKIPPED
     from llm_bawt.service.approval_continuations import recover_approval_requests
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    denied = approvals.resolve_request(row.id, status=REQ_DENIED, continuation_owner="server")
+    denied = approvals.requests.resolve_request(row.id, status=REQ_DENIED, continuation_owner="server")
     assert denied.execution_state == EXEC_PENDING
-    assert approvals.find_admittable_ops_requests() == []
+    assert approvals.mcp.find_admittable_ops_requests() == []
     asyncio.run(recover_approval_requests(approvals))
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_SKIPPED and final.result_is_error
     assert json.loads(final.result_json)["status"] == "denied"
     assert store.count_jobs() == 0 and not executor.calls
@@ -682,21 +687,21 @@ def test_app_recovery_still_completes_denied_ops_run(system, approved_ops):
 
 def test_admission_after_job_acceptance_reuses_durable_snapshot_job(system, approved_ops, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
 
     store, service, executor, op = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
-    original = approvals.complete_mcp_execution
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    original = approvals.mcp.complete_mcp_execution
     def unavailable(*args, **kwargs):
         raise RuntimeError("simulated result-commit crash")
-    monkeypatch.setattr(approvals, "complete_mcp_execution", unavailable)
+    monkeypatch.setattr(approvals.mcp, "complete_mcp_execution", unavailable)
     # Per-row isolation: the crash is logged, not raised out of the tick.
     assert _admit(approvals, service) == 0
     assert len(executor.calls) == 1
-    assert approvals.get_request(row.id).execution_state == EXEC_RUNNING
+    assert approvals.requests.get_request(row.id).execution_state == EXEC_RUNNING
     # Within the lease the claim is still owned: no re-entry.
-    monkeypatch.setattr(approvals, "complete_mcp_execution", original)
+    monkeypatch.setattr(approvals.mcp, "complete_mcp_execution", original)
     assert _admit(approvals, service) == 0
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
@@ -705,7 +710,7 @@ def test_admission_after_job_acceptance_reuses_durable_snapshot_job(system, appr
         session.commit()
     store.update_operation(op.slug, {"args_defaults_json": {"name": "edited"}})
     assert _admit(approvals, service) == 1
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_SUCCEEDED
     assert final.execution_attempts == 2
     assert len(executor.calls) == 1 and store.count_jobs() == 1
@@ -714,7 +719,7 @@ def test_admission_after_job_acceptance_reuses_durable_snapshot_job(system, appr
 
 def _backdate_resolution(approvals, request_id, seconds):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, request_id)
@@ -725,14 +730,14 @@ def _backdate_resolution(approvals, request_id, seconds):
 
 def test_admission_expires_unadmitted_approval_without_dispatch(system, approved_ops):
     """M1: an approval not admitted within the window never fires late."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     _backdate_resolution(approvals, row.id, 601)
     assert _admit(approvals, service) == 1
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_FAILED and final.result_is_error
     assert json.loads(final.result_json)["error"].startswith("[admission_expired]")
     assert final.continuation_state == CONT_PENDING
@@ -741,16 +746,16 @@ def test_admission_expires_unadmitted_approval_without_dispatch(system, approved
 
 def test_admission_reports_existing_job_even_after_window(system, approved_ops):
     """M1: the job read precedes expiry, so an accepted job is always reported."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_SUCCEEDED
 
     store, service, executor, op = system
     approvals, row = approved_ops
     job = service.dispatch_job(operation_slug=op.slug, args={}, idempotency_key=row.id,
         approved_snapshot=json.loads(row.operations_snapshot_json))
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     _backdate_resolution(approvals, row.id, 3600)
     assert _admit(approvals, service) == 1
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_SUCCEEDED
     assert json.loads(final.result_json)["job_id"] == job["id"]
     assert len(executor.calls) == 1 and store.count_jobs() == 1
@@ -758,12 +763,12 @@ def test_admission_reports_existing_job_even_after_window(system, approved_ops):
 
 def test_two_admitters_produce_one_job(system, approved_ops):
     """M7: concurrent admitters are fenced by the claim and the job key."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_SUCCEEDED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     admitters = [ApprovedOpsAdmission(approvals, service) for _ in range(2)]
     barrier = threading.Barrier(2)
 
@@ -774,20 +779,20 @@ def test_two_admitters_produce_one_job(system, approved_ops):
     with ThreadPoolExecutor(2) as pool:
         counts = list(pool.map(run, admitters))
     assert sorted(counts) == [0, 1]
-    assert approvals.get_request(row.id).execution_state == EXEC_SUCCEEDED
+    assert approvals.requests.get_request(row.id).execution_state == EXEC_SUCCEEDED
     assert len(executor.calls) == 1 and store.count_jobs() == 1
 
 
 def test_superseded_admission_claim_is_logged_not_raised(system, approved_ops, caplog):
     """M7: a claim lost to a newer claimant leaves the result to its owner."""
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
+    from llm_bawt.approvals.models import ToolApprovalRequest, REQ_APPROVED, EXEC_RUNNING, EXEC_SUCCEEDED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approved = approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
-    original_claim = approvals.claim_mcp_execution
+    approved = approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    original_claim = approvals.mcp.claim_mcp_execution
     newer = {}
 
     def stalled_claim(request_id, **kwargs):
@@ -802,27 +807,27 @@ def test_superseded_admission_claim_is_logged_not_raised(system, approved_ops, c
         assert newer["row"].execution_claim_token != claimed.execution_claim_token
         return claimed
 
-    approvals.claim_mcp_execution = stalled_claim
+    approvals.mcp.claim_mcp_execution = stalled_claim
     try:
         with caplog.at_level("WARNING"):
             assert ApprovedOpsAdmission(approvals, service).admit(approved) is False
     finally:
-        approvals.claim_mcp_execution = original_claim
+        approvals.mcp.claim_mcp_execution = original_claim
     assert "superseded" in caplog.text
     # The stale result was fenced out; the newer owner still holds the claim.
-    assert approvals.get_request(row.id).execution_state == EXEC_RUNNING
+    assert approvals.requests.get_request(row.id).execution_state == EXEC_RUNNING
     owner = ApprovedOpsAdmission(approvals, service)
     outcome = owner._decide(newer["row"])
-    approvals.complete_mcp_execution(row.id, result_json=json.dumps(outcome.payload),
+    approvals.mcp.complete_mcp_execution(row.id, result_json=json.dumps(outcome.payload),
         is_error=outcome.is_error, error=outcome.error, claim_token=newer["row"].execution_claim_token)
-    assert approvals.get_request(row.id).execution_state == EXEC_SUCCEEDED
+    assert approvals.requests.get_request(row.id).execution_state == EXEC_SUCCEEDED
     assert len(executor.calls) == 1 and store.count_jobs() == 1
 
 
 def _stall_before_job_creation(approvals, stall):
     """Run ``stall()`` once, after admission has read the job key and checked the
     stored invocation, just before the transaction that would create the job."""
-    real_fence = approvals.execution_fence
+    real_fence = approvals.mcp.execution_fence
     stalled = []
 
     def fence_with_stall(*args, **kwargs):
@@ -836,13 +841,13 @@ def _stall_before_job_creation(approvals, stall):
 
         return stalled_guard
 
-    approvals.execution_fence = fence_with_stall
-    return lambda: setattr(approvals, "execution_fence", real_fence)
+    approvals.mcp.execution_fence = fence_with_stall
+    return lambda: setattr(approvals.mcp, "execution_fence", real_fence)
 
 
 def _backdate_lease(approvals, request_id, seconds):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     with Session(approvals.engine) as session:
         current = session.get(ToolApprovalRequest, request_id)
@@ -855,17 +860,17 @@ def test_stale_admitter_cannot_create_job_after_newer_claimant_expired_it(system
     """A stalls past its lease just before creating the job. B re-claims and
     commits [admission_expired]. When A resumes it must not create a job: the
     creation fence, not the later completion, is what stops it."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approved = approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approved = approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
 
     def newer_claimant_expires_it():
         _backdate_resolution(approvals, row.id, 601)
         _backdate_lease(approvals, row.id, 301)
-        assert ApprovedOpsAdmission(approvals, service).admit(approvals.get_request(row.id)) is True
+        assert ApprovedOpsAdmission(approvals, service).admit(approvals.requests.get_request(row.id)) is True
 
     restore = _stall_before_job_creation(approvals, newer_claimant_expires_it)
     try:
@@ -874,7 +879,7 @@ def test_stale_admitter_cannot_create_job_after_newer_claimant_expired_it(system
     finally:
         restore()
     assert "superseded" in caplog.text
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_FAILED
     assert json.loads(final.result_json)["error"].startswith("[admission_expired]")
     assert store.count_jobs() == 0 and not executor.calls
@@ -884,18 +889,18 @@ def test_lone_admitter_that_stalls_past_the_window_creates_no_job(system, approv
     """No competitor: A is inside the window when it starts, stalls past the
     cutoff, then resumes. The deadline is checked in the creating transaction,
     so A completes the row [admission_expired] itself and dispatches nothing."""
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, CONT_PENDING
 
     store, service, executor, _ = system
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     restore = _stall_before_job_creation(
         approvals, lambda: _backdate_resolution(approvals, row.id, 601))
     try:
         assert _admit(approvals, service) == 1
     finally:
         restore()
-    final = approvals.get_request(row.id)
+    final = approvals.requests.get_request(row.id)
     assert final.execution_state == EXEC_FAILED and final.result_is_error
     assert json.loads(final.result_json)["error"].startswith("[admission_expired]")
     assert final.continuation_state == CONT_PENDING
@@ -904,36 +909,35 @@ def test_lone_admitter_that_stalls_past_the_window_creates_no_job(system, approv
 
 def test_execution_fence_renews_a_held_claim_and_refuses_a_lost_one(system, approved_ops):
     from datetime import datetime, timedelta, timezone
-    from llm_bawt.approval_policies import (
-        ApprovalPersistError, ExecutionDeadlinePassed, REQ_APPROVED)
+    from llm_bawt.approvals.models import ApprovalPersistError, ExecutionDeadlinePassed, REQ_APPROVED
 
     approvals, row = approved_ops
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
-    claimed = approvals.claim_mcp_execution(row.id)
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    claimed = approvals.mcp.claim_mcp_execution(row.id)
     token = claimed.execution_claim_token
     _backdate_lease(approvals, row.id, 200)
     old = datetime.now(timezone.utc) - timedelta(seconds=199)
     window = timedelta(seconds=600)
     with Session(approvals.engine) as session:
-        approvals.execution_fence(row.id, token, approved_within=window)(session)
+        approvals.mcp.execution_fence(row.id, token, approved_within=window)(session)
         session.commit()
-    renewed = approvals.get_request(row.id).execution_started_at
+    renewed = approvals.requests.get_request(row.id).execution_started_at
     assert renewed.replace(tzinfo=renewed.tzinfo or timezone.utc) > old
     with Session(approvals.engine) as session, pytest.raises(ApprovalPersistError):
-        approvals.execution_fence(row.id, "someone-else", approved_within=window)(session)
+        approvals.mcp.execution_fence(row.id, "someone-else", approved_within=window)(session)
     # Held claim, closed window: a distinct refusal, and nothing is renewed.
     _backdate_resolution(approvals, row.id, 601)
     with Session(approvals.engine) as session, pytest.raises(ExecutionDeadlinePassed):
-        approvals.execution_fence(row.id, token, approved_within=window)(session)
+        approvals.mcp.execution_fence(row.id, token, approved_within=window)(session)
     with Session(approvals.engine) as session:
-        approvals.execution_fence(row.id, token)(session)  # no window: ownership only
+        approvals.mcp.execution_fence(row.id, token)(session)  # no window: ownership only
 
 
 @pytest.mark.parametrize("state,is_error", [("succeeded", False), ("failed", True),
     ("timed_out", True), ("lost", True), ("cancelled", True)])
 def test_admitted_terminal_ops_job_has_truthful_approval_result(system, approved_ops, state, is_error):
-    from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, EXEC_SUCCEEDED
-    from llm_bawt.service.routes.approval_policies import _stored_mcp_resolution
+    from llm_bawt.approvals.models import REQ_APPROVED, EXEC_FAILED, EXEC_SUCCEEDED
+    from llm_bawt.service.approval_resolution import _stored_mcp_resolution
 
     store, service, executor, op = system
     approvals, row = approved_ops
@@ -942,9 +946,9 @@ def test_admitted_terminal_ops_job_has_truthful_approval_result(system, approved
     job = service.dispatch_job(operation_slug=op.slug, args={}, idempotency_key=row.id,
         approved_snapshot=json.loads(row.operations_snapshot_json))
     store.mark_terminal(job["id"], state=state, exit_code=0 if state == "succeeded" else None)
-    approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
     assert _admit(approvals, service) == 1
-    result = _stored_mcp_resolution(approvals.get_request(row.id))
+    result = _stored_mcp_resolution(approvals.requests.get_request(row.id))
     assert result["result"]["state"] == state
     assert result["result_is_error"] is is_error
     assert result["ok"] is (not is_error)

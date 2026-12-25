@@ -104,7 +104,7 @@ def run_tool_result_gc(
     from llm_bawt.utils.db import get_shared_engine
 
     from ..egress_capture_store import EgressCaptureStore
-    from ..tool_call_store import _get_tool_blob_backend, delete_blob_if_unused
+    from ...sessions.tool_call_store import _get_tool_blob_backend, delete_blob_if_unused
 
     engine = get_shared_engine(config)
     if engine is None:

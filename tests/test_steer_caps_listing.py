@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from llm_bawt.service.routes import models as models_route
 from llm_bawt.service.routes import turn_logs as turn_logs_route
+from tests.service_stub import ServiceStub
 
 NOW = datetime(2026, 10, 27, tzinfo=timezone.utc)
 ALL = ["cancel_queued", "escalate", "next", "now"]
@@ -52,7 +53,7 @@ def _list(monkeypatch, rows, bots=None, *, fail=False):
             lookups.append(slug)
             return (bots or {}).get(slug)
 
-    monkeypatch.setattr(turn_logs_route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(turn_logs_route, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(turn_logs_route, "get_turn_log_store", lambda: _Store(rows))
     monkeypatch.setattr(turn_logs_route, "_live_tool_call_counts", lambda _store, _ids: {})
     monkeypatch.setattr("llm_bawt.bots.BotManager", _Bots)
@@ -114,7 +115,7 @@ def test_bot_listing_carries_what_a_new_run_would_bind(monkeypatch):
         _bot("three", "local", {}),
         _bot("four", None, {}),
     ]
-    monkeypatch.setattr(models_route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(models_route, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(models_route, "BotManager", lambda _config: SimpleNamespace(list_bots=lambda: bots))
     listed = {bot.slug: bot.steer_capabilities for bot in models_route.list_bots().data}
     assert listed == {"one": ALL_NEW, "two": ["images", "next"], "three": [], "four": []}

@@ -30,9 +30,9 @@ log = logging.getLogger(__name__)
 
 def build_receipt_sender(service) -> QuiesceReceiptSender | None:
     """The sender for this app, or None where receipts cannot be sent (no
-    dispatcher, or a non-PostgreSQL ops store)."""
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
+    delivery database, or a non-PostgreSQL ops store)."""
+    dispatcher = service.dispatcher
+    if dispatcher.store.engine is None:
         return None
     ops = get_ops_service(service.config)
     engine = getattr(ops.store, "engine", None)
@@ -60,8 +60,8 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> str:
     TASK-2108: woken when an ops job's terminal row commits; the timer is a
     backstop that only repairs a missed notification.
     """
-    from .commit_wake import backstop, subscribe, wait_for_wake
-    from .runtime_health import this_loop
+    from ..utils.commit_wake import backstop, subscribe, wait_for_wake
+    from ..utils.background_loops import this_loop
 
     health = this_loop()
 

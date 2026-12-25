@@ -130,7 +130,7 @@ def settle_parked_after_run(store, target_turn_id: str) -> list[tuple[DeliveryRe
     """The target run ended: every accepted steer into it that never STARTED is UNCERTAIN."""
     if store.engine is None or not target_turn_id:
         return []
-    from .turn_admission import lock_target
+    from ..utils.bot_lock import lock_target
 
     settled = []
     with store.engine.begin() as conn:

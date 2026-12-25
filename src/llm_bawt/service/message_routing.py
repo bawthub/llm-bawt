@@ -21,7 +21,8 @@ from ..bots import BotManager
 from ..message_authorship import AuthorReference
 from ..model_catalog import bot_model_ref
 from ..utils.bot_partition import sanitize_table_name
-from ..delivery.turn_admission import classify_target, lock_target
+from ..delivery.turn_admission import classify_target
+from ..utils.bot_lock import lock_target
 
 
 class RouteConflict(ValueError):
@@ -54,8 +55,8 @@ class MessageRouter:
 
     def __init__(self, service):
         self.service = service
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        if dispatcher is None or dispatcher.store.engine is None:
+        dispatcher = service.dispatcher
+        if dispatcher.store.engine is None:
             raise RuntimeError("Durable delivery database unavailable")
         self.dispatcher = dispatcher
         self.engine = dispatcher.store.engine

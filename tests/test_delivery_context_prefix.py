@@ -7,7 +7,7 @@ from llm_bawt.core.base import BaseLLMBawt
 
 def _agent(monkeypatch):
     monkeypatch.setattr(
-        "llm_bawt.prompt_registry.get_prompt_resolver",
+        "llm_bawt.prompts.registry.get_prompt_resolver",
         lambda _config: SimpleNamespace(resolve=lambda _key: None),
     )
     agent = SimpleNamespace(
@@ -88,7 +88,7 @@ def test_a_dream_is_never_the_bots_own_message_nor_the_users_turn(monkeypatch):
 
 def test_summary_period_is_log_only(monkeypatch):
     from llm_bawt.models.message import Message
-    from llm_bawt.service.turn_lifecycle import _message_to_dict
+    from llm_bawt.sessions.turn_payload import message_to_dict
 
     agent = _chat_bot(monkeypatch)
     text = "[Previous conversation, Monday]\nProject notes"
@@ -99,10 +99,10 @@ def test_summary_period_is_log_only(monkeypatch):
     )
     past, current = BaseLLMBawt._build_context_messages(agent, text)[-2:]
     assert past.to_api_format() == current.to_api_format() == {"role": "user", "content": text}
-    assert _message_to_dict(past) == {
+    assert message_to_dict(past) == {
         "role": "user", "content": text, "kind": "summary", "timestamp": 200, "summary_start": 100,
     }
-    assert _message_to_dict(current) == {"role": "user", "content": text, "timestamp": 300}
+    assert message_to_dict(current) == {"role": "user", "content": text, "timestamp": 300}
 
 
 def test_style_keywords_and_system_prompt_see_clean_body(monkeypatch):

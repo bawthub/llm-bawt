@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from llm_bawt.service.job_parameters import JobParameterRegistry as Registry
+from llm_bawt.service.job_parameters import JOB_SPECS, JobParameterRegistry as Registry
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 
 
@@ -26,8 +26,8 @@ def config(**overrides):
 
 
 def test_all_maintenance_types_have_editable_flat_schemas():
-    assert set(Registry.models) == {job.value for job in JobType if job != JobType.SEND_PROMPT}
-    for job in Registry.models:
+    assert set(JOB_SPECS) == {job.value for job in JobType if job != JobType.SEND_PROMPT}
+    for job in JOB_SPECS:
         described = Registry.describe(job, None, config=config())
         assert described["parameters"] is not None
         assert described["configuration_error"] is None
@@ -84,6 +84,8 @@ def test_scheduled_task_consumes_the_effective_policy(job_type, stored, expected
     task = scheduler._create_task_for_job(job)
     assert {key: task.payload[key] for key in expected} == expected
     assert task.bot_id == "fixture"
+    assert task.user_id == ("owner" if job_type == JobType.PROFILE_MAINTENANCE else "system")
+    assert task.priority == (5 if job_type == JobType.PROFILE_MAINTENANCE else -1)
     assert job.config_json == before
     snapshot = json.loads(Registry.run_snapshot(job_type, before, 37, config=config()))
     assert snapshot["interval_minutes"] == 37

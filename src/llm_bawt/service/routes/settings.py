@@ -34,7 +34,7 @@ from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
 from ...orphan_partitions import PartitionExecutionHalted
-from ..providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
+from ...providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
 from ...working_memory.contracts import WorkingMemoryError
 from ...working_memory.policy import WorkingMemoryPolicy
 from ..profile_route_gate import ProfileRouteGate, ProfileSaveGuard, RouteIneligible
@@ -81,7 +81,7 @@ RETIRED_BALANCE_SETTINGS = frozenset({"anthropic_api_monthly_budget_usd", "anthr
 
 def _optional_default_bot(service) -> str | None:
     # TASK-2404: global-scope settings must work before first-run setup.
-    return getattr(service, "_default_bot_override", None) or optional_default_bot_id(service.config)
+    return service._default_bot_override or optional_default_bot_id(service.config)
 
 
 def _normalize_scope(scope_type: str, scope_id: str | None, default_bot: str | None) -> tuple[str, str]:
@@ -287,7 +287,7 @@ async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, ob
     ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
     profile save so an open bot editor follows it without a refetch.
     """
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         logger.warning("Bot profile changed for %s but the event stream is unavailable", slug)
         return
@@ -317,12 +317,12 @@ async def _end_voice_calls(service, slug: str) -> None:
     from agent_bridge.shared_tls import shared_tls
 
     from ...bawthub_auth import service_auth
-    from ...mcp_server.task_api import BASE_URL
+    from ...service_urls import web_url
 
     try:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             response = await http.post(
-                BASE_URL.rstrip("/") + f"/api/v1/internal/voice/bots/{slug}/end-calls",
+                web_url() + f"/api/v1/internal/voice/bots/{slug}/end-calls",
                 # The proxy admits /v1/internal only for a verified service caller.
                 headers={"X-Agent-Cron": "bot-delete"},
                 timeout=3, auth=service_auth())
@@ -357,9 +357,9 @@ async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = Fals
     from urllib.parse import quote
 
     from ...bawthub_auth import service_auth
-    from ...mcp_server.task_api import BASE_URL
+    from ...service_urls import web_url
 
-    url = BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted"
+    url = web_url() + f"/api/system/bots/{quote(slug, safe='')}/deleted"
     params = {"before": before, **({"keep_data": "1"} if keep_data else {})}
     error = "unknown"
     for delay in _BAWTHUB_CLEANUP_DELAYS:
@@ -483,11 +483,11 @@ async def _provision_bot_storage(service, slug: str) -> None:
     read. Idempotent. The profile row is already committed, so a failure is
     logged and the bot's first backend write still provisions.
     """
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import ensure_bot_partitions
 
     def provision() -> None:
-        engine = _build_engine(service.config)
+        engine = get_shared_engine(service.config)
         if engine is None:
             return
         with engine.begin() as conn:
@@ -700,7 +700,7 @@ async def _publish_runtime_switch_threads(
     service, slug: str, rotated: list[tuple[str | None, str]],
 ) -> None:
     """Tell each affected user's UI about its fresh thread (best-effort)."""
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None or not rotated:
         return
     for user_id, new_session_id in rotated:

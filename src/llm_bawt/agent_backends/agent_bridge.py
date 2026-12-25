@@ -138,12 +138,8 @@ async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> None:
     try:
         from ..service.dependencies import get_service
 
-        dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            logger.warning("bot steer lifecycle %s: no delivery dispatcher", payload.get("steer_rpc_id"))
-            return
         await asyncio.to_thread(
-            apply_bot_steer_lifecycle, dispatcher, payload,
+            apply_bot_steer_lifecycle, get_service().dispatcher, payload,
             target_turn_id=getattr(execution, "turn_id", None),
         )
     except Exception:
@@ -250,7 +246,6 @@ class AgentBridgeBackend(AgentBackend):
         # Per-request state is stored in threading.local to avoid races
         # between concurrent stream_raw() calls (e.g. different bots).
         self._thread_local = threading.local()
-        self._active_request_id: str | None = None
 
     @functools.cached_property
     def _config(self) -> Config:
@@ -271,7 +266,7 @@ class AgentBridgeBackend(AgentBackend):
         outage never retroactively changes a tool decision. No durable retry
         outbox exists here: exhaustion/app death can lose audit events.
         """
-        from ..approval_policies import ToolApprovalPolicyStore
+        from ..approvals.policy_store import ToolApprovalPolicyStore
 
         def commit():
             store = getattr(self, "_approval_audit_store", None)
@@ -328,7 +323,6 @@ class AgentBridgeBackend(AgentBackend):
         timeout = int(config.get("timeout_seconds", 600))
         configured_request_id = str(config.get("request_id") or "").strip()
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
-        self._active_request_id = request_id  # diagnostics only; never abort authority
         execution = config.get("turn_execution")
         if execution is not None:  # the turn's own worker, whose context ends with it
             bind_log_context(req=request_id, session=session_key)
@@ -395,7 +389,7 @@ class AgentBridgeBackend(AgentBackend):
             remote_mcp = granted_remote_mcp(self._config, str(config.get("bot_id") or "").strip())
 
         def command() -> dict[str, Any]:
-            from ..house_fallback import house_fallback_for
+            from ..houses.fallback import house_fallback_for
 
             return bridge_command(
                 config, backend=self.name, prompt=prompt, session_key=session_key,
@@ -566,7 +560,7 @@ class AgentBridgeBackend(AgentBackend):
             run.execution.record_exit(event.raw)
         elif (event.kind == AgentEventKind.ERROR
                 and meta.get("error_code") == "credential_expired" and meta.get("provider")):
-            from ..service.usage import credential_events
+            from ..providers import credential_events
 
             credential_events.record(
                 str(meta["provider"]), credential_events.EXPIRED,

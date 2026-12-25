@@ -56,7 +56,7 @@ from sqlalchemy import text
 from agent_bridge.maintenance import is_compact_command, is_new_command
 
 from ..model_switch_notice import pinned_model
-from .prompt_stale import clear_on_verified_boundary, reconcile_kept, working_memory_span
+from .scheduled_prompts.stale import clear_on_verified_boundary, reconcile_kept, working_memory_span
 
 from .turn_termination import dump_payload, turn_payload
 

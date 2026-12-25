@@ -8,21 +8,17 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import (
-    CONT_DELIVERED,
-    CONT_PENDING,
-    REQ_APPROVED,
-    ToolApprovalPolicyStore,
-)
+from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING, REQ_APPROVED
 from llm_bawt.service.approval_continuations import (
     MCP_RESULT_ENVELOPE_PREFIX,
     _terminal_ops_result,
     dispatch_due_continuations_once,
     dispatch_mcp_result_continuation,
 )
-from tests.approval_tables import create_approval_tables
+from tests.approval_tables import create_approval_tables, unprepared_approval_store
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
+from tests.service_stub import ServiceStub
 
 
 async def dispatch_pass(service, store):
@@ -32,7 +28,7 @@ async def dispatch_pass(service, store):
 
 
 def _store():
-    store = object.__new__(ToolApprovalPolicyStore)
+    store = unprepared_approval_store()
     store.engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -52,7 +48,7 @@ def _ready_row(store, *, tool_name="ops_run", result=None):
         "agent_request_id": "agent-request-1", "session_key": "snark:operator",
         "backend": "claude-code", "tool_use_id": "toolu-1",
     }
-    row = store.record_mcp_request(
+    row = store.mcp.record_mcp_request(
         request_id="req-mcp-1",
         tool_use_id="toolu-1",
         mcp_server="bawthub",
@@ -73,18 +69,18 @@ def _ready_row(store, *, tool_name="ops_run", result=None):
         continuation_capable=True,
         caller_context_json=json.dumps(caller_context),
     )
-    store.resolve_request(row.id, status=REQ_APPROVED)
-    store.claim_mcp_execution(row.id)
-    store.complete_mcp_execution(
+    store.requests.resolve_request(row.id, status=REQ_APPROVED)
+    store.mcp.claim_mcp_execution(row.id)
+    store.mcp.complete_mcp_execution(
         row.id,
         result_json=json.dumps(result or {"job_id": "job-1", "state": "queued"}),
         is_error=False,
     )
-    store.enqueue_continuation(row.id)
-    return store.claim_continuation(row.id)
+    store.mcp.enqueue_continuation(row.id)
+    return store.mcp.claim_continuation(row.id)
 
 
-class FakeService:
+class FakeService(ServiceStub):
     def __init__(self, error=None):
         from llm_bawt.content_provenance import ContentProvenanceStore
 
@@ -188,7 +184,7 @@ def test_outbox_does_not_claim_ops_continuation_before_job_is_terminal(monkeypat
     store = _store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "accepted"})
     # Put the fixture back into a due, unclaimed outbox state.
-    store.mark_continuation_failed(
+    store.mcp.mark_continuation_failed(
         row.id, error="fixture reset", backoff_seconds=0,
         claim_token=row.continuation_claim_token,
     )
@@ -200,7 +196,7 @@ def test_outbox_does_not_claim_ops_continuation_before_job_is_terminal(monkeypat
 
     asyncio.run(dispatch_pass(service, store))
 
-    current = store.get_request(row.id)
+    current = store.requests.get_request(row.id)
     assert current.continuation_state == CONT_PENDING
     assert service.requests == []
 
@@ -208,7 +204,7 @@ def test_outbox_does_not_claim_ops_continuation_before_job_is_terminal(monkeypat
 def test_outbox_dispatches_ops_continuation_once_after_terminal_receipt(monkeypatch):
     store = _store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "accepted"})
-    store.mark_continuation_failed(
+    store.mcp.mark_continuation_failed(
         row.id, error="fixture reset", backoff_seconds=0,
         claim_token=row.continuation_claim_token,
     )
@@ -228,7 +224,7 @@ def test_outbox_dispatches_ops_continuation_once_after_terminal_receipt(monkeypa
     asyncio.run(dispatch_pass(service, store))
     asyncio.run(dispatch_pass(service, store))
 
-    current = store.get_request(row.id)
+    current = store.requests.get_request(row.id)
     assert current.continuation_state == CONT_DELIVERED
     assert len(service.requests) == 1
     assert service.requests[0].continuation_payload.result == terminal
@@ -254,7 +250,7 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
 
     store = _store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "queued"})
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
     blocked = {"job_id": "job-1", "operation": "app.restart", "state": "queued",
                "terminal": False, "error_text": "receipt volume missing"}
@@ -269,18 +265,18 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
         if duplicate:
             assert admitted[key] == kwargs  # identity payload remains stable
         admitted[key] = kwargs
-        return SimpleNamespace(id=key), duplicate
+        return SimpleNamespace(id=key, target_bot_id=kwargs["target_bot_id"]), duplicate
 
-    dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue),
+    dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue, engine=None),
                                  announce_admitted=Mock(), wake=Mock())
-    service._inter_bot_dispatcher = dispatcher
+    service.dispatcher = dispatcher
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     asyncio.run(dispatch_pass(service, store))
     asyncio.run(dispatch_pass(service, store))
     assert len(calls) == 2 and len(admitted) == 1
     assert dispatcher.announce_admitted.call_count == 1
-    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert store.requests.get_request(row.id).continuation_state == CONT_PENDING
     assert service.requests == []
     warning = calls[0]
     assert warning["target_bot_id"] == "snark"
@@ -297,7 +293,7 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
     asyncio.run(dispatch_pass(service, store))
     asyncio.run(dispatch_pass(service, store))
     assert len(service.requests) == 1
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_blocked_ops_warning_failure_leaves_receipt_pending_for_retry(monkeypatch):
@@ -306,18 +302,18 @@ def test_blocked_ops_warning_failure_leaves_receipt_pending_for_retry(monkeypatc
 
     store = _store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "queued"})
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
     service = OpsServiceHost({"job_id": "job-1", "state": "queued", "terminal": False,
                               "error_text": "missing mount"})
     enqueue = Mock(side_effect=RuntimeError("outbox temporarily unavailable"))
-    service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue))
+    service.dispatcher = SimpleNamespace(store=SimpleNamespace(enqueue=enqueue))
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     asyncio.run(dispatch_pass(service, store))
     asyncio.run(dispatch_pass(service, store))
     assert enqueue.call_count == 2
-    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert store.requests.get_request(row.id).continuation_state == CONT_PENDING
     assert service.requests == []
 
 
@@ -329,7 +325,7 @@ def test_nonblocked_ops_never_enqueue_preflight_warning(state, error):
     from llm_bawt.service.ops_blocked_notification import OpsBlockedNotifier
 
     enqueue = Mock()
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(enqueue=enqueue)))
+    service = ServiceStub(dispatcher=SimpleNamespace(store=SimpleNamespace(enqueue=enqueue)))
     OpsBlockedNotifier(service).notify(SimpleNamespace(), {"state": state, "error_text": error})
     enqueue.assert_not_called()
 
@@ -393,7 +389,7 @@ def test_dispatch_delivers_actual_result_envelope_and_marks_done():
     assert request.parent_turn_id == "turn-1"
     assert request.continuation_payload.approval_request_id == "req-mcp-1"
     assert request.continuation_payload.result == {"job_id": "job-1", "state": "queued"}
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.continuation_state == CONT_DELIVERED
     assert persisted.continuation_delivered_at is not None
 
@@ -421,7 +417,7 @@ def test_dispatch_requires_persisted_success_before_ack():
 
     service = PersistedService()
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def _stream_service(error=None):
@@ -442,20 +438,20 @@ def test_settled_continuation_shortens_its_run_stream():
     row = _ready_row(store)
     service, shorten = _stream_service()
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
     shorten.assert_awaited_once_with(
         [_continuation_identity(row)["inter_bot_bridge_request_id"]], SETTLED_RUN_STREAM_TTL_S)
 
 
 def test_requeued_continuation_keeps_its_run_stream():
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     row = _ready_row(store)
     service, shorten = _stream_service(RuntimeError("bridge down"))
     with pytest.raises(RuntimeError, match="bridge down"):
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
-    assert store.get_request(row.id).continuation_state not in (CONT_DELIVERED, CONT_FAILED)
+    assert store.requests.get_request(row.id).continuation_state not in (CONT_DELIVERED, CONT_FAILED)
     shorten.assert_not_awaited()
 
 
@@ -463,7 +459,7 @@ def test_requeued_continuation_keeps_its_run_stream():
 def test_lost_claim_leaves_the_replacements_run_stream(error):
     """The replacement claim runs under the same request id."""
     from sqlmodel import Session
-    from llm_bawt.approval_models import CONT_DISPATCHING, ToolApprovalRequest
+    from llm_bawt.approvals.models import CONT_DISPATCHING, ToolApprovalRequest
 
     store = _store()
     row = _ready_row(store)
@@ -486,7 +482,7 @@ def test_lost_claim_leaves_the_replacements_run_stream(error):
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     except RuntimeError as raised:
         assert raised is error
-    saved = store.get_request(row.id)
+    saved = store.requests.get_request(row.id)
     assert (saved.continuation_state, saved.continuation_claim_token) == (CONT_DISPATCHING, "replacement")
     shorten.assert_not_awaited()
 
@@ -503,7 +499,7 @@ def test_existing_failed_turn_is_never_replayed():
     with pytest.raises(RuntimeError, match="manual reconciliation"):
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert not service.requests
-    assert store.get_request(row.id).continuation_state != CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state != CONT_DELIVERED
 
 
 def test_dispatch_failure_reschedules_for_retry():
@@ -514,7 +510,7 @@ def test_dispatch_failure_reschedules_for_retry():
     with pytest.raises(RuntimeError, match="bridge offline"):
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
-    persisted = store.get_request(row.id)
+    persisted = store.requests.get_request(row.id)
     assert persisted.continuation_state == CONT_PENDING
     assert persisted.continuation_last_error == "bridge offline"
     assert persisted.continuation_next_attempt_at is not None
@@ -559,7 +555,7 @@ def test_pending_restart_result_follows_new_without_rebinding_original_authority
     from llm_bawt.mcp_result_envelope import is_mcp_result_envelope
     assert is_mcp_result_envelope(request.messages[0].content)
     assert "old-huge-sdk" not in request.model_dump_json()
-    saved = store.get_request(row.id)
+    saved = store.requests.get_request(row.id)
     assert saved.caller_context_json == original_context
     assert saved.execution_attempts == 1
     assert saved.continuation_state == CONT_DELIVERED
@@ -580,7 +576,7 @@ def test_reset_again_between_dispatch_and_validation_rejects_stale_target():
 
     with pytest.raises(ValueError, match="Invalid or stale"):
         asyncio.run(dispatch_mcp_result_continuation(RacingResetService(store), store, row))
-    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert store.requests.get_request(row.id).continuation_state == CONT_PENDING
 
 
 def test_already_started_continuation_is_not_replayed_in_another_session():
@@ -594,7 +590,7 @@ def test_already_started_continuation_is_not_replayed_in_another_session():
         engine=store.engine)
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert service.requests == []
-    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert store.requests.get_request(row.id).continuation_state == CONT_PENDING
 
 
 def test_restart_during_a_running_followup_waits_without_spending_attempts(monkeypatch):
@@ -602,7 +598,7 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
     from llm_bawt.service import approval_continuations
 
     steers = []
@@ -617,7 +613,7 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
             saved.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(minutes=10)
             session.add(saved)
             session.commit()
-        return store.claim_continuation(row.id)
+        return store.mcp.claim_continuation(row.id)
 
     # The old process died holding the claim; its turn kept running, for hours
     # but within the limit restart recovery can still settle it in.
@@ -629,14 +625,14 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
         engine=store.engine)
     for _ in range(7):
         asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
-        saved = store.get_request(row.id)
+        saved = store.requests.get_request(row.id)
         assert saved.continuation_state == CONT_PENDING
         assert saved.continuation_attempts == attempts
         assert saved.continuation_next_attempt_at is not None
 
     service._turn_log_store.finish()
     asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
-    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
     assert service.requests == [] and steers == []
     assert service._turn_log_store.reservations == []
 
@@ -645,7 +641,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
     """TASK-3823: nothing will ever end this turn's row, so waiting must stop."""
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     steers = []
@@ -660,13 +656,13 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
         engine=store.engine)
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
-    saved = store.get_request(row.id)
+    saved = store.requests.get_request(row.id)
     assert saved.continuation_state == CONT_FAILED
     shorten.assert_awaited_once()
     assert "manual reconciliation required" in saved.continuation_last_error
     assert saved.continuation_next_attempt_at is None
-    assert store.claim_continuation(row.id) is None
-    assert row.id not in {r.id for r in store.find_pending_continuations(limit=20)}
+    assert store.mcp.claim_continuation(row.id) is None
+    assert row.id not in {r.id for r in store.mcp.find_pending_continuations(limit=20)}
     assert service.requests == [] and steers == []
     assert service._turn_log_store.reservations == []
 
@@ -674,7 +670,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
 def test_new_target_retry_retains_deterministic_identity_and_original_execution():
     from datetime import datetime, timedelta, timezone
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
     store = _store()
     row = _ready_row(store)
     service = ResetService(store)
@@ -686,14 +682,14 @@ def test_new_target_retry_retains_deterministic_identity_and_original_execution(
         saved.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
         session.add(saved)
         session.commit()
-    retried = store.claim_continuation(row.id)
+    retried = store.mcp.claim_continuation(row.id)
     service.error = None
     asyncio.run(dispatch_mcp_result_continuation(service, store, retried))
     first, second = service.requests
     assert first.session_id == second.session_id == "session-2"
     assert first.user_message_id == second.user_message_id
     assert first.inter_bot_turn_id == second.inter_bot_turn_id
-    assert store.get_request(row.id).execution_attempts == 1
+    assert store.requests.get_request(row.id).execution_attempts == 1
 
 
 def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
@@ -705,7 +701,7 @@ def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
     store = _store()
     failure = {"status": "failed", "error": "[admission_expired] approved but not admitted"}
     row = _ready_row(store, result=failure)
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
     written, continued = [], []
 
@@ -736,8 +732,8 @@ def test_admission_failure_result_is_written_to_the_tool_card(monkeypatch):
 # TASK-2108: the loop is woken by commits, so ready work must notify and due work must not wait the backstop.
 
 def test_continuation_ready_commits_notify(monkeypatch):
-    import llm_bawt.approval_mcp_store as mcp_store
-    import llm_bawt.approval_request_store as request_store
+    import llm_bawt.approvals.mcp_store as mcp_store
+    import llm_bawt.approvals.request_store as request_store
 
     sent = []
     monkeypatch.setattr(mcp_store, "notify_in_transaction", lambda conn, payload="", **_: sent.append(payload))
@@ -750,58 +746,58 @@ def test_continuation_ready_commits_notify(monkeypatch):
 def test_already_due_retry_schedules_an_immediate_pass_unless_parked():
     store = _store()
     row = _ready_row(store)
-    store.mark_continuation_failed(row.id, error="target busy", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="target busy", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
-    assert store.seconds_until_next_continuation() == 0.0
-    assert store.seconds_until_next_continuation(exclude_ids={row.id}) is None
+    assert store.mcp.seconds_until_next_continuation() == 0.0
+    assert store.mcp.seconds_until_next_continuation(exclude_ids={row.id}) is None
 
 
 def test_retry_due_later_is_scheduled_for_then():
     store = _store()
     row = _ready_row(store)
-    store.mark_continuation_failed(row.id, error="target busy", backoff_seconds=30,
+    store.mcp.mark_continuation_failed(row.id, error="target busy", backoff_seconds=30,
                                    claim_token=row.continuation_claim_token)
-    due = store.seconds_until_next_continuation()
+    due = store.mcp.seconds_until_next_continuation()
     assert due is not None and 25 < due <= 30
 
 
 def test_pass_parks_continuations_waiting_on_an_active_ops_job(monkeypatch):
     store = _store()
     row = _ready_row(store, result={"job_id": "job-1", "state": "accepted"})
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
     service = OpsServiceHost({"job_id": "job-1", "state": "running", "terminal": False})
     monkeypatch.setattr("llm_bawt.service.approval_continuations.recover_approval_requests",
                         lambda _store: asyncio.sleep(0))
     parked = asyncio.run(dispatch_pass(service, store))
     assert set(parked) == {row.id}
-    assert store.seconds_until_next_continuation(exclude_ids=parked) is None  # no spin
+    assert store.mcp.seconds_until_next_continuation(exclude_ids=parked) is None  # no spin
 
 
 def test_retry_rescheduled_during_the_drain_is_not_held(monkeypatch):
     """Codex r3: a row inspected earlier gets a persisted 30s backoff, then a
     later callback runs past it; the matured retry must schedule a pass now."""
-    import llm_bawt.approval_mcp_store as mcp_store
+    import llm_bawt.approvals.mcp_store as mcp_store
     from datetime import timedelta
 
     store = _store()
     row = _ready_row(store)
-    store.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
+    store.mcp.mark_continuation_failed(row.id, error="fixture reset", backoff_seconds=0,
                                    claim_token=row.continuation_claim_token)
-    inspected = store.get_request(row.id).continuation_next_attempt_at
-    claimed = store.claim_continuation(row.id)
-    store.mark_continuation_failed(row.id, error="target busy", backoff_seconds=30,
+    inspected = store.requests.get_request(row.id).continuation_next_attempt_at
+    claimed = store.mcp.claim_continuation(row.id)
+    store.mcp.mark_continuation_failed(row.id, error="target busy", backoff_seconds=30,
                                    claim_token=claimed.continuation_claim_token)
     held = {row.id: inspected}
-    retry_at = store.get_request(row.id).continuation_next_attempt_at
+    retry_at = store.requests.get_request(row.id).continuation_next_attempt_at
     assert retry_at > inspected  # the persisted backoff rewrote the stamp
     later = retry_at.replace(tzinfo=mcp_store._utcnow().tzinfo) + timedelta(seconds=10)
     monkeypatch.setattr(mcp_store, "_utcnow", lambda: later)  # a later callback ran past it
-    assert store.seconds_until_next_continuation(exclude_ids=held) == 0.0
-    assert [r.id for r in store.find_pending_continuations(limit=20, exclude_ids=held)] == [row.id]
+    assert store.mcp.seconds_until_next_continuation(exclude_ids=held) == 0.0
+    assert [r.id for r in store.mcp.find_pending_continuations(limit=20, exclude_ids=held)] == [row.id]
     # Unchanged since inspection: still held, so it can't spin the drain.
-    held = {row.id: store.get_request(row.id).continuation_next_attempt_at}
-    assert store.seconds_until_next_continuation(exclude_ids=held) is None
+    held = {row.id: store.requests.get_request(row.id).continuation_next_attempt_at}
+    assert store.mcp.seconds_until_next_continuation(exclude_ids=held) is None
 
 
 class KeyedTurnStore(FakeTurnStore):
@@ -842,7 +838,7 @@ class SetupFailsService(FakeService):
 def _dispatch_until_settled(service, store, row, passes=8):
     from datetime import datetime, timedelta, timezone
     from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.approvals.models import ToolApprovalRequest
 
     for _ in range(passes):
         try:
@@ -856,7 +852,7 @@ def _dispatch_until_settled(service, store, row, passes=8):
             saved.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
             session.add(saved)
             session.commit()
-        row = store.claim_continuation(row.id)
+        row = store.mcp.claim_continuation(row.id)
     raise AssertionError("continuation never settled")
 
 
@@ -880,7 +876,7 @@ def test_result_is_resent_once_when_its_turn_died_before_the_bridge(failures):
 
 
 def test_unsent_resends_stop_at_the_attempt_limit():
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     row = _ready_row(store)
@@ -902,7 +898,7 @@ def test_unsent_resends_stop_at_the_attempt_limit():
     {"request_json": "{}"},
 ])
 def test_result_is_not_resent_when_its_turn_may_have_started(turn):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
 
     store = _store()
     service = SetupFailsService(store, failures=99, **turn)
@@ -914,8 +910,8 @@ def test_result_is_not_resent_when_its_turn_may_have_started(turn):
 
 def test_harness_resend_keeps_the_request_id_its_grant_is_bound_to():
     from types import SimpleNamespace
-    from llm_bawt.approval_policies import KIND_HARNESS
-    from llm_bawt.approval_request_store import _continuation_id
+    from llm_bawt.approvals.models import KIND_HARNESS
+    from llm_bawt.approvals.request_store import _continuation_id
     from llm_bawt.service.approval_continuations import _continuation_identity
 
     first = _continuation_id("approval-1")
@@ -940,7 +936,7 @@ def test_a_busy_private_session_keeps_its_result_out_of_the_steer_queue(monkeypa
     service = FakeService()
     service._turn_log_store = FakeTurnStore(busy="executing", engine=store.engine)
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
-    assert store.get_request(row.id).continuation_state == CONT_PENDING
+    assert store.requests.get_request(row.id).continuation_state == CONT_PENDING
     assert service.requests == [] and len(steers) == (0 if private else 1)
 
 
@@ -966,13 +962,13 @@ class Deliveries:
 def _failed_after(turn, *, error=None, failures=99):
     store = _store()
     service = SetupFailsService(store, failures=failures, **turn)
-    service._inter_bot_dispatcher = Deliveries(store.engine, error)
+    service.dispatcher = Deliveries(store.engine, error)
     row = _ready_row(store)
-    return row, _dispatch_until_settled(service, store, row), service._inter_bot_dispatcher
+    return row, _dispatch_until_settled(service, store, row), service.dispatcher
 
 
 def test_the_bot_is_told_once_when_its_result_could_not_be_delivered(monkeypatch):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")
@@ -999,7 +995,7 @@ def test_no_failure_notice_when_none_is_due(monkeypatch, case):
 
 
 def test_a_failure_notice_that_cannot_be_queued_leaves_the_outcome_alone(monkeypatch):
-    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.approvals.models import CONT_FAILED
     from llm_bawt.service import approval_continuations
 
     monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")

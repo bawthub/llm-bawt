@@ -7,7 +7,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
 from llm_bawt.service.context_trend import _snapshot, load_context_trend
-from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.sessions.turn_log_schema import TurnLog
 
 
 def _usage(start=None, *, tokens=50, deferred=False):

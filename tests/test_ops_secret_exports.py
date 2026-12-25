@@ -17,7 +17,7 @@ from llm_bawt.ops.secret_exports import (
     CONTROL_TOKEN, FILES, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH, Unreadable,
     export_all, read, read_pull_auth,
 )
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 # Synthetic values only.
 PULL = {"username": "someone", "password": "p" * 9}
@@ -212,7 +212,7 @@ def test_only_exported_credentials_schedule_a_reexport(tmp_path, monkeypatch):
 
 
 def test_credential_store_writes_and_deletes_notify(monkeypatch):
-    from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
+    from llm_bawt.providers.base import ConnectionRecord, CredentialStore
 
     seen = []
     monkeypatch.setattr(secret_exports, "credential_changed", seen.append)

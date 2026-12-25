@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 
 from ...bot_tags.errors import BotTagError
 from ...bot_tags.store import BotTagStore, CatalogTag
-from ...prompt_registry import PromptChanged
+from ...prompts.registry import PromptChanged
 from ..dependencies import get_bot_profile_store, get_service
 from . import settings as profile_routes
 from ..schemas import (

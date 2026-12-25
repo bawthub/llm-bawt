@@ -6,7 +6,7 @@ same one, only the way its reply is handed over differs.
 
 from __future__ import annotations
 
-from ..bots import strip_emotes
+from ..utils.speech_text import strip_emotes
 from ..utils.provider_errors import FailedModelReply, ReplyReplaced
 from .chat_message_text import message_content_text
 from .http_errors import client_error_text

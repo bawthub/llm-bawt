@@ -14,7 +14,7 @@ from datetime import datetime
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from ...providers.bridge_keys import KimiCodingKeyAdapter
+from ....providers.bridge_keys import KimiCodingKeyAdapter
 from ..base import UsageAdapter
 from .stored_key import stored_api_key
 from ..canonical import (

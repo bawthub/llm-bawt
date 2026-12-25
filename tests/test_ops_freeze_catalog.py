@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.approval_models import KIND_MCP, OPS_RUN_TOOL
+from llm_bawt.approvals.models import KIND_MCP, OPS_RUN_TOOL
 from llm_bawt.ops.models import OpsOperation
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.store import OpsStore

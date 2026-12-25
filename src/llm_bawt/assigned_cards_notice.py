@@ -23,7 +23,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
-from .prompt_text import prompt_text
+from .prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -192,10 +192,11 @@ def _fetch_board(timeout: float) -> list[dict]:
     import httpx
 
     from .bawthub_auth import service_auth
+    from .bawthub_auth.task_api import API_PREFIX
     from .service_urls import web_url
 
     resp = httpx.get(
-        f"{web_url()}/api/tasks/board",
+        f"{web_url()}{API_PREFIX}/board",
         params={"view": "status", "rows": "active", "updated": "all"},  # no limit: every row
         auth=service_auth(), timeout=timeout,
     )
@@ -317,7 +318,7 @@ def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:
 
 
 def render_block(bot_id: str, cards: str, fleet: str) -> str:
-    from .prompt_text import prompt_text
+    from .prompts.text import prompt_text
 
     return prompt_text(ASSIGNED_CARDS_KEY, bot_id, {"cards": cards, "fleet": fleet}).rstrip()
 

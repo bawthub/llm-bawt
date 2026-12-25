@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from llm_bawt.prompt_text import usable_text
+from llm_bawt.prompts.text import usable_text
 
 logger = logging.getLogger(__name__)
 

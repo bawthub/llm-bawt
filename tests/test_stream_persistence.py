@@ -73,7 +73,7 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
 
     service = _service(stream_raw)
     service._resolve_active_thread_binding.return_value = {"thread_session_id": "sess-visible-abc"}
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=SimpleNamespace(
             engine=object(),  # admission claim is constructed; persistence is mocked below
             validate_claim=Mock(return_value=True),
@@ -104,7 +104,7 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
     )
 
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
     )
 
@@ -182,7 +182,7 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
         "llm_bawt.service.content_lineage.inherit_admitted_request", lambda *_: None,
     )
     service = _service(Mock(return_value=["reply"]))
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=SimpleNamespace(
             engine=object(),  # admission claim is constructed; persistence is mocked below
             validate_claim=Mock(return_value=True),
@@ -216,11 +216,11 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
     )
 
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
     )
     seed_source = Mock(return_value={"messages": [{"role": "user", "content": "prior context"}]})
-    monkeypatch.setattr("llm_bawt.service.routes.history.build_context_seed", seed_source)
+    monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", seed_source)
 
     request = ChatCompletionRequest(
         model="test-model",
@@ -248,7 +248,7 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
     service._maybe_rotate_agent_session.assert_not_called()
     # TASK-1579: the reset binds the exact seed its provider ack must match.
     applied = [{"role": "user", "content": "prior context"}] if reset_policy == "reset_retain_history" else []
-    service._inter_bot_dispatcher.store.bind_new_session_seed.assert_called_once_with(
+    service.dispatcher.store.bind_new_session_seed.assert_called_once_with(
         "delivery-reset", {"payload_digest": continuity_digest(applied), "count": len(applied)},
     )
     if reset_policy == "reset_retain_history":

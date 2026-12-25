@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 from cryptography.fernet import InvalidToken
 
-from llm_bawt.service.providers.crypto import _get_fernet
+from llm_bawt.providers.crypto import _get_fernet
 from .policy import BotAccessError, TrustedCaller
 
 SERVICE_HEADER = "X-LLM-Bawt-MCP-Service"

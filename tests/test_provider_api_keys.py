@@ -8,11 +8,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.service.model_discovery import ExistingFetcherProvider
-from llm_bawt.service.providers.api_key import ApiKeyAdapter, resolve_api_key
-from llm_bawt.service.providers.anthropic_admin import AnthropicAdminAdapter
-from llm_bawt.service.providers.anthropic_key import AnthropicKeyAdapter
-from llm_bawt.service.providers.base import ConnectionRecord
-from llm_bawt.service.providers.registry import all_adapters
+from llm_bawt.providers.api_key import ApiKeyAdapter, resolve_api_key
+from llm_bawt.providers.anthropic_admin import AnthropicAdminAdapter
+from llm_bawt.providers.anthropic_key import AnthropicKeyAdapter
+from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.providers.registry import all_adapters
 from llm_bawt.service.routes import providers as provider_routes
 
 
@@ -62,7 +62,7 @@ def test_api_key_adapter_validates_before_persisting() -> None:
 
 
 def test_every_api_key_provider_keeps_its_connection_date_when_the_same_key_is_saved(monkeypatch) -> None:
-    from llm_bawt.service.providers.openrouter import OpenRouterAdapter
+    from llm_bawt.providers.openrouter import OpenRouterAdapter
 
     monkeypatch.setattr(OpenRouterAdapter, "_probe", lambda self, key: ("label", None))
     for cls, key in ((DummyKeyAdapter, "valid-key"), (OpenRouterAdapter, "sk-or-synthetic")):
@@ -83,7 +83,7 @@ def test_resolve_api_key_prefers_explicit_then_store_then_env(monkeypatch) -> No
     )
     adapter, _ = _adapter(record)
     monkeypatch.setattr(
-        "llm_bawt.service.providers.registry.get_adapter",
+        "llm_bawt.providers.registry.get_adapter",
         lambda _config, _provider_id: adapter,
     )
     monkeypatch.setenv("DUMMY_API_KEY", "env-key")
@@ -103,7 +103,7 @@ def test_registry_exposes_all_raw_api_key_adapters(monkeypatch) -> None:
         engine = None
 
     monkeypatch.setattr(
-        "llm_bawt.service.providers.base.RuntimeSettingsStore",
+        "llm_bawt.providers.base.RuntimeSettingsStore",
         lambda _config: NoDatabaseStore(),
     )
     ids = {adapter.id for adapter in all_adapters(SimpleNamespace())}
@@ -192,7 +192,7 @@ def test_model_discovery_uses_credential_store_key(monkeypatch) -> None:
     )
     adapter, _ = _adapter(record)
     monkeypatch.setattr(
-        "llm_bawt.service.providers.registry.get_adapter",
+        "llm_bawt.providers.registry.get_adapter",
         lambda _config, _provider_id: adapter,
     )
     monkeypatch.delenv("DUMMY_API_KEY", raising=False)
@@ -223,7 +223,7 @@ def test_model_discovery_uses_credential_store_key(monkeypatch) -> None:
     "decrypt_failure", "invalid_json", "non_object", "missing", "empty", "wrong_field", "valid",
 ])
 def test_required_api_key_health_and_route_eligibility(monkeypatch, caplog, provider_id, field, secret_case):
-    from llm_bawt.service.providers import base, registry
+    from llm_bawt.providers import base, registry
 
     raw = {"status": "connected", "auth_method": "api_key", "secret_enc": "offline-ciphertext"}
     secret = {field: "offline-secret-key"}

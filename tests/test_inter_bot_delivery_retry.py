@@ -18,7 +18,7 @@ from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING
 from llm_bawt.delivery.retry import (
     RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.delivery.reply_channel import delivery_reply_channel_note
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.delivery.turn_admission import write_reservation
@@ -608,18 +608,18 @@ def _expire_restart_retry_backoff(store, delivery_id):
 def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(delivery, turn_cleanup, monkeypatch):
     """Codex TASK-1258 SHOULD_FIX: FAILED commits before the retry transaction.
     A DB error there leaves the pending marker, and the next sweep retries."""
-    from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
 
     store, slug = delivery
     original = submit(store, slug)
     end_turn(store, original, audit=SHUTDOWN)
     _lease_expired(store, original)
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
 
     def lost_connection(conn, target_bot_id):
         raise RuntimeError("server closed the connection unexpectedly")
 
-    monkeypatch.setattr(turn_admission, "lock_target", lost_connection)
+    monkeypatch.setattr(bot_lock, "lock_target", lost_connection)
     store.recover_expired()
 
     failed = store.get(original.id)
@@ -628,7 +628,7 @@ def test_an_interrupted_lease_expiry_retry_is_finished_by_the_next_sweep(deliver
     assert not _children(store, original.id)
 
     assert failed.metadata["restart_retry_deferrals"] == 1
-    monkeypatch.setattr(turn_admission, "lock_target", real_lock_target)
+    monkeypatch.setattr(bot_lock, "lock_target", real_lock_target)
     store.recover_expired()
     assert not _children(store, original.id)  # still backing off
     _expire_restart_retry_backoff(store, original.id)

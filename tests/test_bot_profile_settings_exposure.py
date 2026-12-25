@@ -138,7 +138,7 @@ def test_profile_write_response_returns_filtered_settings(service, monkeypatch):
 
 def test_a_talk_signing_secret_is_neither_shown_nor_accepted():
     from llm_bawt.runtime_settings import BotProfile
-    from llm_bawt.service.schemas_bots import BotProfilePatchRequest, BotProfileUpsertRequest
+    from llm_bawt.service.schemas.bots import BotProfilePatchRequest, BotProfileUpsertRequest
 
     profile = BotProfile(slug="probe", name="Probe", description="", system_prompt="x", nextcloud_config={
         "bot_id": 12, "conversation_token": "room123", "secret": "synthetic-signing-secret"})

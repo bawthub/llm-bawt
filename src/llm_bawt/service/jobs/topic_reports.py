@@ -191,7 +191,7 @@ def any_due(service: Any) -> bool:
 def run_due(service: Any) -> dict[str, Any]:
     """Every report due now. The result names no story."""
     from ...utils.db import get_shared_engine
-    from ..maintenance_health import safe_detail
+    from ..health.maintenance import safe_detail
 
     with get_shared_engine(service.config).connect() as conn:
         due = store.due_watches(conn, datetime.now(UTC))

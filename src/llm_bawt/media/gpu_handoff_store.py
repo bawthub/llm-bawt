@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 
-from llm_bawt.service.commit_wake import notify_in_transaction
+from llm_bawt.utils.commit_wake import notify_in_transaction
 
 
 def _changed(conn) -> None:

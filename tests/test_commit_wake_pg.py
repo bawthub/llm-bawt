@@ -12,7 +12,8 @@ from sqlalchemy import text
 
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.service.commit_wake import WAKE_CHANNEL, WakeHub, run_commit_wake_listener, wait_for_wake
+from llm_bawt.service.commit_wake_listener import run_commit_wake_listener
+from llm_bawt.utils.commit_wake import WAKE_CHANNEL, WakeHub, wait_for_wake
 from llm_bawt.system_events import CommitStagedAppends
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -48,7 +49,7 @@ def test_listener_wakes_subscribers_and_recovers_a_dropped_connection(private_ap
     async def main():
         dispatcher = SimpleNamespace(wakes=0)
         dispatcher.wake = lambda: setattr(dispatcher, "wakes", dispatcher.wakes + 1)
-        service = SimpleNamespace(_commit_wake_hub=WakeHub(), _inter_bot_dispatcher=dispatcher)
+        service = SimpleNamespace(_commit_wake_hub=WakeHub(), dispatcher=dispatcher)
         wake = service._commit_wake_hub.subscribe()
         task = asyncio.create_task(run_commit_wake_listener(service, engine))
         assert await wait_for_wake(wake, 5)  # the connect wake
@@ -77,17 +78,18 @@ def _ops_waiter(engine):
 
 
 def test_approving_an_ops_run_wakes_the_reconciler(private_app_pg):
-    from llm_bawt.approval_policies import REQ_APPROVED, REQ_DENIED, ToolApprovalPolicyStore
+    from llm_bawt.approvals.models import REQ_APPROVED, REQ_DENIED
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from tests.test_approval_mcp_state import _mcp_req
 
     store = ToolApprovalPolicyStore(None, engine=OpsStore(private_app_pg).engine)
     waiter = _ops_waiter(store.engine)
     try:
         for rid, status, woke in (("t2108-deny", REQ_DENIED, False), ("t2108-ok", REQ_APPROVED, True)):
-            store.record_mcp_request(**_mcp_req(request_id=rid, tool_use_id=f"toolu_{rid}",
+            store.mcp.record_mcp_request(**_mcp_req(request_id=rid, tool_use_id=f"toolu_{rid}",
                                                 invocation_hash=hashlib.sha256(rid.encode()).hexdigest()))
             waiter.received.clear()
-            store.resolve_request(rid, status=status, resolved_by="operator")
+            store.requests.resolve_request(rid, status=status, resolved_by="operator")
             assert waiter.wait(threading.Event(), 1 if woke else 0.3) is woke
             if woke:
                 assert f"approval:{rid}" in waiter.received

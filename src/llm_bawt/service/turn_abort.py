@@ -97,7 +97,7 @@ async def abort_turn(
     # TASK-3190: a stopped turn's open question form expires, so it can't be
     # answered into a dead turn or sit beside the bot's re-ask. Every window
     # drops it live; reload hydration no longer lists it.
-    question_store = getattr(service, "_pending_question_store", None)
+    question_store = service._pending_question_store
     if question_store is not None:
         for question_id in await asyncio.to_thread(question_store.abandon_for_turn, turn.id):
             await _publish_question_abandoned(turn, question_id)
@@ -310,9 +310,7 @@ def _bot_backend(service, bot_id: str | None) -> str | None:
 
 def _wake_dispatcher(service) -> None:
     # A settled row releases admission; let queued deliveries drain now.
-    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-    if dispatcher is not None:
-        dispatcher.wake()
+    service.dispatcher.wake()
 
 
 async def publish_abort_snapshot(service, turn_id: str) -> None:
@@ -333,4 +331,4 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
 
     await project_execution_terminal(
         TurnTerminalProtocol(service._turn_log_store), turn_id,
-        getattr(service, "_redis_subscriber", None))
+        service._redis_subscriber)

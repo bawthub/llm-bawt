@@ -1,7 +1,7 @@
-"""Tests for the claude-code bridge approval gate decision logic (TASK-292).
+"""The claude-code bridge's approval gate (TASK-292).
 
-Exercises the bridge's _decide_approval / grant store / _evaluate_tool_gate_hook
-against injected policy bundles and grants — no Redis, database or HTTP.
+Drives the bridge's ``ToolApprovals`` and PreToolUse hook against injected
+policy bundles and grants, with no Redis or HTTP.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ import subprocess
 import time
 import types
 from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 
-from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.mcp_call_context import (
     MCP_CALL_CONTEXT_KEY, verify_mcp_call_context,
 )
@@ -25,38 +25,28 @@ from agent_bridge.approval import (
     ApprovalPolicy, MatcherType, PolicyAction, PolicyBundle,
     evaluate as evaluate_policies, grant_key,
 )
+from agent_bridge.computer_lock import HELD_MESSAGE
 from agent_bridge.events import AgentEventKind
-from claude_code_bridge import approval_ops, playwright_preflight as preflight
-from claude_code_bridge.approval_ops import ClaudeApprovalMixin
-from llm_bawt import approval_request_store
+from claude_code_bridge import playwright_preflight as preflight
+from claude_code_bridge.bridge import ClaudeCodeBridge
+from claude_code_bridge.tool_approvals import hook_denies
+from llm_bawt.approvals import request_store as approval_request_store
 from llm_bawt.service.approval_continuations import _continuation_identity
 
 
-class ClaudeCodeBridge(ClaudeApprovalMixin, BridgeShell):
-    HARNESS = "claude-code"
-
-    def __init__(self, publisher, *, backend_name, app_api_url):
-        self._backend_name = backend_name
-        self._app_api_url = app_api_url
-        self._cwd = "/app"
-        self._policy_bundle_ttl = 60
-        self._approval_fail_closed = False
-        self._policy_fetch_ok = True
-        self._approval_grants = {}
+def _new_bridge(app_api_url=""):
+    b = ClaudeCodeBridge(Mock(), backend_name="claude-code", app_api_url=app_api_url)
+    b.approvals.ttl = 60
+    return b
 
 
-class _FakePub:
-    class _R:
-        connection_pool = None
-
-    _redis = _R()
-
-    def close(self):
-        pass
+def _publish_with(b, publish):
+    """Send the bridge's events, and its approvals' events, to ``publish``."""
+    b._publish_event = b.approvals._publish_event = publish
 
 
 def _bridge():
-    b = ClaudeCodeBridge(_FakePub(), backend_name="claude-code", app_api_url="")
+    b = _new_bridge()
     pols = [
         ApprovalPolicy(id="allow1", order=10, tool_name="Bash",
                        matcher_type=MatcherType.PREFIX, pattern="rm -rf /tmp/safe",
@@ -68,17 +58,17 @@ def _bridge():
                        matcher_type=MatcherType.CONTAINS, pattern="/dev/sda",
                        action=PolicyAction.DENY),
     ]
-    b._policy_bundle = PolicyBundle(version=1, etag="x", policies=pols)
-    b._policy_bundle_fetched_at = time.monotonic()  # fresh → no HTTP
+    b.approvals.bundle = PolicyBundle(version=1, etag="x", policies=pols)
+    b.approvals.fetched_at = time.monotonic()  # fresh → no HTTP
     return b
 
 
 def test_decide_allow_require_deny_default():
     b = _bridge()
-    assert b._decide_approval("Bash", {"command": "rm -rf /tmp/safe/x"}).is_allowed
-    assert b._decide_approval("Bash", {"command": "rm -rf /home/x"}).requires_approval
-    assert b._decide_approval("Bash", {"command": "dd of=/dev/sda"}).is_denied
-    assert b._decide_approval("Bash", {"command": "ls"}).is_allowed
+    assert b.approvals.decide("Bash", {"command": "rm -rf /tmp/safe/x"}).is_allowed
+    assert b.approvals.decide("Bash", {"command": "rm -rf /home/x"}).requires_approval
+    assert b.approvals.decide("Bash", {"command": "dd of=/dev/sda"}).is_denied
+    assert b.approvals.decide("Bash", {"command": "ls"}).is_allowed
 
 
 def _continuation(approval_id="tuid-1"):
@@ -86,22 +76,22 @@ def _continuation(approval_id="tuid-1"):
 
 
 def _grant(b, gk, approval_id="tuid-1", session="s", origin="origin"):
-    b._remember_approval(gk, session, approval_id, origin)
-    assert b._grant_approval(gk, 600, session_key=session, request_id=approval_id)
+    b.approvals.remember(gk, session, approval_id, origin)
+    assert b.approvals.grant(gk, 600, session_key=session, request_id=approval_id)
 
 
 def test_grant_one_shot_and_expiry():
     b = _bridge()
-    gk = b._decide_approval("Bash", {"command": "rm -rf /home/x"}).grant_key
-    assert not b._consume_grant(gk)
+    gk = b.approvals.decide("Bash", {"command": "rm -rf /home/x"}).grant_key
+    assert not b.approvals.consume(gk)
     _grant(b, gk)
-    assert b._consume_grant(gk, session_key="s", request_id=_continuation())
-    assert not b._consume_grant(gk, session_key="s", request_id=_continuation())
+    assert b.approvals.consume(gk, session_key="s", request_id=_continuation())
+    assert not b.approvals.consume(gk, session_key="s", request_id=_continuation())
     _grant(b, "k2", approval_id="tuid-2")
-    b._pending_approvals[("s", "tuid-2")].grant_expires_at = time.monotonic() - 1
-    assert not b._consume_grant("k2", session_key="s", request_id=_continuation("tuid-2"))
+    b.approvals._requests[("s", "tuid-2")].grant_expires_at = time.monotonic() - 1
+    assert not b.approvals.consume("k2", session_key="s", request_id=_continuation("tuid-2"))
     # An expired activation cannot be refreshed by delayed delivery.
-    assert not b._grant_approval("k2", 600, session_key="s", request_id="tuid-2")
+    assert not b.approvals.grant("k2", 600, session_key="s", request_id="tuid-2")
 
 
 def _hook_decision(out: dict) -> str | None:
@@ -112,11 +102,11 @@ def _hook_decision(out: dict) -> str | None:
 def test_hook_gate_allow_deny_require_emits_event():
     b = _bridge()
     captured: list[dict] = []
-    b._publish_event = lambda *a, **k: captured.append(k)  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: captured.append(k))
     seq = [0]
 
     async def gate(cmd):
-        return await b._evaluate_tool_gate_hook(
+        return await b.approvals.evaluate(
             "Bash", {"command": cmd}, "tuid-1", "req", "sess", seq
         )
 
@@ -134,12 +124,12 @@ def test_hook_gate_allow_deny_require_emits_event():
 def test_hook_gate_granted_reissue_allows(caplog):
     caplog.set_level("INFO")
     b = _bridge()
-    b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
-    gk = b._decide_approval("Bash", {"command": "rm -rf /home/x"}).grant_key
+    _publish_with(b, lambda *a, **k: None)
+    gk = b.approvals.decide("Bash", {"command": "rm -rf /home/x"}).grant_key
     _grant(b, gk)
 
     async def gate():
-        return await b._evaluate_tool_gate_hook(
+        return await b.approvals.evaluate(
             "Bash", {"command": "rm -rf /home/x"}, "tuid-1", _continuation(), "s", [0]
         )
 
@@ -152,22 +142,22 @@ def test_hook_gate_granted_reissue_allows(caplog):
 
 def test_hook_gate_fail_closed_denies_when_unreachable():
     b = _bridge()
-    b._approval_fail_closed = True
-    b._policy_fetch_ok = False
+    b.approvals.fail_closed = True
+    b.approvals.fetch_ok = False
 
     async def gate():
-        return await b._evaluate_tool_gate_hook("Bash", {"command": "ls"}, "t", "r", "s", [0])
+        return await b.approvals.evaluate("Bash", {"command": "ls"}, "t", "r", "s", [0])
 
     assert _hook_decision(asyncio.run(gate())) == "deny"
 
 
 def test_hook_gate_no_tool_use_id_still_denies_on_require():
     b = _bridge()
-    b._publish_event = lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not publish"))  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not publish")))
 
     async def gate():
         # empty tool_use_id → can't persist a request row, but must still block
-        return await b._evaluate_tool_gate_hook("Bash", {"command": "rm -rf /home/x"}, "", "r", "s", [0])
+        return await b.approvals.evaluate("Bash", {"command": "rm -rf /home/x"}, "", "r", "s", [0])
 
     assert _hook_decision(asyncio.run(gate())) == "deny"
 
@@ -186,7 +176,7 @@ def test_pre_tool_use_hook_passes_through_ask_user_question():
 
 def test_pre_tool_use_hook_gates_dangerous_bash():
     b = _bridge()
-    b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: None)
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
 
     async def run(cmd):
@@ -200,13 +190,28 @@ def test_pre_tool_use_hook_gates_dangerous_bash():
     assert _hook_decision(asyncio.run(run("rm -rf /home/x"))) == "deny"  # require→deny
 
 
+def test_a_locked_turn_is_refused_a_computer_tool_before_any_approval():
+    b = _bridge()
+    _publish_with(b, lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not ask")))
+    call = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "x"}
+
+    def decide(locked):
+        hook = b._make_pre_tool_use_hook(
+            request_id="r", session_key="s", seq_holder=[0], computer_locked=locked)
+        return asyncio.run(hook(call, "x", {}))
+
+    assert decide(False) == {}
+    refused = decide(True)
+    assert _hook_decision(refused) == "deny" and HELD_MESSAGE in str(refused)
+
+
 def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp_path, caplog):
     from claude_code_bridge import skill_hooks
 
     monkeypatch.setattr(skill_hooks, "MARKER_DIR", tmp_path)
     monkeypatch.delenv(skill_hooks.INJECTED_SKILLS_ENV, raising=False)  # set when a bot runs this
     b = _bridge()
-    b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: None)
 
     def run(command, cli_env):
         hook = b._make_pre_tool_use_hook(
@@ -224,7 +229,7 @@ def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp
         evaluated.append(args)
         return {}
 
-    b._evaluate_tool_gate_hook = evaluate  # type: ignore[method-assign]
+    b.approvals.evaluate = evaluate  # type: ignore[method-assign]
     assert _hook_decision(run("git push", {})) == "deny"
     assert _hook_decision(run("cd llm-bawt && uv sync", workspace)) == "deny"
     assert not evaluated
@@ -242,10 +247,10 @@ def test_pre_tool_use_hook_skips_policy_for_non_shell_tools():
     """TASK-2418: only shell tools meet regex rules; others are not evaluated."""
     b = _bridge()
     published = []
-    b._publish_event = lambda *a, **k: published.append(k.get("kind"))  # type: ignore[assignment]
-    b._policy_bundle = PolicyBundle(version=1, etag="x", policies=[
+    _publish_with(b, lambda *a, **k: published.append(k.get("kind")))
+    b.approvals.bundle = PolicyBundle(version=1, etag="x", policies=[
         ApprovalPolicy(id="d", tool_name="Write", action=PolicyAction.DENY)])
-    b._decide_approval = None  # type: ignore[assignment]  # must not be reached
+    b.approvals.decide = None  # type: ignore[assignment]  # must not be reached
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
     result = asyncio.run(hook(
         {"tool_name": "Write", "tool_input": {"file_path": "/tmp/x", "content": "y"}, "tool_use_id": "w"},
@@ -298,11 +303,11 @@ def test_pre_tool_use_playwright_syntax_error_is_model_visible_and_does_not_exec
         return parsed[-1]
 
     monkeypatch.setattr(preflight.asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr("httpx.AsyncClient", Client)
     b = _bridge()
     b._app_api_url = "http://fixture"
     published = []
-    b._publish_event = lambda *a, **k: published.append(k)  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: published.append(k))
     hook = b._make_pre_tool_use_hook(
         request_id="r", session_key="s", seq_holder=[0], task_turn_capability="fixture",
     )
@@ -326,7 +331,7 @@ def test_pre_tool_use_playwright_syntax_error_is_model_visible_and_does_not_exec
     assert any(e["kind"] == AgentEventKind.TOOL_EXECUTING for e in published)
     assert len(parsed) == 2 and parsed[1].returncode == 0
     # TASK-2418: a non-shell tool is never policy-evaluated, even with a rule.
-    b._policy_bundle.policies.insert(0, ApprovalPolicy(
+    b.approvals.bundle.policies.insert(0, ApprovalPolicy(
         id="deny-browser", order=0, tool_name=tool,
         matcher_type=MatcherType.ALWAYS, action=PolicyAction.DENY,
     ))
@@ -381,7 +386,7 @@ def test_pre_tool_use_hook_fails_open_on_unexpected_error():
     def boom(*a, **k):
         raise RuntimeError("bundle blew up")
 
-    b._get_policy_bundle = boom  # type: ignore[assignment]
+    b.approvals.get_bundle = boom  # type: ignore[assignment]
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
 
     async def run():
@@ -393,60 +398,60 @@ def test_pre_tool_use_hook_fails_open_on_unexpected_error():
     # default posture: gate error must NOT wedge tools
     assert asyncio.run(run()) == {}
     # fail-closed posture: gate error blocks instead
-    b._approval_fail_closed = True
+    b.approvals.fail_closed = True
     assert _hook_decision(asyncio.run(run())) == "deny"
 
 
 def test_grants_require_pending_session_and_approval_id():
     b = _bridge()
-    gk = b._decide_approval("Bash", {"command": "rm -rf /home/x"}).grant_key
-    assert not b._grant_approval(gk, 600)
-    assert not b._grant_approval(gk, 600, session_key="s", request_id="unknown")
-    b._remember_approval(gk, "s", "a", "origin")
+    gk = b.approvals.decide("Bash", {"command": "rm -rf /home/x"}).grant_key
+    assert not b.approvals.grant(gk, 600)
+    assert not b.approvals.grant(gk, 600, session_key="s", request_id="unknown")
+    b.approvals.remember(gk, "s", "a", "origin")
     for key, session, approval in (("wrong", "s", "a"), (gk, "other", "a"), (gk, "s", "b")):
-        assert not b._grant_approval(key, 600, session_key=session, request_id=approval)
-    assert b._grant_approval(gk, 600, session_key="s", request_id="a")
+        assert not b.approvals.grant(key, 600, session_key=session, request_id=approval)
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="a")
     for session, request in (("other", _continuation("a")), ("s", "origin"),
                              ("s", "unrelated-later-turn"), ("s", _continuation("b"))):
-        assert not b._consume_grant(gk, session_key=session, request_id=request)
-    assert b._consume_grant(gk, session_key="s", request_id=_continuation("a"))
+        assert not b.approvals.consume(gk, session_key=session, request_id=request)
+    assert b.approvals.consume(gk, session_key="s", request_id=_continuation("a"))
 
 
 def test_duplicate_deliveries_never_extend_or_resurrect_grants():
     b = _bridge()
     _grant(b, "g")
-    record = b._pending_approvals[("s", "tuid-1")]
+    record = b.approvals._requests[("s", "tuid-1")]
     expiry = record.grant_expires_at
-    assert not b._grant_approval("g", 9999, session_key="s", request_id="tuid-1")
+    assert not b.approvals.grant("g", 9999, session_key="s", request_id="tuid-1")
     assert record.grant_expires_at == expiry
-    assert b._consume_grant("g", session_key="s", request_id=_continuation())
-    b._remember_approval("g", "s", "tuid-1", "different-origin")
+    assert b.approvals.consume("g", session_key="s", request_id=_continuation())
+    b.approvals.remember("g", "s", "tuid-1", "different-origin")
     assert record.origin_request_id == "origin"
-    assert not b._grant_approval("g", 600, session_key="s", request_id="tuid-1")
-    assert not b._consume_grant("g", session_key="s", request_id=_continuation())
+    assert not b.approvals.grant("g", 600, session_key="s", request_id="tuid-1")
+    assert not b.approvals.consume("g", session_key="s", request_id=_continuation())
     # A second explicitly approved request for the identical call is independent.
     _grant(b, "g", approval_id="second")
-    assert not b._consume_grant("g", session_key="s", request_id=_continuation())
-    assert b._consume_grant("g", session_key="s", request_id=_continuation("second"))
+    assert not b.approvals.consume("g", session_key="s", request_id=_continuation())
+    assert b.approvals.consume("g", session_key="s", request_id=_continuation("second"))
 
 
 def test_invalid_ttl_and_expired_pending_authority_fail_closed():
     b = _bridge()
-    b._remember_approval("g", "s", "a", "origin")
+    b.approvals.remember("g", "s", "a", "origin")
     for ttl in (0, -1, float("nan"), float("inf"), -float("inf")):
-        assert not b._grant_approval("g", ttl, session_key="s", request_id="a")
-    b._pending_approvals[("s", "a")].expires_at = time.monotonic() - 1
-    assert not b._grant_approval("g", 600, session_key="s", request_id="a")
-    assert ("s", "a") not in b._pending_approvals
+        assert not b.approvals.grant("g", ttl, session_key="s", request_id="a")
+    b.approvals._requests[("s", "a")].expires_at = time.monotonic() - 1
+    assert not b.approvals.grant("g", 600, session_key="s", request_id="a")
+    assert ("s", "a") not in b.approvals._requests
 
 
 def test_live_hook_exact_reissue_and_hard_deny_wins():
     b = _bridge()
-    b._policy_bundle = PolicyBundle(version=1, etag="all", policies=[
+    b.approvals.bundle = PolicyBundle(version=1, etag="all", policies=[
         ApprovalPolicy(id="all", tool_name="Bash", matcher_type=MatcherType.ALWAYS),
     ])
     events = []
-    b._publish_event = lambda *a, **kw: events.append(kw)
+    _publish_with(b, lambda *a, **kw: events.append(kw))
     original = {"command": "rm -rf /home/x", "timeout": 100}
 
     def gate(arguments, request="origin", session="s", cwd="/repo"):
@@ -456,18 +461,18 @@ def test_live_hook_exact_reissue_and_hard_deny_wins():
 
     assert not gate(original)
     gk = events[-1]["extra_raw"]["grant_key"]
-    assert b._grant_approval(gk, 600, session_key="s", request_id="tuid-1")
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
     assert not gate(original, request="unrelated")
     assert not gate(original, request=_continuation(), session="other")
     # A cwd-only difference is relocated into the approved cwd (TASK-2553);
     # see test_reissue_from_base_cwd_runs_once_in_the_approved_cwd.
     assert not gate({**original, "timeout": 101}, request=_continuation())
     assert not gate({**original, "command": "rm  -rf /home/x"}, request=_continuation())
-    b._policy_bundle.policies.insert(0, ApprovalPolicy(id="hard", order=0, tool_name="Bash",
+    b.approvals.bundle.policies.insert(0, ApprovalPolicy(id="hard", order=0, tool_name="Bash",
         matcher_type=MatcherType.ALWAYS, action=PolicyAction.DENY))
     assert not gate(original, request=_continuation())
-    assert b._pending_approvals[("s", "tuid-1")].state == "granted"
-    b._policy_bundle.policies.pop(0)
+    assert b.approvals._requests[("s", "tuid-1")].state == "granted"
+    b.approvals.bundle.policies.pop(0)
     assert gate(original, request=_continuation())
     # TASK-1095: the hook path then stamps the real execution start.
     tail = [AgentEventKind.TOOL_PREAPPROVED, AgentEventKind.TOOL_EXECUTING]
@@ -478,12 +483,11 @@ def test_live_hook_exact_reissue_and_hard_deny_wins():
 def test_legacy_stored_key_cannot_authorize_exact_pending_invocation():
     b = _bridge()
     original = {"command": "rm -rf /home/x"}
-    decision = b._decide_approval("Bash", original)
+    decision = b.approvals.decide("Bash", original)
     legacy = grant_key("claude-code", "Bash", decision.subject)
-    b._approval_grants[legacy] = time.monotonic() + 600
-    b._remember_approval(decision.grant_key, "s", "a", "origin")
-    assert not b._grant_approval(legacy, 600, session_key="s", request_id="a")
-    assert not b._consume_grant(decision.grant_key, session_key="s", request_id=_continuation("a"))
+    b.approvals.remember(decision.grant_key, "s", "a", "origin")
+    assert not b.approvals.grant(legacy, 600, session_key="s", request_id="a")
+    assert not b.approvals.consume(decision.grant_key, session_key="s", request_id=_continuation("a"))
 
 
 def test_invalid_invocation_identity_denies_even_in_fail_open_mode():
@@ -538,25 +542,25 @@ def test_backend_record_request_preserves_key_and_grant_roundtrip(monkeypatch):
     monkeypatch.setattr(approval_request_store, "append_approval_transition", lambda *_args: None)
     b = _bridge()
     original = {"command": "rm -rf /home/x", "timeout": 100}
-    decision = b._decide_approval("Bash", original, cwd="/repo")
-    legacy = evaluate_policies(b._policy_bundle.policies, "claude-code", "Bash", original)
+    decision = b.approvals.decide("Bash", original, cwd="/repo")
+    legacy = evaluate_policies(b.approvals.bundle.policies, "claude-code", "Bash", original)
     assert legacy.grant_key == grant_key("claude-code", "Bash", legacy.subject)
     for request_id, key in (("exact", decision.grant_key), ("legacy", legacy.grant_key)):
-        row = approval_request_store.ApprovalRequestStoreMixin.record_request(types.SimpleNamespace(engine=object()),
+        row = approval_request_store.ApprovalRequests.record_request(types.SimpleNamespace(engine=object(), events=None),
             request_id=request_id, bot_id="b", user_id="u", turn_id="origin", backend="claude-code",
             tool_name="Bash", tool_arguments=original, subject=decision.subject, grant_key=key,
             policy_id="req1", severity="high", prompt="Approve?", session_key="s")
         assert row.grant_key == key
         assert json.loads(row.tool_arguments_json) == original
-        b._remember_approval(decision.grant_key, "s", request_id, "origin")
-        accepted = b._grant_approval(row.grant_key, 600, session_key=row.session_key, request_id=row.id)
+        b.approvals.remember(decision.grant_key, "s", request_id, "origin")
+        accepted = b.approvals.grant(row.grant_key, 600, session_key=row.session_key, request_id=row.id)
         assert accepted == (request_id == "exact")
-    assert b._consume_grant(decision.grant_key, session_key="s", request_id=_continuation("exact"))
+    assert b.approvals.consume(decision.grant_key, session_key="s", request_id=_continuation("exact"))
 
 
 def test_grant_transport_ack_and_backend_continuation_identity():
     b = _bridge()
-    b._remember_approval("g", "s", "a", "origin")
+    b.approvals.remember("g", "s", "a", "origin")
     acks = []
 
     class Redis:
@@ -571,16 +575,16 @@ def test_grant_transport_ack_and_backend_continuation_identity():
     row = types.SimpleNamespace(id="a", request_kind="harness",
                                 continuation_id=approval_request_store._continuation_id("resent"))
     identity = _continuation_identity(row)["inter_bot_bridge_request_id"]
-    assert b._consume_grant("g", session_key="s", request_id=identity)
+    assert b.approvals.consume("g", session_key="s", request_id=identity)
     asyncio.run(b._handle_approval_grant(fields, "duplicate", Redis()))
-    assert not b._consume_grant("g", session_key="s", request_id=identity)
+    assert not b.approvals.consume("g", session_key="s", request_id=identity)
 
 
 def test_pre_tool_use_hook_stamps_execution_only_when_tool_will_run():
     """TASK-1095 #3: PreToolUse = execution start, never for a denied call."""
     b = _bridge()
     published = []
-    b._publish_event = lambda *a, **k: published.append(k)  # type: ignore[assignment]
+    _publish_with(b, lambda *a, **k: published.append(k))
     seq = [0]
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=seq)
 
@@ -622,34 +626,34 @@ def test_remote_exposure_registration_precedes_execution_and_fails_closed(monkey
                 raise_for_status=lambda: None, json=lambda: {"registered": True},
             )
 
-    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr("httpx.AsyncClient", Client)
     b = _bridge()
     b._app_api_url = "http://app"
-    b._publish_event = lambda *a, **kw: (
+    _publish_with(b, lambda *a, **kw: (
         events.append(("executing", kw)) if kw.get("kind") == AgentEventKind.TOOL_EXECUTING else None
-    )
+    ))
     hook = b._make_pre_tool_use_hook(
         request_id="r", session_key="s", seq_holder=[0],
         task_turn_capability="opaque-verified-capability",
     )
     data = {"tool_name": "WebFetch", "tool_input": {"url": "https://example.test"}}
-    assert not b._hook_denies(asyncio.run(hook(data, "tool-1", {})))
+    assert not hook_denies(asyncio.run(hook(data, "tool-1", {})))
     assert [event[0] for event in events] == ["registered", "executing"]
     assert events[0][2]["json"] == {"tool_name": "WebFetch"}
     assert events[0][2]["headers"]["X-LLM-Bawt-Task-Turn-Context"] == "opaque-verified-capability"
     unavailable[0] = True
     result = asyncio.run(hook(data, "tool-2", {}))
-    assert b._hook_denies(result) and "external read blocked" in str(result)
+    assert hook_denies(result) and "external read blocked" in str(result)
     assert [event[0] for event in events].count("executing") == 1
     # Even a fail-open approval configuration cannot fail open for provenance.
-    assert b._approval_fail_closed is False
+    assert b.approvals.fail_closed is False
 
 
 def test_missing_remote_exposure_context_blocks_read_but_not_local_tools():
     b = _bridge()
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
     result = asyncio.run(hook({"tool_name": "WebSearch", "tool_input": {"query": "q"}}, "t", {}))
-    assert b._hook_denies(result)
+    assert hook_denies(result)
     assert asyncio.run(hook({"tool_name": "Read", "tool_input": {"file_path": "/fixture"}}, "t2", {})) == {}
 
 
@@ -678,11 +682,11 @@ def test_exposure_transport_or_receipt_failure_never_emits_execution(monkeypatch
                 json=lambda: {} if failure == "missing" else {"registered": False},
             )
 
-    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr("httpx.AsyncClient", Client)
     b = _bridge()
     b._app_api_url = "http://fixture-app"
     events = []
-    b._publish_event = lambda *a, **kw: events.append(kw)
+    _publish_with(b, lambda *a, **kw: events.append(kw))
     hook = b._make_pre_tool_use_hook(
         request_id="r", session_key="s", seq_holder=[0], task_turn_capability="capability",
     )
@@ -690,7 +694,7 @@ def test_exposure_transport_or_receipt_failure_never_emits_execution(monkeypatch
         {"tool_name": "mcp__crawl4ai__md", "tool_input": {"url": "https://example.test"}},
         "external", {},
     ))
-    assert b._hook_denies(result)
+    assert hook_denies(result)
     assert not any(e.get("kind") == AgentEventKind.TOOL_EXECUTING for e in events)
 
 
@@ -701,19 +705,19 @@ def test_denied_external_and_first_party_reads_do_not_register_remote_exposure(m
         requests.append(kwargs)
         raise AssertionError("unexpected remote exposure request")
 
-    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=unexpected_client))
+    monkeypatch.setattr("httpx.AsyncClient", unexpected_client)
     b = _bridge()
     b._app_api_url = "http://fixture-app"
-    b._publish_event = lambda *a, **kw: None
-    b._policy_bundle.policies.insert(0, ApprovalPolicy(
+    _publish_with(b, lambda *a, **kw: None)
+    b.approvals.bundle.policies.insert(0, ApprovalPolicy(
         id="deny-fetch", order=0, tool_name="WebFetch",
         matcher_type=MatcherType.ALWAYS, pattern="", action=PolicyAction.DENY,
     ))
     hook = b._make_pre_tool_use_hook(request_id="r", session_key="s", seq_holder=[0])
-    assert b._hook_denies(asyncio.run(hook(
+    assert hook_denies(asyncio.run(hook(
         {"tool_name": "WebFetch", "tool_input": {"url": "https://example.test"}}, "t1", {},
     )))
-    assert not b._hook_denies(asyncio.run(hook(
+    assert not hook_denies(asyncio.run(hook(
         {"tool_name": "mcp__bawthub__web_search", "tool_input": {"query": "fixture"}}, "t2", {},
     )))
     assert requests == []
@@ -746,40 +750,40 @@ def test_policy_fetch_failure_backoff_without_cache(monkeypatch):
                 raise RuntimeError("down")
             return _Resp()
 
-    monkeypatch.setattr(approval_ops, "httpx", types.SimpleNamespace(AsyncClient=_Client))
-    b = ClaudeCodeBridge(_FakePub(), backend_name="claude-code", app_api_url="http://app")
-    b._policy_bundle = None
-    b._policy_bundle_fetched_at = 0.0
+    monkeypatch.setattr("httpx.AsyncClient", _Client)
+    b = _new_bridge("http://app")
+    b.approvals.bundle = None
+    b.approvals.fetched_at = 0.0
     clock = {"t": 1000.0}
     monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
 
     for _ in range(3):
-        assert asyncio.run(b._get_policy_bundle()).policies == []
-    assert calls["n"] == 1 and b._policy_fetch_ok is False and b._policy_bundle is None
+        assert asyncio.run(b.approvals.get_bundle()).policies == []
+    assert calls["n"] == 1 and b.approvals.fetch_ok is False and b.approvals.bundle is None
 
-    b._policy_bundle_fetched_at = 0.0  # reload forces a refetch
-    asyncio.run(b._get_policy_bundle())
+    b.approvals.fetched_at = 0.0  # reload forces a refetch
+    asyncio.run(b.approvals.get_bundle())
     assert calls["n"] == 2
 
     calls["fail"] = False
     clock["t"] += 61  # post-TTL recovery
-    assert asyncio.run(b._get_policy_bundle()).etag == "e1"
-    assert calls["n"] == 3 and b._policy_fetch_ok is True
+    assert asyncio.run(b.approvals.get_bundle()).etag == "e1"
+    assert calls["n"] == 3 and b.approvals.fetch_ok is True
 
     calls["fail"] = True
     clock["t"] += 61  # warm-cache failure keeps cached bundle and backs off
-    assert asyncio.run(b._get_policy_bundle()).etag == "e1"
-    asyncio.run(b._get_policy_bundle())
+    assert asyncio.run(b.approvals.get_bundle()).etag == "e1"
+    asyncio.run(b.approvals.get_bundle())
     assert calls["n"] == 4
 
 
 def _relocation_bridge():
     b = _bridge()
-    b._policy_bundle = PolicyBundle(version=1, etag="all", policies=[
+    b.approvals.bundle = PolicyBundle(version=1, etag="all", policies=[
         ApprovalPolicy(id="all", tool_name="Bash", matcher_type=MatcherType.ALWAYS),
     ])
     events = []
-    b._publish_event = lambda *a, **kw: events.append(kw)
+    _publish_with(b, lambda *a, **kw: events.append(kw))
 
     def gate(arguments, request, cwd, session="s", tool="Bash"):
         hook = b._make_pre_tool_use_hook(request_id=request, session_key=session, seq_holder=[0])
@@ -800,7 +804,7 @@ def test_reissue_from_base_cwd_runs_once_in_the_approved_cwd(tmp_path):
 
     assert _hook_decision(gate(cmd, "origin", approved)) == "deny"
     gk = events[-1]["extra_raw"]["grant_key"]
-    assert b._grant_approval(gk, 600, session_key="s", request_id="tuid-1")
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
 
     out = gate(cmd, _continuation(), b._cwd)
     spec = out["hookSpecificOutput"]
@@ -809,7 +813,7 @@ def test_reissue_from_base_cwd_runs_once_in_the_approved_cwd(tmp_path):
         "command": f"cd -- {shlex.quote(approved)} || exit 1\npgq llm-bawt -c 'select 1'",
         "description": "q",
     }
-    assert b._pending_approvals[("s", "tuid-1")].state == "consumed"
+    assert b.approvals._requests[("s", "tuid-1")].state == "consumed"
     assert _hook_decision(gate(cmd, _continuation(), b._cwd)) == "deny"
 
 
@@ -819,7 +823,7 @@ def test_relocation_never_widens_the_exact_grant(tmp_path):
     approved = str(tmp_path)
     assert _hook_decision(gate(cmd, "origin", approved)) == "deny"
     gk = events[-1]["extra_raw"]["grant_key"]
-    assert b._grant_approval(gk, 600, session_key="s", request_id="tuid-1")
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
 
     misses = [
         ({"command": "rm -rf build "}, _continuation(), "s"),               # input differs
@@ -829,18 +833,18 @@ def test_relocation_never_widens_the_exact_grant(tmp_path):
     ]
     for args, request, session in misses:
         assert _hook_decision(gate(args, request, "/base", session=session)) == "deny"
-    assert b._pending_approvals[("s", "tuid-1")].state == "granted"
+    assert b.approvals._requests[("s", "tuid-1")].state == "granted"
 
     # A hard deny added after approval still wins over relocation.
-    b._policy_bundle.policies.insert(0, ApprovalPolicy(id="hard", order=0, tool_name="Bash",
+    b.approvals.bundle.policies.insert(0, ApprovalPolicy(id="hard", order=0, tool_name="Bash",
         matcher_type=MatcherType.ALWAYS, action=PolicyAction.DENY))
     assert _hook_decision(gate(cmd, _continuation(), "/base")) == "deny"
-    assert b._pending_approvals[("s", "tuid-1")].state == "granted"
-    b._policy_bundle.policies.pop(0)
+    assert b.approvals._requests[("s", "tuid-1")].state == "granted"
+    b.approvals.bundle.policies.pop(0)
 
     # Same cwd still takes the ordinary exact path with no rewrite.
     assert gate(cmd, _continuation(), approved) == {}
-    assert b._pending_approvals[("s", "tuid-1")].state == "consumed"
+    assert b.approvals._requests[("s", "tuid-1")].state == "consumed"
 
 
 def test_failed_relocation_runs_no_line_of_a_multiline_command(tmp_path):
@@ -852,7 +856,7 @@ def test_failed_relocation_runs_no_line_of_a_multiline_command(tmp_path):
     cmd = {"command": f"echo one >> {shlex.quote(str(marker))}\necho two >> {shlex.quote(str(marker))}"}
     assert _hook_decision(gate(cmd, "origin", str(approved))) == "deny"
     gk = events[-1]["extra_raw"]["grant_key"]
-    assert b._grant_approval(gk, 600, session_key="s", request_id="tuid-1")
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
     rewritten = gate(cmd, _continuation(), str(tmp_path))["hookSpecificOutput"]["updatedInput"]["command"]
 
     # Folder disappears between rewrite and execution: nothing runs, nonzero exit.
@@ -865,7 +869,7 @@ def test_failed_relocation_runs_no_line_of_a_multiline_command(tmp_path):
     gone = tmp_path / "gone"
     gone.mkdir()
     assert _hook_decision(gate2(cmd, "origin", str(gone))) == "deny"
-    assert b2._grant_approval(events2[-1]["extra_raw"]["grant_key"], 600, session_key="s", request_id="tuid-1")
+    assert b2.approvals.grant(events2[-1]["extra_raw"]["grant_key"], 600, session_key="s", request_id="tuid-1")
     gone.rmdir()
     assert _hook_decision(gate2(cmd, _continuation(), str(tmp_path))) == "deny"
-    assert b2._pending_approvals[("s", "tuid-1")].state == "granted"
+    assert b2.approvals._requests[("s", "tuid-1")].state == "granted"

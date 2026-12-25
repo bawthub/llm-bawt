@@ -67,7 +67,7 @@ def test_discovery_declares_published_version_else_config(monkeypatch, published
 
     monkeypatch.delenv("CODEX_BRIDGE_MODELS_URL", raising=False)
     monkeypatch.setattr(md, "published_codex_cli_version", lambda _config=None: published)
-    monkeypatch.setattr("llm_bawt.service.usage.codex_oauth.get_access_token",
+    monkeypatch.setattr("llm_bawt.providers.codex_oauth.get_access_token",
                         lambda: SimpleNamespace(state="ok", token="t", account_id="a"))
     seen = {}
 

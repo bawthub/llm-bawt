@@ -20,7 +20,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 @pytest.fixture(autouse=True)
 def approvals(delivery_store):  # noqa: F811
     """Bootstraps every table the sweep reads, as the app does at startup."""
-    from llm_bawt.approval_policies import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.ops.store import OpsStore
 
     store, _, _ = delivery_store
@@ -127,11 +127,11 @@ def test_a_stalled_continuations_reservation_is_released_only_after_its_claim_is
         dry_run=False, bots=[target], steps=["reservations"])), "reservations")
     assert _ids(step["done"]) == [turn_id] and step["done"][0]["action"] == "revoke_and_release"
     assert TurnLogStore(store.config).get_turn(turn_id) is None
-    row = approvals.get_request(request_id)
+    row = approvals.requests.get_request(request_id)
     assert (row.continuation_state, row.continuation_claim_token) == ("pending", None)
     # The stalled claimant resumes: its fence fails, so it can't consume anything.
     with store.engine.begin() as conn:
-        assert not approvals.continuation_claim_fence(request_id, token)(conn)
+        assert not approvals.mcp.continuation_claim_fence(request_id, token)(conn)
 
 
 def test_a_renewal_between_detect_and_apply_is_a_reported_no_op(delivery_store, approvals):  # noqa: F811
@@ -148,10 +148,10 @@ def test_a_renewal_between_detect_and_apply_is_a_reported_no_op(delivery_store, 
     [candidate] = asyncio.run(step.detect(scope))
     plan = asyncio.run(step.plan(scope, candidate))
     assert plan.action == "revoke_and_release"
-    assert approvals.renew_continuation_claim(request_id, token)
+    assert approvals.mcp.renew_continuation_claim(request_id, token)
     assert asyncio.run(step.apply(scope, candidate, plan)) is None
     assert TurnLogStore(store.config).get_turn(turn_id).status == "reserved"
-    assert approvals.get_request(request_id).continuation_claim_token == token
+    assert approvals.requests.get_request(request_id).continuation_claim_token == token
 
 
 def test_loopy_a_reservation_consumed_between_detect_and_apply_keeps_its_live_claim(delivery_store, approvals):  # noqa: F811
@@ -171,17 +171,17 @@ def test_loopy_a_reservation_consumed_between_detect_and_apply_keeps_its_live_cl
     [candidate] = asyncio.run(step.detect(scope))
     plan = asyncio.run(step.plan(scope, candidate))
     assert plan.action == "revoke_and_release"
-    before = approvals.get_request(request_id)
+    before = approvals.requests.get_request(request_id)
     with store.engine.begin() as conn:  # the claimant consumes the reservation and starts its turn
         conn.execute(sa_text("UPDATE turn_logs SET status='streaming', agent_session_key='k',"
                              " agent_request_id='r' WHERE id=:id"), {"id": turn_id})
     assert asyncio.run(step.apply(scope, candidate, plan)) is None
-    after = approvals.get_request(request_id)
+    after = approvals.requests.get_request(request_id)
     assert (after.continuation_state, after.continuation_claim_token, after.continuation_last_error) == (
         before.continuation_state, token, before.continuation_last_error)
     assert TurnLogStore(store.config).get_turn(turn_id).status == "streaming"
     # The claimant's heartbeat still holds its claim.
-    assert approvals.renew_continuation_claim(request_id, token)
+    assert approvals.mcp.renew_continuation_claim(request_id, token)
 
 
 def test_a_cancelled_deliverys_reservation_is_released_and_a_live_claim_kept(delivery_store):  # noqa: F811
@@ -224,8 +224,8 @@ def test_failed_continuations_are_reported_as_one_bounded_summary(delivery_store
     failed = []
     for _ in range(FAILED_SAMPLE_LIMIT + 2):
         request_id, token = _dispatching(approvals)
-        approvals.mark_continuation_failed(request_id, error="boom", max_attempts=1, claim_token=token)
-        assert approvals.get_request(request_id).continuation_state == "failed"
+        approvals.mcp.mark_continuation_failed(request_id, error="boom", max_attempts=1, claim_token=token)
+        assert approvals.requests.get_request(request_id).continuation_state == "failed"
         failed.append(request_id)
     step = _step(asyncio.run(RecoverySweep(store.engine).run(dry_run=False, steps=["continuations"])),
                  "continuations")
@@ -240,7 +240,7 @@ def test_one_query_by_run_id_rebuilds_the_sweep_report(delivery_store, approvals
     and rows_for_run finds exactly those rows (a deleted reservation's stamp is
     on its producer)."""
     from llm_bawt.service.recovery.audit import rows_for_run
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     store, sender, target = delivery_store
     # Claim first: a delivery claim reserves only an idle target.
@@ -304,13 +304,13 @@ def test_a_purged_continuation_whose_claimant_went_quiet_is_suppressed(delivery_
     _lapse(store, request_id)
     report = asyncio.run(sweep.run(dry_run=False, steps=["continuations"]))
     assert _ids(_step(report, "continuations")["done"], "id") == [request_id]
-    row = approvals.get_request(request_id)
+    row = approvals.requests.get_request(request_id)
     assert (row.continuation_state, row.continuation_claim_token) == ("suppressed", None)
     assert _ids(rows_for_run(store.engine, report["sweep_run_id"])["approvals"], "id") == [request_id]
 
 
 def test_open_tool_calls_on_an_ended_turn_are_interrupted(delivery_store):  # noqa: F811
-    from llm_bawt.service.tool_call_store import ToolCallStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
 
     store, _, target = delivery_store
     turn_id = _old_turn(store, target)
@@ -342,10 +342,10 @@ def test_purge_runs_only_when_asked(delivery_store, approvals):  # noqa: F811
     sweep = RecoverySweep(store.engine)
     report = asyncio.run(sweep.run(dry_run=False))
     assert "purge_ops" not in {step["step"] for step in report["steps"]}
-    assert approvals.get_request(card).status == "pending"
+    assert approvals.requests.get_request(card).status == "pending"
     step = _step(asyncio.run(sweep.run(dry_run=False, purge_ops=True, actor="operator", steps=["post_check"])), "purge_ops")
     assert _ids(step["done"], "id") == [card]
-    assert approvals.get_request(card).status == "cancelled"
+    assert approvals.requests.get_request(card).status == "cancelled"
 
 
 def test_a_mutating_pass_skips_while_another_holds_the_sweep(delivery_store):  # noqa: F811
@@ -380,8 +380,9 @@ def _consume_inside_the_lock_window(monkeypatch, store, turn_id):
     read and before its target lock: the window only the under-lock
     re-check of ``_lock_open_reservation`` closes (Loopy S2)."""
     from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
 
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
     consumed = []
 
     def lock_target(conn, bot_id):
@@ -392,12 +393,13 @@ def _consume_inside_the_lock_window(monkeypatch, store, turn_id):
             consumed.append(turn_id)
         real_lock_target(conn, bot_id)
 
+    monkeypatch.setattr(bot_lock, "lock_target", lock_target)
     monkeypatch.setattr(turn_admission, "lock_target", lock_target)
     return consumed
 
 
 def _claim(approvals, request_id):
-    row = approvals.get_request(request_id)
+    row = approvals.requests.get_request(request_id)
     return row.continuation_state, row.continuation_claim_token, row.continuation_last_error
 
 
@@ -420,7 +422,7 @@ def test_a_sweep_revoke_racing_the_claimants_start_inside_the_lock_window_keeps_
     assert consumed == [turn_id]  # the race ran inside the window
     assert _claim(approvals, request_id) == before
     assert TurnLogStore(store.config).get_turn(turn_id).status == "streaming"
-    assert approvals.renew_continuation_claim(request_id, token)
+    assert approvals.mcp.renew_continuation_claim(request_id, token)
 
 
 def test_a_user_stop_racing_the_claimants_start_inside_the_lock_window_leaves_the_producer(
@@ -439,7 +441,7 @@ def test_a_user_stop_racing_the_claimants_start_inside_the_lock_window_leaves_th
     assert _claim(approvals, request_id) == before
     turn = TurnLogStore(store.config).get_turn(turn_id)
     assert (turn.status, turn.ended_at) == ("streaming", None)
-    assert approvals.renew_continuation_claim(request_id, token)
+    assert approvals.mcp.renew_continuation_claim(request_id, token)
 
 
 def test_a_stale_claim_is_not_revoked_for_a_reservation_another_owner_holds(delivery_store, approvals):  # noqa: F811
@@ -471,7 +473,7 @@ def _idle(store, target):
 
 def test_a_requeued_reservation_whose_delivery_was_cancelled_frees_the_queue(delivery_store):  # noqa: F811
     store, sender, target = delivery_store
-    from llm_bawt.service.tool_call_store import ToolCallRecord
+    from llm_bawt.sessions.tool_call_store import ToolCallRecord
     ToolCallRecord.__table__.create(store.engine, checkfirst=True)
     delivery, _ = _enqueue(store, sender, target, "claimed, never ran")
     assert store.claim_next(target, claim_owner="dead-app", steer_capable=False, lease_seconds=60)

@@ -133,7 +133,7 @@ def test_wipe_drops_summary_derived_from_mid_turn_input(chat):
 
 
 def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
-    from llm_bawt.service import tool_call_store
+    from llm_bawt.sessions import tool_call_store
     from llm_bawt.service.egress_capture_store import EgressCaptureStore
 
     files = {"mine": 1, "shared": 1}

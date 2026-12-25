@@ -26,8 +26,8 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
-from llm_bawt.mcp_server.task_api import API_PREFIX, BASE_URL
-from llm_bawt.mcp_server.task_association import _INTERNAL_URL
+from llm_bawt.bawthub_auth.task_api import API_PREFIX
+from llm_bawt.service_urls import internal_url, web_url
 from llm_bawt.task_refs import is_cuid, task_ref
 
 from .contracts import (
@@ -119,7 +119,7 @@ class TaskSource(SourceProvider):
             return named[:MAX_TASKS], "explicit"
         # Existing semantic search only embeds the query and SELECTs rows;
         # it does not call the task-embedding reconciler or persist anything.
-        payload = await reader.json("POST", f"{BASE_URL}{API_PREFIX}/tasks/search/semantic",
+        payload = await reader.json("POST", f"{web_url()}{API_PREFIX}/tasks/search/semantic",
                                     json={"query": query, "limit": MAX_TASKS})
         if (not isinstance(payload, dict) or payload.get("mode") not in {"semantic", "keyword"}
                 or not isinstance(payload.get("results"), list) or len(payload["results"]) > MAX_TASKS):
@@ -228,7 +228,7 @@ class TaskSource(SourceProvider):
         """
         # Semantic candidates intentionally lack assignment. Fetch it
         # before admitting any task content to the utility model.
-        row = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/tasks/{ref}", byte_limit=RESPONSE_BYTES)
+        row = await reader.json("GET", f"{web_url()}{API_PREFIX}/tasks/{ref}", byte_limit=RESPONSE_BYTES)
         if not isinstance(row, dict) or not is_cuid(row.get("id")):
             raise RecallError("source_unavailable")
         if not await self._authorized(reader, row, scope):
@@ -250,12 +250,12 @@ class TaskSource(SourceProvider):
             project_id = str(row["projectId"])
             if not is_cuid(project_id):
                 return False
-            project = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/projects/{project_id}")
+            project = await reader.json("GET", f"{web_url()}{API_PREFIX}/projects/{project_id}")
             if not isinstance(project, dict):
                 raise RecallError("source_unavailable")
             if project.get("agentBotId") is not None and project["agentBotId"] not in scope.allowed_bot_ids:
                 return False
-        associations = await reader.json("GET", f"{_INTERNAL_URL}/internal/tasks/{row['id']}/associations")
+        associations = await reader.json("GET", f"{internal_url()}/internal/tasks/{row['id']}/associations")
         if not isinstance(associations, dict) or not isinstance(associations.get("sessions"), list):
             raise RecallError("source_unavailable")
         for session in associations["sessions"]:
@@ -265,7 +265,7 @@ class TaskSource(SourceProvider):
         # The audit isn't an authorization grant (actor headers are attribution).
         # It supplies an additional protected-contributor deny check. System,
         # cron, and missing human actor IDs are normal shared-task events.
-        audit = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/activity",
+        audit = await reader.json("GET", f"{web_url()}{API_PREFIX}/activity",
                                   params={"taskId": row["id"], "limit": 100, "offset": 0})
         if not isinstance(audit, dict) or not isinstance(audit.get("activities"), list):
             raise RecallError("source_unavailable")
@@ -307,7 +307,7 @@ class TaskDetailSource(TaskSource):
     async def reviews(self, reader, row: dict, scope: RecallScope, result: EvidenceBatch) -> list[Part]:
         short_id = row["shortId"]
         try:
-            page = await reader.json("GET", f"{BASE_URL}{API_PREFIX}/tasks/{row['id']}/reviews",
+            page = await reader.json("GET", f"{web_url()}{API_PREFIX}/tasks/{row['id']}/reviews",
                                      params={"limit": REVIEW_PAGE}, byte_limit=RESPONSE_BYTES)
         except RecallError as error:
             if error.code not in _TASK_FAILURES:

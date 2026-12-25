@@ -120,7 +120,7 @@ async def event_stream(
     """
     service = get_service()
 
-    redis_sub = getattr(service, "_redis_subscriber", None)
+    redis_sub = service._redis_subscriber
     if redis_sub is None:
         raise HTTPException(status_code=503, detail="Agent event stream not enabled (no Redis subscriber)")
 

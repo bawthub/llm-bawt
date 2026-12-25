@@ -12,6 +12,7 @@ from llm_bawt.bawthub_auth.voice_credential import derive_voice_credential
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings
 from llm_bawt.media.gpu_handoff_adapter import LocalHandoffAdapter
 from llm_bawt.media.gpu_preflight import GpuPreflight
+from tests.service_stub import ServiceStub
 
 TOKEN = "t" * 64
 SETTINGS = HomeAudioSettings(tts_url="http://voice.example/api", media_base_url="http://media.example",
@@ -78,7 +79,7 @@ def test_anonymous_destination_edit_cannot_capture_the_token(token, monkeypatch)
         set_value=lambda scope_type, scope_id, key, value: values.update({key: value}),
         get_scope_settings=lambda scope_type, scope_id: values,
     )
-    monkeypatch.setattr(settings, "get_service", lambda: SimpleNamespace(config=object(), _default_bot="fixture"))
+    monkeypatch.setattr(settings, "get_service", lambda: ServiceStub(config=object(), _default_bot="fixture"))
     monkeypatch.setattr(settings, "get_runtime_settings_store", lambda config: store)
     monkeypatch.setattr(settings, "_invalidate_all_instance_cache", lambda service: None)
     monkeypatch.setattr(home_audio, "RuntimeSettingsStore", lambda config: store)

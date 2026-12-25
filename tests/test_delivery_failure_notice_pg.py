@@ -435,7 +435,7 @@ def test_render_or_enqueue_failure_rolls_back_the_notice_and_source_decision(not
         if failure == "enqueue":
             patch.setattr(notices.deliveries, "enqueue", broken_enqueue)
         else:
-            patch.setattr("llm_bawt.prompt_text.prompt_text", broken_render)
+            patch.setattr("llm_bawt.prompts.text.prompt_text", broken_render)
         failed = notices.pump.run_pass()
 
     assert (failed.notified, failed.skipped, failed.errors) == ([], 0, 1)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from llm_bawt.models.message import Message
 from llm_bawt.tools import streaming
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.tools.blank_reply import BLANK_REPLY_NOTICE
 from llm_bawt.tools.loop import ToolLoop
 

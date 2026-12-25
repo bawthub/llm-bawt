@@ -98,7 +98,7 @@ def test_validated_inter_bot_claim_returns_durable_author() -> None:
 
     service = SimpleNamespace(
         _default_bot="loopy",
-        _inter_bot_dispatcher=SimpleNamespace(store=Store()),
+        dispatcher=SimpleNamespace(store=Store()),
     )
     request = SimpleNamespace(
         inter_bot_delivery_id="delivery-1",
@@ -116,7 +116,7 @@ def test_validated_inter_bot_claim_returns_durable_author() -> None:
 
 
 def test_untrusted_request_without_claim_cannot_supply_correlation_authority() -> None:
-    service = SimpleNamespace(_default_bot="loopy", _inter_bot_dispatcher=None)
+    service = SimpleNamespace(_default_bot="loopy", dispatcher=None)
     request = SimpleNamespace(
         inter_bot_delivery_id=None,
         inter_bot_turn_id="spoofed",
@@ -131,7 +131,7 @@ def test_untrusted_request_without_claim_cannot_supply_correlation_authority() -
 
 
 def test_route_validated_synchronous_sender_becomes_bot_author() -> None:
-    service = SimpleNamespace(_default_bot="loopy", _inter_bot_dispatcher=None)
+    service = SimpleNamespace(_default_bot="loopy", dispatcher=None)
     request = SimpleNamespace(
         inter_bot_delivery_id=None,
         inter_bot_turn_id=None,

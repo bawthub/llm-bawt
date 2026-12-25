@@ -44,7 +44,7 @@ def rig(monkeypatch):
     ))
     monkeypatch.setattr(store.config.__class__, "ensure_model_catalog", lambda self: catalog)
     dispatcher = SimpleNamespace(store=store, announce_admitted=Mock())
-    service = SimpleNamespace(config=store.config, _inter_bot_dispatcher=dispatcher)
+    service = SimpleNamespace(config=store.config, dispatcher=dispatcher)
     router = MessageRouter(service)
     ctx = SimpleNamespace(router=router, bots=bots, slugs=slugs, owner=owner,
                           store=store, dispatcher=dispatcher, tagged=list(slugs))
@@ -288,9 +288,9 @@ def test_concurrent_independent_intents_choose_distinct_idle_targets(rig):
 
 def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     from sqlmodel import Session
-    from llm_bawt.service.prompt_delivery import PromptDeliveryWorker
-    from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
-    from llm_bawt.service.prompt_timing import PromptTiming
+    from llm_bawt.service.scheduled_prompts.delivery import PromptDeliveryWorker
+    from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore
+    from llm_bawt.utils.prompt_timing import PromptTiming
     from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
     third = "test_route_c_" + uuid.uuid4().hex[:12]
@@ -343,7 +343,7 @@ def test_scheduled_preparation_and_direct_route_share_owner_pool_lock(rig):
     assert not errors
     assert set(targets) == set(rig.slugs)
     with Session(rig.store.engine) as session:
-        from llm_bawt.service.prompt_schedule_models import PromptOccurrence
+        from llm_bawt.service.scheduled_prompts.models import PromptOccurrence
         prepared_targets = [session.get(PromptOccurrence, run_id).snapshot_json["bot_id"] for run_id in run_ids]
     assert len(set(prepared_targets)) == 2
     assert [worker._prepare(run_id, now + timedelta(seconds=2))[0]["bot_id"]

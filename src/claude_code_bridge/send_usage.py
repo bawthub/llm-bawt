@@ -30,6 +30,7 @@ from llm_bawt.utils.token_estimate import CHARS_PER_TOKEN
 
 from .context_env import effective_context_window
 from .native_limits import TurnNativeLimits
+from .proxy_runs import ProxyRuns
 from .turn_prompt_cache import TurnPromptCache
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -336,10 +337,10 @@ class LiveUsagePublisher:
         return seq
 
 
-def apply_provider_reported_cost(owner, request_id: str, payload: dict | None) -> dict | None:
+def apply_provider_reported_cost(proxy: ProxyRuns, request_id: str, payload: dict | None) -> dict | None:
     """TASK-2751: prefer the upstream's billed cost (e.g. OpenRouter
     ``usage.cost``) summed over this turn's proxy requests."""
-    cost = getattr(owner, "_proxy_reported_costs", {}).get(request_id)
+    cost = proxy.reported_costs.get(request_id)
     if payload is None or cost is None:
         return payload
     return {**payload, "total_cost_usd": cost, "cost_source": "provider_reported"}

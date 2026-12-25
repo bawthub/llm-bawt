@@ -118,7 +118,7 @@ def _session(text: str = "hello") -> Any:
 def _render_stub(monkeypatch):
     resolver = MagicMock()
     resolver.render.return_value = "PROMPT"
-    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", lambda cfg: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", lambda cfg: resolver)
     return resolver
 
 

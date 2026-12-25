@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from .turn_log_schema import TurnLog
+from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_protocol import TurnTerminalProtocol
 from .turn_usage import encode_token_usage
 

@@ -295,7 +295,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
     round trip, allowed only for a profile created within
     ``THROWAWAY_MAX_AGE_HOURS``, checked in the same snapshot.
     """
-    from .prompt_purge import PromptPurgeGuard
+    from .prompts.purge import PromptPurgeGuard
 
     conn = raw.execution_options(isolation_level="REPEATABLE READ")
     with conn.begin():
@@ -408,7 +408,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     except SQLAlchemyError as exc:
         raise PurgeUnavailable("PostgreSQL is unavailable") from exc
 
-    from .service.tool_call_store import delete_unreferenced_blobs
+    from .sessions.tool_call_store import delete_unreferenced_blobs
     deleted["tool_result_files"] = delete_unreferenced_blobs(engine, blobs)
     evict_partition_caches(slug)
     dropped = drop_empty_partitions(engine, slug)

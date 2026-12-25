@@ -60,7 +60,7 @@ def control_token() -> str:
         if not token:
             raise RuntimeError("ops control token not exported")
         return token
-    from ..service.providers import crypto
+    from ..providers import crypto
 
     return crypto.derive_key(TOKEN_LABEL).hex()
 

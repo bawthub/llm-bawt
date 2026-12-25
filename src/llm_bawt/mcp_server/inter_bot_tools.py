@@ -29,7 +29,7 @@ from .inter_bot_send_mode import (
 from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resolve_sender_bot_id
 from .registry import mcp
 from .tool_access import Access
-from .storage import get_storage
+from ..memory.storage import get_storage
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
 from .turn_user import current_user_id, resolve_user_id

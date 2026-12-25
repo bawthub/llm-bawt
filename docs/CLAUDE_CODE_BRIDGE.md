@@ -107,7 +107,7 @@ instead. The same turns load no BawtHub tool definitions up front (the
 ## Tools always ready
 
 The MCP tools a bot has in every message, for chat bots and Claude Code bots
-(`src/llm_bawt/ready_tools.py`):
+(`src/llm_bawt/ready_tools/`):
 
     default for its kind + every one of its tags' lists + its own picks - its switch-offs
 

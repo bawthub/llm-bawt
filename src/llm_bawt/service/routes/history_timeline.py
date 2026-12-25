@@ -34,7 +34,7 @@ from .history_timeline_summaries import MAX_SUMMARY_EXCERPTS, stored_summary_row
 from ..dependencies import get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ..schemas_history_timeline import (
+from ..schemas.history_timeline import (
     TimelineAnchor,
     TimelineAnchorsRequest,
     TimelineAnchorsResponse,
@@ -204,10 +204,10 @@ def build_timeline(
 
 
 def _engine_and_table(bot_id: str):
-    from ...media.assets import _build_engine
+    from ...utils.db import get_shared_engine
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
 
-    engine = _build_engine(get_service().config)
+    engine = get_shared_engine(get_service().config)
     if engine is None:
         raise HTTPException(status_code=503, detail="Memory service unavailable")
     return engine, partition_name(MESSAGES_PARENT, bot_id)

@@ -213,7 +213,7 @@ class SteerLifecycleFence:
         ), {"id": delivery_id}).scalar_one_or_none()
         if target is None:
             return None
-        from .turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         lock_target(conn, target)
         return conn.execute(sa_text(

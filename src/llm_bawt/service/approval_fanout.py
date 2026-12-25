@@ -38,7 +38,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 from sqlmodel import Session
 
-from ..approval_models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
+from ..approvals.models import KIND_MCP, OPS_RUN_TOOL, REQ_PENDING, ToolApprovalRequest
 from ..bot_tags import BehaviorTag
 from ..delivery.notice import NOTIFY, NoticePump, PassResult, send_system_notice
 from ..delivery.settle import CANCELLED as DELIVERY_CANCELLED
@@ -204,7 +204,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _notify(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Record the pair and enqueue its request notice, or record why not."""
-        from ..delivery.turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)
@@ -234,7 +234,7 @@ class ApprovalFanoutPump(NoticePump):
 
     def _settle(self, request_id: str, approver: str) -> DeliveryRecord | bool:
         """Close one open pair: revoke, withdraw, or follow up with the decision."""
-        from ..delivery.turn_admission import lock_target
+        from ..utils.bot_lock import lock_target
 
         with self.engine.begin() as conn:
             lock_target(conn, approver)
@@ -322,7 +322,7 @@ def _resolver_label(row) -> str:
 
 def notice_card(row) -> dict[str, Any] | None:
     """The masked prompt variables for one card, or None when it can't be shown safely."""
-    from .routes.ops_approvals import _card
+    from .ops_approval_card import ops_approval_card as _card
 
     card = _card(row)
     if card is None:
@@ -335,6 +335,6 @@ def notice_card(row) -> dict[str, Any] | None:
 
 def notice_text(key: str, bot_id: str, variables: dict[str, Any]) -> str:
     """The live notice ``key`` for ``bot_id``."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(key, bot_id, variables)

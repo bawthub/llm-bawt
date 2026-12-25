@@ -13,9 +13,11 @@ from sqlalchemy.pool import StaticPool
 from agent_bridge.continuity import SeedFraming, continuity_digest
 from llm_bawt.memory.session_continuity import SessionContinuity
 from llm_bawt.models.message import Message
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
 from llm_bawt.service.routes import session_continuity as routes
 from llm_bawt.service.routes import sessions
+
+from tests.storage_stub import storage_stub
 
 
 def payload():
@@ -114,7 +116,7 @@ def client(database, monkeypatch):
         with database.connect() as conn:
             row = conn.execute(text("SELECT * FROM sessions WHERE id=:id"), {"id": session_id}).mappings().first()
         return {**row, "started_at": "2026-10-01T01:00:00+00:00", "session_metadata": json.loads(row["session_metadata"])} if row else None
-    storage = SimpleNamespace(engine=database, get_session=get_session)
+    storage = storage_stub(engine=database, get_session=get_session)
     monkeypatch.setattr(routes, "get_storage", lambda: storage)
     monkeypatch.setattr(sessions, "get_storage", lambda: storage)
     monkeypatch.setattr(routes, "get_effective_bot_id", lambda value: value)
@@ -215,7 +217,7 @@ def test_capture_uses_destination_owner_and_actual_payload(monkeypatch):
 
 
 def test_clean_new_session_records_an_explicit_empty_selection():
-    from llm_bawt.service.routes.history_seed import maybe_build_session_seed
+    from llm_bawt.service.history_seed import maybe_build_session_seed
     from claude_code_bridge.session_ops import ClaudeSessionMixin
     llm = SimpleNamespace(bot=SimpleNamespace(agent_backend="claude-code"), config_resolver=SimpleNamespace(
         resolve_config_setting=lambda key: SimpleNamespace(value="none"),

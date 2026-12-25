@@ -38,7 +38,7 @@ pytestmark = [
 
 @pytest.fixture
 def real_storage(rig, monkeypatch):
-    from llm_bawt.mcp_server import storage as storage_module
+    from llm_bawt.memory import storage as storage_module
 
     storage = storage_module.MemoryStorage(rig.config)
     backend = storage.get_backend(rig.bot, provision_schema=True)
@@ -161,9 +161,9 @@ def test_precommit_error_or_cancellation_rolls_back_native_dml(real_storage, rig
 def history_runtime(real_storage, rig, monkeypatch):
     """The app's own history client and manager on this bot's real partition."""
     from llm_bawt.bots import invalidate_bots_cache
-    from llm_bawt.mcp_server.client import MemoryClient
+    from llm_bawt.memory.client import MemoryClient
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.utils.history import HistoryManager
+    from llm_bawt.memory.history import HistoryManager
 
     # TASK-2064: these suites count the exact SQL of each append. The generated-title
     # worker (covered by test_generated_title_pg) runs on the same engine and would

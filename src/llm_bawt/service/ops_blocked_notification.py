@@ -11,7 +11,7 @@ PROMPT_KEY = "ops.blocked_notification"
 
 def blocked_notification_prompt(bot_id: str) -> str:
     """The target bot's live instructions."""
-    from ..prompt_text import prompt_text
+    from ..prompts.text import prompt_text
 
     return prompt_text(PROMPT_KEY, bot_id)
 
@@ -25,9 +25,7 @@ class OpsBlockedNotifier:
     def notify(self, row, result: dict) -> None:
         if result.get("state") != "queued" or not result.get("error_text"):
             return
-        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
-        if dispatcher is None:
-            raise RuntimeError("Ops blocked notification delivery dispatcher unavailable")
+        dispatcher = self.service.dispatcher
         # Keep the key and the text stable across sweeps and restarts.
         error = str(result["error_text"])
         job_id = str(result["job_id"])

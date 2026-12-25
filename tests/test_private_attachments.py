@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.media.serializers import enrich_attachments_for_messages
-from llm_bawt.service import private_attachments as pa
+from llm_bawt.sessions import private_attachments as pa
 from llm_bawt.service import stream_request_attachments as sra
 
 log = logging.getLogger("test")

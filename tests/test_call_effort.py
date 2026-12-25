@@ -10,7 +10,7 @@ import pytest
 from llm_bawt.agent_backends.call_effort import effort_in_call
 from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-from llm_bawt.utils.history import Message
+from llm_bawt.memory.history import Message
 from tests.support.turn_context import stream_request, turn_context
 
 

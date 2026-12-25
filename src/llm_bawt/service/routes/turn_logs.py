@@ -40,8 +40,9 @@ from ..tool_call_events import extract_trigger_message, message_id_matches, pars
 from ..llm_response_store import LlmResponseStore, serialize_responses
 from ..worker_lifecycle_store import WorkerLifecycleStore
 from ..trigger_authors import trigger_authors
-from ..tool_call_store import ToolCallRecord, ToolCallStore
+from ...sessions.tool_call_store import ToolCallRecord, ToolCallStore
 from ..turn_logs import MAX_TURN_IDENTITY_BATCH, MAX_TURN_IDENTITY_ID_LENGTH, TurnLogStore
+from ..turn_response_tail import response_tail
 
 log = logging.getLogger(__name__)
 
@@ -260,7 +261,7 @@ def _enrich_call_approvals(calls: list[dict]) -> None:
     if not ids:
         return
     try:
-        resolutions = get_tool_approval_policy_store(get_service().config).bot_resolutions(ids)
+        resolutions = get_tool_approval_policy_store(get_service().config).requests.bot_resolutions(ids)
     except Exception as exc:
         log.warning("Tool-call approval resolver enrichment failed: %s", exc)
         return
@@ -343,56 +344,6 @@ def _live_tool_call_counts(store: TurnLogStore, turn_ids: list[str]) -> dict[str
         if turn_id:
             counts[str(turn_id)] = int(count or 0)
     return counts
-
-
-_TAIL_MAX = 1500
-_TAIL_MIN = 200
-
-
-def _response_tail(response_text: str) -> str | None:
-    """Extract the bot's final output from a (potentially long) response.
-
-    Strategy (in priority order):
-    1. If the response is short enough, return it whole.
-    2. Find the last markdown heading (## or #) — the final summary section.
-       If the section is too short (< _TAIL_MIN), include the preceding heading
-       section too so the reader gets enough context.
-    3. Fallback: last _TAIL_MAX chars trimmed to the nearest paragraph break.
-    """
-    if not response_text:
-        return None
-    text = response_text.rstrip()
-    if len(text) <= _TAIL_MAX:
-        return text
-
-    # Strategy 2: find the last markdown heading
-    # Search from the end for lines starting with # or ##
-    lines = text.split("\n")
-    last_heading_idx = -1
-    prev_heading_idx = -1
-    for i in range(len(lines) - 1, -1, -1):
-        stripped = lines[i].lstrip()
-        if stripped.startswith("#"):
-            if last_heading_idx == -1:
-                last_heading_idx = i
-            elif prev_heading_idx == -1:
-                prev_heading_idx = i
-                break
-
-    if last_heading_idx >= 0:
-        section = "\n".join(lines[last_heading_idx:]).strip()
-        # If too short, pull in the previous heading section
-        if len(section) < _TAIL_MIN and prev_heading_idx >= 0:
-            section = "\n".join(lines[prev_heading_idx:]).strip()
-        if section and len(section) <= _TAIL_MAX:
-            return section
-
-    # Strategy 3: fallback — last _TAIL_MAX chars, trimmed to paragraph break
-    tail = text[-_TAIL_MAX:]
-    pp = tail.find("\n\n")
-    if 0 < pp < len(tail) - _TAIL_MIN:
-        tail = tail[pp + 2:]
-    return tail
 
 
 @router.get("/v1/turn-logs/duration-stats", tags=["Debug"])
@@ -482,7 +433,7 @@ def list_turn_logs(
 
     # TASK-269: embed the persisted question for turns that ended on one, so the
     # UI can render a QuestionMessage straight from history hydration.
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     questions_by_turn: dict[str, dict] = {}
     if pq_store is not None:
         for row in rows:
@@ -498,7 +449,7 @@ def list_turn_logs(
                 questions_by_turn[row.id] = pq_store.row_to_dict(qrow)
 
     # TASK-1074: mid-turn joiners get the current transient phase (never stored).
-    live_phases = getattr(service, "_live_turn_phases", None)
+    live_phases = service._live_turn_phases
     steer_caps_by_turn = _in_flight_steer_caps(service, rows)
     # Enrich, never filter: another-session busy work must not look idle.
     from ...delivery.steer_session import owned_turn_sessions
@@ -532,7 +483,7 @@ def list_turn_logs(
                 latency_ms=row.latency_ms,
                 user_prompt=row.user_prompt,
                 response_preview=response_preview,
-                response_tail=_response_tail(response_text),
+                response_tail=response_tail(response_text),
                 response_chars=len(response_text),
                 response_preview_truncated=bool(response_text and len(response_text) > len(response_preview or "")),
                 tool_call_count=tool_call_count,
@@ -658,7 +609,7 @@ def recent_turns_by_bot(
                 latency_ms=row.latency_ms,
                 user_prompt_preview=user_prompt,
                 response_preview=response_preview,
-                response_tail=_response_tail(response_text),
+                response_tail=response_tail(response_text),
                 response_chars=len(response_text),
                 response_preview_truncated=bool(
                     response_text and response_preview and len(response_text) > len(response_preview)
@@ -718,7 +669,7 @@ async def bot_latest_activity(
     ``text_delta``, so their assistant text can't be reconstructed here.
     """
     service = get_service()
-    subscriber = getattr(service, "_redis_subscriber", None)
+    subscriber = service._redis_subscriber
     if subscriber is None:
         raise HTTPException(
             status_code=503, detail="Redis event stream unavailable"
@@ -933,7 +884,7 @@ def _question_for_turn(service, row) -> dict | None:
     """Embedded question dict for a turn that ended on one (TASK-269)."""
     if getattr(row, "end_reason", None) != "question":
         return None
-    pq_store = getattr(service, "_pending_question_store", None)
+    pq_store = service._pending_question_store
     if pq_store is None:
         return None
     qrow = None
@@ -1184,7 +1135,7 @@ def get_uncommitted_changed_files(
     ``as_of`` orders this read against ``changed_files_changed`` events
     (TASK-3207): clients keep whichever is newer.
     """
-    from ..changed_files_events import now_ms, remember_read
+    from ..changed_files.events import now_ms, remember_read
 
     store = get_turn_log_store()
     if store.engine is None:
@@ -1211,7 +1162,7 @@ def get_uncommitted_changed_files(
 
 async def _publish_changed_files(bot_id: str, user_id: str, session_id: str | None) -> None:
     """TASK-3207: every open window of this conversation gets the new rows."""
-    from ..changed_files_events import after_write
+    from ..changed_files.events import after_write
 
     after_write(bot_id, user_id, session_id)
 
@@ -1252,7 +1203,7 @@ class ChangedFileDecisionRequest(BaseModel):
 
 @router.post("/v1/turn-changed-files/decision", tags=["History"])
 def set_changed_file_decision(payload: ChangedFileDecisionRequest, background: BackgroundTasks):
-    from ..changed_file_decisions import ChangedFileDecisionConflict, ChangedFileDecisionsStore
+    from ..changed_files.decisions import ChangedFileDecisionConflict, ChangedFileDecisionsStore
 
     engine = get_turn_log_store().engine
     if engine is None:

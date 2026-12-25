@@ -9,17 +9,19 @@ from types import SimpleNamespace
 import pytest
 
 from tests import test_turn_admission as base
-from llm_bawt.approval_policies import REQ_APPROVED
+from llm_bawt.approvals.models import REQ_APPROVED
 from llm_bawt.service import approval_continuations as continuations
 from tests.turn_fakes import finished_turn
 
 
 @pytest.fixture
 def grants(monkeypatch):
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
 
     result = base.Grants()
-    monkeypatch.setattr(routes, "_subscriber", lambda: result)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: result)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: result)
     monkeypatch.setattr(continuations.asyncio, "sleep", base._no_sleep(asyncio.sleep))
     return result
 
@@ -44,7 +46,7 @@ def test_unavailable_admission_must_not_send_grant(grants):
 def test_stale_claim_must_not_send_grant_or_touch_new_owner_reservation(grants):
     store = base._store()
     old = base._harness_claim(store, REQ_APPROVED)
-    new = store.claim_continuation(old.id, lease_seconds=0)
+    new = store.mcp.claim_continuation(old.id, lease_seconds=0)
     assert new.continuation_claim_token != old.continuation_claim_token
     turns = base.FakeTurnStore(busy=None)
     turns.turn = SimpleNamespace(ended_at=None, status="reserved", error_text=None)
@@ -56,7 +58,7 @@ def test_stale_claim_must_not_send_grant_or_touch_new_owner_reservation(grants):
     assert grants.sent == [], "Stale owner sent a grant before validating its claim"
     assert turns.reservations == [], "Stale owner rewrote the successor's reservation"
     assert turns.released == [], "Stale owner dropped the successor's reservation"
-    assert store.get_request(old.id).continuation_claim_token == new.continuation_claim_token
+    assert store.requests.get_request(old.id).continuation_claim_token == new.continuation_claim_token
 
 
 def test_error_after_claim_takeover_must_not_release_successor_reservation(grants):
@@ -69,14 +71,14 @@ def test_error_after_claim_takeover_must_not_release_successor_reservation(grant
         async def start_turn(self, request):
             # A worker pause expires its lease; another owner acquires the same
             # deterministic continuation and reservation before this worker errors.
-            successors.append(store.claim_continuation(old.id, lease_seconds=0))
+            successors.append(store.mcp.claim_continuation(old.id, lease_seconds=0))
             raise RuntimeError("transport failed after lease takeover")
 
     with pytest.raises(RuntimeError, match="transport failed after lease takeover"):
         base._run(TakeoverService(store, turns), store, old)
 
     assert successors[0].continuation_claim_token != old.continuation_claim_token
-    assert store.get_request(old.id).continuation_claim_token == successors[0].continuation_claim_token
+    assert store.requests.get_request(old.id).continuation_claim_token == successors[0].continuation_claim_token
     assert turns.released == [], "An unfenced cleanup deleted the new owner's reservation"
 
 
@@ -97,7 +99,7 @@ def test_detected_lease_loss_preserves_reservation_and_cancels_driver(monkeypatc
                 await real_sleep(0)
 
         monkeypatch.setattr(continuations.asyncio, "sleep", controlled_sleep)
-        monkeypatch.setattr(store, "renew_continuation_claim", lambda *args: False)
+        monkeypatch.setattr(store.mcp, "renew_continuation_claim", lambda *args: False)
 
         class WaitingService(base.FakeService):
             async def start_turn(self, request):
@@ -151,7 +153,7 @@ def test_stale_stream_cannot_consume_successor_reservation(monkeypatch):
     service = base.FakeService(approvals, base.FakeTurnStore(busy=None))
     # The real stream validates here, then does preparation before save_turn.
     continuations.validate_approval_continuation_claim(service, request, request._internal_approval_claim)
-    new = approvals.claim_continuation(old.id, lease_seconds=0)
+    new = approvals.mcp.claim_continuation(old.id, lease_seconds=0)
     assert new.continuation_claim_token != old.continuation_claim_token
 
     engine = approvals.engine

@@ -13,15 +13,15 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import SQLModel, create_engine
 
-from llm_bawt.service import changed_files_store as cfs
-from llm_bawt.service.changed_files_store import (
+from llm_bawt.service.changed_files.summary import build_turn_summary, serialize_changed_file, trigger_summaries, turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files import store as cfs
+from llm_bawt.service.changed_files.store import (
     MAX_BYTES_PER_SIDE,
     MAX_FILES_PER_TURN,
     ChangedFileInput,
     ChangedFilesStore,
     TurnChangedFile,
     TurnDiffPayloadRecord,
-    build_turn_summary,
     reset_diff_blob_backend,
 )
 
@@ -60,8 +60,8 @@ def store(tmp_path, monkeypatch):
                 PRIMARY KEY (bot_id, id)
             )
         """))
-    from llm_bawt.service import changed_file_commits
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", lambda files: None)
+    from llm_bawt.service.changed_files import summary as changed_file_summary
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", lambda files: None)
     s = ChangedFilesStore(engine)
     yield s
     reset_diff_blob_backend()
@@ -101,7 +101,7 @@ def test_summary_shape_and_totals(store):
                              change_kind="added", before=None, after=b"hi", additions=1, deletions=0),
         ],
     )
-    summary = store.summary_for_turn("turn-2")
+    summary = turn_summary(store, "turn-2")
     assert summary["total_files"] == 2
     assert summary["total_additions"] == 4
     assert summary["total_deletions"] == 2
@@ -135,7 +135,7 @@ def test_binary_stores_no_content(store):
         files=[ChangedFileInput(repo_key="r", path="img.png", change_kind="modified",
                                 binary=True, before=b"\x00\x01", after=b"\x00\x02")],
     )
-    summary = store.summary_for_turn("turn-4")
+    summary = turn_summary(store, "turn-4")
     f = summary["files"][0]
     assert f["binary"] is True
     assert f["has_content"] is False
@@ -156,7 +156,7 @@ def test_metadata_only_secret_row_is_marked_sensitive(store):
                              before=b"a", after=b"b"),
         ],
     )
-    files = {f["path"]: f for f in store.summary_for_turn("turn-s")["files"]}
+    files = {f["path"]: f for f in turn_summary(store, "turn-s")["files"]}
     assert files[".env"]["sensitive"] is True
     assert files["app.py"]["sensitive"] is False
     # A secret-looking name whose content was captured is ordinary content.
@@ -164,7 +164,7 @@ def test_metadata_only_secret_row_is_marked_sensitive(store):
 
 
 def test_sensitive_declared_alias_wins_over_ordinary_resolved_path():
-    from llm_bawt.service.changed_files_store import TurnChangedFile, serialize_changed_file
+    from llm_bawt.service.changed_files.store import TurnChangedFile
 
     # .env symlink resolving to config/settings.txt: capture withheld content
     # because the declared name is sensitive; identity filled the target path.
@@ -183,7 +183,7 @@ def test_upsert_is_idempotent(store):
             turn_id="turn-5", bot_id="b", user_id="u", trigger_message_id="m",
             files=[_mod("a.py", "base", after)],
         )
-    summary = store.summary_for_turn("turn-5")
+    summary = turn_summary(store, "turn-5")
     assert summary["total_files"] == 1  # not duplicated
     _, after = store.get_file_content(turn_id="turn-5", repo_key="repoA", path="a.py")
     assert after.text == "v2"  # last write wins
@@ -195,7 +195,7 @@ def test_truncation_flag_and_cap(store):
         turn_id="turn-6", bot_id="b", user_id="u", trigger_message_id="m",
         files=[_mod("big.txt", "", big)],
     )
-    f = store.summary_for_turn("turn-6")["files"][0]
+    f = turn_summary(store, "turn-6")["files"][0]
     assert f["truncated"] is True
     _, after = store.get_file_content(turn_id="turn-6", repo_key="repoA", path="big.txt")
     assert len(after.text) == MAX_BYTES_PER_SIDE
@@ -213,7 +213,7 @@ def test_file_count_cap(store):
                                      trigger_message_id="m", files=[_mod(name, "a", after)])
     assert save("one-more.py", "b") == 0
     assert save("f0.py", "c") == 1  # a file the turn already has still updates
-    assert store.summary_for_turn("turn-7")["total_files"] == MAX_FILES_PER_TURN
+    assert turn_summary(store, "turn-7")["total_files"] == MAX_FILES_PER_TURN
 
 
 def test_repeated_file_upsert_keeps_first_before_latest_after(store):
@@ -257,7 +257,7 @@ def test_summaries_for_triggers_keys_by_message(store):
         turn_id="turn-8", bot_id="b", user_id="u", trigger_message_id="msg-8",
         files=[_mod("a.py", "x", "y")],
     )
-    out = store.summaries_for_triggers(["msg-8", "nope"])
+    out = trigger_summaries(store, ["msg-8", "nope"])
     assert set(out.keys()) == {"msg-8"}
     assert out["msg-8"]["turn_id"] == "turn-8"
 
@@ -303,7 +303,7 @@ def test_uncommitted_summary_is_session_scoped_and_deduplicates_paths(store):
         files=[_mod("other.py", "x", "y", additions=9, deletions=9)],
     )
 
-    resolved, summary, _ = store.uncommitted_summaries_for_session(
+    resolved, summary, _ = uncommitted_summaries(store,
         session_id="session-a", bot_id="b", user_id="u"
     )
 
@@ -335,7 +335,7 @@ def test_uncommitted_summaries_partition_current_from_other_turns(store):
         ],
     )
 
-    resolved, summary, other_summary = store.uncommitted_summaries_for_session(
+    resolved, summary, other_summary = uncommitted_summaries(store,
         session_id="session-a", anchor_turn_id="turn-a2", bot_id="b", user_id="u"
     )
 
@@ -363,7 +363,7 @@ def test_uncommitted_summary_anchor_survives_active_session_rotation(store):
         files=[_mod("old.py", "a", "b")],
     )
 
-    resolved, summary, _ = store.uncommitted_summaries_for_session(
+    resolved, summary, _ = uncommitted_summaries(store,
         session_id=None, anchor_turn_id="turn-old", bot_id="b", user_id="u"
     )
 
@@ -388,10 +388,10 @@ def test_commit_requested_advances_only_selected_turns_in_active_session(store):
     resolved, marked = store.mark_commit_requested(
         session_id=None, bot_id="b", user_id="u", turn_ids=["turn-1"]
     )
-    _, remaining, _ = store.uncommitted_summaries_for_session(
+    _, remaining, _ = uncommitted_summaries(store,
         session_id=None, bot_id="b", user_id="u"
     )
-    committed = store.summary_for_turn("turn-1")
+    committed = turn_summary(store, "turn-1")
 
     assert resolved == "session-active"
     assert marked == 1
@@ -416,7 +416,7 @@ def test_commit_requested_uses_selected_turn_after_active_session_rotation(store
 
     assert resolved == "session-old"
     assert marked == 1
-    assert store.summary_for_turn("turn-old")["commit_requested"] is True
+    assert turn_summary(store, "turn-old")["commit_requested"] is True
 
 
 def test_commit_requested_rejects_turn_from_other_session(store):
@@ -433,11 +433,11 @@ def test_commit_requested_rejects_turn_from_other_session(store):
     )
 
     assert marked == 0
-    assert "commit_requested" not in store.summary_for_turn("turn-b")
+    assert "commit_requested" not in turn_summary(store, "turn-b")
 
 
 def test_commit_evidence_reconciles_two_repositories_across_turns(store, monkeypatch):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="incident")
     for turn, repo, count in (("older-ui", "bawthub", 5), ("current-backend", "llm-bawt", 6)):
@@ -454,8 +454,8 @@ def test_commit_evidence_reconciles_two_repositories_across_turns(store, monkeyp
             file["commit_state"] = "committed"
             file["commit_evidence"] = {"commit_hash": "4ded2da" if file["repo_label"] == "bawthub" else "e507a58"}
 
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
-    _, scope, other = store.uncommitted_summaries_for_session(
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
+    _, scope, other = uncommitted_summaries(store,
         session_id="incident", anchor_turn_id="current-backend", bot_id="b", user_id="u",
     )
     assert scope["total_files"] == other["total_files"] == 0
@@ -464,12 +464,12 @@ def test_commit_evidence_reconciles_two_repositories_across_turns(store, monkeyp
     assert {f["commit_evidence"]["commit_hash"] for f in scope["history_files"]} == {"4ded2da", "e507a58"}
     before, after = store.get_file_content(turn_id="older-ui", repo_key="workspace", path="~/dev/bawthub/0.py")
     assert (before.text, after.text) == ("old", "new")
-    history = store.summaries_for_triggers(["older-ui", "current-backend"])
+    history = trigger_summaries(store, ["older-ui", "current-backend"])
     assert all(f["commit_state"] == "committed" for s in history.values() for f in s["files"])
 
 
 def test_latest_snapshot_controls_action_scope_not_older_unverified_bytes(store, monkeypatch):
-    from llm_bawt.service import changed_file_commits
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     for turn, after in (("old", "v1"), ("new", "v2")):
@@ -481,8 +481,8 @@ def test_latest_snapshot_controls_action_scope_not_older_unverified_bytes(store,
         for file in files:
             file["commit_state"] = "committed" if file["turn_id"] == "new" else "unknown"
 
-    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
-    _, scope, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
+    monkeypatch.setattr(changed_file_summary, "reconcile_files", proof)
+    _, scope, _ = uncommitted_summaries(store, session_id="s", bot_id="b", user_id="u")
     assert scope["total_files"] == 0
     assert len(scope["history_files"]) == 2
     assert scope["history_files"][0]["commit_state"] == "unknown"
@@ -554,3 +554,12 @@ def test_empty_summary_shape():
         "turn_id": "turn-x", "files": [],
         "total_files": 0, "total_additions": 0, "total_deletions": 0,
     }
+
+
+def test_a_failed_save_reports_nothing_saved(store, monkeypatch):
+    def refuse(self):
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr("sqlmodel.Session.commit", refuse)
+    assert store.save_turn_files(turn_id="turn-9", bot_id="b", user_id="u", trigger_message_id="m",
+                                 files=[_mod("a.py", "a", "b")]) == 0

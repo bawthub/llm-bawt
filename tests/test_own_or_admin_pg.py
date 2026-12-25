@@ -15,12 +15,12 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from llm_bawt.api_auth.middleware import WEB_SERVER
-from llm_bawt.approval_models import ToolApprovalDecision
-from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+from llm_bawt.approvals.models import ToolApprovalDecision
+from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
 from llm_bawt.profiles import EntityType, ProfileManager
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service import turn_abort
-from llm_bawt.service.changed_files_store import ChangedFileInput
+from llm_bawt.service.changed_files.store import ChangedFileInput
 from llm_bawt.service.routes import approval_policies, chat, profiles, settings, turn_logs, turn_tasks
 from llm_bawt.service.routes.service_auth import WEB_ADMIN_HEADER, WEB_USER_HEADER
 from llm_bawt.service.turn_logs import TurnLogStore

@@ -36,7 +36,7 @@ from llm_bawt.integrations.ha_credentials import (
 )
 from llm_bawt.integrations.notify_store import Limits, NotifyStore
 from llm_bawt.runtime_settings import RuntimeSettingsStore
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
 logger = logging.getLogger(__name__)
 

@@ -93,7 +93,7 @@ def test_recall_gives_dreams_only_to_a_question_about_dreams(dreamt):
 
 
 def test_message_tools_show_the_dream_in_its_place(dreamt, monkeypatch):
-    from llm_bawt.mcp_server.storage import MemoryStorage
+    from llm_bawt.memory.storage import MemoryStorage
 
     storage = MemoryStorage(dreamt.config)
     monkeypatch.setattr(server, "get_storage", lambda: storage)

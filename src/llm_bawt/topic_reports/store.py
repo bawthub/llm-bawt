@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 
-from ..service.prompt_timing import PromptTiming
+from ..utils.prompt_timing import PromptTiming
 from .sources import TOPICS
 
 #: How long a run may hold a watch before another takes it over.

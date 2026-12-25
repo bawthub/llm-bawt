@@ -37,7 +37,7 @@ from ..delivery.gate_steer_escalation import (
 )
 from ..ops.quiesce import ABORT_MARKER
 from ..delivery.system_gate_admission import LIVE_MEMBER_SQL, control_target
-from ..delivery.turn_admission import lock_target
+from ..utils.bot_lock import lock_target
 
 log = logging.getLogger(__name__)
 

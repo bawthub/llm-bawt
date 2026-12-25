@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +12,7 @@ from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
+from tests.storage_stub import storage_stub
 
 pytestmark = pytest.mark.usefixtures("signer")
 
@@ -45,7 +45,7 @@ def test_self_tool_catalog_matches_supported_tools():
 
 
 def test_tail_reads_raw_real_bubbles_without_writes(monkeypatch, history_catalog):
-    storage = SimpleNamespace(with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows), count_messages=AsyncMock(return_value=3), get_messages=AsyncMock(return_value=[
+    storage = storage_stub(with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows), count_messages=AsyncMock(return_value=3), get_messages=AsyncMock(return_value=[
         {"role": "assistant", "content": "second", "timestamp": 2.0},
         {"role": "user", "content": "third", "timestamp": 3.0},
     ]))
@@ -64,7 +64,7 @@ def test_tail_reads_raw_real_bubbles_without_writes(monkeypatch, history_catalog
 
 
 def test_tail_minimum_count_and_empty_history(monkeypatch, history_catalog):
-    storage = SimpleNamespace(with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows), get_messages=AsyncMock(return_value=[]), count_messages=AsyncMock(return_value=0))
+    storage = storage_stub(with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows), get_messages=AsyncMock(return_value=[]), count_messages=AsyncMock(return_value=0))
     monkeypatch.setattr(self_tools, "get_storage", lambda: storage)
     result = asyncio.run(_invoke(history_catalog, "self_tail", {"bot_id": "public_fixture", "count": 0}))
     assert result["messages"] == []
@@ -112,7 +112,7 @@ def interleaved_history(monkeypatch):
         return len(select(user_id, roles))
 
     read = AsyncMock(side_effect=get_messages)
-    monkeypatch.setattr(self_tools, "get_storage", lambda: SimpleNamespace(
+    monkeypatch.setattr(self_tools, "get_storage", lambda: storage_stub(
         with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows),
         get_messages=read, count_messages=count_messages))
     return read

@@ -14,10 +14,10 @@ from sqlmodel import Session, SQLModel
 from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
-from llm_bawt.approval_models import ToolApprovalRequest
-from llm_bawt.service.chat_pending_questions import PendingQuestion
-from llm_bawt.service.tool_call_store import ToolCallRecord
-from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.approvals.models import ToolApprovalRequest
+from llm_bawt.sessions.chat_pending_questions import PendingQuestion
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
+from llm_bawt.sessions.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence, recovery_candidate
 from llm_bawt.service.turn_terminal_observe import RunObservation
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol

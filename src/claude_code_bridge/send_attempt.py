@@ -143,7 +143,7 @@ class SendAttempt:
             request_usages=turn.live_usage.request_usages if turn.live_usage is not None else [],
             # A proxy turn's CLI guesses the window; the catalog knows it.
             limits=None if route.use_proxy else TurnNativeLimits(
-                getattr(self.bridge, "_native_limits", {}), route.model, req.compact_threshold,
+                self.bridge._native_limits, route.model, req.compact_threshold,
             ),
         )
         turn.phase.set_context_source(lambda: self._usage.resident_tokens)
@@ -546,7 +546,7 @@ class SendAttempt:
             msg, **self._usage_inputs(), cost_baseline_usd=self._cost_baseline_usd,
         )
         turn.interrupted_usage = apply_provider_reported_cost(
-            self.bridge, turn.request_id, result_usage,
+            self.bridge.proxy, turn.request_id, result_usage,
         )
         if turn.cancelled:
             return True

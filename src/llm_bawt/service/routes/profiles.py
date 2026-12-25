@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from ..dependencies import attribute_to_response, get_profile_manager, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ..private_attachments import bot_is_private
+from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .service_auth import NO_STORE, LimitedTo, require_service_token
 from .settings import signed_bot

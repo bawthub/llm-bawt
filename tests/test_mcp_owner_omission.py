@@ -1,11 +1,11 @@
 """MCP history mutations bind to the caller even when user_id is omitted (TASK-2279)."""
-from types import SimpleNamespace
 import pytest
 from llm_bawt.mcp_server import server as tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401 (signer is a fixture)
 from tests.content_admission_fixtures import _content_store  # noqa: F401
+from tests.storage_stub import storage_stub
 
 pytestmark = pytest.mark.usefixtures("signer")
 
@@ -21,7 +21,7 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
     async def record(**kwargs):
         calls.append(kwargs)
         return 1
-    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record,
+    storage = storage_stub(ignore_message_by_id=record, restore_ignored_messages=record,
                               preview_ignored_messages=record)
     monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver(),
@@ -43,7 +43,7 @@ async def test_other_user_is_refused(monkeypatch, name, handler, extra):
     async def record(**kwargs):
         calls.append(kwargs)
         return 1
-    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
+    storage = storage_stub(ignore_message_by_id=record, restore_ignored_messages=record)
     monkeypatch.setattr(tools, "get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver())
     catalog.add_tool(handler, name=name, access=Access.BOT)

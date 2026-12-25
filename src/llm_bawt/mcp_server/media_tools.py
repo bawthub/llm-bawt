@@ -29,7 +29,7 @@ from llm_bawt.media.arr import (
     sonarr_client,
 )
 
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
 from .registry import mcp
 from .tool_access import Access

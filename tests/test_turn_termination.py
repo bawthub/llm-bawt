@@ -12,10 +12,11 @@ from rich.console import Console
 from sqlmodel import Session, SQLModel, create_engine
 
 from agent_bridge.tool_results import ToolResultPayload
-from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
+from tests.service_stub import ServiceStub
 from tests.support.terminal_turns import end_turn, insert_turn
 
 
@@ -138,7 +139,7 @@ def test_abort_is_persisted_before_request_scoped_rpc(store, monkeypatch):
                                 state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     rpc = AsyncMock(side_effect=send_rpc)
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     assert asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy")) == "aborted:cancelled"
     assert store.get_turn("turn").status == "aborted"
     payload = json.loads(store.get_turn("turn").request_json)
@@ -166,7 +167,7 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
     monkeypatch.setattr(llm_bawt.bots, "BotManager", lambda config: SimpleNamespace(get_bot=lambda bot: SimpleNamespace(agent_backend="claude-code")))
     rpc = AsyncMock(side_effect=TimeoutError() if rpc_reply is None else None, return_value=rpc_reply)
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     assert asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer=None)) == f"aborted:{bridge_state}"
     row = store.get_turn("turn")
     assert (row.status, row.end_reason) == ("aborted", "aborted") and row.ended_at is not None
@@ -228,7 +229,7 @@ def test_stop_provenance_is_recorded_and_survives_the_settle(store, monkeypatch)
                              state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=AsyncMock(return_value=reply)))
     provenance = {"input": "pointer", "pointer_type": "touch", "chat_open_ms": 1700, "visible_ms": 900, "resumed_ms": 400}
-    service = SimpleNamespace(_turn_log_store=store, config=None)
+    service = ServiceStub(_turn_log_store=store, config=None)
     asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy", provenance=provenance))
     audit = json.loads(store.get_turn("turn").request_json)["abort_request"]
     assert audit["provenance"] == provenance

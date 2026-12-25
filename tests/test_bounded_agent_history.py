@@ -7,9 +7,10 @@ from agent_bridge.maintenance import SeedSize
 from llm_bawt.models.message import Message
 from llm_bawt.service import core as service_core
 from llm_bawt.service.core import ServiceLLMBawt
-from llm_bawt.service.routes.history_seed import build_context_seed
+from llm_bawt.service.history_seed import build_context_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.history import HistoryManager
+from tests.service_stub import ServiceStub
 
 BUDGET = 9000
 SETTINGS = {"summary_count": 3, "history_reload_ttl_seconds": 2.0}
@@ -61,7 +62,7 @@ def _bawt(kind="claude-code"):
 
 
 def _service():
-    service = SimpleNamespace(
+    service = ServiceStub(
         config=SimpleNamespace(resolve_context_budget=lambda _alias: (100000, 1000, BUDGET)),
         _default_bot="bot",
         _publish_thread_switched=lambda *a, **k: None,

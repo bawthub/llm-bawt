@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text as sa_text
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approval_policies import REQ_APPROVED
+from llm_bawt.approvals.models import REQ_APPROVED
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.delivery.turn_admission import (
     activate_hold,
@@ -32,7 +32,7 @@ def _mcp_claim(store, request_id="req-mcp-1"):
         "issued_at": 1, "agent_request_id": "agent-request-1",
         "session_key": "snark:operator", "backend": "claude-code", "tool_use_id": "toolu-1",
     }
-    row = store.record_mcp_request(
+    row = store.mcp.record_mcp_request(
         request_id=request_id, tool_use_id="toolu-1", mcp_server="bawthub",
         bot_id="snark", user_id="operator", turn_id="turn-1",
         trigger_message_id="message-1", session_key="snark:operator",
@@ -41,14 +41,14 @@ def _mcp_claim(store, request_id="req-mcp-1"):
         prompt="Approve?", invocation_hash=canonical_invocation_hash("generic", args),
         continuation_capable=True, caller_context_json=json.dumps(context),
     )
-    store.resolve_request(row.id, status=REQ_APPROVED)
-    claimed = store.claim_mcp_execution(row.id)
-    store.complete_mcp_execution(
+    store.requests.resolve_request(row.id, status=REQ_APPROVED)
+    claimed = store.mcp.claim_mcp_execution(row.id)
+    store.mcp.complete_mcp_execution(
         row.id, result_json='{"answer": 42}', is_error=False,
         claim_token=claimed.execution_claim_token,
     )
-    store.enqueue_continuation(row.id)
-    return store.claim_continuation(row.id)
+    store.mcp.enqueue_continuation(row.id)
+    return store.mcp.claim_continuation(row.id)
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def _activate(store, spec):
 
 
 def _blocks(store, bot, kind="save_turn", turn_id=None):
-    from llm_bawt.delivery.turn_admission import lock_target
+    from llm_bawt.utils.bot_lock import lock_target
 
     with store.engine.begin() as conn:
         lock_target(conn, bot)
@@ -186,14 +186,14 @@ def _delivery_claim(deliveries, claimed):
     request = ChatCompletionRequest.model_validate({
         **deliveries.payload(claimed.id), "inter_bot_claim_token": claimed.claim_token,
     })
-    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=deliveries))
+    service = SimpleNamespace(dispatcher=SimpleNamespace(store=deliveries))
     return turn_admission_claim(service, request)
 
 
 def _approval_reservation(store, approvals, bot, request_id):
     """An approval continuation claimed and holding a reservation on ``bot``."""
     row = _mcp_claim(approvals, request_id=request_id)
-    fence = approvals.continuation_claim_fence(row.id, row.continuation_claim_token)
+    fence = approvals.mcp.continuation_claim_fence(row.id, row.continuation_claim_token)
     turn_id = f"turn-approval-{uuid.uuid4().hex}"
     store.reserve_idle_turn(turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="c",
                             request_json={"admission": "idle_only"},

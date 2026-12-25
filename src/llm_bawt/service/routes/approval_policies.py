@@ -9,25 +9,20 @@ a one-shot allow and returns a continuation prompt the client dispatches).
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from mcp.types import CallToolResult
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from agent_bridge.approval import _tool_tail, derive_subject, evaluate
-from ...approval_validation import candidate_policy
-from ...approval_mcp_store import _SENTINEL_IDENTITIES
-from ...agent_backends.agent_bridge import get_agent_subscriber
-from ...mcp_server import registry as mcp_registry
-from ...mcp_server.approval_interceptor import ApprovedCallerContext
-from ..approval_events import publish_approval_resolved
-from ..approval_execution import ApprovalExecutionLeaseLost, run_with_execution_lease
-from ..tool_call_store import ToolCallStore
-from ...approval_policies import ApprovalStoreUnavailable, CONT_DELIVERED, CONT_PENDING, CONT_DISPATCHING
-from ...ops.approved_admission import OPS_FAILURE_STATES, TOOL_ERROR_RESULT
+from ...approvals.validation import candidate_policy
+from ...approvals.mcp_store import _SENTINEL_IDENTITIES
+from ...sessions.approval_events import publish_approval_resolved
+from ...approvals.models import (
+    ApprovalStoreUnavailable, BOT_RESOLVER_PREFIX, CONT_DELIVERED, CONT_DISPATCHING, CONT_PENDING, KIND_MCP,
+    KIND_ORCHESTRATION, REQ_APPROVED, REQ_CANCELLED, REQ_DENIED, REQ_RESPONDED,
+)
 
 from ..approval_continuations import (
     build_continuation_prompt,
@@ -39,29 +34,10 @@ from ..dependencies import (
     get_tool_approval_policy_store,
     get_turn_log_store,
 )
-from ...approval_policies import (
-    EXEC_FAILED,
-    EXEC_SKIPPED,
-    EXEC_SUCCEEDED,
-    KIND_MCP,
-    KIND_ORCHESTRATION,
-    REQ_APPROVED,
-    REQ_CANCELLED,
-    REQ_DENIED,
-    REQ_PENDING,
-    REQ_RESPONDED,
-    BOT_RESOLVER_PREFIX,
-    RESOLVED_VIA_USER,
-    awaits_ops_admission,
-    decode_stored_mcp_result,
-    is_approved_ops_run,
-)
+from ..approval_resolution import _stored_mcp_resolution, approval_subscriber, resolve_mcp_card
 
 log = logging.getLogger(__name__)
 
-# Shown while an approved ops_run waits for the ops reconciler (TASK-1220).
-# Response/display only: never persisted as the request's result.
-OPS_ADMISSION_PENDING_MESSAGE = "Approved; waiting for the ops reconciler to start it."
 router = APIRouter()
 # Writes, the live request list and resolution are BawtHub-server only (TASK-2370).
 _SERVICE = [Depends(require_service_token)]
@@ -299,7 +275,7 @@ async def reload_policies():
         raise HTTPException(status_code=503, detail="Approval policy database unavailable") from exc
     published, subscribers = False, None
     try:
-        sub = _subscriber()
+        sub = approval_subscriber()
         if sub is not None:
             subscribers = await sub.publish_approval_reload()
             # None from an older implementation is not proof of publication.
@@ -317,257 +293,19 @@ async def reload_policies():
 # ---------------------------------------------------------------------------
 
 
-def _decode_stored_args(row) -> dict[str, Any]:
-    try:
-        value = json.loads(row.tool_arguments_json or "{}")
-    except (json.JSONDecodeError, TypeError) as error:
-        raise RuntimeError("stored MCP tool arguments are malformed") from error
-    if not isinstance(value, dict):
-        raise RuntimeError("stored MCP tool arguments are not an object")
-    return value
-
-
-def _normalize_mcp_result(result: Any) -> Any:
-    """Convert FastMCP content blocks/results into a durable JSON value."""
-    if isinstance(result, CallToolResult):
-        # mcp 2.x returns the whole result; store its content blocks as before.
-        result = list(result.content)
-    if isinstance(result, dict):
-        return result
-    if isinstance(result, (str, int, float, bool)) or result is None:
-        return result
-    if isinstance(result, (list, tuple)):
-        normalized: list[Any] = []
-        for block in result:
-            text_value = getattr(block, "text", None)
-            if isinstance(text_value, str):
-                try:
-                    normalized.append(json.loads(text_value))
-                except json.JSONDecodeError:
-                    normalized.append(text_value)
-                continue
-            model_dump = getattr(block, "model_dump", None)
-            normalized.append(model_dump() if callable(model_dump) else str(block))
-        return normalized[0] if len(normalized) == 1 else normalized
-    model_dump = getattr(result, "model_dump", None)
-    return model_dump() if callable(model_dump) else str(result)
-
-
-def _mcp_result_is_error(result: Any) -> bool:
-    if getattr(result, "isError", False) or getattr(result, "is_error", False):
-        return True
-    if isinstance(result, dict):
-        if (result.get("isError") or result.get("is_error") or result.get("error")
-                or result.get("success") is False or result.get("ok") is False
-                or result.get("status") in ("failed", "error", "denied")
-                or result.get("state") in OPS_FAILURE_STATES):
-            return True
-        return any(_mcp_result_is_error(result[key]) for key in ("content", "structuredContent") if key in result)
-    if isinstance(result, (list, tuple)):
-        return any(_mcp_result_is_error(item) for item in result)
-    text = getattr(result, "text", None)
-    if isinstance(text, str):
-        try:
-            return _mcp_result_is_error(json.loads(text))
-        except json.JSONDecodeError:
-            pass
-    return False
-
-
-def _stored_mcp_resolution(row) -> dict[str, Any]:
-    """The resolve/result contract for an MCP request.
-
-    An approved ``ops_run`` the reconciler has not admitted yet is a successful
-    resolution with a non-terminal ``execution_state`` and NO ``result`` key:
-    clients must not finalize the tool card from it (TASK-1220).
-    """
-    awaiting = awaits_ops_admission(row)
-    result = decode_stored_mcp_result(row.result_json)
-    response = {
-        "ok": awaiting or (row.execution_state in (EXEC_SUCCEEDED, EXEC_SKIPPED) and not bool(row.result_is_error)),
-        "detail": "already_resolved",
-        "status": row.status,
-        "request_id": row.id,
-        "tool_use_id": row.tool_use_id,
-        "bot_id": row.bot_id,
-        "parent_turn_id": row.turn_id,
-        "already_resolved": True,
-        "request_kind": KIND_MCP,
-        "execution_state": row.execution_state,
-        "result": result,
-        "result_is_error": bool(row.result_is_error),
-        "continuation_prompt": None,
-        "server_dispatched": row.continuation_state in (CONT_PENDING, CONT_DISPATCHING, CONT_DELIVERED),
-        "continuation_status": row.continuation_state,
-    }
-    if awaiting:
-        del response["result"]
-        response["awaiting_admission"] = True
-        response["pending_message"] = OPS_ADMISSION_PENDING_MESSAGE
-    return response
-
-
-async def _resolve_mcp_request(store, row, *, outcome: str, message: str, resolved_by: str | None,
-                               resolved_via: str = RESOLVED_VIA_USER,
-                               resolved_turn_id: str | None = None):
-    """Resolve and claim one MCP invocation; replay only idempotent operations."""
-    new_status = {
-        "approve": REQ_APPROVED,
-        "deny": REQ_DENIED,
-        "cancel": REQ_CANCELLED,
-        "respond": REQ_RESPONDED,
-    }[outcome]
-    already_resolved = row.status != REQ_PENDING
-    # Store calls commit synchronously (and fire system_events hooks): keep them off the loop.
-    updated = await asyncio.to_thread(
-        store.resolve_request, row.id, status=new_status, resolved_by=resolved_by, message=message,
-        continuation_owner="server", resolved_via=resolved_via, resolved_turn_id=resolved_turn_id)
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Request disappeared during resolve")
-
-    # Concurrent opposing resolvers must obey the persisted winner, not their body.
-    row = updated
-    outcome = {REQ_APPROVED: "approve", REQ_DENIED: "deny", REQ_CANCELLED: "cancel", REQ_RESPONDED: "respond"}.get(row.status, "deny")
-    message = row.resolution_message
-    if row.execution_state in (EXEC_SUCCEEDED, EXEC_FAILED, EXEC_SKIPPED):
-        return _stored_mcp_resolution(row)
-    if outcome != "approve":
-        if outcome == "cancel":
-            payload = {"status": "cancelled", "message": "The MCP call was cancelled."}
-        elif outcome == "respond":
-            payload = {
-                "status": "responded",
-                "message": message or "The user chose not to run the MCP call.",
-            }
-        else:
-            payload = {"status": "denied", "message": "The MCP call was denied."}
-        completed = await asyncio.to_thread(
-            store.complete_mcp_execution,
-            row.id,
-            result_json=json.dumps(payload, ensure_ascii=False),
-            is_error=outcome != "cancel",
-            skipped=True,
-        )
-    elif is_approved_ops_run(row):
-        # The ops reconciler admits it from this row (ops/approved_admission.py);
-        # the app never imports or runs the tool for it (TASK-1220).
-        if already_resolved:
-            return _stored_mcp_resolution(row)
-        completed = row
-    else:
-        claimed = await asyncio.to_thread(store.claim_mcp_execution, row.id)
-        if claimed is None:
-            current = await asyncio.to_thread(store.get_request, row.id)
-            return _stored_mcp_resolution(current or updated)
-        try:
-            stored_args = _decode_stored_args(claimed)
-            result = await run_with_execution_lease(store, claimed, mcp_registry.mcp.call_approved_tool(
-                claimed.tool_name,
-                stored_args,
-                expected_invocation_hash=claimed.invocation_hash or "",
-                # Provenance the tool records in its own ledger. Read from the
-                # persisted row, never from agent-supplied input.
-                caller_context=ApprovedCallerContext(
-                    bot_id=claimed.bot_id or "",
-                    user_id=claimed.user_id or "",
-                    turn_id=claimed.turn_id or "",
-                    session_key=claimed.session_key or "",
-                    backend=claimed.backend or "",
-                    approval_request_id=claimed.id,
-                ),
-            ))
-            payload = _normalize_mcp_result(result)
-            is_error = _mcp_result_is_error(result) or _mcp_result_is_error(payload)
-            execution_error = TOOL_ERROR_RESULT if is_error else None
-        except ApprovalExecutionLeaseLost:
-            raise
-        except Exception as error:  # noqa: BLE001
-            log.exception("Approved MCP execution failed id=%s", row.id)
-            payload = {"status": "failed", "error": str(error)}
-            is_error, execution_error = True, str(error)
-        # Persistence failures are not tool failures; leave the claim for safe recovery.
-        completed = await asyncio.to_thread(
-            store.complete_mcp_execution,
-            row.id, result_json=json.dumps(payload, ensure_ascii=False, default=str),
-            is_error=is_error, error=execution_error, claim_token=claimed.execution_claim_token,
-        )
-    if completed is None:
-        raise HTTPException(status_code=500, detail="Could not persist MCP execution result")
-    response = _stored_mcp_resolution(completed)
-    response["detail"] = completed.status
-    response["already_resolved"] = False
-    return response
-
-
-async def resolve_mcp_card(store, row, *, outcome: str, message: str, resolved_by: str | None,
-                           resolved_via: str = RESOLVED_VIA_USER,
-                           resolved_turn_id: str | None = None):
-    """Resolve one MCP approval, reconcile its tool card and publish the event.
-
-    Every MCP resolver goes through here: a person through the decide route and
-    a bot holding ``approve_ops`` (``routes/ops_approvals.py``). Returns the
-    resolve contract and the persisted row; a resolver that lost the
-    compare-and-set gets the winner's decision, resolver and reason.
-    """
-    result = await _resolve_mcp_request(
-        store, row, outcome=outcome, message=message, resolved_by=resolved_by,
-        resolved_via=resolved_via, resolved_turn_id=resolved_turn_id,
-    )
-    # The SDK call already ended with an ``approval_required`` placeholder.
-    # Replace that exact card's persisted result with the server-owned
-    # execution outcome. Approval IDs and SDK tool-use IDs are distinct on
-    # this path; never assume request_id is the tool identity. An ops_run
-    # awaiting admission has no outcome yet: record the decision only; the
-    # continuation outbox writes the real result (TASK-1220).
-    awaiting = bool(result.get("awaiting_admission"))
-
-    def _reconcile_card_and_reread():
-        try:
-            cards = ToolCallStore(get_turn_log_store().engine)
-            if awaiting:
-                cards.mark_approval_status(
-                    tool_use_id=row.tool_use_id or "",
-                    approval_request_id=row.id,
-                    approval_status=result["status"],
-                )
-            else:
-                cards.resolve_approval_result(
-                    tool_use_id=row.tool_use_id or "",
-                    approval_request_id=row.id,
-                    approval_status=result["status"],
-                    result=result.get("result"),
-                    is_error=bool(result.get("result_is_error")),
-                )
-        except Exception:
-            log.debug("Could not reconcile MCP approval tool card %s", row.id, exc_info=True)
-        return store.get_request(row.id) or row
-
-    final = await asyncio.to_thread(_reconcile_card_and_reread)
-    await publish_approval_resolved(
-        _subscriber(), row.bot_id, row.user_id, row.id, row.turn_id, result["status"],
-        tool_use_id=row.tool_use_id,
-        result=result.get("result"),
-        is_error=bool(result.get("result_is_error")),
-        execution_state=result.get("execution_state"),
-        has_result=not awaiting,
-        resolver=final,
-    )
-    return result, final
-
-
 @router.get("/v1/tool-approval-requests", tags=["Approval Policies"], dependencies=_SERVICE)
 def list_requests(status: str | None = None, bot_id: str | None = None, limit: int = 50, offset: int = 0,
                   user_id: str | None = None):
     store = _store()
     limit, offset = min(max(limit, 1), 200), max(offset, 0)
-    rows = store.list_requests(status=status, bot_id=bot_id, user_id=user_id, limit=limit, offset=offset)
+    rows = store.requests.list_requests(status=status, bot_id=bot_id, user_id=user_id, limit=limit, offset=offset)
     return {"requests": [r.to_api() for r in rows],
-            "total": store.count_requests(status=status, bot_id=bot_id, user_id=user_id), "limit": limit, "offset": offset}
+            "total": store.requests.count_requests(status=status, bot_id=bot_id, user_id=user_id), "limit": limit, "offset": offset}
 
 
 @router.get("/v1/tool-approval-requests/{request_id}/result", tags=["Approval Policies"])
 def request_result(request_id: str, user_id: str | None = None):
-    row = _store().get_request(request_id)
+    row = _store().requests.get_request(request_id)
     if row is None or (user_id is not None and user_id != row.user_id):
         raise HTTPException(status_code=404, detail="Approval request not found")
     return _stored_mcp_resolution(row)
@@ -589,7 +327,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
     """
     store = _store()
     # Store calls commit synchronously and fire system_events hooks: run them off the loop.
-    row = await asyncio.to_thread(store.get_request, request_id)
+    row = await asyncio.to_thread(store.requests.get_request, request_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No approval request id={request_id}")
     # Browser callers bind this scope at the existing trusted identity boundary.
@@ -634,13 +372,13 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         new_status = {"approve": REQ_APPROVED, "deny": REQ_DENIED,
                       "cancel": REQ_CANCELLED, "respond": REQ_RESPONDED}[outcome]
         row = await asyncio.to_thread(
-            store.resolve_request,
+            store.requests.resolve_request,
             request_id, status=new_status, resolved_by=resolved_by,
             message=message, continuation_owner="none",
         )
         if row is None:
             raise HTTPException(status_code=404, detail="Request disappeared during resolve")
-        await publish_approval_resolved(_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,
+        await publish_approval_resolved(approval_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,
                                         resolver=row)
         return {
             "ok": True, "detail": "already_resolved" if already_resolved else row.status,
@@ -677,7 +415,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
 
     prompt = continuation_prompt(expected_status, expected_message)
     row = await asyncio.to_thread(
-        store.resolve_request,
+        store.requests.resolve_request,
         request_id, status=new_status, resolved_by=resolved_by, message=message,
         continuation_owner="server" if body.dispatch_continuation else "client",
     )
@@ -695,27 +433,27 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         log.debug("Could not stamp approval tool card %s", request_id, exc_info=True)
 
     if prompt and row.continuation_owner == "server":
-        row = await asyncio.to_thread(store.prepare_harness_continuation, request_id)
+        row = await asyncio.to_thread(store.requests.prepare_harness_continuation, request_id)
     elif approved and row.continuation_owner == "client" and row.grant_state != "sent":
-        subscriber = _subscriber()
+        subscriber = approval_subscriber()
         if subscriber is None:
-            await asyncio.to_thread(store.set_grant_state, request_id, "failed", "Approval bridge unavailable")
+            await asyncio.to_thread(store.requests.set_grant_state, request_id, "failed", "Approval bridge unavailable")
             raise HTTPException(status_code=503, detail="Approval recorded, but bridge grant unavailable; retry resolution")
-        if await asyncio.to_thread(store.claim_client_grant, request_id):
+        if await asyncio.to_thread(store.requests.claim_client_grant, request_id):
             try:
                 await subscriber.send_approval_grant(
                     session_key=row.session_key or "main", grant_key=row.grant_key,
                     backend=row.backend, request_id=request_id)
             except Exception as exc:
                 # Redis may have accepted a send whose response was lost. Never blindly re-grant.
-                await asyncio.to_thread(store.set_grant_state, request_id, "uncertain", str(exc))
+                await asyncio.to_thread(store.requests.set_grant_state, request_id, "uncertain", str(exc))
                 raise HTTPException(status_code=503, detail="Approval grant delivery uncertain; manual reconciliation required") from exc
-            await asyncio.to_thread(store.set_grant_state, request_id, "sent")
+            await asyncio.to_thread(store.requests.set_grant_state, request_id, "sent")
         else:
-            row = await asyncio.to_thread(store.get_request, request_id)
+            row = await asyncio.to_thread(store.requests.get_request, request_id)
             if row.grant_state != "sent":
                 raise HTTPException(status_code=503, detail="Approval grant is dispatching or uncertain; do not dispatch continuation")
-    await publish_approval_resolved(_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,
+    await publish_approval_resolved(approval_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,
                                     resolver=row)
     server_owned = row.continuation_owner == "server" and prompt is not None
     return {
@@ -726,14 +464,3 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         "server_dispatched": server_owned and row.continuation_state in (CONT_PENDING, CONT_DISPATCHING, CONT_DELIVERED),
         "continuation_status": row.continuation_state, "continuation_owner": row.continuation_owner,
     }
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _subscriber():
-    try:
-        return get_agent_subscriber()
-    except Exception:  # noqa: BLE001
-        return None

@@ -106,8 +106,8 @@ def test_a_chat_send_saves_the_named_users_zone(db, monkeypatch):
 
 
 def test_a_wakeup_named_before_4078_reads_as_its_label():
-    from llm_bawt.service.prompt_schedule_management import schedule_view
-    from llm_bawt.service.prompt_schedule_models import PromptSchedule
+    from llm_bawt.service.scheduled_prompts.management import schedule_view
+    from llm_bawt.service.scheduled_prompts.models import PromptSchedule
 
     def name(stored, creator="helper"):
         schedule = PromptSchedule(job_id="s1", owner_user_id="sam", name=stored, prompt="p",

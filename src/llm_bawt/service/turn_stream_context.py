@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from agent_bridge.subscriber import RedisSubscriber
 
-    from ..bots import StreamingTTSScrubber
+    from ..utils.speech_text import StreamingTTSScrubber
     from ..media.assets import MediaAssetStore
     from ..message_authorship import AuthorReference
     from .background_service import BackgroundService

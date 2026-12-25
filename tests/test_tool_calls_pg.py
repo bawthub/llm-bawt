@@ -12,7 +12,7 @@ from sqlalchemy import event, text
 from llm_bawt.retrieval.tool_calls import (
     ARG_READ_CHARS, DETAIL_BYTES, LIST_BYTES, CallRequest, ToolCallLookup,
 )
-from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
+from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
 from tests.test_messages_find_pg import NOW, world  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -74,7 +74,7 @@ def ids(response):
 def test_inventory_and_opt_in_detail(calls, monkeypatch):
     record = add(calls, args={"command": "git status", "token": "syntheticsecret"},
                  result='{"password":"syntheticsecret","ok":"actual result"}')
-    from llm_bawt.service import tool_call_store
+    from llm_bawt.sessions import tool_call_store
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",
                         lambda: pytest.fail("default lookup must not touch result backend"))
     listing = get(calls)
@@ -202,7 +202,7 @@ def test_full_and_truncated_hash(calls, payload):
 
 
 def test_object_prefix_and_whole_integrity(calls, monkeypatch):
-    from llm_bawt.service import tool_call_store
+    from llm_bawt.sessions import tool_call_store
     body = ("é" * 10000).encode()
     reads = []
 

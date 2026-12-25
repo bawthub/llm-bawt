@@ -20,6 +20,7 @@ from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, live_setup_snaps
 from llm_bawt.utils import db
 from tests.private_postgres import PORT
 from tests.test_bot_tags_pg import legacy_profiles, rig  # noqa: F401
+from tests.service_stub import ServiceStub
 
 pytestmark = pytest.mark.integration
 
@@ -180,6 +181,7 @@ def _stage_neutral_catalog(target):
 
 def _setup_client(monkeypatch, store):
     from llm_bawt.service import setup_coordinator
+    from llm_bawt.service import setup_preset_state
     from llm_bawt.service.routes import setup_presets as routes
     from tests.test_bot_presets import _Settings, _USABLE, _client
 
@@ -191,15 +193,16 @@ def _setup_client(monkeypatch, store):
         writes.append(payload["slug"])
         return store.upsert(payload, create_only=True, before_create=before_create)
 
-    service = SimpleNamespace(config=object())
+    service = ServiceStub(config=object())
     monkeypatch.setattr(routes, "get_service", lambda: service)
-    monkeypatch.setattr(routes, "get_runtime_settings_store", lambda _: settings)
+    monkeypatch.setattr(setup_preset_state, "get_runtime_settings_store", lambda _: settings)
     monkeypatch.setattr(routes, "get_bot_profile_store", lambda _: store)
+    monkeypatch.setattr(setup_preset_state, "get_bot_profile_store", lambda _: store)
     monkeypatch.setattr(setup_coordinator, "get_bot_profile_store", lambda _: store)
     # An existing install: its saved bot is the default, so no coordinator is added.
     default = store.list_all()[0].slug
     monkeypatch.setattr(setup_coordinator, "optional_default_bot_id", lambda _: default)
-    monkeypatch.setattr(routes, "usable_endpoints", lambda _: _USABLE)
+    monkeypatch.setattr(setup_preset_state, "usable_endpoints", lambda _: _USABLE)
     monkeypatch.setattr(routes, "check_agent_runtime", AsyncMock(return_value=SimpleNamespace(ready=True)))
     monkeypatch.setattr(routes, "_persist_bot_profile", persist)
     monkeypatch.setattr(routes, "_record_first_default_bot", lambda *_: None)

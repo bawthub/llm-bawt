@@ -24,7 +24,7 @@ from .policy import WorkingMemoryPolicy
 from .prompts import section_empty_text, section_text, section_unavailable_text
 from .session_state import SUPPRESSED, session_mode
 from .store import WorkingMemoryStore
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 

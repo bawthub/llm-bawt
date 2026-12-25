@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.service.providers import base
+from llm_bawt.providers import base
 from llm_bawt.service.routes import providers as routes
 
 
@@ -62,7 +62,7 @@ def test_failing_credential_reports_its_guide_and_healthy_one_skips_it(monkeypat
 def test_expiring_api_key_names_its_date():
     from datetime import datetime, timedelta, timezone
 
-    from llm_bawt.service.providers.api_key_health import api_key_health
+    from llm_bawt.providers.api_key_health import api_key_health
 
     soon = datetime.now(timezone.utc) + timedelta(days=3)
     record = base.ConnectionRecord(provider="release", status=base.STATUS_CONNECTED,

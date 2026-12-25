@@ -7,7 +7,7 @@ import logging
 
 from .registry import mcp
 from .tool_access import Access
-from .storage import get_storage
+from ..memory.storage import get_storage
 from .turn_user import resolve_user_id
 from mcp.types import ToolAnnotations
 
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 )
 async def close_session(session_id: str, bot_id: str) -> bool:
     """Close a session by archiving it without deleting its messages."""
-    return await get_storage().close_session(session_id=session_id, bot_id=bot_id)
+    return await get_storage().sessions.close_session(session_id=session_id, bot_id=bot_id)
 
 
 @mcp.tool(
@@ -32,7 +32,7 @@ async def close_session(session_id: str, bot_id: str) -> bool:
 )
 async def get_session(session_id: str, bot_id: str) -> dict | None:
     """Get one durable session record by id."""
-    return await get_storage().get_session(session_id=session_id, bot_id=bot_id)
+    return await get_storage().sessions.get_session(session_id=session_id, bot_id=bot_id)
 
 
 @mcp.tool(
@@ -48,7 +48,7 @@ async def list_sessions(
     limit: int = 50,
 ) -> list[dict]:
     """List sessions for a bot, newest first."""
-    return await get_storage().list_sessions(
+    return await get_storage().sessions.list_sessions(
         bot_id=bot_id, since=since, status=status, limit=limit,
     )
 
@@ -64,7 +64,7 @@ async def get_active_session(
 ) -> dict | None:
     """Get the most-recent active session for a (bot, user)."""
     user_id = await asyncio.to_thread(resolve_user_id, user_id)
-    return await get_storage().get_active_session(bot_id=bot_id, user_id=user_id)
+    return await get_storage().sessions.get_active_session(bot_id=bot_id, user_id=user_id)
 
 
 @mcp.tool(
@@ -87,7 +87,7 @@ async def rotate_session(
     from ..working_memory.session_state import mode_from_flag
 
     user_id = await asyncio.to_thread(resolve_user_id, user_id)
-    return await get_storage().rotate_session(
+    return await get_storage().sessions.rotate_session(
         bot_id=bot_id, user_id=user_id, accept_pointer=accept_pointer,
         working_memory_mode=mode_from_flag(include_working_memory),
         **({"idempotency_key": key} if key else {}),

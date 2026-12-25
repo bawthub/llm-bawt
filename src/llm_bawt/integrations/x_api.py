@@ -69,7 +69,7 @@ GRANULARITIES = ("minute", "hour", "day")
 
 def _prepare(config, query: str, start_time: str | None, end_time: str | None, next_token: str | None) -> tuple[str, dict[str, Any]]:
     """Shared validation for every paid X read; rejects before resolving or spending."""
-    from ..service.providers.api_key import resolve_api_key
+    from ..providers.api_key import resolve_api_key
 
     query = (query or "").strip()
     if not query or len(query) > 512:

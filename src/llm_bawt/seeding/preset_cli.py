@@ -48,7 +48,7 @@ def _config():
 
 
 def _state(config, selection: list[str] | None = None) -> dict[str, Any]:
-    from ..service.routes.setup_presets import load_state
+    from ..service.setup_preset_state import load_state
 
     return load_state(config, selection)
 
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None, out: TextIO | None = None, err: TextIO |
             else:
                 _plain(state, out)
         elif args.command == "select":
-            from ..service.routes.setup_presets import save_selection
+            from ..service.setup_preset_state import save_selection
 
             current = _state(config)
             if args.refs == ["none"]:

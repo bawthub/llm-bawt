@@ -15,7 +15,8 @@ from llm_bawt.service.session_lifecycle.intent import (
 )
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.setting_definitions import HISTORY_SCOPES
-from llm_bawt.utils.history import effective_history_scope
+from llm_bawt.memory.history import effective_history_scope
+from tests.service_stub import ServiceStub
 
 
 def scheduled(parameters=None):
@@ -35,7 +36,7 @@ def resolver(scope):
 
 def service_with(metadata):
     store = SimpleNamespace(get=lambda _id: None if metadata is None else SimpleNamespace(metadata=metadata))
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
+    return ServiceStub(dispatcher=SimpleNamespace(store=store))
 
 
 def test_continuity_parameter_schema_and_override():
@@ -69,7 +70,7 @@ def test_effective_history_scope():
 
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
 def test_seed_obeys_override_in_both_directions(monkeypatch, backend):
-    from llm_bawt.service.routes import history_seed
+    from llm_bawt.service import history_seed
 
     built = Mock(return_value={"messages": [{"role": "user", "content": "carried"}]})
     monkeypatch.setattr(history_seed, "build_context_seed", built)
@@ -108,7 +109,6 @@ def test_scheduled_history_scope_reads_only_the_durable_scheduler_intent():
     assert read(service_with({"new_session_intent": {**raw, "origin": "chat_command"}}), "d") is None
     assert read(service_with({}), "d") is None
     assert read(service_with({"new_session_intent": raw}), None) is None
-    assert read(SimpleNamespace(), "d") is None
     with pytest.raises(ValueError, match="missing"):
         read(service_with(None), "d")
 
@@ -124,10 +124,10 @@ def counting_llm(scope):
 
 
 def prepare(monkeypatch, service, llm, summarized=True):
-    from llm_bawt.service.routes import history
+    from llm_bawt.service import history_seed
 
     seed = Mock(return_value=[])
-    monkeypatch.setattr(history, "maybe_build_session_seed", seed)
+    monkeypatch.setattr(history_seed, "maybe_build_session_seed", seed)
     service._maybe_summarize_on_new = Mock(return_value=summarized)
     request = SimpleNamespace(inter_bot_session_policy=None, inter_bot_typed_follow_up=False)
     prepared = NewSessionExecution.prepare_agent(
@@ -237,7 +237,7 @@ def test_scheduled_reset_uses_mode_capabilities_not_inspection(monkeypatch, back
 
     monkeypatch.setattr(config_resolver, "ConfigResolver", lambda *a, **kw: resolver(scope))
     lifecycle = object.__new__(NewSessionLifecycle)
-    lifecycle.service = SimpleNamespace(config=object())
+    lifecycle.service = ServiceStub(config=object())
     bot = SimpleNamespace(slug="fixture", agent_backend=backend, harness=backend)
     assert lifecycle._supports_scheduled_reset(bot, scheduled()) is allowed
 
@@ -258,7 +258,7 @@ def test_scheduled_reset_requires_the_requested_mode(monkeypatch, retain, clean,
         reset_retain_history=retain, reset_without_history=clean, inspect=False, compact=False,
     ))
     lifecycle = object.__new__(NewSessionLifecycle)
-    lifecycle.service = SimpleNamespace(config=object())
+    lifecycle.service = ServiceStub(config=object())
     bot = SimpleNamespace(slug="fixture", agent_backend="codex", harness="codex")
     assert lifecycle._supports_scheduled_reset(
         bot, scheduled(IdleContextResetParameters(continuity=override)),

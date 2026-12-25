@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.routes import bot_profile_validation as validation
 from llm_bawt.service.routes import settings as settings_route
-from llm_bawt.service.schemas_bots import BotProfilePatchRequest
+from llm_bawt.service.schemas.bots import BotProfilePatchRequest
 
 OPUS = ModelIdentity(1, "opus", "anthropic", "Opus")
 SONNET = ModelIdentity(2, "sonnet", "anthropic", "Sonnet")

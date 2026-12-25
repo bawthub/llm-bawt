@@ -31,10 +31,10 @@ from llm_bawt.media.arr import (
 )
 from llm_bawt.media.arr import base as arr_base
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service import connection_secrets
-from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, ConnectionUnavailable
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import STATUS_DISCONNECTED
+from llm_bawt.providers import connection_secrets
+from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE, ConnectionUnavailable
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import STATUS_DISCONNECTED
 
 STORED_KEY = "stored-arr-key-do-not-echo"
 ENV_KEY = "env-arr-key-do-not-echo"

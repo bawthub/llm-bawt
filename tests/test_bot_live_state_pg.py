@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 def rig():
     from types import SimpleNamespace
 
-    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
     from llm_bawt.delivery.store import InterBotDeliveryStore
     from llm_bawt.runtime_settings import BotProfileStore
 
@@ -87,7 +87,7 @@ def test_busy_and_idle_bots_report_every_source(rig):
         payload={"messages": [{"role": "user", "content": "callback"}], "bot_id": busy,
                  "user": "fixture-user", "stream": True},
     )
-    rig.approvals.record_request(
+    rig.approvals.requests.record_request(
         request_id=f"req-{uuid.uuid4().hex}", bot_id=busy, user_id="fixture-user",
         turn_id=running, backend="claude-code", tool_name="Bash", tool_arguments={},
         subject="x", grant_key="g", policy_id=None, severity="medium", prompt="",

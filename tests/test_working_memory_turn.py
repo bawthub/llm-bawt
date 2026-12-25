@@ -19,7 +19,7 @@ from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
 from llm_bawt.models.message import Message
 from llm_bawt.working_memory import metrics, notice, policy, prompts, render, session_state, turn
 from llm_bawt.working_memory.notice import Holding, entry_version, episode_version, fires, holding, next_floor
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=timezone.utc)
 
@@ -212,7 +212,7 @@ def test_policy_failure_fails_closed(monkeypatch):
 
 def _saved_prompt(monkeypatch, body):
     resolver = SimpleNamespace(resolve=lambda key, **scope: SimpleNamespace(body=body))
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
 
 
 def test_storage_failure_renders_unavailable_never_empty(monkeypatch):
@@ -277,7 +277,7 @@ def _service(record=None, error=None):
             raise error
         return record
 
-    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(get=get)))
+    return SimpleNamespace(dispatcher=SimpleNamespace(store=SimpleNamespace(get=get)))
 
 
 def test_scheduler_identity_comes_from_the_delivery_record():

@@ -9,6 +9,7 @@ from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.routes import setup as setup_routes
 from llm_bawt.utils import bot_identity
 from llm_bawt.utils.bot_identity import MissingBotIdentity, optional_default_bot_id
+from tests.service_stub import ServiceStub
 
 
 def _botless(**extra):
@@ -45,6 +46,7 @@ def test_unreadable_db_default_counts_as_unset():
 
 def test_service_default_is_resolved_on_use_and_still_loud():
     service = BackgroundService.__new__(BackgroundService)
+    service.dispatcher = ServiceStub().dispatcher
     service.config = _botless()
     service._default_bot_override = None
     with patch("llm_bawt.utils.config.has_database_credentials", return_value=False):
@@ -59,8 +61,10 @@ def test_models_load_after_the_default_bot_is_deleted():
     from llm_bawt import bots
 
     service = BackgroundService.__new__(BackgroundService)
+    service.dispatcher = ServiceStub().dispatcher
     service.config = SimpleNamespace(DEFAULT_BOT="gone", defined_models={"models": {"spare": {}}})
     service._default_model = None
+    service._default_bot_override = None
     with (
         patch.object(bots.BotManager, "list_bots", return_value=[]),
         patch.object(bots.BotManager, "get_bot", return_value=None),
@@ -72,7 +76,7 @@ def test_models_load_after_the_default_bot_is_deleted():
 def test_first_bot_becomes_default_only_when_none_configured():
     store = MagicMock()
     store.engine = MagicMock()
-    service = SimpleNamespace(config=_botless())
+    service = ServiceStub(config=_botless())
     profiles = MagicMock()
     with (
         patch.object(setup_routes, "get_bot_profile_store", return_value=profiles),

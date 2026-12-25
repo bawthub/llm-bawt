@@ -3,7 +3,7 @@ import asyncio
 from types import SimpleNamespace
 
 from llm_bawt.service import task_chain_outbox as outbox
-from llm_bawt.service.commit_wake import WakeHub
+from llm_bawt.utils.commit_wake import WakeHub
 
 
 def test_a_burst_of_wakes_is_one_pass_and_leaves_open_breaks_to_the_timer(monkeypatch):

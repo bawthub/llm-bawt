@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from typing import Iterable
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 _CONVERSATION_ROLES = ("user", "assistant")
 

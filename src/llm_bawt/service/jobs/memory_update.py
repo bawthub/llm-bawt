@@ -83,7 +83,7 @@ def run(service: Any, bot_id: str, *, person: str | None = None, now_too: bool =
 def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str, Any], now_too: bool,
                  accept: str | None = None) -> bool:
     """Go over this person's next stretch. False when there is none, or it didn't finish."""
-    from ..maintenance_health import safe_detail
+    from ..health.maintenance import safe_detail
 
     now, zone = time.time(), _zone(service.config, user_id)
     night = updates.last_night(now, zone)

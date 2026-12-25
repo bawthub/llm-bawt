@@ -2,7 +2,7 @@
 rule sentences they share with the ``ops_quiesce_ack`` tool description."""
 from __future__ import annotations
 
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 
 RECEIPT_KEY = "ops.quiesce_receipt"
 

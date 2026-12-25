@@ -25,8 +25,8 @@ from urllib.parse import quote
 from sqlalchemy import or_, text, update
 from sqlmodel import Session, select
 
-from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
-from .prompt_schedule_store import db_utc
+from .scheduled_prompts.models import NONTERMINAL, PromptOccurrence, PromptSchedule
+from .scheduled_prompts.store import db_utc
 
 logger = logging.getLogger(__name__)
 LATE_AFTER = timedelta(minutes=2)
@@ -89,7 +89,7 @@ class ReminderAlerts:
             return [self._alert(session, row, now) for row in rows]
 
     def _alert(self, session, occurrence, now) -> Alert:
-        from ..bots import scrub_for_tts
+        from ..utils.speech_text import scrub_for_tts
 
         snapshot = occurrence.snapshot_json
         bot_id = str(snapshot["bot_id"])

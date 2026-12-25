@@ -12,11 +12,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from llm_bawt.service import usage
-from llm_bawt.service.providers import base, crypto
-from llm_bawt.service.providers.api_key import ApiKeyAdapter, resolve_api_key
-from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
-from llm_bawt.service.providers.registry import access_path_adapter, get_adapter
-from llm_bawt.service.providers.xai_management import (
+from llm_bawt.providers import base, crypto
+from llm_bawt.providers.api_key import ApiKeyAdapter, resolve_api_key
+from llm_bawt.providers.base import ConnectionRecord, CredentialStore
+from llm_bawt.providers.registry import access_path_adapter, get_adapter
+from llm_bawt.providers.xai_management import (
     CONNECTION_ID, VALIDATION_URL, XaiManagementAdapter, balance_url,
     prepaid_usd, team_id_from_validation,
 )

@@ -15,12 +15,12 @@ from sqlalchemy import create_engine, text
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from llm_bawt.retrieval.ranked import CrossBotMessageSearcher, OperatorMessageScope
-from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.utils import db
 from tests.bot_tag_fixtures import ensure_tag_tables
 from tests.message_schema_fixture import install_message_search
 from tests.pg_isolation import require_test_db_config
+from tests.storage_stub import unconnected_storage
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -169,9 +169,8 @@ def test_policy_failure_is_not_an_empty_or_unrestricted_search(engine):
 def production_search(engine, *, mode, **kwargs):
     """Through MemoryStorage, so the real author hydrator runs (Codex r1 blocker)."""
     warm_policy_resolver(engine)
-    storage = MemoryStorage.__new__(MemoryStorage)
-    storage.engine = engine
-    return asyncio.run(storage.search_messages_operator("needle", mode=mode, n_results=100, **kwargs))
+    storage = unconnected_storage(engine)
+    return asyncio.run(storage.search.search_messages_operator("needle", mode=mode, n_results=100, **kwargs))
 
 
 @pytest.mark.parametrize("mode", ["fts", "trgm"])
@@ -222,10 +221,9 @@ def test_a_signed_in_person_finds_only_their_own_conversations(engine, mode, per
 
 
 def test_missing_engine_is_source_unavailable_not_500():
-    storage = MemoryStorage.__new__(MemoryStorage)
-    storage.engine = None
+    storage = unconnected_storage()
     with pytest.raises(BotAccessError, match="source_unavailable"):
-        asyncio.run(storage.search_messages_operator("needle"))
+        asyncio.run(storage.search.search_messages_operator("needle"))
 
 
 def test_trusted_caller_cannot_use_operator_scope(engine):

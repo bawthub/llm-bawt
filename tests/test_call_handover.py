@@ -25,10 +25,10 @@ NOTE = "We were picking paint for the porch."
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
     key = Fernet(Fernet.generate_key())
-    monkeypatch.setattr("llm_bawt.service.providers.crypto._get_fernet", lambda: key)
+    monkeypatch.setattr("llm_bawt.providers.crypto._get_fernet", lambda: key)
     # The shipped prompt text, without a registry.
-    from llm_bawt.prompt_text import usable_text
-    monkeypatch.setattr("llm_bawt.prompt_text.prompt_text",
+    from llm_bawt.prompts.text import usable_text
+    monkeypatch.setattr("llm_bawt.prompts.text.prompt_text",
                         lambda key, bot=None, variables=None, **_: usable_text(key, None, variables))
 
 

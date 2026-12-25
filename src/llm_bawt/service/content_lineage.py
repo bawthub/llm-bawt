@@ -61,7 +61,7 @@ class DeliverySource:
 
 def delivery_origins(service, delivery_id: str, target: ContentTurn) -> list[DeliverySource]:
     """Read the claimed head and its actual batch followers, not metadata IDs."""
-    delivery_store = service._inter_bot_dispatcher.store
+    delivery_store = service.dispatcher.store
     with delivery_store.engine.connect() as conn:
         rows = conn.execute(text("""
             SELECT * FROM inter_bot_deliveries
@@ -88,7 +88,7 @@ def delivery_origins(service, delivery_id: str, target: ContentTurn) -> list[Del
                     or row["author_entity_id"] != SYSTEM_BOT_ID
                     or metadata.get("approval_continuation_id") != approval_id):
                 raise ValueError("content approval lineage mismatch")
-            approval = service._tool_approval_policy_store.get_request(approval_id)
+            approval = service._tool_approval_policy_store.requests.get_request(approval_id)
             if approval is None or approval.bot_id != target.bot_id or approval.user_id != target.user_id:
                 raise ValueError("content approval lineage owner mismatch")
             source = approval_source(approval)
@@ -151,7 +151,7 @@ def inherit_admitted_request(service, request, target: ContentTurn):
     """Call only after existing producer claim validation and turn admission."""
     claim = getattr(request, "_internal_approval_claim", None)
     if claim is not None:
-        row = service._tool_approval_policy_store.get_request(claim[0])
+        row = service._tool_approval_policy_store.requests.get_request(claim[0])
         if row is None or row.bot_id != target.bot_id or row.user_id != target.user_id:
             raise ValueError("content continuation owner mismatch")
         inherit_approval(service, row, target)

@@ -18,7 +18,7 @@ from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability,
     set_current_task_turn_capability,
 )
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 from tests.store_tables import create_store_tables
 
 

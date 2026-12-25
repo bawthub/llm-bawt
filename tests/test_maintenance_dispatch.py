@@ -150,7 +150,9 @@ async def test_archived_source_dispatch_binds_original_thread_without_activation
     seen = []
 
     async def stream(request):
-        binding = BridgeSessionResetMixin()._bind_agent_thread(llm, request)
+        binder = BridgeSessionResetMixin()
+        binder._turn_log_store = None
+        binding = binder._bind_agent_thread(llm, request)
         assert binding == {"thread_session_id": "original-session",
                            "thread_resume_id": "original-sdk", "explicit_thread": True}
         assert request.user_message_id == frontend_id

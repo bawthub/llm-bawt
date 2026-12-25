@@ -5,7 +5,7 @@ at startup, never periodically, never over MCP. No HTTP route calls it yet;
 the operator route lands with the admin sweep endpoint.
 
 Correctness depends on every other writer of these rows being a compare-and-set
-on the current row (``approval_mcp_store``): ``enqueue_continuation``,
+on the current row (``approvals.mcp_store``): ``enqueue_continuation``,
 ``complete_mcp_execution``, ``claim_continuation`` and ``execution_fence`` refuse
 a cancelled request, and the dispatching→pending writers suppress it. So a
 writer that read the row before the purge committed cannot undo it.
@@ -21,10 +21,10 @@ from sqlalchemy import and_, or_
 from sqlmodel import Session, select
 
 from ...agent_backends.agent_bridge import get_agent_subscriber
-from ...approval_events import append_approval_transition
+from ...approvals.events import append_approval_transition
 from ...ops.events import append_job_transition
 from ...system_events import SystemEventEmitter
-from ...approval_models import (
+from ...approvals.models import (
     CONT_DELIVERED,
     CONT_DISPATCHING,
     CONT_NOT_NEEDED,
@@ -42,8 +42,8 @@ from ...approval_models import (
     decode_stored_mcp_result,
 )
 from ...ops.models import JOB_CANCELLED, JOB_TERMINAL_STATES, OpsJob
-from ..approval_events import publish_approval_resolved
-from ..tool_call_store import ToolCallStore
+from ...sessions.approval_events import publish_approval_resolved
+from ...sessions.tool_call_store import ToolCallStore
 from .audit import RunStamp
 
 log = logging.getLogger(__name__)

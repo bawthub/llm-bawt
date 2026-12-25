@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 from sqlalchemy import create_engine
 
-from llm_bawt.service import commit_wake
-from llm_bawt.service.commit_wake import WakeHub, notify_in_transaction, wait_for_wake
+from llm_bawt.utils import commit_wake
+from llm_bawt.utils.commit_wake import WakeHub, notify_in_transaction, wait_for_wake
+from tests.service_stub import ServiceStub
 
 
 def run(coro):
@@ -33,8 +34,8 @@ def test_no_hub_is_the_plain_backstop_sleep():
     started = time.monotonic()
     assert run(wait_for_wake(None, 0.05)) is False
     assert time.monotonic() - started >= 0.05
-    assert commit_wake.backstop(SimpleNamespace(), 2.0) == 2.0
-    assert commit_wake.backstop(SimpleNamespace(_commit_wake_hub=WakeHub()), 2.0) == commit_wake.BACKSTOP_SECONDS
+    assert commit_wake.backstop(ServiceStub(), 2.0) == 2.0
+    assert commit_wake.backstop(ServiceStub(_commit_wake_hub=WakeHub()), 2.0) == commit_wake.BACKSTOP_SECONDS
 
 
 def test_notify_is_a_noop_off_postgres():
@@ -109,10 +110,10 @@ def test_continuation_loop_sleeps_until_the_next_retry_is_due(monkeypatch):
         return set()
 
     monkeypatch.setattr(approval_continuations, "dispatch_due_continuations_once", once)
-    store = SimpleNamespace(seconds_until_next_continuation=lambda **_: 0.1)
+    store = SimpleNamespace(mcp=SimpleNamespace(seconds_until_next_continuation=lambda **_: 0.1))
 
     async def main():
-        service = SimpleNamespace(_commit_wake_hub=WakeHub())
+        service = ServiceStub(_commit_wake_hub=WakeHub())
         task = asyncio.create_task(approval_continuations.run_mcp_continuation_outbox(service, store))
         await asyncio.sleep(0.5)
         task.cancel()
@@ -160,6 +161,7 @@ class _ContinuationStore:
         self.parked = set(parked)
         self.finds = 0
         self.dispatched = []
+        self.mcp = self
 
     def find_pending_continuations(self, *, limit, exclude_ids=()):
         self.finds += 1
@@ -192,7 +194,7 @@ def _continuation_loop(monkeypatch, store, seconds, dispatch=None):
     monkeypatch.setattr(mod, "dispatch_mcp_result_continuation", dispatch or deliver)
 
     async def main():
-        service = SimpleNamespace(_commit_wake_hub=WakeHub())
+        service = ServiceStub(_commit_wake_hub=WakeHub())
         task = asyncio.create_task(mod.run_mcp_continuation_outbox(service, store))
         await asyncio.sleep(seconds)
         task.cancel()

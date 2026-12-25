@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import asyncio
 import pytest
 
-from llm_bawt.bots import StreamingTTSScrubber
+from llm_bawt.utils.speech_text import StreamingTTSScrubber
 from llm_bawt.service.session_lifecycle.auto_new import AutoNewDecision
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.service.turn_terminal_finalize import (

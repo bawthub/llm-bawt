@@ -22,9 +22,9 @@ from sqlalchemy import delete, select, text, update
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.runtime_settings import BotProfile, RuntimeSetting
-from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
+from llm_bawt.providers.base import ConnectionRecord, CredentialStore
 
-from llm_bawt.service.commit_wake import notify_in_transaction
+from llm_bawt.utils.commit_wake import notify_in_transaction
 
 from .setup import SetupError
 

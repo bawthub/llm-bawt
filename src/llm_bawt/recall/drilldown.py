@@ -25,7 +25,7 @@ from .postgres import RecallDatabase, delivery_authors, partition_id
 from .task_source import TaskSource
 from .tool_args import ARGUMENT_CHARS, CALL_COLUMNS, attempted_call
 from llm_bawt.memory.read_scope import MESSAGE_AUTHORITY, PUBLIC_HISTORY_AUTHORITY
-from llm_bawt.service.tool_call_store import SEARCH_TOOLS_SQL
+from llm_bawt.sessions.tool_call_store import SEARCH_TOOLS_SQL
 
 MAX_PAGE = 50
 SNIPPET_CHARS = 280

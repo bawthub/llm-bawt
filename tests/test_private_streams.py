@@ -16,6 +16,7 @@ from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.ui_stream import UiStreamReader
 from llm_bawt.sessions import persistence as sp
 from llm_bawt.sessions import private_streams as ps
+from tests.service_stub import ServiceStub
 from tests.support.turn_context import turn_context
 
 MARKER = "hush-marker"
@@ -191,7 +192,7 @@ def test_a_private_turn_says_so_on_its_events_and_rows(redis, monkeypatch):
         id=turn, created_at=datetime.now(timezone.utc), request_id=None, path="/", stream=True, model=None,
         bot_id="bot", user_id="user", status="streaming", latency_ms=None, user_prompt=None, response_text=None,
         error_text=None, request_json=None, ended_at=None) for turn in ("t1", "ordinary-turn")}
-    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(route, "get_turn_log_store", lambda: SimpleNamespace(
         engine=object(), get_turn=rows.get, list_turns=lambda **_: (list(rows.values()), 2),
         changed_files_summaries_for_turns=lambda _ids: {}))
@@ -221,7 +222,7 @@ def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
     """TASK-4084: from app memory, for its own user, until it ends."""
     from llm_bawt.service.routes import history_page_query, history_pages
 
-    monkeypatch.setattr(history_pages, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(history_pages, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, _bot: rows)
     monkeypatch.setattr(history_page_query, "load_history_page", lambda *_: ([], False, False))
@@ -254,12 +255,12 @@ def test_only_the_web_server_can_say_who_is_signed_in(monkeypatch):
     from llm_bawt.api_auth.middleware import ApiAuthMiddleware, Principal
     from llm_bawt.service.routes import history_pages, turn_logs
 
-    monkeypatch.setattr(history_pages, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(history_pages, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
     seen = []
     monkeypatch.setattr(history_pages, "_open_private_messages", lambda _bot, _session, user: seen.append(user) or [])
     row = SimpleNamespace(id="t1", user_id="user", request_json=None, response_text=None)
-    monkeypatch.setattr(turn_logs, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(turn_logs, "get_service", lambda: ServiceStub(config=None))
     monkeypatch.setattr(turn_logs, "get_turn_log_store", lambda: SimpleNamespace(engine=object(), get_turn=lambda _id: row))
     monkeypatch.setattr(turn_logs, "_live_tool_calls", lambda *_: [])
     asked = []

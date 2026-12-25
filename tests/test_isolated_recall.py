@@ -11,7 +11,7 @@ from llm_bawt.recall.budgets import BoundedWorker, compact_json, tokens
 from llm_bawt.recall.contracts import (
     Evidence, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
 )
-from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
 from llm_bawt.retrieval.handles import HandleStore
 
@@ -1073,7 +1073,7 @@ async def test_blank_resolved_prompt_fails_closed_without_a_model_call(system):
 
 
 def _resolver(monkeypatch, behaviour):
-    import llm_bawt.prompt_registry as registry
+    import llm_bawt.prompts.registry as registry
     seen = []
 
     class Resolver:
@@ -1102,7 +1102,7 @@ def test_resolver_falls_back_to_seed_on_blank_or_registry_failure(monkeypatch, b
 
 
 def test_recall_prompt_is_registered_with_seed_default_and_no_placeholders():
-    from llm_bawt.prompt_registry import DEFAULT_PROMPT_DEFINITIONS, PromptResolver
+    from llm_bawt.prompts.registry import DEFAULT_PROMPT_DEFINITIONS, PromptResolver
     from llm_bawt.recall.prompt import RECALL_SYSTEM_PROMPT_KEY
     definition = DEFAULT_PROMPT_DEFINITIONS[RECALL_SYSTEM_PROMPT_KEY]
     assert definition.default_body() == DEFAULT_RECALL_SYSTEM_PROMPT

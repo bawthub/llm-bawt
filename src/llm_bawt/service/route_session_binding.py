@@ -10,7 +10,7 @@ import uuid
 from sqlalchemy import text
 
 from ..model_catalog import ModelEndpoint
-from .routes.sessions import agent_key_name, resolve_agent_session_key
+from .agent_session_key import agent_key_name, resolve_agent_session_key
 
 
 def active_session(conn, bot_id: str, owner: str, *, lock: bool = False):

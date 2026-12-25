@@ -36,7 +36,7 @@ def test_exposed_delivery_transport_preserves_command_or_labels(
     store = ContentProvenanceStore(create_store_tables(engine))
     service = _service(Mock(return_value=["reply"]), model_type="openai")
     service._content_provenance_store = store
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=SimpleNamespace(engine=engine, get=Mock(return_value=None)),
     )
     sender = ContentTurn("fixture-sender", "operator", "source-turn", "source-trigger")

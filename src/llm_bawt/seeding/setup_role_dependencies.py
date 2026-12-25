@@ -13,9 +13,9 @@ from pathlib import Path
 
 from ..bot_tags.catalog import STARTER_ROLES
 from ..bot_tags.store import RoleFields, TagValidationError
-from ..prompt_promotion import validate_promotion_item
-from ..prompt_sync import install_terms_in
-from ..prompt_synced_defaults import body_path, load_manifest
+from ..prompts.promotion import validate_promotion_item
+from ..prompts.sync import install_terms_in
+from ..prompts.synced_defaults import body_path, load_manifest
 from .bot_presets import BotPreset, PresetError, nonportable_content
 
 
@@ -129,7 +129,7 @@ def install_missing_roles(conn, roles: tuple[SetupRole, ...]) -> None:
     from sqlalchemy.exc import DBAPIError
 
     from ..bot_policy_events import policy_changed
-    from ..prompt_synced_defaults import synced_body
+    from ..prompts.synced_defaults import synced_body
 
     try:
         # Role names aren't unique in operator data. Serialize the collision

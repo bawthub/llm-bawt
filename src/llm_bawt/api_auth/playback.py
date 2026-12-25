@@ -24,7 +24,7 @@ _TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
 
 def _root() -> bytes:
-    from llm_bawt.service.providers import crypto
+    from llm_bawt.providers import crypto
 
     return crypto.derive_key(DERIVATION_LABEL)
 

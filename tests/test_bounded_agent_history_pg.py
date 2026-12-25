@@ -18,8 +18,8 @@ from llm_bawt.memory.postgresql import (
     PostgreSQLShortTermManager,
     partition_name,
 )
-from llm_bawt.utils.context_selection import raw_history_cap
-from llm_bawt.utils.history import HistoryManager
+from llm_bawt.memory.context_selection import raw_history_cap
+from llm_bawt.memory.history import HistoryManager
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = pytest.mark.integration
@@ -322,7 +322,7 @@ def test_thread_read_takes_the_newest_summaries_and_all_of_its_own(snapshot, thr
 
     def summaries(session_id, limit):
         if through_mcp:  # the MCP server's twin of the same read
-            from llm_bawt.mcp_server.storage import MemoryStorage
+            from llm_bawt.memory.storage import MemoryStorage
 
             rows = MemoryStorage(require_test_db_config())._get_summary_husks(
                 snapshot.bot_id, limit=limit, user_id="user_a", session_id=session_id)

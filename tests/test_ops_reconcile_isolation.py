@@ -138,7 +138,7 @@ def _held(rig, monkeypatch, state, **values):
     """A finished GPU recreate whose GPU and house reservations never came back."""
     from sqlmodel import Session
 
-    from llm_bawt.house_retirement import RESERVATIONS
+    from llm_bawt.houses.retirement import RESERVATIONS
     from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, _state
     from llm_bawt.ops import store as store_module
     from llm_bawt.ops.house_guard import hold_id, reserve_houses
@@ -161,7 +161,7 @@ def _held(rig, monkeypatch, state, **values):
 
 
 def _houses(store):
-    from llm_bawt.house_retirement import reservations
+    from llm_bawt.houses.retirement import reservations
     with store.engine.connect() as conn:
         return reservations(conn)
 
@@ -189,7 +189,7 @@ def test_an_uncertain_job_holds_until_the_operator_releases_it(rig, monkeypatch)
 
 
 def test_a_running_jobs_reservations_are_not_stuck(rig):
-    from llm_bawt.house_retirement import RESERVATIONS
+    from llm_bawt.houses.retirement import RESERVATIONS
     from llm_bawt.ops.house_guard import hold_id, reserve_houses
 
     store, service, _ = rig

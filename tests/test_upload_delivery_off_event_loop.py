@@ -92,7 +92,7 @@ def delivery(monkeypatch):
     store.payload.return_value = {}
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="fixture-user"),
-                              _inter_bot_dispatcher=dispatcher)
+                              dispatcher=dispatcher)
     bot = SimpleNamespace(agent_backend="claude-code", harness="claude-code")
     bots = {"fixture-target": bot, "fixture-sender": bot}
     monkeypatch.setattr(route, "get_service", lambda: service)

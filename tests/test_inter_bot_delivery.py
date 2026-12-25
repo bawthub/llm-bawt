@@ -29,6 +29,7 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_logs import DeliveryTargetBusy, TurnLogStore
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
+from tests.service_stub import ServiceStub
 from tests.support.terminal_turns import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -114,7 +115,7 @@ def test_stream_without_user_uuid_never_reattaches_to_provisional_trigger(delive
     service = _service(Mock(side_effect=AssertionError("queued request reached inference")))
     service._turn_log_store = turns
     service._ordinary_turn_queue = OrdinaryTurnQueue(turns, store)
-    service._inter_bot_dispatcher = SimpleNamespace(
+    service.dispatcher = SimpleNamespace(
         store=store, announce_admitted=Mock(), wake=Mock(),
     )
     monkeypatch.setattr(chat_streaming, "prepare_stream_request_attachments",
@@ -1348,7 +1349,7 @@ def test_stop_on_finished_orphan_then_lease_expiry_settles_turn_and_drains(deliv
     monkeypatch.setattr(bots, "BotManager", lambda config: SimpleNamespace(
         get_bot=lambda bot_id: SimpleNamespace(agent_backend="claude-code")))
     turns = TurnLogStore(store.config)
-    svc = SimpleNamespace(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
+    svc = ServiceStub(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
 
     result = asyncio.run(abort_turn(svc, turns.get_turn(original.turn_id), source="chat_stop", peer=None))
     assert result.startswith("aborted:")
@@ -1493,7 +1494,7 @@ def test_stop_on_a_delivery_reservation_revokes_the_claim_and_drains(delivery_st
     assert claim and claim.id == original.id
     turns = TurnLogStore(store.config)
     assert turns.get_turn(original.turn_id).status == "reserved"
-    svc = SimpleNamespace(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
+    svc = ServiceStub(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
 
     assert asyncio.run(abort_turn(svc, turns.get_turn(original.turn_id), source="chat_stop", peer=None)) == "aborted:reserved"
     stop = _assert_turn_user_stopped(store, original.turn_id)
@@ -1520,6 +1521,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     from llm_bawt import bots
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.delivery import turn_admission
+    from llm_bawt.utils import bot_lock
     from llm_bawt.service.turn_abort import abort_turn
 
     store, sender, target = delivery_store
@@ -1530,7 +1532,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     reserved = turns.get_turn(original.turn_id)
     assert reserved.status == "reserved"
 
-    real_lock_target = turn_admission.lock_target
+    real_lock_target = bot_lock.lock_target
     consumed = []
 
     def consume_then_lock(conn, bot_id):
@@ -1540,6 +1542,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
             consumed.append(True)
         real_lock_target(conn, bot_id)
 
+    monkeypatch.setattr(bot_lock, "lock_target", consume_then_lock)
     monkeypatch.setattr(turn_admission, "lock_target", consume_then_lock)
     rpc = AsyncMock(return_value={
         "backend": "claude-code", "boot_id": "boot-1", "request_id": f"req_{original.id}",
@@ -1548,7 +1551,7 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
     monkeypatch.setattr(bots, "BotManager", lambda config: SimpleNamespace(
         get_bot=lambda bot_id: SimpleNamespace(agent_backend="claude-code")))
-    svc = SimpleNamespace(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
+    svc = ServiceStub(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
 
     assert asyncio.run(abort_turn(svc, reserved, source="chat_stop", peer=None)) == "aborted:cancelled"
     assert consumed
@@ -1579,7 +1582,7 @@ def test_stop_on_a_reservation_whose_producer_keeps_changing_is_contended_and_wr
         return turn_admission._PRODUCER_CHANGED
 
     monkeypatch.setattr(turn_admission, "_lock_open_reservation", always_changed)
-    svc = SimpleNamespace(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
+    svc = ServiceStub(_turn_log_store=turns, config=store.config, _redis_subscriber=None)
 
     assert asyncio.run(abort_turn(svc, reserved, source="chat_stop", peer=None)) == "contended"
     assert len(attempts) == turn_admission._REVOKE_ATTEMPTS

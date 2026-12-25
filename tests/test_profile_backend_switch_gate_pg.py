@@ -20,7 +20,8 @@ from sqlalchemy import text
 
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.routes import settings
-from llm_bawt.delivery.turn_admission import activate_hold, lock_target
+from llm_bawt.delivery.turn_admission import activate_hold
+from llm_bawt.utils.bot_lock import lock_target
 from llm_bawt.delivery.turn_gates import (
     GateActor, GateScope, GateSpec, gate_blocks,
 )

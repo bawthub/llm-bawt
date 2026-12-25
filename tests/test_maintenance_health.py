@@ -8,8 +8,8 @@ import httpx
 import openai
 import pytest
 
-from llm_bawt.service import maintenance_health as mh
-from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient, classify_failure
+from llm_bawt.service.health import maintenance as mh
+from llm_bawt.service.health.maintenance import MaintenanceHealth, MonitoredClient, classify_failure
 from llm_bawt.utils.provider_errors import ProviderError
 
 
@@ -309,7 +309,7 @@ def test_manual_history_respects_heuristic_opt_in(monkeypatch, unconfigured_jobs
     summarizer.rebuild_recent_sessions.return_value = {}
     monkeypatch.setattr("llm_bawt.memory.summarization.HistorySummarizer", lambda *_a, **_k: summarizer)
     # Prompt construction is irrelevant when no client can render or send one.
-    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver", MagicMock())
+    monkeypatch.setattr("llm_bawt.prompts.registry.PromptResolver", MagicMock())
     monkeypatch.setattr("llm_bawt.bots.BotManager", MagicMock())
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", MagicMock())
     monkeypatch.setattr(history_summaries, "get_service", lambda: svc)

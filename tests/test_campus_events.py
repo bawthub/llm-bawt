@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from llm_bawt import campus_events as ce
-from llm_bawt.house_watcher import (DOWN, RECREATING, UNKNOWN, UP, HouseStates, frames_for,
+from llm_bawt.houses.watcher import (DOWN, RECREATING, UNKNOWN, UP, HouseStates, frames_for,
                                     merge_flags)
 from llm_bawt.service.routes.campus import house_rows
 
@@ -330,7 +330,7 @@ def test_every_subscription_ack_rereads_leases(monkeypatch):
     """redis-py resubscribes inside listen(); each ack must re-read, no timer."""
     import asyncio
 
-    from llm_bawt import house_watcher as hw
+    from llm_bawt.houses import watcher as hw
 
     reads = iter([{("h1", "claude-code"): "1"}, {}])
     emitted: list = []
@@ -429,7 +429,7 @@ def test_unconfigured_observed_house_is_flagged():
 def test_pool_file_exposes_only_id_harness_and_origin(tmp_path, monkeypatch):
     import json
 
-    from llm_bawt.house_pool_config import POOL_FILE_ENV, configured_pool
+    from llm_bawt.houses.pool_config import POOL_FILE_ENV, configured_pool
 
     monkeypatch.delenv(POOL_FILE_ENV, raising=False)
     assert configured_pool() is None

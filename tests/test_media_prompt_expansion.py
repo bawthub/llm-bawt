@@ -13,7 +13,7 @@ from llm_bawt.media.prompt_expansion import (
     prompt_expansion_key,
 )
 from llm_bawt.media.schemas import MediaGenerationRequest, PromptExpansionRequest
-from llm_bawt.prompt_registry import PromptResolver
+from llm_bawt.prompts.registry import PromptResolver
 from llm_bawt.service.schemas import RawCompletionResponse
 
 
@@ -44,7 +44,7 @@ def test_video_template_is_registered_and_its_default_validates():
 
 def test_expand_renders_registry_template_and_leaves_model_to_maintenance_setting():
     complete, calls = _completion('  "A detailed scene."  ')
-    with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=_resolver()):
+    with patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=_resolver()):
         result = expand_prompt(prompt=" a man talking ", media_type="video",
                                duration=8, aspect_ratio="9:16", complete=complete)
     assert result.prompt == "A detailed scene."
@@ -60,7 +60,7 @@ def test_expand_renders_registry_template_and_leaves_model_to_maintenance_settin
 def test_expand_passes_reference_image_to_maintenance_completion():
     image = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nvalid-image-bytes").decode()
     complete, calls = _completion("A detailed scene based on the image")
-    with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=_resolver()):
+    with patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=_resolver()):
         result = expand_prompt(prompt="make her wave", media_type="video", duration=5,
                                aspect_ratio="16:9", source_image=image, complete=complete)
     assert result.prompt == "A detailed scene based on the image"
@@ -77,7 +77,7 @@ def test_expand_passes_reference_image_to_maintenance_completion():
 ])
 def test_expansion_rejects_invalid_reference_before_calling_model(image):
     complete, calls = _completion("expanded")
-    with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=_resolver()):
+    with patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=_resolver()):
         with pytest.raises(PromptExpansionError, match="Reference image"):
             expand_prompt(prompt="cat", media_type="video", duration=5,
                           aspect_ratio="1:1", source_image=image, complete=complete)
@@ -91,14 +91,14 @@ def test_edited_template_in_registry_changes_what_is_sent():
     resolver.store = MagicMock(engine=object())
     resolver.store.get_effective.return_value = row
     complete, calls = _completion("expanded")
-    with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver):
+    with patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=resolver):
         expand_prompt(prompt="cat", media_type="video", duration=None, aspect_ratio=None, complete=complete)
     assert calls[0].prompt == "CUSTOM cat 5 16:9"
 
 
 def test_unknown_media_type_and_empty_prompt_fail_visibly():
     complete, calls = _completion("x")
-    with patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=_resolver()):
+    with patch("llm_bawt.prompts.registry.get_prompt_resolver", return_value=_resolver()):
         with pytest.raises(PromptExpansionError):
             expand_prompt(prompt="cat", media_type="audio", duration=5, aspect_ratio="1:1", complete=complete)
         with pytest.raises(PromptExpansionError):

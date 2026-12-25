@@ -4,14 +4,14 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from llm_bawt.service.providers import github_deploy
-from llm_bawt.service.providers.base import ConnectionRecord
-from llm_bawt.service.providers.github_deploy import (
+from llm_bawt.providers import github_deploy
+from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.providers.github_deploy import (
     GhcrPullAdapter,
     GitHubReleaseAdapter,
     GitHubReleaseDispatchAdapter,
 )
-from llm_bawt.service.providers.registry import _ADAPTER_CLASSES
+from llm_bawt.providers.registry import _ADAPTER_CLASSES
 
 
 class FakeStore:
@@ -99,7 +99,7 @@ def test_descriptor_exposes_setup_help_without_secret(monkeypatch):
 
 def test_only_release_deploy_providers_are_operator_only():
     operator_only = {pid for pid, cls in _ADAPTER_CLASSES.items() if cls.operator_only}
-    from llm_bawt.service.providers.vaultwarden import VaultwardenAdapter  # TASK-2386
+    from llm_bawt.providers.vaultwarden import VaultwardenAdapter  # TASK-2386
 
     assert operator_only == {cls.id for cls in (GitHubReleaseAdapter, GitHubReleaseDispatchAdapter, GhcrPullAdapter,
                                                 VaultwardenAdapter)}

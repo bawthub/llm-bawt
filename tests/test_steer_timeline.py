@@ -12,6 +12,7 @@ from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.steer_timeline import SteerTimeline
 from tests.steer_session_fixture import steer_store_factory
+from tests.service_stub import ServiceStub
 
 __all__ = ["steer_store_factory"]
 
@@ -25,7 +26,7 @@ def timeline():
             author_entity_type TEXT, author_entity_id TEXT,
             interrupt_source_message_id TEXT, interrupt_content_offset INTEGER
         )"""))
-    service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=engine))
+    service = ServiceStub(_turn_log_store=SimpleNamespace(engine=engine))
     result = SteerTimeline(service, bot_id="target", user_id="operator", turn_id="turn-live", message_id="message-steer")
     yield result
     engine.dispose()
@@ -67,7 +68,7 @@ def anchor_service(timeline):
 
 
 def test_hyphenated_timeline_retry_publication_and_anchor(timeline, monkeypatch):
-    from llm_bawt.service.routes.chat import _persist_interrupt_anchor
+    from llm_bawt.service.steer_turn import _persist_interrupt_anchor
     persist(timeline, offset=12)
     with timeline.engine.begin() as conn:
         conn.exec_driver_sql("UPDATE messages SET bot_id='fixtureagent'")
@@ -90,7 +91,7 @@ def test_hyphenated_timeline_retry_publication_and_anchor(timeline, monkeypatch)
 
 
 def test_anchor_saves_source_with_no_offset_and_does_not_erase_known_offset(timeline):
-    from llm_bawt.service.routes.chat import _persist_interrupt_anchor
+    from llm_bawt.service.steer_turn import _persist_interrupt_anchor
 
     persist(timeline, offset=None)
     service = anchor_service(timeline)
@@ -144,6 +145,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
 ):
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     calls = []
@@ -152,7 +154,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
                            trigger_message_id="trigger")
     memory = SimpleNamespace(get_message_by_id=lambda id: {"session_id": "session-target"},
                              add_message=lambda *args: calls.append(("persist", args)))
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: memory)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)
@@ -171,7 +173,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
             calls.append(("publish", turn.ended_at))
 
     monkeypatch.setattr("llm_bawt.service.steer_timeline.SteerTimeline", Timeline)
-    monkeypatch.setattr(chat, "_persist_interrupt_anchor", lambda *args, **kwargs: calls.append(("anchor", kwargs)) or True)
+    monkeypatch.setattr(steer_turn, "_persist_interrupt_anchor", lambda *args, **kwargs: calls.append(("anchor", kwargs)) or True)
     result = asyncio.run(chat.steer_active_turn(service, chat.ChatSteerRequest(
         turn_id="turn-live", bot_id="target", user_id="operator", message_id="message-steer", message="ready",
     ), steer_request_id=steer_request_id, author=author))
@@ -187,6 +189,7 @@ def test_delivery_steer_sends_wire_suffix_but_persists_clean_text(monkeypatch, s
     """The reply-channel note reaches the bridge only; history keeps the message."""
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     persisted = []
@@ -195,7 +198,7 @@ def test_delivery_steer_sends_wire_suffix_but_persists_clean_text(monkeypatch, s
                            trigger_message_id="trigger")
     memory = SimpleNamespace(get_message_by_id=lambda id: {"session_id": "session-target"},
                              add_message=lambda *args: persisted.append(args))
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: memory)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)
@@ -235,12 +238,13 @@ def test_run_finishing_is_a_definite_409_without_composer_retries(monkeypatch, s
 
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     turn = SimpleNamespace(id="turn-live", bot_id="target", user_id="operator", ended_at=None,
                            status="streaming", agent_session_key="session-key", agent_request_id="req",
                            trigger_message_id="trigger")
-    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: None)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": False, "error": "run_finishing"}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)

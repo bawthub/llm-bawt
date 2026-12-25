@@ -10,6 +10,7 @@ from claude_code_bridge.proxy import apply_patch as ap
 from claude_code_bridge.proxy.request_context import ProxyRequestContext, custom_header_env
 from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthropic_sse
 from claude_code_bridge.proxy.translate import anthropic_to_responses
+from tests.claude_bridge_parts import proxy_runs
 
 EDIT = {"type": "object", "properties": {"file_path": {"type": "string"},
         "old_string": {"type": "string"}, "new_string": {"type": "string"},
@@ -439,7 +440,7 @@ def test_command_and_send_request_round_trip():
     assert ChatSendCommand.from_fields(_FIELDS).responses_apply_patch is None
 
     class Mixin(ClaudeStreamMixin):
-        _proxy_base_url = "http://127.0.0.1:12345"
+        proxy = proxy_runs("http://127.0.0.1:12345")
 
     env = Mixin()._build_sdk_env(
         use_proxy=True, model=req.model, subagent_model=None, force_refresh=False,
