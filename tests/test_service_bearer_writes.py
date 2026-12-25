@@ -243,6 +243,7 @@ OPEN_WRITES = {
     # houses
     "POST /v1/houses/self/move-in",
     "POST /v1/houses/self/move-out",
+    "POST /v1/houses/self/pin",
     # skills
     "DELETE PUT /v1/skills/assignments",
     # setup
