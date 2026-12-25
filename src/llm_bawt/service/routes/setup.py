@@ -195,7 +195,7 @@ async def apply_tenant_seed(body: TenantSeedRequest | None = None):
 
 @router.get("/v1/setup/first-run", tags=["Setup"])
 def get_first_run():
-    """What setup chose, what the installer found, and the coordinator's own first task."""
+    """What setup chose and what the installer found."""
     return first_run.view(get_service().config)
 
 

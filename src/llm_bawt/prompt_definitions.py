@@ -1181,10 +1181,10 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_week",
         title="Setup: First Week",
         category="setup",
-        required_vars=("facts", "voice"),
+        required_vars=("facts", "offer", "voice"),
         metadata={"notes": (
             "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
-            "facts is what the installer's own check recorded."
+            "facts is what the installer's own check recorded; offer is how the hello ended (TASK-4077)."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

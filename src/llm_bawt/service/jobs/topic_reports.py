@@ -149,7 +149,9 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
             # Paused or stopped meanwhile: the page has the report, the chat stays quiet.
             if current["state"] == "on" and not (status == "no_sources" and report["message_id"]):
                 def words(first: bool) -> str:
-                    return _words(conn, current, report, bot.name, status, items, missing, answered, now, first)
+                    if first:
+                        return _hello(service.config, current, report, bot.name, status, now)
+                    return _words(conn, current, report, status, items, missing, answered, now)
 
                 message = _post(conn, bot_id=bot_id, session_id=session_id, report=report, words=words)
         publish(engine, bot_id, user_id, message)
@@ -160,13 +162,19 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
         raise
 
 
-def _words(conn, watch, report, bot_name, status, items, missing, answered, now, first) -> str:
-    topic = sources.TOPICS[report["topic"]]
-    next_at = writer.when(watch["due_at"], watch["timezone"], now)
-    if first:
-        return writer.hello(name=bot_name, topic=topic, status=status, next_at=next_at)
-    return writer.message(topic=topic, status=status, items=items, missing=missing, answered=answered,
-                          slot=report["slot"], zone=watch["timezone"], next_at=next_at,
+def _hello(config, watch, report, bot_name, status, now) -> str:
+    """The bot's first message ever, about its first report."""
+    from .. import first_run
+
+    return writer.hello(name=bot_name, topic=sources.TOPICS[report["topic"]], status=status,
+                        next_at=writer.when(watch["due_at"], watch["timezone"], now),
+                        offer=first_run.offer(config, watch["bot_id"], watch["user_id"]))
+
+
+def _words(conn, watch, report, status, items, missing, answered, now) -> str:
+    return writer.message(topic=sources.TOPICS[report["topic"]], status=status, items=items, missing=missing,
+                          answered=answered, slot=report["slot"], zone=watch["timezone"],
+                          next_at=writer.when(watch["due_at"], watch["timezone"], now),
                           offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
 
 

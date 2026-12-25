@@ -19,7 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .. import computer_access
 from ..prompt_text import prompt_text
 from ..topic_reports import store as reports
-from ..topic_reports.writer import MORE
+from ..topic_reports.writer import greeting
 from ..user_time_zone import save_user_time_zone
 from ..utils.bot_partition import sanitize_table_name
 from .dependencies import get_runtime_settings_store
@@ -106,15 +106,28 @@ def start(service, bot_id: str, *, user_id: str, job: FirstJob) -> None:
         say_hello(service.config, bot_id, user_id)
 
 
-def first_task(facts: dict[str, Any], *, local_model: bool) -> dict[str, str]:
-    """The coordinator's own first task; it needs no permission and spends nothing."""
-    if local_model:
-        kind, title = "faster", "Find a faster free model for this computer"
-    elif facts.get("graphics_usable"):
-        kind, title = "graphics", "Find a free model that fits this graphics card"
-    else:
-        kind, title = "computer", "Find a free model this computer can run"
-    return {"kind": kind, "title": title}
+_COST = "Looking uses a little of your plan or credit, and I won't install anything without asking."
+OFFERS = {
+    "graphics": f"Want me to look for a free AI model that runs on your graphics card? {_COST}",
+    "computer": f"Want me to look for a free AI model this computer can run? {_COST}",
+    "faster": "Want me to look for a faster free model for this computer? I won't install anything without asking.",
+}
+
+
+def offer(config, bot_id: str, user_id: str) -> str | None:
+    """The job the coordinator's hello ends by offering. Nothing starts until the person says yes.
+
+    Null for any other bot or person than the two setup introduced.
+    """
+    from ..utils.db import get_shared_engine
+
+    chosen = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
+    if not isinstance(chosen, dict) or (chosen.get("bot_id"), chosen.get("user_id")) != (bot_id, user_id):
+        return None
+    with get_shared_engine(config).connect() as conn:
+        if runs_locally(conn, bot_id):
+            return OFFERS["faster"]
+    return OFFERS["graphics" if install_facts(config).get("graphics_usable") else "computer"]
 
 
 def runs_locally(conn, bot_id: str) -> bool:
@@ -134,30 +147,21 @@ def say_hello(config, bot_id: str, user_id: str) -> None:
     session_id = PostgreSQLShortTermManager(
         config, bot_id, user_id, provision_schema=False).get_or_create_active_session()
     profile = get_bot_profile_store(config).get(bot_id)
+    content = greeting(profile.name if profile else bot_id, "I've read what the installer found here.",
+                       offer=offer(config, bot_id, user_id))
     with get_shared_engine(config).begin() as conn:
         spoken = conn.execute(text("SELECT 1 FROM messages WHERE bot_id = :bot LIMIT 1"),
                               {"bot": sanitize_table_name(bot_id)}).first()
         if spoken is None:
-            task = first_task(install_facts(config), local_model=runs_locally(conn, bot_id))["title"]
-            doing = task.replace("Find", "finding").replace("this graphics card", "your graphics card")
-            post_message(conn, bot_id=bot_id, session_id=session_id, content=(
-                f"Hi, I'm {profile.name if profile else bot_id}. I've read what the installer found here and given"
-                f" myself a first task: {doing}. The answer goes on this page and in this chat.\n\n"
-                f"{MORE.replace('more than news', 'more than that')}"))
+            post_message(conn, bot_id=bot_id, session_id=session_id, content=content)
 
 
 def view(config) -> dict[str, Any]:
     """What the start page needs besides the report, which has its own route."""
-    from ..utils.db import get_shared_engine
-
     chosen = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
-    facts = install_facts(config)
-    if not isinstance(chosen, dict):
-        return {"started": None, "facts": facts, "first_task": None}
-    with get_shared_engine(config).connect() as conn:
-        task = first_task(facts, local_model=runs_locally(conn, chosen["bot_id"]))
-    return {"started": {key: chosen.get(key) for key in ("bot_id", "user_id", "topic", "at")},
-            "facts": facts, "first_task": task}
+    started = ({key: chosen.get(key) for key in ("bot_id", "user_id", "topic", "at")}
+               if isinstance(chosen, dict) else None)
+    return {"started": started, "facts": install_facts(config)}
 
 
 def install_facts(config) -> dict[str, Any]:
@@ -191,6 +195,7 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
         voice = settings.get_value("global", "*", "tenant.voice_enabled") is True
         return prompt_text(WEEK_PROMPT_KEY, bot_id, {
             "facts": _facts_lines(install_facts(config)),
+            "offer": offer(config, bot_id, user_id) or "",
             "voice": ("Voice is on here, so the phone button calls you and they can talk instead."
                       if voice else "Voice is off here, so don't mention it."),
         }, config=config)

@@ -178,7 +178,8 @@ def test_a_report_message_escapes_feed_text_and_names_what_is_missing():
 def test_no_sentence_doubles_news():
     for topic in TOPICS.values():
         for status in store.FINISHED:
-            assert "news news" not in writer.hello(name="Rowan", topic=topic, status=status, next_at="at 7:00 AM")
+            assert "news news" not in writer.hello(
+                name="Rowan", topic=topic, status=status, next_at="at 7:00 AM", offer=None)
 
 
 # ---- when ----------------------------------------------------------------------

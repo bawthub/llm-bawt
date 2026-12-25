@@ -53,15 +53,31 @@ def test_the_first_topic_starts_once(env):
     assert user_time_zone(env.config, USER) == "America/New_York"  # known before the first chat
 
 
-def test_nothing_yet_still_gets_a_hello_with_a_first_task(env):
-    env.settings.set_value("global", "*", first_run.FACTS_KEY,
-                           {"graphics": "Example GPU", "graphics_memory_gb": 12, "graphics_usable": True})
+@pytest.mark.parametrize(("facts", "local", "kind"), [
+    ({"graphics": "Example GPU", "graphics_usable": True}, False, "graphics"),
+    ({"memory_gb": 16}, False, "computer"),
+    ({"graphics": "Example GPU", "graphics_usable": True}, True, "faster"),
+])
+def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch, facts, local, kind):
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
+    monkeypatch.setattr(first_run, "runs_locally", lambda conn, bot: local)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = chat(env)
-    assert "finding a free model that fits your graphics card" in hello and "more than that" in hello
-    shown = first_run.view(env.config)
-    assert shown["first_task"]["kind"] == "graphics" and shown["started"]["topic"] is None
+    # Its own last paragraph, so "yes" can only mean that.
+    assert hello.split("\n\n")[-1] == first_run.OFFERS[kind]
+    # The bot has to know what "yes" is about.
+    assert first_run.OFFERS[kind] in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    assert first_run.view(env.config)["started"]["topic"] is None
+
+
+def test_the_offer_is_only_for_the_two_setup_introduced(env):
+    assert first_run.offer(env.config, BOT, USER) is None  # setup never ran
+    with env.engine.begin() as conn:
+        first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
+    assert first_run.offer(env.config, BOT, USER) == first_run.OFFERS["computer"]
+    assert first_run.offer(env.config, "other", USER) is None
+    assert first_run.offer(env.config, BOT, "alex") is None
 
 
 def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_facts(env):

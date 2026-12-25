@@ -79,8 +79,9 @@ def chat(env):
 ONE = '{"items": [{"id": 1, "text": "The station lost a loop.", "update": false}]}'
 
 
-def test_the_first_report_is_written_and_the_app_says_hello(env):
+def test_the_first_report_is_written_and_the_app_says_hello(env, monkeypatch):
     env.answer = ONE
+    monkeypatch.setattr("llm_bawt.service.first_run.offer", lambda config, *who: f"Want me to, {who}?")
     assert run(env) == "written"
     assert [e[0]["report"]["status"] for e in env.events] == ["collecting", "writing", "written"]
     assert env.events[1][0]["report"]["items"][0]["text"] == env.titles[0]  # headlines while it writes
@@ -88,6 +89,7 @@ def test_the_first_report_is_written_and_the_app_says_hello(env):
     assert shown["first"] and shown["report"]["items"][0]["text"] == "The station lost a loop."
     (hello,) = chat(env)
     assert hello.startswith("Hi, I'm Rowan. Your first space report is ready")
+    assert hello.endswith(f"\n\nWant me to, {(BOT, USER)}?")
     assert env.events[-1][1]["content"] == hello
     assert run(env) is None  # nothing due until the next slot
 

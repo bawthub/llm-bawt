@@ -127,11 +127,16 @@ def _escape(text: str) -> str:
 
 
 MORE = (
-    "I can take on more than news. People hand me things like planning a trip, comparing something they"
+    "People hand me things like planning a trip, comparing something they"
     " want to buy, or a job they keep putting off. Mention anything like that and I'll write it down and get it done.")
 
 
-def hello(*, name: str, topic: Topic, status: str, next_at: str) -> str:
+def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> str:
+    """A hello. The offer is its own last paragraph, so a plain "yes" can only answer that."""
+    return "\n\n".join(filter(None, (f"Hi, I'm {name}. {first}", more, offer)))
+
+
+def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None) -> str:
     """The coordinator's first message, once the first report has an outcome."""
     first = {
         "written": f"Your first {topic.noun} report is ready, and I'll be back with the next one {next_at}."
@@ -142,7 +147,7 @@ def hello(*, name: str, topic: Topic, status: str, next_at: str) -> str:
         "no_sources": f"I couldn't get today's news, so there's no {topic.noun} report yet."
                       f" I'll try again {next_at}.",
     }[status]
-    return f"Hi, I'm {name}. {first}\n\n{MORE}"
+    return greeting(name, first, offer=offer, more=f"I can take on more than news. {MORE}")
 
 
 def missing_line(missing: list[str], answered: int) -> str:
