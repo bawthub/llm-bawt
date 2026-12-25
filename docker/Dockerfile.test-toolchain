@@ -28,6 +28,24 @@ ARG BROWSER=
 RUN set -eu; [ -n "$BROWSER" ] || exit 0; apt-get update; \
     apt-get install -y --no-install-recommends "$BROWSER" fonts-liberation; rm -rf /var/lib/apt/lists/*; \
     ln -sf "$(command -v "$BROWSER")" /usr/bin/google-chrome; google-chrome --version
+# The Windows installer's tests run its real steps in PowerShell, and stop their
+# stand-in programs with pgrep. Only a repo with a deploy/install.ps1 gets them.
+ARG POWERSHELL_VERSION=
+RUN set -eu; [ -n "$POWERSHELL_VERSION" ] || exit 0; apt-get update; \
+    apt-get install -y --no-install-recommends procps; rm -rf /var/lib/apt/lists/*; \
+    arch="$(dpkg --print-architecture)"; case "$arch" in amd64) n=x64;; arm64) n=arm64;; *) echo "unsupported $arch" >&2; exit 1;; esac; \
+    base="https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}"; \
+    curl -fsSL -o /tmp/pwsh.tgz "$base/powershell-${POWERSHELL_VERSION}-linux-${n}.tar.gz"; \
+    # The published checksum list is UTF-16.
+    curl -fsSL "$base/hashes.sha256" | iconv -f UTF-16 -t UTF-8 | tr -d '\r' \
+      | sed -n "s/ \*powershell-${POWERSHELL_VERSION}-linux-${n}\.tar\.gz\$/  \/tmp\/pwsh.tgz/p" > /tmp/pwsh.sum; \
+    [ -s /tmp/pwsh.sum ]; sha256sum -c /tmp/pwsh.sum; \
+    mkdir -p /opt/powershell; tar -xzf /tmp/pwsh.tgz -C /opt/powershell --no-same-owner; rm /tmp/pwsh.tgz /tmp/pwsh.sum; \
+    chmod 755 /opt/powershell/pwsh; \
+    # The slim base has no ICU, which PowerShell otherwise refuses to start without.
+    # Set here, not with ENV: test runs start from an empty environment.
+    printf '%s\n' '#!/bin/sh' 'export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 POWERSHELL_TELEMETRY_OPTOUT=1' \
+      'exec /opt/powershell/pwsh "$@"' > /usr/bin/pwsh; chmod 755 /usr/bin/pwsh
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
 # Fail the build, not a later test run, when a tool is missing.
 RUN python3 --version && uv --version && node --version && corepack --version && make --version >/dev/null && git --version && redis-server --version && rsync --version >/dev/null && /usr/bin/python3 --version && docker --version && docker compose version

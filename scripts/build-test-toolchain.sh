@@ -16,8 +16,10 @@ if [ -f "$checkout/.node-version" ]; then
   args+=(--build-arg "NODE_VERSION=$node_version")
 fi
 if [ -d "$checkout/frontend" ]; then args+=(--build-arg BROWSER=chromium); fi
+if [ -f "$checkout/deploy/install.ps1" ]; then args+=(--build-arg POWERSHELL_VERSION=7.7.1); fi
 docker build "${args[@]}" -f "$here/docker/Dockerfile.test-toolchain" -t "$tag" "$here/docker"
 docker run --rm --network none --entrypoint /bin/sh "$tag" -c \
   'python3 --version && uv --version && node --version && corepack --version && make --version | head -1 && git --version && redis-server --version'
 if [ -d "$checkout/frontend" ]; then docker run --rm --network none --entrypoint google-chrome "$tag" --version; fi
+if [ -f "$checkout/deploy/install.ps1" ]; then docker run --rm --network none --entrypoint pwsh "$tag" -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; fi
 echo "toolchain image ready: $tag"
