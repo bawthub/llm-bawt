@@ -160,7 +160,7 @@ async def web_search(
             config, q, max_results=max_results, providers=providers
         )
     except Exception as e:  # noqa: BLE001
-        logger.warning("web_search failed for %r: %s", q, e)
+        logger.warning("web_search (%d chars) failed: %s", len(q), e)
         return {"query": q, "providers": [], "count": 0, "results": [],
                 "error": f"Search failed: {e}"}
 
@@ -178,6 +178,6 @@ async def web_search(
     if problem := outcome.problem(config):
         response["error"] = problem
 
-    logger.info("web_search %r → %d results from %s; failed: %s",
-                q, len(outcome.results), outcome.providers, sorted(outcome.errors))
+    logger.info("web_search (%d chars) → %d results from %s; failed: %s",
+                len(q), len(outcome.results), outcome.providers, sorted(outcome.errors))
     return response

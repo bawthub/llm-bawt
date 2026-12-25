@@ -553,7 +553,7 @@ class ToolExecutor:
         problem = outcome.problem(self.config)
         if problem:
             raise RuntimeError(problem)
-        logger.info(f"Web search '{query}' returned {len(outcome.results)} results from {outcome.providers}")
+        logger.info(f"Web search ({len(query)} chars) returned {len(outcome.results)} results from {outcome.providers}")
         formatted = format_results_for_llm(outcome.results[:max_results])
         if outcome.errors:
             note = " ".join([*outcome.errors.values(), *([outcome.note] if outcome.note else [])])
@@ -571,7 +571,7 @@ class ToolExecutor:
                                if self.config else "Web search not available")
         search = self.search_client.search_news if search_type == "news" else self.search_client.search_reddit
         results = search(query, max_results=max_results, time_range=time_range)
-        logger.info(f"{search_type} search '{query}' returned {len(results)} results")
+        logger.info(f"{search_type} search ({len(query)} chars) returned {len(results)} results")
         note = self._search_fallback_note()
         formatted = format_results_for_llm(results)
         return f"{note}\n\n{formatted}" if note else formatted
@@ -656,7 +656,7 @@ class ToolExecutor:
                     max_results=max_results,
                     sort_by=sort_by,
                 )
-                logger.info(f"News search '{query}' returned")
+                logger.info(f"News search ({len(query)} chars) returned")
 
             return format_tool_result(tool_call.name, result)
 
@@ -753,7 +753,7 @@ class ToolExecutor:
         # Strip None values — HA doesn't want them
         clean_args = {k: v for k, v in arguments.items() if v is not None}
 
-        logger.info(f"HA native tool call: {tool_name}({clean_args})")
+        logger.info(f"HA native tool call: {tool_name}({', '.join(clean_args)})")
         try:
             result = self.ha_native_client.call_tool(tool_name, clean_args)
             result_len = len(result) if isinstance(result, str) else 0

@@ -349,7 +349,7 @@ class ReActFormatHandler(ToolFormatHandler):
                     # Strip code block markers from remaining
                     remaining = re.sub(r"^```\s*\n?", "", remaining)
                     remaining = re.sub(r"\n?```\s*$", "", remaining)
-                    logger.info(f"Parsed alt tool format: {tool_name} with args {parsed}")
+                    logger.info(f"Parsed alt tool format: {tool_name}({', '.join(parsed)})")
                     return (
                         [
                             ToolCallRequest(
