@@ -75,6 +75,7 @@ async def test_fresh_default_turn_discovers_and_calls_inventory(tmp_path, monkey
     create_host(engine, dict(label="Build box", host="build.example.test", port=2222, login_user="builder"))
     monkeypatch.setattr(host_access_tools, "get_shared_engine", lambda _config: engine)
     monkeypatch.setattr(db, "get_shared_engine", lambda _config: None)  # no policy DB needed
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: signer)
     capability = task_turn_context.mint_for_agent_turn(

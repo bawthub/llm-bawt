@@ -464,9 +464,3 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         "server_dispatched": server_owned and row.continuation_state in (CONT_PENDING, CONT_DISPATCHING, CONT_DELIVERED),
         "continuation_status": row.continuation_state, "continuation_owner": row.continuation_owner,
     }
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
