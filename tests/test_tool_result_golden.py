@@ -296,6 +296,7 @@ class _MessageBackend:
 
 
 def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_session_tools, "resolve_user_id", lambda user: "sample-user")
     from unittest.mock import AsyncMock
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 
@@ -585,6 +586,7 @@ def _seed_initiative(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inter_bot_tools, "resolve_user_id", lambda user: "sample-user")
     from unittest.mock import MagicMock
     from llm_bawt import agent_context
 
@@ -984,7 +986,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, lambda monkeypatch: None),
-    ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer", "user_id": "sample-user"}, _seed_health),
+    ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
     ("generate_image", media_generation_tools.generate_image, {"prompt": "A small square."}, _seed_image),
     ("self_house", house_tools.self_house, {"action": "list"}, _seed_house),
     ("self_model", self_model_tools.self_model, {"bot_id": "sample-reviewer"}, _seed_model),
@@ -1007,7 +1009,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("bots_delivery_get", inter_bot_tools.get_delivery, {"delivery_id": "delivery-1"}, _seed_deliveries),
     ("sessions_list", _session_tools.list_sessions, {"bot_id": "sample-coder"}, _seed_sessions),
     ("sessions_get", _session_tools.get_session, {"bot_id": "sample-coder", "session_id": "session-1"}, _seed_sessions),
-    ("sessions_get_active", _session_tools.get_active_session, {"bot_id": "sample-coder", "user_id": "sample-user"}, _seed_sessions),
+    ("sessions_get_active", _session_tools.get_active_session, {"bot_id": "sample-coder"}, _seed_sessions),
     ("messages_get_by_id", _server.get_message_by_id,
      {"bot_id": "sample-coder", "message_id": "00000002", "before": 1, "after": 1}, _seed_messages),
     ("messages_preview_recent", _server.preview_recent_messages, {"bot_id": "sample-coder", "count": 2},
