@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ..utils.health_status import DOWN, OK, health_check
+from ...utils.health_status import DOWN, OK, health_check
 
 
 class RuntimeHealthChecks:
@@ -22,7 +22,7 @@ class RuntimeHealthChecks:
         # Failed deliveries remain available in delivery history for diagnosis.
         # The whole queue is read, not the newest page. Future backoffs are
         # intentional waits; active work is only suspect after its lease expires.
-        from .delivery_queue_health import DeliveryQueueHealth
+        from .delivery_queue import DeliveryQueueHealth
 
         return DeliveryQueueHealth(dispatcher.store.engine).check(now or datetime.now(UTC))
 

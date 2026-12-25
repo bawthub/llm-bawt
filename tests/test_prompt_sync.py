@@ -452,7 +452,7 @@ def test_health_check_degrades_only_on_stale_managed_defaults(monkeypatch) -> No
     from types import SimpleNamespace
 
     import llm_bawt.prompts.registry as registry
-    from llm_bawt.service import health_checks
+    from llm_bawt.service.health import checks as health_checks
 
     now = datetime(2026, 11, 7, tzinfo=timezone.utc)
     rows = [_row("edited", "B2", updated_by="system:seed")]

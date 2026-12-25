@@ -7,7 +7,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from llm_bawt.service import changed_files_events as events
+from llm_bawt.service.changed_files import events as events
 
 
 def _summary(total: int, turn: str = "t2") -> dict:

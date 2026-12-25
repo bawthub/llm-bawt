@@ -16,7 +16,7 @@ from llm_bawt.media.serializers import asset_row_to_attachment_dict, build_agent
 from llm_bawt.memory import image_captions
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.models.message import Message
-from llm_bawt.service.maintenance_health import maintenance_health
+from llm_bawt.service.health.maintenance import maintenance_health
 from tests.service_stub import ServiceStub
 
 

@@ -11,8 +11,8 @@ from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.service import scheduled_run_notice as notice
-from llm_bawt.service.prompt_retention import prune_prompt_runs
-from llm_bawt.service.prompt_schedule_models import PromptOccurrence
+from llm_bawt.service.scheduled_prompts.retention import prune_prompt_runs
+from llm_bawt.service.scheduled_prompts.models import PromptOccurrence
 from tests.test_prompt_delivery import BOT, NOW, OWNER, enqueue, occurrence, reserve
 from tests import test_prompt_delivery as delivery_tests
 

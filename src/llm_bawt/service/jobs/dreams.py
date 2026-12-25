@@ -141,7 +141,7 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
     """Give ``bot_id`` the dreams it is owed. The result never quotes one."""
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
-    from ..maintenance_health import safe_detail
+    from ..health.maintenance import safe_detail
 
     engine = get_shared_engine(service.config)
     bot = BotManager(service.config).get_bot(bot_id)

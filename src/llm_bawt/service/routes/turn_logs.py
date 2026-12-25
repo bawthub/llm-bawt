@@ -1138,7 +1138,7 @@ def get_uncommitted_changed_files(
     ``as_of`` orders this read against ``changed_files_changed`` events
     (TASK-3207): clients keep whichever is newer.
     """
-    from ..changed_files_events import now_ms, remember_read
+    from ..changed_files.events import now_ms, remember_read
 
     store = get_turn_log_store()
     if store.engine is None:
@@ -1165,7 +1165,7 @@ def get_uncommitted_changed_files(
 
 async def _publish_changed_files(bot_id: str, user_id: str, session_id: str | None) -> None:
     """TASK-3207: every open window of this conversation gets the new rows."""
-    from ..changed_files_events import after_write
+    from ..changed_files.events import after_write
 
     after_write(bot_id, user_id, session_id)
 
@@ -1206,7 +1206,7 @@ class ChangedFileDecisionRequest(BaseModel):
 
 @router.post("/v1/turn-changed-files/decision", tags=["History"])
 def set_changed_file_decision(payload: ChangedFileDecisionRequest, background: BackgroundTasks):
-    from ..changed_file_decisions import ChangedFileDecisionConflict, ChangedFileDecisionsStore
+    from ..changed_files.decisions import ChangedFileDecisionConflict, ChangedFileDecisionsStore
 
     engine = get_turn_log_store().engine
     if engine is None:

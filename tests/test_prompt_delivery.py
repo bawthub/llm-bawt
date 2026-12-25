@@ -21,10 +21,10 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.delivery.prompt_capabilities import resolve_prompt_target
-from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
-from llm_bawt.service.prompt_delivery_state import receipt
-from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
-from llm_bawt.service.prompt_timing import PromptTiming
+from llm_bawt.service.scheduled_prompts.delivery import CARD_CURRENT, PromptDeliveryWorker
+from llm_bawt.service.scheduled_prompts.delivery_state import receipt
+from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from llm_bawt.service.scheduled_prompts.timing import PromptTiming
 from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 from tests.sqlite_support import fast_sqlite_engine
@@ -181,7 +181,7 @@ def test_scheduled_task_identity_survives_snapshot_and_enqueue(rig):
 @pytest.mark.parametrize("reason", ["Skipped: TASK-9 is completed", None])
 def test_stale_wakeup_skips_at_fire_time_with_its_reason(rig, monkeypatch, reason):
     """TASK-2056: the sweep reads task state outside the locks and skips stale wake-ups."""
-    from llm_bawt.service import prompt_delivery
+    from llm_bawt.service.scheduled_prompts import delivery as prompt_delivery
 
     seen = []
 
@@ -343,7 +343,7 @@ def test_failed_user_schedule_sends_no_wakeup_notice(rig):
 def test_failure_before_enqueue_notifies(rig, monkeypatch):
     """A wake-up that fails during preparation is reported the same way."""
     import llm_bawt.bots as bots
-    from llm_bawt.service import prompt_delivery
+    from llm_bawt.service.scheduled_prompts import delivery as prompt_delivery
 
     monkeypatch.setattr(prompt_delivery, "wakeup_stale_reason", lambda *a: None)
     _, run = reserve(rig, once=True, creator=BOT, task="TASK-9")
@@ -820,7 +820,7 @@ def test_missing_persisted_receipt_is_unknown_not_recreated(rig):
 
 def test_prompt_seed_only_reads_automation_owner_instance(rig):
     from unittest.mock import Mock
-    from llm_bawt.service.prompt_execution import build_prompt_seed
+    from llm_bawt.service.scheduled_prompts.execution import build_prompt_seed
     from llm_bawt.models.message import Message
 
     load = Mock()
@@ -859,7 +859,8 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     from llm_bawt.service.background_service import BackgroundService
     from llm_bawt.service.schemas import ChatCompletionRequest
     import llm_bawt.service.chat_streaming as streaming
-    from llm_bawt.service import prompt_execution, stream_execution_selection
+    from llm_bawt.service.scheduled_prompts import execution as prompt_execution
+    from llm_bawt.service import stream_execution_selection
     from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 
     install_fake_ending(monkeypatch)
@@ -939,7 +940,7 @@ def test_bare_delivery_success_is_not_inference_success(rig):
 
 def test_prompt_instance_uses_override_without_personal_model_or_client_mutation(rig, monkeypatch):
     from llm_bawt.clients.agent_backend_client import AgentBackendClient
-    from llm_bawt.service.prompt_execution import PromptLLMBawt, create_prompt_instance
+    from llm_bawt.service.scheduled_prompts.execution import PromptLLMBawt, create_prompt_instance
     from llm_bawt.service.schemas import ChatCompletionRequest
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
     import llm_bawt.core.initialization as initialization
@@ -988,7 +989,7 @@ def test_prompt_instance_uses_override_without_personal_model_or_client_mutation
 def test_automation_history_excludes_global_summaries_and_fails_closed():
     from unittest.mock import Mock
     from llm_bawt.models.message import Message
-    from llm_bawt.service.prompt_execution import PromptHistoryManager
+    from llm_bawt.service.scheduled_prompts.execution import PromptHistoryManager
     history = PromptHistoryManager.__new__(PromptHistoryManager)
     loader = Mock(return_value=[
         Message(role="summary", content="Personal secret", session_id="personal"),

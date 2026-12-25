@@ -201,7 +201,7 @@ class ChangedFilesPublisher:
         if engine is not None:
             from sqlalchemy import text as sa_text
 
-            from ..utils.bot_partition import storage_id_sql
+            from ...utils.bot_partition import storage_id_sql
 
             with engine.connect() as conn:
                 rows = conn.execute(sa_text(
@@ -288,7 +288,7 @@ def publisher_of(service: Any) -> ChangedFilesPublisher | None:
 
 def _current_service() -> Any:
     try:
-        from .dependencies import get_service
+        from ..dependencies import get_service
         return get_service()
     except Exception:  # noqa: BLE001 - not the app process (worker, tests)
         return None

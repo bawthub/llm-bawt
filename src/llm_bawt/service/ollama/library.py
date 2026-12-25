@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from .ollama_pull import OllamaPullError, model_name
+from .pull import OllamaPullError, model_name
 
 _SITE = "https://ollama.com"
 _REGISTRY = "https://registry.ollama.ai"

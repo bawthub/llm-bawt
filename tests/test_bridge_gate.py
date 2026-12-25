@@ -251,7 +251,7 @@ def test_mixed_traffic_does_not_recommend_enforcing():
 def test_collect_includes_gate_rows(monkeypatch):
     from types import SimpleNamespace
 
-    from llm_bawt.service import health_checks
+    from llm_bawt.service.health import checks as health_checks
 
     monkeypatch.setattr(health_checks, "check_database", lambda _: {"name": "database", "status": "ok"})
     monkeypatch.setattr(health_checks, "check_redis", lambda _: {"name": "redis", "status": "ok"})

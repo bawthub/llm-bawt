@@ -17,8 +17,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 import llm_bawt
-from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
-from llm_bawt.service.changed_file_decisions import ChangedFileDecisionsStore
+from llm_bawt.service.changed_files.summary import turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files.decisions import ChangedFileDecisionsStore
 from tests.test_changed_files_store import _conversation, _mod, _trigger, store  # noqa: F401
 
 SLUG, STORED = "test-bot", "testbot"

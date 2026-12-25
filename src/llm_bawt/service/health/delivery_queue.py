@@ -33,11 +33,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
-from ..delivery.preclaim import head_candidate, user_bypass_candidate
-from ..utils.health_status import DEGRADED, OK, health_check
-from ..delivery.turn_admission import TargetState, classify_targets
-from ..delivery.turn_gates import GateActor, gate_blocks, live_gate_for_owner
-from ..delivery.user_stop_hold import hold_owner
+from ...delivery.preclaim import head_candidate, user_bypass_candidate
+from ...utils.health_status import DEGRADED, OK, health_check
+from ...delivery.turn_admission import TargetState, classify_targets
+from ...delivery.turn_gates import GateActor, gate_blocks, live_gate_for_owner
+from ...delivery.user_stop_hold import hold_owner
 
 NAME = "deliveries.queue"
 STALE_QUEUED = timedelta(minutes=2)

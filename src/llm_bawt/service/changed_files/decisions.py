@@ -8,8 +8,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from ..utils.bot_partition import sanitize_table_name
-from .changed_files_store import ChangedFilesStore, TurnChangedFile
+from ...utils.bot_partition import sanitize_table_name
+from .store import ChangedFilesStore, TurnChangedFile
 
 
 def snapshot_version(row: TurnChangedFile) -> str:

@@ -549,7 +549,7 @@ class InstanceManagerMixin:
         the catalog, no client) also goes to the backup, and the
         ``maintenance_model`` health row says so until it serves again (TASK-3470).
         """
-        from .maintenance_health import (
+        from .health.maintenance import (
             UNAVAILABLE, MonitoredClient, maintenance_health, record_unconfigured,
         )
 
@@ -587,7 +587,7 @@ class InstanceManagerMixin:
         """
         from ..runtime_settings import resolve_job_model
         from .maintenance_fallback import FALLBACK_SETTING
-        from .maintenance_health import MonitoredClient, maintenance_health
+        from .health.maintenance import MonitoredClient, maintenance_health
 
         alias = resolve_job_model(self.config, FALLBACK_SETTING)
         if not alias:
@@ -615,7 +615,7 @@ class InstanceManagerMixin:
             COOLDOWN_SETTING, FALLBACK_SETTING, Backup, FallbackClient,
             default_state_health, default_store,
         )
-        from .maintenance_health import MonitoredClient, maintenance_health
+        from .health.maintenance import MonitoredClient, maintenance_health
 
         def incompatible(alias: str | None, why: str) -> None:
             maintenance_health().record_failure(

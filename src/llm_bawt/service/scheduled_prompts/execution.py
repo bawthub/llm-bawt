@@ -1,9 +1,9 @@
 """Request-local automation instance using the ordinary chat implementation."""
 from __future__ import annotations
 
-from ..delivery.prompt_capabilities import CHAT_EXECUTION
-from .request_model_execution import BoundAgentLLMBawt, build_bound_instance
-from ..memory.history import HistoryManager
+from ...delivery.prompt_capabilities import CHAT_EXECUTION
+from ..request_model_execution import BoundAgentLLMBawt, build_bound_instance
+from ...memory.history import HistoryManager
 
 
 class PromptHistoryManager(HistoryManager):
@@ -40,7 +40,7 @@ class PromptLLMBawt(BoundAgentLLMBawt):
     def _init_history(self):
         # Automation already requires the app's persistent DB and an explicit
         # thread. Use a request-owned adapter, not the cached MCP history writer.
-        from ..memory.postgresql_short_term import PostgreSQLShortTermManager
+        from ...memory.postgresql_short_term import PostgreSQLShortTermManager
 
         self.history_manager = PromptHistoryManager(
             client=self.client, config=self.config, bot_id=self.bot_id,
@@ -85,7 +85,7 @@ def prompt_delivery_record(service, request):
 
 def build_prompt_seed(service, instance, binding):
     """Hydrate only this automation thread, without touching a personal instance."""
-    from .history_seed import build_context_seed
+    from ..history_seed import build_context_seed
 
     if binding.get("thread_resume_id"):
         return None
@@ -96,7 +96,7 @@ def build_prompt_seed(service, instance, binding):
 
 
 def create_prompt_instance(service, request):
-    from ..delivery.prompt_capabilities import resolve_prompt_target
+    from ...delivery.prompt_capabilities import resolve_prompt_target
 
     model = resolve_prompt_target(service, request.bot_id, request.model, request.user)
     return build_bound_instance(service, request, model, instance_type=PromptLLMBawt)

@@ -7,7 +7,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field, SQLModel
 
-from .prompt_timing import PromptTiming
+from .timing import PromptTiming
 
 
 def now_utc() -> datetime:

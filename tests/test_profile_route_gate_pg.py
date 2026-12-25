@@ -26,7 +26,7 @@ from sqlalchemy import event, text
 from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.prompts.registry import PromptTemplateStore
-from llm_bawt.service.schemas_bots import BotCreateRequest, BotProfileUpsertRequest
+from llm_bawt.service.schemas.bots import BotCreateRequest, BotProfileUpsertRequest
 from llm_bawt.service import profile_route_gate
 from llm_bawt.service.routes import bot_profile_validation, settings
 from llm_bawt.delivery.turn_admission import activate_hold

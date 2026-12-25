@@ -29,7 +29,7 @@ from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag
 from ..dependencies import get_effective_bot_id, get_service
 from ..logging import get_service_logger
-from ..schemas_history_memory import MessageAuthor, ScheduledMessageOrigin
+from ..schemas.history_memory import MessageAuthor, ScheduledMessageOrigin
 from ..history_scheduler import hydrate_scheduler_for_page
 from .session_search import router as session_search_router
 from ..agent_session_key import agent_key_name

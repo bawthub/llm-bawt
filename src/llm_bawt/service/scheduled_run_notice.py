@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text, update
 from sqlmodel import Session, select
 
-from .prompt_schedule_models import PromptOccurrence, PromptSchedule
+from .scheduled_prompts.models import PromptOccurrence, PromptSchedule
 from .scheduler import JobRun
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def reconcile_finished(engine, service, bot_id, user_id):
     Only already-terminal turns for this bot/owner are read, at most one notice
     batch; additional runs remain for the normal sweep or later main turns.
     """
-    from .prompt_delivery import PromptDeliveryWorker
+    from .scheduled_prompts.delivery import PromptDeliveryWorker
 
     with engine.connect() as conn:
         ids = conn.execute(text("""

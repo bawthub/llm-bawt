@@ -156,7 +156,7 @@ def list_upstream_models(
 @router.get("/v1/models/ollama/library", tags=["Models"])
 async def search_ollama_library(q: str = Query("", max_length=200)):
     """Models in Ollama's public library matching ``q`` (TASK-3715)."""
-    from .. import ollama_library
+    from ..ollama import library as ollama_library
 
     try:
         return {"models": await ollama_library.search(q)}
@@ -167,7 +167,7 @@ async def search_ollama_library(q: str = Query("", max_length=200)):
 @router.get("/v1/models/ollama/library/versions", tags=["Models"])
 async def list_ollama_library_versions(name: str = Query(..., max_length=300)):
     """A library model's downloads with size and context window; 404 = no such model."""
-    from .. import ollama_library
+    from ..ollama import library as ollama_library
 
     try:
         return await ollama_library.versions(name)
@@ -203,7 +203,7 @@ async def start_ollama_pull(request: OllamaPullRequest):
     The server owns the download: it outlives this request and an app restart.
     A download already running for the same access and model is joined.
     """
-    from ..ollama_pull import OllamaPullError, model_name
+    from ..ollama.pull import OllamaPullError, model_name
     from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
@@ -232,7 +232,7 @@ class OllamaContextRequest(BaseModel):
 
 
 def _ollama_context(request: OllamaContextRequest, action):
-    from ..ollama_context import OllamaContextError
+    from ..ollama.context import OllamaContextError
     from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
@@ -247,7 +247,7 @@ def _ollama_context(request: OllamaContextRequest, action):
 @router.post("/v1/models/ollama/context/try", tags=["Models"], dependencies=[Depends(require_service_token)])
 def try_ollama_context(request: OllamaContextRequest):
     """Load a model at one context size and report its memory and speed (TASK-3744)."""
-    from ..ollama_context import try_size
+    from ..ollama.context import try_size
 
     return _ollama_context(request, try_size)
 
@@ -255,7 +255,7 @@ def try_ollama_context(request: OllamaContextRequest):
 @router.post("/v1/models/ollama/context", tags=["Models"], dependencies=[Depends(require_service_token)])
 def set_ollama_context(request: OllamaContextRequest):
     """The name that serves the model at this context size, made on the server when needed."""
-    from ..ollama_context import set_size
+    from ..ollama.context import set_size
 
     return {"model": _ollama_context(request, set_size)}
 

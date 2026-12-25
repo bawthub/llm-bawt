@@ -20,7 +20,7 @@ from llm_bawt.prompts.registry import get_prompt_resolver
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.inter_bot_claims import validate_inter_bot_claim
-from llm_bawt.service.prompt_stale import STALE_KEY
+from llm_bawt.service.scheduled_prompts.stale import STALE_KEY
 from llm_bawt.service.routes.setup import _write_first_bot_settings
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.service.setup_orientation import (

@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import create_engine, text
 
-from llm_bawt.service.health_checks import collect
-from llm_bawt.service.runtime_health import RuntimeHealthChecks
+from llm_bawt.service.health.checks import collect
+from llm_bawt.service.health.runtime import RuntimeHealthChecks
 from llm_bawt.utils.background_loops import LoopHealth
 
 NOW = datetime(2026, 10, 18, 18, tzinfo=UTC)
@@ -198,7 +198,7 @@ def test_wait_behind_a_turn_no_watchdog_ends_is_degraded(delivery_host):
 
 
 def test_wait_held_by_a_live_gate_is_ok(delivery_host, monkeypatch):
-    from llm_bawt.service import delivery_queue_health
+    from llm_bawt.service.health import delivery_queue as delivery_queue_health
 
     asked = []
 
@@ -305,8 +305,8 @@ def test_deliveries_surface_expired_leases_not_historical_failures(delivery_host
 
 
 def test_broken_capabilities_do_not_erase_remaining_report(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.health_checks.check_database", lambda _: {"name": "database", "status": "ok"})
-    monkeypatch.setattr("llm_bawt.service.health_checks.check_redis", lambda _: {"name": "redis", "status": "ok"})
+    monkeypatch.setattr("llm_bawt.service.health.checks.check_database", lambda _: {"name": "database", "status": "ok"})
+    monkeypatch.setattr("llm_bawt.service.health.checks.check_redis", lambda _: {"name": "redis", "status": "ok"})
     monkeypatch.setattr(RuntimeHealthChecks, "deliveries", Mock(side_effect=RuntimeError("DB unavailable")))
     ops = SimpleNamespace(executors=Mock(side_effect=RuntimeError("executor unavailable")))
     store = SimpleNamespace(engine=None)

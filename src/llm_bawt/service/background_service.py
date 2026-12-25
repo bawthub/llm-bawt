@@ -31,9 +31,9 @@ if TYPE_CHECKING:
     from ..houses.watcher import HouseWatcher
     from ..system_events import SystemEventEmitter
     from ..utils.commit_wake import WakeHub
-    from .changed_files_events import ChangedFilesPublisher
+    from .changed_files.events import ChangedFilesPublisher
     from .inter_bot_dispatcher import InterBotDeliveryDispatcher
-    from .ollama_pulls import OllamaPulls
+    from .ollama.pulls import OllamaPulls
     from .scheduler import JobScheduler
     from .state_events import StateWatcher
 

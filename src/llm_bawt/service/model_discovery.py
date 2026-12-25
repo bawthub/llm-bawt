@@ -650,7 +650,7 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
         self._access = access
 
     def fetch(self) -> list[dict[str, Any]]:
-        from .ollama_routes import ESTIMATED_CONTEXT, loaded_windows, served_window
+        from .ollama.routes import ESTIMATED_CONTEXT, loaded_windows, served_window
         from ..providers.ollama import OllamaAccessError, access_server
 
         if self._config is None:

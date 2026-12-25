@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from llm_bawt.service import ollama_pulls
-from llm_bawt.service.ollama_pulls import OllamaPulls, Progress
+from llm_bawt.service.ollama import pulls as ollama_pulls
+from llm_bawt.service.ollama.pulls import OllamaPulls, Progress
 
 GB = 1_000_000_000
 

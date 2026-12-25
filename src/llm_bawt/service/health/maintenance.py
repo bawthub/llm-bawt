@@ -30,8 +30,8 @@ from typing import Any, Callable
 
 from agent_bridge.usage_exhaustion import classify_payload
 
-from ..utils.provider_errors import ProviderError, causes, is_timeout
-from .logging import get_service_logger
+from ...utils.provider_errors import ProviderError, causes, is_timeout
+from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
 
@@ -128,7 +128,7 @@ class JobState:
 
 def _publish(reason: str) -> None:
     """A job's row appeared or flipped: wake BawtHub's health (TASK-2105 S3)."""
-    from ..utils.health_changes import publish
+    from ...utils.health_changes import publish
 
     publish(reason)
 
@@ -255,7 +255,7 @@ class MonitoredClient:
         return self._client
 
     def _metered(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        from .usage import utility_usage
+        from ..usage import utility_usage
 
         messages = kwargs.get("messages", args[0] if args else None)
         with utility_usage.job_call(self._job, self._labels["model"], messages) as box:

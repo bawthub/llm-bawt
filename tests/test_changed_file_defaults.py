@@ -3,10 +3,10 @@
 # ruff: noqa: F811
 import pytest
 
-from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files.summary import turn_summary, uncommitted_summaries
 from tests.test_changed_files_store import store, _conversation, _trigger, _mod  # noqa: F401
 from tests.test_changed_file_decisions import decide
-from llm_bawt.service.changed_file_defaults import default_ignored
+from llm_bawt.service.changed_files.defaults import default_ignored
 
 
 @pytest.mark.parametrize("path", [

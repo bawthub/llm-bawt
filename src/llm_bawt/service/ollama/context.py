@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from .ollama_routes import _tagged
+from .routes import _tagged
 
 #: A cold load reads the whole model from disk.
 LOAD_TIMEOUT = 240.0

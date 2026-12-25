@@ -17,9 +17,9 @@ import uuid
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
-from .ollama_library import download_size
-from .ollama_pull import OllamaPullFailed, pull_lines
-from ..providers.ollama import OllamaAccessError, access_server
+from .library import download_size
+from .pull import OllamaPullFailed, pull_lines
+from ...providers.ollama import OllamaAccessError, access_server
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ class OllamaPulls:
             await self._save()
 
     def _open_store(self) -> Any:
-        from ..runtime_settings import RuntimeSettingsStore  # noqa: PLC0415
+        from ...runtime_settings import RuntimeSettingsStore  # noqa: PLC0415
 
         return RuntimeSettingsStore(self._service.config)
 

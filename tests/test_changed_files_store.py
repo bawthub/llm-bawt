@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import SQLModel, create_engine
 
-from llm_bawt.service.changed_file_summary import build_turn_summary, serialize_changed_file, trigger_summaries, turn_summary, uncommitted_summaries
-from llm_bawt.service import changed_files_store as cfs
-from llm_bawt.service.changed_files_store import (
+from llm_bawt.service.changed_files.summary import build_turn_summary, serialize_changed_file, trigger_summaries, turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files import store as cfs
+from llm_bawt.service.changed_files.store import (
     MAX_BYTES_PER_SIDE,
     MAX_FILES_PER_TURN,
     ChangedFileInput,
@@ -60,7 +60,7 @@ def store(tmp_path, monkeypatch):
                 PRIMARY KEY (bot_id, id)
             )
         """))
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
     monkeypatch.setattr(changed_file_summary, "reconcile_files", lambda files: None)
     s = ChangedFilesStore(engine)
     yield s
@@ -164,7 +164,7 @@ def test_metadata_only_secret_row_is_marked_sensitive(store):
 
 
 def test_sensitive_declared_alias_wins_over_ordinary_resolved_path():
-    from llm_bawt.service.changed_files_store import TurnChangedFile
+    from llm_bawt.service.changed_files.store import TurnChangedFile
 
     # .env symlink resolving to config/settings.txt: capture withheld content
     # because the declared name is sensitive; identity filled the target path.
@@ -437,7 +437,7 @@ def test_commit_requested_rejects_turn_from_other_session(store):
 
 
 def test_commit_evidence_reconciles_two_repositories_across_turns(store, monkeypatch):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="incident")
     for turn, repo, count in (("older-ui", "bawthub", 5), ("current-backend", "llm-bawt", 6)):
@@ -469,7 +469,7 @@ def test_commit_evidence_reconciles_two_repositories_across_turns(store, monkeyp
 
 
 def test_latest_snapshot_controls_action_scope_not_older_unverified_bytes(store, monkeypatch):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     for turn, after in (("old", "v1"), ("new", "v2")):

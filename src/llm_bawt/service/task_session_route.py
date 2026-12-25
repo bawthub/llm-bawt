@@ -224,7 +224,7 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
     """Load the delivery row and choose; None (keep the request's session) on any failure.
 
     A caller-pinned ``session_id`` always wins: a wake-up is routed when its
-    run is prepared (``prompt_delivery``), so its pinned thread is already
+    run is prepared (``scheduled_prompts.delivery``), so its pinned thread is already
     the routed one. Runs in a worker thread, never under a lock.
     """
     if engine is None or not delivery_id or pinned:

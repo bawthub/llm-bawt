@@ -12,9 +12,9 @@ from llm_bawt.bot_access.service import SERVICE_HEADER, open_service_capability
 
 from ..dependencies import get_profile_manager, get_service
 from ...delivery.prompt_capabilities import resolve_prompt_target
-from ..prompt_schedule_identity import CREATE_PURPOSE, create_invocation
-from ..prompt_schedule_management import PromptManagement
-from ..prompt_timing import PromptTiming, resolve_local
+from ..scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
+from ..scheduled_prompts.management import PromptManagement
+from ..scheduled_prompts.timing import PromptTiming, resolve_local
 
 async def publish_change(user, identifier):
     import logging

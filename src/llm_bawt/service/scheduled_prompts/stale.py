@@ -39,11 +39,11 @@ from typing import Any, Mapping
 
 from sqlalchemy import text
 
-from ..prompts.synced_defaults import shipped_body
-from ..working_memory.prompts import (
+from ...prompts.synced_defaults import shipped_body
+from ...working_memory.prompts import (
     ITEMS_PLACEHOLDER, SECTION_EMPTY_KEY, SECTION_KEY, SECTION_UNAVAILABLE_KEY,
 )
-from ..working_memory.render import SECTION_NAME
+from ...working_memory.render import SECTION_NAME
 
 logger = logging.getLogger(__name__)
 

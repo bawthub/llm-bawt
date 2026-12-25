@@ -113,7 +113,7 @@ def test_empty_completion_is_its_own_outcome(rig):
 def test_unconfigured_model_makes_no_call_and_no_row(rig, monkeypatch):
     _, rows = rig
     monkeypatch.setattr("llm_bawt.runtime_settings.resolve_job_model", lambda *_: None)
-    monkeypatch.setattr("llm_bawt.service.maintenance_health.record_unconfigured", lambda *_a, **_k: None)
+    monkeypatch.setattr("llm_bawt.service.health.maintenance.record_unconfigured", lambda *_a, **_k: None)
     with pytest.raises(HTTPException):
         llm.complete_utility(RawCompletionRequest(prompt="p"))
     assert rows == []
@@ -251,7 +251,7 @@ def _job(answer, model_def=None, job="image_captions"):
     """The monitored job client over a provider that answers with ``answer(client)``."""
     from types import SimpleNamespace
 
-    from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient
+    from llm_bawt.service.health.maintenance import MaintenanceHealth, MonitoredClient
     from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 
     client = SimpleNamespace(usage_observer=BackgroundSpendRecorder(

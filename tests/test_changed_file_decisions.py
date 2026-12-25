@@ -3,9 +3,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files.summary import turn_summary, uncommitted_summaries
 from tests.test_changed_files_store import store, _conversation, _trigger, _mod  # noqa: F401
-from llm_bawt.service.changed_file_decisions import (
+from llm_bawt.service.changed_files.decisions import (
     ChangedFileDecisionConflict, ChangedFileDecisionsStore,
 )
 

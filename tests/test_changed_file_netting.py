@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlmodel import Session, select
 
-from llm_bawt.service.changed_file_summary import turn_summary, uncommitted_summaries
-from llm_bawt.service.changed_files_store import TurnChangedFile
+from llm_bawt.service.changed_files.summary import turn_summary, uncommitted_summaries
+from llm_bawt.service.changed_files.store import TurnChangedFile
 from tests.test_changed_files_store import store, _conversation, _trigger, _mod  # noqa: F401
 
 
@@ -176,7 +176,7 @@ def test_resolved_workspace_identity_detects_foreign_path_alias(store):
 
 
 def test_canonical_aliases_net_only_with_same_workspace(store, monkeypatch):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     identity = {"identity_status": "resolved", "workspace_repo_id": "registered",
@@ -198,7 +198,7 @@ def test_canonical_aliases_net_only_with_same_workspace(store, monkeypatch):
 
 
 def test_committed_intermediate_snapshot_is_not_cancelled_by_later_revert(store, monkeypatch):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "committed", "A", "B")
@@ -213,7 +213,7 @@ def test_committed_intermediate_snapshot_is_not_cancelled_by_later_revert(store,
 @pytest.mark.parametrize("evidence_index", [0, 1])
 def test_partial_commit_evidence_cannot_split_a_paths_real_change(store, monkeypatch, evidence_index):
     """Descriptor caps/budgets may resolve only one row of the same raw path."""
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "first", "A", "B")
@@ -236,7 +236,7 @@ def test_partial_commit_evidence_cannot_split_a_paths_real_change(store, monkeyp
 
 @pytest.mark.parametrize("evidence_index", [0, 1])
 def test_partial_commit_evidence_still_nets_complete_revert(store, monkeypatch, evidence_index):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "first", "A", "B")
@@ -251,7 +251,7 @@ def test_partial_commit_evidence_still_nets_complete_revert(store, monkeypatch, 
 
 
 def test_commit_in_one_worktree_does_not_hide_dirty_edit_in_another(store, monkeypatch):
-    from llm_bawt.service import changed_file_summary
+    from llm_bawt.service.changed_files import summary as changed_file_summary
 
     _conversation(store, session_id="s")
     save(store, "older", "A", "B", path="/dev/.worktrees/.wt-repo-bot-TASK-1/file.txt")

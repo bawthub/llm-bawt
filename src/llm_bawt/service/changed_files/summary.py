@@ -11,8 +11,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from .changed_file_commits import pending_summary, reconcile_files
-from .changed_files_store import IDENTITY_FIELDS, ChangedFilesStore, TurnChangedFile
+from .commits import pending_summary, reconcile_files
+from .store import IDENTITY_FIELDS, ChangedFilesStore, TurnChangedFile
 
 _WORKTREE_SEGMENT = re.compile(r"/\.worktrees/([^/]+)/")
 
@@ -22,8 +22,8 @@ Chain = list[TurnChangedFile]
 def serialize_changed_file(row: TurnChangedFile) -> dict[str, Any]:
     """Metadata-only shape for one changed file. No bytes; the client fetches
     content lazily by (turn_id, repo_key, path)."""
-    from .changed_file_decisions import snapshot_version
-    from .changed_file_defaults import default_ignored
+    from .decisions import snapshot_version
+    from .defaults import default_ignored
     from agent_bridge.sensitive_paths import is_sensitive_path
 
     version = snapshot_version(row)

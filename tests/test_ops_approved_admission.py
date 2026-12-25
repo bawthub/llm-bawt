@@ -29,7 +29,7 @@ from llm_bawt.ops.models import JOB_FAILED
 from llm_bawt.ops.reconciler import OpsReconciler
 from llm_bawt.ops.service import OpsService
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.service.health_checks import (
+from llm_bawt.service.health.checks import (
     DEGRADED, DOWN, OK, check_mcp_tool_registry, check_ops_admission,
 )
 from tests.approval_tables import approval_store
@@ -268,7 +268,7 @@ def test_admission_health_without_a_store_is_down():
 
 
 def test_tool_registry_health(monkeypatch):
-    from llm_bawt.service import health_checks
+    from llm_bawt.service.health import checks as health_checks
 
     monkeypatch.setattr(health_checks, "tools_registration_complete", lambda: False)
     assert check_mcp_tool_registry()["status"] == DEGRADED

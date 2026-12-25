@@ -365,7 +365,7 @@ def test_recall_task_source_sends_bearer(bawthub):
 
 
 def test_changed_file_commit_evidence_sends_bearer(bawthub):
-    from llm_bawt.service.changed_file_commits import reconcile_files
+    from llm_bawt.service.changed_files.commits import reconcile_files
 
     reconcile_files([{"path": "repo/file", "in_repo": True}])
     _assert_bearer(bawthub)

@@ -9,8 +9,9 @@
 lines as code moves; never add one. Put what both sides need in a lower package.
 Imports inside functions count; imports for type checking don't.
 
-``root_modules.txt`` lists the modules that sit loose in the package root. A new
-module goes into the package that owns its job, not the root.
+``loose_modules.txt`` lists the modules that sit loose in the package root or in
+``service``. A new module goes into the package that owns its job; when none
+does, start one, such as ``service/health``.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import llm_bawt
 
 ROOT = Path(llm_bawt.__file__).parent
 KNOWN = Path(__file__).with_name("module_boundaries.txt")
-LOOSE = Path(__file__).with_name("root_modules.txt")
+LOOSE = Path(__file__).with_name("loose_modules.txt")
 BOTTOM = {"utils", "shared"}
 STARTUP = {"service.api", "service.embedded_mcp"}
 
@@ -86,11 +87,12 @@ def _listed(path: Path) -> set[str]:
     return {line for line in path.read_text().splitlines() if line and not line.startswith("#")}
 
 
-def test_no_new_module_sits_in_the_package_root():
-    found = {path.stem for path in ROOT.glob("*.py")} - {"__init__"}
+def test_no_new_module_sits_loose():
+    found = {f"{prefix}{path.stem}" for folder, prefix in ((ROOT, ""), (ROOT / "service", "service."))
+             for path in folder.glob("*.py") if path.stem != "__init__"}
     known = _listed(LOOSE)
     assert not sorted(found - known), "put it in the package that owns its job"
-    assert not sorted(known - found), f"no longer in the root: remove from {LOOSE.name}"
+    assert not sorted(known - found), f"moved or deleted: remove from {LOOSE.name}"
 
 
 def test_no_new_import_crosses_a_boundary():

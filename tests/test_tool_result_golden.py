@@ -344,7 +344,7 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
     """The prompt-schedule route's reply: the real ``schedule_view`` of the saved row."""
-    from llm_bawt.service.prompt_schedule_management import schedule_view
+    from llm_bawt.service.scheduled_prompts.management import schedule_view
 
     job = SimpleNamespace(id="schedule-1", bot_id=body["bot_id"], enabled=True,
                           next_run_at=datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc))

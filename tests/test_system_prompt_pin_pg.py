@@ -677,7 +677,7 @@ def test_a_corrupt_pinned_selection_fails_the_turn(rig):
 
 # -- TASK-1771: stale pinned prompt marker ------------------------------------
 
-from llm_bawt.service.prompt_stale import STALE_KEY  # noqa: E402
+from llm_bawt.service.scheduled_prompts.stale import STALE_KEY  # noqa: E402
 
 V1 = "intro\n## Rules\nnever release\n## Skill: git\nworktrees\n"
 V2 = V1.replace("never release", "release via ops cards")
@@ -742,7 +742,7 @@ def test_unverified_fallback_keeps_stale_until_a_real_boundary(rig):
 @pytest.mark.parametrize("wrapped", [True, False])
 def test_memory_churn_keeps_bytes_and_does_not_restart_instruction_settle_clock(rig, monkeypatch, pin_kind, wrapped):
     legacy = pin_kind != "managed"
-    from llm_bawt.service import prompt_stale
+    from llm_bawt.service.scheduled_prompts import stale as prompt_stale
     from llm_bawt.prompts.synced_defaults import shipped_body
 
     DEFAULT_SECTION = shipped_body("agents.working_memory.section")
@@ -804,7 +804,7 @@ def test_memory_churn_keeps_bytes_and_does_not_restart_instruction_settle_clock(
 
 
 def test_bookkeeping_failure_leaves_the_kept_decision_intact(rig, monkeypatch):
-    from llm_bawt.service import prompt_stale
+    from llm_bawt.service.scheduled_prompts import stale as prompt_stale
 
     rig.resolve(rig.add_turn(), V1, cold=True)
 

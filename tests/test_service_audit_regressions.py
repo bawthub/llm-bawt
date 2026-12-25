@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.health_checks import DEGRADED, DOWN, check_ops_queue
+from llm_bawt.service.health.checks import DEGRADED, DOWN, check_ops_queue
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.service.tasks import Task, TaskType

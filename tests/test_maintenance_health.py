@@ -8,8 +8,8 @@ import httpx
 import openai
 import pytest
 
-from llm_bawt.service import maintenance_health as mh
-from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient, classify_failure
+from llm_bawt.service.health import maintenance as mh
+from llm_bawt.service.health.maintenance import MaintenanceHealth, MonitoredClient, classify_failure
 from llm_bawt.utils.provider_errors import ProviderError
 
 

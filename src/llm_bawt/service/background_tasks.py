@@ -115,7 +115,7 @@ class BackgroundTasksMixin:
             or resolve_job_model(self.config, "maintenance_model")
         )
         if not requested_model:
-            from .maintenance_health import record_unconfigured
+            from .health.maintenance import record_unconfigured
             record_unconfigured("profile_maintenance", "maintenance_model", fallback=False)
             return {"error": "No model configured for profile maintenance"}
 

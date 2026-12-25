@@ -27,12 +27,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from ..mcp_server.registry import tools_registration_complete
-from ..ops.approved_admission import ADMISSION_WINDOW_SECONDS
-from .http_errors import client_error_text
-from ..redis_clients import connect
-from ..utils.background_loops import check_loops
-from ..utils.health_status import DEGRADED, DOWN, OK, health_check
+from ...mcp_server.registry import tools_registration_complete
+from ...ops.approved_admission import ADMISSION_WINDOW_SECONDS
+from ..http_errors import client_error_text
+from ...redis_clients import connect
+from ...utils.background_loops import check_loops
+from ...utils.health_status import DEGRADED, DOWN, OK, health_check
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ def check_ops_executors(ops) -> list[dict]:
     """Executor readiness as the process that runs them reports it: the ops
     service, for the app's admission-only OpsService (TASK-1169 S3c). When
     that process can't be asked, one ``ops.control`` row says so."""
-    from ..ops.service import OpsDispatchError
+    from ...ops.service import OpsDispatchError
 
     try:
         readiness = ops.executor_readiness()
@@ -105,7 +105,7 @@ def _age_seconds(ts: datetime | None, now: datetime) -> float | None:
 def _operation_cap(store, job) -> tuple[int, int] | None:
     """(running, cap) when the job's operation is at its own max_concurrent,
     by the same rule that refuses the claim, else None."""
-    from ..ops.store import slot_cap, slot_holders
+    from ...ops.store import slot_cap, slot_holders
 
     try:
         snapshot = json.loads(job.invocation_snapshot_json or "{}")
@@ -129,7 +129,7 @@ def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operat
 
     Jobs of one operation with the same problem share one line.
     """
-    from ..ops.models import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, JOB_RUNNING
+    from ...ops.models import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, JOB_RUNNING
 
     if store.engine is None:
         return health_check("ops.queue", DOWN, "ops store database unavailable")
@@ -207,8 +207,8 @@ PROMPT_DRIFT_STALE_SECONDS = 48 * 3600
 
 def check_prompt_sync(config: Any, now: datetime | None = None) -> dict:
     """Managed default lag only; intentional tenant overrides are not failures."""
-    from ..prompts.registry import PromptResolver
-    from ..prompts.sync import is_following
+    from ...prompts.registry import PromptResolver
+    from ...prompts.sync import is_following
 
     resolver = PromptResolver(config)
     if resolver.store.engine is None:
@@ -331,8 +331,8 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
     on a single in-flight worker so a hung mount reports down without
     stalling the health response or piling up blocked threads.
     """
-    from ..media.object_store import _env_backend_kind, _env_bool
-    from ..media.store import resolve_media_root
+    from ...media.object_store import _env_backend_kind, _env_bool
+    from ...media.store import resolve_media_root
 
     if root is None:
         if _env_backend_kind() != "fs" and not _env_bool("LLM_BAWT_S3_FALLBACK_FS"):
@@ -342,13 +342,13 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
 
 
 def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
-    from .runtime_health import RuntimeHealthChecks
+    from .runtime import RuntimeHealthChecks
 
     checks = [
         check_database(ops_store.engine),
         check_redis(getattr(config, "REDIS_URL", "") or ""),
     ]
-    from .bridge_gate import bridge_gates
+    from ..bridge_gate import bridge_gates
 
     probes = [
         ("ops.executors", lambda: check_ops_executors(ops_service)),

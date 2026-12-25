@@ -7,8 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, StrictBool, field_validator
 
-from ..inspection_admission import WebInspectionAdmission
-from .schemas_status import SERVICE_VERSION
+from ...inspection_admission import WebInspectionAdmission
+from .status import SERVICE_VERSION
 
 # =============================================================================
 # OpenAI-Compatible Schemas
@@ -885,7 +885,7 @@ class PromptTemplateSeedResponse(BaseModel):
 
 # TASK-557: model/bot-catalog + history/memory schema domains were split
 # into sibling modules. Re-imported here so `from ..schemas import X` is unchanged.
-from .schemas_tasks import (  # noqa: E402,F401
+from .tasks import (  # noqa: E402,F401
     TaskSubmitRequest,
     TaskSubmitResponse,
     TaskStatusResponse,
@@ -896,7 +896,7 @@ from .schemas_tasks import (  # noqa: E402,F401
     JobRunInfo,
     JobRunsResponse,
 )
-from .schemas_status import (  # noqa: E402,F401
+from .status import (  # noqa: E402,F401
     ServiceInfoSchema,
     MemoryInfoSchema,
     ModelStatusInfoSchema,
@@ -907,7 +907,7 @@ from .schemas_status import (  # noqa: E402,F401
     SystemStatusResponse,
     HealthResponse,
 )
-from .schemas_models import (  # noqa: E402,F401
+from .models import (  # noqa: E402,F401
     ModelPricing,
     ModelInfo,
     ModelsResponse,
@@ -915,7 +915,7 @@ from .schemas_models import (  # noqa: E402,F401
     ModelSwitchResponse,
     ModelDetail,
 )
-from .schemas_history_memory import (  # noqa: E402,F401
+from .history_memory import (  # noqa: E402,F401
     HistoryMessage,
     HistoryDream,
     HistoryResponse,
@@ -935,7 +935,7 @@ from .schemas_history_memory import (  # noqa: E402,F401
     ListSummariesResponse,
     DeleteSummaryResponse,
 )
-from .schemas_bots import (  # noqa: E402,F401
+from .bots import (  # noqa: E402,F401
     BotKind,
     BotInfo,
     BotsResponse,

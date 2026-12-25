@@ -132,7 +132,7 @@ def reachability_loop(config: Any, stop: threading.Event) -> None:
     While Ollama is up, each tick also settles any saved context window the
     server can now report (TASK-3734); with none pending that is one DB read.
     """
-    from ..service.ollama_routes import settle_windows  # noqa: PLC0415 — import cycle
+    from ..service.ollama.routes import settle_windows  # noqa: PLC0415 — import cycle
     from . import llama_server  # noqa: PLC0415 — import cycle
 
     while not stop.is_set():

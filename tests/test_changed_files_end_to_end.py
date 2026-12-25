@@ -6,13 +6,13 @@ import pytest
 from sqlmodel import SQLModel, create_engine
 
 from agent_bridge.changed_files import ToolChangedFileCapture
-from llm_bawt.service.changed_file_summary import _net_zero_chain, turn_summary
-from llm_bawt.service.changed_files_store import (
+from llm_bawt.service.changed_files.summary import _net_zero_chain, turn_summary
+from llm_bawt.service.changed_files.store import (
     TurnChangedFile,
     TurnDiffPayloadRecord,
     reset_diff_blob_backend,
 )
-from llm_bawt.service.changed_file_identity import WorkspaceIdentityResolver
+from llm_bawt.service.changed_files.identity import WorkspaceIdentityResolver
 from llm_bawt.service.tool_changed_files import ToolChangedFilesCoordinator
 
 

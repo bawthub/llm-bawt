@@ -1,6 +1,6 @@
 # Backup maintenance model (TASK-1704 slice B) — DESIGN
 
-Status: draft for DESIGN review. Builds on slice A (`service/maintenance_health.py`:
+Status: draft for DESIGN review. Builds on slice A (`service/health/maintenance.py`:
 `classify_failure`, `MonitoredClient`, `MaintenanceHealth`). Replaces the dropped
 credential-chain draft (`PROVIDER_CREDENTIAL_FAILOVER.md`, deleted, never committed).
 

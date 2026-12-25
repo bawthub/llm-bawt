@@ -14,7 +14,7 @@ from .dependencies import (
 from .embedded_mcp import ensure_mcp_server
 from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
-from .schemas_status import SERVICE_VERSION
+from .schemas.status import SERVICE_VERSION
 from ..utils.background_loops import LoopHealth, start_loop, stop_loops
 
 log = get_service_logger(__name__)
@@ -147,7 +147,7 @@ async def lifespan(app):
         raise RuntimeError("Normalized model catalog database unavailable")
     catalog_result = ensure_model_catalog(model_engine)
     log.info("normalized model catalog ready: %s", catalog_result)
-    from .ollama_routes import sync_routes
+    from .ollama.routes import sync_routes
     try:
         log.info("ollama routes: %s", sync_routes(model_engine))
     except Exception:  # rolled back whole: the saved routes still work as they were
@@ -216,7 +216,7 @@ async def lifespan(app):
         pm = get_profile_manager(config)
         init_default_jobs(pm.engine, config)
 
-        from .prompt_delivery import PromptDeliveryWorker
+        from .scheduled_prompts.delivery import PromptDeliveryWorker
         prompt_worker = PromptDeliveryWorker(pm.engine, service)
         scheduler = JobScheduler(
             engine=pm.engine,
@@ -330,7 +330,7 @@ async def lifespan(app):
     from ..media.captioner import run_captioner
     start_loop("image-captioner", run_captioner(service))
     # TASK-3733: Ollama downloads run here, and unfinished ones resume.
-    from .ollama_pulls import OllamaPulls
+    from .ollama.pulls import OllamaPulls
     service._ollama_pulls = OllamaPulls(service)
     await service._ollama_pulls.resume()
     from .routes.media import resume_generations

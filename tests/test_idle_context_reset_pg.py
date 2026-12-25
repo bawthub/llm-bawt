@@ -348,7 +348,7 @@ def _stale_intent(rig, parameters):
 
 
 def _set(rig, *, usage=None, stale=None):
-    from llm_bawt.service.prompt_stale import STALE_KEY
+    from llm_bawt.service.scheduled_prompts.stale import STALE_KEY
 
     with rig.engine.begin() as conn:
         if usage is not None:

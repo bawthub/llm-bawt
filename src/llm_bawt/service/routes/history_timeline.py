@@ -34,7 +34,7 @@ from .history_timeline_summaries import MAX_SUMMARY_EXCERPTS, stored_summary_row
 from ..dependencies import get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ..schemas_history_timeline import (
+from ..schemas.history_timeline import (
     TimelineAnchor,
     TimelineAnchorsRequest,
     TimelineAnchorsResponse,

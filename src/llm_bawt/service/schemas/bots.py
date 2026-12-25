@@ -208,7 +208,7 @@ class BotProfilePatchRequest(BaseModel):
     @field_validator("expected_fields")
     @classmethod
     def _expected_fields_known(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        from ..bot_profile_changes import AUDITED_FIELDS
+        from ...bot_profile_changes import AUDITED_FIELDS
 
         if value is None:
             raise ValueError("expected_fields must be an object; omit it for an unconditional write")

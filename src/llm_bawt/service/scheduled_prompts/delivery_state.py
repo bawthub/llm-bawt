@@ -4,11 +4,11 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from ..message_authorship import AuthorReference
-from ..utils.commit_wake import notify_in_transaction
-from .prompt_schedule_models import NONTERMINAL
-from .prompt_schedule_store import db_utc
-from .scheduler import JobStatus
+from ...message_authorship import AuthorReference
+from ...utils.commit_wake import notify_in_transaction
+from .models import NONTERMINAL
+from .store import db_utc
+from ..scheduler import JobStatus
 
 
 def schedule_author(snapshot: dict) -> AuthorReference:

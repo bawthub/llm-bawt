@@ -188,7 +188,7 @@ class BotLiveStateReader:
     @staticmethod
     def _sessions(conn, slugs: list[str]) -> Mapping[str, Any]:
         from .bot_session_state import BotSessionState
-        from .service.prompt_stale import STALE_KEY, public_view
+        from .service.scheduled_prompts.stale import STALE_KEY, public_view
 
         resolved = BotSessionState.resolve_many(conn, bot_ids=slugs)
         sessions: dict[str, Any] = {}

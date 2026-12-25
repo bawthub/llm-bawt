@@ -6,9 +6,9 @@ import logging
 from typing import Any
 
 from agent_bridge.changed_files import is_file_modifying_tool
-from .changed_file_identity import WorkspaceIdentityResolver
-from .changed_file_summary import turn_summary
-from .changed_files_store import ChangedFileInput, ChangedFilesStore, decode_file_changes
+from .changed_files.identity import WorkspaceIdentityResolver
+from .changed_files.summary import turn_summary
+from .changed_files.store import ChangedFileInput, ChangedFilesStore, decode_file_changes
 
 logger = logging.getLogger(__name__)
 

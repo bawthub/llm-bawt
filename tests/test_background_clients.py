@@ -17,7 +17,7 @@ from llm_bawt.model_catalog import (
 )
 from llm_bawt.models.message import Message
 from llm_bawt.service import background_clients as bc
-from llm_bawt.service import maintenance_health as mh
+from llm_bawt.service.health import maintenance as mh
 
 # (access path key, vendor, protocol, auth, engine_kind, base_url)
 PATHS = [

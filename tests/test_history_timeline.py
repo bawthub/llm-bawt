@@ -405,7 +405,7 @@ def test_timeline_rows_empty_before_new_bot_partition_exists():
 
 def test_timeline_summary_schema_defaults_and_cap():
     from pydantic import ValidationError
-    from llm_bawt.service.schemas_history_timeline import TimelinePromptsResponse, TimelineStoredSummary
+    from llm_bawt.service.schemas.history_timeline import TimelinePromptsResponse, TimelineStoredSummary
 
     response = TimelinePromptsResponse(bot_id="b", user_id="u", date=None,
         session_id="s", tz="UTC", prompts=[], truncated=False)

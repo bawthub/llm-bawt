@@ -3,8 +3,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.service.prompt_retention import prune_prompt_runs
-from llm_bawt.service.prompt_schedule_models import PromptOccurrence
+from llm_bawt.service.scheduled_prompts.retention import prune_prompt_runs
+from llm_bawt.service.scheduled_prompts.models import PromptOccurrence
 from llm_bawt.service.scheduler import JobRun, JobType, ScheduledJob
 from tests.scheduler_tables import create_scheduler_tables
 

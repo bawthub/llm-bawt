@@ -9,8 +9,8 @@ import threading
 import pytest
 
 from llm_bawt.media import store as media_store
-from llm_bawt.service import health_checks
-from llm_bawt.service.health_checks import DOWN, OK, check_media_root
+from llm_bawt.service.health import checks as health_checks
+from llm_bawt.service.health.checks import DOWN, OK, check_media_root
 
 
 class _Clock:

@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from sqlalchemy import text
 
-from ..providers.ollama import (
+from ...providers.ollama import (
     ACCESS_PATH_KEY,
     AGENT_ACCESS_PATH_KEY,
     OllamaUrlError,
@@ -246,9 +246,9 @@ def settle_windows(config: Any) -> int:
     Covers models never checked (saved before this existed) and estimates whose
     model is loaded. Only reads from the server, and only when a row needs it.
     """
-    from .dependencies import get_model_catalog_engine
-    from .maintenance_default import _reload_catalog
-    from ..providers.ollama import access_server
+    from ..dependencies import get_model_catalog_engine
+    from ..maintenance_default import _reload_catalog
+    from ...providers.ollama import access_server
 
     engine = get_model_catalog_engine(config)
     if engine is None:

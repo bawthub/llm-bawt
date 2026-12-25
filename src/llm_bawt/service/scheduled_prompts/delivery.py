@@ -11,21 +11,21 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from ..bot_types import NATIVE_TURN
-from ..delivery.store import DeliveryRecord
-from ..delivery.notice import send_system_notice
-from ..delivery.settle import CANCELLED, QUEUED, settle
-from ..delivery.ledger import scheduler_sender_id
-from ..delivery.prompt_capabilities import (
+from ...bot_types import NATIVE_TURN
+from ...delivery.store import DeliveryRecord
+from ...delivery.notice import send_system_notice
+from ...delivery.settle import CANCELLED, QUEUED, settle
+from ...delivery.ledger import scheduler_sender_id
+from ...delivery.prompt_capabilities import (
     CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target,
 )
-from .prompt_delivery_state import gate_reason, receipt, schedule_author, transition
-from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
-from .prompt_schedule_store import PromptScheduleStore
-from .reminder_alert import ReminderAlerts
-from .scheduler import ScheduledJob, JobRun
-from .wakeup_failure import FAILED_STATES, failed_notice, recipients
-from ..task_chain.wakeup_staleness import skipped_notice, wakeup_stale_reason
+from .delivery_state import gate_reason, receipt, schedule_author, transition
+from .models import NONTERMINAL, PromptOccurrence, PromptSchedule
+from .store import PromptScheduleStore
+from ..reminder_alert import ReminderAlerts
+from ..scheduler import ScheduledJob, JobRun
+from ..wakeup_failure import FAILED_STATES, failed_notice, recipients
+from ...task_chain.wakeup_staleness import skipped_notice, wakeup_stale_reason
 
 logger = logging.getLogger(__name__)
 # TASK-3261: snapshot["card_session"] for a card wake-up left unpinned to run
@@ -85,7 +85,7 @@ class PromptDeliveryWorker:
         records = []
         self._notices = []
         if self._last_retention is None or (now - self._last_retention).total_seconds() >= 3600:
-            from .prompt_retention import prune_prompt_runs
+            from .retention import prune_prompt_runs
             prune_prompt_runs(self.engine, now)
             self._last_retention = now
         for run_id in self._reconcile_page():
@@ -128,12 +128,12 @@ class PromptDeliveryWorker:
         # Dispatch takes target -> job -> delivery; this transaction now takes
         # target before the job row and shares its connection with enqueue.
         with Session(self.engine) as session, session.begin():
-            from ..utils.bot_lock import lock_target
+            from ...utils.bot_lock import lock_target
 
             # claim_next takes target -> schedule row. Match that order before
             # _rows locks the schedule; enqueue joins this same transaction.
             lock_target(session.connection(), snapshot["bot_id"])
-            from ..delivery.system_gate_admission import schedule_held
+            from ...delivery.system_gate_admission import schedule_held
 
             if schedule_held(session.connection(), snapshot["bot_id"]):
                 # A live system gate: a held no-op. The occurrence stays pending
@@ -154,7 +154,7 @@ class PromptDeliveryWorker:
                 record = self._locked_delivery(session, found)
             else:
                 if snapshot.get("target_mode") == "auto":
-                    from ..route_dispatch_gate import route_opted_in
+                    from ...route_dispatch_gate import route_opted_in
 
                     if (not route_opted_in(session.connection(), snapshot["owner_user_id"], snapshot["bot_id"])
                             or rows[2].snapshot_json.get("bot_id") != snapshot["bot_id"]):
@@ -276,7 +276,7 @@ class PromptDeliveryWorker:
     @staticmethod
     def _card_aliases(conn, task) -> list[str] | None:
         try:
-            from .task_session_route import resolve_aliases
+            from ..task_session_route import resolve_aliases
 
             return resolve_aliases(conn, task)
         except Exception:
@@ -285,7 +285,7 @@ class PromptDeliveryWorker:
 
     def _compact_threshold(self, model) -> int:
         """The bound model's compact threshold, else the global setting (as core.py)."""
-        from ..runtime_setting_resolution import resolve_global_runtime_setting
+        from ...runtime_setting_resolution import resolve_global_runtime_setting
 
         config = getattr(self.service, "config", None)
         value = None
@@ -314,8 +314,8 @@ class PromptDeliveryWorker:
         if not snapshot.get("model"):
             return CARD_CURRENT
         try:
-            from ..runtime_setting_resolution import resolve_global_runtime_setting
-            from .task_session_route import Delivery, choose, model_key
+            from ...runtime_setting_resolution import resolve_global_runtime_setting
+            from ..task_session_route import Delivery, choose, model_key
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
@@ -368,14 +368,14 @@ class PromptDeliveryWorker:
 
     @_notifies_after_commit
     def _prepare(self, run_id, now, stale=None):
-        from ..memory.postgresql_short_term import PostgreSQLShortTermManager
+        from ...memory.postgresql_short_term import PostgreSQLShortTermManager
 
         with Session(self.engine) as session, session.begin():
             preflight = session.exec(select(PromptOccurrence.snapshot_json).where(
                 PromptOccurrence.run_id == run_id,
             )).first()
             if preflight and preflight.get("target_mode") == "auto":
-                from .message_routing import lock_routing_pool
+                from ..message_routing import lock_routing_pool
 
                 lock_routing_pool(session.connection(), preflight["owner_user_id"])
             rows = self._rows(session, run_id)
@@ -390,7 +390,7 @@ class PromptDeliveryWorker:
             # retry. The snapshot is the owner-scoped, durable selected identity;
             # different occurrences may resolve to different bots.
             if snapshot.get("target_mode") == "auto" and occurrence.enqueue_attempts == 0:
-                from .message_routing import MessageRouter, RouteRequest
+                from ..message_routing import MessageRouter, RouteRequest
 
                 preview = MessageRouter(self.service).preview(RouteRequest(
                     user_id=snapshot["owner_user_id"],
@@ -440,7 +440,7 @@ class PromptDeliveryWorker:
                     scope = (f"occurrence:{run_id}" if snapshot["clear_context"] else
                              f"schedule:{job.id}:bot:{snapshot['bot_id']}:owner:{snapshot['owner_user_id']}"
                              + (f":model:{model}" if snapshot.get("target_mode") == "auto" else ""))
-                    from ..utils.bot_lock import lock_target
+                    from ...utils.bot_lock import lock_target
 
                     # Both card names are fetched before the target lock.
                     aliases = (None if occurrence.session_id or not snapshot.get("task_id")
@@ -586,7 +586,7 @@ class PromptDeliveryWorker:
                     state, error = reason
                     record = self._locked_delivery(session, record.id)
             if state not in NONTERMINAL:
-                from .scheduled_run_notice import completion_notice
+                from ..scheduled_run_notice import completion_notice
 
                 try:
                     occurrence.main_notice_json = completion_notice(

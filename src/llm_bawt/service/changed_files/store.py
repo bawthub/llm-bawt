@@ -41,10 +41,10 @@ from sqlalchemy import (
 )
 from sqlmodel import Field, SQLModel, Session, select
 from agent_bridge.changed_files import MAX_BYTES_PER_SIDE, MAX_FILES_PER_TURN
-from ..utils.bot_partition import sanitize_table_name
+from ...utils.bot_partition import sanitize_table_name
 
 if TYPE_CHECKING:
-    from ..media.object_store import BlobBackend
+    from ...media.object_store import BlobBackend
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def _get_diff_blob_backend() -> "BlobBackend | None":
         return _DIFF_BLOB_BACKEND
     _DIFF_BLOB_RESOLVED = True
     try:
-        from ..media.object_store import get_blob_backend
+        from ...media.object_store import get_blob_backend
 
         fs_root = Path(
             os.environ.get("LLM_BAWT_DIFFBLOBS_FS_ROOT", DEFAULT_DIFFBLOBS_FS_ROOT)
@@ -428,7 +428,7 @@ class ChangedFilesStore:
                         json.dumps(combined_sources) if combined_sources else None
                     )
                     if row.ignored_version or row.restored_version:
-                        from .changed_file_decisions import snapshot_version
+                        from .decisions import snapshot_version
                         version = snapshot_version(row)
                         if version != row.ignored_version:
                             row.ignored_version = None

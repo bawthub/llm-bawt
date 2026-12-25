@@ -234,7 +234,7 @@ def test_health_recovers_after_a_transient_append_failure(monkeypatch):
     """TASK-2684: one failed append degrades system.events only until appends succeed again."""
     from types import SimpleNamespace
 
-    from llm_bawt.service.health_checks import DEGRADED, OK, check_system_events
+    from llm_bawt.service.health.checks import DEGRADED, OK, check_system_events
 
     monkeypatch.setattr(SystemEventEmitter, "failed_appends", 0)
     monkeypatch.setattr(SystemEventEmitter, "failed_appends_at_last_success", 0)

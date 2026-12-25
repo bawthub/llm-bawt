@@ -9,7 +9,8 @@ from sqlalchemy import text
 
 from llm_bawt.memory import model_catalog_migration as catalog
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service import dependencies, maintenance_default, ollama_routes
+from llm_bawt.service import dependencies, maintenance_default
+from llm_bawt.service.ollama import routes as ollama_routes
 from llm_bawt.providers import ollama
 from llm_bawt.service.routes import model_catalog as routes
 

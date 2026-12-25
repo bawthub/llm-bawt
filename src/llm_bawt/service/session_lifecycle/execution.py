@@ -414,7 +414,7 @@ class NewSessionExecution:
         from ..history_seed import build_context_seed, maybe_build_session_seed
 
         if prompt_record:
-            from ..prompt_execution import build_prompt_seed
+            from ..scheduled_prompts.execution import build_prompt_seed
 
             seed = build_prompt_seed(service, llm_bawt, thread_binding)
         elif plan and plan.continuity is Continuity.RETAIN:

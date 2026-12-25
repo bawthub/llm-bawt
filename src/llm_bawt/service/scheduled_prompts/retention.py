@@ -4,8 +4,8 @@ from datetime import timedelta
 from sqlalchemy import exists, func
 from sqlmodel import Session, select
 
-from .prompt_schedule_models import PromptOccurrence
-from .scheduler import JobRun
+from .models import PromptOccurrence
+from ..scheduler import JobRun
 
 
 def prune_prompt_runs(engine, now, limit=100):

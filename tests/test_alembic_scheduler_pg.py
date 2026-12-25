@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service import scheduler
-from llm_bawt.service.prompt_schedule_management import schedule_identifier, wakeup_create_key
+from llm_bawt.service.scheduled_prompts.management import schedule_identifier, wakeup_create_key
 from llm_bawt.service.scheduler import JobStatus, JobType
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
