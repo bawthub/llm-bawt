@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, StrictBool, field_validator
 
+from ...calls.handover import CallHandover
 from ...inspection_admission import WebInspectionAdmission
 from .status import SERVICE_VERSION
 
@@ -64,14 +65,6 @@ class McpToolResultContinuation(BaseModel):
     tool_name: str
     result: Any
     is_error: bool = False
-
-
-class CallHandover(BaseModel):
-    """What an opened call-handover ticket says (TASK-4241)."""
-
-    opening: bool  # the app wrote this message; the caller hasn't spoken yet
-    from_name: str | None = None
-    note: str | None = None
 
 
 class ChatCompletionRequest(BaseModel):

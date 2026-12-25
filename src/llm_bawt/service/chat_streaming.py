@@ -125,7 +125,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         bot_id = request.bot_id or self._default_bot
         user_id = await request_user_id(self.config, request.user)
-        from ..call_handover import handover_author
+        from ..calls.handover import handover_author
         from ..message_authorship import AuthorReference
         # An opening's delivery row is the user's, like any call turn; the message isn't.
         user_author = (handover_author(getattr(request, "call_handover", None)) or inter_bot_author
@@ -246,7 +246,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-252: request-local explicit-thread binding (None = continuous).
         thread_binding: dict | None = None
         if is_agent_backend:
-            from .turn_early_reads import start_early_reads
+            from ..working_memory.early_reads import start_early_reads
 
             start_early_reads(self._turn_log_store.engine, bot_id=bot_id, user_id=user_id)
             bc = getattr(llm_bawt.bot, "agent_backend_config", None) or {}
@@ -358,7 +358,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:
             from ..sessions.turn_task_attribution import stamp_turn_task
-            from .turn_early_reads import in_background
+            from ..working_memory.early_reads import in_background
 
             # Accounting only: the reply never waits for it.
             in_background(stamp_turn_task(

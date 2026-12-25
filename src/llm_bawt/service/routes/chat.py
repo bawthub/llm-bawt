@@ -805,7 +805,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     _reject_unknown_bot(service, request)
 
     if request.call_handover_ticket:
-        from ...call_handover import apply_ticket
+        from ...calls.handover import apply_ticket
         from ..dependencies import get_effective_bot_id
 
         if not apply_ticket(request, bot_id=get_effective_bot_id(request.bot_id),

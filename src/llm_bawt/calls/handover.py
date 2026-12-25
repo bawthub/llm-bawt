@@ -23,8 +23,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from pydantic import BaseModel
 
-from .message_authorship import CALL_HANDOVER_AUTHOR_ID, AuthorReference
+from ..message_authorship import CALL_HANDOVER_AUTHOR_ID, AuthorReference
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,14 @@ TICKET_SECONDS = 15 * 60
 MAX_NOTE = 400
 OPENING_KEY = "chat.call_opening"
 NOTE_KEY = "chat.call_handover"
+
+
+class CallHandover(BaseModel):
+    """What an opened call-handover ticket says (TASK-4241)."""
+
+    opening: bool  # the app wrote this message; the caller hasn't spoken yet
+    from_name: str | None = None
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -45,7 +54,7 @@ class HandoverTicket:
         return HandoverTicket(self.to_bot, self.user_id)
 
     def mint(self) -> str:
-        from .providers.crypto import _get_fernet
+        from ..providers.crypto import _get_fernet
 
         payload = {"purpose": "call-handover", "to_bot": self.to_bot, "user_id": self.user_id,
                    "from_name": self.from_name, "note": self.note}
@@ -54,7 +63,7 @@ class HandoverTicket:
     @classmethod
     def open(cls, token: str, *, to_bot: str, user_id: str) -> "HandoverTicket | None":
         """The ticket, or None unless it is ours, fresh and for this bot and user."""
-        from .providers.crypto import _get_fernet
+        from ..providers.crypto import _get_fernet
 
         try:
             payload = json.loads(_get_fernet().decrypt(token.encode("ascii"), ttl=TICKET_SECONDS))
@@ -99,7 +108,7 @@ def turn_messages(engine: Any, bot_id: str, trigger: str) -> list[str]:
     """The message that started a turn, then any the user sent into it."""
     from sqlalchemy import text
 
-    from .utils.bot_partition import sanitize_table_name
+    from ..utils.bot_partition import sanitize_table_name
 
     with engine.connect() as conn:
         rows = conn.execute(text(
@@ -118,8 +127,6 @@ def opening_text(ticket: HandoverTicket) -> str:
 
 def apply_ticket(request: Any, *, bot_id: str, user_id: str) -> bool:
     """Open the request's ticket onto it. False if a blank message has no valid one."""
-    from .service.schemas import CallHandover
-
     token, request.call_handover_ticket = request.call_handover_ticket, None
     if not token:
         return True
@@ -154,7 +161,7 @@ def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | 
     """
     if not handover:
         return suffix
-    from .prompts.text import prompt_text
+    from ..prompts.text import prompt_text
 
     if _field(handover, "opening"):
         note = prompt_text(OPENING_KEY, bot_id)

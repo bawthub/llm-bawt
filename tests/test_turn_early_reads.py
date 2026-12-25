@@ -2,7 +2,7 @@
 import asyncio
 import threading
 
-from llm_bawt.service import turn_early_reads as early
+from llm_bawt.working_memory import early_reads as early
 
 
 def test_reads_overlap_and_neither_holds_nor_fails_the_turn(monkeypatch):

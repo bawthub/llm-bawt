@@ -10,9 +10,9 @@ from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt import call_handover
+from llm_bawt.calls import handover as call_handover
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.call_handover import (
+from llm_bawt.calls.handover import (
     MAX_NOTE, HandoverTicket, apply_ticket, clean_note, handover_author, match_bot, opening_text,
     turn_messages, with_handover_note,
 )

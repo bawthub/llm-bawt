@@ -12,7 +12,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..memory.message_store import FORGOTTEN_PARENT, MESSAGES_PARENT, UNSAVED_REPLY_MARK
+from .message_store import FORGOTTEN_PARENT, MESSAGES_PARENT, UNSAVED_REPLY_MARK
 from ..utils.bot_partition import sanitize_table_name
 
 

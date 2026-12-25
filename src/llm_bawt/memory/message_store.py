@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 MESSAGES_PARENT = "messages"
 FORGOTTEN_PARENT = "forgotten_messages"
 # ``summary_metadata`` key of a forgotten marker for a reply that never had a
-# message row (service/unsaved_reply.py). Restoring drops it.
+# message row (unsaved_reply.py). Restoring drops it.
 UNSAVED_REPLY_MARK = "unsaved_reply"
 
 _message_table_cache: dict[str, Table] = {}

@@ -36,7 +36,7 @@ def start_early_reads(engine, *, bot_id: str, user_id: str) -> None:
 
 
 def _refresh_linked_tasks(engine, bot_id: str, user_id: str) -> None:
-    from ..working_memory.service import PROMPT_REFRESH_AGE, WorkingMemoryService
+    from .service import PROMPT_REFRESH_AGE, WorkingMemoryService
 
     try:
         WorkingMemoryService(engine).reconcile(bot_id, user_id, max_age=PROMPT_REFRESH_AGE)

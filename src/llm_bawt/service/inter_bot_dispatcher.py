@@ -730,7 +730,7 @@ class InterBotDeliveryDispatcher:
     async def _send_steer(self, record: DeliveryRecord, payload: dict, user_id: str,
                           steer: SteerGeneration, control):
         """Put the message into the turn its claim names, exactly as the composer does."""
-        from ..call_handover import handover_author, with_handover_note
+        from ..calls.handover import handover_author, with_handover_note
         from ..delivery.reply_channel import delivery_reply_channel_note
         from .steer_turn import ChatSteerRequest, steer_active_turn
 

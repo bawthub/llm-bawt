@@ -13,7 +13,7 @@ from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_media_generation_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ..unsaved_reply import ReplyNotSettled, hide_unsaved_reply
+from ...memory.unsaved_reply import ReplyNotSettled, hide_unsaved_reply
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .service_auth import read_body, require_mutation_service_token, web_user
 from ..history_scheduler import hydrate_scheduler_for_page

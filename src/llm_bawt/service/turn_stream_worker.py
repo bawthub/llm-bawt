@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from ..call_handover import with_handover_note
+from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards

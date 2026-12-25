@@ -12,7 +12,7 @@ import asyncio
 import logging
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
-from llm_bawt.call_handover import HandoverTicket, clean_note, display_names, match_bot, turn_messages
+from llm_bawt.calls.handover import HandoverTicket, clean_note, display_names, match_bot, turn_messages
 
 from .bot_access_identity import current_turn_trigger_message_id, signed_caller
 from .registry import mcp

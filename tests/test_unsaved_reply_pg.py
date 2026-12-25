@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from llm_bawt.service.routes.turn_logs import _hidden_message_ids
 from llm_bawt.service.turn_wipe import wipe_turn
-from llm_bawt.service.unsaved_reply import ReplyNotSettled, hide_unsaved_reply
+from llm_bawt.memory.unsaved_reply import ReplyNotSettled, hide_unsaved_reply
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_turn_wipe_pg import Chat
 
