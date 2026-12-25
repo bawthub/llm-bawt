@@ -352,7 +352,7 @@ class ServiceLLMBawt(BaseLLMBawt):
         if self._prompt_bot_type != "agent":
             return None
         try:
-            from ..memory.context_selection import raw_history_cap
+            from ..memory.context_selection import raw_history_cap, summary_read_limit
 
             _, _, budget = self.config.resolve_context_budget(
                 getattr(self.client, "model_alias", None)
@@ -363,7 +363,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             return None
         if not budget or budget <= 0:
             return None
-        return (raw_history_cap(int(budget), history_tokens), summaries)
+        cap = raw_history_cap(int(budget), history_tokens)
+        return cap, summary_read_limit(summaries, cap)
 
     def load_history(self, since_minutes: int | None = None) -> list[dict]:
         window = self.history_window() if since_minutes is None else None

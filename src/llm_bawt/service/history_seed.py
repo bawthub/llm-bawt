@@ -46,14 +46,14 @@ def cap_seed_contents(
 
 
 def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | None:
-    """``(budget, summary_count)`` for a bounded continuous seed read.
+    """``(token_budget, summary_limit)`` for a bounded continuous seed read.
 
     A /new size (TASK-3395) widens the read to what it may seed: its token
     budget, or the whole prompt budget for a time window.
     """
     if not budget or budget <= 0:
         return None
-    from ..memory.context_selection import raw_history_cap
+    from ..memory.context_selection import raw_history_cap, summary_read_limit
 
     try:
         setting = llm_bawt.history_manager._setting
@@ -63,7 +63,8 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
         return None
     if seed_size is not None:
         history_tokens = int(seed_size.tokens or budget)
-    return (raw_history_cap(int(budget), history_tokens), summaries)
+    cap = raw_history_cap(int(budget), history_tokens)
+    return cap, summary_read_limit(summaries, cap)
 
 
 def _seed_budget(llm_bawt, budget: int, reserve: int) -> int:

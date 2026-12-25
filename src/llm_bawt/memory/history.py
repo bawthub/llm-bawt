@@ -13,7 +13,7 @@ from ..clients.base import LLMClient
 from ..models.message import Message
 from ..prompts.text import system_message
 from ..utils.config import Config
-from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
+from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context, summary_read_limit
 from ..utils.error_text import StoreUnavailable, note_fallback
 from ..runtime_settings import configured_default
 from ..setting_definitions import HISTORY_SCOPES
@@ -152,9 +152,9 @@ class HistoryManager:
         note_fallback(f"setting {key}", None)
         return value
 
-    def _summary_count(self) -> int:
-        """How many of the newest summaries a prompt may carry."""
-        return max(0, int(self._setting("summary_count")))
+    def _summary_limit(self) -> int:
+        """How many of the newest summaries a thread's prompt can use."""
+        return summary_read_limit(int(self._setting("summary_count")), int(self._setting("history_tokens")))
 
     def _read_messages(
         self, *, since_minutes: int | None, session_id: str | None,
@@ -189,7 +189,7 @@ class HistoryManager:
                     return forked
             return backend.load_session_scoped(
                 since_minutes=since_minutes, session_id=session_id,
-                user_id=self.user_id, summary_limit=self._summary_count(),
+                user_id=self.user_id, summary_limit=self._summary_limit(),
             )
         if window and window[0] > 0 and since_minutes is None:
             try:

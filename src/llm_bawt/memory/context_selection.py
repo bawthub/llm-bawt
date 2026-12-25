@@ -139,6 +139,20 @@ def raw_history_cap(budget: int, history_tokens: int) -> int:
     return budget if history_tokens <= 0 else min(history_tokens, budget)
 
 
+# Fewer tokens than the messages behind a summary normally hold.
+_SUMMARY_SOURCE_TOKENS = 100
+
+
+def summary_read_limit(summary_count: int, raw_cap: int) -> int:
+    """How many of the newest summaries a bounded read must return.
+
+    The newest summaries are opened back into their messages while those fit
+    ``raw_cap``, and ``summary_count`` counts only the ones left (TASK-2999).
+    A read of ``summary_count`` alone would come up short by every one opened.
+    """
+    return max(0, summary_count) + max(0, raw_cap) // _SUMMARY_SOURCE_TOKENS
+
+
 def compact_summary(content: str, *, enabled: bool = True) -> str:
     """Reduce summary verbosity for prompt context while preserving key continuity."""
     text = (content or "").strip()

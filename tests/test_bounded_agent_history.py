@@ -86,15 +86,15 @@ def _new_command(bawt):
 def test_agent_turn_reads_a_bounded_window():
     bawt, backend = _bawt()
     bawt._refresh_history_if_stale()
-    assert backend.calls == [("window", BUDGET, 3, "user_a")]
+    assert backend.calls == [("window", BUDGET, 3 + BUDGET // 100, "user_a")]
 
 
 def test_agent_window_uses_history_tokens_when_below_budget(monkeypatch):
     monkeypatch.setitem(SETTINGS, "history_tokens", 1000)
     bawt, backend = _bawt()
-    assert bawt.history_window() == (1000, 3)
+    assert bawt.history_window() == (1000, 13)
     _new_command(bawt)
-    assert backend.calls == [("window", 1000, 3, "user_a")]
+    assert backend.calls == [("window", 1000, 13, "user_a")]
 
 
 def test_non_agent_turn_keeps_the_full_read():
@@ -114,7 +114,7 @@ def test_unbudgeted_agent_model_keeps_the_full_read():
 def test_new_reads_history_once_and_the_turn_sees_the_same_rows():
     bawt, backend = _bawt()
     seed = _new_command(bawt)
-    assert backend.calls == [("window", BUDGET, 3, "user_a")]
+    assert backend.calls == [("window", BUDGET, 3 + BUDGET // 100, "user_a")]
     assert [m.db_id for m in bawt.history_manager.messages] == ["s1", "u1", "a1", "u2"]
     assert [m["source_id"] for m in seed["messages"]] == ["s1", "u1", "a1", "u2"]
 
@@ -204,9 +204,34 @@ def test_failed_bounded_read_falls_back_to_the_full_read():
     backend.get_context_window = broken
     bawt._refresh_history_if_stale()
     assert backend.calls == [
-        ("window", BUDGET, 3, "user_a"), ("full", None, "user_a"),
+        ("window", BUDGET, 3 + BUDGET // 100, "user_a"), ("full", None, "user_a"),
     ]
     assert [m.db_id for m in bawt.history_manager.messages] == ["s1", "u1", "a1", "u2"]
+
+
+@pytest.mark.parametrize("session_id", [None, "a-thread"])
+def test_summaries_opened_into_messages_still_leave_the_summary_count(monkeypatch, session_id):
+    monkeypatch.setitem(SETTINGS, "history_tokens", 4000)
+    bawt, backend = _bawt()
+    summaries = [Message(role="summary", content=f"summary {i}", timestamp=float(i), db_id=f"s{i}")
+                 for i in range(20)]
+    raw = backend.rows[1:]
+
+    def newest(*, summary_limit, **_kw):
+        return summaries[-summary_limit:] + raw
+
+    backend.get_context_window = backend.load_session_scoped = newest
+    backend.get_messages_for_summary = lambda key: [
+        Message(role=role, content="word " * 300, timestamp=float(key[1:]), db_id=f"{key}-{role}")
+        for role in ("user", "assistant")]
+
+    seed = build_context_seed("bot", None, _service(), llm_bawt=bawt, session_id=session_id)
+
+    ids = [m["source_id"] for m in seed["messages"]]
+    opened = sum(i.endswith("-user") for i in ids)
+    assert opened > 3  # more than summary_count were opened, and three still follow them
+    assert [i for i in ids if i in {s.db_id for s in summaries}] == [
+        f"s{i}" for i in range(20 - opened - 3, 20 - opened)]
 
 
 def test_chat_bot_seed_preview_keeps_the_full_pool():
