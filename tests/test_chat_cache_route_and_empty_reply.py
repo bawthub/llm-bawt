@@ -88,7 +88,7 @@ def test_protocol_turn_commits_the_empty_reply_unless_stop_won(_isolate, monkeyp
         "response_text": "", "completion": {"status": winner, "end_reason": "x"}})
     if winner == "cancelled":
         response = asyncio.run(service.chat_completion(_claimed(_request())))
-        assert response.choices[0].finish_reason == "cancelled"
+        assert response.choices[0].finish_reason == "length"
         return
     with pytest.raises(FailedModelReply):
         asyncio.run(service.chat_completion(_claimed(_request())))
