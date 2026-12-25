@@ -18,6 +18,7 @@ from llm_bawt.media.object_store import FsBlobBackend
 from llm_bawt.media.store import MediaStore
 from llm_bawt.service.jobs.media_gc import run_media_gc
 from llm_bawt.service.routes import history_pages, media
+from llm_bawt.service.routes.service_auth import WEB_USER_HEADER, web_user
 from llm_bawt.utils import alembic_state
 from tests.bot_purge_rows import purge_rows
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -34,7 +35,7 @@ def studio(private_app_pg, tmp_path, monkeypatch):  # noqa: F811
     pictures = MediaStore(db=MediaAssetStore(private_app_pg), backend=FsBlobBackend(tmp_path))
     monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: pictures)
     monkeypatch.setattr(media, "_get_store", lambda: gallery)
-    asking = SimpleNamespace(bot=None, user=None)
+    asking = SimpleNamespace(bot=None, user="sam")
     monkeypatch.setattr(media, "signed_bot", lambda request: asking.bot)
     monkeypatch.setattr(media, "web_user", lambda request: asking.user)
     app = FastAPI()
@@ -92,7 +93,8 @@ def test_a_private_bots_picture_is_for_it_and_its_person_only(studio):
     make(studio, private="quiet")
     [item] = listed(studio)
     url = f"/v1/media/generations/{item['id']}"
-    for bot, user, sees in (("other", None, False), ("quiet", None, True), (None, "sam", True), (None, "ana", False)):
+    for bot, user, sees in (("other", None, False), ("quiet", None, True), (None, "sam", True), (None, "ana", False),
+                             (None, None, False)):
         studio.asking.bot, studio.asking.user = bot, user
         assert len(listed(studio)) == sees
         assert {studio.api.get(url + part).status_code for part in ("", "/content", "/thumbnail")} == {200 if sees else 404}
@@ -101,6 +103,14 @@ def test_a_private_bots_picture_is_for_it_and_its_person_only(studio):
                 "prompt": "again", "media_type": "image", "reference_generation_id": item["id"]})
             assert reuse.status_code == studio.api.delete(url).status_code == 404
     assert count(studio, "media_generations") == 1
+
+
+def test_a_name_the_web_server_did_not_vouch_for_opens_nothing_private(studio, monkeypatch):
+    make(studio)
+    make(studio, private="quiet")
+    # API auth off, or another program's key: no web-server principal on the request.
+    monkeypatch.setattr(media, "web_user", web_user)
+    assert len(studio.api.get("/v1/media/generations", headers={WEB_USER_HEADER: "sam"}).json()["items"]) == 1
 
 
 def test_what_is_made_from_a_private_picture_stays_private(studio, monkeypatch):
@@ -146,9 +156,9 @@ def test_clearing_a_private_chat_empties_studio_of_it(studio, monkeypatch):
     monkeypatch.setattr(history_pages, "get_service", lambda: SimpleNamespace(
         config=studio.config, get_memory_client=lambda *a: client, invalidate_bot_instances=lambda bot: None))
     history_pages.clear_history(bot_id="quiet", user_id="ana")
-    assert len(listed(studio)) == 2
+    assert count(studio, "media_generations") == 2
     history_pages.clear_history(bot_id="quiet", user_id=None)
-    assert len(listed(studio)) == 1
+    assert count(studio, "media_generations") == 1
 
 
 def test_deleting_a_private_bot_takes_its_entries_not_what_the_user_made(studio):

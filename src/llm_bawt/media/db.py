@@ -31,9 +31,8 @@ def new_generation_id() -> str:
 
 @dataclass(frozen=True)
 class Viewer:
-    """Who is asking. A private bot's pictures are only for it and its person.
-
-    A request that names neither is the operator's own tooling and sees all.
+    """Who is asking, as far as it was proven. A private bot's pictures are
+    only for it and its person; a caller that proved neither sees none of them.
     """
 
     bot: str | None = None
@@ -45,7 +44,7 @@ class Viewer:
             return True
         if self.bot:
             return private == self.bot
-        return not self.user or row.get("owner_user_id") == self.user
+        return bool(self.user) and row.get("owner_user_id") == self.user
 
     def clause(self) -> tuple[str, dict[str, Any]]:
         """:meth:`may_see` as SQL."""
@@ -53,7 +52,7 @@ class Viewer:
             return "(private_bot_id IS NULL OR private_bot_id = :viewer)", {"viewer": self.bot}
         if self.user:
             return "(private_bot_id IS NULL OR owner_user_id = :viewer)", {"viewer": self.user}
-        return "TRUE", {}
+        return "private_bot_id IS NULL", {}
 
 
 def _build_engine(config: Config):
