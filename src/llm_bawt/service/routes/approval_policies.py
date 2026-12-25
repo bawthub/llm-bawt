@@ -94,7 +94,11 @@ class PolicyUpsert(BaseModel):
     order_index: int | None = None
 
     def writable(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
+        # A sent null clears the two optional texts; for the rest it means "not given".
+        return {
+            k: v for k, v in self.model_dump(exclude_unset=True).items()
+            if v is not None or k in ("category", "approval_prompt")
+        }
 
 
 class ResolveRequest(BaseModel):
