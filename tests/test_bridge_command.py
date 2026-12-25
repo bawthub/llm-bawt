@@ -1,14 +1,15 @@
 """The command one agent turn sends to its bridge (TASK-3974)."""
-import inspect
+from dataclasses import fields
 
 import pytest
 
-from agent_bridge.subscriber import RedisSubscriber
+from agent_bridge.chat_command import ChatSendCommand
 from tests.bridge_command_support import command_for
 
 
 def test_every_field_is_an_argument_the_publisher_accepts():
-    accepted = set(inspect.signature(RedisSubscriber.send_command).parameters) - {"self"}
+    # send_command routes on these two and passes the rest to ChatSendCommand.
+    accepted = {field.name for field in fields(ChatSendCommand)} | {"house", "on_house_fallback"}
     assert set(command_for({})) <= accepted
 
 

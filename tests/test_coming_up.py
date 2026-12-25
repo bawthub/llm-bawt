@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
+from agent_bridge.ui_stream import unified_stream_keys
 from llm_bawt import redis_clients
 from llm_bawt.service import coming_up
 from llm_bawt.service.prompt_schedule_management import PromptManagement
@@ -19,6 +21,7 @@ from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
 NOW = datetime.now(UTC).replace(microsecond=0)
+REAL_PUBLISH = redis_clients.publish_ui_event
 API, SAM = "/v1/prompt-schedules", {"user": "sam"}
 
 
@@ -157,3 +160,16 @@ def test_an_unsent_change_is_sent_again(engine, monkeypatch):
     coming_up.publish_all(engine)
     coming_up.publish_all(engine)
     assert len(tries) == 2
+
+
+def test_the_list_goes_out_on_a_stream_open_pages_read(engine, monkeypatch):
+    written = []
+    monkeypatch.setattr(redis_clients, "app_redis", lambda _config: SimpleNamespace(
+        xadd=lambda key, *_, **__: written.append(key), close=lambda: None))
+    monkeypatch.setattr(coming_up, "_last_sent", {})
+    monkeypatch.setattr(redis_clients, "publish_ui_event", REAL_PUBLISH)
+    remind(engine)
+    coming_up.publish_all(engine)
+    assert len(written) == 1
+    assert written[0] in unified_stream_keys(
+        ["helper"], "sam", include_global=True, include_system=True, include_user_rows=True)
