@@ -357,8 +357,6 @@ class EphemeralSink(SessionPersistence):
         return message_id
 
     def load_history(self, history_manager, session_id):
-        from ..models.message import Message
-
         history_manager.messages = self._store.messages(self.session_id)
 
     def turn_log_fields(self, fields):

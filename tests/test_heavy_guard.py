@@ -29,11 +29,8 @@ def test_python_file_focus_and_expanded_whole_suite(tmp_path):
     assert not heavy_guard.focused_pytest(["tests/test_a.py", "tests/test_b.py"], tmp_path)
 
 
-@pytest.mark.parametrize("command", [
-    ["make", "-n", "test"], ["make", "-n", "typecheck"],
-])
-def test_make_entrypoints_admit_before_dependency_install(command):
-    output = subprocess.check_output(command, text=True)
+def test_make_test_admits_before_dependency_install():
+    output = subprocess.check_output(["make", "-n", "test"], text=True)
     assert "scripts.heavy_guard" in output
 
 

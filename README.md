@@ -108,7 +108,6 @@ cd llm-bawt
 make dev           # sync .venv (needs uv and Python 3.12+)
 make test          # unit tests, no services needed
 make test-offline  # complete offline suite, needs Docker
-make typecheck
 make lint
 ```
 

@@ -58,6 +58,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: make lint
       - run: docker pull pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
       # Same serialized, fail-closed entrypoint as local development. No live
       # service, operational credentials, remote DB, or paid LLM invocation.
