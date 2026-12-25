@@ -84,7 +84,7 @@ from ...media.asset_kinds import (
     kind_for_mime,
     normalize_mime,
 )
-from ..dependencies import get_profile_manager, get_service
+from ..dependencies import get_service
 from ..http_errors import internal_error
 from ..request_body import capped_route
 from .service_auth import web_user
@@ -580,14 +580,16 @@ def _serve_variant(
     return Response(content=data, media_type=mime, headers=headers)
 
 
-def _other_people(signed_in: str | None) -> list[str]:
-    """Everyone with a user profile except ``signed_in``; nobody for an internal caller."""
-    if not signed_in:
-        return []
-    from ...profiles import EntityType
+def _listed_owners(signed_in: str | None) -> list[str] | None:
+    """Whose files ``signed_in`` may list: their own and every bot's. None is everyone's.
 
-    people = get_profile_manager(get_service().config).list_profiles(EntityType.USER)
-    return [person.entity_id for person in people if person.entity_id != signed_in]
+    An owner who is neither may be a person without a profile, so stays hidden.
+    """
+    if not signed_in:
+        return None
+    from ...bots import BotManager
+
+    return [signed_in, *(bot.slug for bot in BotManager(get_service().config).list_bots())]
 
 
 @router.get("/v1/uploads")
@@ -616,7 +618,7 @@ def list_assets(
     if since and until and since >= until:
         raise HTTPException(status_code=422, detail="'since' must be before 'until'")
     page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
-                           since=since, until=until, hidden_owners=_other_people(signed_in))
+                           since=since, until=until, owners=_listed_owners(signed_in))
     page["items"] = [
         {**asset_row_to_attachment_dict(row),
          "source": row["source"], "owner_user_id": row.get("owner_user_id"),

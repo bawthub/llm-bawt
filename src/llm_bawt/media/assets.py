@@ -306,11 +306,11 @@ class MediaAssetStore:
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
         since: datetime | None = None, until: datetime | None = None,
-        hidden_owners: Collection[str] = (),
+        owners: Collection[str] | None = None,
     ) -> dict[str, Any]:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
-        Files belonging to ``hidden_owners`` are neither listed nor counted.
+        With ``owners``, only their files and those with no owner are listed or counted.
 
         Bound parameters and literal substring matching keep filenames containing
         SQL LIKE wildcards searchable. An image description matches when it holds
@@ -352,9 +352,9 @@ class MediaAssetStore:
         if until is not None:
             clauses.append("created_at < :until")
             params["until"] = until
-        if hidden_owners:
-            names = {f"hidden{i}": owner for i, owner in enumerate(hidden_owners)}
-            clauses.append("(owner_user_id IS NULL OR owner_user_id NOT IN ("
+        if owners is not None:
+            names = {f"owner{i}": owner for i, owner in enumerate(owners)}
+            clauses.append("(owner_user_id IS NULL OR owner_user_id IN ("
                            + ", ".join(f":{name}" for name in names) + "))")
             params.update(names)
         where = " WHERE " + " AND ".join(clauses)
