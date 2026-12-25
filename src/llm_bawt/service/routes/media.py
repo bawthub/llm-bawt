@@ -169,6 +169,7 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
         error=error,
         created_at=row["created_at"].isoformat() if isinstance(row.get("created_at"), datetime) else str(row.get("created_at", "")),
         completed_at=row["completed_at"].isoformat() if isinstance(row.get("completed_at"), datetime) else (str(row["completed_at"]) if row.get("completed_at") else None),
+        made_in_chat=linked,
     )
 
 
