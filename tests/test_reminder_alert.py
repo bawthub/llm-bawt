@@ -83,8 +83,16 @@ def test_a_reminder_is_on_time_for_a_quarter_of_an_hour(rig):  # noqa: F811
     run, _ = fire(rig, "succeeded")
     planned = reminder_alert.db_utc(occurrence(rig, run).scheduled_for)
     alerts = ReminderAlerts(rig.engine)
-    assert alerts.due(planned + ON_TIME)[0].on_time
+    assert alerts.due(planned + ON_TIME)[0].on_time and not alerts.due(planned)[0].ring
     assert not alerts.due(planned + ON_TIME + timedelta(seconds=1))[0].on_time
+
+
+def test_a_call_that_is_late_does_not_ring(rig):  # noqa: F811
+    run, _ = fire(rig, "succeeded", ring=True)
+    planned = reminder_alert.db_utc(occurrence(rig, run).scheduled_for)
+    alerts = ReminderAlerts(rig.engine)
+    assert alerts.due(planned + ON_TIME)[0].ring
+    assert not alerts.due(planned + ON_TIME + timedelta(seconds=1))[0].ring
 
 
 def test_an_alert_that_cannot_be_sent_gives_up_eventually(rig):  # noqa: F811
@@ -135,7 +143,14 @@ async def test_the_bell_comes_first_then_a_push(rig, bell):  # noqa: F811
     [(bot_id, message, kwargs)] = bell.pushes
     assert (bot_id, message) == (BOT, "Call the vet!")
     assert kwargs == {"urgency": "high", "link": ALERT.link, "dedupe_key": "reminder-run-1",
-                      "user_id": OWNER, "requested": True}
+                      "user_id": OWNER, "requested": True, "ring": False}
+
+
+@pytest.mark.anyio
+async def test_a_call_rings_even_while_the_chat_is_open(rig, bell):  # noqa: F811
+    bell.read = True
+    assert await ReminderAlerts(rig.engine)._deliver(replace(ALERT, ring=True))
+    assert len(bell.entries) == 1 and bell.pushes[0][2]["ring"] is True
 
 
 @pytest.mark.anyio

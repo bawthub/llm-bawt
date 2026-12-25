@@ -8,6 +8,9 @@ refused, and an unreadable tag snapshot refuses everyone. A private bot pushes
 like any other; ``notifications_list`` keeps its entries from other bots.
 Every call, refused or not, writes one ``notify_log`` audit row. A push that
 reached a phone also gets one BawtHub bell entry (TASK-2002).
+
+``ring`` calls the user's phone (TASK-4242), only in a turn where they wrote to
+the bot themselves (:mod:`llm_bawt.user_request`), and once per message.
 """
 from __future__ import annotations
 
@@ -25,7 +28,6 @@ from llm_bawt.integrations import notify as notify_module
 from llm_bawt.integrations import notify_bell
 from llm_bawt.integrations.notify import Notifier
 from llm_bawt.integrations.notify_store import NotifyStore
-from llm_bawt.integrations.notify_web_push import PushPicture
 from llm_bawt.utils.config import Config
 from .bot_access_identity import signed_caller
 from .registry import mcp
@@ -76,6 +78,22 @@ def _is_reminder(store: NotifyStore, bot_id: str, user_id: str) -> bool:
         return False
 
 
+#: Why a bot was refused a ring; ``schedule_wakeup`` says the same.
+RING_NOT_ASKED = ("only the user can ask for a call, in a message of their own in this turn. "
+                  "This turn has none: another bot, a system notice or a wake-up started it")
+CANNOT_RING = ("none of the user's devices can ring (only the Android app can, once it is up to date "
+               "and has notifications on)")
+
+
+def ring_request(engine, bot_id: str, user_id: str) -> str | None:
+    """The user's own message that lets this turn ring them, or None. Never on the bot's word."""
+    from llm_bawt.user_request import user_request_id
+    from .bot_access_identity import current_turn_id
+
+    turn_id = current_turn_id(bot_id, user_id)
+    return user_request_id(engine, turn_id, user_id) if turn_id else None
+
+
 def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, str | None]:
     """``(link, refusal)``: every push opens what it is about (TASK-2921).
 
@@ -116,7 +134,7 @@ async def _record_bell(receipt: dict, *, bot_id: str, user_id: str, message: str
     access=Access.NOT_HISTORY,
     description=(
         "Push to the user's phone. Only for: a release/deploy finished or "
-        "failed, or a decision blocking work. Never routine progress, nor an approval "
+        "failed, a decision blocking work, or ring. Never routine progress, nor an approval "
         "(BawtHub pushes those). high passes quiet hours. Rate limited; dedupe_key collapses "
         "repeats. link: app path for a card; omitted, it opens this turn's message in your "
         "chat (calls with no turn must pass one)."
@@ -129,6 +147,8 @@ async def notify_user(
     urgency: Literal["normal", "high"] = "normal",
     link: Annotated[str | None, Field(max_length=2000)] = None,
     dedupe_key: Annotated[str | None, Field(max_length=128)] = None,
+    ring: Annotated[bool, Field(
+        description="Call their phone now. Only when they just asked you to.")] = False,
 ) -> dict:
     """Push a phone notification to the user (web push and/or Home Assistant)."""
     if not message.strip():
@@ -147,10 +167,24 @@ async def notify_user(
         row = await asyncio.to_thread(store.record, bot_id, urgency, message, dedupe_key, result)
         return {"result": result, "id": row,
                 "detail": "BawtHub alerts the user with your reply to this reminder; just reply"}
+    if ring:
+        asked = await asyncio.to_thread(ring_request, store.engine, bot_id, caller.user_id)
+        if not asked:
+            result = "refused:ring_not_asked"
+            row = await asyncio.to_thread(store.record, bot_id, "high", message, dedupe_key, result)
+            return {"result": result, "id": row, "detail": RING_NOT_ASKED}
+        # A call is from this bot and answering opens its chat, whatever link says.
+        # They picked the moment, so it passes quiet hours; one message is one ring.
+        link, _ = await asyncio.to_thread(_resolve_link, None, bot_id, caller)
+        urgency, dedupe_key = "high", f"ring-{asked}"
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
-            user_id=caller.user_id)
+            user_id=caller.user_id, requested=ring, ring=ring)
+    if ring and notify_bell.delivered(receipt["result"]) and not receipt.get("rang"):
+        receipt["detail"] = f"it did not ring: {CANNOT_RING}. It went as a normal notification that opens your chat"
+    elif ring and receipt["result"] == "suppressed:dedupe":
+        receipt["detail"] = "you already rang them for this message"
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id,
                        message=message, title=title, urgency=urgency, link=link)
     return receipt
@@ -174,8 +208,7 @@ def _reply_link(store: NotifyStore, bot_id: str, user_id: str) -> str:
     return f"{chat}?message={quote(message_id, safe='')}" if message_id else chat
 
 
-async def push_picture(bot_id: str, message: str, asset_id: str, *,
-                       sender_has_portrait: bool) -> str:
+async def push_picture(bot_id: str, message: str, asset_id: str) -> str:
     """Push a picture this bot just made, like a picture text (TASK-4260).
 
     Same quiet hours, limits, audit row and bell entry as ``notify_user``.
@@ -193,7 +226,7 @@ async def push_picture(bot_id: str, message: str, asset_id: str, *,
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, link=link, user_id=caller.user_id,
-            picture=PushPicture(asset_id, sender_has_portrait))
+            picture=asset_id)
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id, message=message,
                        title=None, urgency="normal", link=link)
     result = receipt["result"]

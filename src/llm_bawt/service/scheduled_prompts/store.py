@@ -30,7 +30,7 @@ def occurrence_snapshot(job, schedule, *, scheduled_for, start_deadline, coalesc
     """What a run keeps of its schedule, so a later edit can't change it."""
     return {
         "owner_user_id": schedule.owner_user_id, "creator_bot_id": schedule.creator_bot_id,
-        "for_user": schedule.for_user,
+        "for_user": schedule.for_user, "ring": schedule.ring,
         "task_id": schedule.task_id, "task_owner_bot_id": schedule.task_owner_bot_id,
         "bot_id": job.bot_id,
         "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,

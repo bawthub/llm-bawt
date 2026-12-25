@@ -150,12 +150,12 @@ def rig(tmp_path, monkeypatch):
 
 
 def reserve(rig, *, clear=True, once=False, now=NOW, grace=3600, creator=None, task=None,
-            task_owner=None, model="second", for_user=False):
+            task_owner=None, model="second", for_user=False, ring=False):
     timing = (PromptTiming(kind="once", once_at=now + timedelta(seconds=1)) if once else
               PromptTiming(kind="interval", interval_seconds=60, anchor_at=now + timedelta(seconds=1)))
     job = create_schedule(rig.engine, owner=OWNER, bot_id=BOT, name="Automation", prompt="Literal saved prompt",
                           now=now, timing=timing, clear_context=clear, creator_bot_id=creator, task_id=task,
-                          task_owner_bot_id=task_owner, requested_model=model, misfire_grace_seconds=grace, for_user=for_user)
+                          task_owner_bot_id=task_owner, requested_model=model, misfire_grace_seconds=grace, for_user=for_user, ring=ring)
     run = rig.worker.store.reserve_due(now + timedelta(seconds=1))[0]
     return job, run
 

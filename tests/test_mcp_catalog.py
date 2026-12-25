@@ -261,7 +261,7 @@ async def test_catalog_token_budgets():
     assert sum(descriptions) <= 6400, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
-    assert total <= 17500, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
+    assert total <= 17700, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
     assert all("Args:" not in (tool.description or "") for tool in tools)
 
 

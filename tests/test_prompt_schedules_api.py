@@ -340,6 +340,11 @@ async def test_real_tool_http_transport_sets_creator_and_lists_renames(client, m
     url = f"/v1/prompt-schedules/{identifier}?user=test"
     assert client.get(url).json()["creator_bot_id"] == "al"
     assert client.get(url).json()["for_user"] is True
+    # A call needs the tool's signature, and an edit can't turn a reminder into one (TASK-4242).
+    assert client.get(url).json()["ring"] is False
+    assert client.patch(url, json={"expected_revision": 1, "ring": True}).status_code == 422
+    forged = payload() | {"bot_id": "al", "for_user": True, "ring": True}
+    assert client.post("/v1/prompt-schedules?user=test", json=forged).status_code == 403
     assert client.patch(url, json={"expected_revision": 1, "name": "No prefix anymore"}).status_code == 200
     handmade = create(client, payload() | {"name": "wakeup:al:forged:handmade", "bot_id": "al"})
     assert handmade["for_user"] is False

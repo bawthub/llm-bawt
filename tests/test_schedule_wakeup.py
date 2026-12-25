@@ -113,6 +113,13 @@ def rig(monkeypatch):
     monkeypatch.setattr(schedule_tools, "_user_zone", lambda user: state.zone)
     state.turn_task = None
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: state.turn_task)
+    state.asked, state.can_ring = True, True
+    monkeypatch.setattr(schedule_tools, "_ring_asked", lambda bot, user: state.asked)
+
+    async def can_ring(user):
+        return state.can_ring
+
+    monkeypatch.setattr(schedule_tools, "can_ring", can_ring)
     state.owners = {}
 
     async def owner(task):
@@ -416,3 +423,29 @@ async def test_a_reminder_the_user_asked_for_is_stored_as_theirs(rig):
     assert body["prompt"].startswith("[Reminder the user asked byte for") and body["prompt"].endswith("\n\nCall the vet")
     await wake(message="check CI", in_minutes=30)
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["for_user"] is False
+
+
+CALL = {"message": "They want to talk about the move", "in_minutes": 30, "for_user": True, "label": "Call about the move",
+        "ring": True}
+
+
+@pytest.mark.anyio
+async def test_call_me_later_rings_when_it_fires(rig):
+    """TASK-4242."""
+    out = result(await wake(**CALL))
+    body = [c for c in rig.calls if c[0] == "POST"][-1][3]
+    assert body["ring"] is True and body["for_user"] is True and "rings" not in out
+    assert body["prompt"].startswith("[Call the user asked byte for: their phone rings")
+    rig.can_ring = False
+    out = result(await wake(**CALL))
+    assert out["rings"] is False and "normal notification" in out["ring_note"]
+
+
+@pytest.mark.anyio
+async def test_a_bot_nobody_asked_cannot_schedule_a_call(rig):
+    out = result(await wake(**{**CALL, "for_user": False}))
+    assert out["error"] == "invalid_request" and "ring needs for_user=true" in out["message"]
+    rig.asked = False
+    out = result(await wake(**CALL))
+    assert out["error"] == "refused" and "only the user can ask" in out["message"]
+    assert rig.calls == []

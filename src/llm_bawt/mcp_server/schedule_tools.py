@@ -19,6 +19,8 @@ there. An unknown zone is reported, never quietly read as UTC.
 
 The caller must say whether the user asked for it (``for_user``, TASK-4087): the
 system alerts them when such a reminder fires. A bot's own wake-up stays silent.
+``ring`` calls their phone instead (TASK-4242). It is checked here, when it is set:
+the user must have written in this turn, whatever the bot says.
 """
 from __future__ import annotations
 
@@ -35,9 +37,11 @@ from pydantic import Field
 
 from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError
+from llm_bawt.integrations.notify_web_push import can_ring
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
 from llm_bawt.user_time_zone import known_zone, spoken_time, user_time_zone
+from . import notify_tools
 from .bot_access_identity import signed_caller
 from .registry import mcp
 from .tool_access import Access
@@ -224,6 +228,13 @@ def _timing(at: str | None, in_minutes: int | None, cron: str | None,
     return {"kind": "once", "once_at": when.isoformat(), "timezone": zone or "UTC"}, None
 
 
+def _ring_asked(bot: str, user: str) -> bool:
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    return notify_tools.ring_request(get_shared_engine(Config()), bot, user) is not None
+
+
 def _name(label: str | None, message: str) -> str:
     """What the Schedules page calls it: the label, else how the message starts."""
     text = " ".join((label or "").split()) or " ".join(message.split())
@@ -257,6 +268,8 @@ async def schedule_wakeup(
     label: Annotated[str | None, Field(
         max_length=80, description="Required with for_user=true: what to remind them of, in a few of "
                                    "their own words.")] = None,
+    ring: Annotated[bool, Field(
+        description="Ring their phone as a call. Only when the user asked to be called.")] = False,
     idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
     schedule_id: Annotated[str | None, Field(max_length=64)] = None,
 ) -> str:
@@ -318,8 +331,13 @@ async def schedule_wakeup(
         # The user reads it if the bot is too busy to reply.
         missing = "label is required for a user's reminder: what to remind them of, in a few of their own words"
         problem = f"{problem}; also {missing}" if problem else missing
+    if ring and for_user is False:
+        missing = "ring needs for_user=true: only a call the user asked for rings their phone"
+        problem = f"{problem}; also {missing}" if problem else missing
     if problem:
         return _error("invalid_request", problem)
+    if ring and not await asyncio.to_thread(_ring_asked, bot, user):
+        return _error("refused", notify_tools.RING_NOT_ASKED)
     target = (target_bot_id or bot).strip().lower()
     refusal = await asyncio.to_thread(_target_refusal, target, bot)
     if refusal:
@@ -346,12 +364,15 @@ async def schedule_wakeup(
         return _error("invalid_request",
                       f"at is already past. It is now {spoken_time(_now(), chosen or zone or 'UTC')}.")
     source = bot + (f", {task}" if task else "")
-    header = (f"[Reminder the user asked {source} for: your reply is sent to them as an alert]"
+    header = (f"[Call the user asked {source} for: their phone rings as a call from you when your reply ends, "
+              "and shows it]" if ring else
+              f"[Reminder the user asked {source} for: your reply is sent to them as an alert]"
               if for_user else f"[Scheduled wake-up from {source}]")
     body = {
         "name": _name(label, message), "description": f"task_id={task}" if task else "",
         "task_id": task, "task_owner_bot_id": await task_owner(task) if task else None,
-        "prompt": f"{header}\n\n{message.strip()}", "for_user": for_user, "bot_id": target, "target_mode": "specific",
+        "prompt": f"{header}\n\n{message.strip()}", "for_user": for_user,
+        "ring": ring, "bot_id": target, "target_mode": "specific",
         "timing": timing, "clear_context": True, "augment_memory": False,
         # A late wake-up beats none: missed runs fire on recovery for up to
         # the API's maximum grace (7 days), not the 1h UI default.
@@ -364,4 +385,10 @@ async def schedule_wakeup(
     proof = ServicePrincipal(bot, user).mint(CREATE_PURPOSE, create_invocation(user, body))
     payload, error = await _call("POST", "/v1/prompt-schedules", user, body, headers={SERVICE_HEADER: proof},
                                  unknown="the create's outcome is unknown; check action=list")
-    return error or _created(payload, zone)
+    if error:
+        return error
+    if ring and await can_ring(user) is False:
+        return _created(payload, zone, rings=False, ring_note=(
+            f"Tell the user: {notify_tools.CANNOT_RING}. Unless that changes, this comes as a normal "
+            "notification that opens the chat."))
+    return _created(payload, zone)

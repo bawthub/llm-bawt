@@ -57,7 +57,7 @@ def schedule_view(job, schedule, last_run=None):
                 enabled=job.enabled, next_run_at=(db_utc(job.next_run_at) if schedule.lifecycle == "active" and job.enabled and job.next_run_at else None),
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
-                    "owner_user_id", "creator_bot_id", "for_user", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
+                    "owner_user_id", "creator_bot_id", "for_user", "ring", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
                     "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
 

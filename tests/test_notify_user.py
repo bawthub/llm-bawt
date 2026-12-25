@@ -48,11 +48,12 @@ class Rig:
         self.unreachable = False
         self.web_push_result = "no_devices"
         self.web_push_bodies: list[dict] = []
+        self.rang, self.portrait = 0, "/api/llm/profiles/bot/fixture-bot/portrait"
         rig = self
 
         async def web_push(body):
             rig.web_push_bodies.append(body)
-            return rig.web_push_result
+            return notify_web_push.WebPushReply(rig.web_push_result, rig.rang)
 
         class Settings:
             def __init__(self, config):
@@ -70,6 +71,7 @@ class Rig:
         monkeypatch.setattr(notify, "RuntimeSettingsStore", Settings)
         monkeypatch.setattr(notify, "resolve_ha_credentials", credentials)
         monkeypatch.setattr(notify, "sender_name", lambda bot_id: f"Name-{bot_id}")
+        monkeypatch.setattr(notify, "sender_portrait", lambda bot_id: rig.portrait)
         monkeypatch.setattr(notify_web_push, "send_web_push", web_push)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -575,12 +577,13 @@ def test_web_push_channel_result():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("respond,expected", [
-    (lambda r: httpx.Response(200, json={"devices": 1, "sent": 1}), "sent"),
-    (lambda r: httpx.Response(503, text="Approval waiting"), "webpush_error:503"),
+    (lambda r: httpx.Response(200, json={"devices": 1, "sent": 1}), ("sent", 0)),
+    (lambda r: httpx.Response(200, json={"devices": 2, "sent": 2, "rang": 1}), ("sent", 1)),
+    (lambda r: httpx.Response(503, text="Approval waiting"), ("webpush_error:503", 0)),
     (lambda r: (_ for _ in ()).throw(httpx.ConnectError("down", request=r)),
-     "webpush_error:unreachable"),
-    (lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("lost", request=r)), "unknown"),
-    (lambda r: httpx.Response(200, text="not json"), "unknown"),
+     ("webpush_error:unreachable", 0)),
+    (lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("lost", request=r)), ("unknown", 0)),
+    (lambda r: httpx.Response(200, text="not json"), ("unknown", 0)),
 ])
 async def test_send_web_push_maps_transport_outcomes(respond, expected, caplog):
     from llm_bawt.integrations.notify_web_push import SEND_PATH, send_web_push
@@ -625,9 +628,8 @@ def replying(tool, rig, store, monkeypatch):
     return tool
 
 
-async def push_picture(**kwargs):
-    return await notify_tools.push_picture("fixture-bot", "wish you were here", PICTURE,
-                                           **{"sender_has_portrait": True, **kwargs})
+async def push_picture():
+    return await notify_tools.push_picture("fixture-bot", "wish you were here", PICTURE)
 
 
 @pytest.mark.anyio
@@ -645,7 +647,8 @@ async def test_a_picture_is_pushed_from_the_bot_and_opens_its_reply(replying, ri
 
 @pytest.mark.anyio
 async def test_a_picture_from_a_bot_without_a_portrait_names_no_sender_picture(replying, rig):
-    await push_picture(sender_has_portrait=False)
+    rig.portrait = None
+    await push_picture()
     assert "icon" not in rig.web_push_bodies[0]
 
 
@@ -660,3 +663,62 @@ async def test_quiet_hours_reminders_and_a_missing_caller_hold_a_picture(replyin
     replying.caller = None
     assert await push_picture() == "not sent (refused:caller_unverified)"
     assert rig.web_push_bodies == [] and bell_bodies(replying) == []
+
+
+# --- a call (TASK-4242) -----------------------------------------------------
+
+@pytest.fixture
+def asked(tool, rig, monkeypatch):
+    """The user's own messages in this turn: what lets a bot ring them."""
+    tool.caller, tool.asked = signed("fixture-bot"), "message-1"
+    rig.setting = {"quiet_hours": {"start": "00:00", "end": "23:59", "timezone": "UTC"}}
+    rig.web_push_result, rig.rang = "sent", 1
+    monkeypatch.setattr(notify_tools, "ring_request", lambda *args: tool.asked)
+    return tool
+
+
+async def call(**kwargs):
+    return await notify_tools.notify_user(bot_id="fixture-bot", message="You asked me to call", ring=True, **kwargs)
+
+
+@pytest.mark.anyio
+async def test_a_call_rings_as_the_bot_through_quiet_hours_and_opens_its_chat(asked, rig):
+    receipt = await call(link="/tasks")
+    assert receipt["result"] == "sent" and receipt["rang"] is True and "detail" not in receipt
+    [body] = rig.web_push_bodies
+    assert body["ring"] is True and body["urgency"] == "high" and body["userId"] == "fixture-user"
+    assert (body["url"], body["icon"]) == ("/chat/fixture-bot?message=msg-1", rig.portrait)
+
+
+@pytest.mark.anyio
+async def test_a_bot_nobody_asked_cannot_ring(asked, rig, store):
+    asked.asked = None
+    receipt = await call()
+    assert receipt["result"] == "refused:ring_not_asked" and "only the user can ask" in receipt["detail"]
+    assert store.get(receipt["id"])["result"] == "refused:ring_not_asked"
+    assert rig.web_push_bodies == [] and bell_bodies(asked) == []
+
+
+@pytest.mark.anyio
+async def test_one_message_is_one_ring(asked, rig):
+    await call()
+    again = await call(dedupe_key="another")
+    assert again["result"] == "suppressed:dedupe" and "already rang" in again["detail"]
+    asked.asked = "message-2"
+    assert (await call())["result"] == "sent"
+    assert len(rig.web_push_bodies) == 2
+
+
+@pytest.mark.anyio
+async def test_the_bot_is_told_when_nothing_could_ring(asked, rig):
+    rig.rang = 0
+    receipt = await call()
+    assert receipt["result"] == "sent" and receipt["rang"] is False
+    assert "did not ring" in receipt["detail"] and "normal notification" in receipt["detail"]
+
+
+@pytest.mark.anyio
+async def test_an_ordinary_push_never_rings(tool, rig):
+    tool.caller, rig.web_push_result = signed("fixture-bot"), "sent"
+    receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="hi")
+    assert "rang" not in receipt and not {"ring", "icon"} & set(rig.web_push_bodies[0])

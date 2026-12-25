@@ -36,7 +36,7 @@ def pushes(monkeypatch, tmp_path):
 
     async def web_push(body):
         sent.append(body)
-        return "sent"
+        return notify_web_push.WebPushReply("sent")
 
     class Settings:
         def __init__(self, config):

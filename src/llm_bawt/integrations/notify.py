@@ -26,7 +26,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, time as dtime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -35,7 +35,6 @@ from llm_bawt.integrations.ha_credentials import (
     HACredentials, resolve_ha_credentials,
 )
 from llm_bawt.integrations.notify_store import Limits, NotifyStore
-from llm_bawt.integrations.notify_web_push import PushPicture
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
@@ -149,6 +148,18 @@ def sender_name(bot_id: str) -> str:
     return name or bot_id
 
 
+def sender_portrait(bot_id: str) -> str | None:
+    """The app path of the sender's portrait, or None when it has none."""
+    try:
+        from llm_bawt.media.bot_portraits import portrait_store
+        if not portrait_store().exists(bot_id):
+            return None
+    except Exception:  # a push without a picture beats no push
+        logger.warning("notify: could not look up a portrait for %s", bot_id, exc_info=True)
+        return None
+    return f"/api/llm/profiles/bot/{quote(bot_id, safe='')}/portrait"
+
+
 def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
                   url: str | None, sender: str | None = None) -> dict:
     """The Home Assistant companion-app payload; iOS and Android keys side by side.
@@ -239,14 +250,17 @@ class Notifier:
     async def notify(self, bot_id: str, message: str, *, title: str | None = None,
                      urgency: str = "normal", link: str | None = None,
                      dedupe_key: str | None = None, user_id: str | None = None,
-                     requested: bool = False, picture: PushPicture | None = None,
-                     tag: str | None = None) -> dict:
+                     requested: bool = False, picture: str | None = None,
+                     ring: bool = False, tag: str | None = None) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
         app's default recipients. ``requested`` is a push the user asked for (a
-        reminder, an approval only they can give): rate limits don't apply to
-        it. ``picture`` is shown by web push only; Home Assistant gets the
-        text. A web push replaces the shown one with its ``tag``, by default
-        the bot's last."""
+        reminder, a call, an approval only they can give): rate limits don't apply
+        to it. ``picture`` (a stored asset) is shown by web push only; Home
+        Assistant gets the text. A web push replaces the shown one with its
+        ``tag``, by default the bot's last.
+        ``ring`` rings the devices that can as a call from this bot, and the
+        receipt's ``rang`` says whether any did. The caller has checked that
+        the user asked for the call."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -283,6 +297,7 @@ class Notifier:
         if admitted != "sending":
             return {"result": admitted, "id": row}
         sender = await asyncio.to_thread(sender_name, bot_id)
+        icon = await asyncio.to_thread(sender_portrait, bot_id) if picture or ring else None
         payload = build_payload(message, title=title, urgency=urgency, bot_id=bot_id, url=url,
                                 sender=sender)
         from llm_bawt.integrations.notify_web_push import web_push_body
@@ -293,9 +308,10 @@ class Notifier:
         services = list(settings.services)
         outcomes = await asyncio.gather(
             self.web_push(web_push_body(payload, message=message, bot_id=bot_id, urgency=urgency,
-                                        url=url, user_id=user_id, picture=picture, tag=tag)),
+                                        url=url, user_id=user_id, picture=picture, icon=icon,
+                                        ring=ring, tag=tag)),
             *(ha(service) for service in services))
-        results = {"web_push": outcomes[0], **dict(zip(services, outcomes[1:]))}
+        results = {"web_push": outcomes[0].result, **dict(zip(services, outcomes[1:]))}
         attempted = {k: v for k, v in results.items() if v not in ABSENT}
         if not attempted:
             # No enabled device and no connected HA: nothing went out, so the
@@ -307,4 +323,5 @@ class Notifier:
                               "is not set up"}
         result = combine(attempted)
         await asyncio.to_thread(self.store.finish, row, result)
-        return {"result": result, "id": row, "services": results}
+        return {"result": result, "id": row, "services": results,
+                **({"rang": outcomes[0].rang > 0} if ring else {})}

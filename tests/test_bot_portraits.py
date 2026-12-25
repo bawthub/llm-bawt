@@ -171,7 +171,7 @@ def test_a_picture_goes_to_the_phone_only_when_the_bot_says_so(studio, store, mo
     assert "phone" not in _make(use_my_portrait=True, phone_text="  ")[1]
     push.assert_not_called()
     assert _make(use_my_portrait=True, phone_text=" look! ")[1]["phone"] == "sent"
-    push.assert_awaited_once_with("pixel", "look!", ASSET, sender_has_portrait=True)
+    push.assert_awaited_once_with("pixel", "look!", ASSET)
     # The picture is kept whatever happens to the notification.
     push.side_effect = RuntimeError("push down")
     made = _make(phone_text="look!")[1]

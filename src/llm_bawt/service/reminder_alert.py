@@ -11,6 +11,10 @@ is the outbox: it is committed with the outcome and the scheduler sweep retries
 what isn't sent, so a restart can't lose one. A repeat is harmless: the
 bell entry upserts and the push is deduplicated on the run id.
 
+"Call me at 5" rings their phone as a call from the bot instead (TASK-4242),
+even while they have the chat open: they asked for the call. One that is late
+comes as an ordinary push, and so does one no device of theirs can ring for.
+
 The person picked the time, so an on-time push ignores quiet hours. One more
 than ``ON_TIME`` late (BawtHub was down) respects them.
 """
@@ -46,6 +50,7 @@ class Alert:
     link: str
     give_up: bool = False
     on_time: bool = True
+    ring: bool = False
 
 
 def is_reminder_turn(engine, turn_id: str) -> bool:
@@ -105,9 +110,10 @@ class ReminderAlerts:
             f"?message={quote(message_id, safe='')}" if message_id else "")
         # The bell and the phone show plain text, so the reply loses its Markdown.
         message = scrub_for_tts(reply).strip() or f"Reminder: {snapshot['name']}"
+        on_time = now - db_utc(occurrence.scheduled_for) <= ON_TIME
         return Alert(occurrence.run_id, bot_id, snapshot["owner_user_id"], message, link,
                      give_up=now - db_utc(occurrence.updated_at) > GIVE_UP_AFTER,
-                     on_time=now - db_utc(occurrence.scheduled_for) <= ON_TIME)
+                     on_time=on_time, ring=on_time and bool(snapshot.get("ring")))
 
     def _mark(self, run_id: str, state: str) -> None:
         with self.engine.begin() as conn:
@@ -128,7 +134,7 @@ class ReminderAlerts:
             await asyncio.sleep(RETRY_S)
 
     async def _deliver(self, alert: Alert) -> bool:
-        """Bell, then a push unless they saw it. False means try again."""
+        """Bell, then a ring, or a push unless they saw it. False means try again."""
         import httpx
         from agent_bridge.shared_tls import shared_tls
 
@@ -144,7 +150,7 @@ class ReminderAlerts:
             belled = await notify_bell.record_push_bell(
                 http, push_id=key, bot_id=alert.bot_id, user_id=alert.user_id, title=title,
                 message=shown, urgency="normal", link=alert.link, result="reminder")
-            if belled:
+            if belled and not alert.ring:
                 await asyncio.sleep(SEEN_WAIT_S)
                 if await notify_bell.push_bell_read(http, push_id=key, user_id=alert.user_id):
                     return True
@@ -152,7 +158,7 @@ class ReminderAlerts:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             receipt = await notify.Notifier(config, NotifyStore(self.engine), http).notify(
                 alert.bot_id, alert.message, urgency="high" if alert.on_time else "normal",
-                link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True)
+                link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True, ring=alert.ring)
         # A duplicate already went out. With no phone set up, or in quiet hours,
         # the bell entry is the alert.
         result = receipt["result"]

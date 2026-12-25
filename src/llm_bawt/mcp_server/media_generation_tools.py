@@ -88,8 +88,7 @@ async def _send_to_phone(bot_id: str | None, line: str, asset_id: str) -> str:
     if not bot_id:
         return "not sent (only a bot in its own turn can)"
     try:
-        has_portrait = await asyncio.to_thread(portrait_store().exists, bot_id)
-        return await push_picture(bot_id, line, asset_id, sender_has_portrait=has_portrait)
+        return await push_picture(bot_id, line, asset_id)
     except Exception:
         logger.exception("generate_image: %s was not sent to the phone", asset_id)
         return "not sent (the notification failed)"

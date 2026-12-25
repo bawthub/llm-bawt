@@ -351,7 +351,7 @@ def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
                           next_run_at=datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc))
     schedule = SimpleNamespace(
         target_mode="specific", timing_json=body["timing"], owner_user_id="sample-user",
-        creator_bot_id="sample-coder", for_user=body.get("for_user", False), requested_model=None, candidate_bot_ids=None, lifecycle="active",
+        creator_bot_id="sample-coder", for_user=body.get("for_user", False), ring=body.get("ring", False), requested_model=None, candidate_bot_ids=None, lifecycle="active",
         revision=1, created_at="2026-01-01T10:00:00+00:00", updated_at="2026-01-01T10:00:00+00:00",
         **{k: body.get(k) for k in ("name", "description", "prompt", "task_id", "task_owner_bot_id",
                                     "clear_context", "augment_memory", "missed_policy", "misfire_grace_seconds")})
@@ -464,8 +464,8 @@ def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
         def get_scope_settings(self, scope_type: str, scope_id: str) -> dict:
             return {"notify": {"ha_services": ["mobile_app_sample"]}}
 
-    async def web_push(body: dict) -> str:
-        return "sent"
+    async def web_push(body: dict):
+        return notify_web_push.WebPushReply("sent")
 
     items = [{"time": "2026-01-01T10:05:00.000Z", "kind": "push", "severity": "info", "bot": "sample-coder",
               "title": "sample-coder", "body": "Build finished\nThe sample build passed.",

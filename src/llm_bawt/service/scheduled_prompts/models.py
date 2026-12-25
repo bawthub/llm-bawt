@@ -33,6 +33,9 @@ class PromptSchedule(SQLModel, table=True):
     # A reminder a person asked for: they are alerted when it fires (TASK-4087).
     # Stated at create, never guessed from the text. A bot's own wake-up is false.
     for_user: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=false()))
+    # Their phone rings as a call from the bot instead of showing the alert (TASK-4242).
+    # Set only at create, by schedule_wakeup, in a turn where the person asked for it.
+    ring: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=false()))
     name: str = Field(max_length=120)
     description: str = Field(default="", sa_column=Column(Text, nullable=False))
     prompt: str = Field(sa_column=Column(Text, nullable=False))

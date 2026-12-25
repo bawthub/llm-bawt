@@ -100,6 +100,8 @@ class ScheduleInput(BaseModel):
 
 class CreateSchedule(ScheduleInput):
     idempotency_key: UUID
+    # Ring their phone when it fires (TASK-4242). Not in ScheduleInput: an edit can't add it.
+    ring: bool = False
 
 
 class Preview(BaseModel):
@@ -220,6 +222,9 @@ def list_schedules(user: str = Query(...), bot_id: str | None = None, lifecycle:
 @router.post("", status_code=201)
 def create(body: CreateSchedule, user: str = Query(...), creator_bot_id: str | None = Depends(create_creator)):
     user = owner(user)
+    if body.ring and not (creator_bot_id and body.for_user):
+        # schedule_wakeup signs its creates, and only after checking that the user asked.
+        raise HTTPException(403, "Only a reminder the user asked a bot for can ring their phone")
     validate_target(body.bot_id, body.requested_model, user,
                     body.target_mode, body.candidate_bot_ids)
     return management().create(user, body, creator_bot_id=creator_bot_id)
