@@ -117,8 +117,8 @@ async def companion_memory_search(query: str = "", since: str | None = None, lim
     name="companion_remember",
     access=Access.SELF,  # TASK-2873: signed caller only, gated by companion_memory
     description=(
-        "Remember something about this user from now on (they asked, or it can't wait for your "
-        "nightly update). One sentence; they can see and edit it on their Memories page."
+        "Remember something about this user (they asked, or it can't wait for your nightly "
+        "update). One sentence; they can edit it on their Memories page."
     ),
 )
 async def companion_remember(what: str, follow_up_after: str | None = None) -> str:
