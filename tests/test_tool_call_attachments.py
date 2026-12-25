@@ -16,6 +16,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import ToolResultPayload
 from llm_bawt.media.serializers import attachment_refs
 from llm_bawt.service import dependencies
+from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.routes import turn_logs as routes
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
@@ -52,7 +53,8 @@ class FakeAssets:
 def engine():
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(
-        engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__],
+        engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__,
+                        LlmResponseRecord.__table__],
     )
     with Session(engine) as session:
         session.add(TurnLog(id="turn", bot_id="al", user_id="operator", status="ok",
