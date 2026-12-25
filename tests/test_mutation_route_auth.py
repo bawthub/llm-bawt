@@ -42,7 +42,8 @@ def app(monkeypatch):
     client.restore_ignored_messages.return_value = 0
     client.clear_messages.return_value = 0
     client.clear_memories.return_value = True
-    svc = SimpleNamespace(_default_bot="b", _llm_bawt_cache={},
+    monkeypatch.setattr(history_pages, "get_media_generation_store", Mock())
+    svc = SimpleNamespace(_default_bot="b", _llm_bawt_cache={}, config=None,
                           get_memory_client=Mock(return_value=client),
                           invalidate_bot_instances=Mock(return_value=0))
     dependencies.set_service(svc)
@@ -83,6 +84,7 @@ def test_user_clear_never_clears_all(app):
     svc.get_memory_client.assert_called_once_with("b", "alice")
     client.clear_messages.assert_called_once_with(user_id="alice")
     client.clear_memories.assert_not_called()
+    history_pages.get_media_generation_store().forget_private_bot.assert_called_once_with("b", "alice")
 
 
 def test_blank_user_is_refused(app):
