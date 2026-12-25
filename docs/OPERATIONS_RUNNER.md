@@ -663,6 +663,23 @@ the ops service is allowed. The worker container outlives the restart, and
 the new ops service imports its receipt. The approval card says "Target is
 the ops service itself".
 
+### Test runs on a second machine (TASK-4163)
+
+A `test_run` spec may add `"test_host": {"name": "spare", "socket_dir": "/abs/dir"}`: another
+machine whose Docker listens on `<socket_dir>/docker.sock` on this host, for example through an
+SSH tunnel kept up by a user service. Create the directory first and let the socket be connectable
+by everyone who may reach the directory (the worker is root without capabilities).
+
+A run goes there when that Docker answers within 5 seconds and fewer than two runs wait for room on it. The worker
+copies the pinned toolchain image (once) and the commit over the socket, so the machine needs only
+Docker, with the same image store as this host so image IDs match, and free disk with reflinks for
+suites that test them. It gets no checkout and no credentials. Otherwise, or when the machine is
+lost partway, the run happens on this host; the summary's last line and `test_host_skipped` in the
+receipt say so. A test that fails there is a failure, not a reason to run again.
+
+Concurrency there comes from its own admission ledger: its memory times `MEMORY_OVERCOMMIT`
+(`ops/test_host.py`), because gate jobs use about half their limits and nothing else runs there.
+
 ## GPU voice guard and the fenced TTS restart (TASK-1171)
 
 Starting or recreating BawtHub's Moshi `stt`/`tts` while video owns the GPU

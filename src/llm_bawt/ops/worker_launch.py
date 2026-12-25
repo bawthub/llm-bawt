@@ -83,11 +83,12 @@ class ContainerLauncher:
         self._client = client
         self._get_worker = get_worker
 
-    def launch(self, *, job_id, settings, directory, digest):
+    def launch(self, *, job_id, settings, directory, digest, volumes=None):
         name = container_worker_name(job_id)
         worker = self._get_worker(name)
         volumes = {settings["receipt_volume"]: {"bind": "/receipts", "mode": "rw"},
-                   "/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"}}
+                   "/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"},
+                   **(volumes or {})}
         if worker is None:
             try:
                 worker = self._client().containers.create(

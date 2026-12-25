@@ -35,6 +35,7 @@ from .runtime_source import (bind_runtime_source,
 from .validation import canonical_json
 from . import sequence
 from . import host_key
+from . import test_host
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
@@ -701,7 +702,8 @@ class DockerExecutor(Executor):
             if path.read_bytes() != raw:
                 raise ExecutorError("immutable request conflict")
             digest = hashlib.sha256(raw).hexdigest()
-            name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest)
+            name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest,
+                                         volumes=test_host.mounts(snapshot["spec"]))
             return DispatchResult(name, str(directory / "receipt.json"))
         except ExecutorError:
             raise

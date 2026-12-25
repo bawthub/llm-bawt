@@ -1,0 +1,226 @@
+"""TASK-4163: test runs on a second machine's Docker, and back on this one."""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import re
+import shutil
+import socketserver
+import subprocess
+import threading
+
+import pytest
+
+from llm_bawt.ops import test_host, test_run
+from llm_bawt.ops.worker import DockerAPI
+from tests.test_ops_test_run import SHA, FakeAPI, _spec
+
+HOST = {"name": "spare", "socket_dir": "/srv/test-host"}
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"name": "spare"}, {**HOST, "x": 1}, {**HOST, "name": "Spare host"},
+    {**HOST, "socket_dir": "relative"}, {**HOST, "socket_dir": "/a/../b"}, "spare",
+])
+def test_spec_names_the_host_and_its_socket_directory(bad):
+    assert test_run.validate_spec(_spec(test_host=HOST))["test_host"] == HOST
+    with pytest.raises(ValueError):
+        test_run.validate_spec(_spec(test_host=bad))
+
+
+def test_only_a_spec_with_a_test_host_gets_its_mount():
+    assert test_host.mounts(_spec()) == {}
+    assert test_host.mounts(_spec(test_host=HOST)) == {"/srv/test-host": {"bind": test_host.MOUNT, "mode": "ro"}}
+
+
+@pytest.fixture
+def hosts(monkeypatch, tmp_path):
+    """run() with the wire replaced: what the remote reports and what is shipped."""
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 1 << 20)
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
+    state = {"info": {"NCPU": 16, "MemTotal": 20 << 30}, "shipped": []}
+    monkeypatch.setattr(test_host, "_get", lambda api, path: state["info"])
+    monkeypatch.setattr(test_host, "ship_image", lambda local, remote, ref: state["shipped"].append(ref))
+    monkeypatch.setattr(test_host, "ship_source", lambda *a: state["shipped"].append("source") or "vol-repo")
+    lock_root = tmp_path / ".target-locks"
+    lock_root.mkdir()
+    state["lock_root"] = lock_root
+
+    def go(local, remote, **over):
+        receipt = {}
+        snapshot = {"spec": _spec(test_host=HOST), "resolved_args": {"commit": SHA, "suite": "gate"}, **over}
+        try:
+            return test_host.run(local, remote, snapshot, "job1", receipt, lock_root=lock_root), receipt
+        except RuntimeError as exc:
+            return exc, receipt
+    state["go"] = go
+    return state
+
+
+def _ok():
+    return FakeAPI({})
+
+
+def test_a_run_goes_to_the_test_host_from_the_shipped_repository(hosts):
+    local, remote = _ok(), _ok()
+    summary, receipt = hosts["go"](local, remote)
+    assert "PASSED" in summary and summary.endswith("ran on spare")
+    assert not local.created and "test_host_skipped" not in receipt
+    assert hosts["shipped"] == ["sample-toolchain:1", test_run.PG_IMAGE, "source"]
+    mounts = [m for body in remote.created.values() for m in body.get("HostConfig", {}).get("Mounts", [])]
+    assert mounts and all(m["Type"] == "volume" for m in mounts)  # Nothing of this host's disk is bound there.
+
+
+@pytest.mark.parametrize("why", ["off", "queued"])
+def test_a_host_that_is_off_or_full_is_skipped(hosts, why):
+    if why == "off":
+        hosts["info"] = None
+    else:
+        ledger = test_run.AdmissionLedger(hosts["lock_root"] / "host-spare", jobs_root=hosts["lock_root"].parent)
+
+        def queue(job):
+            ledger._locked(lambda s: s["units"].update({f"{job}:x": {
+                "job": job, "mb": 1, "cpus": 1, "ticket": 1, "granted": False, "seen": ledger.clock()}}))
+        queue("o")
+        assert test_host.TestHost("spare", None, hosts["lock_root"]).refusal() is None  # One waiting run is normal.
+        queue("q")
+    local, remote = _ok(), _ok()
+    summary, receipt = hosts["go"](local, remote)
+    assert "PASSED" in summary and local.created and not remote.created
+    assert receipt["test_host_skipped"]["reason"] == {"off": "not answering", "queued": "full"}[why]
+
+
+def test_a_real_test_failure_there_is_the_answer(hosts):
+    local = _ok()
+    error, receipt = hosts["go"](local, FakeAPI({"job-unit": 2}, outputs={"job-unit": b"assert 1 == 2\n"}))
+    assert isinstance(error, RuntimeError) and not local.created
+    assert receipt["test_run"]["verdict"] == "FAILED"
+
+
+@pytest.mark.parametrize("fault", ["ship", "killed", "gone"])
+def test_a_host_lost_partway_reruns_here(hosts, monkeypatch, fault):
+    remote = FakeAPI({"job-unit": 137 if fault == "killed" else 2}, outputs={"job-unit": b""})
+    if fault == "ship":
+        monkeypatch.setattr(test_host, "ship_source", lambda *a: (_ for _ in ()).throw(ConnectionResetError("gone")))
+    if fault == "gone":
+        answers = [hosts["info"]]
+        monkeypatch.setattr(test_host, "_get", lambda api, path: answers.pop() if answers else None)
+    local = _ok()
+    summary, receipt = hosts["go"](local, remote)
+    assert "PASSED" in summary and local.created
+    assert receipt["test_run"]["verdict"] == "PASSED"
+    assert receipt["test_host_skipped"]["reason"].startswith("lost during the run")
+
+
+def test_a_run_past_its_deadline_is_not_started_again(hosts, monkeypatch):
+    local = _ok()
+
+    def late(*_a):
+        local.deadline_passed = True
+        raise TimeoutError("deadline")
+    monkeypatch.setattr(test_host, "ship_source", late)
+    with pytest.raises(TimeoutError):
+        hosts["go"](local, _ok())
+    assert not local.created
+
+
+def test_the_host_ledger_counts_limits_against_its_whole_memory(tmp_path):
+    ledger = test_run.AdmissionLedger(tmp_path / "l", capacity_mb=20000, headroom_mb=1000)
+    kw = {"cpus": 1, "host_cpus": 16}
+    assert ledger.reserve("a", "a", memory_mb=9000, **kw) == 0
+    assert ledger.reserve("b", "b", memory_mb=9000, **kw) == 0
+
+    class Waited(Exception):
+        pass
+
+    def sleep(_s):
+        assert ledger.waiting_jobs() == {"c"}
+        raise Waited
+    with pytest.raises(Waited):
+        ledger.reserve("c", "c", memory_mb=9000, sleep=sleep, **kw)
+    with pytest.raises(test_run.AdmissionRefused):
+        ledger.reserve("d", "d", memory_mb=19500, **kw)
+
+
+class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def _serve(path, handler):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        address_string = log_message = lambda *a: ""
+
+        def _any(self):
+            body = b""
+            if self.headers.get("Transfer-Encoding") == "chunked":
+                while size := int(self.rfile.readline(), 16):
+                    body += self.rfile.read(size)
+                    self.rfile.readline()
+                self.rfile.readline()
+            status, reply = handler(self.command, self.path, body)
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+        do_GET = do_PUT = do_POST = _any
+    server = _UnixServer(str(path), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return DockerAPI(10, socket_path=str(path))
+
+
+def test_a_missing_image_is_streamed_between_the_daemons_and_a_load_error_is_raised(tmp_path):
+    tar, loaded, reply = os.urandom(700_000), [], [b'{"stream":"Loaded"}']
+
+    def remote_handler(method, path, body):
+        if method == "GET":
+            return (200, b"{}") if loaded else (404, b"{}")
+        loaded.append(body)
+        return 200, reply[0]
+    local = _serve(tmp_path / "a", lambda *_: (200, tar))
+    remote = _serve(tmp_path / "b", remote_handler)
+    test_host.ship_image(local, remote, "sample:1")
+    assert loaded == [tar]
+    test_host.ship_image(local, remote, "sample:1")
+    assert len(loaded) == 1  # Already there.
+    loaded.clear()
+    reply[0] = b'{"errorDetail":{},"error":"no space left"}'
+    with pytest.raises(RuntimeError, match="no space left"):
+        test_host.ship_image(local, remote, "sample:1")
+
+
+def test_a_host_that_does_not_answer_is_refused(tmp_path):
+    host = test_host.TestHost("spare", DockerAPI(1, socket_path=str(tmp_path / "none")), tmp_path / "locks")
+    assert host.refusal() == "not answering"
+    up = _serve(tmp_path / "up", lambda *_: (200, json.dumps({"NCPU": 8, "MemTotal": 8 << 30}).encode()))
+    assert test_host.TestHost("spare", up, tmp_path / "locks").refusal() is None
+
+
+@pytest.mark.parametrize("prefix", [False, True])
+def test_the_packed_repository_serves_the_normal_checkout(tmp_path, prefix):
+    def git(*args, cwd):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    repo, packed, dest = tmp_path / "repo", tmp_path / "out/repo", tmp_path / "src"
+    repo.mkdir()
+    git("init", "-q", cwd=repo)
+    for name in ("one", "two"):
+        git("commit", "-q", "--allow-empty", "-m", name, cwd=repo)
+    head, base = git("rev-parse", "HEAD", cwd=repo), git("rev-parse", "HEAD~1", cwd=repo)
+    git("update-ref", "refs/remotes/origin/main", base, cwd=repo)
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=repo)
+    commit = head[:12] if prefix else head
+
+    def run(script, source, arg):
+        places = {"file:///repo": f"file://{source}", "=/repo": f"={source}", "/work": str(tmp_path / "w"),
+                  "/out/repo": str(packed)}
+        script = re.sub("|".join(places), lambda m: places[m[0]], script)
+        ran = subprocess.run([shutil.which("sh"), "-c", script, "t", arg], capture_output=True, text=True,
+                             env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+        assert ran.returncode == 0 and "warning" not in ran.stderr, ran.stderr
+    source = repo / ".git"
+    run(test_host.ship_body(_spec(), commit, "job1")["Entrypoint"][2], source, commit)
+    run("set -eu; " + test_run.resolve_script(commit) + test_run.checkout_script(str(dest)), packed, commit)
+    assert git("rev-parse", "HEAD", cwd=dest) == head
+    assert git("merge-base", "origin/main", "HEAD", cwd=dest) == base

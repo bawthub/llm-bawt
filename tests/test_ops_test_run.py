@@ -962,7 +962,7 @@ def test_run_attached_demuxes_stdout_and_stderr_in_order():
         def request(self, method, path, body=None):
             return {"StatusCode": 0}
 
-    status, out = test_run._run_attached(API(), "c1")
+    status, out = test_run.run_attached(API(), "c1")
     assert out == "ok\nwarn\n" + test_run.DONE_MARKER + "\n"
     assert test_run.completed(status, out)
 
@@ -1098,14 +1098,14 @@ def test_a_cancel_ends_an_admission_wait_and_gives_up_its_place(tmp_path, monkey
 
 def test_a_cancel_mid_run_removes_every_container(tmp_path, monkeypatch):
     jobs = tmp_path / "jobs"
-    real = test_run._run_attached
+    real = test_run.run_attached
 
     def attached(api, cid):  # the cancel arrives while containers run
         _cancel(jobs, "job-1")
         return real(api, cid)
 
     api, receipt = FakeAPI({}), {}
-    monkeypatch.setattr(test_run, "_run_attached", attached)
+    monkeypatch.setattr(test_run, "run_attached", attached)
     with pytest.raises(test_run.Cancelled):
         test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16, lock_root=jobs / ".target-locks")
     assert receipt["test_run"]["verdict"] == "CANCELLED" and receipt["test_run"]["cleanup_verified"]
