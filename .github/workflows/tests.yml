@@ -1,21 +1,26 @@
 name: llm-bawt tests
 
+# A branch in this repo with an open pull request runs once, for the pull request.
 on:
   push:
+    branches: [master]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   # TASK-2075: `make gate` runs `make test-all` at exactly a commit. The
   # integrator pushes a SHA whose unpatched gate run PASSED together with a
   # `bawthub-gate PASSED <gate id> [gate|focused]` note on refs/notes/bawthub-gate, in one
   # atomic push (agent-skills `gate-push`). A master push with that note skips
-  # the suite; anything else (another branch, a pull request, an ungated or
-  # patched SHA, a failed note check) runs it.
+  # the suite; anything else (a pull request, an ungated or
+  # patched SHA, a failed note check, a note that doesn't say which run passed)
+  # runs it. A focused note counts: the full suite runs on the release tip.
   gate-note:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 5
     outputs:
       covered: ${{ steps.note.outputs.covered }}
     steps:
@@ -29,13 +34,12 @@ jobs:
           if git fetch -q --no-tags --depth=1 origin +refs/notes/bawthub-gate:refs/notes/bawthub-gate 2>/dev/null \
              && note=$(git notes --ref=bawthub-gate show "$SHA" 2>/dev/null) \
              && [[ "$note" == "bawthub-gate PASSED "* ]]; then
-            covered=true
             case "$note" in
-              *" focused") ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
-              *" gate") ran="the full offline suite already passed at this exact SHA" ;;
-              *) ran="a test run passed at this SHA; the note doesn't say if it was focused or full" ;;
+              *" focused") covered=true; ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
+              *" gate") covered=true; ran="the full offline suite already passed at this exact SHA" ;;
+              *) ran="the note doesn't say if that run was focused or full" ;;
             esac
-            echo "::notice::$SHA: $note; $ran, skipping the suite here"
+            echo "::notice::$SHA: $note; $ran; suite skipped here: $covered"
           else
             echo "$SHA has no PASSED gate note; running the offline suite"
           fi
@@ -45,6 +49,7 @@ jobs:
     needs: gate-note
     if: ${{ !cancelled() && needs.gate-note.outputs.covered != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

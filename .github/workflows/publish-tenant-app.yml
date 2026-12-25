@@ -19,6 +19,8 @@ name: Tenant app image
 # made public, so the default `private` keeps today's names and pins.
 on:
   pull_request:
+    # No image contains these.
+    paths-ignore: ['docs/**', 'tests/**', '.github/workflows/tests.yml']
   workflow_dispatch:
     inputs:
       sha:
@@ -39,14 +41,13 @@ env:
 
 jobs:
   build:
-    if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: &native ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: &limit 90
     permissions:
       contents: read
       packages: write
-    strategy:
+    strategy: &images
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
@@ -72,7 +73,7 @@ jobs:
           - image: docconv
             dockerfile: Dockerfile.docconv-cpu
             build-args: ""
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.sha || github.event.pull_request.head.sha }}
@@ -126,6 +127,17 @@ jobs:
         if: steps.cached.outcome == 'failure'
         uses: docker/build-push-action@v7
         with: *build
+
+  # The same builds for a pull request, which never publishes and so gets no
+  # permission to write packages.
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: *native
+    timeout-minutes: *limit
+    permissions:
+      contents: read
+    strategy: *images
+    steps: *build-steps
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
