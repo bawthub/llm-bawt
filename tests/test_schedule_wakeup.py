@@ -13,9 +13,13 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access import service as service_codec
 from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal, open_service_capability
 from llm_bawt.bot_tags import BehaviorTag
-from llm_bawt.mcp_server import bot_access_identity, schedule_tools
+from llm_bawt.integrations.notify import RING_LIMITS
+from llm_bawt.integrations.notify_store import Limits, NotifyStore
+from llm_bawt.mcp_server import bot_access_identity, notify_tools, schedule_tools
 from llm_bawt.service.scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
 from llm_bawt.service.scheduled_prompts.management import schedule_identifier
+from tests.sqlite_support import fast_sqlite_engine
+from tests.store_tables import create_store_tables
 
 NOW = datetime(2026, 10, 29, 15, 0, tzinfo=timezone.utc)
 
@@ -66,7 +70,7 @@ class Response:
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(monkeypatch, tmp_path):
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(service_codec, "_get_fernet", lambda: signer)
     state = SimpleNamespace(caller=SimpleNamespace(bot_id="byte", user_id="owner"), tags=Tags(),
@@ -113,7 +117,9 @@ def rig(monkeypatch):
     monkeypatch.setattr(schedule_tools, "_user_zone", lambda user: state.zone)
     state.turn_task = None
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: state.turn_task)
-    state.asked, state.can_ring = True, True
+    state.asked, state.can_ring = "message-1", True
+    state.notify = NotifyStore(create_store_tables(fast_sqlite_engine(tmp_path / "notify.db")))
+    monkeypatch.setattr(schedule_tools, "_notify_store", lambda: state.notify)
     monkeypatch.setattr(schedule_tools, "_ring_asked", lambda bot, user: state.asked)
 
     async def can_ring(user):
@@ -434,9 +440,10 @@ async def test_call_me_later_rings_when_it_fires(rig):
     """TASK-4242."""
     out = result(await wake(**CALL))
     body = [c for c in rig.calls if c[0] == "POST"][-1][3]
-    assert body["ring"] is True and body["for_user"] is True and "rings" not in out
+    assert body["ring"] is True and body["for_user"] is True and out["rings"] is True
+    assert "the fires time" in out["ring_note"] and out["fires"]
     assert body["prompt"].startswith("[Call the user asked byte for: their phone rings")
-    rig.can_ring = False
+    rig.can_ring, rig.asked = False, "message-2"
     out = result(await wake(**CALL))
     assert out["rings"] is False and "normal notification" in out["ring_note"]
 
@@ -445,7 +452,36 @@ async def test_call_me_later_rings_when_it_fires(rig):
 async def test_a_bot_nobody_asked_cannot_schedule_a_call(rig):
     out = result(await wake(**{**CALL, "for_user": False}))
     assert out["error"] == "invalid_request" and "ring needs for_user=true" in out["message"]
-    rig.asked = False
+    out = result(await wake(**{**CALL, "in_minutes": None, "cron": "0 9 * * *"}))
+    assert out["error"] == "invalid_request" and "can't repeat" in out["message"]
+    rig.asked = None
     out = result(await wake(**CALL))
     assert out["error"] == "refused" and "only the user can ask" in out["message"]
     assert rig.calls == []
+
+
+@pytest.mark.anyio
+async def test_one_message_is_one_call_now_or_later(rig):
+    ring = ("byte", "high", "now", notify_tools.ring_key("message-1"), RING_LIMITS)
+    assert "error" not in result(await wake(**CALL))
+    assert rig.notify.admit(*ring)[1] == "suppressed:dedupe"
+    out = result(await wake(**CALL))
+    assert out["error"] == "refused" and "already has its call" in out["message"]
+    assert len(rig.schedules) == 1
+    # A call set for later reached no phone, so it leaves the ordinary limits alone.
+    assert rig.notify.admit("byte", "normal", "done", None, Limits(600, 1, 3600))[1] == "sending"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure, taken", [(422, False), (500, True), ("lost", True)])
+async def test_a_call_that_was_not_set_gives_the_message_back(rig, monkeypatch, failure, taken):
+    async def request(*args, **kwargs):
+        if failure == "lost":
+            raise OSError("gone")
+        return Response(failure, {"detail": "no"})
+
+    working = schedule_tools._request
+    monkeypatch.setattr(schedule_tools, "_request", request)
+    assert "error" in result(await wake(**CALL))
+    monkeypatch.setattr(schedule_tools, "_request", working)
+    assert ("error" in result(await wake(**CALL))) is taken

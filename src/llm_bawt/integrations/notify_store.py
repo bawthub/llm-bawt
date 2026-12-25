@@ -36,6 +36,8 @@ _log = Table(
 )
 # "unknown" = HA may have pushed (response lost); it still counts for dedupe/limits.
 DELIVERING = ("sending", "sent", "unknown")
+#: A call set for later (TASK-4242). It reached no phone yet, so it only blocks a second one.
+SCHEDULED = "scheduled"
 _ADMIT_LOCK = "SELECT pg_advisory_xact_lock(hashtext('notify-user-admit'))"
 
 
@@ -95,8 +97,10 @@ class NotifyStore:
             return conn.execute(select(func.count()).select_from(_log)
                                 .where(delivering, *where)).scalar_one()
 
-        if dedupe_key and count(_log.c.bot_id == bot_id, _log.c.dedupe_key == dedupe_key,
-                                _log.c.created_at > now - limits.dedupe_window_seconds):
+        if dedupe_key and conn.execute(select(func.count()).select_from(_log).where(
+                or_(delivering, _log.c.result == SCHEDULED),
+                _log.c.bot_id == bot_id, _log.c.dedupe_key == dedupe_key,
+                _log.c.created_at > now - limits.dedupe_window_seconds)).scalar_one():
             return "suppressed:dedupe"
         if count(_log.c.bot_id == bot_id,
                  _log.c.created_at > now - limits.per_bot_interval_seconds):

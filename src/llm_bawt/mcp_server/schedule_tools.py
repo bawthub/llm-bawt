@@ -20,7 +20,8 @@ there. An unknown zone is reported, never quietly read as UTC.
 The caller must say whether the user asked for it (``for_user``, TASK-4087): the
 system alerts them when such a reminder fires. A bot's own wake-up stays silent.
 ``ring`` calls their phone instead (TASK-4242). It is checked here, when it is set:
-the user must have written in this turn, whatever the bot says.
+the user must have written in this turn, whatever the bot says, and one message of
+theirs is one call, so a call can't repeat and takes the place of ringing now.
 """
 from __future__ import annotations
 
@@ -37,6 +38,8 @@ from pydantic import Field
 
 from llm_bawt.service_urls import app_url
 from llm_bawt.bot_access import BotAccessError
+from llm_bawt.integrations.notify import RING_LIMITS
+from llm_bawt.integrations.notify_store import SCHEDULED, NotifyStore
 from llm_bawt.integrations.notify_web_push import can_ring
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
@@ -228,11 +231,33 @@ def _timing(at: str | None, in_minutes: int | None, cron: str | None,
     return {"kind": "once", "once_at": when.isoformat(), "timezone": zone or "UTC"}, None
 
 
-def _ring_asked(bot: str, user: str) -> bool:
+def _notify_store() -> NotifyStore:
     from llm_bawt.utils.config import Config
-    from llm_bawt.utils.db import get_shared_engine
 
-    return notify_tools.ring_request(get_shared_engine(Config()), bot, user) is not None
+    return notify_tools._store(Config())
+
+
+def _ring_asked(bot: str, user: str) -> str | None:
+    return notify_tools.ring_request(_notify_store().engine, bot, user)
+
+
+async def _create(user: str, body: dict, headers: dict, asked: str | None, bot: str) -> tuple[Any, str | None]:
+    """Create the schedule. A call first takes the user's message ``asked``, and gives it back if refused."""
+    store = row = None
+    if asked:
+        store = await asyncio.to_thread(_notify_store)
+        row, taken = await asyncio.to_thread(
+            store.admit, bot, "high", body["prompt"], notify_tools.ring_key(asked), RING_LIMITS)
+        if taken != "sending":
+            return None, _error("refused", notify_tools.RING_USED)
+    payload, error = await _call("POST", "/v1/prompt-schedules", user, body, headers=headers,
+                                 unknown="the create's outcome is unknown; check action=list")
+    if store:
+        # Only a 4xx says for sure that nothing was set.
+        refused = error and json.loads(error).get("status_code", 500) < 500
+        await asyncio.to_thread(store.finish, row, (
+            "refused:not_scheduled" if refused else "unknown" if error else SCHEDULED))
+    return payload, error
 
 
 def _name(label: str | None, message: str) -> str:
@@ -334,9 +359,13 @@ async def schedule_wakeup(
     if ring and for_user is False:
         missing = "ring needs for_user=true: only a call the user asked for rings their phone"
         problem = f"{problem}; also {missing}" if problem else missing
+    if ring and cron is not None:
+        missing = "a call can't repeat: use at or in_minutes, or set the reminder without ring"
+        problem = f"{problem}; also {missing}" if problem else missing
     if problem:
         return _error("invalid_request", problem)
-    if ring and not await asyncio.to_thread(_ring_asked, bot, user):
+    asked = await asyncio.to_thread(_ring_asked, bot, user) if ring else None
+    if ring and not asked:
         return _error("refused", notify_tools.RING_NOT_ASKED)
     target = (target_bot_id or bot).strip().lower()
     refusal = await asyncio.to_thread(_target_refusal, target, bot)
@@ -383,12 +412,14 @@ async def schedule_wakeup(
     from llm_bawt.service.scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
 
     proof = ServicePrincipal(bot, user).mint(CREATE_PURPOSE, create_invocation(user, body))
-    payload, error = await _call("POST", "/v1/prompt-schedules", user, body, headers={SERVICE_HEADER: proof},
-                                 unknown="the create's outcome is unknown; check action=list")
+    payload, error = await _create(user, body, {SERVICE_HEADER: proof}, asked, bot)
     if error:
         return error
-    if ring and await can_ring(user) is False:
-        return _created(payload, zone, rings=False, ring_note=(
-            f"Tell the user: {notify_tools.CANNOT_RING}. Unless that changes, this comes as a normal "
-            "notification that opens the chat."))
+    if ring:
+        rings = await can_ring(user) is not False
+        return _created(payload, zone, rings=rings, ring_note=(
+            "Tell the user now that you will call them, and the fires time, so they can stop a wrong one."
+            if rings else
+            f"Tell the user now, with the fires time: {notify_tools.CANNOT_RING}. Unless that changes, this "
+            "comes as a normal notification that opens the chat."))
     return _created(payload, zone)

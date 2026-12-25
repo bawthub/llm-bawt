@@ -40,6 +40,10 @@ from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
 logger = logging.getLogger(__name__)
 
+#: A call the user asked for has no rate limit, and its key never expires: the window
+#: lets a repeat through once it is news again, which the same call never is.
+RING_LIMITS = Limits(0, sys.maxsize, sys.maxsize)
+
 SETTING_KEY = "notify"
 URGENCIES = ("normal", "high")
 _SERVICE = re.compile(r"[a-z0-9_]+")
@@ -290,9 +294,9 @@ class Notifier:
         now = self.now()
         if urgency != "high" and settings.quiet_hours and settings.quiet_hours.active(now):
             return await done("suppressed:quiet_hours")
-        # The window lets a repeat through once it is news again; the same call never is.
-        window = sys.maxsize if ring else settings.limits.dedupe_window_seconds
-        limits = Limits(0, sys.maxsize, window) if requested else settings.limits
+        limits = (RING_LIMITS if ring else
+                  Limits(0, sys.maxsize, settings.limits.dedupe_window_seconds) if requested
+                  else settings.limits)
         row, admitted = await asyncio.to_thread(self.store.admit, *audit, limits,
                                                 now.timestamp())
         if admitted != "sending":

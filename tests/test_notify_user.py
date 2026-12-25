@@ -705,7 +705,7 @@ async def test_one_message_is_one_ring_however_long_the_turn_runs(asked, rig, st
     with store.engine.begin() as conn:
         conn.exec_driver_sql("UPDATE notify_log SET created_at = created_at - 864000")
     again = await call(dedupe_key="another")
-    assert again["result"] == "suppressed:dedupe" and "already rang" in again["detail"]
+    assert again["result"] == "suppressed:dedupe" and "already has its call" in again["detail"]
     asked.asked = "message-2"
     assert (await call())["result"] == "sent"
     assert len(rig.web_push_bodies) == 2

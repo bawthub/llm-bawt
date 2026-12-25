@@ -10,7 +10,8 @@ Every call, refused or not, writes one ``notify_log`` audit row. A push that
 reached a phone also gets one BawtHub bell entry (TASK-2002).
 
 ``ring`` calls the user's phone (TASK-4242), only in a turn where they wrote to
-the bot themselves (:mod:`llm_bawt.user_request`), and once per message.
+the bot themselves (:mod:`llm_bawt.user_request`), and once per message, now or
+later (``schedule_wakeup``).
 """
 from __future__ import annotations
 
@@ -81,6 +82,7 @@ def _is_reminder(store: NotifyStore, bot_id: str, user_id: str) -> bool:
 #: Why a bot was refused a ring; ``schedule_wakeup`` says the same.
 RING_NOT_ASKED = ("only the user can ask for a call, in a message of their own in this turn. "
                   "This turn has none: another bot, a system notice or a wake-up started it")
+RING_USED = "one message from the user is one call, and this one already has its call, now or scheduled"
 CANNOT_RING = ("none of the user's devices can ring (only the Android app can, once it is up to date "
                "and has notifications on)")
 
@@ -92,6 +94,10 @@ def ring_request(engine, bot_id: str, user_id: str) -> str | None:
 
     turn_id = current_turn_id(bot_id, user_id)
     return user_request_id(engine, turn_id, user_id) if turn_id else None
+
+
+def ring_key(asked: str) -> str:
+    return f"ring-{asked}"
 
 
 def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, str | None]:
@@ -176,7 +182,7 @@ async def notify_user(
         # A call is from this bot and answering opens its chat, whatever link says.
         # They picked the moment, so it passes quiet hours; one message is one ring.
         link, _ = await asyncio.to_thread(_resolve_link, None, bot_id, caller)
-        urgency, dedupe_key = "high", f"ring-{asked}"
+        urgency, dedupe_key = "high", ring_key(asked)
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
@@ -184,7 +190,7 @@ async def notify_user(
     if ring and notify_bell.delivered(receipt["result"]) and not receipt.get("rang"):
         receipt["detail"] = f"it did not ring: {CANNOT_RING}. It went as a normal notification that opens your chat"
     elif ring and receipt["result"] == "suppressed:dedupe":
-        receipt["detail"] = "you already rang them for this message"
+        receipt["detail"] = RING_USED
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id,
                        message=message, title=title, urgency=urgency, link=link)
     return receipt
