@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
+from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
 from llm_bawt.delivery.steer_session import owned_turn_sessions
 from tests.store_tables import create_store_tables
@@ -36,7 +37,7 @@ def rig(monkeypatch):
                               _turn_log_store=SimpleNamespace(engine=engine, get_turn=lambda _: copy(turn)))
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
-    monkeypatch.setattr(chat, "_steer_framing", lambda *_a, **_kw: {})
+    monkeypatch.setattr(steer_turn, "_steer_framing", lambda *_a, **_kw: {})
     timeline = SimpleNamespace(content_offset=AsyncMock(return_value=None), publish=AsyncMock())
     monkeypatch.setattr("llm_bawt.service.steer_timeline.SteerTimeline", lambda *_a, **_kw: timeline)
     from llm_bawt.service.maintenance_queue import MaintenanceQueue
@@ -130,7 +131,7 @@ def test_async_preparation_race_cannot_retarget_or_dispatch(rig, monkeypatch, ch
                 conn.exec_driver_sql("INSERT INTO sessions VALUES ('durable-B','target','operator','active')")
                 conn.exec_driver_sql("UPDATE messages SET session_id='durable-B'")
         return {}
-    monkeypatch.setattr(chat, "_steer_framing", framing)
+    monkeypatch.setattr(steer_turn, "_steer_framing", framing)
     with pytest.raises(HTTPException) as caught:
         run(rig)
     assert caught.value.status_code == 409
@@ -301,7 +302,7 @@ def test_provisional_composer_target_never_sends_an_untargeted_rpc(rig, monkeypa
             rig.turn.agent_request_id = "req-A"
             rig.turn.agent_backend = "claude-code"
             return {}
-        monkeypatch.setattr(chat, "_steer_framing", bind)
+        monkeypatch.setattr(steer_turn, "_steer_framing", bind)
     with pytest.raises(HTTPException) as caught:
         run(rig)
     assert (caught.value.status_code, caught.value.detail) == (409, "no_active_run")

@@ -20,13 +20,14 @@ from agent_bridge.transport_policy import (
     normalize_responses_transport,
 )
 
-from ...memory.model_catalog_migration import _derive_harness
 from ...model_catalog import AccessPath, ProtocolCompatibility
 from ..dependencies import get_model_catalog_engine, get_service
 from .. import ollama_routes
 from ..http_errors import internal_error
+from ..model_catalog_reload import reload_model_catalog
 from ..providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
 from .service_auth import require_service_token
+from ..backend_harness import harness_for_agent_backend
 
 router = APIRouter(prefix="/v1/models/catalog", tags=["Models"])
 # BawtHub-server only (TASK-2370): the bridges and the LAN never hold this bearer.
@@ -154,10 +155,7 @@ def _engine():
 
 
 def _refresh_catalog() -> None:
-    # Local import avoids a module-import cycle with the compatibility routes.
-    from .models import reload_models_catalog
-
-    reload_models_catalog()
+    reload_model_catalog()
 
 
 def _dict_rows(result) -> list[dict[str, Any]]:
@@ -173,16 +171,6 @@ def _normalized_harness(harness: str | None) -> str | None:
 
 #: Agent backends whose harness is derived from the access path it runs on.
 _DERIVED_HARNESS_BACKENDS = frozenset({"claude-code", "codex"})
-
-
-def harness_for_agent_backend(agent_backend: str, access_path: AccessPath) -> str | None:
-    """The harness an *agent_backend* bot would run on *access_path*, or None if it can't.
-
-    The same derivation bot profiles use, so a path listed for a backend is a
-    path a bot on that backend can be saved against.
-    """
-    harness = _derive_harness(agent_backend, access_path.vendor, access_path.protocol)
-    return harness if ProtocolCompatibility.is_compatible(harness, access_path) else None
 
 
 def _normalized_agent_backend(agent_backend: str | None) -> str | None:

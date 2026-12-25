@@ -180,7 +180,7 @@ def validate_approval_continuation_claim(service, request, claim, *, store=None)
 async def _send_harness_grant(service, store, row, *, claim_token):
     if row.status != REQ_APPROVED or row.grant_state == "sent":
         return
-    from .routes.approval_policies import _subscriber
+    from .approval_resolution import approval_subscriber as _subscriber
     subscriber = _subscriber()
     if subscriber is None:
         await asyncio.to_thread(store.set_grant_state, row.id, "failed", "Approval bridge unavailable")
@@ -498,7 +498,7 @@ async def dispatch_mcp_result_continuation(
 
 async def recover_approval_requests(store):
     """Recover committed approvals, never blindly replay generic side effects."""
-    from .routes.approval_policies import _resolve_mcp_request
+    from .approval_resolution import resolve_mcp_request as _resolve_mcp_request
     for row in await asyncio.to_thread(store.find_recoverable_mcp_requests):
         try:
             await _resolve_mcp_request(store, row,

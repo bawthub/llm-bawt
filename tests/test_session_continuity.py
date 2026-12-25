@@ -215,7 +215,7 @@ def test_capture_uses_destination_owner_and_actual_payload(monkeypatch):
 
 
 def test_clean_new_session_records_an_explicit_empty_selection():
-    from llm_bawt.service.routes.history_seed import maybe_build_session_seed
+    from llm_bawt.service.history_seed import maybe_build_session_seed
     from claude_code_bridge.session_ops import ClaudeSessionMixin
     llm = SimpleNamespace(bot=SimpleNamespace(agent_backend="claude-code"), config_resolver=SimpleNamespace(
         resolve_config_setting=lambda key: SimpleNamespace(value="none"),

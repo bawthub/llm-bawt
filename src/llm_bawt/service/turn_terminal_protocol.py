@@ -99,7 +99,7 @@ def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
     (the Tasks timeline) merge it from the event instead of re-reading
     /turn-logs. Same fields and derivations as the list route."""
     from sqlalchemy import func
-    from .routes.turn_logs import _response_tail
+    from .turn_response_tail import response_tail as _response_tail
     from .tool_call_store import ToolCallRecord
     from .trigger_authors import trigger_authors
     tool_calls: int | None = None

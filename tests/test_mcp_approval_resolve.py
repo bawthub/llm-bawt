@@ -20,6 +20,7 @@ from llm_bawt.approval_policies import (
     ToolApprovalPolicyStore,
     ToolApprovalRequest,
 )
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.approval_tables import create_approval_tables
@@ -124,7 +125,7 @@ def _record(store, *, continuation_capable=True, invocation_hash=None, tool_name
 
 
 def _run(store, row, *, outcome="approve", message=""):
-    return asyncio.run(routes._resolve_mcp_request(
+    return asyncio.run(approval_resolution.resolve_mcp_request(
         store,
         row,
         outcome=outcome,
@@ -180,6 +181,11 @@ def test_resolve_route_reconciles_original_tool_record_and_fanout(monkeypatch):
         "get_turn_log_store",
         lambda: SimpleNamespace(engine=object()),
     )
+    monkeypatch.setattr(
+        approval_resolution,
+        "get_turn_log_store",
+        lambda: SimpleNamespace(engine=object()),
+    )
 
     class FakeToolCallStore:
         def __init__(self, engine):
@@ -189,13 +195,15 @@ def test_resolve_route_reconciles_original_tool_record_and_fanout(monkeypatch):
             reconciled.append(kwargs)
             return True
 
-    monkeypatch.setattr(routes, "ToolCallStore", FakeToolCallStore)
+    monkeypatch.setattr(approval_resolution, "ToolCallStore", FakeToolCallStore)
 
     async def capture_fanout(*args, **kwargs):
         fanout.append((args, kwargs))
 
     monkeypatch.setattr(routes, "publish_approval_resolved", capture_fanout)
-    monkeypatch.setattr(routes, "_subscriber", lambda: object())
+    monkeypatch.setattr(approval_resolution, "publish_approval_resolved", capture_fanout)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: object())
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: object())
     monkeypatch.setattr(routes, "_store", lambda: store)
 
     app = FastAPI()
@@ -245,7 +253,7 @@ def test_approved_ops_run_records_decision_only_and_never_executes(monkeypatch):
         assert response["ok"] is True
         assert response["execution_state"] == EXEC_PENDING
         assert response["awaiting_admission"] is True
-        assert response["pending_message"] == routes.OPS_ADMISSION_PENDING_MESSAGE
+        assert response["pending_message"] == approval_resolution.OPS_ADMISSION_PENDING_MESSAGE
         assert "result" not in response
         assert response["server_dispatched"] is False
     assert first["already_resolved"] is False and second["already_resolved"] is True
@@ -268,6 +276,7 @@ def test_resolve_route_for_ops_run_marks_card_and_fanout_without_result(monkeypa
     row = _record(store, tool_name="ops_run")
     marked, finalized, events = [], [], []
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
 
     class FakeToolCallStore:
         def __init__(self, engine):
@@ -283,11 +292,12 @@ def test_resolve_route_for_ops_run_marks_card_and_fanout_without_result(monkeypa
         async def xadd(self, stream, fields, **kwargs):
             events.append((stream, json.loads(fields["payload"])))
 
-    monkeypatch.setattr(routes, "ToolCallStore", FakeToolCallStore)
+    monkeypatch.setattr(approval_resolution, "ToolCallStore", FakeToolCallStore)
     from agent_bridge.subscriber import RedisSubscriber
     subscriber = RedisSubscriber.__new__(RedisSubscriber)
     subscriber._redis = FakeRedis()
-    monkeypatch.setattr(routes, "_subscriber", lambda: subscriber)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: subscriber)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: subscriber)
     monkeypatch.setattr(routes, "_store", lambda: store)
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)

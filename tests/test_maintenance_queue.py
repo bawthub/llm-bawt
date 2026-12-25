@@ -14,7 +14,7 @@ from agent_bridge.maintenance import is_compact_command
 from claude_code_bridge.active_run import ClaudeActiveRun
 from llm_bawt.maintenance_delivery import MaintenanceBarrier
 from llm_bawt.service.maintenance_queue import MaintenanceQueue
-from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 

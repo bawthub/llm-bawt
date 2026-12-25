@@ -16,10 +16,12 @@ from tests.turn_fakes import finished_turn
 
 @pytest.fixture
 def grants(monkeypatch):
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
 
     result = base.Grants()
-    monkeypatch.setattr(routes, "_subscriber", lambda: result)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: result)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: result)
     monkeypatch.setattr(continuations.asyncio, "sleep", base._no_sleep(asyncio.sleep))
     return result
 

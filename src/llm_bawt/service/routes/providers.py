@@ -28,6 +28,7 @@ from .. import bridge_gate
 from ..dependencies import get_service
 from ..health_changes import health_changes, publish
 from ..http_errors import internal_error
+from ..model_catalog_reload import reload_model_catalog
 from ..providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED
 from ..providers.ollama import AUTH_ENDPOINT
 from ..providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
@@ -380,10 +381,8 @@ async def connect_endpoint(provider_id: str, request: Request, response: Respons
 
 
 def _reload_catalog_after_endpoint_change() -> None:
-    from .models import reload_models_catalog  # noqa: PLC0415 — route-module cycle
-
     try:
-        reload_models_catalog()
+        reload_model_catalog()
     except Exception as exc:  # noqa: BLE001 — the URL is saved; a later reload picks it up
         logger.warning("model catalog reload after endpoint change failed: %s", exc)
 

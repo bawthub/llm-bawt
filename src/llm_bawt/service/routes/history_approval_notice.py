@@ -65,7 +65,8 @@ def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[
 
 def _notice(conn, approver: str, owner: str, found) -> dict:
     from .approval_policies import _store
-    from .ops_approvals import _card, approver_detail
+    from .ops_approvals import approver_detail
+    from ..ops_approval_card import ops_approval_card as _card
 
     request_id = str(found["request_id"])
     row = _store().get_request(request_id)

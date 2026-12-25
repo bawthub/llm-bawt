@@ -15,6 +15,7 @@ from claude_code_bridge.approval_ops import ClaudeApprovalMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.service.chat_pending_questions import PendingQuestion, PendingQuestionStore
+from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
 
 
@@ -681,12 +682,12 @@ def test_user_message_releases_live_question_form(store, app):
         pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
         await asyncio.sleep(0)
         service = SimpleNamespace(_pending_question_store=store)
-        assert await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+        assert await steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
         assert (await pending).message == shipped_body("chat.question_superseded")
         assert store.get("t1").status == "skipped"
         assert '"question_answered"' in app._redis.events[-1][0][1]["payload"]
         # Already released: a second message leaves it alone.
-        assert not await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+        assert not await steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
 
     asyncio.run(scenario())
 
@@ -694,6 +695,6 @@ def test_user_message_releases_live_question_form(store, app):
 def test_user_message_leaves_deferred_question_alone(store, app):
     add(store, live=False)
     service = SimpleNamespace(_pending_question_store=store)
-    assert not asyncio.run(chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
+    assert not asyncio.run(steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
     assert store.get("t1").status == "awaiting"
     assert app.sent == []

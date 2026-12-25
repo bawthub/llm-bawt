@@ -67,7 +67,7 @@ def anchor_service(timeline):
 
 
 def test_hyphenated_timeline_retry_publication_and_anchor(timeline, monkeypatch):
-    from llm_bawt.service.routes.chat import _persist_interrupt_anchor
+    from llm_bawt.service.steer_turn import _persist_interrupt_anchor
     persist(timeline, offset=12)
     with timeline.engine.begin() as conn:
         conn.exec_driver_sql("UPDATE messages SET bot_id='fixtureagent'")
@@ -90,7 +90,7 @@ def test_hyphenated_timeline_retry_publication_and_anchor(timeline, monkeypatch)
 
 
 def test_anchor_saves_source_with_no_offset_and_does_not_erase_known_offset(timeline):
-    from llm_bawt.service.routes.chat import _persist_interrupt_anchor
+    from llm_bawt.service.steer_turn import _persist_interrupt_anchor
 
     persist(timeline, offset=None)
     service = anchor_service(timeline)
@@ -144,6 +144,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
 ):
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     calls = []
@@ -171,7 +172,7 @@ def test_active_steer_persists_anchor_then_publishes_without_ending_turn(
             calls.append(("publish", turn.ended_at))
 
     monkeypatch.setattr("llm_bawt.service.steer_timeline.SteerTimeline", Timeline)
-    monkeypatch.setattr(chat, "_persist_interrupt_anchor", lambda *args, **kwargs: calls.append(("anchor", kwargs)) or True)
+    monkeypatch.setattr(steer_turn, "_persist_interrupt_anchor", lambda *args, **kwargs: calls.append(("anchor", kwargs)) or True)
     result = asyncio.run(chat.steer_active_turn(service, chat.ChatSteerRequest(
         turn_id="turn-live", bot_id="target", user_id="operator", message_id="message-steer", message="ready",
     ), steer_request_id=steer_request_id, author=author))
@@ -187,6 +188,7 @@ def test_delivery_steer_sends_wire_suffix_but_persists_clean_text(monkeypatch, s
     """The reply-channel note reaches the bridge only; history keeps the message."""
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     persisted = []
@@ -235,6 +237,7 @@ def test_run_finishing_is_a_definite_409_without_composer_retries(monkeypatch, s
 
     from llm_bawt.agent_backends import agent_bridge
     from llm_bawt.bots import BotManager
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     turn = SimpleNamespace(id="turn-live", bot_id="target", user_id="operator", ended_at=None,

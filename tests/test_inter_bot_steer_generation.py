@@ -138,7 +138,7 @@ class _Bridge:
 
     async def steer_active_turn(self, service, request, *, steer_request_id, author, wire_suffix,
                                 control=None, content_delivery_id=None, send_now_delivery_id=None):
-        from llm_bawt.service.routes.chat import ChatSteerResponse
+        from llm_bawt.service.steer_turn import ChatSteerResponse
 
         assert control is None  # a normal row never steers under a control grant
         assert content_delivery_id == self.delivery_id
@@ -233,7 +233,7 @@ class _Store:
 
 
 def _dispatcher(monkeypatch, bridge: _Bridge, *, turns: dict | None = None):
-    monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", bridge.steer_active_turn)
+    monkeypatch.setattr("llm_bawt.service.steer_turn.steer_active_turn", bridge.steer_active_turn)
     monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     turns = turns if turns is not None else {TARGET: SimpleNamespace(ended_at=None, status="streaming")}
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
@@ -408,7 +408,7 @@ def test_a_timeout_replays_the_same_generation(monkeypatch):
 def _chat_steer(monkeypatch, steer_request_id):
     from llm_bawt import bots
     from llm_bawt.agent_backends import agent_bridge
-    from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+    from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
     from tests.steer_session_fixture import owned_steer_store
 
     sends: list[str | None] = []

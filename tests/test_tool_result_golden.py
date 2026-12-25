@@ -414,6 +414,7 @@ def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
     """The app route's own projections (card, detail, result) over a seeded row."""
     from fastapi.encoders import jsonable_encoder
     from llm_bawt.mcp_server import bot_grant_tools
+    from llm_bawt.service.ops_approval_card import ops_approval_card
     from llm_bawt.service.routes import ops_approvals as route
 
     pending = _approval_row("apr-1")
@@ -424,12 +425,12 @@ def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def reply(path: str) -> Any:
         if path == "/v1/ops-approvals":
-            return route.OpsApprovalList(data=[route._card(pending)])
+            return route.OpsApprovalList(data=[ops_approval_card(pending)])
         if path.endswith("/resolve"):
             return route._result(approved, {"awaiting_admission": True})
         if path.endswith("/withdraw"):
             return route._result(withdrawn)
-        return route.approver_detail(approved, route._card(approved), approver="sample-reviewer")
+        return route.approver_detail(approved, ops_approval_card(approved), approver="sample-reviewer")
 
     async def fake_request(method: str, path: str, body: dict | None, capability: str) -> SimpleNamespace:
         payload = jsonable_encoder(reply(path))

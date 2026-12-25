@@ -9,7 +9,8 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.media import assets
-from llm_bawt.service.routes import history_pages, history_scheduler, sessions
+from llm_bawt.service import history_scheduler
+from llm_bawt.service.routes import history_pages, sessions
 
 
 @pytest.fixture

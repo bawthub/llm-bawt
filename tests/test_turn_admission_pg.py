@@ -300,6 +300,7 @@ def test_ordinary_queue_keeps_only_the_first_verified_admission(rig, monkeypatch
 def test_voice_steers_next_past_same_authors_typed_wait_without_changing_author(rig, monkeypatch):
     from llm_bawt.message_authorship import AuthorReference
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     turns, deliveries, queue = _voice_queue(rig)
@@ -317,7 +318,7 @@ def test_voice_steers_next_past_same_authors_typed_wait_without_changing_author(
     assert deliveries.get(typed.delivery_id).status == "QUEUED"
     assert claimed.author == AuthorReference.user(rig.user)
     steer = AsyncMock(return_value=SimpleNamespace(ok=True, persisted=True))
-    monkeypatch.setattr(chat, "steer_active_turn", steer)
+    monkeypatch.setattr(steer_turn, "steer_active_turn", steer)
     monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda record: "")
     service = SimpleNamespace(config=rig.config)
     dispatcher = InterBotDeliveryDispatcher(service)
@@ -338,6 +339,7 @@ def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeyp
     """TASK-3406: a `/msg` (no session) or a composer send in the run's own
     conversation joins the running turn at its next step, oldest first."""
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from llm_bawt.service import steer_turn
     from llm_bawt.service.routes import chat
 
     turns, deliveries, queue = _voice_queue(rig)
@@ -348,7 +350,7 @@ def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeyp
     assert claimed.id == first.delivery_id and claimed.status == "STEERING"
     assert claimed.target_turn_id == rig.turn_id and turns.get_turn(first.turn_id) is None
     steer = AsyncMock(return_value=SimpleNamespace(ok=True, persisted=True))
-    monkeypatch.setattr(chat, "steer_active_turn", steer)
+    monkeypatch.setattr(steer_turn, "steer_active_turn", steer)
     monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda record: "")
     asyncio.run(InterBotDeliveryDispatcher(SimpleNamespace(config=rig.config))._steer(claimed))
     sent = steer.await_args.args[1]

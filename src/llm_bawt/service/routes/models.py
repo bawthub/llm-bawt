@@ -12,6 +12,7 @@ from ...voice_resolution import global_default_voice, resolve_bot_voice
 from ...entity_presentation import stable_entity_color
 from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
+from ..model_catalog_reload import ModelCatalogUnavailable, reload_model_catalog
 from ..providers.registry import access_path_connections, route_eligibility
 from .service_auth import require_service_token
 from ..schemas import (
@@ -295,32 +296,11 @@ def switch_model(request: ModelSwitchRequest):
 @router.post("/v1/models/reload", tags=["Models"])
 def reload_models_catalog():
     """Reload model catalog from DB and refresh service model availability."""
-    service = get_service()
-    config = service.config
+    try:
+        return reload_model_catalog()
+    except ModelCatalogUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    from ...memory.model_catalog_migration import ensure_model_catalog
-    from ...model_catalog import ModelCatalogStore
-    from ..dependencies import get_model_catalog_engine
-
-    engine = get_model_catalog_engine(config)
-    if engine is None:
-        raise HTTPException(status_code=503, detail="Model catalog database unavailable")
-    # Runs after every catalog save: so it must not take exclusive
-    # locks on live tables: those could deadlock with running turns (TASK-3767).
-    ensure_model_catalog(engine)
-    normalized_catalog = ModelCatalogStore(engine).load()
-    config.install_model_catalog(normalized_catalog)
-
-    service._load_available_models()
-    cleared = service.invalidate_model_catalog()
-
-    return {
-        "ok": True,
-        "models": list(service._available_models),
-        "default_model": service._default_model,
-        "catalog_endpoints_loaded": len(normalized_catalog),
-        "cleared_instances": cleared,
-    }
 
 @router.get("/v1/bots", response_model=BotsResponse, tags=["System"])
 def list_bots():

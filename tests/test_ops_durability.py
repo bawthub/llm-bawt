@@ -280,6 +280,7 @@ def test_opening_the_store_records_only_the_current_revision(tmp_path):
 def test_http_pagination_attribution_and_conflict(system, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import ops as routes
     store, service, _, op = system
     op = store.update_operation(op.id, {"approval_required": False})
@@ -310,6 +311,7 @@ def test_http_pagination_attribution_and_conflict(system, monkeypatch):
 def test_http_live_jobs_retains_short_outcome_beyond_idle_poll(system, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import ops as routes
     from llm_bawt.ops import JOB_FAILED, JOB_SUCCEEDED
 
@@ -544,12 +546,15 @@ def test_catalog_edit_leaves_unrelated_pending_card_untouched(system, ops_gate):
 def _approve_via_route(approvals, request_id, monkeypatch, decision="approve"):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
     from types import SimpleNamespace
 
     monkeypatch.setattr(routes, "_store", lambda: approvals)
-    monkeypatch.setattr(routes, "_subscriber", lambda: None)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: None)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: None)
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kwargs: None))
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kwargs: None))
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)
     app.include_router(routes.router)
@@ -910,7 +915,7 @@ def test_execution_fence_renews_a_held_claim_and_refuses_a_lost_one(system, appr
     ("timed_out", True), ("lost", True), ("cancelled", True)])
 def test_admitted_terminal_ops_job_has_truthful_approval_result(system, approved_ops, state, is_error):
     from llm_bawt.approval_policies import REQ_APPROVED, EXEC_FAILED, EXEC_SUCCEEDED
-    from llm_bawt.service.routes.approval_policies import _stored_mcp_resolution
+    from llm_bawt.service.approval_resolution import _stored_mcp_resolution
 
     store, service, executor, op = system
     approvals, row = approved_ops

@@ -48,10 +48,8 @@ def test_history_facade_preserves_route_order_and_names() -> None:
 
 
 def test_history_facade_keeps_service_imports_stable() -> None:
-    from llm_bawt.service.routes import history_pages, history_seed
+    from llm_bawt.service.routes import history_pages
 
-    assert history.build_context_seed is history_seed.build_context_seed
-    assert history.maybe_build_session_seed is history_seed.maybe_build_session_seed
     assert history._clear_history_direct is history_pages._clear_history_direct
 
 

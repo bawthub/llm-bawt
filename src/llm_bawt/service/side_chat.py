@@ -241,7 +241,7 @@ def fork_binding(binding: dict, backend_name: str, parent: Mapping[str, Any] | N
     binding["lane"] = SIDE_LANE
     if binding.get("thread_resume_id"):
         return
-    from .routes.sessions import resolve_agent_session_key
+    from .agent_session_key import resolve_agent_session_key
 
     key = resolve_agent_session_key(
         metadata_of((parent or {}).get("session_metadata")), backend_name, model,

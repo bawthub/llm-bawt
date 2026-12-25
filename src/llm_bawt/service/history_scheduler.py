@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, text
 
-from ...default_user import default_user_id
-from ...utils.bot_partition import sanitize_table_name
-from ..logging import get_service_logger
+from ..default_user import default_user_id
+from ..utils.bot_partition import sanitize_table_name
+from .logging import get_service_logger
 
 log = get_service_logger(__name__)
 BATCH_SIZE = 500
@@ -40,7 +40,7 @@ def scheduler_origin(schedule_id, occurrence_id, scheduled_for: str, for_user) -
 
 def live_scheduler_origin(record) -> dict | None:
     """The same origin for a starting turn, from its delivery the scheduler produced."""
-    from ...delivery.ledger import proven_schedule
+    from ..delivery.ledger import proven_schedule
 
     if record is None or proven_schedule(record) is None:
         return None
@@ -66,7 +66,7 @@ def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
     if not message_ids:
         return {}
     try:
-        from ...media.assets import _build_engine
+        from ..media.assets import _build_engine
 
         engine = _build_engine(service.config)
         if engine is None:

@@ -732,7 +732,7 @@ class InterBotDeliveryDispatcher:
                           steer: SteerGeneration, control):
         """Put the message into the turn its claim names, exactly as the composer does."""
         from ..delivery.reply_channel import delivery_reply_channel_note
-        from .routes.chat import ChatSteerRequest, steer_active_turn
+        from .steer_turn import ChatSteerRequest, steer_active_turn
 
         send_now = _is_send_now(record)
         # Registry and tag reads are synchronous DB work; keep them off the loop.

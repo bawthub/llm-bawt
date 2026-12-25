@@ -459,7 +459,7 @@ def _dispatcher(rig, monkeypatch, *errors):
     from llm_bawt.service.turn_logs import TurnLogStore
 
     route = _Route(rig.engine, *errors)
-    monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", route)
+    monkeypatch.setattr("llm_bawt.service.steer_turn.steer_active_turn", route)
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.service = SimpleNamespace(config=rig.deliveries.config,
                                          _turn_log_store=TurnLogStore(rig.deliveries.config))

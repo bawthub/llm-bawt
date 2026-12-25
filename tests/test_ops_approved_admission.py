@@ -284,9 +284,8 @@ def test_tool_registry_health(monkeypatch):
 _PATH_FUNCTIONS = {
     "src/llm_bawt/ops/approved_admission.py": None,  # the whole module
     "src/llm_bawt/ops/reconciler.py": {"tick", "run"},
-    "src/llm_bawt/service/routes/approval_policies.py": {
-        "resolve_approval", "_resolve_mcp_request", "_stored_mcp_resolution",
-        "_subscriber", "_mcp_result_is_error", "resolve_mcp_card"},
+    "src/llm_bawt/service/routes/approval_policies.py": {"resolve_approval"},
+    "src/llm_bawt/service/approval_resolution.py": None,  # the whole module
     # TASK-1609: a grant holder's decision takes the same path.
     "src/llm_bawt/service/routes/ops_approvals.py": None,  # the whole module
     "src/llm_bawt/service/approval_events.py": {"publish_approval_resolved"},
@@ -336,6 +335,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.executor import DispatchResult, Executor, ReconcileResult
     from llm_bawt.ops.service import OpsService
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
     from llm_bawt.service import approval_continuations as continuations
     from llm_bawt.service import dependencies
@@ -381,7 +381,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     # App: the resolve route records the decision only (new and repeated
     # approve), marks the card and fans out, all through the real handler.
     routes._store = lambda: approvals
-    routes.get_turn_log_store = lambda: SimpleNamespace(engine=engine)
+    routes.get_turn_log_store = approval_resolution.get_turn_log_store = lambda: SimpleNamespace(engine=engine)
     for row in (ok, missing, ok):
         asyncio.run(routes.resolve_approval(row.id, routes.ResolveRequest(decision="approve", user_id="user")))
     # Reconciler: one tick admits both (one job, one dispatch failure).

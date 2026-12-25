@@ -15,7 +15,7 @@ from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .service_auth import read_body, require_mutation_service_token, web_user
-from .history_scheduler import hydrate_scheduler_for_page
+from ..history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
 

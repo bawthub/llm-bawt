@@ -35,7 +35,7 @@ def rig(delivery_store, monkeypatch):  # noqa: F811
     second, _ = _enqueue(store, sender, target, "mid-turn reply")
     third, _ = _enqueue(store, sender, target, "after that")
     bridge = _Bridge(registers_after=None, delivery_id=second.id)
-    monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", bridge.steer_active_turn)
+    monkeypatch.setattr("llm_bawt.service.steer_turn.steer_active_turn", bridge.steer_active_turn)
     monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     # Backoff is unit-tested; here each requeue is claimable at once.
     monkeypatch.setattr(SteerGeneration, "backoff_seconds", staticmethod(lambda _n: 0.0))

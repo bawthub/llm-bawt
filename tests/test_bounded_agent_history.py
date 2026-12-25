@@ -7,7 +7,7 @@ from agent_bridge.maintenance import SeedSize
 from llm_bawt.models.message import Message
 from llm_bawt.service import core as service_core
 from llm_bawt.service.core import ServiceLLMBawt
-from llm_bawt.service.routes.history_seed import build_context_seed
+from llm_bawt.service.history_seed import build_context_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.utils.history import HistoryManager
 

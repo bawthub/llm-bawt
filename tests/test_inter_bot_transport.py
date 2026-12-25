@@ -628,7 +628,7 @@ def test_ended_never_ready_turn_is_definitively_not_active():
     from datetime import datetime, timezone
 
     from fastapi import HTTPException
-    from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+    from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 
     turn = SimpleNamespace(
         id="turn-ended-before-ready",
@@ -660,7 +660,7 @@ def test_ended_never_ready_turn_is_definitively_not_active():
 
 
 def test_interrupt_anchor_uses_canonical_turn_trigger():
-    from llm_bawt.service.routes.chat import _persist_interrupt_anchor
+    from llm_bawt.service.steer_turn import _persist_interrupt_anchor
 
     captured: dict[str, object] = {}
 

@@ -12,6 +12,7 @@ from tests.test_approval_bridge_gate import _bridge
 from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge as backend_module
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 
 
@@ -113,7 +114,8 @@ def test_reload_publication_not_installation(client, monkeypatch, recipients):
     publish = AsyncMock(return_value=recipients)
     if recipients == "failure":
         publish.side_effect = RuntimeError("offline")
-    monkeypatch.setattr(routes, "_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: SimpleNamespace(publish_approval_reload=publish))
     body = client.post("/v1/admin/reload-tool-approval-policies").json()
     assert body["published"] is isinstance(recipients, int)
     assert body["bridge_installed"] == "unknown" and body["status"] != "reloaded"

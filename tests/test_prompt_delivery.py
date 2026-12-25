@@ -888,7 +888,7 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     )
     monkeypatch.setattr(stream_execution_selection, "create_prompt_instance", lambda svc, req: (req.model, isolated))
     monkeypatch.setattr(prompt_execution, "build_prompt_seed", lambda *a: [])
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", lambda *a, **kw: None)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", lambda *a, **kw: None)
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_task_turn_context", lambda **kw: "test-context")
     monkeypatch.setattr(streaming, "ToolEventCoordinator", lambda engine: None)

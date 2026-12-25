@@ -12,6 +12,7 @@ from llm_bawt.seeding import bot_presets as bp
 from llm_bawt.seeding import preset_cli, preset_source
 from llm_bawt.seeding.setup_role_dependencies import SetupRoleConflict
 from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, stage_catalog
+from llm_bawt.service import setup_preset_state
 from llm_bawt.service.routes import setup_presets as routes
 from llm_bawt.service.setup_coordinator import SetupCoordinators
 
@@ -211,11 +212,12 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), req
     runtime = SimpleNamespace(ready=ready, detail="bridge down" if not ready else "ok")
     with (
         patch.object(routes, "get_service", return_value=service),
-        patch.object(routes, "get_runtime_settings_store", return_value=settings),
+        patch.object(setup_preset_state, "get_runtime_settings_store", return_value=settings),
         patch.object(routes, "get_bot_profile_store", return_value=profiles),
-        patch.object(routes, "usable_endpoints", return_value=list(_USABLE if usable is None else usable)),
-        patch.object(routes, "_known_tags", return_value={"coder", "reviewer"}),
-        patch.object(routes, "read_coordinators", side_effect=team),
+        patch.object(setup_preset_state, "get_bot_profile_store", return_value=profiles),
+        patch.object(setup_preset_state, "usable_endpoints", return_value=list(_USABLE if usable is None else usable)),
+        patch.object(setup_preset_state, "_known_tags", return_value={"coder", "reviewer"}),
+        patch.object(setup_preset_state, "read_coordinators", side_effect=team),
         patch.object(routes, "check_agent_runtime", AsyncMock(return_value=runtime)),
         patch.object(routes, "_persist_bot_profile", side_effect=persist),
         patch.object(routes, "_record_first_default_bot") as default_bot,
@@ -570,9 +572,9 @@ def test_usable_endpoints_follow_the_route_gate_rule():
     config.ensure_model_catalog.return_value.endpoints.return_value = eps
     connections = {"oauth": {"state": "ok", "connected": True},
                    "expired": {"state": "expired", "connected": True}}
-    with patch.object(routes, "harness_for_agent_backend", return_value="claude"), \
-            patch.object(routes, "access_path_connections", return_value=connections):
-        assert [c.endpoint_id for c in routes.usable_endpoints(config)] == [1, 3]
+    with patch.object(setup_preset_state, "harness_for_agent_backend", return_value="claude"), \
+            patch.object(setup_preset_state, "access_path_connections", return_value=connections):
+        assert [c.endpoint_id for c in setup_preset_state.usable_endpoints(config)] == [1, 3]
 
 
 def test_pack_requires_emoji_icon_and_text_description():

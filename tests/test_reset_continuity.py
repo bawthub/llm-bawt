@@ -69,7 +69,7 @@ def test_effective_history_scope():
 
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
 def test_seed_obeys_override_in_both_directions(monkeypatch, backend):
-    from llm_bawt.service.routes import history_seed
+    from llm_bawt.service import history_seed
 
     built = Mock(return_value={"messages": [{"role": "user", "content": "carried"}]})
     monkeypatch.setattr(history_seed, "build_context_seed", built)
@@ -124,10 +124,11 @@ def counting_llm(scope):
 
 
 def prepare(monkeypatch, service, llm, summarized=True):
+    from llm_bawt.service import history_seed
     from llm_bawt.service.routes import history
 
     seed = Mock(return_value=[])
-    monkeypatch.setattr(history, "maybe_build_session_seed", seed)
+    monkeypatch.setattr(history_seed, "maybe_build_session_seed", seed)
     service._maybe_summarize_on_new = Mock(return_value=summarized)
     request = SimpleNamespace(inter_bot_session_policy=None, inter_bot_typed_follow_up=False)
     prepared = NewSessionExecution.prepare_agent(

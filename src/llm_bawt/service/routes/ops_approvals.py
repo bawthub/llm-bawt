@@ -26,15 +26,13 @@ returns the stored prompt, subject or raw arguments, which embed them.
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...approval_models import BOT_RESOLVER_PREFIX, REQ_PENDING, RESOLVED_VIA_BOT_GRANT, RESOLVED_VIA_REQUESTER
-from ...ops.validation import display_args
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
     TaskTurnContext,
@@ -43,9 +41,11 @@ from ...task_turn_context import (
 )
 from ..approver_eligibility import (approver_eligible, card_visible, holder_and_tags, is_ops_card,
                                    is_user_only_card)
-from .approval_policies import _store, resolve_mcp_card
+from .approval_policies import _store
+from ..approval_resolution import resolve_mcp_card
 from .bot_tags import bot_tag_store
 from .service_auth import NO_STORE, read_body
+from ..ops_approval_card import OpsApprovalCard, ops_approval_card
 
 router = APIRouter(tags=["Approval Policies"])
 
@@ -63,17 +63,6 @@ class OpsApprovalDecision(BaseModel):
 class OpsApprovalWithdrawal(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reason: str = Field(min_length=1, max_length=REASON_MAX)
-
-
-class OpsApprovalCard(BaseModel):
-    request_id: str
-    requested_by: str
-    created_at: datetime | None
-    severity: str
-    operation: str
-    title: str | None
-    risk_level: str | None
-    args: Any
 
 
 class OpsApprovalList(BaseModel):
@@ -129,28 +118,6 @@ def _visible(row, caller: TaskTurnContext, tags) -> bool:
             and not is_user_only_card(row))
 
 
-def _card(row) -> OpsApprovalCard | None:
-    """The listing view of one card, or None when its snapshot can't be shown safely."""
-    try:
-        snapshot = json.loads(row.operations_snapshot_json or "null")
-        operation = snapshot["operation"]
-        args = display_args(snapshot["resolved_args"], json.dumps(snapshot["schema"]))
-        if isinstance(snapshot.get("sequence"), dict):
-            # Reuse each step's bound, child-schema-redacted display_args.
-            args = {**args, "steps": [
-                {"operation": step["snapshot"]["operation"]["slug"], "args": step["display_args"]}
-                for step in snapshot["sequence"]["steps"]]}
-        slug = operation["slug"]
-    except (TypeError, KeyError, ValueError, AttributeError):
-        return None
-    if not isinstance(slug, str) or not slug:
-        return None
-    return OpsApprovalCard(
-        request_id=row.id, requested_by=row.bot_id, created_at=row.created_at,
-        severity=row.severity or "medium", operation=slug, title=operation.get("title"),
-        risk_level=operation.get("risk_level"), args=args)
-
-
 def _result(row, result: dict | None = None) -> OpsApprovalResult:
     result = result or {}
     return OpsApprovalResult(
@@ -178,7 +145,7 @@ async def list_ops_approvals(request: Request):
     requesters = (tags.known_bots - tags.private_bots - {caller.bot_id}) if tags.available else ()
     rows = await asyncio.to_thread(_store().list_pending_ops_runs, user_id=caller.user_id,
                                    requesters=requesters, limit=LIST_LIMIT)
-    cards = [_card(row) for row in rows
+    cards = [ops_approval_card(row) for row in rows
              if _visible(row, caller, tags) and row.bot_id != caller.bot_id]
     return OpsApprovalList(data=[card for card in cards if card is not None])
 
@@ -192,7 +159,7 @@ async def get_ops_approval(request_id: str, request: Request):
     card = None
     if approver_eligible(holds=True, tags=tags, row=row, approver=caller.bot_id,
                          user_id=caller.user_id):
-        card = _card(row)
+        card = ops_approval_card(row)
     if card is None:
         raise _refuse(404, "not_found", "no such approval request")
     return approver_detail(row, card, approver=caller.bot_id)

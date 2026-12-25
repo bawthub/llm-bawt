@@ -128,7 +128,7 @@ def _isolate(monkeypatch):
         if getattr(req, "inter_bot_delivery_id", None) == "delivery-test" else claim(svc, req)
     ))
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_a, **_k: None,
     )
     minted: list[dict] = []
@@ -508,7 +508,7 @@ def test_rejected_agent_new_has_no_thread_side_effects(explicit, monkeypatch, _i
         }
     seed = Mock(return_value=[])
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", seed)
     monkeypatch.setattr(
         "llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
         AsyncMock(return_value=("/new", [], [], None)),
@@ -576,8 +576,8 @@ def test_accepted_agent_new_seeds_outgoing_then_routes_to_fresh_thread(monkeypat
         return {"messages": [{"role": "user", "content": "outgoing context"}]}
 
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", seed)
-    monkeypatch.setattr("llm_bawt.service.routes.history.build_context_seed", retained_seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", seed)
+    monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", retained_seed)
     monkeypatch.setattr("llm_bawt.service.chat_streaming.ToolEventCoordinator",
                         Mock(side_effect=StopAfterSetup))
     prompt = "/new" if mode == "typed" else "do the task"

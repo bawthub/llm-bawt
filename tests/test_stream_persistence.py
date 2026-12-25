@@ -103,7 +103,7 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
     )
 
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
     )
 
@@ -215,11 +215,11 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
     )
 
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_args, **_kwargs: None,
     )
     seed_source = Mock(return_value={"messages": [{"role": "user", "content": "prior context"}]})
-    monkeypatch.setattr("llm_bawt.service.routes.history.build_context_seed", seed_source)
+    monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", seed_source)
 
     request = ChatCompletionRequest(
         model="test-model",

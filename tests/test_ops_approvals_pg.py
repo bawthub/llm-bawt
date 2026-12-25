@@ -23,7 +23,9 @@ from llm_bawt.approval_models import (
     RESOLVED_VIA_USER,
 )
 from llm_bawt.bot_tags import BehaviorTag
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as approval_routes
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import ops_approvals as routes
 from llm_bawt.service.routes import turn_logs as turn_log_routes
 from llm_bawt.service.routes.service_auth import require_service_token
@@ -82,9 +84,11 @@ def ops(grant_api, monkeypatch):  # noqa: F811
     from agent_bridge.subscriber import RedisSubscriber
     subscriber = RedisSubscriber.__new__(RedisSubscriber)
     subscriber._redis = SimpleNamespace(xadd=xadd)
-    monkeypatch.setattr(approval_routes, "_subscriber", lambda: subscriber)
+    monkeypatch.setattr(approval_routes, "approval_subscriber", lambda: subscriber)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: subscriber)
     monkeypatch.setattr(approval_routes, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
-    monkeypatch.setattr(approval_routes, "ToolCallStore", Cards)
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
+    monkeypatch.setattr(approval_resolution, "ToolCallStore", Cards)
     grant_api.client.app.include_router(routes.router)
     grant_api.client.app.include_router(approval_routes.router)
     # The person route needs BawtHub's bearer (TASK-2370); these tests are about who resolves.

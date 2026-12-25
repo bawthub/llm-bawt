@@ -15,6 +15,7 @@ from llm_bawt.approval_policies import (
     EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED,
     ToolApprovalRequest,
 )
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from tests.approval_tables import approval_store
 from tests.test_mcp_approval_resolve import _mcp_req
@@ -34,12 +35,16 @@ def scope(monkeypatch):
         events.append((args, kwargs))
 
     monkeypatch.setattr(routes, "_store", lambda: store)
-    monkeypatch.setattr(routes, "_subscriber", lambda: None)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: None)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: None)
     monkeypatch.setattr(routes, "publish_approval_resolved", publish)
+    monkeypatch.setattr(approval_resolution, "publish_approval_resolved", publish)
     monkeypatch.setattr(routes, "build_continuation_prompt", lambda *args, **kwargs: "fixture continuation")
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(
         engine=engine, set_approval_status=lambda **kwargs: None))
-    monkeypatch.setattr(routes, "ToolCallStore", lambda engine: SimpleNamespace(
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(
+        engine=engine, set_approval_status=lambda **kwargs: None))
+    monkeypatch.setattr(approval_resolution, "ToolCallStore", lambda engine: SimpleNamespace(
         resolve_approval_result=lambda **kwargs: None, mark_approval_status=lambda **kwargs: None))
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)

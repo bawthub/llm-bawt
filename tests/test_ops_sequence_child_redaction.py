@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from llm_bawt.retrieval import tool_calls
 from llm_bawt.retrieval.tool_call_scrub import arguments_view
-from llm_bawt.service.routes.ops_approvals import _card
+from llm_bawt.service.ops_approval_card import ops_approval_card as _card
 
 PARENT_SCHEMA = {"type": "object", "properties": {"steps": {"type": "array"}}}
 CHILD_SCHEMA = {"type": "object", "properties": {

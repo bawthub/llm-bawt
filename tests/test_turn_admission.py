@@ -147,10 +147,12 @@ class Grants:
 
 @pytest.fixture
 def grants(monkeypatch):
+    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
 
     value = Grants()
-    monkeypatch.setattr(routes, "_subscriber", lambda: value)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: value)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: value)
     monkeypatch.setattr(continuations.asyncio, "sleep", _no_sleep(asyncio.sleep))
     return value
 

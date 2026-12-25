@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
 
 

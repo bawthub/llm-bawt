@@ -26,11 +26,11 @@ def test_shared_reset_preparation_uses_one_continuity_contract(monkeypatch, stre
         _resolve_active_thread_binding=Mock(return_value=successor),
     )
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         lambda *_a, **_kw: events.append(("seed", "old-thread")) or ["configured"],
     )
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.build_context_seed",
+        "llm_bawt.service.history_seed.build_context_seed",
         lambda *_a, **kw: events.append(("seed", kw["session_id"])) or {"messages": ["retained"]},
     )
     request = SimpleNamespace(
@@ -69,7 +69,7 @@ def test_retain_without_predecessor_does_not_summarize_fresh_successor(monkeypat
     service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
                               _maybe_rotate_agent_session=Mock())
     monkeypatch.setattr(
-        "llm_bawt.service.routes.history.maybe_build_session_seed",
+        "llm_bawt.service.history_seed.maybe_build_session_seed",
         Mock(side_effect=AssertionError("unexpected configured seed")),
     )
     result = NewSessionExecution.prepare_agent(
@@ -106,7 +106,7 @@ def test_typed_follow_up_uses_only_parsed_task_for_bridge(monkeypatch):
 
     service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
                               _maybe_rotate_agent_session=Mock(return_value="successor"))
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         lambda *_args, **_kwargs: ["seed"])
     monkeypatch.setattr("llm_bawt.service.agent_new_rotation.bind_new_successor",
                         lambda *_args, **_kwargs: {"thread_session_id": "successor"})
@@ -150,7 +150,7 @@ def test_stored_last_user_command_parses_text_parts_only(messages, command):
 def test_native_codex_standalone_clean_reset_keeps_explicit_empty_seed(monkeypatch):
     service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
                               _maybe_rotate_agent_session=Mock())
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         Mock(side_effect=AssertionError("configured seed")))
     result = NewSessionExecution.prepare_agent(
         service, SimpleNamespace(),
@@ -174,7 +174,7 @@ def test_native_codex_configured_history_is_seeded_and_bound_before_rotation(mon
         _maybe_summarize_on_new=Mock(),
         _maybe_rotate_agent_session=Mock(side_effect=lambda *_a, **_k: order.append("rotate") or "new"),
     )
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
                         lambda *_args, **_kwargs: seed)
     monkeypatch.setattr("llm_bawt.service.agent_new_rotation.bind_new_successor",
                         lambda *_args, **_kwargs: {"thread_session_id": "new"})

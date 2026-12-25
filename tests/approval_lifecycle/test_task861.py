@@ -20,6 +20,7 @@ from llm_bawt.approval_policies import (
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.service import approval_continuations as continuations
+from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from tests.approval_tables import approval_store
 from tests.test_mcp_approval_continuations import FakeTurnStore
@@ -44,8 +45,10 @@ def store(monkeypatch):
 @pytest.fixture
 def client(store, monkeypatch):
     monkeypatch.setattr(routes, "_store", lambda: store)
-    monkeypatch.setattr(routes, "_subscriber", lambda: None)
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: None)
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: None)
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kw: None))
+    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(set_approval_status=lambda **kw: None))
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)
     app.include_router(routes.router)
@@ -440,7 +443,7 @@ def test_legacy_ops_without_snapshot_fails_without_using_live_catalog(store, mon
         calls.append(kwargs)
 
     monkeypatch.setattr(registry, "mcp", SimpleNamespace(call_approved_tool=execute))
-    response = asyncio.run(routes._resolve_mcp_request(store, row, outcome="approve", message="", resolved_by=None))
+    response = asyncio.run(approval_resolution.resolve_mcp_request(store, row, outcome="approve", message="", resolved_by=None))
     assert calls == []
     assert response["awaiting_admission"] is True
     assert ApprovedOpsAdmission(store, _UntouchableOps()).admit_due() == 1
@@ -528,7 +531,8 @@ def test_client_owner_approved_prompt_carries_complete_stored_arguments(client, 
         async def send_approval_grant(self, **kwargs):
             return None
 
-    monkeypatch.setattr(routes, "_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: Subscriber())
     response = client.post(f"/v1/chat/approvals/{row.id}/resolve", json={
         "user_id": "test-user", "decision": "approve", "dispatch_continuation": False,
     })
@@ -544,7 +548,8 @@ def test_client_owner_retries_do_not_regrant_or_change_response(client, store, m
         async def send_approval_grant(self, **kwargs):
             grants.append(kwargs)
 
-    monkeypatch.setattr(routes, "_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: Subscriber())
     body = {"user_id": "test-user", "decision": "approve", "dispatch_continuation": False}
     first = client.post(f"/v1/chat/approvals/{row.id}/resolve", json=body).json()
     second = client.post(f"/v1/chat/approvals/{row.id}/resolve", json={"user_id": "test-user", "decision": "deny"}).json()
@@ -563,7 +568,8 @@ def test_uncertain_grant_is_not_silently_retried(client, store, monkeypatch):
             grants.append(kwargs)
             raise RuntimeError("response lost after send")
 
-    monkeypatch.setattr(routes, "_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(routes, "approval_subscriber", lambda: Subscriber())
+    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: Subscriber())
     body = {"user_id": "test-user", "decision": "approve", "dispatch_continuation": False}
     assert client.post(f"/v1/chat/approvals/{row.id}/resolve", json=body).status_code == 503
     assert client.post(f"/v1/chat/approvals/{row.id}/resolve", json=body).status_code == 503

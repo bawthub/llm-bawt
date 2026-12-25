@@ -457,7 +457,7 @@ def test_the_interrupt_frame_leaves_the_bridges_item_slot(registry):
 
 
 def test_steer_framing_by_origin_and_priority(registry):
-    from llm_bawt.service.routes.chat import _steer_framing
+    from llm_bawt.service.steer_turn import _steer_framing
 
     registry.bodies[steer_prompts.NEXT_ASIDE_KEY] = "<next>{message}</next>"
     registry.bodies[steer_prompts.INTERRUPT_REPLACEMENT_KEY] = "<now>{messages}</now>"
@@ -498,7 +498,7 @@ def test_a_steer_that_cannot_be_framed_is_refused_before_the_bridge(
 
     from llm_bawt import bots
     from llm_bawt.agent_backends import agent_bridge
-    from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+    from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 
     sends: list[dict] = []
 

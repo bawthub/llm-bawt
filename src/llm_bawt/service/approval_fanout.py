@@ -322,7 +322,7 @@ def _resolver_label(row) -> str:
 
 def notice_card(row) -> dict[str, Any] | None:
     """The masked prompt variables for one card, or None when it can't be shown safely."""
-    from .routes.ops_approvals import _card
+    from .ops_approval_card import ops_approval_card as _card
 
     card = _card(row)
     if card is None:

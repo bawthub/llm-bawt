@@ -158,7 +158,7 @@ class NewSessionExecution:
         reset still runs, with the plain receipt.
         """
         from agent_bridge.maintenance import parse_new_command
-        from ..routes.history import build_context_seed
+        from ..history_seed import build_context_seed
 
         command = parse_new_command(user_prompt)
         try:
@@ -420,7 +420,7 @@ class NewSessionExecution:
                     "turns alongside summaries for this reset", bot_id,
                 )
                 reset_scope = "inline+summaries"
-        from ..routes.history import build_context_seed, maybe_build_session_seed
+        from ..history_seed import build_context_seed, maybe_build_session_seed
 
         if prompt_record:
             from ..prompt_execution import build_prompt_seed

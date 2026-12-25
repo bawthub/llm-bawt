@@ -18,10 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service.routes.sessions import (
-    agent_key_name,
-    resolve_agent_session_key,
-)
+from llm_bawt.service.agent_session_key import agent_key_name, resolve_agent_session_key
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -498,7 +495,7 @@ class TestScopedSeedDecision:
         )
 
     def test_thread_with_stored_key_gets_no_seed(self):
-        from llm_bawt.service.routes.history import maybe_build_session_seed
+        from llm_bawt.service.history_seed import maybe_build_session_seed
 
         assert (
             maybe_build_session_seed(
@@ -513,7 +510,7 @@ class TestScopedSeedDecision:
         )
 
     def test_thread_without_key_builds_scoped_seed(self, monkeypatch):
-        from llm_bawt.service.routes import history_seed
+        from llm_bawt.service import history_seed
 
         captured = {}
 
@@ -540,7 +537,7 @@ class TestScopedSeedDecision:
         it must not narrow context assembly to that one durable thread. Doing so
         makes back-to-back /new carry only the previous reset exchange.
         """
-        from llm_bawt.service.routes import history_seed
+        from llm_bawt.service import history_seed
 
         captured = {}
 
@@ -565,7 +562,7 @@ class TestScopedSeedDecision:
         assert captured["seed_size"] is None
 
     def test_warm_active_thread_does_not_double_seed(self):
-        from llm_bawt.service.routes.history import maybe_build_session_seed
+        from llm_bawt.service.history_seed import maybe_build_session_seed
 
         assert maybe_build_session_seed(
             self._llm_bawt(), "byte", "m", "hello", None,
@@ -576,7 +573,7 @@ class TestScopedSeedDecision:
         ) is None
 
     def test_unbound_turn_ignores_scoped_branch(self):
-        from llm_bawt.service.routes.history import maybe_build_session_seed
+        from llm_bawt.service.history_seed import maybe_build_session_seed
 
         # No binding and continuity off: nothing to seed.
         lb = SimpleNamespace(

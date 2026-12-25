@@ -8,7 +8,7 @@ import pytest
 
 from llm_bawt.memory.fork_history import compose_fork_chain
 from llm_bawt.models.message import Message
-from llm_bawt.service.routes import history_seed
+from llm_bawt.service import history_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 
 

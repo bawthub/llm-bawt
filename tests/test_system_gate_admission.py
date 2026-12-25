@@ -140,7 +140,7 @@ def _steer_service(prompt="work"):
 
 
 def _steer(service, message="hi"):
-    from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+    from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 
     request = ChatSteerRequest(turn_id="turn", bot_id="bot", user_id="user",
                                message_id=str(uuid.uuid4()), message=message)
@@ -184,7 +184,7 @@ def test_a_composer_steer_to_an_ended_turn_reports_the_turn_not_the_gate(monkeyp
 
 def test_a_durable_steer_retry_to_an_ended_turn_is_still_held(monkeypatch):
     """The dispatcher's retry waits out the gate; its ended-run fallback runs after release."""
-    from llm_bawt.service.routes.chat import ChatSteerRequest, steer_active_turn
+    from llm_bawt.service.steer_turn import ChatSteerRequest, steer_active_turn
 
     monkeypatch.setattr(gates, "check_steer", lambda *_a, **_k: (_ for _ in ()).throw(
         gates.SteerGateRefused(QUIESCE)))
@@ -262,7 +262,7 @@ def test_held_steer_requeues_same_target_without_spending_an_attempt(monkeypatch
     async def refused(*_args, **_kwargs):
         raise gates.SteerGateRefused(QUIESCE)
 
-    monkeypatch.setattr("llm_bawt.service.routes.chat.steer_active_turn", refused)
+    monkeypatch.setattr("llm_bawt.service.steer_turn.steer_active_turn", refused)
     monkeypatch.setattr("llm_bawt.delivery.reply_channel.delivery_reply_channel_note", lambda _r: None)
     # The last attempt (and maybe already transport-accepted): any other
     # classification would dead-letter it or replay and burn it.

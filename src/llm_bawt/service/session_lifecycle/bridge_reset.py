@@ -330,7 +330,7 @@ class BridgeSessionResetMixin:
         if not row:
             log.warning("Thread SDK key resolve: no session row for %s (cold-start)", sid)
             return binding
-        from ..routes.sessions import resolve_agent_session_key
+        from ..agent_session_key import resolve_agent_session_key
 
         metadata = row.get("session_metadata") or {}
         bc = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}

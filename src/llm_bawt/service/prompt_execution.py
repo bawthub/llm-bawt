@@ -86,7 +86,7 @@ def prompt_delivery_record(service, request):
 
 def build_prompt_seed(service, instance, binding):
     """Hydrate only this automation thread, without touching a personal instance."""
-    from .routes.history_seed import build_context_seed
+    from .history_seed import build_context_seed
 
     if binding.get("thread_resume_id"):
         return None

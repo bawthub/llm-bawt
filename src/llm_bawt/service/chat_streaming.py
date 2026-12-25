@@ -629,7 +629,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             [user_author, assistant_author],
         )
 
-        from .routes.history_scheduler import live_scheduler_origin
+        from .history_scheduler import live_scheduler_origin
         trigger_record = await asyncio.to_thread(trigger_delivery, self, request)
         await _turn_worker._publish_unified({
             "_type": "turn_start",

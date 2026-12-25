@@ -186,7 +186,7 @@ def _stream(monkeypatch, *, claim):
     service = _service(Mock(side_effect=AssertionError("must not execute")))
     service._persist_turn_log = Mock(side_effect=SystemGateRefused(_block()))
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", Mock(return_value=[]))
+    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", Mock(return_value=[]))
     monkeypatch.setattr("llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
                         AsyncMock(return_value=("hi", [], [], None)))
     monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn", lambda *a, **k: None)

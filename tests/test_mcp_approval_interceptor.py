@@ -219,7 +219,7 @@ def test_require_commits_before_publish_and_returns_pending(capability):
 
 def test_singleton_projects_committed_superseded_cards_before_publishing_new_card(capability, monkeypatch):
     from llm_bawt import approval_ops_supersede
-    from llm_bawt.service.routes import approval_policies
+    from llm_bawt.service import approval_resolution
     from tests.test_ops_singleton_approvals import snapshot
 
     order, executed = [], []
@@ -239,7 +239,7 @@ def test_singleton_projects_committed_superseded_cards_before_publishing_new_car
         assert kwargs["resolved_by"] == previous.resolved_by
         order.append("resolve_old")
 
-    monkeypatch.setattr(approval_policies, "resolve_mcp_card", project)
+    monkeypatch.setattr(approval_resolution, "resolve_mcp_card", project)
     assert _call(mcp, capability, _stamped_args(capability)).structured_content["status"] == "approval_required"
     assert order == ["persist", "resolve_old", "publish"]
     assert executed == []
