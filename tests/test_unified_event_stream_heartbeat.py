@@ -177,26 +177,29 @@ def test_user_rows_are_read_only_when_the_proxy_bound_the_user(monkeypatch):
     assert _FakeSubscriber.include_user_rows is True
 
 
-def test_a_window_without_a_user_gets_no_library_rows(monkeypatch):
+def test_a_window_hears_only_of_files_its_own_library_lists(monkeypatch):
     class _Library(_FakeSubscriber):
         def ui_stream(self, *args, **kwargs):
             reader = super().ui_stream(*args, **kwargs)
 
             async def events(**_kwargs):
-                yield {"_type": "media_library_changed", "change": "added", "item": {"asset_id": "ma_1"}}
-                yield {"_type": "bot_profile_changed", "bot_id": "al"}
+                for change in ("added", "removed"):
+                    for owner in ("operator", None, "guest"):
+                        yield {"_type": "media_library_changed", "change": change,
+                               "item": {"asset_id": "ma_1", "owner_user_id": owner}}
 
             reader.events = events
             return reader
 
     monkeypatch.setattr(event_stream, "RedisSubscriber", _Library)
 
-    def types(user_id: str) -> list[str]:
+    def owners(user_id: str) -> list[str | None]:
         async def collect() -> list[str]:
             return [chunk async for chunk in event_stream._unified_event_stream(
                 "redis://unused", [], user_id, "window-x") if chunk.startswith("event: event")]
 
-        return [json.loads(chunk.split("data: ", 1)[1])["_type"] for chunk in asyncio.run(collect())]
+        return [json.loads(chunk.split("data: ", 1)[1])["item"]["owner_user_id"] for chunk in asyncio.run(collect())]
 
-    assert types("operator") == ["media_library_changed", "bot_profile_changed"]
-    assert types("") == ["bot_profile_changed"]
+    assert owners("operator") == ["operator", None] * 2
+    assert owners("guest") == [None, "guest"] * 2
+    assert owners("") == []

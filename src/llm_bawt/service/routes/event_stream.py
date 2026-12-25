@@ -17,7 +17,7 @@ from agent_bridge.ui_stream import SINCE_REPLAY_TYPE
 
 from ...campus_events import CAMPUS_FRAME_TYPES, redact_for_delivery
 from ...campus_events import visibility as campus_visibility
-from ...media.assets import LIBRARY_EVENT
+from ...media.assets import LIBRARY_EVENT, shown_to
 from ..dependencies import get_service
 from ..http_errors import safe_error_text
 from ..logging import get_service_logger
@@ -285,8 +285,8 @@ async def _unified_event_stream(
                     if owed:
                         yield _sse("event", owed)
             if event_data is not None:
-                if event_data.get("_type") == LIBRARY_EVENT and not user_id:
-                    continue  # a config-only window named no user; the library needs one
+                if event_data.get("_type") == LIBRARY_EVENT and not shown_to(event_data["item"], user_id):
+                    continue  # another person's file, or a config-only window that named no user
                 if event_data.get("_type") == "system_event":
                     # Redis can replay an event after its bot became private.
                     # Re-read the committed projection off-loop and fail closed.

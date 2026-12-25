@@ -100,6 +100,11 @@ def is_listed(row: Any) -> bool:
     return not row.get("private_bot_id") and not (row.get("storage_key") or "").startswith(PRIVATE_PREFIX)
 
 
+def shown_to(item: Any, user_id: str) -> bool:
+    """Whether this person's library holds the file: ``browse(owner=...)`` in Python."""
+    return bool(user_id) and item.get("owner_user_id") in (None, user_id)
+
+
 class MediaAssetStore:
     """CRUD operations for the ``media_assets`` table.
 
@@ -124,7 +129,7 @@ class MediaAssetStore:
         from ..redis_clients import publish_ui_event
         from .serializers import asset_row_to_library_item
 
-        # Every signed-in user sees the whole library, so this goes to all of them.
+        # One event for everyone; each window's stream drops it unless ``shown_to`` its user.
         publish_ui_event("system", "__config__", {
             "_type": LIBRARY_EVENT, "change": change, "item": asset_row_to_library_item(row),
             "at": int(time.time() * 1000)}, self.config)
