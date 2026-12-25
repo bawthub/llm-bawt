@@ -26,6 +26,7 @@ from llm_bawt.delivery.turn_gates import (
     release_gates,
 )
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
+from tests.test_delivery_inbox_batch_pg import _opt_in
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
 from tests.support.terminal_turns import start_run
@@ -388,6 +389,7 @@ def test_stop_on_a_reservation_cancels_it_and_holds_the_rest(gated):
     from llm_bawt.delivery.user_stop_hold import hold_owner, snapshot
 
     bot = gated.bot()
+    _opt_in(gated, bot, on=False)  # else one claim takes both rows
     deliveries, stopped = _enqueue(gated, bot, "reserved, never started")
     _, waiting = _enqueue(gated, bot, "queued behind it")
     gated.owners.append(hold_owner(bot))
@@ -430,6 +432,7 @@ def test_no_hold_for_a_non_user_stop_or_a_zero_ttl(gated, monkeypatch, source, t
     monkeypatch.setattr(runtime_setting_resolution, "resolve_global_runtime_setting",
                         lambda config, key, fallback=None: ttl if key == HOLD_SETTING else real(config, key, fallback))
     bot = gated.bot()
+    _opt_in(gated, bot, on=False)  # else one claim takes both rows
     deliveries, stopped = _enqueue(gated, bot)
     _, waiting = _enqueue(gated, bot)
     gated.owners.append(hold_owner(bot))
