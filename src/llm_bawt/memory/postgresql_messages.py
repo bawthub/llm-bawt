@@ -414,9 +414,11 @@ class PostgreSQLMessageMixin:
         """Restore forgotten messages back to the messages table.
         
         With ``user_id``, only that user's forgotten messages (TASK-2279).
+        A deleted reply that never had a row (TASK-4223) shows again from its
+        turn log once its marker is dropped; the marker is never restored.
         Returns the number of messages restored.
         """
-        from .message_store import MESSAGE_STATE_COLUMNS
+        from .message_store import MESSAGE_STATE_COLUMNS, UNSAVED_REPLY_MARK
 
         owner, params = self._owner_predicate(user_id)
 
@@ -437,7 +439,11 @@ class PostgreSQLMessageMixin:
             RETURNING id
         """)
         with self.engine.begin() as conn:
-            restored = len(conn.execute(sql, params).fetchall())
+            unhidden = conn.execute(text(
+                f"DELETE FROM {self._forgotten_table_name} "
+                f"WHERE jsonb_exists(summary_metadata, :unsaved_mark){owner}"
+            ), {**params, "unsaved_mark": UNSAVED_REPLY_MARK}).rowcount or 0
+            restored = unhidden + len(conn.execute(sql, params).fetchall())
             kept = conn.execute(
                 text(f"SELECT COUNT(*) FROM {self._forgotten_table_name} WHERE TRUE{owner}"),
                 params,

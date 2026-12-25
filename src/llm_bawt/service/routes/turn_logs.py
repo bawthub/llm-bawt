@@ -157,14 +157,14 @@ def _turn_responses(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
     }
 
 
-def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]]:
-    """(bot_id, trigger id) pairs whose user message was hidden (ignored). Never raises.
+def _hidden_message_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]]:
+    """(bot_id, message id) pairs of the turns' prompts and replies that were hidden (ignored). Never raises.
 
-    History omits forgotten rows; the chat's turn-log backfill uses this flag so
-    it does not resurrect them as sender-less rows.
+    History omits forgotten rows; the chat's turn-log backfill uses these flags so
+    it does not resurrect them.
     """
-    pairs = {(t.bot_id, t.trigger_message_id) for t in turns
-             if getattr(t, "bot_id", None) and getattr(t, "trigger_message_id", None)}
+    pairs = {(t.bot_id, mid) for t in turns if getattr(t, "bot_id", None)
+             for mid in (getattr(t, "trigger_message_id", None), getattr(t, "assistant_message_id", None)) if mid}
     if store.engine is None or not pairs:
         return set()
     from sqlalchemy import text
@@ -180,7 +180,7 @@ def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]
                 {"bots": sorted({b for b, _ in stored.values()}), "ids": sorted({i for _, i in pairs})},
             ).all()
     except Exception:
-        log.warning("Hidden trigger lookup unavailable", exc_info=True)
+        log.warning("Hidden message lookup unavailable", exc_info=True)
         return set()
     hidden = {(r[0], r[1]) for r in rows}
     return {pair for pair, key in stored.items() if key in hidden}
@@ -510,7 +510,7 @@ def list_turn_logs(
     except Exception:
         log.warning("Active turn durable sessions unavailable", exc_info=True)
         active_sessions = {}  # unknown session is fail-closed at submit, not idle
-    hidden_triggers = _hidden_trigger_ids(store, rows)
+    hidden = _hidden_message_ids(store, rows)
     authors = _trigger_authors(store, rows, live_phases)
     items = []
     for row in rows:
@@ -542,7 +542,8 @@ def list_turn_logs(
                 agent_request_id=getattr(row, "agent_request_id", None),
                 trigger_message_id=getattr(row, "trigger_message_id", None),
                 trigger_author=authors.get(row.id),
-                trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden_triggers,
+                trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden,
+                reply_hidden=(row.bot_id, getattr(row, "assistant_message_id", None)) in hidden,
                 **{"session_id": active_sessions.get(row.id), **private_turn_fields(row.id)},
                 assistant_message_id=getattr(row, "assistant_message_id", None),
                 token_usage=_parse_token_usage(getattr(row, "token_usage_json", None)),

@@ -13,6 +13,7 @@ from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_media_generation_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
+from ..unsaved_reply import ReplyNotSettled, hide_unsaved_reply
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .service_auth import read_body, require_mutation_service_token, web_user
 from .history_scheduler import hydrate_scheduler_for_page
@@ -975,7 +976,9 @@ def delete_message(
     stops appearing in history but stays recoverable. Backs the chat UI delete
     button (``DELETE /api/chat/history/{id}``); ``message_id`` is the DB UUID the
     ``GET /v1/history`` response carries, and a leading prefix (>= 8 chars) also
-    matches. Returns 404 when no such message exists for the bot.
+    matches. A stopped reply that only its turn log holds is hidden there
+    (TASK-4223). Returns 409 when the message's turn is still saving it, and
+    404 when no such message exists for the bot.
 
     NOTE: single-segment path, so it does not collide with the more specific
     ``DELETE /v1/history/summary/{summary_id}`` route (two segments) or the
@@ -995,7 +998,16 @@ def delete_message(
         forgotten = (client.ignore_message_by_id(message_id, user_id=owner) if owner
                      else client.ignore_message_by_id(message_id))
 
-        if not forgotten:
+        engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+        unsaved = None
+        if not forgotten and engine is not None:
+            try:
+                unsaved = hide_unsaved_reply(engine, effective_bot_id, message_id, owner)
+            except ReplyNotSettled:
+                raise HTTPException(
+                    status_code=409, detail="That message is still being saved. Try again in a moment.") from None
+
+        if not forgotten and not unsaved:
             raise HTTPException(
                 status_code=404,
                 detail=f"Message '{message_id}' not found for bot '{effective_bot_id}'",
@@ -1004,7 +1016,8 @@ def delete_message(
         # Evict cached LLMBawt instances so their in-memory history_manager
         # doesn't keep serving the just-forgotten message on the next turn.
         service.invalidate_bot_instances(effective_bot_id)
-        publish_messages_removed(effective_bot_id, owner, [message_id])
+        publish_messages_removed(effective_bot_id, owner or (unsaved or {}).get("user_id"), [message_id],
+                                 (unsaved or {}).get("turn_id"))
 
         return HistoryClearResponse(
             success=True,

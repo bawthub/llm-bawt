@@ -138,12 +138,24 @@ def test_wipe_turn_maps_outcomes(app, monkeypatch):
 
 
 def test_deleting_one_message_tells_open_chats(app, monkeypatch):
-    http, _, client = app
+    http, svc, client = app
+    svc._turn_log_store = SimpleNamespace(engine=object())
     published = []
     monkeypatch.setattr(history_pages, "publish_messages_removed", lambda *a: published.append(a))
+    unsaved = Mock(return_value=None)
+    monkeypatch.setattr(history_pages, "hide_unsaved_reply", unsaved)
     client.ignore_message_by_id.return_value = True
     url, ok = "/v1/history/m1?bot_id=b&user_id=sample-user", {"Authorization": "Bearer good"}
     assert http.delete(url, headers=ok).status_code == 200
+    unsaved.assert_not_called()
     client.ignore_message_by_id.return_value = False
     assert http.delete(url, headers=ok).status_code == 404
-    assert published == [("b", "sample-user", ["m1"])]
+    assert published == [("b", "sample-user", ["m1"], None)]
+
+    # TASK-4223: a stopped reply only its turn log holds goes the same way.
+    unsaved.return_value = {"turn_id": "t1", "user_id": "sample-user"}
+    assert http.delete(url, headers=ok).status_code == 200
+    assert published[1:] == [("b", "sample-user", ["m1"], "t1")]
+    unsaved.side_effect = history_pages.ReplyNotSettled("m1")
+    assert http.delete(url, headers=ok).status_code == 409
+    assert len(published) == 2

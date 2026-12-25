@@ -334,6 +334,7 @@ class TurnLogListItem(BaseModel):
     trigger_message_id: str | None = None
     trigger_author: dict[str, str | None] | None = None  # the trigger's author envelope, as in history; None when unknown
     trigger_hidden: bool = False  # trigger user message was hidden (ignored); chat must not resurrect it
+    reply_hidden: bool = False  # the same for the reply (TASK-4223)
     session_id: str | None = None  # owned durable trigger session for active-target comparison
     private: bool = False  # the turn belongs to the private conversation session_id
     assistant_message_id: str | None = None
