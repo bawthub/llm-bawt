@@ -1,0 +1,131 @@
+"""TASK-4246: what llm-bawt gives and keeps for a call a live speech model answers."""
+from __future__ import annotations
+
+import time
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
+from llm_bawt.mcp_server.client import get_memory_client
+from llm_bawt.models.message import Message
+from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.service import live_voice
+from llm_bawt.service.routes import live_voice as route
+from llm_bawt.utils.db import get_shared_engine
+from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
+
+pytestmark = pytest.mark.integration
+BOT, USER = "phoner", "sam"
+TOKEN = "fixture-service-token-0123456789"
+URL = "/v1/internal/live-voice"
+WHO = {"bot_id": BOT, "user_id": USER}
+
+
+@pytest.fixture
+def env(private_app_pg, monkeypatch):  # noqa: F811
+    engine = get_shared_engine(private_app_pg)
+    with engine.begin() as conn:
+        for table in ("messages", "sessions", "api_balance_ledger", "api_balances", "runtime_settings"):
+            conn.execute(text(f"DELETE FROM {table}"))
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
+    bot = SimpleNamespace(slug=BOT, name="Rowan", system_prompt="You love trains.", description="")
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
+        get_bot=lambda slug: bot if slug == BOT else None))
+    memory = get_memory_client(config=private_app_pg, bot_id=BOT, user_id=USER)
+    service = SimpleNamespace(config=private_app_pg, _turn_log_store=SimpleNamespace(engine=engine),
+                              get_memory_client=lambda *who: memory)
+    monkeypatch.setattr(route, "get_service", lambda: service)
+    monkeypatch.setattr(route, "require_known_bot", lambda *args: None)
+    app = FastAPI()
+    app.include_router(route.router)
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
+        yield SimpleNamespace(client=client, engine=engine, memory=memory, config=private_app_pg)
+
+
+def line(role, content, **extra):
+    return {**WHO, "id": f"lv-{uuid.uuid4().hex}", "role": role, "content": content,
+            "timestamp": time.time(), **extra}
+
+
+def switch_on(env):
+    RuntimeSettingsStore(env.config).set_value("bot", BOT, live_voice.SETTING_KEY, "gpt-live-1.2")
+
+
+def test_a_bot_without_the_setting_has_no_live_voice(env):
+    assert env.client.post(f"{URL}/start", json=WHO).status_code == 404
+
+
+def test_every_route_needs_the_service_bearer(env):
+    for path in ("start", "lines", "usage"):
+        assert env.client.post(f"{URL}/{path}", json={}, headers={"Authorization": "Bearer no"}).status_code == 401
+
+
+def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
+    switch_on(env)
+    env.memory.add_message("user", "When is my train?", author_entity_type="user", author_entity_id=USER)
+    env.memory.add_message("user", "Build finished", author_entity_type="bot", author_entity_id="other")
+    env.memory.add_message("assistant", "At nine. " + "x" * 900, author_entity_type="bot", author_entity_id=BOT)
+    info = env.client.post(f"{URL}/start", json=WHO).json()
+    assert info["model"] == "gpt-live-1.2"
+    assert "You are Rowan" in info["instructions"] and "You love trains." in info["instructions"]
+    assert [m["role"] for m in info["history"]] == ["user", "assistant"]
+    assert info["history"][0]["content"] == "When is my train?"
+    assert len(info["history"][1]["content"]) <= live_voice.HISTORY_LINE_CHARS + 1
+
+
+def test_a_line_is_kept_once_with_its_author(env):
+    said = line("assistant", "Morning!")
+    for _ in range(2):
+        assert env.client.post(f"{URL}/lines", json=said).json() == {"id": said["id"]}
+    [row] = env.memory.get_messages(limit=10)
+    assert (row["role"], row["content"], row["author"]["entity_id"]) == ("assistant", "Morning!", BOT)
+
+
+def test_a_line_cannot_land_on_someone_elses_thread(env):
+    assert env.client.post(f"{URL}/lines", json=line("user", "hi", session_id=str(uuid.uuid4()))).status_code == 404
+
+
+def test_an_id_outside_the_live_voice_range_is_refused(env):
+    assert env.client.post(f"{URL}/lines", json={**line("user", "hi"), "id": str(uuid.uuid4())}).status_code == 422
+
+
+def test_an_agent_hears_the_call_lines_since_its_last_reply(env):
+    def notice():
+        out = live_voice.add_call_lines([Message("user", "do that one")], env.engine, bot_id=BOT,
+                                        session_id=thread, user_prompt="do that one")
+        return out[-1].content
+
+    env.client.post(f"{URL}/lines", json=line("user", "Which is faster?"))
+    env.client.post(f"{URL}/lines", json=line("assistant", "The nine o'clock."))
+    thread = env.memory.get_short_term_manager().get_or_create_active_session()
+    said = notice()
+    assert said.startswith("do that one\n\n")
+    assert "User: Which is faster?\nYou: The nine o'clock." in said
+    env.memory.add_message("assistant", "Booked.", author_entity_type="bot", author_entity_id=BOT)
+    assert notice() == "do that one"
+
+
+def charged(env):
+    with env.engine.connect() as conn:
+        return conn.execute(text("SELECT turn_id, provider, cost_usd FROM api_balance_ledger")).all()
+
+
+def test_a_call_is_charged_its_running_total_once(env):
+    report = {"call_id": "sess-1", "model": "gpt-live-1.2", "started_at": time.time()}
+    for seconds in (60, 90, 90, 30):  # a repeat and a late report change nothing
+        assert env.client.post(f"{URL}/usage", json={**report, "seconds": seconds}).status_code == 200
+    [(entry, provider, cost)] = charged(env)
+    assert (entry, cost) == ("live:sess-1", Decimal("0.075")) and provider.startswith("openai")
+
+
+def test_a_model_without_a_price_is_charged_as_unpriced(env):
+    env.client.post(f"{URL}/usage", json={"call_id": "s", "model": "new-live", "seconds": 5,
+                                          "started_at": time.time()})
+    assert charged(env)[0].cost_usd is None

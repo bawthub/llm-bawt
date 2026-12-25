@@ -6,6 +6,7 @@ from .bawthub_auth_secrets import list_router as bot_secrets_list_router
 from .bawthub_auth_secrets import read_router as bot_secrets_read_router
 from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
 from .internal_connections import router as internal_connections_router
+from .live_voice import router as live_voice_router
 from .bot_grants import router as bot_grants_router
 from .bot_admin_access import router as bot_admin_access_router
 from .computer_access import router as computer_access_router
@@ -151,6 +152,7 @@ all_routers = [
     bot_secrets_list_router,
     bot_secrets_read_router,
     internal_connections_router,
+    live_voice_router,
     admin_gates_router,
     auth_observations_router,
 ]

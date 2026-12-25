@@ -1,0 +1,87 @@
+"""What the voice backend needs for a call a live speech model answers (TASK-4246).
+
+* ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
+  the bot isn't set up for it.
+* ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
+* ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
+
+Service bearer only.
+"""
+from __future__ import annotations
+
+import time
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from llm_bawt.memory.message_store import SessionOwnerDenied
+from llm_bawt.service import live_voice
+from llm_bawt.service.dependencies import get_service, require_known_bot
+
+from .service_auth import read_body, require_service_token
+
+router = APIRouter(prefix="/v1/internal/live-voice", dependencies=[Depends(require_service_token)],
+                   tags=["Internal"])
+
+
+class CallScope(BaseModel):
+    bot_id: str = Field(min_length=1, max_length=128)
+    user_id: str = Field(min_length=1, max_length=128)
+    session_id: str | None = Field(None, max_length=36)
+
+
+class CallLine(CallScope):
+    id: str = Field(pattern=live_voice.LINE_ID)
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=20_000)
+    timestamp: float = Field(gt=0, allow_inf_nan=False)
+
+
+class CallUsage(BaseModel):
+    call_id: str = Field(min_length=1, max_length=58)
+    model: str = Field(min_length=1, max_length=128)
+    seconds: float = Field(ge=0, le=86_400, allow_inf_nan=False)
+    started_at: float = Field(gt=0, allow_inf_nan=False)
+
+
+async def _checked(scope: CallScope) -> dict:
+    """The scope as arguments, once its bot is known and its thread is the caller's."""
+    from .sessions import _owned_session_or_404
+
+    bot_id = scope.bot_id.strip().lower()
+    await run_in_threadpool(require_known_bot, bot_id, get_service().config)
+    if scope.session_id:
+        await _owned_session_or_404(scope.session_id, bot_id, scope.user_id)
+    return {"bot_id": bot_id, "user_id": scope.user_id, "session_id": scope.session_id or None}
+
+
+@router.post("/start")
+async def start(request: Request):
+    scope = await _checked(await read_body(request, CallScope))
+    info = await run_in_threadpool(lambda: live_voice.start_info(get_service(), **scope))
+    if info is None:
+        raise HTTPException(404, "live_voice_off")
+    return info
+
+
+@router.post("/lines")
+async def save_line(request: Request):
+    line = await read_body(request, CallLine)
+    scope = await _checked(line)
+    try:
+        saved = await run_in_threadpool(lambda: live_voice.save_line(
+            get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
+            timestamp=min(line.timestamp, time.time())))
+    except SessionOwnerDenied:
+        raise HTTPException(404, "Session not found") from None
+    return {"id": saved}
+
+
+@router.post("/usage")
+async def report_usage(request: Request):
+    usage = await read_body(request, CallUsage)
+    engine = get_service()._turn_log_store.engine
+    cost = await run_in_threadpool(lambda: live_voice.charge_call(engine, **usage.model_dump()))
+    return {"cost_usd": None if cost is None else float(cost)}

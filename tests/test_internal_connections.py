@@ -38,6 +38,7 @@ SECRET_VALUE = "fixture-secret-value-do-not-leak"
 
 FIXTURES = {
     ("provider", "xai"): ({}, {"api_key": SECRET_VALUE}),
+    ("provider", "openai-api"): ({}, {"api_key": SECRET_VALUE}),
     ("integration", "object-store"): (
         {"endpoint": "https://s3.example", "region": "garage", "bucket": "blobs"},
         {"access_key_id": "fixture-access-id", "secret_access_key": SECRET_VALUE},

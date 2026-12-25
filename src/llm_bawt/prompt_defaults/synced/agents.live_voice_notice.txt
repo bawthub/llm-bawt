@@ -1,0 +1,3 @@
+On a voice call since your last reply, a live voice spoke for you. The user heard it as you. What was said, transcribed by machine:
+
+{lines}

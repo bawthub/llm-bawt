@@ -75,6 +75,7 @@ def integration_spec(integration_id: str) -> FieldSpec:
 # writes, so the writer and this reader can't drift apart.
 BAWTHUB_READABLE: dict[tuple[str, str], FieldSpec] = {
     ("provider", "xai"): FieldSpec(secret=("api_key",)),
+    ("provider", "openai-api"): FieldSpec(secret=("api_key",)),
     **{("integration", d.id): _integration_spec(d) for d in CREDENTIAL_INTEGRATIONS.values()
        if d.bawthub_readable},
 }

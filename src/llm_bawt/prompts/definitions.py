@@ -1187,6 +1187,26 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("reports",),
         metadata={"notes": "Added to an agent's next turn after the app posts a report as it (TASK-4073)."},
     ),
+    "agents.live_voice_notice": PromptDefinition(
+        key="agents.live_voice_notice",
+        title="Said on a Live-Voice Call",
+        category="agents",
+        required_vars=("lines",),
+        metadata={"notes": (
+            "Added to an agent's next turn with what a live voice said for it on a call, which its "
+            "own transcript never saw (TASK-4246)."
+        )},
+    ),
+    "chat.live_voice": PromptDefinition(
+        key="chat.live_voice",
+        title="Live Voice on Calls",
+        category="chat",
+        required_vars=("bot_name", "personality"),
+        metadata={"notes": (
+            "Instructions for the live speech model that answers calls for a bot whose "
+            "live_voice_model setting names one (TASK-4246). Read when a call starts."
+        )},
+    ),
     "reports.topic": PromptDefinition(
         key="reports.topic",
         title="Daily Topic Report",
