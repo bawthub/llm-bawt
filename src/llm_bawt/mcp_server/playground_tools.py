@@ -102,7 +102,8 @@ async def _bell(row: dict) -> None:
         async with playground_bell.bell_http() as http:
             await playground_bell.record_artifact_bell(
                 http, artifact_id=row["id"], bot_id=row["sender_bot_id"],
-                user_id=row["user_id"], sender=sender, title=row["title"])
+                user_id=row["user_id"], sender=sender, title=row["title"],
+                revision=row.get("revision") or 1)
     except Exception as error:  # the artifact is already stored
         playground_bell.logger.warning("playground bell %s not recorded: %s", row["id"],
                                        type(error).__name__)
@@ -183,8 +184,7 @@ async def playground_send(
         return {"error": str(error)}
     except ReviseRefused as refused:
         return {"error": _REVISE_REFUSALS.get(refused.code, _REVISE_REFUSALS["not_found"])}
-    if not replaces:
-        await _bell(row)
+    await _bell(row)
     result = {"id": row["id"], "kind": row["kind"], "size_bytes": row["size_bytes"],
               "status": status_of(row), "revision": row.get("revision") or 1,
               "link": playground_bell.artifact_link(row["id"]),

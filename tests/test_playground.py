@@ -383,11 +383,12 @@ def _run(**kwargs):
 def tool(pg, monkeypatch):
     bells = []
 
-    async def bell(row):
-        bells.append(row["id"])
+    async def bell(_http, *, artifact_id, revision, **_kwargs):
+        bells.append(artifact_id if revision == 1 else (artifact_id, revision))
 
     monkeypatch.setattr(pg_service, "_instance", pg)
-    monkeypatch.setattr(playground_tools, "_bell", bell)
+    monkeypatch.setattr(playground_tools.notify_module, "sender_name", lambda bot_id: bot_id)
+    monkeypatch.setattr(playground_tools.playground_bell, "record_artifact_bell", bell)
     return bells
 
 
@@ -654,7 +655,7 @@ def test_revise_refuses_trash_and_deleted_and_removes_the_new_blob(pg):
     assert refused.value.code == "expired"
 
 
-def test_tool_revises_without_a_new_bell(tool, pg, monkeypatch):
+def test_tool_revises_in_place_and_reports_the_new_version(tool, pg, monkeypatch):
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
     sent = _run(bot_id="vex", title="Mock", content="<p>1</p>", format="html")
     newer = _run(bot_id="vex", title="Newer", content="<p>n</p>", format="html")
@@ -673,7 +674,8 @@ def test_tool_revises_without_a_new_bell(tool, pg, monkeypatch):
     assert row["updated_at"] and row["updated_at"] > row["created_at"]
     pg.store.set_state(sent["id"], USER, "unarchive")
     assert [r["id"] for r in pg.store.list(USER)] == [sent["id"], newer["id"]]
-    assert tool == [sent["id"], newer["id"]]  # no second bell for the revision
+    # BawtHub gets the version, which adds no second bell (TASK-4144).
+    assert tool == [sent["id"], newer["id"], (sent["id"], 2)]
     assert "replaces" in playground_tools.playground_send.__doc__
 
 
