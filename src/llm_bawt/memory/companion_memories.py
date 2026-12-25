@@ -17,6 +17,7 @@ import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -94,12 +95,18 @@ def kept(conn, bot_id: str, user_id: str | None, *, lock: bool = False) -> list[
         {"b": bot_id, "u": person_key(user_id), "s": list(KEPT)}).mappings()]
 
 
-def render_kept(memories: list[dict[str, Any]], budget: int = PROMPT_TOKENS) -> str:
+def day_told(memory: dict[str, Any], zone: str | None) -> date:
+    """The day it was last true, on the person's calendar (UTC where that isn't known)."""
+    return memory["told_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(zone or "UTC")).date()
+
+
+def render_kept(memories: list[dict[str, Any]], zone: str | None, budget: int = PROMPT_TOKENS) -> str:
     """The most important active memories that fit the budget, oldest first; empty for none."""
     chosen, used = [], 0
     active = [m for m in memories if m["status"] == "active"]
     for memory in sorted(active, key=lambda m: (m["significance"], m["told_at"]), reverse=True):
-        line = f"- {memory['what']} ({memory['told_at']:%B} {memory['told_at'].day}, {memory['told_at'].year})"
+        day = day_told(memory, zone)
+        line = f"- {memory['what']} ({day:%B} {day.day}, {day.year})"
         cost = len(line) // 4 + 1
         if used + cost <= budget:
             used += cost
@@ -123,20 +130,20 @@ def mark_mentioned(conn, bot_id: str, ids: list[str]) -> None:
                       " WHERE bot_id = :b AND id = ANY(:ids)"), {"now": utc_now(), "b": bot_id, "ids": ids})
 
 
-def search(conn, bot_id: str, user_id: str, query: str, *, since: date | None = None,
+def search(conn, bot_id: str, user_id: str, query: str, *, zone: str | None = None, since: date | None = None,
            limit: int = 8) -> list[dict[str, Any]]:
     """Active memories sharing words with ``query``, best match first; all of them for an empty one."""
     wanted = words(query)
     found = []
     for memory in kept(conn, bot_id, user_id):
-        if memory["status"] != "active" or (since and memory["told_at"].date() < since):
+        if memory["status"] != "active" or (since and day_told(memory, zone) < since):
             continue
         held = words(memory["what"])
         hits = sum(1 for w in wanted if w in held or (len(w) >= 5 and any(h.startswith(w[:5]) for h in held)))
         if hits or not wanted:
             found.append((hits, memory["significance"], memory["told_at"], memory))
     found.sort(key=lambda f: f[:3], reverse=True)
-    return [{"id": m["id"], "what": m["what"], "noted": m["told_at"].date().isoformat(),
+    return [{"id": m["id"], "what": m["what"], "noted": day_told(m, zone).isoformat(),
              "importance": m["significance"],
              **({"follow_up_after": m["follow_up_after"].isoformat()} if m["follow_up_after"] else {})}
             for *_, m in found[:limit]]

@@ -100,9 +100,17 @@ async def companion_memory_search(query: str = "", since: str | None = None, lim
     except ValueError:
         return _error("invalid_request", "since must be YYYY-MM-DD")
     query = (query or "").strip()[:300]
-    return await _answer(context.bot_id, lambda conn: {"query": query, "memories": memories.search(
-        conn, context.bot_id, context.user_id, query, since=since_day,
-        limit=max(1, min(MAX_LIMIT, int(limit or DEFAULT_LIMIT))))})
+    limit = max(1, min(MAX_LIMIT, int(limit or DEFAULT_LIMIT)))
+
+    def find(conn) -> dict[str, Any]:
+        from llm_bawt.user_time_zone import user_time_zone
+        from llm_bawt.utils.config import Config
+
+        return {"query": query, "memories": memories.search(
+            conn, context.bot_id, context.user_id, query, zone=user_time_zone(Config(), context.user_id),
+            since=since_day, limit=limit)}
+
+    return await _answer(context.bot_id, find)
 
 
 @mcp.tool(

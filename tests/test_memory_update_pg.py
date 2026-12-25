@@ -200,6 +200,7 @@ def test_a_changed_date_is_one_memory_not_two(chat):
     assert chat.texts() == ["Sam is learning the cello.", "Sam's surgery moved to November 19, 2026."]
     row = chat.rows()[old]
     assert row["follow_up_after"] == date(2026, 11, 20) and row["source_count"] == 1
+    assert memories.day_told(row, ZONE) == date(2026, 11, 10)  # not the day the update ran
     assert row["old_versions"][0]["what"] == "Sam's surgery is on November 12." and not row["user_edited"]
     with chat.engine.connect() as conn:
         assert [m["id"] for m in memories.sources(conn, chat.bot, old)] == [said]

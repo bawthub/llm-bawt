@@ -193,7 +193,7 @@ class PromptSectionsMixin:
             zone = user_time_zone(self.config, self.user_id)
             today = datetime.now(ZoneInfo(zone) if zone else UTC).date()
             self._due_follow_ups = companion_memories.follow_ups(kept, today)
-            body = companion_memories.render_kept(kept)
+            body = companion_memories.render_kept(kept, zone)
         except Exception:
             logger.warning("companion memories unavailable; section skipped", exc_info=True)
             return

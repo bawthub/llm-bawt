@@ -68,6 +68,7 @@ class Stretch:
     from_ts: float
     through_ts: float
     day: date
+    zone: str
     #: ``(message id or None, who, text)``, oldest first; None is a digest.
     lines: list[tuple[str | None, str, str]]
 
@@ -78,6 +79,12 @@ class Stretch:
     @property
     def ends(self) -> datetime:
         return datetime.fromtimestamp(self.through_ts, tz=UTC).replace(tzinfo=None)
+
+    @property
+    def told_at(self) -> datetime:
+        """When its memories date from: the middle of its day, so late talk doesn't read as tomorrow's."""
+        noon = datetime.combine(self.day, clock(12), ZoneInfo(self.zone)).astimezone(UTC)
+        return min(noon.replace(tzinfo=None), self.ends)
 
 
 @dataclass(frozen=True)
@@ -164,7 +171,7 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
     after = read_through(conn, bot_id, user_id)
     if after is None:
         start = until - FIRST_DAYS * DAY_SECONDS
-        return Stretch(0.0, start, _night_after(start, zone)[1], _digests(conn, bot_id, user_id))
+        return Stretch(0.0, start, _night_after(start, zone)[1], zone, _digests(conn, bot_id, user_id))
     first = next_said(conn, bot_id, user_id, after, until)
     if first is None:
         return None
@@ -183,7 +190,7 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
             break
         if said:
             lines.append((row.id, row.role, said))
-    return Stretch(after, end, day, lines)
+    return Stretch(after, end, day, zone, lines)
 
 
 def _digests(conn, bot_id: str, user_id: str) -> list[tuple[str | None, str, str]]:
@@ -275,7 +282,7 @@ def is_locked(memory: dict[str, Any], stretch: Stretch) -> bool:
 
 def build_prompt(bot_id: str, user_name: str, stretch: Stretch, known: list[dict[str, Any]]) -> str:
     listed = "\n".join(
-        f"{n}. ({m['told_at'].date()}) {m['what']}" + (" [leave as it is]" if is_locked(m, stretch) else "")
+        f"{n}. ({memories.day_told(m, stretch.zone)}) {m['what']}" + (" [leave as it is]" if is_locked(m, stretch) else "")
         for n, m in enumerate(known, 1)) or "(none yet)"
     names = {"user": user_name, "assistant": "you", "digest": "your old note"}
     said = "\n".join(f"[{n}] {names[who]}: {what}" for n, (_, who, what) in enumerate(stretch.lines, 1))
@@ -382,7 +389,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
 
     changes = Changes()
     for memory, what, cited, item in revisions.values():
-        memories.revise(conn, held.bot_id, memory["id"], what, told_at=stretch.ends,
+        memories.revise(conn, held.bot_id, memory["id"], what, told_at=stretch.told_at,
                         importance=_importance(item.get("importance"), memory["significance"]),
                         follow_up_after=_day(item.get("bring_up_after"), stretch),
                         source_message_ids=_message_ids(cited, stretch), update_id=held.id)
@@ -401,7 +408,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
                 memories.alike(what, t) >= (SAME_FROM_SAME_MESSAGE if cited & c else SAME) for t, c in said_now):
             continue
         changes.added.append(memories.insert(
-            conn, held.bot_id, held.user_id, what, told_at=stretch.ends,
+            conn, held.bot_id, held.user_id, what, told_at=stretch.told_at,
             importance=_importance(item.get("importance"), 5),
             follow_up_after=_day(item.get("bring_up_after"), stretch),
             source_message_ids=_message_ids(cited, stretch), origin="nightly"))
