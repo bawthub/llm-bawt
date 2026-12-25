@@ -44,6 +44,16 @@ def test_measured_usage_is_returned_instead_of_the_estimate():
     assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (1000, 40, 1040)
 
 
+@pytest.mark.parametrize("whole_turn", [
+    {"turn_request_totals": {"input_tokens": 2200}},
+    {"turn_input_tokens": 2200},
+])
+def test_a_turn_with_several_model_calls_counts_all_their_input(whole_turn):
+    done = _complete(_turn(text="Done", token_usage_holder=[{
+        "input_tokens": 200, "cache_read_tokens": 1000, "output_tokens": 40, **whole_turn}]))
+    assert (done.usage.prompt_tokens, done.usage.total_tokens) == (2200, 2240)
+
+
 def test_a_turn_that_never_started_gives_its_refusal_or_receipt():
     with pytest.raises(ValueError, match="busy"):
         _complete(TurnHandle("alias", refusal=ValueError("busy")))

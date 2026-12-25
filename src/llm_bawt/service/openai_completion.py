@@ -67,10 +67,15 @@ async def openai_completion(
 
 
 def _usage(measured: dict | None, request: ChatCompletionRequest, text: str) -> UsageInfo:
-    """What the provider measured, or an estimate for a turn nobody measured."""
+    """What the provider measured, or an estimate for a turn nobody measured.
+
+    The top-level input counts describe only the turn's last model call, so
+    the whole turn's input is used when the backend reports one.
+    """
     measured = measured or {}
-    prompt = sum(int(measured.get(key) or 0) for key in (
-        "input_tokens", "cache_read_tokens", "cache_creation_tokens"))
+    totals = measured.get("turn_request_totals") or {}
+    prompt = int(totals.get("input_tokens") or measured.get("turn_input_tokens") or 0) or sum(
+        int(measured.get(key) or 0) for key in ("input_tokens", "cache_read_tokens", "cache_creation_tokens"))
     completion = int(measured.get("output_tokens") or 0)
     if not prompt and not completion:
         # Rough: one token is about four characters.
