@@ -120,7 +120,7 @@ def test_no_user_is_never_invented():
 def test_generate_image_reaches_the_provider_key_check(casey_turn, monkeypatch):
     monkeypatch.setattr(media_generation_tools, "get_media_store", MagicMock())
     monkeypatch.setattr(media_generation_tools.availability, "configured_providers", lambda kind: [])
-    monkeypatch.setattr(media_generation_tools.availability, "no_image_provider_reason", lambda: "no key")
+    monkeypatch.setattr(media_generation_tools.availability, "no_provider_reason", lambda kind: "no key")
     result = asyncio.run(media_generation_tools.generate_image(prompt="a lake"))
     assert result == [{"error": "no key"}]
 

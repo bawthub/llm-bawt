@@ -154,6 +154,7 @@ def no_service(private_app_pg, monkeypatch):
     """The MCP process, where a bot's pictures are made: no app service exists."""
     monkeypatch.setattr("llm_bawt.service.dependencies._service", None)
     monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: private_app_pg)
+    monkeypatch.setattr("llm_bawt.media.models.Config", lambda: private_app_pg)
 
 
 def _openai_picture(body, *, status=200, model="gpt-image-2", source=None):

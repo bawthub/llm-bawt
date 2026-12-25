@@ -1,4 +1,7 @@
-"""Registry and capability metadata for media generation providers."""
+"""The media providers: how to reach each one and what its API accepts.
+
+Which models exist and which is the default live in the library (``media/models.py``).
+"""
 
 from __future__ import annotations
 
@@ -19,8 +22,6 @@ class MediaProviderCapabilities:
     provider: str
     label: str
     media_types: tuple[str, ...]
-    default_models: dict[str, str]
-    models: dict[str, tuple[str, ...]]
     image_input: bool = False
     aspect_ratios: dict[str, tuple[str, ...]] = field(default_factory=dict)
     resolutions: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -30,6 +31,10 @@ class MediaProviderCapabilities:
     default_durations: dict[str, int] = field(default_factory=dict)
     # Accepts `negative_prompt` (things to avoid) on generate().
     negative_prompt: bool = False
+    # Its model list says what each model makes. Without that, adding one takes a test picture.
+    list_names_kinds: bool = True
+    # The provider's own page on models it is ending and what to use instead.
+    retirement_url: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -85,24 +90,6 @@ class MediaProviderRegistry:
             )
         return registration.factory()
 
-    def default_model(self, provider: str | None, media_type: str) -> str:
-        capabilities = self.capabilities(provider)
-        try:
-            return capabilities.default_models[media_type]
-        except KeyError as exc:
-            raise ValueError(
-                f"Provider {capabilities.provider!r} has no default {media_type} model"
-            ) from exc
-
-    def validate_model(self, provider: str | None, media_type: str, model: str) -> None:
-        capabilities = self.capabilities(provider)
-        allowed = capabilities.models.get(media_type, ())
-        if allowed and model not in allowed:
-            raise ValueError(
-                f"Model {model!r} is not configured for provider {capabilities.provider!r} "
-                f"and media type {media_type!r}; choose one of: {', '.join(allowed)}"
-            )
-
     def list_capabilities(self, media_type: str | None = None) -> list[MediaProviderCapabilities]:
         values = [registration.capabilities for registration in self._providers.values()]
         if media_type:
@@ -117,14 +104,6 @@ def build_default_registry() -> MediaProviderRegistry:
             provider="grok",
             label="Grok",
             media_types=("image", "video"),
-            default_models={
-                "image": "grok-imagine-image-2.0",
-                "video": "grok-imagine-video",
-            },
-            models={
-                "image": ("grok-imagine-image-2.0", "grok-imagine-image"),
-                "video": ("grok-imagine-video",),
-            },
             image_input=True,
             aspect_ratios={
                 "image": ("1:1", "2:3", "3:2", "9:16", "16:9", "4:3", "3:4"),
@@ -147,8 +126,6 @@ def build_default_registry() -> MediaProviderRegistry:
             provider="local-video",
             label="Local (Wan 2.2)",
             media_types=("video",),
-            default_models={"video": "wan2.2-ti2v-5b"},
-            models={"video": ("wan2.2-ti2v-5b",)},
             # Wan runs only the measured calibration envelope; the submit gate
             # (gpu_profile.require_calibration_profile) rejects anything else,
             # so advertise exactly that and nothing the UI could pick wrongly.
@@ -168,13 +145,13 @@ def build_default_registry() -> MediaProviderRegistry:
             provider="openai",
             label="OpenAI",
             media_types=("image",),
-            default_models={"image": "gpt-image-2"},
-            models={"image": ("gpt-image-2", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare")},
             image_input=True,
             aspect_ratios={"image": ("1:1", "2:3", "3:2")},
             resolutions={"image": ("1k",)},
             default_aspect_ratios={"image": "1:1"},
             default_resolutions={"image": "1k"},
+            list_names_kinds=False,
+            retirement_url="https://developers.openai.com/api/docs/deprecations",
         ),
         OpenAIImageClient,
     )

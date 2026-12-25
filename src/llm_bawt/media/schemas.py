@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -20,9 +20,9 @@ class MediaGenerationRequest(BaseModel):
         max_length=2000,
         description="Things to avoid; only for providers whose capabilities set negative_prompt",
     )
-    provider: str = Field(
-        default="grok",
-        description="Stable provider ID. Defaults to grok for compatibility.",
+    provider: Optional[str] = Field(
+        default=None,
+        description="Stable provider ID. The default model's provider when omitted.",
     )
     media_type: str = Field(
         default="video",
@@ -30,7 +30,7 @@ class MediaGenerationRequest(BaseModel):
     )
     model: Optional[str] = Field(
         default=None,
-        description="Model to use. Auto-selected if omitted (e.g. grok-imagine-video)",
+        description="A model from the library. The default for this kind when omitted.",
     )
     calibration_generation: int | None = Field(default=None, ge=0, strict=True,
         description="One-use local calibration reservation generation; never an ordinary render bypass")
@@ -133,6 +133,7 @@ class MediaProviderCapabilitiesResponse(BaseModel):
     provider: str
     label: str
     media_types: list[str]
+    # From the library; a kind without models has no default.
     default_models: dict[str, str]
     models: dict[str, list[str]]
     image_input: bool = False
@@ -143,6 +144,10 @@ class MediaProviderCapabilitiesResponse(BaseModel):
     durations: dict[str, list[int]] = Field(default_factory=dict)
     default_durations: dict[str, int] = Field(default_factory=dict)
     negative_prompt: bool = False
+    # Its model list says what each model makes; without that, adding one takes a test picture.
+    list_names_kinds: bool = True
+    # The provider's page on models it is ending and what to use instead.
+    retirement_url: str | None = None
     # False without the provider's API key or, for local video, its GPU service.
     configured: bool = True
     # Why the provider is off, in plain words; None when it can run.
@@ -152,3 +157,71 @@ class MediaProviderCapabilitiesResponse(BaseModel):
 class MediaProviderListResponse(BaseModel):
     providers: list[MediaProviderCapabilitiesResponse] = Field(default_factory=list)
     default_provider: str = "grok"
+
+
+class MediaModelResponse(BaseModel):
+    """One picture or video model in the library."""
+
+    id: int
+    kind: str
+    provider: str
+    model_id: str
+    display_name: str
+    # Takes a picture to start from; None when the provider doesn't say.
+    image_input: bool | None = None
+    price_usd: float | None = None
+    # How long one takes here, measured; None until something was made.
+    seconds: float | None = None
+    shutdown_date: str | None = None
+    # The provider no longer offers it.
+    gone: bool = False
+
+
+class MediaModelLibraryResponse(BaseModel):
+    models: list[MediaModelResponse] = Field(default_factory=list)
+    # Kind -> the id of the model generate_image, selfies and Studio use.
+    defaults: dict[str, int | None] = Field(default_factory=dict)
+
+
+class ListedMediaModelResponse(BaseModel):
+    """One model the provider's key can use."""
+
+    model_id: str
+    display_name: str
+    image_input: bool | None = None
+    price_usd: float | None = None
+    shutdown_date: str | None = None
+    # Already in the library.
+    added: bool = False
+    # Made a test picture before, or the provider's list already says what it makes.
+    proven: bool = False
+    seconds: float | None = None
+
+
+class ListedMediaModelsResponse(BaseModel):
+    models: list[ListedMediaModelResponse] = Field(default_factory=list)
+
+
+class MediaModelRef(BaseModel):
+    kind: Literal["image", "video"]
+    provider: str
+    model_id: str = Field(min_length=1, max_length=200)
+
+
+class MediaModelAdd(MediaModelRef):
+    make_default: bool = False
+
+
+class MediaModelPatch(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    is_default: Literal[True] | None = None
+
+
+class MediaModelTestResponse(BaseModel):
+    ok: bool
+    # Why it failed, in plain words.
+    message: str | None = None
+    seconds: float | None = None
+    # The photo sent and the picture that came back, as data URLs.
+    sample: str | None = None
+    result: str | None = None

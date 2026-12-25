@@ -79,15 +79,19 @@ class MediaGenerationStore:
 
     def link_picture(self, asset: Any, *, prompt: str, provider: str, model: str,
                      revised_prompt: str | None = None, aspect_ratio: str | None = None,
-                     resolution: str | None = None, turn_id: str | None = None) -> None:
-        """List a picture a bot made. The same picture is listed once."""
+                     resolution: str | None = None, turn_id: str | None = None,
+                     started_at: datetime | None = None) -> None:
+        """List a picture a bot made. The same picture is listed once.
+
+        ``started_at`` is when the bot asked for it, so its model's speed can be measured.
+        """
         now = datetime.now(timezone.utc)
         row = {
             "id": new_generation_id(), "status": "completed", "progress": 100, "media_type": "image",
             "prompt": prompt, "revised_prompt": revised_prompt, "provider": provider, "model": model,
             "aspect_ratio": aspect_ratio, "resolution": resolution, "duration": None,
             "width": asset.width, "height": asset.height, "file_size_bytes": asset.size_bytes,
-            "mime_type": asset.mime_type, "created_at": now, "completed_at": now,
+            "mime_type": asset.mime_type, "created_at": started_at or now, "completed_at": now,
             "asset_id": asset.id, "turn_id": turn_id,
             "private_bot_id": asset.private_bot_id, "owner_user_id": asset.owner_user_id,
         }

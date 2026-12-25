@@ -12,6 +12,7 @@ from llm_bawt.media import availability
 from llm_bawt.media.clients.local_video import LocalVideoClient
 from llm_bawt.providers import api_key
 from llm_bawt.service.routes import media
+from tests.media_library import Library, STOCK, stock_library  # noqa: F401  (pytest fixture)
 
 REACHABLE = LocalVideoClient.reachable  # the real check; the fixture below replaces it
 
@@ -62,7 +63,7 @@ def _local_video(monkeypatch, running):
 
 
 @pytest.fixture(autouse=True)
-def local_video_running(monkeypatch):
+def local_video_running(monkeypatch, stock_library):  # noqa: F811
     _local_video(monkeypatch, True)
 
 
@@ -160,7 +161,7 @@ def test_disconnected_key_counts_as_missing(monkeypatch):
 
 def test_generate_image_without_a_key_says_why_and_does_not_generate(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
-    service = MagicMock(generate_image=AsyncMock())
+    service = MagicMock(generate_image=AsyncMock(), library=lambda: Library(*STOCK))
     monkeypatch.setattr(media_generation_tools, "_generation_service", service)
     monkeypatch.setattr(media_generation_tools, "resolve_user_id", lambda _u: "user")
     monkeypatch.setattr(media_generation_tools, "get_media_store", MagicMock())
@@ -175,7 +176,8 @@ def test_generate_image_without_a_key_says_why_and_does_not_generate(monkeypatch
 
 def test_generate_image_defaults_to_the_provider_with_a_key(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
-    service = MagicMock(generate_image=AsyncMock(side_effect=RuntimeError("stop")))
+    service = MagicMock(generate_image=AsyncMock(side_effect=RuntimeError("stop")),
+                        library=lambda: Library(*STOCK))
     monkeypatch.setattr(media_generation_tools, "_generation_service", service)
     monkeypatch.setattr(media_generation_tools, "resolve_user_id", lambda _u: "user")
     monkeypatch.setattr(media_generation_tools, "get_media_store", MagicMock())

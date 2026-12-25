@@ -7,6 +7,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Optional
 
 import httpx
@@ -62,6 +63,34 @@ class GenerationResult:
     height: Optional[int] = None
     actual_duration: Optional[float] = None
     extra: dict = field(default_factory=dict)  # Provider-specific metadata
+
+
+@dataclass(frozen=True)
+class ListedModel:
+    """One model as the provider's own list describes it. None: the list doesn't say."""
+
+    model_id: str
+    display_name: str | None = None
+    aliases: tuple[str, ...] = ()
+    image_input: bool | None = None
+    #: USD for one picture at the provider's standard settings.
+    price_usd: float | None = None
+    shutdown_date: date | None = None
+
+
+def provider_reason(error: Exception) -> str:
+    """What the provider said when it refused, not just its status code."""
+    if not isinstance(error, httpx.HTTPStatusError):
+        return str(error)
+    try:
+        body = error.response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return str(error)
+    said = body.get("error") if isinstance(body, dict) else None
+    said = said.get("message") if isinstance(said, dict) else said
+    if not isinstance(said, str) or not said.strip():
+        return str(error)
+    return f"the provider refused it ({error.response.status_code}): {said.strip()[:300]}"
 
 
 class MediaClient(abc.ABC):
@@ -135,6 +164,15 @@ class MediaClient(abc.ABC):
 
         Returns:
             GenerationResult with at least provider_job_id and status.
+        """
+        ...
+
+    @abc.abstractmethod
+    async def list_models(self, media_type: str) -> list[ListedModel]:
+        """The models this key can use for ``media_type``, as the provider lists them now.
+
+        A provider whose list doesn't say what a model makes returns all of them
+        and sets ``list_names_kinds=False`` in its capabilities.
         """
         ...
 
