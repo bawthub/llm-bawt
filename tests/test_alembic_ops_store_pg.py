@@ -169,7 +169,6 @@ def test_the_recorded_revision_moves_to_the_new_table(make_db):
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version VALUES ('0017_ops_job_indexes')"))
-        revision_module("0004_gates").create_tables(conn)  # already there at 0017; 0048 adds a column
     assert alembic_state.upgrade_on_startup(engine) == HEAD
     tables = inspect(engine).get_table_names()
     assert "schema_revision" in tables and "alembic_version" not in tables

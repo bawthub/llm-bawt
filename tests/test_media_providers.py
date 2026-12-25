@@ -78,6 +78,16 @@ def test_legacy_xai_rows_are_exposed_as_grok() -> None:
     assert response.provider == "grok"
 
 
+@pytest.mark.parametrize("asset_id", [None, "ma_1"])
+def test_studio_is_told_which_pictures_were_made_in_chat(asset_id) -> None:
+    response = _row_to_response({
+        "id": "gen-1", "status": "completed", "media_type": "image", "prompt": "a sign",
+        "provider": "openai", "created_at": "2026-12-25T00:00:00Z", "asset_id": asset_id,
+    })
+
+    assert response.made_in_chat is bool(asset_id)
+
+
 def test_registry_alias_and_provider_defaults() -> None:
     client = FakeImageClient()
     service = MediaGenerationService(_fake_registry(client))

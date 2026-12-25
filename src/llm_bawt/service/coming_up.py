@@ -116,7 +116,7 @@ def publish(engine, user: str) -> None:
             content = (shown["items"], shown["reminded"])
             if _last_sent.get(user) == content:
                 return
-            if publish_ui_event("system", user, {"_type": EVENT_TYPE, "bot_id": "system", "user_id": user, **shown}):
+            if publish_ui_event(None, user, {"_type": EVENT_TYPE, "user_id": user, **shown}):
                 _last_sent[user] = content
     except Exception:  # noqa: BLE001 - pages read the list again when they reconnect
         log.warning("coming_up_changed could not be sent", exc_info=True)
