@@ -51,8 +51,9 @@ def _bridge_failure_code(response: httpx.Response) -> str:
     return code if code in CLONE_FAILURE_MESSAGES else "clone_failed"
 
 
-def _error(status: int, detail: str, code: str) -> JSONResponse:
-    return JSONResponse({"detail": detail, "code": code}, status_code=status, headers={"Cache-Control": "no-store"})
+def _error(status: int, message: str, code: str) -> JSONResponse:
+    return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status,
+                        headers={"Cache-Control": "no-store"})
 
 
 def _github_disconnected() -> bool:
