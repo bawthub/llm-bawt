@@ -39,10 +39,10 @@ class ApiKeyBalanceAdapter(UsageAdapter):
     connection_id: str = ""  # providers.registry id whose stored key pays these paths
 
     def _connection(self):
-        from ...dependencies import get_service
+        from ....utils.config import Config
         from ...providers.base import CredentialStore
 
-        return CredentialStore(get_service().config).load(self.connection_id)
+        return CredentialStore(Config()).load(self.connection_id)
 
     def key_connected(self) -> bool:
         from ...providers.base import STATUS_CONNECTED

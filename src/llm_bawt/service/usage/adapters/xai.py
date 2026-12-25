@@ -35,10 +35,10 @@ class XaiUsageAdapter(ApiKeyBalanceAdapter):
     report_ttl = 10.0  # debounce on-demand refreshes, including turn completions
 
     def _management_connection(self):
-        from ...dependencies import get_service
+        from ....utils.config import Config
         from ...providers.base import CredentialStore
 
-        store = CredentialStore(get_service().config)
+        store = CredentialStore(Config())
         if not store.available:
             raise RuntimeError("Reporting connection store unavailable")
         return store.load(CONNECTION_ID)

@@ -59,7 +59,6 @@ def offline(monkeypatch):
 
     store = Store()
     monkeypatch.setattr(base, "CredentialStore", lambda _config: store)
-    monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(usage, "_cache", {})
     monkeypatch.setattr(usage, "_cache_identities", {})
     monkeypatch.setattr(usage, "_locks", {})

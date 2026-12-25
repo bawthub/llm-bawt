@@ -224,6 +224,16 @@ def _queue_hold_fingerprint(conn) -> tuple:
     return live_hold_counts(conn)
 
 
+#: Not a browser topic: a moved path gets its ``provider_usage`` report pushed.
+_BACKGROUND_SPEND = "background_spend"
+
+
+def _background_spend_fingerprint(conn) -> dict:
+    from .usage.background_spend import recent_background_spend
+
+    return recent_background_spend(conn)
+
+
 class StateWatcher:
     """Publish ``state_changed`` for topics whose fingerprint moved since the last pass."""
 
@@ -262,7 +272,8 @@ class StateWatcher:
         return marked
 
     def _read(self) -> dict[str, Any]:
-        return read_fingerprints(self.engine, {QUEUE_HOLD: _queue_hold_fingerprint})
+        return read_fingerprints(self.engine, {
+            QUEUE_HOLD: _queue_hold_fingerprint, _BACKGROUND_SPEND: _background_spend_fingerprint})
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -297,6 +308,13 @@ class StateWatcher:
         # A topic that only now became readable has no baseline: not a change.
         changed |= self._take_marked()
         self._last = {**last, **current}
+        if _BACKGROUND_SPEND in changed:
+            from .usage.usage_push import request_usage_push
+
+            changed.remove(_BACKGROUND_SPEND)
+            for path, at in current[_BACKGROUND_SPEND].items():
+                if last[_BACKGROUND_SPEND].get(path) != at:
+                    request_usage_push(path)
         if changed and not await publish_state_changed(self.service, changed):
             # Keep them for the next pass rather than losing the change.
             with self._lock:

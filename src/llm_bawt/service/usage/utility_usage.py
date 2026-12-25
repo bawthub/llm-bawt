@@ -131,16 +131,19 @@ def build_row(*, caller: str, bot_id: str | None, model: str | None, box: dict,
     }
 
 
-def _default_engine():
-    from ..dependencies import get_service
+def default_engine():
+    """The process-wide engine. Not ``get_service()``: pictures a bot asks for
+    are made in the MCP process, which has no service (TASK-4128)."""
+    from ...utils.config import Config
+    from ...utils.db import get_shared_engine
 
-    return get_service()._turn_log_store.engine
+    return get_shared_engine(Config())
 
 
 def record(row: dict, *, engine: Any = None) -> None:
     """Insert one row. Never raises: recording must not fail the call that ran."""
     try:
-        engine = engine if engine is not None else _default_engine()
+        engine = engine if engine is not None else default_engine()
         if engine is None or engine.dialect.name != "postgresql":
             return
         with engine.begin() as conn:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -20,6 +21,8 @@ from sqlalchemy import text
 
 from llm_bawt.media.clients.grok_media import GrokMediaClient
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
+from llm_bawt.ops.reconciler import JobCreatedWaiter
+from llm_bawt.service.commit_wake import WAKE_CHANNEL
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 from llm_bawt.service.usage.balance import ApiBalanceStore, anchored_balance
@@ -147,12 +150,10 @@ WITH_PHOTO = {**PLAIN, "input_tokens": 1037, "input_tokens_details": {"image_tok
 
 
 @pytest.fixture
-def app_engine(rig, monkeypatch):
-    from llm_bawt.service.usage import usage_push
-
-    monkeypatch.setattr("llm_bawt.service.dependencies.get_service",
-                        lambda: SimpleNamespace(_turn_log_store=rig[0]))
-    monkeypatch.setattr(usage_push, "request_usage_push", lambda _path: None)
+def no_service(private_app_pg, monkeypatch):
+    """The MCP process, where a bot's pictures are made: no app service exists."""
+    monkeypatch.setattr("llm_bawt.service.dependencies._service", None)
+    monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: private_app_pg)
 
 
 def _openai_picture(body, *, status=200, model="gpt-image-2", source=None):
@@ -176,7 +177,7 @@ def _openai_counter(rig):
     (PLAIN, None, "0.005945"),  # 13 x $5 + 196 x $30, per million
     (WITH_PHOTO, f"data:image/png;base64,{PNG}", "0.014137"),  # plus 1024 x $8
 ])
-def test_each_openai_picture_charges_its_cost_once(rig, app_engine, usage, source, cost):
+def test_each_openai_picture_charges_its_cost_once(rig, no_service, usage, source, cost):
     rig[1].set_anchor("openai_api", Decimal("50"))
     body = {"data": [{"b64_json": PNG}], "usage": usage}
     _openai_picture(body, source=source)
@@ -192,13 +193,13 @@ def test_each_openai_picture_charges_its_cost_once(rig, app_engine, usage, sourc
         **PLAIN, "output_tokens": 206, "output_tokens_details": {"image_tokens": 196, "text_tokens": 10}}},
      "gpt-image-2"),  # text output has no published rate
 ])
-def test_a_picture_without_a_known_price_is_unpriced_not_free(rig, app_engine, body, model):
+def test_a_picture_without_a_known_price_is_unpriced_not_free(rig, no_service, body, model):
     rig[1].set_anchor("openai_api", Decimal("50"))
     _openai_picture(body, model=model)
     assert _openai_counter(rig) == (Decimal(0), 1)
 
 
-def test_a_failed_picture_is_charged_only_when_openai_reports_usage(rig, app_engine):
+def test_a_failed_picture_is_charged_only_when_openai_reports_usage(rig, no_service):
     rig[1].set_anchor("openai_api", Decimal("50"))
     with pytest.raises(httpx.HTTPStatusError):
         _openai_picture({"error": {"message": "refused"}}, status=400)
@@ -208,7 +209,7 @@ def test_a_failed_picture_is_charged_only_when_openai_reports_usage(rig, app_eng
     assert _openai_counter(rig) == (Decimal("0.005945"), 0)
 
 
-def test_grok_pictures_and_videos_charge_the_cost_xai_reports(rig, app_engine):
+def test_grok_pictures_and_videos_charge_the_cost_xai_reports(rig, no_service):
     rig[1].set_anchor(PROVIDER, Decimal("50"))
     cost = {"usage": {"cost_in_usd_ticks": 500_000_000}}  # $0.05
 
@@ -229,3 +230,26 @@ def test_grok_pictures_and_videos_charge_the_cost_xai_reports(rig, app_engine):
 
     asyncio.run(run())
     assert _counter(rig) == (Decimal("0.1"), 0)
+
+
+def test_a_picture_made_outside_the_app_process_pushes_the_new_balance(rig, no_service, monkeypatch):
+    from llm_bawt.service.state_events import StateWatcher
+    from llm_bawt.service.usage import usage_push
+
+    pushed = []
+    monkeypatch.setattr(usage_push, "request_usage_push", pushed.append)
+    rig[1].set_anchor("openai_api", Decimal("50"))
+    watcher = StateWatcher(SimpleNamespace(), rig[0].engine)
+    watcher._last = watcher._read()
+    waiter = JobCreatedWaiter(rig[0].engine, channel=WAKE_CHANNEL)
+    stop = threading.Event()
+    try:
+        waiter.wait(stop, 0.05)  # connect and LISTEN
+        _openai_picture({"data": [{"b64_json": PNG}], "usage": PLAIN})
+        assert waiter.wait(stop, 2)
+    finally:
+        waiter.close()
+    assert asyncio.run(watcher.check()) == set()  # not a browser topic
+    assert pushed == ["openai-api"]
+    asyncio.run(watcher.check())
+    assert pushed == ["openai-api"]  # once per charge

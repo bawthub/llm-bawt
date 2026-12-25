@@ -28,6 +28,9 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
+from sqlalchemy import text
+
+from ..commit_wake import notify_in_transaction
 from . import utility_usage
 from .balance import SOURCE_MAINTENANCE, _CENT_FRACTION, balance_adapter_for_path, charge_ledger_entry
 
@@ -169,16 +172,27 @@ def _entry_id(path: str, response: Any) -> str:
     return f"bg:{uuid.uuid4().hex}"  # no provider id: a unique call, charged once
 
 
-def _default_engine():
-    from ..dependencies import get_service
+def recent_background_spend(conn: Any) -> dict[str, datetime]:
+    """Each access path's newest background charge in the last ten minutes.
 
-    return get_service()._turn_log_store.engine
+    The app's state watcher compares this on every commit wake and pushes the
+    balance of a path that moved, whichever process made the call.
+    """
+    from . import _ACCESS_PATH_ADAPTERS
+
+    rows = conn.execute(text("""
+        SELECT access_path_key, max(turn_created_at) FROM api_balance_ledger
+        WHERE provider = ANY(:providers) AND turn_created_at > now() - interval '10 minutes'
+          AND source = :source
+        GROUP BY access_path_key
+    """), {"providers": sorted({a.provider for a in _ACCESS_PATH_ADAPTERS.values()}), "source": SOURCE_MAINTENANCE})
+    return {path: at for path, at in rows}
 
 
 class BackgroundSpendRecorder:
     """``usage_observer`` for one background endpoint's client."""
 
-    def __init__(self, model_def: dict, *, engine_getter: Callable[[], Any] = _default_engine) -> None:
+    def __init__(self, model_def: dict, *, engine_getter: Callable[[], Any] = utility_usage.default_engine) -> None:
         self.path = str(model_def.get("access_path") or "")
         self.model = model_def.get("model_key") or model_def.get("model_id")
         self.pricing = model_def.get("pricing")
@@ -206,11 +220,9 @@ class BackgroundSpendRecorder:
                 created_at=datetime.now(timezone.utc), cost=cost, source=SOURCE_MAINTENANCE,
                 usage_json=json.dumps(entry, default=str),
             )
-        # No turn event carries this charge; open windows get the new balance
-        # pushed instead of refetching it (TASK-3179).
-        from .usage_push import request_usage_push
-
-        request_usage_push(self.path)
+            # No turn event carries this charge: the wake makes the app push the
+            # new balance to open windows (TASK-3179).
+            notify_in_transaction(conn)
         if cost is None:
             logger.warning("Unpriced background call on %s (%s): no reported cost or catalog pricing",
                            self.path, self.model)
