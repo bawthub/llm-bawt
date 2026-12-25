@@ -156,7 +156,7 @@ async def search_all_detailed(
             try:
                 provider_list.append(p if isinstance(p, SearchProvider) else SearchProvider(str(p).lower()))
             except ValueError:
-                logger.warning("Ignoring unknown search provider: %r", p)
+                logger.warning("Ignoring an unknown search provider (%d chars)", len(str(p)))
                 outcome.errors[str(p)] = (
                     f"Unknown search provider {str(p)[:32]!r}. "
                     f"Use one of: {', '.join(s.value for s in SearchProvider)}."
@@ -176,7 +176,7 @@ async def search_all_detailed(
             outcome.errors[prov.value] = str(e)
             return None
         except Exception as e:  # noqa: BLE001 — one provider failing must not sink the rest
-            logger.warning("Search provider %s failed: %s", prov.value, e)
+            logger.warning("Search provider %s failed (%s)", prov.value, type(e).__name__)
             outcome.errors[prov.value] = f"{prov.value} search failed ({type(e).__name__})."
             return None
         # Backfill source in case a client left it unset.

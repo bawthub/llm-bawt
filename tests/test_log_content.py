@@ -8,6 +8,8 @@ holds what someone wrote or searched for.
 from __future__ import annotations
 
 import ast
+import asyncio
+import logging
 from pathlib import Path
 
 import pytest
@@ -69,3 +71,23 @@ def test_no_default_level_log_prints_private_text():
 ])
 def test_the_check_itself(line, leaky):
     assert bool(leaks(line)) is leaky
+
+
+def test_a_web_search_logs_neither_a_bad_provider_name_nor_the_error_text(caplog, monkeypatch):
+    """The scan can't follow a value through other names, so run both paths."""
+    from llm_bawt.mcp_server.search_tools import web_search
+    from llm_bawt.search import multi
+    from llm_bawt.search.base import SearchProvider
+
+    class Broken:
+        def search(self, query, max_results):
+            raise RuntimeError(f"GET https://search.example/?q={query}")
+
+    monkeypatch.setattr(multi, "_open_clients", lambda config, provs, n, errors: [(p, Broken()) for p in provs])
+    caplog.set_level(logging.INFO)
+    bad = asyncio.run(web_search("private words", provider="pasted secret"))
+    failed = asyncio.run(web_search("private words", provider=SearchProvider.BRAVE.value))
+
+    assert "pasted secret" in bad["error"] and failed["errors"]
+    assert "web_search" in caplog.text
+    assert "private words" not in caplog.text and "pasted secret" not in caplog.text
