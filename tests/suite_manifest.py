@@ -46,6 +46,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_skill_assignments_pg.py::",
     "test_mcp_servers_pg.py::",
     "test_bot_profile_patch_pg.py::",
+    "test_bot_runtime_history_pg.py::",
     "test_bot_slug_aliases_pg.py::",
     "test_notify_user_pg.py::",
     "test_bot_tag_instructions_pg.py::",

@@ -116,6 +116,10 @@ class BotProfileResponse(BaseModel):
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
     house_pinned: bool = False
+    # TASK-4152: read-only, on the single-bot read only.
+    last_choice_by_runtime: dict[str, dict[str, Any]] | None = Field(default=None, description=(
+        "What this bot last ran with per runtime ('chat' or an agent backend): endpoint_id, "
+        "secondary_endpoint_id, uses_tools and agent_backend_config without session state."))
     settings: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None

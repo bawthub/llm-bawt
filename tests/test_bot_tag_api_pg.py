@@ -40,10 +40,11 @@ pytestmark = pytest.mark.integration
 def api(rig, monkeypatch):  # noqa: F811
     store = rig.store()
     service = SimpleNamespace(config=None)
-    ctx = SimpleNamespace(rig=rig, store=store, published=[], reloads=[])
+    ctx = SimpleNamespace(rig=rig, store=store, published=[], runtimes=[], reloads=[])
 
-    async def publish(_service, slug):
+    async def publish(_service, slug, runtime=None):
         ctx.published.append(slug)
+        ctx.runtimes.append(runtime)
 
     for module in (settings, bot_tag_routes):
         monkeypatch.setattr(module, "get_service", lambda: service)

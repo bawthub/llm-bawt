@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from ... import bot_profile_changes as profile_changes
 from ...bot_profile_changes import ProfileFieldsChanged, ProfileRowChanged
+from ...bot_runtime_history import last_choice_by_runtime, runtime_snapshot
 from ...bot_tags import BehaviorTag
 from ...bot_tags.errors import BotTagError, GrantLocked, TagSetChanged
 from ...bot_tags.store import BotTagStore
@@ -263,8 +264,21 @@ def _effective_bot_settings(service, slug: str, shared=None) -> dict[str, object
     return {key: value for key, value in effective.items() if not is_credential_setting_key(key)}
 
 
-async def _publish_bot_profile_changed(service, slug: str) -> None:
-    """Notify open UI windows after the database write and cache reload succeed."""
+def _runtime_for_event(engine, profile) -> dict[str, object] | None:
+    """The saved bot's runtime for the change event; the save is committed, so a failed read never fails it."""
+    try:
+        return runtime_snapshot(engine, profile)
+    except Exception:
+        logger.exception("Could not read how %s runs for its change event", profile.slug)
+        return None
+
+
+async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, object] | None = None) -> None:
+    """Notify open UI windows after the database write and cache reload succeed.
+
+    ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
+    profile save so an open bot editor follows it without a refetch.
+    """
     subscriber = getattr(service, "_redis_subscriber", None)
     if subscriber is None:
         logger.warning("Bot profile changed for %s but the event stream is unavailable", slug)
@@ -272,6 +286,7 @@ async def _publish_bot_profile_changed(service, slug: str) -> None:
     try:
         stream_id = await subscriber.publish_global_config_event({
             "_type": "bot_profile_changed", "bot_id": slug,
+            **({"runtime": runtime} if runtime is not None else {}),
         })
         if stream_id is None:
             logger.warning("Bot profile changed for %s but the event was not published", slug)
@@ -610,12 +625,13 @@ async def _persist_bot_profile(
 
     def _finish():
         rotated = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
-        return rotated, _to_profile_response(
+        runtime = _runtime_for_event(store.engine, profile) if previous is not None else None
+        return rotated, runtime, _to_profile_response(
             profile, settings=_effective_bot_settings(service, profile.slug),
             tags=_profile_tags(store.engine, [profile.slug]))
 
-    rotated_threads, response = await asyncio.to_thread(_finish)
-    await _publish_bot_profile_changed(service, profile.slug)
+    rotated_threads, runtime, response = await asyncio.to_thread(_finish)
+    await _publish_bot_profile_changed(service, profile.slug, runtime)
     await _publish_runtime_switch_threads(service, profile.slug, rotated_threads)
     if create_only and getattr(profile, "avatar", None) and not getattr(profile, "avatar_render", None):
         # TASK-3686: the create stayed egress-free; fetch the render afterwards.
@@ -1038,8 +1054,10 @@ def get_bot_profile(slug: str):
     profile = store.get(slug)
     if profile is None:
         raise HTTPException(status_code=404, detail="Bot profile not found")
-    return _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
-                                tags=_profile_tags(store.engine, [profile.slug]))
+    response = _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
+                                    tags=_profile_tags(store.engine, [profile.slug]))
+    response.last_choice_by_runtime = last_choice_by_runtime(store.engine, profile)
+    return response
 
 
 @router.put("/v1/bots/{slug}/profile", response_model=BotProfileResponse, tags=["System"])
