@@ -68,7 +68,7 @@ def assigned_task(payload, bot_id):
 
 
 async def stamp_turn_task(store, *, turn_id, bot_id, user_id):
-    """Both stream paths call after admission, outside locks, before execution.
+    """Runs beside the turn, from just after admission (TASK-4250).
 
     Failure is visible in the source field, but never fails a chat turn. No
     provider calls, mutable task GET, association writes, or retries.
@@ -78,8 +78,8 @@ async def stamp_turn_task(store, *, turn_id, bot_id, user_id):
         return
     ref, source = None, "unavailable"
     try:
-        # Accounting must not make an unhealthy task service hold model
-        # execution. One total budget, not an unbounded stack of IO timeouts.
+        # A snapshot of the turn's start: one short total budget, not an
+        # unbounded stack of IO timeouts.
         async with asyncio.timeout(0.5):
             ref = await asyncio.to_thread(starting_delivery, engine, turn_id, bot_id, user_id)
             if ref:

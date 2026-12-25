@@ -249,6 +249,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-252: request-local explicit-thread binding (None = continuous).
         thread_binding: dict | None = None
         if is_agent_backend:
+            from .turn_early_reads import start_early_reads
+
+            start_early_reads(self._turn_log_store.engine, bot_id=bot_id, user_id=user_id)
             bc = getattr(llm_bawt.bot, "agent_backend_config", None) or {}
             backend_name = getattr(llm_bawt.bot, "agent_backend", "")
             # TASK-276: the "local" backend routes the same way claude-code /
@@ -357,10 +360,13 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # TASK-2502: the lineage marker is model-only (outbound context_prefix);
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:
+            from .turn_early_reads import in_background
             from .turn_task_attribution import stamp_turn_task
-            await stamp_turn_task(
+
+            # Accounting only: the reply never waits for it.
+            in_background(stamp_turn_task(
                 self._turn_log_store, turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
-            )
+            ))
         chat_reset = None
         if not is_agent_backend:
             from .session_lifecycle.execution import NewSessionExecution

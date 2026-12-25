@@ -282,3 +282,27 @@ def test_user_queue_line_counts_waiting_user_messages():
         raise RuntimeError("db down")
 
     assert acn.user_queue_line(SimpleNamespace(connect=broken), "coder-a") == ""
+
+
+def test_turns_asking_together_share_one_board_request_and_its_failure(monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    release, calls = threading.Event(), []
+
+    def fetch(timeout):
+        calls.append(timeout)
+        release.wait(5)
+        raise RuntimeError("board down")
+
+    monkeypatch.setattr(acn, "_board_cache", None)
+    monkeypatch.setattr(acn, "_fetch_board", fetch)
+    with ThreadPoolExecutor(3) as pool:
+        asks = [pool.submit(acn.board_rows) for _ in range(3)]
+        time.sleep(0.1)
+        release.set()
+        assert [str(ask.exception(5)) for ask in asks] == ["board down"] * 3
+    assert calls == [acn.BOARD_TIMEOUT_SECONDS]
+    monkeypatch.setattr(acn, "_fetch_board", lambda timeout: ROWS)
+    assert acn.board_rows() is ROWS  # a failure is not kept

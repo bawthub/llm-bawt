@@ -348,6 +348,31 @@ def test_prompt_refresh_is_skipped_while_recent_but_an_explicit_read_is_fresh(mo
     assert service.catalog.get.call_count == 9
 
 
+def test_prompt_waits_for_the_refresh_already_running(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    service = _linked_service(monkeypatch, 1)
+    started, release = threading.Event(), threading.Event()
+
+    def slow(_task):
+        started.set()
+        release.wait(5)
+
+    service.catalog.get.side_effect = slow
+    with ThreadPoolExecutor(2) as pool:
+        early = pool.submit(service.reconcile, "b", "u", max_age=60)
+        assert started.wait(5)
+        prompt = pool.submit(service.reconcile, "b", "u", max_age=60)
+        with pytest.raises(TimeoutError):
+            prompt.result(0.1)
+        release.set()
+        early.result(5)
+        prompt.result(5)
+    service.store.refresh_task.assert_called_once()
+    assert service.catalog.get.call_count == 1
+
+
 def test_refresh_stops_when_bawthub_does_not_answer(monkeypatch):
     import httpx
 

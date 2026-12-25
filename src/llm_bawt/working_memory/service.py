@@ -8,6 +8,7 @@ bot (TASK-2985); the bot path re-checks opt-in under the namespace lock.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Mapping
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 PROMPT_REFRESH_AGE = 60.0
 # When each (bot, user) was last refreshed, on the monotonic clock.
 _refreshed: dict[tuple[str, str], float] = {}
+_refresh_locks: dict[tuple[str, str], threading.Lock] = {}
 
 
 class WorkingMemoryService:
@@ -55,13 +57,20 @@ class WorkingMemoryService:
         """Bounded lazy task refresh; failure leaves the last verified snapshot unchanged.
 
         A refresh, or an attempt at one, less than ``max_age`` seconds ago is recent enough.
+        One runs at a time per (bot, user): a prompt that asks while the turn's
+        early refresh is still running waits for its result (TASK-4250).
         """
-        key, now = (bot_id, user_id), time.monotonic()
-        if key in _refreshed and now - _refreshed[key] < max_age:
-            return
-        if not self.policy.describe(bot_id).tools_allowed:
-            return
-        _refreshed[key] = now
+        key = (bot_id, user_id)
+        with _refresh_locks.setdefault(key, threading.Lock()):
+            now = time.monotonic()
+            if key in _refreshed and now - _refreshed[key] < max_age:
+                return
+            if not self.policy.describe(bot_id).tools_allowed:
+                return
+            _refreshed[key] = now
+            self._refresh_links(bot_id, user_id)
+
+    def _refresh_links(self, bot_id: str, user_id: str) -> None:
 
         def gate(conn):
             return self.policy.require_tools(bot_id, conn)

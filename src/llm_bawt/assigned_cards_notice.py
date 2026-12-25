@@ -17,6 +17,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -40,6 +41,7 @@ FRESH_BOARD_TIMEOUT_SECONDS = 10.0
 
 _board_lock = threading.Lock()
 _board_cache: tuple[float, list[dict]] | None = None
+_board_request: Future | None = None  # the cached read now running, if any
 
 
 # -- rendering (pure) ---------------------------------------------------------
@@ -158,12 +160,35 @@ def board_rows(*, fresh: bool = False) -> list[dict]:
     """Open-lane rows of the whole board, cached briefly across turns.
 
     ``fresh`` skips the cache, for a caller acting on a card that may have just
-    changed; no turn waits on that one, so it also allows a slow answer.
+    changed; no turn waits on that one, so it also allows a slow answer. The
+    other callers share one request, and its failure, while it is running.
     """
-    global _board_cache
+    global _board_request
+    if fresh:
+        return _fetch_board(FRESH_BOARD_TIMEOUT_SECONDS)
     with _board_lock:
-        if not fresh and _board_cache and time.monotonic() - _board_cache[0] < BOARD_TTL_SECONDS:
+        if _board_cache and time.monotonic() - _board_cache[0] < BOARD_TTL_SECONDS:
             return _board_cache[1]
+        request, mine = _board_request, _board_request is None
+        if mine:
+            request = _board_request = Future()
+    if not mine:
+        return request.result()
+    try:
+        rows = _fetch_board(BOARD_TIMEOUT_SECONDS)
+    except BaseException as exc:
+        request.set_exception(exc)
+        raise
+    else:
+        request.set_result(rows)
+        return rows
+    finally:
+        with _board_lock:
+            _board_request = None
+
+
+def _fetch_board(timeout: float) -> list[dict]:
+    global _board_cache
     import httpx
 
     from .bawthub_auth import service_auth
@@ -172,7 +197,7 @@ def board_rows(*, fresh: bool = False) -> list[dict]:
     resp = httpx.get(
         f"{web_url()}/api/tasks/board",
         params={"view": "status", "rows": "active", "updated": "all"},  # no limit: every row
-        auth=service_auth(), timeout=FRESH_BOARD_TIMEOUT_SECONDS if fresh else BOARD_TIMEOUT_SECONDS,
+        auth=service_auth(), timeout=timeout,
     )
     resp.raise_for_status()
     rows = [row for lane in resp.json().get("lanes") or [] for row in lane.get("rows") or []
