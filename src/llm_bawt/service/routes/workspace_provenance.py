@@ -161,7 +161,8 @@ def workspace_provenance(payload: WorkspaceProvenanceRequest) -> WorkspaceProven
             after_sha256=row.after_sha256,
             before_text=before_text,
             after_text=after_text,
-            binary=row.binary,
+            # Text that is gone can't be compared, like a binary file's.
+            binary=row.binary or any(side.missing for side in sides or ()),
             truncated=row.truncated,
             source_tool_call_ids=_source_ids(row),
             prompt=turn.user_prompt if turn else None,

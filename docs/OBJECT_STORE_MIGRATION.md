@@ -52,6 +52,9 @@ replaces the default when it is set.
 | `/var/lib/llm-bawt/media/tool-results` | `LLM_BAWT_TOOLBLOBS_FS_ROOT` | `toolblobs/` |
 | `/var/lib/llm-bawt/media/turn-diffs` | `LLM_BAWT_DIFFBLOBS_FS_ROOT` | `diffs/` |
 
+An install that mounted its own volume at an older tool-result or diff folder
+points the matching setting at that folder; the app does not look there by itself.
+
 BawtHub keeps its own uploads on disk (`STORAGE_BACKEND=fs`, folder
 `/app/storage/blobs` unless `BAWTHUB_STORAGE_ROOT` names another) and they go to
 `blobs/` as well. Files are named by their content, so the two sets can share it.

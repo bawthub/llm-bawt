@@ -1247,6 +1247,8 @@ def get_turn_changed_file_content(
     if resolved is None:
         raise HTTPException(status_code=404, detail="Changed file not found for turn")
     before, after = resolved
+    if before.missing or after.missing:
+        raise HTTPException(status_code=404, detail="The saved copy of this file is no longer available")
     binary = before.binary or after.binary
     return {
         "oldText": before.text,

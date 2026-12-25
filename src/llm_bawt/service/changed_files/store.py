@@ -292,11 +292,16 @@ def _decode_b64(value: Any) -> bytes | None:
 
 @dataclass(frozen=True)
 class FileContent:
-    """Resolved text content for one side of a diff."""
+    """Resolved text content for one side of a diff.
+
+    ``missing``: this side had content, but its stored copy can't be read any
+    more. ``text`` is then empty and must not be shown as an empty file.
+    """
 
     text: str
     binary: bool
     truncated: bool
+    missing: bool = False
 
 
 class ChangedFilesStore:
@@ -830,4 +835,5 @@ class ChangedFilesStore:
         rec = session.get(TurnDiffPayloadRecord, sha)
         if rec is not None:
             return FileContent(text=rec.content, binary=False, truncated=truncated)
-        return FileContent(text="", binary=False, truncated=truncated)
+        logger.warning("saved file content is missing sha=%s key=%s", sha, blob_key)
+        return FileContent(text="", binary=False, truncated=truncated, missing=True)

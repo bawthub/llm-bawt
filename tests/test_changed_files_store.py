@@ -8,6 +8,7 @@ serializer shape used by both the live event and the read API.
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -542,6 +543,33 @@ def test_recent_rows_path_filter_runs_before_the_limit(store):
     assert recent(["src/a_b.py"], limit=2)[1] is True
     assert recent([]) == (set(), False)
     assert recent(None)[1] is True
+
+
+def test_content_whose_stored_copy_is_gone_is_missing_not_empty(store, tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from llm_bawt.service.routes import turn_logs
+
+    store.save_turn_files(
+        turn_id="turn-gone", bot_id="b", user_id="u", trigger_message_id="m",
+        files=[_mod("a.py", "before-text", "after-text"), _mod("new.py", None, "after-text")],
+    )
+
+    class Empty:
+        def get(self, key):
+            return None
+
+    monkeypatch.setattr(cfs, "_get_diff_blob_backend", lambda: Empty())
+    before, after = store.get_file_content(turn_id="turn-gone", repo_key="repoA", path="a.py")
+    assert before.missing and after.missing
+    before, after = store.get_file_content(turn_id="turn-gone", repo_key="repoA", path="new.py")
+    assert not before.missing and after.missing  # an added file never had a before
+
+    logs = SimpleNamespace(engine=store.engine, changed_file_content=store.get_file_content)
+    monkeypatch.setattr(turn_logs, "get_service", lambda: SimpleNamespace(_turn_log_store=logs))
+    with pytest.raises(HTTPException) as refused:
+        turn_logs.get_turn_changed_file_content("turn-gone", repo_key="repoA", path="a.py")
+    assert refused.value.status_code == 404 and "no longer available" in refused.value.detail
 
 
 def test_missing_file_returns_none(store):
