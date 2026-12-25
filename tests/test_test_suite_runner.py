@@ -179,7 +179,7 @@ def test_the_rules_suite_runs_every_whole_repo_check(monkeypatch):
     monkeypatch.setattr(suite, "runner_lock", lambda wait: nullcontext())
     monkeypatch.setattr(suite, "run", lambda marker, *extra: seen.append((marker, extra)))
     assert suite.main(["rules"]) == 0
-    assert seen == [(suite.OFFLINE, ("--require-no-skips", *suite.RULE_CHECKS))]
+    assert seen == [(suite.OFFLINE, ("--require-no-skips", *suite.parallel("loadscope", 4), *suite.RULE_CHECKS))]
 
 
 # -- stress step (TASK-1457) -------------------------------------------------

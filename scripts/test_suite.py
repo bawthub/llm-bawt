@@ -460,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.suite == "coverage":
                 run(UNIT, "--cov=src", "--cov-report=term-missing")
             elif args.suite == "rules":
-                run(OFFLINE, "--require-no-skips", *RULE_CHECKS)
+                run(OFFLINE, "--require-no-skips", *parallel("loadscope", 4), *RULE_CHECKS)
             else:
                 # Explicit selection still rejects service/paid/live targets by marker.
                 requested = collect("", *args.node)

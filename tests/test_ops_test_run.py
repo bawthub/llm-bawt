@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 import urllib.parse
 
@@ -288,6 +289,27 @@ def test_a_warning_job_starts_after_the_tests_hold_their_memory(monkeypatch):
     snapshot["spec"]["suites"]["gate"].reverse()
     test_run.run_worker(api, snapshot, "job1", receipt)
     assert sorted(asked[:-1]) == ["job1:db", "job1:export", "job1:unit"] and asked[-1] == "job1:rules"
+
+
+def test_a_warning_job_still_running_after_the_grace_is_stopped(monkeypatch):
+    monkeypatch.setattr(test_run, "WARNING_GRACE_SECONDS", 0)
+    api, snapshot, receipt = _warned({})
+    hung, attach = threading.Event(), api.attach_stream
+
+    def stream(cid, idle_timeout=...):
+        if api._role(cid) == "job-rules":
+            hung.wait(30)
+        return attach(cid, idle_timeout=idle_timeout)
+
+    monkeypatch.setattr(api, "attach_stream", stream)
+    started = time.monotonic()
+    try:
+        summary = test_run.run_worker(api, snapshot, "job1", receipt)
+    finally:
+        hung.set()
+    assert time.monotonic() - started < 25
+    assert "PASSED unit=ok, db=ok, rules=WARNING" in summary and test_run.NOT_FINISHED in summary
+    assert receipt["test_run"]["cleanup_verified"] and api.removed == set(api.created)
 
 
 def test_warn_only_is_a_boolean_and_a_suite_needs_a_job_that_can_fail_it():

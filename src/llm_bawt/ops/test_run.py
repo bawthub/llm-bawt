@@ -63,6 +63,9 @@ MAX_TESTS = 100
 #: How much of a failed ``warn_only`` job's output a receipt shows; its job entry keeps the rest.
 WARNING_CHARS = 3000
 NOT_ADMITTED = "not run: no free memory by the time the tests finished"
+#: How long a finished result waits for a ``warn_only`` job that is still running.
+WARNING_GRACE_SECONDS = 60
+NOT_FINISHED = f"not finished: stopped {WARNING_GRACE_SECONDS} s after the tests did"
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
 DISK_SCRATCH = "/scratch"
@@ -1396,11 +1399,13 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
         threads = {job["name"]: threading.Thread(target=one, args=(job,), daemon=True) for job in jobs}
         # A warn_only job starts once the others hold their memory, so it never takes theirs, and
-        # one still queued when they end is skipped, so it never holds up their verdict.
+        # one still queued when they end is skipped. One still running gets a short grace, then the
+        # cleanup below removes it.
         later = [job for job in jobs if job.get("warn_only")]
         for job in jobs:
             if job not in later:
                 threads[job["name"]].start()
+        tests_ended = None
         while True:
             check_cancel()  # the finally below stops every thread and container
             if later and all(admitted(job) for job in jobs if job not in later):
@@ -1410,10 +1415,15 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             alive = [job for job in jobs if threads[job["name"]].is_alive()]
             if not later and all(waiting(job) for job in alive):
                 break
+            if not later and all(job.get("warn_only") for job in alive):
+                tests_ended = tests_ended or time.monotonic()
+                if time.monotonic() - tests_ended >= WARNING_GRACE_SECONDS:
+                    break
             for job in alive[:1]:
                 threads[job["name"]].join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
         result["jobs"] = [{**(entries.get(job["name"]) or {"name": job["name"], "targets": job["targets"],
-                                                           "exit": None, "passed": False, "error": NOT_ADMITTED}),
+                                                           "exit": None, "passed": False,
+                                                           "error": NOT_ADMITTED if waiting(job) else NOT_FINISHED}),
                            **({"warn_only": True} if job.get("warn_only") else {})} for job in jobs]
         failed = not all(entry.get("passed") or entry.get("warn_only") for entry in result["jobs"])
         result["verdict"] = "FAILED" if failed else "PASSED"
