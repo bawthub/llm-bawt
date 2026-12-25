@@ -98,9 +98,19 @@ def test_a_real_test_failure_there_is_the_answer(hosts):
     assert receipt["test_run"]["verdict"] == "FAILED"
 
 
+@pytest.mark.parametrize("sibling", [None, 0, 137])
+def test_a_failed_job_outranks_every_sign_of_a_lost_host(hosts, monkeypatch, sibling):
+    host = test_host.TestHost("spare", None, hosts["lock_root"])
+    monkeypatch.setattr(test_host, "_get", lambda api, path: None)
+    jobs = [{"exit": sibling}, {"exit": 1}]
+    assert not host.lost({"verdict": "FAILED", "jobs": jobs})
+    assert not host.lost({"verdict": "FAILED", "jobs": jobs[::-1]})
+    assert host.lost({"verdict": "FAILED", "jobs": jobs[:1]})
+
+
 @pytest.mark.parametrize("fault", ["ship", "killed", "gone"])
 def test_a_host_lost_partway_reruns_here(hosts, monkeypatch, fault):
-    remote = FakeAPI({"job-unit": 137 if fault == "killed" else 2}, outputs={"job-unit": b""})
+    remote = FakeAPI({"job-unit": 137 if fault == "killed" else 0}, outputs={"job-unit": b""})
     if fault == "ship":
         monkeypatch.setattr(test_host, "ship_source", lambda *a: (_ for _ in ()).throw(ConnectionResetError("gone")))
     if fault == "gone":
