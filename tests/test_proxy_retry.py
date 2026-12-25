@@ -120,11 +120,10 @@ class TestBucketClassification:
             is retry_mod.FailureBucket.D_RATE_LIMIT
         )
 
-    def test_broker_runtime_error_is_bucket_f(self):
-        assert (
-            retry_mod.classify_initial_exception(RuntimeError("ChatGPT token broker unreachable"))
-            is retry_mod.FailureBucket.F_AUTH_BROKER
-        )
+    def test_broker_outage_is_bucket_f_by_its_type_not_its_words(self):
+        classify = retry_mod.classify_initial_exception
+        assert classify(retry_mod.BrokerAuthorizationError("unreachable")) is retry_mod.FailureBucket.F_AUTH_BROKER
+        assert classify(RuntimeError("message broker down")) is not retry_mod.FailureBucket.F_AUTH_BROKER
 
     def test_translator_bug_is_bucket_e(self):
         # KeyError NOT from an openai/httpx module → our bug

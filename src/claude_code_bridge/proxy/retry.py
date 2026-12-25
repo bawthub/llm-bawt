@@ -498,9 +498,9 @@ def classify_initial_exception(exc: BaseException) -> FailureBucket:
         if module not in ("openai", "httpx", "httpcore"):
             return FailureBucket.E_TRANSLATOR_BUG
 
-    # F: auth broker RuntimeError from adapter.authorize(). Distinct from
-    # upstream 401 because a fresh broker fetch may succeed.
-    if isinstance(exc, RuntimeError) and "broker" in str(exc).lower():
+    # F: the auth broker was unavailable. Distinct from upstream 401 because a
+    # fresh broker fetch may succeed.
+    if isinstance(exc, BrokerAuthorizationError):
         return FailureBucket.F_AUTH_BROKER
 
     # C: permanent 4xx from upstream. Auth/permission/not-found/bad-request

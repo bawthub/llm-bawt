@@ -28,6 +28,7 @@ from .errors import (
     UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error,
     final_error_frame,
 )
+from agent_bridge.logfmt import bind_log_context
 from agent_bridge.usage_exhaustion import PROXY_MARKER
 from .retry import (
     BrokerAuthorizationError, CallInFlightError, ReplayRefusedError, RetryAdmissionError,
@@ -696,6 +697,8 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             None,
         ),
     )
+    # Kept until the response ends: it is sent in this request's own task.
+    bind_log_context(req=context.request_id, bot=context.bot_id)
 
     cancellations = getattr(
         getattr(getattr(request, "app", None), "state", None),
