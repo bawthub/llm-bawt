@@ -166,7 +166,7 @@ def test_mcp_companion_check_sees_bots_created_and_edited_elsewhere(monkeypatch,
     from llm_bawt.mcp_server.companion_memory_tools import _on
 
     monkeypatch.setattr(runtime_settings, "RuntimeSettingsResolver", lambda **_kw: SimpleNamespace(
-        resolve=lambda key, default=None: True))
+        resolve=lambda key, fallback=None: True))
     remembers = {**PROFILE, "requires_memory": True}
     _loader(monkeypatch, [{"alpha": PROFILE}, {"alpha": PROFILE, "beta": remembers},
                           {"alpha": remembers, "beta": remembers}, {"alpha": remembers}])

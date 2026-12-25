@@ -62,6 +62,8 @@ COLUMNS = {
     "retired_at": ("TIMESTAMP", None),
     "retired_by": ("VARCHAR(8)", None),
     "retired_why": ("TEXT", None),
+    # The previous release sorted memories by kind; nothing does now.
+    "kind": ("VARCHAR(16) NOT NULL", "'memory'::character varying"),
 }
 
 
@@ -71,8 +73,6 @@ def upgrade() -> None:
     conn = op.get_bind()
     ensure_relations(conn, TABLES)
     ensure_columns(conn, "companion_moments", COLUMNS)
-    # The previous release sorted memories by kind; nothing does now.
-    op.execute("ALTER TABLE companion_moments ALTER COLUMN kind SET DEFAULT 'memory'")
     op.execute("UPDATE companion_moments SET status = 'active' WHERE status = 'resolved'")
     # It also stamped every recall; from here the stamp means the follow-up was asked about.
     op.execute("UPDATE companion_moments SET last_mentioned_at = NULL WHERE last_mentioned_at::date < follow_up_after")
