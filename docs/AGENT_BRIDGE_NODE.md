@@ -75,10 +75,10 @@ docker tag VERIFIED_CANDIDATE_IMAGE_ID llm-bawt-agent-bridge:latest
 scripts/compose-secrets -- up -d --no-deps --no-build --force-recreate claude-code-bridge
 ```
 
-Both bridges share the image tag, but a running Codex container keeps
-their old image until explicitly recreated. Updating the tag affects subsequent
-recreates: report that remaining rollout scope rather than claiming every bridge
-is upgraded. No git commit/push is implied by image activation.
+The Codex bridge runs inside `claude-code-bridge`, so it moves to the new image
+with it. House bridges share the tag but keep their old image until each is
+recreated: report those as remaining. No git commit/push is implied by image
+activation.
 
 After reconnecting, inspect the same target, confirm its image ID, health,
 Node/npm/Corepack/pnpm versions as `bridge`, and run a normal authorized test-bot turn. Check

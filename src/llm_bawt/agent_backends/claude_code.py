@@ -29,8 +29,7 @@ class ClaudeCodeBackend(AgentBridgeBackend):
     Session keys are user-scoped so each user gets their own conversation.
 
     Configuration keys (``agent_backend_config`` in bot profile):
-        session_key: Base session key (default: "claude-code:main")
-        timeout_seconds: Max wait for response (default: 120)
+        timeout_seconds: Max wait for response (default: 600)
         model: Claude model SDK ID — REQUIRED, no fallback.
     """
 
@@ -152,9 +151,7 @@ class ClaudeCodeBackend(AgentBridgeBackend):
 
     def _resolve_session_key(self, config: dict) -> str:
         # Route by bot + user so each user gets an independent Claude session
-        # for a given bot. The session_key in agent_backend_config is an SDK
-        # session UUID written by the bridge and should not be used directly
-        # as a routing key.
+        # for a given bot.
         bot_id = str(config.get("bot_id") or "main").strip() or "main"
         user_id = str(config.get("user_id") or "default").strip() or "default"
         # TASK-2836: a quota-fallback turn runs in its own isolated session.

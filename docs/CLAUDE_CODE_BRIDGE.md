@@ -9,10 +9,11 @@ and the bridge logic is
 
 - Consumes Redis `chat.send` commands for bots whose `agent_backend` is `claude-code`.
 - Spawns Claude Agent SDK turns and streams normalized `AgentEvent`s back to the app.
-- Persists per-bot SDK session state in `agent_backend_config.session_key` and
-  `session_model`.
+- Stores each SDK session ID and its model on the BawtHub session
+  (`sessions.session_metadata.agent_session_keys`).
 - Supports `/new` and explicit reset RPCs by clearing the stored SDK session.
 - Enforces approval-gated tool policies in the bridge before tool execution.
+- Starts the Codex bridge as a child process ([CODEX_BRIDGE.md](CODEX_BRIDGE.md)).
 - Can proxy non-Anthropic providers through an Anthropic-compatible local proxy.
 
 ## Model resolution
@@ -35,34 +36,42 @@ turn is rejected.
 
 ## Authentication
 
-The bridge requires a usable Claude OAuth token for the SDK path. Current lookup
-order:
+Every credential comes from the app, which keeps the accounts and keys
+connected in Providers and refreshes them. The bridge asks for one on each use,
+so a reconnect takes effect without a restart. It reads no login file and no
+provider key from the environment.
 
-1. `~/.claude/.credentials.json` (`claudeAiOauth`, refreshed in place when needed)
-2. `CLAUDE_CODE_OAUTH_TOKEN` as an env fallback
-
-For provider-prefixed proxy models, the bridge also needs `~/.codex/auth.json`
-because the local proxy reads ChatGPT OAuth from that file.
+- Native Claude turns use the credential of the bot's endpoint: the connected
+  Claude subscription, or the connected Anthropic API key. A missing one fails
+  the turn; the other is never used in its place.
+- Proxied models use the matching connection (ChatGPT, OpenAI, xAI, z.ai,
+  Moonshot, Kimi For Coding, OpenRouter).
+- The bridge authenticates to the app with the token files Compose mounts
+  (`BRIDGE_BROKER_TOKEN_FILE`, `LLM_BAWT_API_KEY_FILE`), which the app writes.
 
 ## Important environment variables
 
+Compose sets the ones marked "Compose"; set any other in a Compose override.
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLAUDE_CODE_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging |
+| `CLAUDE_CODE_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging (Compose) |
 | `CLAUDE_CODE_BRIDGE_HEALTH_PORT` | `8681` | `/health` TCP listener |
-| `CLAUDE_CODE_REQUEST_TIMEOUT` | `300` | Per-turn timeout |
-| `CLAUDE_CODE_CWD` | `/app` | SDK working directory |
-| `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode |
+| `CLAUDE_CODE_REQUEST_TIMEOUT` | `300` | Seconds a turn may go without output; running tools extend it |
+| `CLAUDE_CODE_CWD` | `/app` | SDK working directory (Compose) |
+| `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode (Compose) |
 | `CLAUDE_CODE_ADD_DIRS` | unset | Extra Claude `--add-dir` paths |
 | `CLAUDE_CODE_BACKEND_NAME` | `claude-code` | Redis backend filter |
-| `XAI_API_KEY` | unset | xAI/Grok API key for `xai/<model>` routing (`LLM_BAWT_XAI_API_KEY` aliased) |
-| `MOONSHOT_API_KEY` | unset | Moonshot OpenPlatform key for `moonshot/<model>` routing |
-| `KIMI_CODING_API_KEY` | unset | Kimi For Coding subscription key for `kimi_coding/<model>` routing |
 | `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Disable provider-routing proxy |
 | `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral |
+| `LOCAL_ANTHROPIC_BASE_URL` | `http://localhost:11434` | Ollama or llama.cpp server for local models (Compose) |
+| `LLM_BAWT_CLAUDE_BACKGROUND_TASKS` | `1` | `0` turns off background shells and subagents (Compose) |
+| `XAI_WEB_SEARCH` | on | `0` stops Grok using xAI's own web search |
+| `XAI_X_SEARCH` | off | `1` lets Grok search X |
+| `XAI_BASE_URL`, `OPENAI_API_BASE_URL`, `KIMI_CODING_BASE_URL` | the provider's own | Send that provider's requests to another address |
 | `CLAUDE_CODE_APPROVAL_BUNDLE_TTL` | `15` | Approval-policy bundle cache TTL |
 | `CLAUDE_CODE_APPROVAL_FAIL_CLOSED` | unset | Fail closed if policy fetch breaks |
-| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. (Compose) |
 
 ## SDK tool policy
 
@@ -138,9 +147,7 @@ The main compose stack mounts:
 - `${HOME}/.config/claude-code-bridge` at `/home/bridge/.claude`
 
 Bootstrap links the Claude skills directory to `CLAUDE_CODE_SKILLS_PATH` in the
-shared dev tree; it is not a separate skills bind. The old Codex auth-file bind
-was removed: the proxy adapter resolves those tokens through the app broker.
-The workspace and Claude state mounts above remain runtime layout contracts.
+shared dev tree; it is not a separate skills bind.
 
 ## Trusted task-turn capability header (TASK-701)
 
