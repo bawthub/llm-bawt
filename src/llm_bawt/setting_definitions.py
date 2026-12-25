@@ -1019,15 +1019,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
     ),
     # Which role capability allows an action; see bot_tags.capabilities.
-    "ops_grant_manager_capability": SettingDefinition(
-        key="ops_grant_manager_capability",
-        type="str",
-        default=None,  # unset: only people manage grants
-        applies_to=(),
-        storage=STORAGE_RUNTIME_SETTING,
-        label="Grant manager capability",
-        help="Bots with this role capability may grant or revoke ops grants on other bots.",
-    ),
     "bots_house_assign_capability": SettingDefinition(
         key="bots_house_assign_capability",
         type="str",
@@ -1036,15 +1027,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         label="House assignment capability",
         help="Bots with this role capability may assign or pin another bot's house.",
-    ),
-    "ops_resume_coordinator_capability": SettingDefinition(
-        key="ops_resume_coordinator_capability",
-        type="str",
-        default=None,
-        applies_to=(),
-        storage=STORAGE_RUNTIME_SETTING,
-        label="Resume notice capability",
-        help="Bots with this role capability are told when bots held for an ops job could not be resumed.",
     ),
 }
 

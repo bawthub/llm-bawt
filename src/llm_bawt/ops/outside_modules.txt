@@ -67,6 +67,7 @@ llm_bawt.sessions.private_attachments
 llm_bawt.sessions.private_prompts
 llm_bawt.sessions.tool_call_store shared
 llm_bawt.sessions.turn_log_schema
+llm_bawt.setting_definitions
 llm_bawt.settings_locations
 llm_bawt.shared
 llm_bawt.shared.logfmt
