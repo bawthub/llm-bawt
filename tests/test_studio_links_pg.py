@@ -223,3 +223,24 @@ def test_a_picture_is_deleted_only_by_its_maker_or_an_admin(studio, monkeypatch)
     studio.asking.user = "sam"
     assert studio.api.delete(second).status_code == 200
     assert listed(studio) == []
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_the_person_who_makes_a_picture_in_studio_can_delete_it(studio, monkeypatch, reuse):
+    from llm_bawt.service.routes import service_auth
+
+    async def refuse(**kwargs):
+        raise RuntimeError("no provider here")
+
+    monkeypatch.setattr(service_auth, "web_user", lambda request: studio.asking.user)
+    monkeypatch.setattr(media._generation_service, "generate_image", refuse)
+    body = {"prompt": "a pier", "media_type": "image", "provider": "openai"}
+    if reuse:  # someone else's picture as the start
+        make(studio, owner="sam")
+        body["reference_generation_id"] = listed(studio)[0]["id"]
+    studio.asking.user = "ana"
+    url = f"/v1/media/generations/{studio.api.post('/v1/media/generations', json=body).json()['id']}"
+    studio.asking.user = "sam"
+    assert studio.api.delete(url).status_code == 403
+    studio.asking.user = "ana"
+    assert studio.api.delete(url).status_code == 200

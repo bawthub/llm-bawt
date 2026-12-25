@@ -509,7 +509,8 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
         "created_at": datetime.now(timezone.utc),
         # Made from a private bot's picture: as private as that one.
         "private_bot_id": reference.get("private_bot_id"),
-        "owner_user_id": reference.get("owner_user_id"),
+        # The person who made it; a bot reusing a picture keeps that picture's person.
+        "owner_user_id": web_user(http_request) or reference.get("owner_user_id"),
     })
 
     try:
