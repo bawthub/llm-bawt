@@ -19,7 +19,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 4050  # TASK-2972: measured 3,859 for the 11 defaults, +5%
+PRELOAD_TOKEN_CEILING = 4330  # TASK-4241: measured 4,127 for the 12 defaults, +5%
 
 
 def _description(name):
@@ -152,7 +152,7 @@ async def test_only_configured_tools_are_always_loaded(monkeypatch):
     enc = tiktoken.get_encoding("cl100k_base")
     core_tokens = sum(len(enc.encode(json.dumps(tools[name].model_dump(
         by_alias=True, exclude_none=True)))) for name in DEFAULT_PRELOAD)
-    # TASK-2972: measured 11-tool total after the filler strip, plus ~5%.
+    # TASK-2972: measured total of the defaults after the filler strip, plus ~5%.
     assert core_tokens < PRELOAD_TOKEN_CEILING, core_tokens
 
 
@@ -256,7 +256,7 @@ async def test_catalog_token_budgets():
         assert size <= exempt.get(tool.name, 100), f"{tool.name}: {size} description tokens"
     # Both totals leave about 5% headroom, so an ordinary new tool or field needs no
     # edit here. Raise one only on purpose, saying what the growth buys in the commit.
-    assert sum(descriptions) <= 6000, f"Descriptions grew to {sum(descriptions)} tokens"
+    assert sum(descriptions) <= 6400, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     assert total <= 17500, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"

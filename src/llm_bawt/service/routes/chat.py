@@ -1219,6 +1219,14 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # session or delivery is written.
     _reject_unknown_bot(service, request)
 
+    if request.call_handover_ticket:
+        from ...call_handover import apply_ticket
+        from ..dependencies import get_effective_bot_id
+
+        if not apply_ticket(request, bot_id=get_effective_bot_id(request.bot_id),
+                            user_id=await request_user_id(service.config, request.user)):
+            raise HTTPException(status_code=400, detail="call_handover_invalid")
+
     if request.time_zone:
         await asyncio.to_thread(save_user_time_zone, service.config,
                                 await request_user_id(service.config, request.user), request.time_zone)

@@ -61,12 +61,15 @@ def bridge_remote_source(tool_name: str) -> str | None:
 
 
 def write_kind(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
-    """Identify bot-initiated prompt-persistent writes, not shared storage APIs."""
+    """Bot-initiated actions refused after untrusted content, not shared storage APIs."""
     action = str(arguments.get("action", "")).strip().lower()
     if tool_name in WORKING_MEMORY_MUTATORS:
         return "working_memory"
     if tool_name == "profile" and action in {"set", "delete"}:
         return "trait"
+    if tool_name == "call_switch":
+        # TASK-4241: only the caller's own request moves a call, never a page's.
+        return "call"
     return None
 
 

@@ -128,8 +128,11 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         bot_id = request.bot_id or self._default_bot
         user_id = await request_user_id(self.config, request.user)
+        from ..call_handover import handover_author
         from ..message_authorship import AuthorReference
-        user_author = inter_bot_author or continuation_author(request) or AuthorReference.user(user_id)
+        # An opening's delivery row is the user's, like any call turn; the message isn't.
+        user_author = (handover_author(getattr(request, "call_handover", None)) or inter_bot_author
+                       or continuation_author(request) or AuthorReference.user(user_id))
         local_mode = not request.augment_memory
 
         # Immutable automation/routing endpoints use disposable request-local

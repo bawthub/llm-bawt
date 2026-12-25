@@ -350,6 +350,26 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "chat.call_opening": PromptDefinition(
+        key="chat.call_opening",
+        title="Call Moved Here: Pick Up",
+        category="chat",
+        required_vars=(),
+        metadata={"notes": (
+            "Added to the outbound copy (never stored) of the app's first message to a "
+            "bot the user asked for during a call, when they haven't spoken yet. TASK-4241."
+        )},
+    ),
+    "chat.call_handover": PromptDefinition(
+        key="chat.call_handover",
+        title="Call Moved Here: Note From the Last Bot",
+        category="chat",
+        required_vars=("from_bot", "note"),
+        metadata={"notes": (
+            "Added to the outbound copy (never stored) of the caller's first words to a "
+            "bot the user asked for during a call. Never used when either bot is private. TASK-4241."
+        )},
+    ),
     "chat.agent_user_prefix": PromptDefinition(
         key="chat.agent_user_prefix",
         title="Agent Per-Turn User Message Prefix",

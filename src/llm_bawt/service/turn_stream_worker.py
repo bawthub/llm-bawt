@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 
+from ..call_handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
@@ -167,6 +168,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 agent_context_suffix = append_request_reply_channel_note(
                     ctx.svc, request, agent_context_suffix,
                 )
+            agent_context_suffix = with_handover_note(
+                getattr(request, "call_handover", None), ctx.bot_id, agent_context_suffix)
             # TASK-1281: this turn's working-memory section (set fresh; None
             # unless the policy allows the bot) and a scheduler turn's note.
             working_memory = WorkingMemoryTurn.begin(ctx)

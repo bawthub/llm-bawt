@@ -10,6 +10,7 @@ import asyncio
 from typing import Any, Callable
 
 from ..delivery.steer_fence import USER_CANCELLED
+from ..message_authorship import CALL_HANDOVER_AUTHOR_ID
 from ..statuses import DELIVERY_REPLY_PENDING, TURN_STOPPED, TURN_SUCCEEDED
 
 # Ordinary agent admission never answers inline: it returns one of these
@@ -193,13 +194,15 @@ def _merged_session(engine: Any, record: Any, turn: Any, *, bot_id: str, user_id
             JOIN sessions s ON s.id=injected.session_id AND s.bot_id=:bot
               AND lower(trim(s.user_id))=:user
             WHERE injected.bot_id=:storage_bot AND injected.id=:message AND injected.role='user'
-              AND injected.author_entity_type='user' AND injected.author_entity_id=:user
+              AND ((injected.author_entity_type='user' AND injected.author_entity_id=:user)
+                   OR (injected.author_entity_type='system' AND injected.author_entity_id=:handover))
               AND (injected.interrupt_source_message_id IS NULL
                    OR injected.interrupt_source_message_id=:trigger)
               AND s.status <> 'deleted'
         """), {"bot": bot_id, "storage_bot": sanitize_table_name(bot_id),
                  "user": user_id.strip().lower(), "trigger": turn.trigger_message_id,
-                 "message": record.user_message_id}).scalar_one_or_none()
+                 "message": record.user_message_id,
+                 "handover": CALL_HANDOVER_AUTHOR_ID}).scalar_one_or_none()
 
 
 def _receipt(

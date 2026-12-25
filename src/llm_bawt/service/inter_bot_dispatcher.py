@@ -730,12 +730,15 @@ class InterBotDeliveryDispatcher:
     async def _send_steer(self, record: DeliveryRecord, payload: dict, user_id: str,
                           steer: SteerGeneration, control):
         """Put the message into the turn its claim names, exactly as the composer does."""
+        from ..call_handover import handover_author, with_handover_note
         from ..delivery.reply_channel import delivery_reply_channel_note
         from .routes.chat import ChatSteerRequest, steer_active_turn
 
         send_now = _is_send_now(record)
         # Registry and tag reads are synchronous DB work; keep them off the loop.
         wire_suffix = await self._db(delivery_reply_channel_note, record)
+        handover = payload.get("call_handover")
+        wire_suffix = await self._db(with_handover_note, handover, record.target_bot_id, wire_suffix)
         return await steer_active_turn(
             self.service,
             ChatSteerRequest(
@@ -754,7 +757,7 @@ class InterBotDeliveryDispatcher:
                 attachment_ids=(_queued_steer_attachments(payload)
                                 if payload.get("user_text_steer") else None),
             ),
-            steer_request_id=steer.request_id, author=record.author,
+            steer_request_id=steer.request_id, author=handover_author(handover) or record.author,
             wire_suffix=wire_suffix, control=control,
             content_delivery_id=record.id,
             **({"send_now_delivery_id": record.id} if send_now else {}),

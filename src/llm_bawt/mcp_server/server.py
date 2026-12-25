@@ -389,6 +389,7 @@ from . import home_audio_tools as _home_audio_tools  # noqa: F401, E402
 from . import notify_tools as _notify_tools  # noqa: F401, E402
 from . import playground_tools as _playground_tools  # noqa: F401, E402
 from . import ui_tools as _ui_tools  # noqa: F401, E402
+from . import call_tools as _call_tools  # noqa: F401, E402
 from . import computer_tools as _computer_tools  # noqa: F401, E402
 from . import topic_report_tools as _topic_report_tools  # noqa: F401, E402
 from . import look_at_tools as _look_at_tools  # noqa: F401, E402

@@ -406,12 +406,12 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         key="mcp_always_loaded_tools",
         type="json",
         default={"default": [
-            "bots_send_message", "context_recall", "ops_job_status", "ops_run",
+            "bots_send_message", "call_switch", "context_recall", "ops_job_status", "ops_run",
             "schedule_wakeup", "tasks_associate_current", "tasks_board",
             "tasks_create", "tasks_get_context", "tasks_update",
             "working_memory_update",
         ], "chat": [
-            "companion_memory_search", "companion_remember", "context_recall",
+            "call_switch", "companion_memory_search", "companion_remember", "context_recall",
             "working_memory_create", "working_memory_list", "working_memory_update",
         ], "local_model": []},
         applies_to=(),  # GLOBAL-ONLY: a bot's own picks are own_ready_tools.

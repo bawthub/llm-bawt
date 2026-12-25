@@ -67,6 +67,14 @@ class McpToolResultContinuation(BaseModel):
     is_error: bool = False
 
 
+class CallHandover(BaseModel):
+    """What an opened call-handover ticket says (TASK-4241)."""
+
+    opening: bool  # the app wrote this message; the caller hasn't spoken yet
+    from_name: str | None = None
+    note: str | None = None
+
+
 class ChatCompletionRequest(BaseModel):
     """OpenAI-compatible chat completion request."""
     model: str | None = None  # Optional, will use service default if not specified
@@ -152,6 +160,9 @@ class ChatCompletionRequest(BaseModel):
         exclude=True,
         description="Server-owned persisted MCP result delivered on a continuation turn.",
     )
+    call_handover_ticket: str | None = Field(default=None, description="TASK-4241: the signed ticket a live call carries to the bot it was moved to, sent with that bot's first message. That message may be blank.")
+    # Not excluded: a queued request must keep it. drop_server_fields clears a caller's.
+    call_handover: CallHandover | None = Field(default=None, description="Server-owned: the opened ticket (set by the chat route, not by callers).")
     # TASK-214: animations + avatar visibility now flow on each request.
     # The avatar catalog is owned by the bawthub frontend; llm-bawt is stateless
     # w.r.t. animations. `avatar_visible` is currently informational (consumed
@@ -181,6 +192,7 @@ class ChatCompletionRequest(BaseModel):
         self.client_system_context = None
         self.ha_mode = False
         self.continuation_payload = None
+        self.call_handover = None
 
     def model_copy(self, *, update: dict[str, Any] | None = None, deep: bool = False):
         # A copy is a new ingress/execution object, not another admission read.
