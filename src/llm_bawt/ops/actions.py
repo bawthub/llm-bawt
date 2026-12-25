@@ -24,7 +24,7 @@ from .freeze_spec import FREEZE_ACTION, FREEZE_EXECUTOR_KIND, validate_freeze_sp
 from .image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION
 from .image_spec import validate_image_spec
 from .job_protocol import atomic_json
-from .models import EXECUTOR_DOCKER, EXECUTOR_TEST_RUN, JOB_SUCCEEDED
+from .models import EXECUTOR_DOCKER, JOB_SUCCEEDED
 from .release_spec import RELEASE_ACTION, RELEASE_EXECUTOR_KIND, validate_release_spec
 from .restart_health import HEALTH_KEYS, validate_health
 from .runtime_source import valid_runtime_binding, validate_runtime_args, validate_runtime_source
@@ -36,8 +36,10 @@ class Action:
     a kind nobody registered gets, so every guard stays closed for it."""
 
     kind = ""
-    #: The only executor that may run it.
+    #: The executor kind its catalog row must name.
     executor_kind = EXECUTOR_DOCKER
+    #: The executor that runs it, when that isn't simply its kind's.
+    runs_on: str | None = None
     takes_args = True
     #: Runs only from an approved ops_run request (TASK-1474 C): its card shows
     #: exactly what the snapshot trusts. The Run button, a policy that allows
@@ -58,6 +60,7 @@ class Action:
 
     def __init__(self, kind: str | None = None):
         self.kind = kind or self.kind
+        self.runs_on = self.runs_on or self.executor_kind
 
     # ── the catalog row ─────────────────────────────────────────────────
     def validate(self, spec: dict) -> dict:
@@ -541,7 +544,7 @@ class TestRunAction(Action):
 
     __test__ = False  # Not a pytest class.
     kind = test_run.ACTION
-    executor_kind = EXECUTOR_TEST_RUN
+    runs_on = "test_run"
     starts_container = touches_container = False
     wakes_caller = True
     cancellable = True

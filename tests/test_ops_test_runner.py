@@ -9,7 +9,6 @@ import pytest
 
 from llm_bawt.ops import actions, test_host, test_run, test_runner
 from llm_bawt.ops.executor import ExecutorError
-from llm_bawt.ops.models import EXECUTOR_TEST_RUN
 from llm_bawt.ops.release_executor import build_ops_service
 from llm_bawt.ops.test_run_executor import TestRunExecutor
 from tests.support.stores import ops_store
@@ -125,9 +124,19 @@ def test_the_executor_uses_its_own_image_and_mounts_the_test_host(monkeypatch):
 
 
 def test_test_runs_need_a_configured_runner_and_never_the_ops_worker(monkeypatch):
-    assert actions.find(test_run.ACTION).executor_kind == EXECUTOR_TEST_RUN
+    # The catalog row stays a plain Docker one, so the previous release can still run it.
+    action = actions.find(test_run.ACTION)
+    assert (action.executor_kind, action.runs_on) == ("docker", "test_run")
     monkeypatch.delenv("LLM_BAWT_OPS_TEST_RUNNER_IMAGE", raising=False)
-    assert EXECUTOR_TEST_RUN not in build_ops_service(None, ops_store(), approvals=lambda: None).executors()
+    assert "test_run" not in build_ops_service(None, ops_store(), approvals=lambda: None).executors()
     monkeypatch.setenv("LLM_BAWT_OPS_TEST_RUNNER_IMAGE", "sha256:" + "2" * 64)
     executors = build_ops_service(None, ops_store(), approvals=lambda: None).executors()
-    assert isinstance(executors[EXECUTOR_TEST_RUN], TestRunExecutor)
+    assert isinstance(executors["test_run"], TestRunExecutor)
+
+
+def test_the_service_hands_a_test_run_to_its_own_executor(monkeypatch):
+    monkeypatch.setenv("LLM_BAWT_OPS_TEST_RUNNER_IMAGE", "sha256:" + "2" * 64)
+    ops = build_ops_service(None, ops_store(), approvals=lambda: None)
+    snapshot = {"spec": SPEC, "execution": {"executor_kind": "docker"}}
+    assert isinstance(ops._executor_for(snapshot), TestRunExecutor)
+    assert not isinstance(ops._executor_for({"spec": {"action": "restart"}}), TestRunExecutor)

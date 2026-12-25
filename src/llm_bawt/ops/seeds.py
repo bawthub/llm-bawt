@@ -38,7 +38,6 @@ from typing import Any
 from .models import (
     EXECUTOR_DOCKER,
     EXECUTOR_FREEZE,
-    EXECUTOR_TEST_RUN,
     RISK_CRITICAL,
     RISK_HIGH,
     RISK_LOW,
@@ -1011,7 +1010,7 @@ def _test_run_seed(repo: str) -> dict[str, Any]:
         "description": (f"Run a {repo} test suite at one exact commit in disposable containers, with a "
                         "throwaway database where needed. The result wakes the bot that asked."),
         "enabled": bool(source and image),
-        "executor_kind": EXECUTOR_TEST_RUN,
+        "executor_kind": EXECUTOR_DOCKER,
         "target_host": "",
         "working_directory": None,
         "command_script": _spec(action="test_run", repo=repo, source_path=source or "/unset",

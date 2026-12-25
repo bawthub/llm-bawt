@@ -15,7 +15,7 @@ def _having(trait):
 
 
 def test_the_worker_runs_exactly_the_docker_kinds():
-    docker = {kind for kind in KINDS if actions.find(kind).executor_kind == "docker"}
+    docker = {kind for kind in KINDS if actions.find(kind).runs_on == "docker"}
     assert worker.CONTAINER_ACTIONS | set(worker.HANDLERS) | set(worker.HELPERS) | {sequence.ACTION} == docker
 
 

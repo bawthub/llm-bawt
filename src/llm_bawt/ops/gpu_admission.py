@@ -15,16 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 class GpuAdmission:
-    """``resolve_executor`` maps an executor kind to the executor that reads
+    """``executor_for`` gives the executor that runs a snapshot, and so reads
     Docker for it; ``admission_only`` (the app) never may."""
 
-    def __init__(self, store, resolve_executor, *, admission_only: bool = False):
+    def __init__(self, store, executor_for, *, admission_only: bool = False):
         self.store = store
-        self._resolve_executor = resolve_executor
+        self._executor_for = executor_for
         self.admission_only = admission_only
-
-    def _executor(self, snapshot):
-        return self._resolve_executor(snapshot["execution"]["executor_kind"])
 
     def _handoff(self):
         from ..media.gpu_handoff_store import GpuHandoffStore
@@ -53,7 +50,7 @@ class GpuAdmission:
         if self.admission_only:
             raise GpuGuardUnverifiable("the snapshot records no gpu_target and its target needs a Docker read; "
                                        "prepare the operation again")
-        return self._start_target(snapshot, self._executor(snapshot), live=False)
+        return self._start_target(snapshot, self._executor_for(snapshot), live=False)
 
     def stop_target(self, snapshot, *, live):
         """The GPU voice service a job would stop (TASK-1707), mirroring
@@ -75,7 +72,7 @@ class GpuAdmission:
         if self.admission_only and not live:
             raise GpuGuardUnverifiable("the snapshot records no gpu_stop_target and its target needs a "
                                        "Docker read; prepare the operation again")
-        return gpu_voice_stop_target(spec, args, self._executor(snapshot))
+        return gpu_voice_stop_target(spec, args, self._executor_for(snapshot))
 
     @staticmethod
     def _recorded(snapshot, field, from_spec, proven):
@@ -142,7 +139,7 @@ class GpuAdmission:
                 job.idempotency_key, job.operation_slug):
             raise ExecutorError("gpu_reconcile_unreserved: the GPU handoff no longer holds this reconcile")
         try:
-            service = (self._start_target(snapshot, self._executor(snapshot), live=True)
+            service = (self._start_target(snapshot, self._executor_for(snapshot), live=True)
                        or self.stop_target(snapshot, live=True))
         except GpuGuardUnverifiable as exc:
             raise ExecutorError(f"gpu_guard_unverifiable: {exc}") from exc

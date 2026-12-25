@@ -26,8 +26,7 @@ from ..utils.database_store import DatabaseStore
 from ..utils.schema import SchemaBootstrapGuard
 from .events import append_job_transition, append_job_transition_by_id
 from . import actions
-from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, EXECUTOR_TEST_RUN,
-                     JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
+from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
                      JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
@@ -285,8 +284,8 @@ class OpsStore(DatabaseStore):
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{field} must be an integer in {low}..{high}")
         schema, defaults = validate_catalog(op.args_schema_json, op.args_defaults_json)
-        if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE, EXECUTOR_TEST_RUN):
-            raise ValueError("executor_kind must be 'docker', 'release', 'freeze' or 'test_run'")
+        if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE):
+            raise ValueError("executor_kind must be 'docker', 'release' or 'freeze'")
         if op.target_host or op.run_as_user or op.working_directory:
             raise ValueError("Operations do not support target_host/run_as_user/working_directory; no SSH or shell runner")
         spec = actions.validate_spec(op.command_script)

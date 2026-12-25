@@ -495,8 +495,8 @@ class DockerExecutor(Executor):
 
     def preflight(self, snapshot):
         action = actions.for_snapshot(snapshot)
-        if action.executor_kind != self.kind():
-            raise ExecutorError(f"{action.kind} runs only on the {action.executor_kind} executor")
+        if action.runs_on != self.kind():
+            raise ExecutorError(f"{action.kind} runs only on the {action.runs_on} executor")
         self._check_prerequisites(snapshot["execution"])
         try:
             action.preflight(self, snapshot)

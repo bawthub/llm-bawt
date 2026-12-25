@@ -64,8 +64,6 @@ EXECUTOR_DOCKER = "docker"
 EXECUTOR_RELEASE = "release"
 # TASK-1489: operator freeze/thaw in the ops service (:mod:`.freeze_executor`).
 EXECUTOR_FREEZE = "freeze"
-# TASK-4174: test suites, in their own image (:mod:`.test_run_executor`).
-EXECUTOR_TEST_RUN = "test_run"
 
 # ---------------------------------------------------------------------------
 # Job state machine
@@ -137,8 +135,8 @@ class OpsOperation(SQLModel, table=True):
         default=False,
         sa_column=Column(Boolean, nullable=False, server_default="false", index=True),
     )
-    # ``docker`` (EXECUTOR_DOCKER), ``test_run`` (EXECUTOR_TEST_RUN, see
-    # test_run_executor.py) or ``release`` (EXECUTOR_RELEASE, release_executor.py). New kinds land alongside their implementation.
+    # ``docker`` (EXECUTOR_DOCKER) or ``release`` (EXECUTOR_RELEASE, see
+    # release_executor.py). New kinds land alongside their implementation.
     executor_kind: str = Field(
         default=EXECUTOR_DOCKER,
         sa_column=Column(String(32), nullable=False),
@@ -643,7 +641,6 @@ __all__ = [
     "EXECUTOR_DOCKER",
     "EXECUTOR_RELEASE",
     "EXECUTOR_FREEZE",
-    "EXECUTOR_TEST_RUN",
     "JOB_QUEUED",
     "JOB_QUIESCING",
     "JOB_DISPATCHING",

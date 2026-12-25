@@ -86,7 +86,7 @@ class OpsService:
         self.quiesce_driver = quiesce_driver
         self.release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
-        self.gpu = GpuAdmission(store, self._resolve_executor, admission_only=admission_only)
+        self.gpu = GpuAdmission(store, self._executor_for, admission_only=admission_only)
         self.houses = HouseAdmission(store, house_occupancy)
         # TASK-3250: ``() -> published``, awaited before restart work dispatches.
         self._restart_announcer = restart_announcer
@@ -150,6 +150,9 @@ class OpsService:
         if executor is None:
             raise OpsDispatchError("executor_kind_unknown", f"no executor registered for {kind!r}")
         return executor
+
+    def _executor_for(self, snapshot):
+        return self._resolve_executor(actions.for_snapshot(snapshot).runs_on)
 
     def list_operations_for_agent(self, *, include_disabled=False):
         # TASK-1707: never offer what only a GPU handoff can run.
@@ -233,7 +236,7 @@ class OpsService:
                     raise ValueError(f"{field} references an absent/empty argument")
         except (ValueError, ArgValidationError) as exc:
             raise OpsDispatchError("args_invalid", str(exc)) from exc
-        executor = self._resolve_executor(op.executor_kind)
+        executor = self._resolve_executor(action.runs_on)
         execution = {key: getattr(op, key) for key in ("executor_kind", "target_host", "run_as_user",
             "working_directory", "timeout_seconds", "start_delay_seconds", "max_output_bytes", "max_concurrent")}
         try:
@@ -436,7 +439,7 @@ class OpsService:
         if reason := changed_reason(snapshot["operation"], current.to_api()):
             self.store.mark_terminal(job.id, state=JOB_FAILED, error_text=reason)
             return
-        executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
+        executor = self._executor_for(snapshot)
         # One preflight outcome at a time per job: the latest pass's result is
         # the one noted, expired or claimed on (TASK-1169 S1e r1).
         with self.store.preflight_lock(job.id) as owned:
@@ -509,7 +512,7 @@ class OpsService:
         if self.quiesce_driver is None:
             return
         snapshot = json.loads(job.invocation_snapshot_json)
-        executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
+        executor = self._executor_for(snapshot)
         if job.quiesce_gate_id is None:
             try:
                 executor.preflight(snapshot)
@@ -546,7 +549,7 @@ class OpsService:
                 self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy active job has no immutable snapshot; side effects unknown")
             else:
                 snapshot = json.loads(job.invocation_snapshot_json)
-                executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
+                executor = self._executor_for(snapshot)
                 # A dispatcher may be between claim and Docker create. A grace
                 # interval prevents a concurrent status read declaring it lost.
                 submitted = job.dispatched_at

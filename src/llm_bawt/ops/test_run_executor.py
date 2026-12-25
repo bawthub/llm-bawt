@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import os
 
-from . import test_host
+from . import actions, test_host, test_run
 from .executor import DockerExecutor
-from .models import EXECUTOR_TEST_RUN
 
 
 class TestRunExecutor(DockerExecutor):
@@ -20,7 +19,7 @@ class TestRunExecutor(DockerExecutor):
     reap_finished_workers = None
 
     def kind(self):
-        return EXECUTOR_TEST_RUN
+        return actions.find(test_run.ACTION).runs_on
 
     @classmethod
     def configured(cls) -> bool:

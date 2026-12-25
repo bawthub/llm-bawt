@@ -18,7 +18,6 @@ pytest.importorskip("alembic")
 
 from llm_bawt.ops import store as ops_store
 from llm_bawt.ops.models import OpsOperation
-from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
@@ -282,6 +281,7 @@ def test_failed_upgrade_rolls_back_and_releases_lock(make_db):
 
 
 @pytest.mark.parametrize(("stamped", "column"), [
+    ("0007_playground_revisions", "test_run_pin_json"),  # TASK-2699, added by 0008
     ("0011_session_private", "progress_json"),  # TASK-3262, added by 0012
 ])
 def test_a_later_job_column_reaches_a_database_past_0002(make_db, stamped, column):
@@ -292,25 +292,6 @@ def test_a_later_job_column_reaches_a_database_past_0002(make_db, stamped, colum
     stamp(engine, stamped)
     assert alembic_state.upgrade_on_startup(new_process(engine)) == HEAD
     assert ops_store.OpsStore(None, engine=new_process(engine)).list_jobs(limit=1) == []
-
-
-def test_test_run_rows_move_to_their_own_executor(make_db):
-    engine = make_db()
-    alembic_state.upgrade_on_startup(engine)
-    store = ops_store.OpsStore(None, engine=new_process(engine))
-    for seed in SEEDS:
-        store.seed_operation_if_missing(seed)
-    with engine.begin() as conn:
-        conn.execute(text("UPDATE ops_operations SET executor_kind = 'docker' WHERE executor_kind = 'test_run'"))
-        conn.execute(text("ALTER TABLE ops_jobs ADD COLUMN test_run_pin_json TEXT"))
-        before = dict(conn.execute(text("SELECT slug, version FROM ops_operations")).all())
-    stamp(engine, "0047_missed_dismissed")
-    assert alembic_state.upgrade_on_startup(new_process(engine)) == HEAD
-    with engine.connect() as conn:
-        rows = conn.execute(text("SELECT slug, executor_kind, version FROM ops_operations")).all()
-    assert {slug: kind for slug, kind, _ in rows} == {seed["slug"]: seed["executor_kind"] for seed in SEEDS}
-    assert {slug: version for slug, _, version in rows} == before
-    assert "test_run_pin_json" not in {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
 
 
 def test_skipped_drops_are_retried_and_only_dead_fallbacks_cleared(make_db):
