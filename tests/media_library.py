@@ -24,7 +24,7 @@ class Library(MediaModelStore):
     def __init__(self, *rows: MediaModel):
         self._rows = list(rows)
 
-    def rows(self, *, provider=None, added_only=True):
+    def rows(self, *, provider=None, added_only=True, conn=None):
         return [m for m in self._rows if provider in (None, m.provider) and (m.added or not added_only)]
 
 

@@ -14,19 +14,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 from ..utils.config import Config
 from ..utils.db import get_shared_engine
 from . import availability
-from .clients import ListedModel, media_provider_registry
+from .clients import ListedModel, blocked_by_safety, media_provider_registry
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ KINDS = ("image", "video")
 WORD = {"image": "picture", "video": "video"}
 #: How each company is named to people; a provider without one uses its label.
 COMPANY = {"grok": "xAI"}
+NOT_IN_LIBRARY = "That model is not in your library."
 
 #: How old a provider's answer may be before the library asks it again.
 LIST_MAX_AGE = timedelta(hours=6)
@@ -82,10 +85,18 @@ class MediaModel:
     seconds: float | None = None
 
     @property
+    def ended(self) -> bool:
+        """Past the shutdown date its provider gave."""
+        return self.shutdown_date is not None and self.shutdown_date <= datetime.now(timezone.utc).date()
+
+    @property
     def gone(self) -> bool:
-        """Not offered any more: missing from the provider's list, or past its shutdown date."""
-        ended = self.shutdown_date is not None and self.shutdown_date <= datetime.now(timezone.utc).date()
-        return self.gone_at is not None or ended
+        """Ended, or missing from the provider's list.
+
+        A list can come back incomplete, so a missing model is warned about and
+        still tried; only its provider refusing it, or its end date, stops a request.
+        """
+        return self.gone_at is not None or self.ended
 
     def gone_message(self) -> str:
         return (f"{company(self.provider)} no longer offers {self.display_name}. "
@@ -111,7 +122,8 @@ class MediaModelStore:
             raise MediaModelError("The picture and video models can't be read: the database is not set up.")
         return self.engine
 
-    def rows(self, *, provider: str | None = None, added_only: bool = True) -> list[MediaModel]:
+    def rows(self, *, provider: str | None = None, added_only: bool = True,
+             conn: Connection | None = None) -> list[MediaModel]:
         """The library, oldest first; ``added_only=False`` includes models that were only tested or removed.
 
         Speed is the middle one of the latest generations here, else the test picture's.
@@ -132,8 +144,8 @@ class MediaModelStore:
             WHERE (:provider IS NULL OR m.provider = :provider) AND (NOT :added_only OR m.added_at IS NOT NULL)
             ORDER BY m.id
         """)
-        with self._engine().connect() as conn:
-            found = conn.execute(sql, {"provider": provider, "added_only": added_only}).mappings().all()
+        with nullcontext(conn) if conn is not None else self._engine().connect() as reading:
+            found = reading.execute(sql, {"provider": provider, "added_only": added_only}).mappings().all()
         return [MediaModel(
             id=row["id"], kind=row["kind"], provider=row["provider"], model_id=row["model_id"],
             display_name=row["display_name"], added=row["added_at"] is not None, is_default=row["is_default"],
@@ -143,10 +155,10 @@ class MediaModelStore:
             tested_at=row["tested_at"], seconds=float(row["seconds"]) if row["seconds"] is not None else None,
         ) for row in found]
 
-    def get(self, row_id: int) -> MediaModel:
-        row = next((m for m in self.rows() if m.id == row_id), None)
+    def get(self, row_id: int, conn: Connection | None = None) -> MediaModel:
+        row = next((m for m in self.rows(conn=conn) if m.id == row_id), None)
         if row is None:
-            raise LookupError("That model is not in your library.")
+            raise LookupError(NOT_IN_LIBRARY)
         return row
 
     def token_rates(self, provider: str, model_id: str) -> dict | None:
@@ -194,7 +206,7 @@ class MediaModelStore:
             if chosen is None:
                 whose = f"{company(named.provider)} " if named else ""
                 raise MediaModelError(f"Your library has no {whose}{word} models. Add one in {MODELS_SETTINGS}.")
-        if chosen.gone:
+        if chosen.ended:
             raise MediaModelGone(chosen.gone_message())
         return chosen
 
@@ -202,18 +214,28 @@ class MediaModelStore:
     # Changes
     # ------------------------------------------------------------------
 
+    @contextmanager
+    def _changing(self) -> Iterator[Connection]:
+        """One transaction for a whole change. Changes take turns, so two at once
+        can't both set a default; reading goes on meanwhile."""
+        with self._engine().begin() as conn:
+            conn.execute(text("LOCK TABLE media_models IN SHARE ROW EXCLUSIVE MODE"))
+            yield conn
+
     def save_test(self, provider: str, kind: str, listed: ListedModel, seconds: float) -> None:
         """Remember that a model made a picture from a photo, before it is added."""
-        self._upsert(provider, kind, listed, tested_at=datetime.now(timezone.utc),
-                     test_seconds=seconds, image_input=True)
+        with self._engine().begin() as conn:
+            self._upsert(conn, provider, kind, listed, tested_at=datetime.now(timezone.utc),
+                         test_seconds=seconds, image_input=True)
 
     def add(self, provider: str, kind: str, listed: ListedModel, *, make_default: bool = False) -> MediaModel:
-        row_id = self._upsert(provider, kind, listed, added_at=datetime.now(timezone.utc))
-        if make_default:
-            self.set_default(row_id)
+        with self._changing() as conn:
+            row_id = self._upsert(conn, provider, kind, listed, added_at=datetime.now(timezone.utc))
+            if make_default:
+                self._make_default(conn, row_id)
         return self.get(row_id)
 
-    def _upsert(self, provider: str, kind: str, listed: ListedModel, **facts: Any) -> int:
+    def _upsert(self, conn: Connection, provider: str, kind: str, listed: ListedModel, **facts: Any) -> int:
         row = {
             "provider": provider, "kind": kind, "model_id": listed.model_id,
             "display_name": listed.display_name or display_name(listed.model_id),
@@ -224,31 +246,33 @@ class MediaModelStore:
         # A name the user gave the model survives removing and adding it.
         kept = ("provider", "kind", "model_id", "display_name")
         changes = ", ".join(f"{k} = EXCLUDED.{k}" for k in row if k not in kept)
-        with self._engine().begin() as conn:
-            return conn.execute(text(
-                f"INSERT INTO media_models ({', '.join(row)}) VALUES ({', '.join(f':{k}' for k in row)})"
-                f" ON CONFLICT (kind, provider, model_id) DO UPDATE SET {changes} RETURNING id"), row).scalar_one()
+        return conn.execute(text(
+            f"INSERT INTO media_models ({', '.join(row)}) VALUES ({', '.join(f':{k}' for k in row)})"
+            f" ON CONFLICT (kind, provider, model_id) DO UPDATE SET {changes} RETURNING id"), row).scalar_one()
 
-    def rename(self, row_id: int, name: str) -> None:
-        self.get(row_id)
-        with self._engine().begin() as conn:
-            conn.execute(text("UPDATE media_models SET display_name = :name WHERE id = :id"),
-                         {"id": row_id, "name": name})
+    def change(self, row_id: int, *, name: str | None = None, make_default: bool = False) -> None:
+        """Rename a library model, make it its kind's default, or both; a refusal changes nothing."""
+        with self._changing() as conn:
+            if name is not None:
+                self._changed(conn.execute(text(
+                    "UPDATE media_models SET display_name = :name WHERE id = :id AND added_at IS NOT NULL"),
+                    {"id": row_id, "name": name}))
+            if make_default:
+                self._make_default(conn, row_id)
 
-    def set_default(self, row_id: int) -> None:
-        chosen = self.get(row_id)
-        if chosen.gone:
+    def _make_default(self, conn: Connection, row_id: int) -> None:
+        chosen = self.get(row_id, conn)
+        if chosen.ended:
             raise MediaModelGone(chosen.gone_message())
-        with self._engine().begin() as conn:
-            # Every change of a kind's default waits here, so two at once can't both insert one.
-            conn.execute(text("SELECT id FROM media_models WHERE kind = :kind ORDER BY id FOR UPDATE"),
-                         {"kind": chosen.kind})
-            conn.execute(text("UPDATE media_models SET is_default = false WHERE kind = :kind AND is_default"),
-                         {"kind": chosen.kind})
-            changed = conn.execute(text(
-                "UPDATE media_models SET is_default = true WHERE id = :id AND added_at IS NOT NULL"), {"id": row_id})
-            if not changed.rowcount:
-                raise LookupError("That model is not in your library.")
+        conn.execute(text("UPDATE media_models SET is_default = false WHERE kind = :kind AND is_default"),
+                     {"kind": chosen.kind})
+        self._changed(conn.execute(text(
+            "UPDATE media_models SET is_default = true WHERE id = :id AND added_at IS NOT NULL"), {"id": row_id}))
+
+    @staticmethod
+    def _changed(result) -> None:
+        if not result.rowcount:
+            raise LookupError(NOT_IN_LIBRARY)
 
     def remove(self, row_id: int) -> MediaModel:
         """Take a model out of the library. What it already made stays."""
@@ -336,7 +360,8 @@ async def refresh_stale(rows: list[MediaModel]) -> bool:
 
 async def raise_if_dropped(chosen: MediaModel, error: Exception) -> None:
     """After a refused generation: say so when the reason is that the model is gone."""
-    if not isinstance(error, httpx.HTTPStatusError) or error.response.status_code not in (400, 403, 404, 410):
+    if (not isinstance(error, httpx.HTTPStatusError) or error.response.status_code not in (400, 403, 404, 410)
+            or blocked_by_safety(error)):
         return
     try:
         await fetch_list(chosen.provider, chosen.kind)
