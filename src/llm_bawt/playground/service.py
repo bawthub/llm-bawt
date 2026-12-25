@@ -280,7 +280,7 @@ def trash_days(config) -> float:
     from ..runtime_setting_resolution import resolve_global_runtime_setting
 
     try:
-        value = float(resolve_global_runtime_setting(config, TRASH_SETTING, DEFAULT_TRASH_DAYS))
+        value = float(resolve_global_runtime_setting(config, TRASH_SETTING))
     except (TypeError, ValueError):
         value = DEFAULT_TRASH_DAYS
     return value if value > 0 else DEFAULT_TRASH_DAYS

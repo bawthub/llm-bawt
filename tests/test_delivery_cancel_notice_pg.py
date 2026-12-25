@@ -20,6 +20,7 @@ from llm_bawt.utils.bot_lock import lock_target
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import gated  # noqa: F401  (gated is a fixture)
+from tests.setting_doubles import settings_reader
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -289,7 +290,7 @@ def test_report_and_off_modes_write_nothing(notices, monkeypatch, mode):
     source = _send(notices, sender, target)
     _cancel(notices, source)
     monkeypatch.setattr(resolution, "resolve_global_runtime_setting",
-                        lambda config, key, fallback=None: mode if key == cn.MODE_SETTING else fallback)
+                        lambda config, key: mode if key == cn.MODE_SETTING else settings_reader()(key))
 
     pending = notices.pump.pending()
     result = notices.pump.run_pass()

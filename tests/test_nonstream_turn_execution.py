@@ -613,6 +613,7 @@ def test_agent_client_threads_request_local_identity_into_backend_config() -> No
             return SimpleNamespace(text="ok", tool_calls=[], model="m", usage={})
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client._bot_config = {"bot_id": "caid"}
     client._backend = Backend()
     marker = object()
@@ -636,6 +637,7 @@ def _system_prompt_capture_client(captured: dict):
             return SimpleNamespace(text="ok", tool_calls=[], model="m", usage={})
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client._bot_config = {"bot_id": "caid"}
     client._backend = Backend()
     return client

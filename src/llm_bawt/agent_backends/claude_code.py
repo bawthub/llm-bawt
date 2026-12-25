@@ -29,7 +29,6 @@ class ClaudeCodeBackend(AgentBridgeBackend):
     Session keys are user-scoped so each user gets their own conversation.
 
     Configuration keys (``agent_backend_config`` in bot profile):
-        timeout_seconds: Max wait for response (default: 600)
         model: Claude model SDK ID — REQUIRED, no fallback.
     """
 

@@ -131,7 +131,7 @@ def test_agent_query_hands_attachments_to_the_bridge(text):
 
     client = AgentBackendClient.__new__(AgentBackendClient)
     client._backend, client._bot_config = Backend(), {}
-    client._with_turn_settings = lambda config: config
+    client._with_turn_settings = lambda config, **_kw: config
     sent = [{"mimeType": "image/png", "content": PNG}]
     assert client.query([Message(role="user", content=text)], attachments=sent) == "ok"
     assert seen["attachments"] == sent

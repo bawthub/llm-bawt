@@ -16,10 +16,21 @@ def _botless(**extra):
     return SimpleNamespace(DEFAULT_BOT="", **extra)
 
 
-def test_env_default_wins_without_db_lookup():
-    with patch("llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting") as resolve:
+@pytest.mark.parametrize("saved,expected", [
+    ({"return_value": "helper"}, "helper"),  # the saved setting beats the environment
+    ({"side_effect": RuntimeError("db down")}, "alpha"),
+])
+def test_environment_default_stands_until_a_saved_one_is_read(saved, expected):
+    with (
+        patch("llm_bawt.utils.config.has_database_credentials", return_value=True),
+        patch("llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting", **saved),
+    ):
+        assert optional_default_bot_id(SimpleNamespace(DEFAULT_BOT=" Alpha ")) == expected
+
+
+def test_environment_default_used_without_a_database():
+    with patch("llm_bawt.utils.config.has_database_credentials", return_value=False):
         assert optional_default_bot_id(SimpleNamespace(DEFAULT_BOT=" Alpha ")) == "alpha"
-    resolve.assert_not_called()
 
 
 def test_botless_install_has_no_default():

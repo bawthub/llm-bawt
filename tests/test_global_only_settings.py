@@ -13,6 +13,7 @@ from llm_bawt.setting_definitions import (
     applies_to_bot_type,
     is_global_only_runtime_setting,
 )
+from llm_bawt.utils.config import Config
 
 # Every reader of these resolves the global scope only (resolve_job_model,
 # resolve_global_runtime_setting, or RuntimeSettingsResolver(bot=None)).
@@ -64,12 +65,12 @@ def _resolver(bot_rows, global_rows):
 
 def test_stale_bot_row_for_global_only_key_resolves_global():
     r = _resolver({"max_output_tokens": 999}, {"max_output_tokens": 8192})
-    assert r.resolve_with_source("max_output_tokens", fallback=4096) == (8192, "global_override")
+    assert r.resolve_with_source("max_output_tokens") == (8192, "global_override")
 
 
 def test_stale_bot_row_for_global_only_key_falls_to_default():
     r = _resolver({"maintenance_model": "bot-only-model"}, {})
-    assert r.resolve_with_source("maintenance_model", fallback="d") == ("d", "code_default")
+    assert r.resolve_with_source("maintenance_model") == ("", "code_default")
 
 
 def test_bot_editable_key_still_prefers_bot_row():
@@ -77,10 +78,20 @@ def test_bot_editable_key_still_prefers_bot_row():
     assert r.resolve_with_source("temperature") == (0.2, "bot_override")
 
 
+def test_one_order_row_then_environment_then_declared_default():
+    r = _resolver({}, {})
+    r.config = Config(_env_file=None, TEMPERATURE=0.3)
+    assert r.resolve_with_source("temperature") == (0.3, "environment")
+    assert r.resolve_with_source("top_p") == (Config(_env_file=None).TOP_P, "code_default")
+    assert r.resolve_with_source("history_tokens") == (12000, "code_default")
+    r._global_cache["temperature"] = 0.7
+    assert r.resolve_with_source("temperature") == (0.7, "global_override")
+
+
 def test_effective_config_scalar_reports_global_scope_for_global_only_key():
     cr = ConfigResolver.__new__(ConfigResolver)
     cr._settings = _resolver({"max_output_tokens": 999}, {"max_output_tokens": 8192})
     cr.bot_id = "somebot"
-    resolved = cr.resolve_scalar("max_output_tokens", fallback=4096)
+    resolved = cr.resolve_scalar("max_output_tokens")
     assert (resolved.value, resolved.scope_type, resolved.scope_id) == (8192, "global", "*")
     assert resolved.source != "bot_override"

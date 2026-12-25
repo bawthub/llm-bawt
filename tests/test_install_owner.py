@@ -149,15 +149,8 @@ def engine():
 
 def _boot(engine, monkeypatch):
     """Start once and return the profile job."""
-    class Settings:
-        def __init__(self, **_kwargs):
-            pass
-
-        def resolve(self, key, fallback=None):
-            return fallback
-
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", Settings)
     config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
+                             HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30,
                              THREADS_AUTO_ARCHIVE_DAYS=30)
     scheduler.init_default_jobs(engine, config)
     with Session(engine) as session:

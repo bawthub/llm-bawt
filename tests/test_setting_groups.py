@@ -3,9 +3,16 @@
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS, SETTING_GROUPS
 
 
-def test_every_definition_has_a_known_group():
-    missing = sorted(k for k, d in SETTING_DEFINITIONS.items() if d.group not in SETTING_GROUPS)
-    assert missing == [], f"settings without a valid group: {missing}"
+# Registered so every read has a declared default, but not offered on Tuning (TASK-3996).
+NOT_ON_TUNING = {
+    "bawthub_mcp_tool_allowlist", "bots_house_assign_capability", "history_reload_ttl_seconds",
+    "ops_grant_manager_capability", "ops_resume_coordinator_capability", "temperature", "top_p",
+}
+
+
+def test_every_definition_has_a_known_group_or_is_deliberately_off_tuning():
+    missing = {k for k, d in SETTING_DEFINITIONS.items() if d.group not in SETTING_GROUPS}
+    assert missing == NOT_ON_TUNING
 
 
 def test_schema_route_exposes_group_and_order():
@@ -15,4 +22,5 @@ def test_schema_route_exposes_group_and_order():
 
     body = asyncio.run(get_config_schema(bot_type=None))
     assert body["groups"] == list(SETTING_GROUPS)
+    assert not NOT_ON_TUNING & set(body["settings"])
     assert body["settings"]["mcp_always_loaded_tools"]["group"] == "Claude Code agents"

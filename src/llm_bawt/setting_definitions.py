@@ -8,8 +8,8 @@ the settings that actually apply to a given bot — killing the class of confusi
 where an inert flag (e.g. ``include_summaries`` on an agent bot) is shown as if
 it did something.
 
-This registry does NOT itself resolve values — resolution stays in
-``ConfigResolver``. It only declares the shape and applicability.
+This registry does NOT itself resolve values: ``runtime_settings`` does, and takes
+every default from here, so no caller supplies its own.
 """
 
 from dataclasses import dataclass, field
@@ -84,7 +84,7 @@ class SettingDefinition:
     # a free-text box. Surfaced verbatim in /v1/config/schema (TASK-522).
     ui_widget: str = ""
     # Topic the Tuning page groups this setting under (TASK-3195): one of
-    # SETTING_GROUPS. Every definition declares one.
+    # SETTING_GROUPS. Blank keeps the setting off that page.
     group: str = ""
 
     def accepts(self, value: object) -> bool:
@@ -581,7 +581,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "timeout_seconds": SettingDefinition(
         key="timeout_seconds",
         type="int",
-        default=None,
+        default=600,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
@@ -981,6 +981,71 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="Playground trash retention (days)",
         help="Days a Playground item stays in Trash before it is deleted for good.",
     ),
+    # --- not on the Tuning page: no group -------------------------------------
+    "temperature": SettingDefinition(
+        key="temperature",
+        type="float",
+        default=0.8,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Temperature",
+        help="How varied replies are. 0 always picks the likeliest word.",
+    ),
+    "top_p": SettingDefinition(
+        key="top_p",
+        type="float",
+        default=0.95,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Top P",
+        help="How much of the likeliest wording a reply may draw on. Lower is less random.",
+    ),
+    "history_reload_ttl_seconds": SettingDefinition(
+        key="history_reload_ttl_seconds",
+        type="float",
+        default=2.0,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="History reload interval (seconds)",
+        help="How long a bot's loaded history is reused before it is read again. 0 reads it for every message.",
+    ),
+    "bawthub_mcp_tool_allowlist": SettingDefinition(
+        key="bawthub_mcp_tool_allowlist",
+        type="string_list",
+        default=None,  # unset offers every tool; an empty list offers none
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="BawtHub tools offered",
+        help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
+    ),
+    # Which role capability allows an action; see bot_tags.capabilities.
+    "ops_grant_manager_capability": SettingDefinition(
+        key="ops_grant_manager_capability",
+        type="str",
+        default=None,  # unset: only people manage grants
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Grant manager capability",
+        help="Bots with this role capability may grant or revoke ops grants on other bots.",
+    ),
+    "bots_house_assign_capability": SettingDefinition(
+        key="bots_house_assign_capability",
+        type="str",
+        default="coordinate",
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="House assignment capability",
+        help="Bots with this role capability may assign or pin another bot's house.",
+    ),
+    "ops_resume_coordinator_capability": SettingDefinition(
+        key="ops_resume_coordinator_capability",
+        type="str",
+        default=None,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Resume notice capability",
+        help="Bots with this role capability are told when bots held for an ops job could not be resumed.",
+    ),
 }
 
 
@@ -1004,14 +1069,3 @@ def is_global_only_runtime_setting(key: str) -> bool:
     Unknown keys are not global-only."""
     d = SETTING_DEFINITIONS.get(key)
     return d is not None and d.storage == STORAGE_RUNTIME_SETTING and not d.applies_to
-
-
-def setting_default(key: str, fallback: object = None) -> object:
-    """The registry-declared default for a setting key (TASK-611).
-
-    The single source of truth for a setting's code-default, so consumers stop
-    reading retired ``config.*`` env attributes as fallbacks. Returns ``fallback``
-    only for an unregistered key.
-    """
-    d = SETTING_DEFINITIONS.get(key)
-    return d.default if d is not None else fallback

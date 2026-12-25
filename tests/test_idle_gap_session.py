@@ -26,7 +26,7 @@ def _bot(rows, *, active="s1", gap=0.5, source=SOURCE_DEFAULT):
         get_session=lambda sid: None, bot_id="sample", user_id="u",
     )
     resolver = SimpleNamespace(
-        resolve_scalar=lambda key, fallback=None: SimpleNamespace(value=gap, source=source),
+        resolve_scalar=lambda key: SimpleNamespace(value=gap, source=source),
     )
     return SimpleNamespace(
         history_manager=SimpleNamespace(messages=rows, _db_backend=backend),

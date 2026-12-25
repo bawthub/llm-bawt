@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from llm_bawt.service.background_tasks import BackgroundTasksMixin
+from tests.setting_doubles import settings_reader
 
 
 @pytest.mark.parametrize("job_type", ["media_gc", "tool_result_gc", "harness_version_check", "playground_expiry"])
@@ -47,7 +48,7 @@ def test_history_worker_forwards_controls_and_keeps_model_provenance(monkeypatch
         get_bot=lambda bot: None, get_default_bot=lambda: None,
     ))
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver",
-                        lambda **kw: SimpleNamespace(resolve=lambda key, fallback: fallback))
+                        lambda **kw: SimpleNamespace(resolve=settings_reader()))
     captured, outage = {}, []
 
     class Summarizer:
@@ -99,7 +100,7 @@ def test_history_activity_probe_uses_the_same_local_controls_as_worker(monkeypat
         get_bot=lambda bot: None, get_default_bot=lambda: None,
     ))
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver",
-                        lambda **kw: SimpleNamespace(resolve=lambda key, fallback: fallback))
+                        lambda **kw: SimpleNamespace(resolve=settings_reader()))
     captured = {}
 
     class Summarizer:

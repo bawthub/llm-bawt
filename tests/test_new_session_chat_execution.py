@@ -13,6 +13,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.schemas import ChatMessage
 from agent_bridge.continuity import RESET_CONFIRMATION
+from tests.setting_doubles import settings_reader
 from tests.support.turn_service import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]
@@ -74,8 +75,7 @@ def test_a_message_sent_mid_reply_sees_the_reply_it_cut_off():
     service._start_generation = AsyncMock(side_effect=stop_the_running_reply)
     llm._cached, llm.config = llm, SimpleNamespace()
     llm._last_history_load_at = 0.0
-    llm._resolve_setting = lambda key, default=None: (
-        60.0 if key == "history_reload_ttl_seconds" else default)
+    llm._resolve_setting = settings_reader({"history_reload_ttl_seconds": 60.0})
     llm.config_resolver = SimpleNamespace(
         resolve_scalar=lambda *_a, **_kw: SimpleNamespace(value=4, source="global"))
     llm._take_seed_history = lambda: False

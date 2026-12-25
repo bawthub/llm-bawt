@@ -277,7 +277,7 @@ class OrchestratorInitializationMixin:
 
         # An absent setting means the full catalog; an empty one allows nothing.
         allowlist = parse_allowlist(
-            self._resolve_setting("bawthub_mcp_tool_allowlist", None)
+            self._resolve_setting("bawthub_mcp_tool_allowlist")
         )
         self.bawthub_mcp = BawtHubMcpClient(config.MCP_SERVER_URL, allowlist,
                                             hidden=self._tools_switched_off)

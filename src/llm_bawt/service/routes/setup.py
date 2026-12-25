@@ -126,16 +126,16 @@ def _write_first_bot_settings(conn, config, slug: str, preferences: dict[str, ob
     An existing default is kept only while it names a saved bot (TASK-4069).
     """
     settings = dict(preferences)
-    default = config.DEFAULT_BOT
-    if not (default or "").strip():
-        encoded = conn.execute(text("""
-            SELECT value_json FROM runtime_settings
-            WHERE scope_type='global' AND scope_id='*' AND key='default_bot'
-        """)).scalar_one_or_none()
-        try:
-            default = json.loads(encoded) if encoded is not None else None
-        except ValueError:
-            default = None  # An unreadable setting is not a configured default.
+    encoded = conn.execute(text("""
+        SELECT value_json FROM runtime_settings
+        WHERE scope_type='global' AND scope_id='*' AND key='default_bot'
+    """)).scalar_one_or_none()
+    try:
+        default = json.loads(encoded) if encoded is not None else None
+    except ValueError:
+        default = None  # An unreadable setting is not a configured default.
+    if default is None:
+        default = config.DEFAULT_BOT
     if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug = :slug"),
                     {"slug": str(default or "").strip().lower()}).first() is None:
         settings["default_bot"] = slug

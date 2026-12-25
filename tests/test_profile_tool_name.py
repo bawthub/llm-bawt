@@ -16,6 +16,7 @@ from llm_bawt.profiles import (
     ProfileAttribute,
     ProfileManager,
 )
+from tests.setting_doubles import settings_reader
 
 U = EntityType.USER
 profile_tools = sys.modules["llm_bawt.mcp_server.profile_tools"]
@@ -118,7 +119,7 @@ def test_bot_without_memory_gets_the_name_in_its_prompt(manager):
     manager.set_attribute(U, "sample", "preference", "food", "tacos")
     owner = NS(_db_available=True, profile_manager=None, profile_name_reader=manager,
                user_id="sample", verbose=False,
-               _resolve_setting=lambda _key, default=None: default)
+               _resolve_setting=settings_reader())
     builder = PromptBuilder()
     prompt_sections.PromptSectionsMixin._sec_user_context(owner, builder, "")
     prompt = builder.build()

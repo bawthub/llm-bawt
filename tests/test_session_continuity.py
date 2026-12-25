@@ -16,6 +16,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.memory.history import HistoryManager
 from llm_bawt.service.routes import session_continuity as routes
 from llm_bawt.service.routes import sessions
+from tests.setting_doubles import settings_reader
 
 from tests.storage_stub import storage_stub
 
@@ -53,7 +54,7 @@ def test_summary_compaction_preserves_source_identity():
     manager.messages = [Message("summary", "Earlier discussion", timestamp=1.0, db_id="original-id")]
     manager.config = SimpleNamespace(SYSTEM_MESSAGE="System")
     manager.bot_id, manager._db_backend = "fixture", None
-    manager._setting = lambda key, default: default
+    manager._setting = settings_reader()
     summaries = manager.build_context_payload(delivery="seed").summary_messages
     assert summaries[0].db_id == "original-id"
     assert summaries[0].content != "Earlier discussion"
@@ -203,7 +204,7 @@ def test_capture_uses_destination_owner_and_actual_payload(monkeypatch):
     monkeypatch.setattr(session_continuity, "get_storage", lambda: SimpleNamespace(engine="private-engine"))
     monkeypatch.setattr(SessionContinuity, "record", record)
     llm = SimpleNamespace(resolved_model_alias="test-model", config_resolver=SimpleNamespace(
-        resolve_config_setting=lambda key: SimpleNamespace(value="inline" if key == "history_scope" else 42),
+        resolve_scalar=lambda key: SimpleNamespace(value="inline" if key == "history_scope" else 42),
     ))
     messages = payload()
     session_continuity.record_session_continuity(llm, {"thread_session_id": "new-destination"}, messages,
@@ -220,7 +221,7 @@ def test_clean_new_session_records_an_explicit_empty_selection():
     from llm_bawt.service.history_seed import maybe_build_session_seed
     from claude_code_bridge.session_ops import ClaudeSessionMixin
     llm = SimpleNamespace(bot=SimpleNamespace(agent_backend="claude-code"), config_resolver=SimpleNamespace(
-        resolve_config_setting=lambda key: SimpleNamespace(value="none"),
+        resolve_scalar=lambda key: SimpleNamespace(value="none"),
     ))
     assert maybe_build_session_seed(llm, "test-bot", "model", "/new", None,
                                    {"thread_session_id": "dest"}) == []

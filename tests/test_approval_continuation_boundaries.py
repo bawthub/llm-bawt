@@ -33,6 +33,7 @@ def test_streaming_client_preserves_grant_bound_request_without_leaking():
             yield "ok"
 
     agent = AgentBackendClient.__new__(AgentBackendClient)
+    agent._with_turn_settings = lambda config, **_kw: config
     agent._bot_config = {"bot_id": "loopy"}
     agent._backend = Backend()
     agent.last_result = None

@@ -20,7 +20,7 @@ _GLOBAL = {
     "ops_gate_environment:llm-bawt:abc": {"schema": 1, "evidence_json": "{}"},
     "nav_favorites": ["/tasks"],
     "home_audio": {"targets": []},
-    "top_p": 0.7,                   # RuntimeTunables field
+    "top_p": 0.7,                   # registered, not on Tuning
     "max_output_tokens": 4096,      # global-only registry key
     "history_scope": "inline+summaries",
 }

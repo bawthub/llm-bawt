@@ -24,6 +24,6 @@ def engine(private_app_pg):  # noqa: F811
         engine.dispose()
 
 
-def test_legacy_jobs_with_runs_migrate_on_postgres(engine, monkeypatch):
+def test_legacy_jobs_with_runs_migrate_on_postgres(engine):
     suffix = uuid.uuid4().hex[:8]
-    run_migration_scenario(engine, monkeypatch, [f"alpha-{suffix}", f"beta-{suffix}"])
+    run_migration_scenario(engine, [f"alpha-{suffix}", f"beta-{suffix}"])

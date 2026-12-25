@@ -16,6 +16,7 @@ from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from llm_bawt.memory.history import HistoryManager
 from llm_bawt.utils.token_estimate import estimate_message_tokens
 from tests.context_rows import context_rows
+from tests.setting_doubles import settings_reader
 
 
 class _Client:
@@ -26,7 +27,7 @@ def _history(settings: dict) -> HistoryManager:
     config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="system", MAX_CONTEXT_MESSAGES=0)
     return HistoryManager(
         client=_Client(), config=config, bot_id="sample",
-        settings_getter=lambda key, fallback: settings.get(key, fallback),
+        settings_getter=settings_reader(settings),
     )
 
 
@@ -43,7 +44,7 @@ def _turns(n: int, *, session: str = "t1", start: float = 100.0, words: int = 40
 
 def _settings(threshold=70, target=40):
     values = {"session_compact_threshold_pct": threshold, "session_compact_target_pct": target}
-    return lambda key, fallback: values.get(key, fallback)
+    return settings_reader(values)
 
 
 def test_window_is_a_share_of_the_budget_and_off_at_zero():

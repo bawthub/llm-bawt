@@ -125,15 +125,13 @@ def test_a_newer_row_that_copies_a_wake_up_name_gets_no_creator(existing):
     assert _rows(existing, "SELECT creator_bot_id FROM prompt_schedules") == [(None,)]
 
 
-def test_the_previous_release_can_read_every_job_this_one_keeps(existing, monkeypatch):
+def test_the_previous_release_can_read_every_job_this_one_keeps(existing):
     """It fails on every job when it meets a type it doesn't know, so an install that goes back has none."""
     known = {label for label, in _rows(existing, "SELECT unnest(enum_range(NULL::jobtype))::text")}
     assert alembic_state.upgrade_on_startup(existing) == HEAD
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver",
-                        lambda config: SimpleNamespace(resolve=lambda _key, fallback=None: fallback))
     scheduler.init_default_jobs(existing, SimpleNamespace(
         SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
-        THREADS_AUTO_ARCHIVE_DAYS=30))
+        HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30, THREADS_AUTO_ARCHIVE_DAYS=30))
     kept = {job_type for job_type, in _rows(existing, "SELECT job_type::text FROM scheduled_jobs")}
     assert "HISTORY_SUMMARIZATION" in kept and kept <= known
 

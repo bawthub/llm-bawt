@@ -233,7 +233,7 @@ def _llm(scope="inline+summaries", backend=...):
 
     return SimpleNamespace(
         history_manager=SimpleNamespace(_db_backend=backend),
-        config_resolver=SimpleNamespace(resolve_config_setting=_resolve),
+        config_resolver=SimpleNamespace(resolve_scalar=_resolve),
     )
 
 

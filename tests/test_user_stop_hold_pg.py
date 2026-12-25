@@ -431,7 +431,7 @@ def test_no_hold_for_a_non_user_stop_or_a_zero_ttl(gated, monkeypatch, source, t
 
     real = runtime_setting_resolution.resolve_global_runtime_setting
     monkeypatch.setattr(runtime_setting_resolution, "resolve_global_runtime_setting",
-                        lambda config, key, fallback=None: ttl if key == HOLD_SETTING else real(config, key, fallback))
+                        lambda config, key: ttl if key == HOLD_SETTING else real(config, key))
     bot = gated.bot()
     _opt_in(gated, bot, False)
     deliveries, stopped = _enqueue(gated, bot)

@@ -57,7 +57,7 @@ def _mark_history_gaps(bot: Any, messages: list, *, stop: int | None) -> list:
     if getattr(bot, "_ha_mode", False) or stop is None or not callable(resolve):
         return messages
     try:
-        hours = float(resolve("conversation_gap_hours", 0.5) or 0)
+        hours = float(resolve("conversation_gap_hours") or 0)
     except Exception:
         return messages
     for index, seconds in reversed(history_gaps(messages[:stop], hours * 3600)):
@@ -116,8 +116,8 @@ def bot_ready_tools(bot) -> tuple[str, ...]:
     """The MCP tools this chat bot has as real definitions from turn one."""
     from ..ready_tools import OWN_KEY, SHARED_KEY, combine
 
-    resolve = getattr(bot, "_resolve_setting", None) or (lambda _key, fallback: fallback)
-    return combine(resolve(SHARED_KEY, None), resolve(OWN_KEY, None),
+    resolve = getattr(bot, "_resolve_setting", None) or (lambda _key: None)
+    return combine(resolve(SHARED_KEY), resolve(OWN_KEY),
                    getattr(getattr(bot, "bot", None), "tags", None), chat=True).tools
 
 
@@ -268,11 +268,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         self.history_manager.load_history(since_minutes=since_minutes)
         return [msg.to_dict() for msg in self.history_manager.messages]
 
-    def _resolve_setting(self, key: str, fallback: Any = None) -> Any:
+    def _resolve_setting(self, key: str) -> Any:
         """Resolve a runtime setting for this bot (via the unified resolver)."""
-        if self.settings is None:
-            return fallback
-        return self.config_resolver.resolve_scalar_value(key=key, fallback=fallback)
+        return self.config_resolver.resolve_scalar(key).value
 
     def _compaction_window(self, budget: int):
         """This chat turn's compaction window, or None for the fixed window (TASK-3189).
@@ -304,8 +302,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
     def _get_generation_kwargs(self) -> dict[str, Any]:
         """Resolve per-bot generation parameters for LLM client calls."""
         return {
-            "temperature": float(self._resolve_setting("temperature", self.config.TEMPERATURE)),
-            "top_p": float(self._resolve_setting("top_p", self.config.TOP_P)),
+            "temperature": float(self._resolve_setting("temperature")),
+            "top_p": float(self._resolve_setting("top_p")),
             "max_tokens": int(self.config.get_model_max_tokens(getattr(self.client, "model_alias", None))),
             **self._chat_request_options(),
         }
@@ -762,12 +760,12 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # include_summaries flag is a compat shim: it can only force summaries
         # OFF for this turn, never on.
         continuity = bool(
-            self.config_resolver.resolve_config_setting(
+            self.config_resolver.resolve_scalar(
                 "session_memory_continuity"
             ).value
         )
         scope = str(
-            self.config_resolver.resolve_config_setting("history_scope").value
+            self.config_resolver.resolve_scalar("history_scope").value
             or "inline+summaries"
         )
         include_history, include_summaries = scope_flags(scope)

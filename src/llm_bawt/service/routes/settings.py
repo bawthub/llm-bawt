@@ -239,15 +239,12 @@ def _bot_profile_setting_keys() -> frozenset[str]:
 
     The global scope also holds connection records, ops evidence and app-wide
     config, none of which are bot settings. Only keys declared in the typed
-    setting registry (runtime-setting storage) or ``RuntimeTunables`` are
-    inherited. That registry also declares a few global-only policies (for
-    example ``summarization_job``); they are not secrets, so they may appear.
+    setting registry (runtime-setting storage) are inherited. It also declares a
+    few global-only policies (for example ``summarization_job``); they are not
+    secrets, so they may appear.
     """
-    from ...utils.config import RuntimeTunables
-
-    registry = {key for key, definition in SETTING_DEFINITIONS.items()
-                if definition.storage == STORAGE_RUNTIME_SETTING}
-    return frozenset(registry | {name.lower() for name in RuntimeTunables.model_fields})
+    return frozenset(key for key, definition in SETTING_DEFINITIONS.items()
+                     if definition.storage == STORAGE_RUNTIME_SETTING)
 
 
 def _effective_bot_settings(service, slug: str, shared=None) -> dict[str, object]:

@@ -26,7 +26,7 @@ def _pump(engine=None):
 
 
 def _setting(monkeypatch, value):
-    def resolve(config, key, fallback=None):
+    def resolve(config, key):
         assert key == cn.MODE_SETTING
         if isinstance(value, Exception):
             raise value

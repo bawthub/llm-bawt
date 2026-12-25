@@ -24,7 +24,6 @@ class CodexBackend(AgentBridgeBackend):
 
     Configuration keys (``agent_backend_config`` in bot profile):
         model:       Codex model id (default ``gpt-5.4``)
-        timeout_seconds: Max wait for response (default: 600)
     """
 
     name = "codex"

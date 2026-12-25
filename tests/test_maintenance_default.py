@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service import maintenance_default as md
+from tests.setting_doubles import settings_reader
 
 
 @pytest.fixture(autouse=True)
@@ -100,8 +101,8 @@ def test_resolve_job_model_fills_only_maintenance_model(monkeypatch):
         def __init__(self, **_k):
             pass
 
-        def resolve(self, _key, fallback=None):
-            return fallback
+        def resolve(self, key):
+            return settings_reader()(key)
 
     monkeypatch.setattr(rs, "RuntimeSettingsResolver", Resolver)
     monkeypatch.setattr(md, "ensure_default_maintenance_model", lambda _c: "m@openrouter")

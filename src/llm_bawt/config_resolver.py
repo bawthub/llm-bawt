@@ -2,7 +2,7 @@
 
 ONE resolution API over the two scoped-override stores that previously each
 re-implemented the identical ``(key, scope_type, scope_id)`` bot -> global ->
-code-default precedence:
+environment -> code-default precedence:
 
 - ``prompt_templates`` (bodies)  -> :class:`PromptResolver`
 - ``runtime_settings`` (scalars) -> :class:`RuntimeSettingsResolver`
@@ -27,14 +27,14 @@ from .prompts.registry import (
     ResolvedPrompt,
     get_prompt_resolver,
 )
-from .runtime_settings import RuntimeSettingsResolver
-from .setting_definitions import SETTING_DEFINITIONS
+from .runtime_settings import RuntimeSettingsResolver, configured_default
+from .setting_definitions import SETTING_DEFINITIONS, STORAGE_AGENT_BACKEND_CONFIG
 
 # Provenance labels, shared across scalars and bodies so callers see one
 # vocabulary regardless of which store answered.
-SOURCE_REQUEST = "request_override"
 SOURCE_BOT = "bot_override"
 SOURCE_GLOBAL = "global_override"
+SOURCE_ENVIRONMENT = "environment"
 SOURCE_DEFAULT = "code_default"
 SOURCE_UNSET = "unset"
 
@@ -76,8 +76,6 @@ class ConfigResolver:
     ):
         self.config = config
         self.bot_id = (bot_id or getattr(bot, "slug", "") or "").strip().lower() or None
-        # Legacy agent_backend_config blob — the compat fallback for typed
-        # settings promoted out of it (TASK-491), until the blob is retired.
         self._agent_backend_config = dict(getattr(bot, "agent_backend_config", {}) or {})
         # Reuse the caller's RuntimeSettingsResolver when provided (shares its
         # 5s cache); otherwise build one for this bot.
@@ -87,70 +85,22 @@ class ConfigResolver:
         self._prompts = prompts or get_prompt_resolver(config)
 
     # -- scalars (runtime_settings) -----------------------------------------
-    def resolve_scalar(
-        self,
-        key: str,
-        fallback: Any = None,
-        request_overrides: dict[str, Any] | None = None,
-    ) -> ResolvedValue:
-        """Resolve a scalar setting with provenance.
-
-        Precedence: request override -> bot -> global -> code-default -> unset.
-        """
-        value, source = self._settings.resolve_with_source(
-            key, fallback=fallback, request_overrides=request_overrides
-        )
-        if source == SOURCE_BOT:
-            scope_type, scope_id = "bot", (self.bot_id or "")
-        else:
-            # request/global/default/unset all report against global scope —
-            # request overrides are per-turn and not bot-scoped storage.
-            scope_type, scope_id = "global", "*"
-        return ResolvedValue(
-            key=key, value=value, source=source, scope_type=scope_type, scope_id=scope_id
-        )
-
-    def resolve_scalar_value(
-        self,
-        key: str,
-        fallback: Any = None,
-        request_overrides: dict[str, Any] | None = None,
-    ) -> Any:
-        """Convenience: the value only (back-compat with ``.resolve``)."""
-        return self.resolve_scalar(key, fallback=fallback, request_overrides=request_overrides).value
-
-    # -- typed config settings (TASK-491 compat shim) -----------------------
-    def resolve_config_setting(self, key: str) -> ResolvedValue:
-        """Resolve a typed setting promoted from ``agent_backend_config``.
-
-        Precedence: runtime_settings (bot > global) -> legacy
-        ``agent_backend_config`` blob -> declared default. During the migration
-        window both the typed row and the blob may exist; the typed row wins so
-        edits made through the new surface take effect, while the blob keeps
-        untouched bots working (and the bridge, which still reads the blob).
-        """
+    def resolve_scalar(self, key: str) -> ResolvedValue:
+        """Resolve a scalar setting with provenance."""
         definition = SETTING_DEFINITIONS.get(key)
-        default = definition.default if definition is not None else None
-
-        # 1) typed runtime_settings row (bot > global)
-        value, source = self._settings.resolve_with_source(key, fallback=None)
-        if source in (SOURCE_BOT, SOURCE_GLOBAL, SOURCE_REQUEST):
-            scope_type = "bot" if source == SOURCE_BOT else "global"
-            scope_id = (self.bot_id or "") if source == SOURCE_BOT else "*"
-            return ResolvedValue(key=key, value=value, source=source,
-                                 scope_type=scope_type, scope_id=scope_id)
-
-        # 2) legacy agent_backend_config blob fallback
-        if key in self._agent_backend_config:
-            return ResolvedValue(
-                key=key, value=self._agent_backend_config[key],
-                source="agent_backend_config",
-                scope_type="bot", scope_id=(self.bot_id or ""),
-            )
-
-        # 3) declared default
-        return ResolvedValue(key=key, value=default, source=SOURCE_DEFAULT,
-                             scope_type="global", scope_id="*")
+        if definition is not None and definition.storage == STORAGE_AGENT_BACKEND_CONFIG:
+            # Session identity and subagent model are stored on the profile itself.
+            if key in self._agent_backend_config:
+                return ResolvedValue(key=key, value=self._agent_backend_config[key],
+                                     source=STORAGE_AGENT_BACKEND_CONFIG,
+                                     scope_type="bot", scope_id=self.bot_id or "")
+            value, source = configured_default(self.config, key)
+        else:
+            value, source = self._settings.resolve_with_source(key)
+        bot_scoped = source == SOURCE_BOT
+        return ResolvedValue(key=key, value=value, source=source,
+                             scope_type="bot" if bot_scoped else "global",
+                             scope_id=(self.bot_id or "") if bot_scoped else "*")
 
     # -- bodies (prompt_templates) ------------------------------------------
     def resolve_body(

@@ -8,7 +8,10 @@ utility work that still needs an identity resolves the one configured default
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class MissingBotIdentity(ValueError):
@@ -24,25 +27,25 @@ def require_bot_id(bot_id: str | None, where: str) -> str:
 
 
 def optional_default_bot_id(config: Any) -> str | None:
-    """The configured ``DEFAULT_BOT``, or ``None`` on a botless install.
+    """The default bot, or ``None`` on a botless install.
 
+    The saved setting wins over ``LLM_BAWT_DEFAULT_BOT``, like every other
+    setting; the environment still answers when the settings can't be read.
     For startup and status paths only (TASK-2404): a fresh install has no bots
     until first-run setup, so those must not require one.
     """
     if config is None:
         return None
-    slug = (getattr(config, "DEFAULT_BOT", "") or "").strip().lower()
-    if slug:
-        return slug
+    slug = getattr(config, "DEFAULT_BOT", "")
     try:
         from ..runtime_setting_resolution import resolve_global_runtime_setting
         from .config import has_database_credentials
 
         if has_database_credentials(config):
-            slug = str(resolve_global_runtime_setting(config, "default_bot") or "").strip().lower()
-    except Exception:  # noqa: BLE001 - an unreadable setting means "not configured"
-        slug = ""
-    return slug or None
+            slug = resolve_global_runtime_setting(config, "default_bot")
+    except Exception:  # noqa: BLE001 - the environment's value, if any, still stands
+        logger.warning("Could not read the default bot setting", exc_info=True)
+    return str(slug or "").strip().lower() or None
 
 
 def configured_default_bot_id(config: Any) -> str:

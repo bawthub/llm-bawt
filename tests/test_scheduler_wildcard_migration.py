@@ -28,14 +28,6 @@ from tests.scheduler_tables import create_scheduler_tables
 MIGRATED = (JobType.HISTORY_SUMMARIZATION,)
 
 
-class _Defaults:
-    def __init__(self, config=None, **_):
-        pass
-
-    def resolve(self, _key, default):
-        return default
-
-
 def _seed_legacy(engine, bots) -> dict[str, list[str]]:
     """Per-bot jobs of both migrated types, each with two runs. Returns run ids per type."""
     runs: dict[str, list[str]] = {t.value: [] for t in MIGRATED}
@@ -61,9 +53,8 @@ def _jobs(session, job_type, bots=None):
     return session.exec(query).all()
 
 
-def run_migration_scenario(engine, monkeypatch, bots) -> None:
+def run_migration_scenario(engine, bots) -> None:
     """Seed legacy jobs with runs, start twice, check history moved and nothing duplicated."""
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", _Defaults)
     config = Config()
     config.SCHEDULER_ENABLED = True
     create_scheduler_tables(engine)
@@ -98,12 +89,11 @@ def sqlite_engine(tmp_path):
         engine.dispose()
 
 
-def test_legacy_jobs_with_runs_migrate_on_sqlite(sqlite_engine, monkeypatch):
-    run_migration_scenario(sqlite_engine, monkeypatch, ["alpha", "beta"])
+def test_legacy_jobs_with_runs_migrate_on_sqlite(sqlite_engine):
+    run_migration_scenario(sqlite_engine, ["alpha", "beta"])
 
 
-def test_existing_wildcard_leaves_jobs_and_runs_alone(sqlite_engine, monkeypatch):
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", _Defaults)
+def test_existing_wildcard_leaves_jobs_and_runs_alone(sqlite_engine):
     create_scheduler_tables(sqlite_engine)
     with Session(sqlite_engine) as session:
         wildcard = ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="*", interval_minutes=15)
@@ -122,7 +112,6 @@ def test_existing_wildcard_leaves_jobs_and_runs_alone(sqlite_engine, monkeypatch
 
 
 def test_failed_migration_keeps_legacy_jobs_and_runs(sqlite_engine, monkeypatch):
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", _Defaults)
     create_scheduler_tables(sqlite_engine)
     runs = _seed_legacy(sqlite_engine, ["alpha"])
 

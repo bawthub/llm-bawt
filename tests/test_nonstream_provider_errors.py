@@ -23,6 +23,7 @@ from tests.test_job_request_options import _bare
 from tests.support.turn_service import (
     _claimed, _isolate, _protocol_admission, _request, _service,
 )
+from tests.setting_doubles import settings_reader
 
 __all__ = ["_isolate"]
 
@@ -89,7 +90,7 @@ def test_chat_sends_the_bots_settings():
     bot.client, bot.bot_id, bot.user_id = _client(ResponsesClient), "fern", "sample-user"
     bot.config = SimpleNamespace(TEMPERATURE=0.9, TOP_P=0.9, get_model_max_tokens=lambda _alias: 333)
     settings = {"temperature": 0.11, "top_p": 0.22}
-    bot._resolve_setting = lambda key, default: settings.get(key, default)
+    bot._resolve_setting = settings_reader(settings)
     sent = bot._get_generation_kwargs()
     assert (sent["temperature"], sent["top_p"], sent["max_tokens"]) == (0.11, 0.22, 333)
     assert sent["cache_routing_key"]

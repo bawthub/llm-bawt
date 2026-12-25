@@ -26,6 +26,7 @@ from llm_bawt.service.routes import companion_memory as routes
 from llm_bawt.task_turn_context import TaskTurnContextError
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_dreams_pg import Chat
+from tests.setting_doubles import settings_reader
 
 pytestmark = pytest.mark.integration
 
@@ -467,8 +468,8 @@ class _Owner(PromptSectionsMixin):
         self.config_resolver = SimpleNamespace(resolve_body=lambda key, **_kw: SimpleNamespace(
             body=f"BODY {key}", source="default"))
 
-    def _resolve_setting(self, key, default=None):
-        return default
+    def _resolve_setting(self, key):
+        return settings_reader()(key)
 
 
 def test_the_prompt_holds_the_memories_and_a_follow_up_is_asked_about_once(chat):

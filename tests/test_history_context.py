@@ -12,10 +12,11 @@ from llm_bawt.memory.context_selection import (
 )
 from llm_bawt.memory.history import HistoryManager
 from tests.context_rows import context_rows
+from tests.setting_doubles import settings_reader
 
 
 def _getter(overrides: dict):
-    return lambda key, fallback: overrides.get(key, fallback)
+    return settings_reader(overrides)
 
 
 class _DummyConsole:

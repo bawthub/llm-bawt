@@ -370,37 +370,35 @@ class AgentBackendClient(LLMClient):
     def _with_turn_settings(
         self, config: dict[str, Any], *, spoken_in_call: bool = False,
     ) -> dict[str, Any]:
-        """Apply per-turn runtime settings to this Claude Code turn's private config.
+        """Apply per-turn runtime settings to this turn's private config.
 
         Read from the DB every turn (a fresh resolver, so no cache) so a change
         lands on the next turn without a restart.
         """
+        from ..runtime_settings import RuntimeSettingsResolver
+
+        bot_id = str(config.get("bot_id") or "").strip() or None
+        settings = RuntimeSettingsResolver(self.config, bot_id=bot_id)
+        config = {**config, "timeout_seconds": int(settings.resolve("timeout_seconds"))}
         if getattr(self, "_backend_name", None) != "claude-code":
             return config
         from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
 
         from ..agent_backends.call_effort import effort_in_call
-        from ..runtime_setting_resolution import (
-            resolve_bot_runtime_setting,
-            resolve_global_runtime_setting,
-        )
 
-        bot_id = str(config.get("bot_id") or "").strip() or None
-        raw_ttl = resolve_bot_runtime_setting(self.config, bot_id, "prompt_cache_ttl")
+        raw_ttl = settings.resolve("prompt_cache_ttl")
         ttl = normalize_prompt_cache_ttl(raw_ttl)
         if raw_ttl not in (None, "") and ttl is None:
             logger.warning("Ignoring invalid prompt_cache_ttl for bot %s", bot_id)
         if spoken_in_call:
             config = {**config, "effort": effort_in_call(
                 config.get("effort"),
-                resolve_global_runtime_setting(self.config, "call_max_effort"),
+                settings.resolve("call_max_effort"),
                 config.get("access_path"),
             )}
         return {
             **config,
-            "question_answer_wait_seconds": int(resolve_global_runtime_setting(
-                self.config, "question_answer_wait_seconds",
-            )),
+            "question_answer_wait_seconds": int(settings.resolve("question_answer_wait_seconds")),
             "prompt_cache_ttl": ttl,
         }
 

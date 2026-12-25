@@ -108,6 +108,19 @@ def test_non_claude_backend_gets_no_ttl(store) -> None:
     assert "prompt_cache_ttl" not in configs[0]
 
 
+@pytest.mark.parametrize("backend", ["claude-code", "codex", "claude-chat"])
+def test_agent_turn_timeout_setting_reaches_every_backend(store, backend) -> None:
+    """A bot's own row was ignored: only a retired profile key was sent."""
+    client, configs = _client("byte")
+    client._backend_name = backend
+    asyncio.run(client._chat_full("hi"))
+    store[("global", "*")] = {"timeout_seconds": 900}
+    asyncio.run(client._chat_full("hi"))
+    store[("bot", "byte")] = {"timeout_seconds": 2400}
+    asyncio.run(client._chat_full("hi"))
+    assert [c["timeout_seconds"] for c in configs] == [600, 900, 2400]
+
+
 def test_publisher_and_send_request_round_trip() -> None:
     from agent_bridge.command_publisher import CommandPublisherMixin
 

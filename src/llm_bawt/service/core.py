@@ -82,7 +82,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             from ..runtime_setting_resolution import resolve_global_runtime_setting
 
             bot_wait_seconds = int(resolve_global_runtime_setting(
-                self.config, "bot_send_wait_seconds", fallback=300,
+                self.config, "bot_send_wait_seconds",
             ) or 300)
             self.client._bot_config["mcp_tool_timeout_ms"] = (
                 max(1, bot_wait_seconds) + 30
@@ -352,18 +352,13 @@ class ServiceLLMBawt(BaseLLMBawt):
         if self._prompt_bot_type != "agent":
             return None
         try:
-            from ..setting_definitions import setting_default
             from ..memory.context_selection import raw_history_cap
 
             _, _, budget = self.config.resolve_context_budget(
                 getattr(self.client, "model_alias", None)
             )
-            summaries = int(self._resolve_setting(
-                "summary_count", setting_default("summary_count", 5),
-            ))
-            history_tokens = int(self._resolve_setting(
-                "history_tokens", setting_default("history_tokens", 12000),
-            ))
+            summaries = int(self._resolve_setting("summary_count"))
+            history_tokens = int(self._resolve_setting("history_tokens"))
         except Exception:  # noqa: BLE001 - no window: fall back to the full read
             return None
         if not budget or budget <= 0:
@@ -429,15 +424,7 @@ class ServiceLLMBawt(BaseLLMBawt):
 
     def _refresh_history_if_stale(self) -> None:
         """Refresh history from DB only when cache is stale."""
-        ttl = max(
-            0.0,
-            float(
-                self._resolve_setting(
-                    "history_reload_ttl_seconds",
-                    getattr(self.config, "HISTORY_RELOAD_TTL_SECONDS", 0.0),
-                )
-            ),
-        )
+        ttl = max(0.0, float(self._resolve_setting("history_reload_ttl_seconds")))
         now = time.time()
         is_empty = not bool(getattr(self.history_manager, "messages", []))
         is_stale = ttl == 0.0 or (now - self._last_history_load_at) >= ttl

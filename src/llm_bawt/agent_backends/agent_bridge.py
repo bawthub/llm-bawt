@@ -39,6 +39,7 @@ from .bridge_run_events import (
 )
 from ..seed_framing import resolve_seed_framing
 from ..computer_access import turn_lock, with_locked_notice
+from ..setting_definitions import SETTING_DEFINITIONS
 from ..room_freeze_notice import room_freeze_state, with_room_freeze_notice
 from ..turn_cutoff_notice import with_cutoff_notice
 from ..service.turn_stream_context import (
@@ -234,7 +235,6 @@ class AgentBridgeBackend(AgentBackend):
 
     Configuration keys (``agent_backend_config`` in bot DB profile):
         session_key: routing key (semantics defined by the subclass)
-        timeout_seconds: Max wait for response (default: 600)
     """
 
     name = "agent-bridge"
@@ -320,7 +320,7 @@ class AgentBridgeBackend(AgentBackend):
         # no command and binds nothing; it only reads the run's retained stream.
         resume = config.get("resume_run")
         session_key = resume.session_key if resume is not None else self._resolve_session_key(config)
-        timeout = int(config.get("timeout_seconds", 600))
+        timeout = int(config.get("timeout_seconds") or SETTING_DEFINITIONS["timeout_seconds"].default)
         configured_request_id = str(config.get("request_id") or "").strip()
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
         execution = config.get("turn_execution")

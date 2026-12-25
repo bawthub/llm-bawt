@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..runtime_settings import configured_default
 from ..utils.token_estimate import estimate_message_tokens
 from .logging import get_service_logger
 
@@ -52,13 +53,12 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
     """
     if not budget or budget <= 0:
         return None
-    from ..setting_definitions import setting_default
     from ..memory.context_selection import raw_history_cap
 
     try:
         setting = llm_bawt.history_manager._setting
-        summaries = int(setting("summary_count", setting_default("summary_count", 5)))
-        history_tokens = int(setting("history_tokens", setting_default("history_tokens", 12000)))
+        summaries = int(setting("summary_count"))
+        history_tokens = int(setting("history_tokens"))
     except Exception:  # noqa: BLE001 - no window: fall back to the full read
         return None
     if seed_size is not None:
@@ -233,14 +233,12 @@ def build_context_seed(
     # preview and delivery can never disagree. 0 = no cap.
     try:
         seed_cap = int(
-            llm_bawt.config_resolver.resolve_config_setting(
+            llm_bawt.config_resolver.resolve_scalar(
                 "seed_message_max_chars"
             ).value
         )
     except Exception:
-        from ..setting_definitions import setting_default
-
-        seed_cap = int(setting_default("seed_message_max_chars", 3000) or 0)
+        seed_cap = int(configured_default(service.config, "seed_message_max_chars")[0])
 
     seed_contents, trimmed_count = cap_seed_contents(
         [(m.role, m.content or "") for m in seed_msgs], seed_cap
@@ -274,22 +272,23 @@ def build_context_seed(
     # SAME resolver the assembler uses, each tagged with its provenance
     # (code_default / global / bot) so the UI can mark default-vs-override
     # without a second call. TASK-620.
-    def _eff(key: str, fallback):
+    def _eff(key: str):
         try:
-            rv = llm_bawt.config_resolver.resolve_config_setting(key)
+            rv = llm_bawt.config_resolver.resolve_scalar(key)
             return {"value": rv.value, "source": rv.source}
         except Exception:
-            return {"value": fallback, "source": "code_default"}
+            value, source = configured_default(service.config, key)
+            return {"value": value, "source": source}
 
     sizing = {
         "history_scope": (
             {"value": scope, "source": "reset"} if history_scope is not None
-            else _eff("history_scope", "inline+summaries")
+            else _eff("history_scope")
         ),
-        "history_tokens": _eff("history_tokens", 12000),
-        "history_max_age_hours": _eff("history_max_age_hours", 0),
-        "summary_count": _eff("summary_count", 5),
-        "seed_message_max_chars": _eff("seed_message_max_chars", 3000),
+        "history_tokens": _eff("history_tokens"),
+        "history_max_age_hours": _eff("history_max_age_hours"),
+        "summary_count": _eff("summary_count"),
+        "seed_message_max_chars": _eff("seed_message_max_chars"),
     }
     # TASK-3395: the /new size this seed used, and whether limits cut it.
     applied_size = None

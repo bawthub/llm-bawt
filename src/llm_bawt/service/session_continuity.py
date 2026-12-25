@@ -25,7 +25,7 @@ def record_session_continuity(llm_bawt, binding, messages, *, bot_id, user_id, h
         settings = {}
         for key in ("history_scope", "history_tokens", "history_max_age_hours", "summary_count",
                     "seed_message_max_chars", "compact_context"):
-            value = llm_bawt.config_resolver.resolve_config_setting(key)
+            value = llm_bawt.config_resolver.resolve_scalar(key)
             settings[key] = value.value
         if history_scope is not None:
             # Record the scope the seed was actually built with, not a re-read.

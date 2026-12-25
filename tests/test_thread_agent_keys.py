@@ -490,7 +490,7 @@ class TestScopedSeedDecision:
             bot=SimpleNamespace(agent_backend="claude-code", agent_backend_config={}),
             client=SimpleNamespace(_bot_config={}),
             config_resolver=SimpleNamespace(
-                resolve_config_setting=lambda key: SimpleNamespace(value=scope),
+                resolve_scalar=lambda key: SimpleNamespace(value=scope),
             ),
         )
 
@@ -580,7 +580,7 @@ class TestScopedSeedDecision:
             bot=SimpleNamespace(agent_backend="claude-code", agent_backend_config={}),
             client=SimpleNamespace(_bot_config={}),
             config_resolver=SimpleNamespace(
-                resolve_config_setting=lambda key: SimpleNamespace(value="none"),
+                resolve_scalar=lambda key: SimpleNamespace(value="none"),
             ),
         )
         assert maybe_build_session_seed(lb, "byte", "m", "hello", None) is None
@@ -604,6 +604,7 @@ class TestKwargChannelRequestLocal:
         client = AgentBackendClient.__new__(AgentBackendClient)
         client._bot_config = {"bot_id": "byte"}
         client._backend = _Backend()
+        client._with_turn_settings = lambda config, **_kw: config
 
         out = list(
             client.stream_raw(

@@ -19,11 +19,7 @@ class _Builder:
 
 class _Resolver:
     @staticmethod
-    def resolve_scalar(key, fallback=None):
-        return _Resolved(fallback)
-
-    @staticmethod
-    def resolve_config_setting(key):
+    def resolve_scalar(key):
         return _Resolved(False)
 
 

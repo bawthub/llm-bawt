@@ -61,7 +61,7 @@ class _Owner(PromptSectionsMixin):
         }
         self.config_resolver = SimpleNamespace(resolve_body=self._resolve)
 
-    def _resolve_setting(self, key, fallback=None):
+    def _resolve_setting(self, key):
         return self._threshold
 
     def _resolve(self, key, scope_type="global", scope_id=None):

@@ -655,29 +655,14 @@ class DeliverySender:
                                  policy: Any) -> tuple[Any, str | None]:
         """Reset first when the target's context is nearly full (its own settings decide)."""
         from ..runtime_settings import RuntimeSettingsResolver
-        from ..setting_definitions import setting_default
 
         def thresholds() -> tuple[int, int, str, Any]:
             resolver = RuntimeSettingsResolver(
                 self.service.config, bot=bot
             )
-            warning = max(1, min(99, int(resolver.resolve(
-                "agent_context_warning_percent",
-                fallback=setting_default("agent_context_warning_percent", 75),
-            ))))
-            critical = max(
-                warning + 1,
-                min(100, int(resolver.resolve(
-                    "agent_context_critical_percent",
-                    fallback=setting_default("agent_context_critical_percent", 90),
-                ))),
-            )
-            critical_policy = str(resolver.resolve(
-                "agent_context_critical_policy",
-                fallback=setting_default(
-                    "agent_context_critical_policy", "reset_retain_history"
-                ),
-            ))
+            warning = max(1, min(99, int(resolver.resolve("agent_context_warning_percent"))))
+            critical = max(warning + 1, min(100, int(resolver.resolve("agent_context_critical_percent"))))
+            critical_policy = str(resolver.resolve("agent_context_critical_policy"))
             # The window can fall back to a global settings read too.
             window = _target_context_window(self.service.config, bot)
             return warning, critical, critical_policy, window

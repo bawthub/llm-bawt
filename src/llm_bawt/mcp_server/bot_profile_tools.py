@@ -43,6 +43,7 @@ import logging
 from typing import Any
 
 from llm_bawt.service_urls import app_url
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.task_turn_context import TaskTurnContextError
@@ -82,9 +83,8 @@ ALLOWED_FIELDS = frozenset({
 #: itself with ``self_house``, never through this tool.
 HOUSE_FIELDS = frozenset({"house", "house_pinned"})
 #: Global runtime setting naming the role capability whose holders assign or
-#: pin another bot's house (TASK-2175); unset falls back to coordinators.
+#: pin another bot's house (TASK-2175).
 HOUSE_ASSIGN_CAPABILITY_SETTING = "bots_house_assign_capability"
-DEFAULT_HOUSE_ASSIGN_CAPABILITY = "coordinate"
 #: Agent backends whose picker scope is the chat harness (endpointScopeFor in BawtHub).
 _CHAT_BACKENDS = frozenset({"", "default", "chat"})
 CHAT_HARNESS = "chat"
@@ -170,7 +170,7 @@ def _may_assign_houses(bot_slug: str) -> bool:
     from llm_bawt.utils.db import get_shared_engine
 
     capability = (_setting(_global_settings(), HOUSE_ASSIGN_CAPABILITY_SETTING)
-                  or DEFAULT_HOUSE_ASSIGN_CAPABILITY)
+                  or SETTING_DEFINITIONS[HOUSE_ASSIGN_CAPABILITY_SETTING].default)
     with get_shared_engine(Config()).connect() as conn:
         return grants.holds_capability(conn, bot_slug, capability)
 

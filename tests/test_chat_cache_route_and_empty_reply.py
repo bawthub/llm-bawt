@@ -21,6 +21,7 @@ from tests.test_job_request_options import _bare
 from tests.support.turn_service import (
     _claimed, _isolate, _protocol_admission, _request, _service,
 )
+from tests.setting_doubles import settings_reader
 
 __all__ = ["_isolate"]
 
@@ -31,7 +32,7 @@ def _bot(client, bot_id="fern", user_id="sample-user"):
     bot = ServiceLLMBawt.__new__(ServiceLLMBawt)
     bot.client, bot.bot_id, bot.user_id = client, bot_id, user_id
     bot.config = SimpleNamespace(TEMPERATURE=0.5, TOP_P=1.0, get_model_max_tokens=lambda _alias: 100)
-    bot._resolve_setting = lambda _key, default: default
+    bot._resolve_setting = settings_reader()
     return bot
 
 

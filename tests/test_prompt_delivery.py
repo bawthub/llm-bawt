@@ -828,7 +828,7 @@ def test_prompt_seed_only_reads_automation_owner_instance(rig):
         return_value=SimpleNamespace(seed_messages=[])))
     instance = SimpleNamespace(bot_id=BOT, resolved_model_alias="second@anthropic-api",
                                history_manager=history,
-                               config_resolver=SimpleNamespace(resolve_config_setting=lambda key:
+                               config_resolver=SimpleNamespace(resolve_scalar=lambda key:
                                    SimpleNamespace(value="inline+summaries" if key == "history_scope" else 3000)))
     rig.service.config.resolve_context_budget = lambda ref: (1000, 100, 900)
     rig.service._resolve_request_model = Mock(side_effect=AssertionError("Personal resolver"))

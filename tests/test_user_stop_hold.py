@@ -19,7 +19,7 @@ SQLITE = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
 
 
 def _setting(monkeypatch, value):
-    def resolve(config, key, fallback=None):
+    def resolve(config, key):
         assert key == HOLD_SETTING
         if isinstance(value, Exception):
             raise value

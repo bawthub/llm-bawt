@@ -59,7 +59,7 @@ async def get_config_schema(
         None, description="Optional bot_type filter (chat|agent); omit for all settings"
     ),
 ):
-    """Expose the typed setting registry (TASK-491) so the frontend renders only
+    """Expose the settings the Tuning page lists (TASK-491) so the frontend renders only
     the controls that apply to a bot's ``bot_type`` instead of hardcoding flag
     lists. Read-only, no auth-sensitive data — pure metadata.
 
@@ -76,7 +76,7 @@ async def get_config_schema(
 
     schema: dict[str, dict] = {}
     for key, d in SETTING_DEFINITIONS.items():
-        if bt and bt not in d.applies_to:
+        if not d.group or (bt and bt not in d.applies_to):
             continue
         schema[key] = {
             "type": d.type,

@@ -8,7 +8,7 @@ registration. The cap exists because inter-bot task-report deliveries
 import pytest
 
 from llm_bawt.service.history_seed import cap_seed_contents
-from llm_bawt.setting_definitions import setting_default
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 
 def test_under_cap_passthrough_untouched() -> None:
@@ -80,4 +80,4 @@ def test_whale_delivery_scenario_reduces_seed_size() -> None:
 
 
 def test_setting_registered_with_expected_default() -> None:
-    assert setting_default("seed_message_max_chars", None) == 3000
+    assert SETTING_DEFINITIONS["seed_message_max_chars"].default == 3000

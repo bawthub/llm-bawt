@@ -11,6 +11,7 @@ from llm_bawt.core.prompt_manifest import PER_TURN, PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import guidance_feed as gf
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+from tests.setting_doubles import settings_reader
 
 
 def _pref(pid, statement, status="active", **kw):
@@ -107,8 +108,8 @@ class _Owner(PromptSectionsMixin):
         monkeypatch.setattr(gf, "load", load)
         monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda cfg: object())
 
-    def _resolve_setting(self, key, fallback=None):
-        return self.settings.get(key, fallback)
+    def _resolve_setting(self, key):
+        return settings_reader(self.settings)(key)
 
     def turn(self):
         b = self._prompt_builder.copy()

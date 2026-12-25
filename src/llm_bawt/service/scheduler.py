@@ -14,7 +14,6 @@ from sqlalchemy import delete as sa_delete, update as sa_update
 from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
 from ..default_user import default_user_id
-from ..runtime_settings import RuntimeSettingsResolver
 from ..utils.bot_partition import sanitize_table_name
 from .job_parameters import JOB_SPECS, PROFILE_OWNER_PLACEHOLDER, JobParameterRegistry, JobSeed
 from .tasks import Task
@@ -762,11 +761,8 @@ def _name_profile_owner(session: Session, job: ScheduledJob, config) -> None:
     logger.info("Profile maintenance now covers the install owner")
 
 
-def _seed_job(job_type: JobType, seed: JobSeed, config, settings: RuntimeSettingsResolver) -> ScheduledJob:
-    interval = seed.interval_minutes
-    if seed.interval_setting:
-        interval = int(settings.resolve(
-            seed.interval_setting, getattr(config, seed.interval_setting.upper(), interval)))
+def _seed_job(job_type: JobType, seed: JobSeed, config) -> ScheduledJob:
+    interval = getattr(config, seed.interval_env) if seed.interval_env else seed.interval_minutes
     next_run = None
     if seed.daily_at_utc is not None:
         now = datetime.now(timezone.utc)
@@ -786,14 +782,13 @@ def _seed_job(job_type: JobType, seed: JobSeed, config, settings: RuntimeSetting
 
 def init_default_jobs(engine, config) -> None:
     """Create each job of ``JOB_SPECS`` that this install doesn't have yet."""
-    settings = RuntimeSettingsResolver(config=config)
     with Session(engine) as session:
         for name, spec in JOB_SPECS.items():
             if spec.seed is None:
                 continue
             job_type, seed = JobType(name), spec.seed
             job = _ensure_job(
-                session, job_type, lambda: _seed_job(job_type, seed, config, settings),
+                session, job_type, lambda: _seed_job(job_type, seed, config),
                 absorb=seed.absorbs_per_bot_rows,
             )
             if job_type == JobType.PROFILE_MAINTENANCE:

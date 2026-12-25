@@ -6,6 +6,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.service.history_seed import binding_limit
 from llm_bawt.memory.history import HistoryManager
 from tests.context_rows import context_rows
+from tests.setting_doubles import settings_reader
 
 
 class _Client:
@@ -26,7 +27,7 @@ def _history(settings: dict, backend) -> HistoryManager:
     config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="system", MAX_CONTEXT_MESSAGES=0)
     hm = HistoryManager(
         client=_Client(), config=config, bot_id="sample",
-        settings_getter=lambda key, fallback: settings.get(key, fallback),
+        settings_getter=settings_reader(settings),
     )
     hm._db_backend = backend
     return hm

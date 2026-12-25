@@ -17,6 +17,7 @@ import pytest
 
 from llm_bawt.service import logging as service_logging
 from llm_bawt.shared.rich_safe import SafeConsole, SafeRichHandler
+from tests.setting_doubles import settings_reader
 
 # Built from parts so this file never carries the literal near a message start.
 CLOSING = "[" + "/api/auth" + "]"
@@ -200,7 +201,7 @@ def test_profile_previews_print_profile_text_literally(monkeypatch, token):
     owner = NS(
         _db_available=True, profile_manager=profiles, verbose=True,
         user_id="user-1" + token, bot_id="bot-1" + token,
-        _resolve_setting=lambda _key, default=None: default,
+        _resolve_setting=settings_reader(),
     )
     builder = PromptBuilder()
     prompt_sections.PromptSectionsMixin._sec_user_context(owner, builder, "")

@@ -19,6 +19,7 @@ from llm_bawt.integrations.bawthub_mcp.client import (
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.parser import ToolCall, strip_tool_result_tags, tool_result_is_error
+from tests.setting_doubles import settings_reader
 
 _EMPTY = {"type": "object", "properties": {}}
 # Real SDK objects, so the client reads the field the installed SDK exposes.
@@ -138,7 +139,7 @@ def test_an_absent_allowlist_offers_the_full_catalog():
         settings = {"bawthub_mcp_tool_allowlist": allowlist}
         bot = SimpleNamespace(bot=SimpleNamespace(uses_tools=True), model_definition={},
                               bot_id="fixture-bot", _tools_switched_off=frozenset,
-                              _resolve_setting=lambda key, fallback=None: settings.get(key, fallback))
+                              _resolve_setting=settings_reader(settings))
         OrchestratorInitializationMixin._init_bawthub_mcp(
             bot, SimpleNamespace(MCP_SERVER_URL="http://mcp.example:8001"))
         return bot.bawthub_mcp.allowlist
@@ -431,7 +432,7 @@ def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, mon
     on = [False]
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot",
-                          model_definition={}, _resolve_setting=lambda key, default: default,
+                          model_definition={}, _resolve_setting=settings_reader(),
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
                           _prompt_bot_type="chat",
                           **{**{name: lambda: True for name in SETTING_GATED_TOOLS}, setting: lambda: on[0]})

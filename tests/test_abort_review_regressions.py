@@ -210,6 +210,7 @@ def test_pre_output_abort_and_overlapping_streams_keep_own_identity(store, monke
     client = AgentBackendClient.__new__(AgentBackendClient)
     client._backend = backend
     client._bot_config = {"session_key": "test:operator"}
+    client._with_turn_settings = lambda config, **_kw: config
     def run(name):
         try:
             output[name].extend(client.stream_raw([Message(role="user", content=name)],

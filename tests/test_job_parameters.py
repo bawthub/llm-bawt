@@ -275,7 +275,7 @@ def test_retry_after_settings_edit_reattaches_without_replacing_original_policy(
     # This admission/idempotency fixture has no real DB-backed configuration.
     # Preserve mode-capability admission without opening RuntimeSettingsStore.
     monkeypatch.setattr(config_resolver, "ConfigResolver", lambda *args, **kwargs:
-                        SimpleNamespace(resolve_config_setting=lambda key:
+                        SimpleNamespace(resolve_scalar=lambda key:
                                         SimpleNamespace(value="inline+summaries")))
     monkeypatch.setattr(module, "BotManager", lambda config: SimpleNamespace(get_bot=lambda bot: object()))
     monkeypatch.setattr(module, "durable_agent_backend", lambda bot: "claude-code")

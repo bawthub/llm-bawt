@@ -318,6 +318,7 @@ def test_post_done_usage_survives_nonstream_backend_and_turn_finalization(monkey
     assert result.text == "done"
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client.last_result = result
     assert _saved(client)["token_usage"] == enriched
 
@@ -414,6 +415,7 @@ def test_agent_client_keeps_partial_result_when_stream_raises() -> None:
             return SimpleNamespace(usage=usage)
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client._backend = Backend()
     client._bot_config = {}
     client.last_result = None

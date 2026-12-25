@@ -79,7 +79,7 @@ def speech_vocabulary() -> dict:
     """TASK-3252: the voice backend's final speech pass: on/off and the names
     and terms it primes recognition with."""
     service = get_service()
-    enabled = bool(resolve_global_runtime_setting(service.config, "stt_final_pass_enabled", True))
+    enabled = bool(resolve_global_runtime_setting(service.config, "stt_final_pass_enabled"))
     return {"enabled": enabled, "words": _vocabulary(service)}
 
 
@@ -102,9 +102,9 @@ def _cleanup_settings(config) -> tuple[bool, str | None, bool]:
     # TASK-3291: the background backup is usually too slow for this budget, so
     # by default a down primary sends the raw text at once instead of a
     # doomed backup call (it would cost every dictation the full timeout).
-    return (bool(resolve_global_runtime_setting(config, "stt_cleanup_enabled", True)),
+    return (bool(resolve_global_runtime_setting(config, "stt_cleanup_enabled")),
             resolve_global_runtime_setting(config, "stt_cleanup_model") or None,
-            bool(resolve_global_runtime_setting(config, "stt_cleanup_use_backup", False)))
+            bool(resolve_global_runtime_setting(config, "stt_cleanup_use_backup")))
 
 
 @router.post("/v1/llm/transcript-cleanup", tags=["LLM"])

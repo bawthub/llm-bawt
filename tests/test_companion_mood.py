@@ -7,6 +7,7 @@ import pytest
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory.companion_mood import sounds_upset
+from tests.setting_doubles import settings_reader
 
 
 def test_upset_detection_handles_negation():
@@ -84,8 +85,8 @@ class _Bot(PromptSectionsMixin):
         self._ha_mode = False
         self.history_manager = SimpleNamespace(messages=list(messages))
 
-    def _resolve_setting(self, key, default=None):
-        return self._settings.get(key, default)
+    def _resolve_setting(self, key):
+        return settings_reader(self._settings)(key)
 
 
 def test_an_upset_message_brings_the_note_only_to_a_companion():

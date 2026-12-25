@@ -7,6 +7,7 @@ from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+from tests.setting_doubles import settings_reader
 
 
 class _Resolver:
@@ -38,8 +39,8 @@ class _Bot(PromptSectionsMixin):
     def _offers_tool(self, name):
         return name in self.tools
 
-    def _resolve_setting(self, key, default=None):
-        return self._settings.get(key, default)
+    def _resolve_setting(self, key):
+        return settings_reader(self._settings)(key)
 
 
 def _sections(bot, method):

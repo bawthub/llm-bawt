@@ -260,6 +260,7 @@ def test_agent_client_preserves_empty_seed_per_call():
             return SimpleNamespace(text="ok")
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client._bot_config = {"bot_id": "snark"}
     client._backend = Backend()
     result = _run(client._chat_full("hello", inject_messages=[]))
@@ -586,6 +587,7 @@ def test_agent_client_threads_the_stable_request_id_into_config(monkeypatch):
             return SimpleNamespace(text="ok")
 
     client = AgentBackendClient.__new__(AgentBackendClient)
+    client._with_turn_settings = lambda config, **_kw: config
     client._bot_config = {"timeout_seconds": 600, "bot_id": "snark"}
     client._backend = Backend()
 

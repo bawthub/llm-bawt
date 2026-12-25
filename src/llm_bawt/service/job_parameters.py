@@ -167,7 +167,7 @@ class JobSeed:
     enabled: bool = True  # False waits for an operator to turn it on; True follows SCHEDULER_ENABLED
     wildcard: bool = False  # one row for every bot instead of one for the system
     absorbs_per_bot_rows: bool = False  # older installs had one row per bot
-    interval_setting: str = ""  # shared setting that overrides interval_minutes
+    interval_env: str = ""  # Config field that overrides interval_minutes
     daily_at_utc: tuple[int, int] | None = None  # (hour, minute) of the first run
     parameters: Callable[[Any], dict] = lambda _config: {"user_id": "system"}
 
@@ -191,7 +191,7 @@ JOB_SPECS: dict[str, JobSpec] = {
     )),
     "profile_maintenance": JobSpec(
         ProfileMaintenanceParameters, TaskType.PROFILE_MAINTENANCE, priority=5, seed=JobSeed(
-            60, wildcard=True, interval_setting="profile_maintenance_interval_minutes",
+            60, wildcard=True, interval_env="PROFILE_MAINTENANCE_INTERVAL_MINUTES",
             parameters=lambda config: {
                 "entity_id": default_user_id(config) or PROFILE_OWNER_PLACEHOLDER, "entity_type": "user",
             },
@@ -199,7 +199,7 @@ JOB_SPECS: dict[str, JobSpec] = {
     "history_summarization": JobSpec(
         HistorySummarizationParameters, TaskType.HISTORY_SUMMARIZATION, seed=JobSeed(
             30, wildcard=True, absorbs_per_bot_rows=True,
-            interval_setting="history_summarization_interval_minutes",
+            interval_env="HISTORY_SUMMARIZATION_INTERVAL_MINUTES",
             parameters=lambda _config: {
                 "user_id": "system", "use_heuristic_fallback": True, "max_tokens_per_chunk": 4000,
             },

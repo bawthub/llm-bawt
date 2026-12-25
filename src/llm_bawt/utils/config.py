@@ -4,8 +4,9 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from ..setting_definitions import SETTING_DEFINITIONS
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
 from .error_text import note_fallback
 
@@ -98,37 +99,19 @@ def get_dotenv_path() -> Path:
 DOTENV_PATH = get_dotenv_path()
 
 
-class RuntimeTunables(BaseModel):
-    """Per-bot runtime tunables — introspectable for help text and field metadata.
+class Config(BaseSettings):
+    # --- Runtime settings an environment variable may also fill --- #
+    # A stored row wins; the default is the registry's (runtime_settings.configured_default).
+    DEFAULT_BOT: str = Field(default=SETTING_DEFINITIONS["default_bot"].default, description="Default bot to use if --bot is not specified; required when no bot is given")
+    HISTORY_RELOAD_TTL_SECONDS: float = Field(default=SETTING_DEFINITIONS["history_reload_ttl_seconds"].default, description="How long service history cache stays fresh before reloading from DB (0 = every request)")
+    TEMPERATURE: float = Field(default=SETTING_DEFINITIONS["temperature"].default, description="Sampling temperature (0.0 = deterministic, higher = more creative)")
+    TOP_P: float = Field(default=SETTING_DEFINITIONS["top_p"].default, description="Nucleus sampling cutoff. Lower = less random.")
 
-    These are the settings that can be overridden per-bot via DB or YAML.
-    Runtime settings keys are just the lowercase field name (e.g. TEMPERATURE -> temperature).
-    """
-
-    # --- Context & History --- #
-    # TASK-615 clean break: the legacy context/summarization env fields are
-    # DELETED, not aliased. Canonical replacements (all DB/registry-resolved,
-    # no env): MAX_CONTEXT_TOKENS -> history_tokens (Tier-3 raw-bucket cap;
-    # the total budget is Tier-2 resolve_context_budget). MAX_OUTPUT_TOKENS ->
-    # the max_output_tokens runtime setting. SUMMARIZATION_SESSION_GAP_SECONDS/
-    # _MIN_MESSAGES_PER_SESSION/_TRIGGER_TOKENS -> the Tier-1 summarization_job
-    # dict. SUMMARIZATION_MAX_IN_CONTEXT -> summary_count. SUMMARIZATION_
-    # COMPACT_CONTEXT -> compact_context. MEMORY_PROTECTED_RECENT_TURNS ->
-    # summarization_job.protected_recent_turns.
-    HISTORY_RELOAD_TTL_SECONDS: float = Field(default=2.0, description="How long service history cache stays fresh before reloading from DB (0 = every request)")
-
-    # --- Generation --- #
-    TEMPERATURE: float = Field(default=0.8, description="Sampling temperature (0.0 = deterministic, higher = more creative)")
-    TOP_P: float = Field(default=0.95, description="Nucleus sampling cutoff. Lower = less random.")
-
-
-class Config(RuntimeTunables, BaseSettings):
     HISTORY_FILE: str = Field(default=os.path.expanduser("~/.cache/llm-bawt/chat-history"))
     OLLAMA_URL: str = Field(default="http://localhost:11434")
     MODEL_CACHE_DIR: str = Field(default=os.path.expanduser("~/.cache/llm-bawt/models"), description="Directory to cache downloaded GGUF models")
     MODELS_CONFIG_PATH: str = Field(default=str(DEFAULT_MODELS_YAML), description="Legacy path to models YAML (deprecated — models load from DB)")
     DEFAULT_MODEL_ALIAS: Optional[str] = Field(default=None, description="Default model alias if --model is not specified")
-    DEFAULT_BOT: str = Field(default="", description="Default bot to use if --bot is not specified; required when no bot is given")
     DEFAULT_USER: Optional[str] = Field(
         default=None,
         description="User profile to use. Set via LLM_BAWT_DEFAULT_USER env var.",

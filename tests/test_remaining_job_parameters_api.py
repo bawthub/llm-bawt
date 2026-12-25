@@ -24,6 +24,7 @@ def api(monkeypatch):
     JobRun.__table__.create(engine)
     shared = SimpleNamespace(
         DEFAULT_USER="owner", SCHEDULER_ENABLED=False, PROFILE_MAINTENANCE_INTERVAL_MINUTES=31,
+        HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30,
         resolve_summarization_job=lambda: {
             "session_gap_seconds": 3600, "min_messages_per_session": 2,
             "protected_recent_turns": 3, "trigger_tokens": 12000, "model": None,
@@ -75,13 +76,8 @@ def test_patch_does_not_pin_other_inherited_defaults_or_reschedule(api):
         assert row.next_run_at is None and row.interval_minutes == 47 and not row.enabled
 
 
-def test_startup_does_not_overwrite_config_cadence_or_enablement(api, monkeypatch):
-    from llm_bawt.service import scheduler
-
+def test_startup_does_not_overwrite_config_cadence_or_enablement(api):
     _, engine, shared = api
-    monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", lambda **kw: SimpleNamespace(
-        resolve=lambda key, fallback: fallback,
-    ))
     with Session(engine) as session:
         row = session.get(ScheduledJob, "history_summarization")
         row.config_json = '{"trigger_tokens":11,"session_gap_seconds":0}'

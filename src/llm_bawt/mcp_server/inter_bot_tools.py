@@ -56,9 +56,7 @@ def _bot_send_wait_ceiling_seconds() -> float:
             _bot_send_settings_resolver = RuntimeSettingsResolver(
                 config=get_storage().config, bot=None,
             )
-        value = float(_bot_send_settings_resolver.resolve(
-            _BOT_SEND_WAIT_SETTING, fallback=300,
-        ))
+        value = float(_bot_send_settings_resolver.resolve(_BOT_SEND_WAIT_SETTING))
         return value if value > 0 else 300.0
     except Exception:
         logger.warning("Could not resolve %s; using 300s", _BOT_SEND_WAIT_SETTING)

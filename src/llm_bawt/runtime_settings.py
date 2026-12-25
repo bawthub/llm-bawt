@@ -1,7 +1,7 @@
 """Runtime settings storage and resolution.
 
 Supports layered runtime tuning with precedence:
-request overrides > bot DB settings > global DB settings > Config fallback.
+bot DB settings > global DB settings > environment > declared default.
 """
 
 from __future__ import annotations
@@ -37,6 +37,24 @@ def _is_global_only(key: str) -> bool:
     from .setting_definitions import is_global_only_runtime_setting
 
     return is_global_only_runtime_setting(key)
+
+
+def configured_default(config: Any, key: str) -> tuple[Any, str]:
+    """What a setting is when no row sets it: the environment, then its declared default.
+
+    Returns ``(value, source)`` with source ``environment``, ``code_default`` or
+    ``unset``. A ``Config`` field named like a registered setting is that
+    setting's environment layer, once something has set it.
+    """
+    from .setting_definitions import SETTING_DEFINITIONS
+
+    definition = SETTING_DEFINITIONS.get(key)
+    if definition is not None and key.upper() in getattr(config, "model_fields_set", ()):
+        value = getattr(config, key.upper())
+        if value not in (None, ""):
+            return value, "environment"
+    value = definition.default if definition is not None else None
+    return (value, "code_default") if value is not None else (None, "unset")
 
 
 RUNTIME_SETTING_KEY_MAX_LENGTH = 128
@@ -758,10 +776,10 @@ class RuntimeSettingsResolver:
         self._cache_loaded_at = now
 
     def stored_values(self) -> dict[str, tuple[Any, str]]:
-        """``resolve_with_source`` for every stored setting that has a value."""
+        """``resolve_with_source`` for every setting a row supplies."""
         self._refresh_cache_if_needed()
         found = {key: self.resolve_with_source(key) for key in {**self._global_cache, **self._bot_cache}}
-        return {key: value for key, value in found.items() if value[1] != "unset"}
+        return {key: value for key, value in found.items() if value[1].endswith("_override")}
 
     def for_bot(self, bot_id: str) -> "RuntimeSettingsResolver":
         """A resolver for another bot that reuses the global settings already read."""
@@ -772,44 +790,24 @@ class RuntimeSettingsResolver:
             other._bot_cache = other.store.get_scope_settings("bot", other.bot_id) if other.bot_id else {}
         return other
 
-    def resolve(
-        self,
-        key: str,
-        fallback: Any = None,
-        request_overrides: dict[str, Any] | None = None,
-    ) -> Any:
-        """Resolve a setting value using precedence chain."""
-        return self.resolve_with_source(
-            key, fallback=fallback, request_overrides=request_overrides
-        )[0]
+    def resolve(self, key: str) -> Any:
+        """The value a setting has for this bot."""
+        return self.resolve_with_source(key)[0]
 
-    def resolve_with_source(
-        self,
-        key: str,
-        fallback: Any = None,
-        request_overrides: dict[str, Any] | None = None,
-    ) -> tuple[Any, str]:
-        """Resolve a setting AND report which layer supplied it (TASK-487).
+    def resolve_with_source(self, key: str) -> tuple[Any, str]:
+        """Resolve a setting and report which layer supplied it (TASK-487).
 
-        Returns ``(value, source)`` where source is one of:
-        ``request_override`` | ``bot_override`` | ``global_override`` |
-        ``code_default`` | ``unset``. Precedence matches ``resolve``; this is
-        the provenance-carrying sibling the effective-config inspector reads
-        through so "why is this value what it is" is answerable without
-        re-deriving the precedence chain by hand.
+        The one precedence rule: the bot's row, the global row, the
+        environment, the declared default. Source is ``bot_override`` |
+        ``global_override`` | ``environment`` | ``code_default`` | ``unset``.
         """
-        if request_overrides and key in request_overrides:
-            return request_overrides[key], "request_override"
-
         self._refresh_cache_if_needed()
         if self._bot_cache.get(key) is not None and not _is_global_only(key):
             return self._bot_cache[key], "bot_override"
         if self._global_cache.get(key) is not None:
             return self._global_cache[key], "global_override"
+        return configured_default(self.config, key)
 
-        if fallback is not None:
-            return fallback, "code_default"
-        return None, "unset"
 
 def resolve_job_model(config: Config, key: str) -> str | None:
     """Resolve a background-job model alias from the GLOBAL runtime setting.

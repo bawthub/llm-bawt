@@ -11,6 +11,7 @@ from llm_bawt.service.history_seed import build_context_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.memory.history import HistoryManager
 from tests.service_stub import ServiceStub
+from tests.setting_doubles import settings_reader
 
 BUDGET = 9000
 SETTINGS = {"summary_count": 3, "history_reload_ttl_seconds": 2.0}
@@ -47,15 +48,15 @@ def _bawt(kind="claude-code"):
         resolve_context_budget=lambda _alias: (100000, 1000, BUDGET),
         HISTORY_RELOAD_TTL_SECONDS=2.0,
     )
-    bawt._resolve_setting = lambda key, fallback=None: SETTINGS.get(key, fallback)
+    bawt._resolve_setting = settings_reader(SETTINGS)
     bawt.resolved_model_alias = "m"
     bawt.config_resolver = SimpleNamespace(
-        resolve_config_setting=lambda key: SimpleNamespace(value=SETTINGS.get(key)),
+        resolve_scalar=lambda key: SimpleNamespace(value=SETTINGS.get(key)),
     )
     bawt.history_manager = HistoryManager(
         client=None, config=SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="sys"),
         db_backend=backend, bot_id="bot", user_id="user_a",
-        settings_getter=lambda key, fallback: SETTINGS.get(key, fallback),
+        settings_getter=settings_reader(SETTINGS),
     )
     bawt._last_history_load_at = 0.0
     return bawt, backend
@@ -125,7 +126,7 @@ def test_an_unreadable_history_scope_seeds_nothing():
     def unreadable(_key):
         raise RuntimeError("settings unavailable")
 
-    bawt.config_resolver = SimpleNamespace(resolve_config_setting=unreadable)
+    bawt.config_resolver = SimpleNamespace(resolve_scalar=unreadable)
     assert build_context_seed("bot", None, _service(), llm_bawt=bawt)["messages"] == []
 
 

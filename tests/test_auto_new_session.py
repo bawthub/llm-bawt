@@ -39,11 +39,11 @@ def _fixture(monkeypatch, *, enabled=True, percent=80, resident=85_000, session=
     settings = {"agent_auto_new": enabled, "agent_auto_new_percent": percent}
     monkeypatch.setattr(
         "llm_bawt.runtime_setting_resolution.resolve_bot_runtime_setting",
-        lambda _config, _bot, key, fallback=None: settings[key],
+        lambda _config, _bot, key: settings[key],
     )
     monkeypatch.setattr(
         "llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting",
-        lambda _config, key, fallback=None: settings[key],
+        lambda _config, key: settings[key],
     )
     health = Mock(return_value={"session_id": session, "resident_prompt_tokens": resident,
                                 "usage_turn_id": "t1"})

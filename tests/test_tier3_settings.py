@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 from llm_bawt.models.message import Message
 from llm_bawt.memory.history import HistoryManager
-from llm_bawt.setting_definitions import SETTING_DEFINITIONS, setting_default
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from tests.context_rows import context_rows
+from tests.setting_doubles import settings_reader
 
 
 class _DummyConsole:
@@ -54,19 +55,13 @@ def test_tier3_settings_registered_global_and_bot():
         assert set(d.applies_to) == {"chat", "agent"}
 
 
-def test_history_tokens_default_is_bounded_not_zero():
-    # The footgun TASK-602 forbids: 0 = fill the whole window.
-    assert setting_default("history_tokens") == 12000
-    assert setting_default("history_tokens") != 0
-
-
 # --- canonical-key resolution (no env reads) --------------------------------
 
 def test_summary_count_read_by_canonical_key():
     # settings_getter returns 2 ONLY for the canonical key; the retired key
     # would return the fallback. Two summaries carried proves the canonical read.
-    def getter(key, fallback):
-        return 2 if key == "summary_count" else fallback
+    def getter(key):
+        return 2 if key == "summary_count" else settings_reader()(key)
 
     history = _history(getter)
     history.messages = _mixed_messages(n_summaries=5, n_regular=2)
@@ -77,8 +72,8 @@ def test_summary_count_read_by_canonical_key():
 
 def test_summary_count_zero_carries_no_summaries():
     # Raw-only bot: summary_count=0 must select NONE (the [-0:] slice guard).
-    def getter(key, fallback):
-        return 0 if key == "summary_count" else fallback
+    def getter(key):
+        return 0 if key == "summary_count" else settings_reader()(key)
 
     history = _history(getter)
     history.messages = _mixed_messages(n_summaries=5, n_regular=2)
@@ -91,9 +86,9 @@ def test_summary_count_zero_carries_no_summaries():
 def test_compact_context_read_by_canonical_key():
     seen = {}
 
-    def getter(key, fallback):
+    def getter(key):
         seen[key] = seen.get(key, 0) + 1
-        return fallback
+        return settings_reader()(key)
 
     history = _history(getter)
     history.messages = [Message("summary", "line one\nline two", timestamp=1.0)]

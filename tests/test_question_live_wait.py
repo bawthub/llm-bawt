@@ -19,6 +19,7 @@ from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
 from tests.service_stub import ServiceStub
 from tests.claude_bridge_parts import tool_approvals
+from tests.setting_doubles import settings_reader
 
 
 @pytest.fixture
@@ -152,12 +153,8 @@ def test_setting_resolves_each_turn_and_zero_survives_payload(monkeypatch):
     assert definition.default == 60 and definition.applies_to == ()
     values = iter((0, 13, 4, 9))
     monkeypatch.setattr(
-        "llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting",
-        lambda config, key: next(values),
-    )
-    monkeypatch.setattr(
-        "llm_bawt.runtime_setting_resolution.resolve_bot_runtime_setting",
-        lambda config, bot_id, key: None,
+        "llm_bawt.runtime_settings.RuntimeSettingsResolver.resolve",
+        lambda self, key: next(values) if key == "question_answer_wait_seconds" else settings_reader()(key),
     )
     configs = []
 

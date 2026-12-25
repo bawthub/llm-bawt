@@ -97,9 +97,7 @@ def idle_gap_hours(llm_bawt: Any, *, is_agent: bool) -> float:
     from ...config_resolver import SOURCE_BOT
 
     try:
-        resolved = llm_bawt.config_resolver.resolve_scalar(
-            "conversation_gap_hours", fallback=0.5,
-        )
+        resolved = llm_bawt.config_resolver.resolve_scalar("conversation_gap_hours")
         if is_agent and resolved.source != SOURCE_BOT:
             return 0.0
         return float(resolved.value or 0)

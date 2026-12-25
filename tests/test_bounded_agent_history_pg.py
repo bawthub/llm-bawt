@@ -21,6 +21,7 @@ from llm_bawt.memory.postgresql import (
 from llm_bawt.memory.context_selection import raw_history_cap
 from llm_bawt.memory.history import HistoryManager
 from tests.pg_isolation import require_test_db_config
+from tests.setting_doubles import settings_reader
 
 pytestmark = pytest.mark.integration
 
@@ -84,7 +85,7 @@ def _history(manager, settings=SETTINGS):
         client=None,
         config=SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="default system"),
         db_backend=manager, bot_id=manager.bot_id, user_id="user_a",
-        settings_getter=lambda key, fallback: settings.get(key, fallback),
+        settings_getter=settings_reader(settings),
     )
 
 

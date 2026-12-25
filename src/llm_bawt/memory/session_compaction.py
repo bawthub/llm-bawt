@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from ..setting_definitions import setting_default
 from ..utils.token_estimate import estimate_message_tokens
 
 logger = logging.getLogger(__name__)
@@ -36,7 +35,7 @@ class CompactionWindow:
 
 
 def compaction_window(
-    budget: int, setting: Callable[[str, Any], Any],
+    budget: int, setting: Callable[[str], Any],
 ) -> CompactionWindow | None:
     """The window for a prompt ``budget``, or None when compaction is off.
 
@@ -46,8 +45,8 @@ def compaction_window(
     if budget <= 0:
         return None
     try:
-        threshold_pct = int(setting(THRESHOLD_KEY, setting_default(THRESHOLD_KEY, 70)))
-        target_pct = int(setting(TARGET_KEY, setting_default(TARGET_KEY, 40)))
+        threshold_pct = int(setting(THRESHOLD_KEY))
+        target_pct = int(setting(TARGET_KEY))
     except (TypeError, ValueError):
         return None
     threshold_pct = min(threshold_pct, 95)
@@ -74,7 +73,7 @@ def compaction_model_configured(config: Any) -> bool:
         return False
 
 
-def bot_compacts(config: Any, bot: Any, setting: Callable[[str, Any], Any]) -> bool:
+def bot_compacts(config: Any, bot: Any, setting: Callable[[str], Any]) -> bool:
     """Whether this bot compacts its live threads at turn end (chat bot, window, model)."""
     if bot is None or getattr(bot, "bot_type", "chat") == "agent":
         return False
@@ -103,7 +102,7 @@ def live_thread_ids(engine: Any, bot_id: str) -> set[str]:
     return {str(r.id) for r in rows}
 
 
-def job_skipped_threads(config: Any, bot: Any, setting: Callable[[str, Any], Any],
+def job_skipped_threads(config: Any, bot: Any, setting: Callable[[str], Any],
                         summarizer: Any) -> set[str]:
     """Threads the scheduled job leaves to turn-end compaction (empty when the bot doesn't compact).
 

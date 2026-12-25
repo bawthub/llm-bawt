@@ -27,7 +27,7 @@ def _chat_bot(monkeypatch):
     agent = _agent(monkeypatch)
     agent.model_definition = {"type": "chat"}
     agent.client = None
-    agent.config_resolver = SimpleNamespace(resolve_config_setting=lambda key: SimpleNamespace(
+    agent.config_resolver = SimpleNamespace(resolve_scalar=lambda key: SimpleNamespace(
         value=True if key == "session_memory_continuity" else "inline+summaries",
     ))
     agent._ha_mode = False

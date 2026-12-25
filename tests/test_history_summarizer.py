@@ -9,6 +9,7 @@ from llm_bawt.service import history_summarizer
 from llm_bawt.service.history_summarizer import build_history_summarizer
 from llm_bawt.service.routes import history_summaries
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
+from tests.setting_doubles import settings_reader
 
 JOB = {"model": "job-model", "trigger_tokens": 12000, "session_gap_seconds": 3600,
        "min_messages_per_session": 2, "protected_recent_turns": 3}
@@ -50,7 +51,7 @@ def rig(monkeypatch):
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda *a: SimpleNamespace(
         get_bot=lambda bot: None, get_default_bot=lambda: None))
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver",
-                        lambda **kw: SimpleNamespace(resolve=lambda key, fallback: fallback))
+                        lambda **kw: SimpleNamespace(resolve=settings_reader()))
     monkeypatch.setattr("llm_bawt.memory.session_compaction.job_skipped_threads", lambda *a: {"live-thread"})
     monkeypatch.setattr(history_summaries, "get_service", lambda: service)
     return SimpleNamespace(service=service, built=built, job=job)

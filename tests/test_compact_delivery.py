@@ -11,6 +11,7 @@ from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route
+from tests.setting_doubles import settings_reader
 
 COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
@@ -130,7 +131,7 @@ def test_preventive_health_uses_explicit_owner_not_empty_default(delivery_route,
     monkeypatch.setattr(send, "AgentContextStore", lambda config: SimpleNamespace(health=health))
     monkeypatch.setattr(send, "_target_context_window", lambda config, bot: None)
     monkeypatch.setattr(runtime_settings, "RuntimeSettingsResolver", lambda *a, **kw: SimpleNamespace(
-        resolve=lambda key, fallback: fallback,
+        resolve=settings_reader(),
     ))
 
     asyncio.run(route.create_delivery(route.DeliveryCreate(

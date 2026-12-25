@@ -11,6 +11,7 @@ from llm_bawt.memory.summarization import (
     prioritize_summarizable_sessions,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
+from tests.setting_doubles import settings_reader
 
 SUMMARIZATION_PROMPT = shipped_body("history.summarization.single")
 
@@ -231,7 +232,7 @@ def test_partial_batch_respects_heuristic_fallback_policy(monkeypatch, allow_fal
     sessions = [_session(i, i + 1, [_msg(str(i), "user", "synthetic", i)])
                 for i in (1, 3)]
     summarizer = HistorySummarizer.__new__(HistorySummarizer)
-    summarizer._setting = lambda _key, default: default
+    summarizer._setting = settings_reader()
     summarizer._summarize_batch_fn = lambda _sessions: {1: "First model summary"}
     summarizer.summarize_session = Mock(return_value={"success": True})
     heuristic = Mock(return_value="Synthetic heuristic")

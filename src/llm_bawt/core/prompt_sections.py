@@ -67,7 +67,7 @@ class PromptSectionsMixin:
             if not (self._db_available and self.bot.requires_memory):
                 return
             from ..memory import guidance_feed
-            if self._resolve_setting(guidance_feed.SETTING, False) is not True:
+            if self._resolve_setting(guidance_feed.SETTING) is not True:
                 return
             from ..utils.db import get_shared_engine
             rendered = guidance_feed.load(get_shared_engine(self.config),
@@ -168,10 +168,10 @@ class PromptSectionsMixin:
             )
 
     def _companion_memory_on(self) -> bool:
-        return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory", True) is True
+        return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory") is True
 
     def _companion_style_on(self) -> bool:
-        return self._resolve_setting("companion_style", False) is True
+        return self._resolve_setting("companion_style") is True
 
     def _sec_companion_memories(self, builder: PromptBuilder, prompt: str) -> None:
         """What the bot remembers about this person (TASK-4089): the most
@@ -345,7 +345,7 @@ class PromptSectionsMixin:
         if getattr(self, "_ha_mode", False):
             return None
         try:
-            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 0.5) or 0)
+            threshold_hours = float(self._resolve_setting("conversation_gap_hours") or 0)
         except (TypeError, ValueError):
             return None
         if threshold_hours <= 0:

@@ -29,7 +29,7 @@ def scheduled(parameters=None):
 
 
 def resolver(scope):
-    return SimpleNamespace(resolve_config_setting=lambda key: SimpleNamespace(
+    return SimpleNamespace(resolve_scalar=lambda key: SimpleNamespace(
         value=scope if key == "history_scope" else None,
     ))
 
@@ -120,7 +120,7 @@ def counting_llm(scope):
         reads.append(key)
         return SimpleNamespace(value=scope if key == "history_scope" else None)
 
-    return SimpleNamespace(config_resolver=SimpleNamespace(resolve_config_setting=resolve)), reads
+    return SimpleNamespace(config_resolver=SimpleNamespace(resolve_scalar=resolve)), reads
 
 
 def prepare(monkeypatch, service, llm, summarized=True):

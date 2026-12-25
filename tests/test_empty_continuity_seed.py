@@ -124,7 +124,7 @@ def test_a_retained_new_task_turn_is_prior_context_through_selection():
 def _llm(scope="inline", max_age=6):
     values = {"history_scope": scope, "history_max_age_hours": max_age}
     return SimpleNamespace(resolved_model_alias="m", config_resolver=SimpleNamespace(
-        resolve_config_setting=lambda key: SimpleNamespace(value=values.get(key, 0)),
+        resolve_scalar=lambda key: SimpleNamespace(value=values.get(key, 0)),
     ))
 
 

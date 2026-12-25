@@ -9,6 +9,7 @@ from llm_bawt.service.scheduler import (
     JobType,
     JobStatus,
 )
+from tests.setting_doubles import settings_reader
 
 
 class TestScheduledJobModel:
@@ -178,8 +179,8 @@ class TestJobActivityGates:
             def __init__(self, **_kwargs):
                 pass
 
-            def resolve(self, _key, fallback):
-                return fallback  # summarization_trigger_tokens -> 12000
+            def resolve(self, key):
+                return settings_reader()(key)
 
         class _Summarizer:
             def __init__(self, _config, bot_id=None, max_context_tokens=0, **_kwargs):

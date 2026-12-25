@@ -15,7 +15,8 @@ from ..prompts.text import system_message
 from ..utils.config import Config
 from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
 from ..utils.error_text import StoreUnavailable, note_fallback
-from ..setting_definitions import HISTORY_SCOPES, setting_default
+from ..runtime_settings import configured_default
+from ..setting_definitions import HISTORY_SCOPES
 from ..user_time_zone import spoken_time, user_time_zone
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ def effective_history_scope(config_resolver, override: str | None = None) -> str
         if override not in HISTORY_SCOPES:
             raise ValueError(f"unsupported history scope override: {override!r}")
         return override
-    return str(config_resolver.resolve_config_setting("history_scope").value or "inline+summaries")
+    return str(config_resolver.resolve_scalar("history_scope").value or "inline+summaries")
 
 
 # Cold-start memory priming fires at len(messages) <= 3 once the new prompt is
@@ -90,7 +91,7 @@ class HistoryManager:
         config: Config,
         db_backend: "ShortTermMemoryManager | None" = None,
         bot_id: str = "",
-        settings_getter: Callable[[str, Any], Any] | None = None,
+        settings_getter: Callable[[str], Any] | None = None,
         user_id: str | None = None,
     ):
         self.client = client
@@ -139,21 +140,21 @@ class HistoryManager:
         else:
             logger.debug(f"HistoryManager using text file backend for bot: {bot_id} ({self.history_file})")
 
-    def _setting(self, key: str, fallback: Any) -> Any:
+    def _setting(self, key: str) -> Any:
         """Resolve setting through optional runtime resolver."""
         if self._settings_getter is None:
-            return fallback
+            return configured_default(self.config, key)[0]
         try:
-            value = self._settings_getter(key, fallback)
+            value = self._settings_getter(key)
         except Exception as exc:
             note_fallback(f"setting {key}", exc)
-            return fallback
+            return configured_default(self.config, key)[0]
         note_fallback(f"setting {key}", None)
         return value
 
     def _summary_count(self) -> int:
         """How many of the newest summaries a prompt may carry."""
-        return max(0, int(self._setting("summary_count", setting_default("summary_count", 5))))
+        return max(0, int(self._setting("summary_count")))
 
     def _read_messages(
         self, *, since_minutes: int | None, session_id: str | None,
@@ -383,9 +384,6 @@ class HistoryManager:
         forked_at = max((m.timestamp or 0 for m in self.messages if m.session_id == parent), default=0)
         return [d for d in dreams if d.session_id != parent or d.at < forked_at]
 
-    def _tier3(self, key: str, fallback: Any) -> Any:
-        return self._setting(key, setting_default(key, fallback))
-
     def build_context_payload(
         self,
         *,
@@ -424,10 +422,10 @@ class HistoryManager:
         payload = select_context(
             self.messages,
             limits=ContextLimits(
-                history_tokens=int(self._tier3("history_tokens", 12000)),
-                max_age_hours=int(self._tier3("history_max_age_hours", 0)),
-                summary_count=int(self._tier3("summary_count", 5)),
-                compact_summaries=bool(self._tier3("compact_context", True)),
+                history_tokens=int(self._setting("history_tokens")),
+                max_age_hours=int(self._setting("history_max_age_hours")),
+                summary_count=int(self._setting("summary_count")),
+                compact_summaries=bool(self._setting("compact_context")),
             ),
             default_system=lambda: system_message(self.config),
             max_tokens=max_tokens,

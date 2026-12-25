@@ -31,19 +31,12 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
             }
         )
 
-    from ..setting_definitions import SETTING_DEFINITIONS, setting_default
+    from ..setting_definitions import SETTING_DEFINITIONS
 
-    setting_keys = [
-        ("temperature", owner.config.TEMPERATURE),
-        ("top_p", owner.config.TOP_P),
-        ("max_output_tokens", setting_default("max_output_tokens", 4096)),
-        ("history_tokens", setting_default("history_tokens", 12000)),
-        ("summary_count", setting_default("summary_count", 5)),
-        ("conversation_gap_hours", 0.5),
-    ]
     settings = []
-    for key, fallback in setting_keys:
-        resolved = owner.config_resolver.resolve_scalar(key, fallback=fallback)
+    for key in ("temperature", "top_p", "max_output_tokens", "history_tokens",
+                "summary_count", "conversation_gap_hours"):
+        resolved = owner.config_resolver.resolve_scalar(key)
         settings.append(
             {"key": key, "value": resolved.value, "source": resolved.source}
         )
@@ -54,7 +47,7 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
         if key == "include_summaries":
             value, source = owner._include_summaries, "request_flag"
         else:
-            resolved = owner.config_resolver.resolve_config_setting(key)
+            resolved = owner.config_resolver.resolve_scalar(key)
             value, source = resolved.value, resolved.source
         note = definition.help
         if not consumed:

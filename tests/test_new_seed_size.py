@@ -16,6 +16,7 @@ from llm_bawt.models.message import Message
 from llm_bawt.memory.history import HistoryManager
 from llm_bawt.utils.token_estimate import estimate_message_tokens
 from tests.context_rows import context_rows
+from tests.setting_doubles import settings_reader
 
 
 class _Client:
@@ -26,7 +27,7 @@ def _history(settings: dict) -> HistoryManager:
     config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="system", MAX_CONTEXT_MESSAGES=0)
     return HistoryManager(
         client=_Client(), config=config, bot_id="sample",
-        settings_getter=lambda key, fallback: settings.get(key, fallback),
+        settings_getter=settings_reader(settings),
     )
 
 

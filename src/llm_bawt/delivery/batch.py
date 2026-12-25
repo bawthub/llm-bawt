@@ -28,7 +28,7 @@ from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
 from ..bot_types import normalize_bot_type
 from ..prompts.text import prompt_text
-from ..setting_definitions import setting_default
+from ..setting_definitions import SETTING_DEFINITIONS
 
 SETTING_KEY = "inbox_batch"
 # TASK-4172: on a busy night a quarter of batches hit the old cap of 8 and left
@@ -72,7 +72,7 @@ def enabled(conn, target: str) -> bool:
             return False
         if value is not None:
             return value is True
-    if setting_default(SETTING_KEY) is not True:
+    if SETTING_DEFINITIONS[SETTING_KEY].default is not True:
         return False
     profile = conn.execute(sa_text(
         "SELECT bot_type, agent_backend FROM bot_profiles WHERE slug=:bot"

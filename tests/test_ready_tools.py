@@ -118,7 +118,7 @@ def _chat_bot(picks, *names, remote=None, tags=()):
         bot=SimpleNamespace(tags=list(tags)),
         search_client=None, news_client=None, web_fetch_client=None, model_lifecycle=None,
         ha_native_client=None, bawthub_mcp=_Mcp(*names), remote_mcp=remote,
-        _resolve_setting=lambda key, fallback=None: settings.get(key) or fallback)
+        _resolve_setting=settings.get)
 
 
 def test_a_chat_bots_list_decides_its_real_definitions():

@@ -525,7 +525,7 @@ def test_install_notes_follow_the_agent_global_prompt(notes, expected) -> None:
     bodies = {"agents.global_prompt": "Shared rules.", "agents.install_notes": notes}
     probe = SimpleNamespace(
         bot_id="b1",
-        _resolve_setting=lambda name, default: True,
+        _resolve_setting=lambda _name: True,
         config_resolver=SimpleNamespace(resolve_body=lambda key, **_: (
             SimpleNamespace(body=bodies[key], source="db") if bodies[key] is not None else None)),
     )

@@ -140,7 +140,7 @@ def _seed(binding, monkeypatch, scope="none"):
     monkeypatch.setattr(history_seed, "build_context_seed", built)
     bot = SimpleNamespace(
         bot=SimpleNamespace(agent_backend="claude-code"),
-        config_resolver=SimpleNamespace(resolve_config_setting=lambda key: SimpleNamespace(value=scope)),
+        config_resolver=SimpleNamespace(resolve_scalar=lambda key: SimpleNamespace(value=scope)),
     )
     out = history_seed.maybe_build_session_seed(bot, "fixture", "m", "hi", None, binding)
     return out, built
