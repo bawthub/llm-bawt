@@ -35,6 +35,7 @@ from llm_bawt.integrations.ha_credentials import (
     HACredentials, resolve_ha_credentials,
 )
 from llm_bawt.integrations.notify_store import Limits, NotifyStore
+from llm_bawt.integrations.notify_web_push import PushPicture
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
@@ -238,10 +239,11 @@ class Notifier:
     async def notify(self, bot_id: str, message: str, *, title: str | None = None,
                      urgency: str = "normal", link: str | None = None,
                      dedupe_key: str | None = None, user_id: str | None = None,
-                     requested: bool = False) -> dict:
+                     requested: bool = False, picture: PushPicture | None = None) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
         app's default recipients. ``requested`` is a push the user asked for at
-        this time (a reminder): rate limits don't apply to it."""
+        this time (a reminder): rate limits don't apply to it. ``picture`` is
+        shown by web push only; Home Assistant gets the text."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -288,7 +290,7 @@ class Notifier:
         services = list(settings.services)
         outcomes = await asyncio.gather(
             self.web_push(web_push_body(payload, message=message, bot_id=bot_id, urgency=urgency,
-                                        url=url, user_id=user_id)),
+                                        url=url, user_id=user_id, picture=picture)),
             *(ha(service) for service in services))
         results = {"web_push": outcomes[0], **dict(zip(services, outcomes[1:]))}
         attempted = {k: v for k, v in results.items() if v not in ABSENT}

@@ -29,10 +29,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from mcp.server.mcpserver import Image
+from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media import get_media_store
@@ -46,6 +47,7 @@ from llm_bawt.sessions.private_attachments import bot_is_private
 from llm_bawt.utils.config import Config
 
 from .bot_access_identity import current_turn_id, trusted_caller
+from .notify_tools import push_picture
 from .registry import mcp
 from .tool_access import Access
 
@@ -95,12 +97,25 @@ def _list_in_studio(asset: Any, **made: Any) -> None:
         logger.exception("generate_image: %s is not listed in Studio", asset.id)
 
 
+async def _send_to_phone(bot_id: str | None, line: str, asset_id: str) -> str:
+    """Send the stored picture as a notification. Never costs the caller the picture."""
+    if not bot_id:
+        return "not sent (only a bot in its own turn can)"
+    try:
+        has_portrait = await asyncio.to_thread(portrait_store().exists, bot_id)
+        return await push_picture(bot_id, line, asset_id, sender_has_portrait=has_portrait)
+    except Exception:
+        logger.exception("generate_image: %s was not sent to the phone", asset_id)
+        return "not sent (the notification failed)"
+
+
 @mcp.tool(
     name="generate_image",
     access=Access.NOT_HISTORY,
     description=(
         "Generate or edit an image; provider: grok|openai, or omit for the first with a key. "
         "reference_asset_id reuses an image; use_my_portrait makes a selfie. "
+        "phone_text also sends it to the user's phone like a picture text, with that short line. "
         "Returns the image and asset_id."
     ),
     structured_output=False,
@@ -114,6 +129,7 @@ async def generate_image(
     resolution: str | None = None,
     user_id: str | None = None,
     use_my_portrait: bool = False,
+    phone_text: Annotated[str | None, Field(max_length=300)] = None,
 ) -> list:
     """Generate an image with the requested provider (``grok`` or ``openai``).
 
@@ -138,6 +154,9 @@ async def generate_image(
         resolution: Provider-supported resolution; provider default if omitted.
         user_id: Owner scope for the stored asset; defaults to the user this turn serves.
         use_my_portrait: Start from your own portrait; can't be combined with reference_asset_id.
+        phone_text: Your own short line, to also send the picture to the user's
+            phone; ``info["phone"]`` says whether it went. Quiet hours and
+            notification limits apply.
 
     Returns:
         A list of ``[<image>, <info>]`` where ``<info>`` is a dict containing
@@ -261,6 +280,9 @@ async def generate_image(
             f"with reference_asset_id='{asset.id}' and a prompt describing the change."
         ),
     }
+
+    if phone_text and phone_text.strip():
+        info["phone"] = await _send_to_phone(bot_id, phone_text.strip(), asset.id)
 
     # 5) Return [image, info]: the Image block is what the model sees (and what
     #    the bridge persists for the chat thumbnail); the dict carries the

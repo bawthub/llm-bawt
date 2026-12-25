@@ -25,6 +25,7 @@ from llm_bawt.integrations import notify as notify_module
 from llm_bawt.integrations import notify_bell
 from llm_bawt.integrations.notify import Notifier
 from llm_bawt.integrations.notify_store import NotifyStore
+from llm_bawt.integrations.notify_web_push import PushPicture
 from llm_bawt.utils.config import Config
 from .bot_access_identity import signed_caller
 from .registry import mcp
@@ -153,6 +154,50 @@ async def notify_user(
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id,
                        message=message, title=title, urgency=urgency, link=link)
     return receipt
+
+
+def _reply_link(store: NotifyStore, bot_id: str, user_id: str) -> str:
+    """This bot's chat at the reply the calling turn is writing, whose id is already set."""
+    from urllib.parse import quote
+
+    from sqlalchemy import text
+
+    from .bot_access_identity import current_turn_id
+
+    chat = f"/chat/{quote(bot_id, safe='')}"
+    turn_id = current_turn_id(bot_id, user_id)
+    if not turn_id:
+        return chat
+    with store.engine.connect() as conn:
+        message_id = conn.execute(text("SELECT assistant_message_id FROM turn_logs WHERE id = :turn"),
+                                  {"turn": turn_id}).scalar()
+    return f"{chat}?message={quote(message_id, safe='')}" if message_id else chat
+
+
+async def push_picture(bot_id: str, message: str, asset_id: str, *,
+                       sender_has_portrait: bool) -> str:
+    """Push a picture this bot just made, like a picture text (TASK-4260).
+
+    Same quiet hours, limits, audit row and bell entry as ``notify_user``.
+    Returns what happened, in words the bot can act on.
+    """
+    config = Config()
+    store = await asyncio.to_thread(_store, config)
+    refusal, caller = await asyncio.to_thread(_check, bot_id)
+    if not refusal and await asyncio.to_thread(_is_reminder, store, bot_id, caller.user_id):
+        refusal = "suppressed:reminder"
+    if refusal:
+        await asyncio.to_thread(store.record, bot_id, "normal", message, None, refusal)
+        return f"not sent ({refusal})"
+    link = await asyncio.to_thread(_reply_link, store, bot_id, caller.user_id)
+    async with _http() as http:
+        receipt = await Notifier(config, store, http).notify(
+            bot_id, message, link=link, user_id=caller.user_id,
+            picture=PushPicture(asset_id, sender_has_portrait))
+    await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id, message=message,
+                       title=None, urgency="normal", link=link)
+    result = receipt["result"]
+    return "sent" if notify_bell.delivered(result) else f"not sent ({result})"
 
 
 NotificationKind = Literal["bot_reply", "push", "approval", "agent_task", "alert", "other"]

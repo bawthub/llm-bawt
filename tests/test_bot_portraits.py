@@ -162,6 +162,23 @@ def test_a_picture_is_listed_in_studio_and_never_lost_to_that(studio):
     assert _make()[1]["asset_id"] == ASSET
 
 
+def test_a_picture_goes_to_the_phone_only_when_the_bot_says_so(studio, store, monkeypatch):
+    store.save("pixel", picture())
+    push = AsyncMock(return_value="sent")
+    monkeypatch.setattr(tools, "push_picture", push)
+    assert "phone" not in _make(use_my_portrait=True)[1]
+    assert "phone" not in _make(use_my_portrait=True, phone_text="  ")[1]
+    push.assert_not_called()
+    assert _make(use_my_portrait=True, phone_text=" look! ")[1]["phone"] == "sent"
+    push.assert_awaited_once_with("pixel", "look!", ASSET, sender_has_portrait=True)
+    # The picture is kept whatever happens to the notification.
+    push.side_effect = RuntimeError("push down")
+    made = _make(phone_text="look!")[1]
+    assert made["asset_id"] == ASSET and made["phone"].startswith("not sent")
+    studio.bot = None
+    assert _make(phone_text="look!")[1]["phone"].startswith("not sent")
+
+
 @pytest.mark.parametrize("bot, args, reason", [
     ("pixel", {"use_my_portrait": True}, "no portrait yet"),
     (None, {"use_my_portrait": True}, "own turn"),

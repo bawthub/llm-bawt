@@ -604,3 +604,59 @@ async def test_notify_user_sends_web_push_to_the_callers_user(tool, rig, store):
     receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="hi")
     assert receipt["result"] == "sent"
     assert rig.web_push_bodies[0]["userId"] == "fixture-user"
+
+
+# --- a picture text (TASK-4260) ---------------------------------------------
+
+PICTURE = "ma_" + "1" * 26
+
+
+@pytest.fixture
+def replying(tool, rig, store, monkeypatch):
+    """A turn that is writing the reply ``reply-1``, on a phone with web push on."""
+    from sqlalchemy import text
+    with store.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS turn_logs (id TEXT, assistant_message_id TEXT)"))
+        conn.execute(text("INSERT INTO turn_logs (id, assistant_message_id) VALUES ('turn-1', 'reply-1')"))
+    monkeypatch.setattr(bot_access_identity, "current_turn_id", lambda bot_id, user_id: "turn-1")
+    monkeypatch.setattr(notify_tools, "_is_reminder", lambda *args: False)
+    tool.caller = signed("fixture-bot")
+    rig.setting, rig.web_push_result = {}, "sent"
+    return tool
+
+
+async def push_picture(**kwargs):
+    return await notify_tools.push_picture("fixture-bot", "wish you were here", PICTURE,
+                                           **{"sender_has_portrait": True, **kwargs})
+
+
+@pytest.mark.anyio
+async def test_a_picture_is_pushed_from_the_bot_and_opens_its_reply(replying, rig):
+    assert await push_picture() == "sent"
+    link = "/chat/fixture-bot?message=reply-1"
+    assert rig.web_push_bodies == [{
+        "userId": "fixture-user", "botId": "fixture-bot", "title": "Name-fixture-bot",
+        "body": "wish you were here", "url": link, "tag": f"bawthub-{PICTURE}", "urgency": "normal",
+        "image": f"/api/chat/uploads/{PICTURE}/preview",
+        "icon": "/api/llm/profiles/bot/fixture-bot/portrait"}]
+    (bell,) = bell_bodies(replying)
+    assert (bell["message"], bell["link"]) == ("wish you were here", link)
+
+
+@pytest.mark.anyio
+async def test_a_picture_from_a_bot_without_a_portrait_names_no_sender_picture(replying, rig):
+    await push_picture(sender_has_portrait=False)
+    assert "icon" not in rig.web_push_bodies[0]
+
+
+@pytest.mark.anyio
+async def test_quiet_hours_reminders_and_a_missing_caller_hold_a_picture(replying, rig, monkeypatch):
+    rig.setting = {"quiet_hours": {"start": "00:00", "end": "23:59", "timezone": "UTC"}}
+    monkeypatch.setattr(notify.QuietHours, "active", lambda self, now: True)
+    assert await push_picture() == "not sent (suppressed:quiet_hours)"
+    rig.setting = {}
+    monkeypatch.setattr(notify_tools, "_is_reminder", lambda *args: True)
+    assert await push_picture() == "not sent (suppressed:reminder)"
+    replying.caller = None
+    assert await push_picture() == "not sent (refused:caller_unverified)"
+    assert rig.web_push_bodies == [] and bell_bodies(replying) == []

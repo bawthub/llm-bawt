@@ -15,6 +15,8 @@ Logs carry an HTTP status or error type, never the pushed text.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
+from urllib.parse import quote
 
 import httpx
 
@@ -28,13 +30,31 @@ SEND_PATH = "/internal/web-push/send"
 SEND_TIMEOUT = httpx.Timeout(5.0, read=15.0)
 
 
+@dataclass(frozen=True)
+class PushPicture:
+    """A stored picture sent like a picture text (TASK-4260).
+
+    A push carries app paths, never the bytes: the device loads them with the
+    user's own sign-in, and shows the text alone when it can't.
+    """
+    asset_id: str
+    sender_has_portrait: bool = False
+
+
 def web_push_body(payload: dict, *, message: str, bot_id: str, urgency: str, url: str | None,
-                  user_id: str | None) -> dict:
+                  user_id: str | None, picture: PushPicture | None = None) -> dict:
     """The internal route's body. Tapping opens the link, else the bot's chat."""
-    return {"userId": user_id, "botId": bot_id, "title": payload["title"],
+    body = {"userId": user_id, "botId": bot_id, "title": payload["title"],
             "body": payload["message"],
             "url": bell_link(url) or f"/chat/{bot_id}", "tag": f"bawthub-{bot_id}",
             "urgency": urgency}
+    if picture:
+        # Its own tag: the next push from this bot doesn't wipe an unseen picture.
+        body |= {"tag": f"bawthub-{picture.asset_id}",
+                 "image": f"/api/chat/uploads/{picture.asset_id}/preview"}
+        if picture.sender_has_portrait:
+            body["icon"] = f"/api/llm/profiles/bot/{quote(bot_id, safe='')}/portrait"
+    return body
 
 
 def channel_result(reply: dict) -> str:
