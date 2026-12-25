@@ -21,6 +21,7 @@ from agent_bridge import bridge_token
 
 # Shared with the codex bridge's seed acknowledgement (TASK-1579).
 from agent_bridge.continuity import fmt_tokens as _fmt_tokens  # noqa: F401
+from agent_bridge.private_home import claude_transcripts
 
 from .broker_http import broker_get
 
@@ -135,13 +136,11 @@ def _pick_iteration_usage(
 
 
 def _session_transcript_path(session_id: str | None) -> Path | None:
-    """Locate the CLI's on-disk ``<session_id>.jsonl`` under ``~/.claude/projects/``."""
+    """The CLI's on-disk ``<session_id>.jsonl``, in the normal or a private home."""
     if not session_id:
         return None
     base = Path.home() / ".claude" / "projects"
-    matches = list(base.glob(f"*/{session_id}.jsonl")) or list(
-        base.glob(f"**/{session_id}.jsonl")
-    )
+    matches = list(base.glob(f"*/{session_id}.jsonl")) or claude_transcripts(session_id)
     return matches[0] if matches else None
 
 

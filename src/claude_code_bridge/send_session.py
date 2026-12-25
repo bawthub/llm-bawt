@@ -6,6 +6,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from agent_bridge.private_home import session_home
+
 from .send_request import SendRequest
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -79,6 +81,7 @@ class TurnSession:
             req.bot_slug, model, injected=req.inject_messages,
             thread_session_id=req.thread_session_id,
             framing=req.inject_seed_framing,
+            private_home=session_home("claude", req.bot_slug, req.private_session),
         )
         if seed and seed.get("seeded"):
             self.resume_id = seed["session_id"]
