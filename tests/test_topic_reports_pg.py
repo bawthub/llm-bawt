@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.service import topic_report_notice
+from llm_bawt.service import first_run, topic_report_notice
 from llm_bawt.service.jobs import topic_reports as job
 from llm_bawt.topic_reports import sources, store
 from llm_bawt.topic_reports.sources import Story
@@ -92,6 +92,46 @@ def test_the_first_report_is_written_and_the_app_says_hello(env, monkeypatch):
     assert hello.endswith(f"\n\nWant me to, {(BOT, USER)}?")
     assert env.events[-1][1]["content"] == hello
     assert run(env) is None  # nothing due until the next slot
+
+
+def test_someone_who_wrote_first_gets_the_offer_once_under_the_first_report(env, monkeypatch):
+    offer = first_run.OFFERS["computer"]
+    monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
+    with env.engine.begin() as conn:
+        job.post_message(conn, bot_id=BOT, session_id="s", content="An ordinary reply")
+    env.answer = ONE
+    run(env)
+    due(env)
+    run(env)
+    _, report, later = chat(env)
+    assert report.startswith("**") and report.endswith(f"\n\n{offer}")
+    assert offer not in later
+
+
+def test_a_recovered_first_report_keeps_the_offer(env, monkeypatch):
+    offer = first_run.OFFERS["computer"]
+    monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
+    env.down = True
+    run(env)
+    env.down, env.answer = False, ONE
+    due(env)
+    run(env)
+    (hello,) = chat(env)
+    assert "report is ready" in hello and hello.endswith(offer)
+
+
+def test_an_offer_they_moved_on_from_is_not_repeated_by_the_recovered_report(env, monkeypatch):
+    offer = first_run.OFFERS["computer"]
+    monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
+    env.down = True
+    run(env)
+    with env.engine.begin() as conn:
+        session = conn.execute(text("SELECT session_id FROM messages WHERE bot_id = :b"), {"b": BOT}).scalar_one()
+        job.post_message(conn, bot_id=BOT, session_id=session, content="An ordinary reply")
+    env.down, env.answer = False, ONE
+    due(env)
+    run(env)
+    assert [offer in said for said in chat(env)] == [True, False, False]
 
 
 def test_a_reported_story_never_comes_back_and_a_quiet_day_costs_no_model_call(env):
@@ -216,8 +256,8 @@ def test_the_bots_next_turn_sees_the_report_until_it_answers(env, monkeypatch):
         session = conn.execute(text("SELECT session_id FROM messages WHERE bot_id = :b"), {"b": BOT}).scalar_one()
 
     def seen(prompt="hello"):
-        return topic_report_notice.add_topic_reports([], env.engine, bot_id=BOT, user_id=USER,
-                                                     session_id=session, user_prompt=prompt)
+        return topic_report_notice.add_app_messages([], env.engine, bot_id=BOT, user_id=USER,
+                                                    session_id=session, user_prompt=prompt)
 
     assert seen("/compact") == []
     assert "Your first space report is ready" in seen()[0]

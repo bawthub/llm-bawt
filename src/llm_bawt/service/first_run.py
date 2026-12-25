@@ -117,17 +117,37 @@ OFFERS = {
 def offer(config, bot_id: str, user_id: str) -> str | None:
     """The job the coordinator's hello ends by offering. Nothing starts until the person says yes.
 
-    Null for any other bot or person than the two setup introduced.
+    Null for any other bot or person than the two setup introduced, and after their first week.
     """
     from ..utils.db import get_shared_engine
 
-    chosen = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
-    if not isinstance(chosen, dict) or (chosen.get("bot_id"), chosen.get("user_id")) != (bot_id, user_id):
+    if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
         return None
     with get_shared_engine(config).connect() as conn:
         if runs_locally(conn, bot_id):
             return OFFERS["faster"]
     return OFFERS["graphics" if install_facts(config).get("graphics_usable") else "computer"]
+
+
+def offer_in(message: str) -> str | None:
+    """The offer a chat message ends with."""
+    return next((line for line in OFFERS.values() if message.endswith(line)), None)
+
+
+def offered(conn, bot_id: str, *, besides: str = "") -> bool:
+    """Whether the bot ever made its offer, not counting the message ``besides``."""
+    return conn.execute(text(
+        "SELECT 1 FROM messages WHERE bot_id = :bot AND role = 'assistant' AND id <> :besides"
+        " AND content LIKE ANY(:endings) LIMIT 1"),
+        {"bot": sanitize_table_name(bot_id), "besides": besides,
+         "endings": [f"%{line}" for line in OFFERS.values()]}).first() is not None
+
+
+def in_first_week(settings, bot_id: str, user_id: str) -> bool:
+    """Whether setup introduced this bot and person to each other in the last week."""
+    chosen = settings.get_value("global", "*", SETTING_KEY)
+    return (isinstance(chosen, dict) and (chosen.get("bot_id"), chosen.get("user_id")) == (bot_id, user_id)
+            and datetime.now(UTC) - datetime.fromisoformat(chosen["at"]) <= WEEK)
 
 
 def runs_locally(conn, bot_id: str) -> bool:
@@ -186,16 +206,11 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
     """The first week's guidance, for the bot and person setup introduced to each other."""
     try:
         settings = get_runtime_settings_store(config)
-        if settings.engine is None:
-            return None
-        chosen = settings.get_value("global", "*", SETTING_KEY)
-        if (not isinstance(chosen, dict) or chosen.get("bot_id") != bot_id or chosen.get("user_id") != user_id
-                or datetime.now(UTC) - datetime.fromisoformat(chosen["at"]) > WEEK):
+        if settings.engine is None or not in_first_week(settings, bot_id, user_id):
             return None
         voice = settings.get_value("global", "*", "tenant.voice_enabled") is True
         return prompt_text(WEEK_PROMPT_KEY, bot_id, {
             "facts": _facts_lines(install_facts(config)),
-            "offer": offer(config, bot_id, user_id) or "",
             "voice": ("Voice is on here, so the phone button calls you and they can talk instead."
                       if voice else "Voice is off here, so don't mention it."),
         }, config=config)

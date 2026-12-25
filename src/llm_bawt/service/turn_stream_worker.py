@@ -233,9 +233,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             )
             messages = scheduled_notices.apply(messages)
             if is_agent_backend:
-                from .topic_report_notice import add_topic_reports
+                from .topic_report_notice import add_app_messages
 
-                messages = add_topic_reports(
+                messages = add_app_messages(
                     messages, svc._turn_log_store.engine, bot_id=bot_id, user_id=user_id,
                     session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
 

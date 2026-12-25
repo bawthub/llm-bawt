@@ -75,11 +75,12 @@ def _still_last(conn, bot_id: str, message_id: str | None) -> bool:
 
 
 def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[str, Any]:
-    """Put the report in the user's chat. ``words(first)`` writes it."""
+    """Put the report in the user's chat. ``words(first, own)`` writes it; ``own`` is the message it replaces."""
     partition, replace = sanitize_table_name(bot_id), _still_last(conn, bot_id, report["message_id"])
+    own = report["message_id"] if replace else ""
     first = conn.execute(text("SELECT 1 FROM messages WHERE bot_id = :bot AND id <> :own LIMIT 1"),
-                         {"bot": partition, "own": report["message_id"] if replace else ""}).first() is None
-    content = words(first)
+                         {"bot": partition, "own": own}).first() is None
+    content = words(first, own)
     if replace:
         conn.execute(text("UPDATE messages SET content = :content WHERE bot_id = :bot AND id = :id"),
                      {"content": content, "bot": partition, "id": report["message_id"]})
@@ -124,6 +125,7 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
     from ...bots import BotManager
     from ...memory.postgresql_short_term import PostgreSQLShortTermManager
     from ...utils.db import get_shared_engine
+    from .. import first_run
 
     engine = get_shared_engine(service.config)
     with engine.begin() as conn:
@@ -148,10 +150,14 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
                 return None
             # Paused or stopped meanwhile: the page has the report, the chat stays quiet.
             if current["state"] == "on" and not (status == "no_sources" and report["message_id"]):
-                def words(first: bool) -> str:
+                def words(first: bool, own: str) -> str:
+                    # Someone who wrote before the first report still gets the offer, once.
+                    offer = (None if first_run.offered(conn, bot_id, besides=own)
+                             else first_run.offer(service.config, bot_id, user_id))
                     if first:
-                        return _hello(service.config, current, report, bot.name, status, now)
-                    return _words(conn, current, report, status, items, missing, answered, now)
+                        return _hello(current, report, bot.name, status, now, offer)
+                    said = _words(conn, current, report, status, items, missing, answered, now)
+                    return f"{said}\n\n{offer}" if offer else said
 
                 message = _post(conn, bot_id=bot_id, session_id=session_id, report=report, words=words)
         publish(engine, bot_id, user_id, message)
@@ -162,13 +168,10 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
         raise
 
 
-def _hello(config, watch, report, bot_name, status, now) -> str:
+def _hello(watch, report, bot_name, status, now, offer) -> str:
     """The bot's first message ever, about its first report."""
-    from .. import first_run
-
     return writer.hello(name=bot_name, topic=sources.TOPICS[report["topic"]], status=status,
-                        next_at=writer.when(watch["due_at"], watch["timezone"], now),
-                        offer=first_run.offer(config, watch["bot_id"], watch["user_id"]))
+                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer)
 
 
 def _words(conn, watch, report, status, items, missing, answered, now) -> str:

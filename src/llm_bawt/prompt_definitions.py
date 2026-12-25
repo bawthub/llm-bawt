@@ -1181,10 +1181,20 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_week",
         title="Setup: First Week",
         category="setup",
-        required_vars=("facts", "offer", "voice"),
+        required_vars=("facts", "voice"),
         metadata={"notes": (
             "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
-            "facts is what the installer's own check recorded; offer is how the hello ended (TASK-4077)."
+            "facts is what the installer's own check recorded."
+        )},
+    ),
+    "setup.first_offer": PromptDefinition(
+        key="setup.first_offer",
+        title="Setup: First Offer",
+        category="setup",
+        required_vars=("offer",),
+        metadata={"notes": (
+            "Added to the user's first message after the app's hello offered a job, in that chat only "
+            "(TASK-4077). offer is how the hello ended."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

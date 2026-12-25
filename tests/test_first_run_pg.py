@@ -10,8 +10,12 @@ from sqlalchemy import text
 
 from llm_bawt import computer_access
 from llm_bawt.memory.postgresql import ensure_bot_partitions
+from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
+from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import first_run
+from llm_bawt.service.jobs.topic_reports import post_message
+from llm_bawt.service.topic_report_notice import add_app_messages
 from llm_bawt.topic_reports import store
 from llm_bawt.user_time_zone import user_time_zone
 from llm_bawt.utils.db import get_shared_engine
@@ -33,8 +37,29 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
     monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda config: settings)
     ran = []
     monkeypatch.setattr("llm_bawt.service.jobs.topic_reports.run_soon", lambda *args: ran.append(args[1:]))
-    return SimpleNamespace(engine=engine, config=private_app_pg, settings=settings, ran=ran,
-                           service=SimpleNamespace(config=private_app_pg))
+
+    def session():
+        return PostgreSQLShortTermManager(
+            private_app_pg, BOT, USER, provision_schema=False).get_or_create_active_session()
+
+    def say(session_id, content, role="assistant"):
+        with engine.begin() as conn:
+            row = post_message(conn, bot_id=BOT, session_id=session_id, content=content)
+            conn.execute(text("UPDATE messages SET role = :role WHERE id = :id"), {"role": role, "id": row["id"]})
+
+    def told(session_id):
+        """What the bot is told with the user's next message."""
+        (message,) = add_app_messages([Message(role="user", content="yes")], engine, bot_id=BOT, user_id=USER,
+                                      session_id=session_id, user_prompt="yes")
+        return message.content.removeprefix("yes").strip() or None
+
+    def age(by):
+        chosen = settings.get_value("global", "*", first_run.SETTING_KEY)
+        settings.set_value("global", "*", first_run.SETTING_KEY,
+                           {**chosen, "at": (datetime.now(UTC) - by).isoformat()})
+
+    return SimpleNamespace(engine=engine, config=private_app_pg, settings=settings, ran=ran, session=session,
+                           say=say, told=told, age=age, service=SimpleNamespace(config=private_app_pg))
 
 
 def chat(env):
@@ -66,8 +91,14 @@ def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch
     (hello,) = chat(env)
     # Its own last paragraph, so "yes" can only mean that.
     assert hello.split("\n\n")[-1] == first_run.OFFERS[kind]
-    # The bot has to know what "yes" is about.
-    assert first_run.OFFERS[kind] in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    # The bot has to know what "yes" is about, until it has answered and in that chat only.
+    session = env.session()
+    assert f'"{first_run.OFFERS[kind]}"' in env.told(session)
+    assert env.told("another-chat") is None
+    # The week's guidance is there from the first turn, offered or not, so it can't claim an offer.
+    assert first_run.OFFERS[kind] not in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    env.say(session, "The reply to whatever they wrote")
+    assert env.told(session) is None
     assert first_run.view(env.config)["started"]["topic"] is None
 
 
@@ -78,6 +109,15 @@ def test_the_offer_is_only_for_the_two_setup_introduced(env):
     assert first_run.offer(env.config, BOT, USER) == first_run.OFFERS["computer"]
     assert first_run.offer(env.config, "other", USER) is None
     assert first_run.offer(env.config, BOT, "alex") is None
+    env.age(timedelta(days=8))
+    assert first_run.offer(env.config, BOT, USER) is None
+
+
+def test_someone_who_wrote_before_the_hello_is_told_of_no_offer(env):
+    session = env.session()
+    env.say(session, "Rain tomorrow", role="user")
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    assert chat(env) == ["Rain tomorrow"] and env.told(session) is None
 
 
 def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_facts(env):
@@ -88,9 +128,7 @@ def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_fa
     assert "- System: Linux" in said and "- Memory (GB): 16" in said and "Voice is off here" in said
     assert first_run.week_prompt(env.config, bot_id="other", user_id=USER) is None
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id="alex") is None
-    chosen = env.settings.get_value("global", "*", first_run.SETTING_KEY)
-    env.settings.set_value("global", "*", first_run.SETTING_KEY,
-                           {**chosen, "at": (datetime.now(UTC) - timedelta(days=8)).isoformat()})
+    env.age(timedelta(days=8))
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id=USER) is None
 
 
