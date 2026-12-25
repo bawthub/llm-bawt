@@ -13,6 +13,10 @@ are copied, so the source stays untouched) or inline ``content`` with a
 is kept, an open viewer reloads it live, and no new bell entry is made. An artifact in the user's Trash or deleted
 forever is refused with an error; the bot sends a new one instead.
 
+A private session leaves nothing behind, and the Playground keeps everything,
+so a send or revision from one is refused unless the user asked to keep that
+artifact (``keep=true``, TASK-4167).
+
 ``playground_read`` (TASK-3948) lists the user's artifacts and returns one's
 text, or the picture itself (TASK-3956). It never changes anything, the read
 mark included. Artifacts sent or last revised by a private bot exist only for
@@ -46,10 +50,16 @@ from llm_bawt.task_refs import task_ref
 from .bot_access_identity import signed_caller
 from .registry import mcp
 from .tool_access import Access
+from .turn_user import current_private_session
 
 MAX_TITLE = 200
 MAX_NOTE = 300
 MAX_ID = 64
+
+_PRIVATE_REFUSED = (
+    "This chat is private and the Playground would keep this after it ends. Put it in your "
+    "reply instead, or pass keep=true if the user asked you to keep this one."
+)
 
 _REVISE_REFUSALS = {
     "not_found": "replaces: no artifact with that id for this user",
@@ -127,6 +137,7 @@ async def playground_send(
     format: Literal["html", "markdown", "text"] | None = None,
     replaces: str | None = None,
     task_id: str | None = None,
+    keep: bool = False,
 ) -> dict:
     """Send the user an artifact; it shows as a card in this chat and in their Playground.
 
@@ -144,6 +155,9 @@ async def playground_send(
 
     Pass ``task_id`` (``TASK-N``) when the artifact belongs to a card; it
     defaults to this turn's linked card on a new send. The user's replies then name it.
+
+    From a private chat this is refused unless ``keep`` is true, which is only
+    for something the user asked to keep after the chat ends.
 
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
@@ -173,6 +187,8 @@ async def playground_send(
         caller = signed_caller(bot_id)
     except BotAccessError as error:
         return {"error": error.code}
+    if not keep and await asyncio.to_thread(current_private_session):
+        return {"error": _PRIVATE_REFUSED}
     task, task_error = await _task(task_id, revising=bool(replaces))
     if task_error:
         return {"error": task_error}

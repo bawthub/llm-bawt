@@ -418,6 +418,19 @@ def test_tool_sends_inline_for_the_signed_caller(tool, pg, monkeypatch):
     assert pg.store.get(result["id"], USER)["sender_bot_id"] == "vex"
 
 
+def test_a_private_chat_sends_only_what_the_user_asked_to_keep(tool, pg, monkeypatch):
+    """TASK-4167: the Playground outlives the session, for a new artifact and a revision."""
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    kept = _run(bot_id="vex", title="Before", content="old", format="text")
+    monkeypatch.setattr(playground_tools, "current_private_session", lambda: "sess-1")
+    for extra in ({"content": "secret", "format": "text"}, {"asset_id": "ma_1"},
+                  {"content": "secret", "format": "text", "replaces": kept["id"]}):
+        assert "keep=true" in _run(bot_id="vex", title="x", **extra)["error"]
+    assert [row["title"] for row in pg.store.list(USER)] == ["Before"] and tool == [kept["id"]]
+    asked = _run(bot_id="vex", title="Asked", content="keep me", format="text", keep=True)
+    assert asked["status"] == "unopened"
+
+
 @pytest.mark.parametrize("caller,error,expected", [
     (None, False, "caller_unverified"),
     (None, True, "caller_unverified"),
