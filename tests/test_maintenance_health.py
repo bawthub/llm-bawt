@@ -262,7 +262,7 @@ def unconfigured_jobs(monkeypatch):
     monkeypatch.setattr(mh, "_registry", health)
     monkeypatch.setattr("llm_bawt.runtime_settings.resolve_job_model", lambda *_a, **_k: None)
     svc = Service.__new__(Service)
-    svc.config = SimpleNamespace(resolve_summarization_job=dict,
+    svc.config = SimpleNamespace(POSTGRES_PASSWORD="", resolve_summarization_job=dict,
                                  resolve_context_budget=lambda _alias: (0, 0, 1000))
     svc._default_bot = "test-bot"
     svc._llm_bawt_cache = {}
