@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
-from llm_bawt.mcp_server.client import get_memory_client
+from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service import live_voice

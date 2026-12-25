@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..prompt_text import prompt_text
+from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 
 log = logging.getLogger(__name__)
@@ -156,7 +156,7 @@ def call_cost(model: str, seconds: float) -> Decimal | None:
 
 def charge_call(engine, *, call_id: str, model: str, seconds: float, started_at: float) -> Decimal | None:
     """Charge a call's running total; each report replaces the last, so repeats are safe."""
-    from .commit_wake import notify_in_transaction
+    from ..utils.commit_wake import notify_in_transaction
     from .usage.balance import SOURCE_MAINTENANCE, balance_adapter_for_path, charge_ledger_entry
 
     cost = call_cost(model, seconds)
