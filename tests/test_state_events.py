@@ -160,9 +160,9 @@ def test_fanout_rows_publish_deliveries_and_other_rows_do_not(monkeypatch):
         return SimpleNamespace(id="delivery-1", sender_bot_id="unknown", target_bot_id="al", author_entity_type=author,
                                author_entity_id="u", metadata=metadata, status="DELIVERED", user_message_id=None)
 
-    asyncio.run(InterBotDeliveryDispatcher._emit(me, row("user", {"batch_id": "b1"})))
-    asyncio.run(InterBotDeliveryDispatcher._emit(me, row("user", {})))
-    asyncio.run(InterBotDeliveryDispatcher._emit(me, row("bot", {"batch_id": "b2"})))
+    asyncio.run(InterBotDeliveryDispatcher._emit_one(me, row("user", {"batch_id": "b1"})))
+    asyncio.run(InterBotDeliveryDispatcher._emit_one(me, row("user", {})))
+    asyncio.run(InterBotDeliveryDispatcher._emit_one(me, row("bot", {"batch_id": "b2"})))
     assert len(sub.tool_events) == 3
     assert sub.events == [{"_type": "state_changed", "topics": ["deliveries"]}]
 
