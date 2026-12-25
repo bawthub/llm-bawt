@@ -608,7 +608,7 @@ def pin_member_request(conn, turn_id: str, request_id: str, steer_caps: str | No
     row; ``activate_hold`` locks the captured turn rows too, so a bind racing a
     capture is either read by the capture or pins the committed member. Only an
     unpinned member is filled: the roster's pinned request decides (B1). Every
-    gate, live or not (review z-r1): ``never_bound`` is sound only if every bind
+    gate, live or not: ``never_bound`` is sound only if every bind
     pins, and a member of a lost generation may still be carried. The run's
     ``steer_caps`` (TASK-1243) are pinned with its request.
     """
@@ -720,7 +720,7 @@ def carry_forward(conn, *, predecessor: int, gate: GateBlock) -> list[GateMember
     a confirmed exit (B1) may still be running; dropping it on a rebuild would
     let the action kill it. It is carried as ``running``, exit-tracked only.
     Scope governs admission only (``gate_blocks``); the roster governs drain.
-    Carried members are kept regardless of current scope (r2 S3): a bot that
+    Carried members are kept regardless of current scope: a bot that
     left the scope is admitted again, but its old run still sits on the held
     backend and must drain. Over-waiting is bounded by the quiesce timeout. A
     turn the fresh capture already has keeps the fresh row (UNIQUE(gate_id,
@@ -730,7 +730,7 @@ def carry_forward(conn, *, predecessor: int, gate: GateBlock) -> list[GateMember
 
     A carried member takes ``_pinned_request``, the drain's own rule: a second
     guard behind pin-at-bind for a request bound without ``bind_agent_bridge``
-    (test_Z z-r1). Runs in the caller's transaction.
+   . Runs in the caller's transaction.
     """
     undrained = [status.member_id for status in gate_drain_status(conn, predecessor) if not status.drained]
     rows = conn.execute(sa_text(
@@ -764,14 +764,14 @@ def carry_forward(conn, *, predecessor: int, gate: GateBlock) -> list[GateMember
 
 
 def _carry_control_links(conn, *, predecessor: int, gate_id: int) -> None:
-    """Keep a rebuilt run's in-flight control ask (TASK-1431 §3, r2 R1b).
+    """Keep a rebuilt run's in-flight control ask.
 
     A fresh member of the same turn and pinned request, not linked yet,
     inherits its predecessor's link while that row still absorbs, read
     ``FOR SHARE``. This only narrows a race: ``activate_hold`` does not hold
     the producer's ``lock_target``, so a claim can still settle the row dead
     in parallel, and the producer re-links any member whose row is dead
-    (r2 R1a). No turn row is locked.
+   . No turn row is locked.
     """
     from .control_lane import ABSORBING_SQL
 

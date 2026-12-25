@@ -208,7 +208,7 @@ def caller_instruction(engine, job_id: str, bot_id: str | None) -> dict[str, Any
     * ``new_turn``: the terminal receipt arrives as a new turn (TASK-1233 e):
       an approved job's continuation, or a direct job's receipt callback.
     * ``none``: a direct job whose scope covers a caller that had no session to
-      bind a callback to (review r2 N2). Nothing is pushed; it checks
+      bind a callback to. Nothing is pushed; it checks
       ops_job_status in a later turn.
 
     ``None`` for any other state, any other bot, or a caller the job does not

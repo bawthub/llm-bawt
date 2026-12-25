@@ -1,4 +1,4 @@
-# External integration connections (TASK-906)
+# External integration connections
 
 Separate from inference providers. Current catalog: `google-keep`, official
 Workspace Keep API, read/write authorization. No polling, task import, note mutation,

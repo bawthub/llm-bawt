@@ -1,4 +1,4 @@
-# ChatGPT Responses transport (TASK-864, TASK-872, TASK-896)
+# ChatGPT Responses transport
 
 ## Scope
 
@@ -63,7 +63,7 @@ Protocol reference: public `openai/codex`, tag `rust-v0.153.4`:
 
 ### Productive-progress supervision
 
-TASK-872 separates transport activity from model progress. Non-empty reasoning,
+The proxy separates transport activity from model progress. Non-empty reasoning,
 reasoning-summary, text, refusal, and tool-argument deltas are productive. Tool
 output-item creation/completion and terminal success/failure events are also
 productive. Lifecycle frames (`response.created`, `response.in_progress`),
@@ -100,7 +100,7 @@ Status text is transient and never enters persisted assistant content.
 Completed native reasoning (a persisted replayable signature), visible answer
 text, and tool dispatch still make replay unsafe. A stall after any of those
 fails upward as `api_error` without retry. Merely streaming an unsigned thinking
-summary is **not** that commitment barrier (TASK-950). The reasoning-summary
+summary is **not** that commitment barrier. The reasoning-summary
 idle limit remains 90 seconds: it detects absence of observable progress, not
 proof that upstream computation has stopped.
 
@@ -117,8 +117,6 @@ disposition. Cancellation still propagates without retry.
 on ordinary SSE and WS-to-SSE fallback, checks recovery through the real
 Anthropic streaming parser, preserves tool-result history and native reasoning
 scope, and covers exhaustion, cancellation, and every commitment barrier.
-These are hermetic regressions; activation still requires an explicitly
-approved Claude bridge restart.
 
 ## Ownership and bounds
 
@@ -142,51 +140,3 @@ Full history is sent each hop. `previous_response_id`/delta optimization is
 intentionally not used: Claude SDK histories can branch and omit upstream
 reasoning/output items. No cross-turn warm pool, Codex tool namespaces,
 attestation, or claim of complete Codex runtime parity.
-
-## Verification receipts (2026-09-07 ET)
-
-- 147 hermetic tests passed across the new transport suite and existing retry,
-  concurrency, Claude proxy, and passthrough suites. Scoped Ruff and diff checks
-  passed.
-- Isolated live raw transport: Astra produced an `echo_check(value=ping)` tool
-  call at 5.40s; on the reused WS connection the supplied tool result produced
-  `pong` at 8.24s total. Both hops emitted `response.completed`.
-- Isolated live full adapter: Anthropic request -> WS/Lite -> Anthropic tool_use
-  at 3.20s; supplied tool_result -> `pong` / end_turn at 4.95s total. Usage was
-  captured for both hops. No real tool execution or bot session was involved.
-- Raw local smoke logs: `/tmp/task864-smoke.log` and
-  `/tmp/task864-adapter-smoke.log`. Durable summary lives in TASK-864.
-
-The operator activated the client by restarting the Claude bridge at
-2026-09-08T00:54:52Z. A normal bot chat confirmed WebSocket transport, connection
-reuse on the next tool hop, and 98.5% prompt-cache hits on that follow-up.
-
-A live bot turn later exposed a missing bound: request
-`req_f8987b7a0f684e1a9189e0be5c0deae0` completed many WS/Lite tool hops, then a
-reused `response.create` at 2026-09-08T01:34:58Z emitted zero events. The generic
-three-attempt policy could spend 900 seconds on 300-second waits, so the bridge's
-600-second watchdog cancelled it first. The follow-up mitigation adds the
-60-second first-event bound, Lite SSE recovery, Astra's one-retry limit, terminal
-outer-CLI handling at exhaustion, and explicit timeout telemetry. Verification:
-173 proxy/bridge regressions passed; isolated live adapter tool round-trip reached
-`echo_check` at 5.42s and `pong` at 9.47s. This proves the recovery behavior
-hermetically and preserves live protocol compatibility; long-running reliability
-still requires observation after bridge activation. Pre-existing orphaned UI turns
-remain outside this transport scope.
-
-## TASK-872 verification and activation
-
-Hermetic coverage drives silent and endlessly chattering WebSocket/SSE streams,
-successful fallback recovery,
-fallback exhaustion, and stalls after reasoning/text/tool commitment. Bridge and
-frontend tests cover the structured status path and its transient bubble mapping.
-The exact command receipts live in TASK-872.
-
-No services were restarted while implementing TASK-872. The source-mounted
-Claude bridge must reload to activate the backend supervisor for normal chat.
-Only restart
-`claude-code-bridge` with the operator's explicit approval for that run; do not restart
-other services. The frontend changes are compatible with older event producers
-and unknown event consumers ignore the additive event kind. No dependency/image
-rebuild is required. Rollback is a source revert of the TASK-872 changes plus the
-same approved bridge reload; model profiles and credentials are unchanged.

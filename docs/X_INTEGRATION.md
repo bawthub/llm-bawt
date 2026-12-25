@@ -1,4 +1,4 @@
-# X public-post search (TASK-900)
+# X public-post search
 
 ## Connect
 

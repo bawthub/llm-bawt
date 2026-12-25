@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import bindparam, text
 
-# Design §5: a ``steering`` member reports its linked delivery's state. A
+# A ``steering`` member reports its linked delivery's state. A
 # DELIVERED row means the run was asked, not that it stopped: the drain never
 # reads this. Release can cancel a queued row whose current steer is uncertain;
 # keep that uncertainty visible, just as the unchanged producer absorption does.

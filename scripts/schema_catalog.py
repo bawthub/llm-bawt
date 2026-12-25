@@ -3,8 +3,7 @@
 
 Captures never provision schema or execute DDL. Live access is through pgq ONLY;
 test access requires an explicit *_test database and verifies the connection.
-Use a NEW output path per capture/diff. See docs/SCHEMA_CONVERGENCE.md for
-accepted exceptions, private reference bootstrap and migration gates.
+Use a NEW output path per capture/diff.
 """
 
 from __future__ import annotations

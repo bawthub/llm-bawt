@@ -1,4 +1,4 @@
-"""One send path for durable inter-bot deliveries (TASK-1431 design r3 §1).
+"""One send path for durable inter-bot deliveries.
 
 ``DeliverySender`` admits every producer's sends. ``admit`` is the existing
 single-target route, byte-compatible; ``submit`` is a fan-out batch: one
@@ -189,8 +189,8 @@ class DeliveryCreate(_DeliveryFields):
 class BatchDeliveryCreate(_DeliveryFields):
     """``POST /v1/inter-bot-deliveries/batch``. Unknown fields are refused.
 
-    There is deliberately no ``lane``, ``target_run`` or ``control`` field
-    (design r3 §2.3): until service auth exists, no HTTP body may carry them.
+    There is deliberately no ``lane``, ``target_run`` or ``control`` field:
+    until service auth exists, no HTTP body may carry them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -459,7 +459,7 @@ class DeliverySender:
         return await self._admit_one(body, request)
 
     async def submit(self, body: BatchDeliveryCreate, request: Any = None) -> tuple[int, dict[str, Any]]:
-        """A fan-out batch (design r3 §1.2, §1.3)."""
+        """A fan-out batch."""
         body = body.model_copy(update={"metadata": caller_metadata(body.metadata)})
         return await FanoutBatch(self, body, request).run()
 
@@ -487,7 +487,7 @@ class DeliverySender:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
 
     def _refuse_unselectable(self, target: str, sender: str, *, bot_caller: bool) -> None:
-        """A one-bot ``targets`` send obeys the selector rules a fan-out does (r3 §1.1)."""
+        """A one-bot ``targets`` send obeys the selector rules a fan-out does."""
         expansion = self.expand_targets(
             TargetSelector.parse([target]), sender=sender, include_self=True,
             bot_caller=bot_caller,

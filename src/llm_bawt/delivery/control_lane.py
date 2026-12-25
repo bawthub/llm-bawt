@@ -4,14 +4,14 @@ A control row is an ordinary durable delivery with ``lane='control'``. It steers
 one pinned run and nothing else, and it never reserves or starts a turn. A
 quiesce gate holds every normal row of its bot at the claim; a control row is
 the gate owner's own request that the pinned run stop, so the claim takes it
-ahead of the held head (design §2.1). Normal rows never see control rows: they
+ahead of the held head. Normal rows never see control rows: they
 don't head the normal FIFO and don't fence the user-Stop bypass
 (``delivery.preclaim``).
 
 Authority is never stored on the row. At claim (``ControlClaim``) and again at
 the steer grant (``admit_delivery_grant``) the row is admitted only while some
 live gate member links it through ``gate_members.control_delivery_id``, in
-``steering`` state, for the same bot, turn and pinned request (design §3).
+``steering`` state, for the same bot, turn and pinned request.
 
 The pinned run (``metadata_json.control.target_run``) is written once at enqueue
 and never rewritten. Turn rows are only read here, never locked or written.
@@ -54,7 +54,7 @@ GRANT_REFUSED = "control_grant_refused"
 NOT_NEEDED = "not_needed"
 UNCONFIRMED = "unconfirmed"
 
-# Design §3: a control row ``d`` absorbs its run's ask when it is live, or the
+# A control row ``d`` absorbs its run's ask when it is live, or the
 # run has (or may have) been asked: DELIVERED, transport-accepted, a command
 # that started (any generation: a started command is never reopened), or an
 # uncertain outcome for its current generation. Every path that clears an
@@ -110,7 +110,7 @@ def enqueue_control(
     The row is authored by ``system``, steer-only, and waits at the claim like
     any ``hold`` producer. ``lane`` is set in the same transaction, so no claim
     ever sees the row as normal. A duplicate is returned as stored: the
-    producer's link step checks it before linking (design §3 step 4).
+    producer's link step checks it before linking.
     """
     pin = {key: target_run.get(key) for key in TARGET_RUN_KEYS}
     if pin["steer_caps"] is None:
@@ -283,7 +283,7 @@ class ControlClaim:
 
 @dataclass(frozen=True)
 class DeliveryControlGrant:
-    """A control row's claim, carried by its steer (design §2.3). Internal only.
+    """A control row's claim, carried by its steer. Internal only.
 
     No HTTP field can carry one. It authorizes nothing by itself:
     ``check_steer`` re-reads the row and its linking member under

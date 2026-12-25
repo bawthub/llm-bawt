@@ -1,4 +1,4 @@
-# Isolated recall (TASK-1210)
+# Isolated recall
 
 `context_recall` researches history outside the calling agent's transcript and
 returns a compact **extractive evidence packet**, not a narrative answer or raw

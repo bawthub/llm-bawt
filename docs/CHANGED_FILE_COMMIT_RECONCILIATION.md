@@ -1,4 +1,4 @@
-# Changed-file commit reconciliation (TASK-885)
+# Changed-file commit reconciliation
 
 ## Authority
 
@@ -32,19 +32,13 @@ unverified files remain visible. The client no longer consumes the current-turn
 Bash-output hash parser as commit authority. Completion/reconnect/focus invalidates
 the conversation query; all visible turn cards share its evidence.
 
-## Deployment boundary
+## Settings
 
 - App setting: `BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL`, BawtHub's internal listener, default `http://frontend-prod:3002`.
 - BawtHub setting: `CHANGED_FILES_CAPTURE_ROOTS`, colon-separated mount roots;
   defaults to `/home/bridge/dev:~/dev` in
   `frontend/server/routes/changed-file-evidence.ts`. Additional host roots belong
   in that deployment setting, not a personal-home source default.
-- Dev evidence route is available through Hono watch at `http://frontend:3002`.
-- The app must reload the Python changes and reach a Hono instance containing the
-  new internal route before live API reconciliation works. A missing route yields
-  unknown, not committed. This task's implementation did not activate services or
-  change environment configuration. Do not make production depend on optional dev
-  HMR as an automatic fallback.
 
 ## Conservative bounds / limits
 
@@ -62,20 +56,3 @@ the conversation query; all visible turn cards share its evidence.
 - Unmapped capture roots and relative paths without canonical identity fail closed.
 - No durable Git evidence cache: refresh recomputes from current reachable history,
   so resets/history rewrites do not leave stale success records.
-
-## Verification receipt
-
-- Real incident: 11 stored snapshots of one bot from session
-  `5ff520ee-d6fb-41d2-ba68-fff13605a29a`, independently checked against mounted Git.
-  Five frontend files match `4ded2dae3caaa20f63cdb2867062f7c6e570546f`; six backend
-  files match `e507a58a4d4514514cbf7591c2d5320f8a0693a6`. Python reconciliation with
-  the dev evidence service produced zero pending, 11 history files; no DB writes.
-- Backend tests cover request-vs-success, two-repo/two-turn scope, immutable content,
-  later snapshots, unknown service responses and scratch files.
-- Real temporary Git repository tests cover multi-repo commits, partial commit,
-  subsequent edits, discarded content, deletion, rename, empty files, literal
-  paths and unavailable identity/content.
-- Browser-only component replay: `frontend/scripts/verify-changed-file-commits.mjs`.
-  At 1280px and 375px: both groups committed, all 11 historical diff controls,
-  no Commit all for covered scope, unknown/requested scope actionable, no overflow.
-  This is a component replay, not an activated app end-to-end test.

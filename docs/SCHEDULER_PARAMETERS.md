@@ -1,4 +1,4 @@
-# Scheduled job parameters (TASK-1197, TASK-1198)
+# Scheduled job parameters
 
 Maintenance job configuration remains in `scheduled_jobs`. The opt-in
 `JobParameterRegistry` supplies validated models and JSON Schema metadata;

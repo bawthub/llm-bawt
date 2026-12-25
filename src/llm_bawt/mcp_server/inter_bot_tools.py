@@ -372,7 +372,7 @@ async def _enqueue_durable(
 async def _send_fanout(
     targets: Any, mode: SendMode, common: dict[str, Any], *, separate: bool,
 ) -> dict:
-    """One batch to every bot ``targets`` selects (TASK-1431 design r3 §7).
+    """One batch to every bot ``targets`` selects.
 
     In an awaited inbound turn the waiting sender already gets this turn's
     final answer, so it is left out of the batch and reported as skipped.
@@ -615,7 +615,7 @@ async def send_message_to_bot(
             return await _send_fanout(
                 targets, mode, common, separate=bool((separate_message_reason or "").strip()))
         target_bot_id = single
-        # The route applies the selector's target rules to this one bot (r3 §1.1).
+        # The route applies the selector's target rules to this one bot.
         common["from_selector"] = True
     if not (separate_message_reason or "").strip():
         origin_id = await _waited_reply_origin(sender_bot_id, target_bot_id)

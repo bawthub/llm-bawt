@@ -1,4 +1,4 @@
-"""``bots_send_message`` with ``targets``: one call, many bots (TASK-1431 r3 §7).
+"""``bots_send_message`` with ``targets``: one call, many bots.
 
 A ``targets`` that names exactly one explicit bot (not the sender) takes the
 existing single-target path and returns today's flat receipt. Anything else is

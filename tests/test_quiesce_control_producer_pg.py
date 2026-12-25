@@ -271,7 +271,7 @@ def test_a_run_pinned_with_steering_is_asked_on_any_backend(rig, monkeypatch):
     assert claimed.id == control["id"] and len(calls) == 1
 
 
-# --- design §3 tests (e)–(j) -------------------------------------------------
+# --- relinking a finished ask --------------------------------------------------------
 
 
 def test_e_a_lapsed_gate_rebuild_inherits_the_queued_row_and_asks_once(rig, monkeypatch):

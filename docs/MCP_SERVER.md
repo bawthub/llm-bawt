@@ -185,8 +185,8 @@ Text detection (`TASK-N` in prompts) is never authority — quoted, negative,
 and incidental references must not persist a link.
 
 See
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-skills/agent-system/task-conversation-architecture.md)
-for the cross-system diagrams, all 16 verified invariants, and the
+[task-conversation.md](../tenant-skills/llm-bawt/reference/task-conversation.md)
+for the write rules and the
 internal-listener contract on the BawtHub side.
 
 ## Related docs

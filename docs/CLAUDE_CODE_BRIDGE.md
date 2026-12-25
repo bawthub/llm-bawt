@@ -178,7 +178,7 @@ Propagation trail (all in this repo — the bridge is a dumb executor here too):
 The native Codex bridge already supplies the same environment variable through
 `codex_mcp_environment`; its MCP correlation also carries a signed request
 context. See
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-skills/agent-system/task-conversation-architecture.md)
+[task-conversation.md](../tenant-skills/llm-bawt/reference/task-conversation.md)
 for the cross-system diagrams and the internal-listener write contract.
 
 ### Git author attribution (TASK-1280)

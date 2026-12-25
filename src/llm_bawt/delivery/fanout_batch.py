@@ -1,4 +1,4 @@
-"""One fan-out batch: resolve, rate limit, admit per target (TASK-1431 r3 §1.2).
+"""One fan-out batch: resolve, rate limit, admit per target.
 
 Per-target, not all-or-nothing: a refusal for one target (unknown, private,
 gated, …) is reported in ``refused`` and the rest still go. Expansion is read
@@ -46,7 +46,7 @@ class FanoutBatch:
         return Principal.of_author(author or AuthorReference.bot(sender))
 
     def _limits(self, principal: Principal, key: str) -> None:
-        """Bot fan-out limits that need no database (design r3 §1.3)."""
+        """Bot fan-out limits that need no database."""
         body = self._body
         if body.reply_mode == "waited":
             raise DeliveryRefused(status_code=422, detail={

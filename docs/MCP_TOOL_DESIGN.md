@@ -1,4 +1,4 @@
-# BawtHub MCP tool contract (TASK-888)
+# BawtHub MCP tool contract
 
 ## Three levels of detail
 

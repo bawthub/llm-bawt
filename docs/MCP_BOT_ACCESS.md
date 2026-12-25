@@ -1,4 +1,4 @@
-# MCP bot-data access (TASK-1222)
+# MCP bot-data access
 
 The registered callable is the enforcement boundary for ordinary and approved
 MCP execution. An ordinary call also checks before approval processing, so a

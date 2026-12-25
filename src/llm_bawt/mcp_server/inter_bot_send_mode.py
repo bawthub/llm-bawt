@@ -69,7 +69,7 @@ class SendMode:
 
 
 def require_one_recipient(target_bot_id: str | None, targets: Any) -> None:
-    """Exactly one of ``target_bot_id`` or ``targets`` (design r3 §7)."""
+    """Exactly one of ``target_bot_id`` or ``targets``."""
     has_target = bool((target_bot_id or "").strip())
     if has_target == (targets is not None):
         raise SendModeError(

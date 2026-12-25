@@ -1,4 +1,4 @@
-"""Bot fan-out batch identity and rate limit (TASK-1431 design r3 §1.2, §1.3).
+"""Bot fan-out batch identity and rate limit.
 
 A batch is identified by ``metadata_json.batch_id`` on each of its rows. A bot
 sender may start at most ``LIMIT`` new batches per ``WINDOW_MINUTES``; a retry

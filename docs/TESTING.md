@@ -1,10 +1,14 @@
-# Test suites (TASK-1189)
+# Test suites
 
 Use the Make targets below on a Unix runner with Python 3.12+, `uv`, and Docker
 (for PostgreSQL). `make` and CI invoke the same `scripts/test_suite.py` runner.
 It rejects concurrent suites on the same host and exits nonzero on failed
 selection, missing PostgreSQL suites, PostgreSQL/local skips, or a slow unit.
 Do not use `pytest -m ""`: that bypasses the external-target boundary.
+
+Tests never touch the live database. The SQL suites start their own disposable
+PostgreSQL; never point them, or a migration you are trying out, at the database
+your install runs on.
 
 ### Bridge shells and the shared environment
 
@@ -29,7 +33,8 @@ shell interpreter. No dependency installation is performed by the hook.
 | `make test-offline-integration` | Real local HTTP/thread lifecycle and real SDK wire integration, zero skips | Loopback/in-memory transport |
 | `make test-sdk-probe` | Optional installed SDK subprocess against fake localhost upstream, zero skips | Installed SDK CLI; never operational bot/provider |
 | `make test-integration` | Private SQL, then local HTTP/thread tests | Docker + loopback |
-| `make test-all` | **Every offline test exactly once**: unit, SQL, local | Docker + loopback |
+| `make test-all` | **Every offline test exactly once**: unit, SQL, local | Docker + loopback, plus the maintainer's private word list; without that list it stops before any test |
+| `make test-offline` | The same suites without the word-list check and the `host_only` tests: **use this on a fresh clone** | Docker + loopback |
 | `make test-cov` | Hermetic coverage (not a latency gate) | Python only |
 | `make test-profile` | Detailed hermetic setup/call/teardown timings | Python only |
 | `make test-target NODES=tests/test_file.py::test_name` | Explicit offline target, no skips | Relevant private fixtures |

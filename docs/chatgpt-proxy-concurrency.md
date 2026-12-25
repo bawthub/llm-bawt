@@ -58,20 +58,3 @@ If production data later proves account saturation, add a configurable
 provider/account semaphore at the observability boundary, report its actual
 queue wait, and leave the default unlimited until a measured safe limit is
 known. Do not add a bridge-global lock.
-
-## Controlled live smoke
-
-After review, restart only the Claude Code bridge (explicit operator approval
-required) so it imports the changed proxy modules. Then run two distinct bots'
-threads plus one `/new` turn and verify:
-
-- same-thread logs retain `session_hash` across tool loops/resume;
-- the two bots' hashes differ;
-- `/new` produces a new hash;
-- overlapping streams show `active_provider` above one;
-- `setup_ms`, `upstream_ttfb_ms`, and `stream_ms` are independently populated;
-- repeated tool-loop calls show high `cache_hit` after the opening call;
-- broker-fetch log volume is far below proxy-start volume.
-
-No live smoke should be run from an in-flight bridge-hosted agent turn: the
-required bridge restart terminates that turn.
