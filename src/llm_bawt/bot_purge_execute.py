@@ -2,17 +2,18 @@
 
 The caller confirms the ``manifest_digest`` of a ``purge-preview`` for the same
 slug and action. Inside one PostgreSQL REPEATABLE READ transaction this module
-fences profile/tag/prompt writers, recomputes the preview, refuses a changed
-digest, refuses protected or active bots, then deletes exactly the rows the
-recomputed preview selected (plus the profile and its tag rows for the combined
-action) and commits once. Any refusal or database error rolls everything back:
-there is never a partial profile delete.
+recomputes the preview, refuses a changed digest, refuses protected or active
+bots, then deletes exactly the rows the recomputed preview selected (plus the
+profile and its tag rows for the combined action) and commits once. Any refusal
+or database error rolls everything back: there is never a partial profile delete.
 
-Turn and delivery admission for the bot is fenced for the whole purge by its
-admission lock, taken before the snapshot. Limits, stated rather than hidden:
-other message/memory writers are not table-locked
-(that would stall every bot). A row a writer commits after the snapshot is not
-seen by the DELETE and survives; for a deleted profile it becomes orphan
+Nothing here locks a shared table, because a purge takes seconds and that would
+stall every bot (TASK-4185). The bot's own advisory locks, taken before the
+snapshot, fence its turn and delivery admission, creation and tag writes; its
+profile and schedule rows are locked by row. A row changed after the snapshot
+fails the purge with a serialization error, which is retried from the start.
+Limits, stated rather than hidden: a row a writer inserts after the snapshot is
+not seen by the DELETE and survives; for a deleted profile it becomes orphan
 storage that System → Clean up orphans covers. Stores outside local PostgreSQL
 are reported ``unknown`` and are untouched.
 """
@@ -32,8 +33,16 @@ from .utils.bot_partition import lock_bot_storage, sanitize_table_name
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 LOCK_TIMEOUT = "3s"
-ADMISSION_WAIT_SECONDS = 3.0
-_ADMISSION_POLL_SECONDS = 0.05
+FENCE_WAIT_SECONDS = 3.0
+_FENCE_POLL_SECONDS = 0.05
+SNAPSHOT_ATTEMPTS = 3
+# Dropping a partition locks the shared ``messages`` table, and every bot queues
+# behind that wait. So wait briefly, let them through, and try again.
+DROP_LOCK_TIMEOUT = "150ms"
+DROP_ATTEMPTS = 10
+_DROP_RETRY_SECONDS = 0.3
+# Another transaction changed a row this purge selected, or the two deadlocked.
+_RETRYABLE = frozenset({"40001", "40P01"})
 
 
 class PurgeRefused(RuntimeError):
@@ -106,8 +115,8 @@ def drop_empty_partitions(engine, slug: str) -> list[str]:
 
     Runs after the purge commits, in its own short transaction: a live bot (a
     profile exists, or any row is left) keeps its partitions, and a lock that
-    can't be had quickly leaves them in place for the next purge. Returns the
-    dropped table names.
+    can't be had in ``DROP_ATTEMPTS`` short tries leaves them in place for the
+    next purge. Returns the dropped table names.
 
     Partitions are named by the sanitized storage ID, which other slugs can
     share (``a-b`` and ``ab``). Under the storage lock bot creation takes, any
@@ -115,33 +124,42 @@ def drop_empty_partitions(engine, slug: str) -> list[str]:
     is locked exclusively before its emptiness check, so no write can land
     between the check and the DROP (TASK-3327).
     """
+    for attempt in range(1, DROP_ATTEMPTS + 1):
+        try:
+            dropped = _drop_empty_partitions_once(engine, slug)
+            break
+        except SQLAlchemyError as exc:
+            busy = getattr(getattr(exc, "orig", None), "pgcode", None) in _RETRYABLE | {"55P03"}
+            if not busy or attempt == DROP_ATTEMPTS:
+                return []
+            time.sleep(_DROP_RETRY_SECONDS)
+    if dropped:
+        evict_partition_caches(slug)
+    return dropped
+
+
+def _drop_empty_partitions_once(engine, slug: str) -> list[str]:
     from . import bot_slug_aliases
     from .memory.postgresql import partition_name
 
     storage = sanitize_table_name(slug)
-    dropped: list[str] = []
-    try:
-        with engine.begin() as conn:
-            conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-            lock_bot_storage(conn, storage)
-            slugs = conn.execute(text("SELECT slug FROM bot_profiles")).scalars()
-            if any(sanitize_table_name(s) == storage for s in slugs):
+    with engine.begin() as conn:
+        conn.execute(text(f"SET LOCAL lock_timeout = '{DROP_LOCK_TIMEOUT}'"))
+        lock_bot_storage(conn, storage)
+        slugs = conn.execute(text("SELECT slug FROM bot_profiles")).scalars()
+        if any(sanitize_table_name(s) == storage for s in slugs):
+            return []
+        if bot_slug_aliases.storage_id_reserved(conn, storage):
+            return []
+        names = [partition_name(p, slug) for p in PARTITION_PARENTS]
+        present = [n for n in names if conn.execute(text("SELECT to_regclass(:n)"), {"n": n}).scalar()]
+        for name in present:
+            conn.execute(text(f'LOCK TABLE "{name}" IN ACCESS EXCLUSIVE MODE'))
+            if conn.execute(text(f'SELECT 1 FROM "{name}" LIMIT 1')).first():
                 return []
-            if bot_slug_aliases.storage_id_reserved(conn, storage):
-                return []
-            names = [partition_name(p, slug) for p in PARTITION_PARENTS]
-            present = [n for n in names if conn.execute(text("SELECT to_regclass(:n)"), {"n": n}).scalar()]
-            for name in present:
-                conn.execute(text(f'LOCK TABLE "{name}" IN ACCESS EXCLUSIVE MODE'))
-                if conn.execute(text(f'SELECT 1 FROM "{name}" LIMIT 1')).first():
-                    return []
-            for name in present:
-                conn.execute(text(f'DROP TABLE "{name}"'))
-                dropped.append(name)
-    except SQLAlchemyError:
-        return []
-    evict_partition_caches(slug)
-    return dropped
+        for name in present:
+            conn.execute(text(f'DROP TABLE "{name}"'))
+    return present
 
 
 def evict_partition_caches(slug: str) -> None:
@@ -194,37 +212,48 @@ def _partitions_empty(preview: dict) -> bool:
     return all(rows.get(p, {}).get("observed_storage_count") == 0 for p in PARTITION_PARENTS)
 
 
-def _acquire_admission_fence(raw, slug: str) -> None:
-    """Hold the bot's turn-admission lock for the whole purge.
+def _fence_keys(slug: str) -> list[tuple[str, dict[str, str]]]:
+    """Advisory lock arguments that stop every writer admitting work for this bot.
 
-    Same key as ``turn_admission.lock_target`` and the delivery claim, so no
-    turn or delivery can be admitted for this bot until the purge ends. It is
-    taken at session level *before* the REPEATABLE READ transaction begins: a
-    lock acquired by a statement inside that transaction would fix the snapshot
-    before the wait, hiding a turn admitted while we waited. Non-blocking polls
-    keep the session's lock_timeout untouched.
+    The same keys as ``turn_admission.lock_target`` (turns, deliveries),
+    ``lock_bot_storage`` (creation) and ``bot_tags.catalog.lock_bot`` (tags and
+    profile saves).
+    """
+    return [("hashtext(:key)", {"key": slug}),
+            ("hashtext('bot-storage'), hashtext(:key)", {"key": sanitize_table_name(slug)}),
+            ("hashtext('bot-tags'), hashtext(:key)", {"key": slug})]
+
+
+def _acquire_fences(raw, slug: str) -> None:
+    """Hold the bot's own locks for the whole purge.
+
+    They are taken at session level *before* the REPEATABLE READ transaction
+    begins: a lock acquired by a statement inside that transaction would fix the
+    snapshot before the wait, hiding a turn admitted while we waited.
+    Non-blocking polls keep the session's lock_timeout untouched and can't
+    deadlock with a writer that takes the same locks in another order.
     """
     raw.execution_options(isolation_level="AUTOCOMMIT")
-    deadline = time.monotonic() + ADMISSION_WAIT_SECONDS
-    while True:
-        with raw.begin():
-            got = raw.execute(text("SELECT pg_try_advisory_lock(hashtext(:target))"), {"target": slug}).scalar_one()
-        if got:
-            return
-        if time.monotonic() >= deadline:
-            raise PurgeLocked(f"{slug} is starting or finishing a turn; try again in a moment", code="busy")
-        time.sleep(_ADMISSION_POLL_SECONDS)
+    deadline = time.monotonic() + FENCE_WAIT_SECONDS
+    for args, params in _fence_keys(slug):
+        while True:
+            with raw.begin():
+                got = raw.execute(text(f"SELECT pg_try_advisory_lock({args})"), params).scalar_one()
+            if got:
+                break
+            if time.monotonic() >= deadline:
+                raise PurgeLocked(f"{slug} is being changed or is starting or finishing a turn; "
+                                  "try again in a moment", code="busy")
+            time.sleep(_FENCE_POLL_SECONDS)
 
 
-def _release_admission_fence(raw, slug: str) -> None:
-    """Release the session lock; a connection that can't is discarded, which also frees it."""
+def _release_fences(raw) -> None:
+    """Release the session locks; a connection that can't is discarded, which also frees them."""
     try:
         raw.execution_options(isolation_level="AUTOCOMMIT")
         with raw.begin():
-            released = raw.execute(text("SELECT pg_advisory_unlock(hashtext(:target))"), {"target": slug}).scalar_one()
-        if not released:
-            raw.invalidate()
-    except Exception:  # noqa: BLE001 — never return a pooled connection that may still hold it
+            raw.execute(text("SELECT pg_advisory_unlock_all()"))
+    except Exception:  # noqa: BLE001 — never return a pooled connection that may still hold one
         raw.invalidate()
 
 
@@ -260,24 +289,24 @@ def _is_older_than_throwaway(conn, slug: str) -> bool:
 
 def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profile: bool,
                        tables: set[str]) -> tuple[dict[str, Any], dict[str, int], list[str]]:
-    """The confirmed purge in one REPEATABLE READ transaction (admission already fenced).
+    """The confirmed purge in one REPEATABLE READ transaction (the bot's fences already held).
 
     ``manifest_digest=None`` is the throwaway delete (TASK-3321): no preview
     round trip, allowed only for a profile created within
-    ``THROWAWAY_MAX_AGE_HOURS``, checked under the same locks.
+    ``THROWAWAY_MAX_AGE_HOURS``, checked in the same snapshot.
     """
     from .prompt_purge import PromptPurgeGuard
 
     conn = raw.execution_options(isolation_level="REPEATABLE READ")
     with conn.begin():
         conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-        conn.execute(text("LOCK TABLE bot_profiles, bot_profile_tags IN SHARE ROW EXCLUSIVE MODE"))
+        # Only this bot's row: a save committed after the snapshot is a retry.
+        conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:s FOR UPDATE"), {"s": slug})
         prompt_purge = PromptPurgeGuard(conn, tables)
         try:
             prompt_purge.guard({slug})
         except ValueError as exc:
             raise PurgeLocked(str(exc), code="active") from exc
-        # After the guard's table locks: the first SELECT fixes the snapshot.
         if manifest_digest is None:
             young = conn.execute(text(
                 "SELECT created_at >= now() - make_interval(hours => :h) FROM bot_profiles WHERE slug=:s"),
@@ -345,7 +374,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         raise PurgeUnavailable("PostgreSQL is unavailable")
     try:
         # Discover tables first, on its own connection: any query in the purge
-        # transaction would fix its REPEATABLE READ snapshot before the locks.
+        # transaction would fix its REPEATABLE READ snapshot before the fences.
         with engine.connect() as probe:
             tables = set(inspect(probe).get_table_names())
             if throwaway and _is_older_than_throwaway(probe, slug):
@@ -355,18 +384,25 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
             from .bot_reference_sweep import clear_redis_streams, recent_run_ids
             run_ids = recent_run_ids(probe, slug) if "turn_logs" in tables else []
         with engine.connect() as raw:
-            _acquire_admission_fence(raw, slug)
             try:
-                current, deleted, blobs = _purge_in_snapshot(raw, slug, manifest_digest, delete_profile, tables)
+                _acquire_fences(raw, slug)
+                for attempt in range(1, SNAPSHOT_ATTEMPTS + 1):
+                    try:
+                        current, deleted, blobs = _purge_in_snapshot(
+                            raw, slug, manifest_digest, delete_profile, tables)
+                        break
+                    except DBAPIError as exc:
+                        if attempt == SNAPSHOT_ATTEMPTS or getattr(exc.orig, "pgcode", None) not in _RETRYABLE:
+                            raise
             finally:
-                _release_admission_fence(raw, slug)
+                _release_fences(raw)
     except PurgeRefused:
         raise
     except IntegrityError as exc:
         # Never echo SQL/parameters; the transaction is already rolled back.
         raise PurgeRefused("Purge blocked by dependent records owned by another bot", code="dependent") from exc
     except DBAPIError as exc:
-        if getattr(exc.orig, "pgcode", None) in {"55P03", "40001", "40P01"}:
+        if getattr(exc.orig, "pgcode", None) in _RETRYABLE | {"55P03"}:
             raise PurgeLocked("Another change to this bot is in progress; preview again", code="busy") from exc
         raise PurgeUnavailable("PostgreSQL is unavailable") from exc
     except SQLAlchemyError as exc:

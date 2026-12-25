@@ -248,7 +248,7 @@ def test_admission_cannot_start_while_purge_runs(db, monkeypatch):
 
 
 def test_admission_held_past_the_wait_is_busy_and_releases_nothing(db, monkeypatch):
-    monkeypatch.setattr(ex, "ADMISSION_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(ex, "FENCE_WAIT_SECONDS", 0.2)
     digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
     admitter = db.connect()
     tx = admitter.begin()
@@ -358,6 +358,36 @@ def test_delete_and_purge_removes_provenance_and_drops_empty_partitions(db):
     assert regclass(db, "messages_p_dash") is not None
 
 
+@pytest.mark.parametrize("released", [True, False])
+def test_partition_drop_retries_a_busy_table_in_short_waits(db, monkeypatch, released):
+    """TASK-4185: every bot queues behind this wait, so it gives way between tries."""
+    _provenance_and_partitions(db)
+    run_drop = ex.drop_empty_partitions
+    monkeypatch.setattr(ex, "drop_empty_partitions", lambda engine, slug: [])
+    run(db)
+    reader = db.connect()
+    tx = reader.begin()
+    reader.exec_driver_sql("SELECT * FROM messages_p_source")
+    monkeypatch.setattr(ex, "DROP_LOCK_TIMEOUT", "20ms")
+    waits = []
+
+    def give_way(seconds):
+        waits.append(seconds)
+        if released and tx.is_active:
+            tx.rollback()
+
+    monkeypatch.setattr(ex.time, "sleep", give_way)
+    try:
+        dropped = run_drop(db, "source")
+    finally:
+        if tx.is_active:
+            tx.rollback()
+        reader.close()
+    assert len(waits) == (1 if released else ex.DROP_ATTEMPTS - 1)
+    assert sorted(dropped) == (["forgotten_messages_p_source", "messages_p_source"] if released else [])
+    assert (regclass(db, "messages_p_source") is None) is released
+
+
 def test_purge_keeps_partitions_of_a_bot_that_still_has_a_profile(db):
     _provenance_and_partitions(db)
     result = run(db, delete_profile=False)
@@ -391,12 +421,118 @@ def test_cross_bot_reference_rolls_back_everything(db):
     assert_untouched(db)
 
 
+@pytest.mark.parametrize("lock", [
+    "hashtext('bot-storage'), hashtext('source')",  # lock_bot_storage
+    "hashtext('bot-tags'), hashtext('source')",  # bot_tags.catalog.lock_bot
+])
+def test_creation_and_tag_writers_fence_the_purge(db, monkeypatch, lock):
+    monkeypatch.setattr(ex, "FENCE_WAIT_SECONDS", 0.2)
+    digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
+    with db.begin() as writer:
+        writer.exec_driver_sql(f"SELECT pg_advisory_xact_lock({lock})")
+        with pytest.raises(ex.PurgeLocked) as refused:
+            run(db, digest=digest)
+    assert refused.value.code == "busy"
+    assert_untouched(db)
+    assert advisory_locks(db) == 0
+
+
+def test_other_bots_keep_writing_while_a_purge_is_open(db, monkeypatch):
+    """TASK-4185: a purge locks its own bot's rows, never a table every bot writes."""
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO scheduled_jobs VALUES ('j-other','dash')")
+        conn.exec_driver_sql("INSERT INTO inter_bot_deliveries VALUES ('d-old','x','dash','QUEUED','{}',NULL)")
+    wrote = []
+    original = ex.delete_scoped_rows
+
+    def write_after_deletes(conn, slug, tables):
+        deleted = original(conn, slug, tables)
+        with db.begin() as other:
+            other.exec_driver_sql("SET LOCAL lock_timeout = '1s'")
+            for sql in ("UPDATE bot_profiles SET last_session_id=NULL WHERE slug='dash'",
+                        "INSERT INTO bot_profile_tags VALUES ('dash','coder')",
+                        "INSERT INTO inter_bot_deliveries VALUES ('d-new','x','dash','QUEUED','{}',NULL)",
+                        "UPDATE inter_bot_deliveries SET status='DISPATCHING' WHERE id='d-old'",
+                        "UPDATE scheduled_jobs SET bot_id='dash' WHERE id='j-other'",
+                        "INSERT INTO job_runs VALUES ('r-other','j-other','dash','PENDING')"):
+                wrote.append(other.exec_driver_sql(sql).rowcount)
+        return deleted
+
+    monkeypatch.setattr(ex, "delete_scoped_rows", write_after_deletes)
+    assert run(db)["profile_deleted"] is True
+    assert wrote == [1] * 6
+    assert count(db, "SELECT count(*) FROM bot_profiles WHERE slug='source'") == 0
+
+
+def _change_after_snapshot(db, monkeypatch, sql, *, times):
+    """Commit ``sql`` from another connection once the purge's snapshot is fixed."""
+    calls = []
+    original = ex.collect_preview
+
+    def changed(conn, slug, **kwargs):
+        result = original(conn, slug, **kwargs)
+        calls.append(slug)
+        if len(calls) <= times:
+            with db.begin() as other:
+                other.exec_driver_sql(sql)
+        return result
+
+    monkeypatch.setattr(ex, "collect_preview", changed)
+    return calls
+
+
+def test_row_changed_after_the_snapshot_restarts_the_purge(db, monkeypatch):
+    digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
+    calls = _change_after_snapshot(
+        db, monkeypatch, "UPDATE sessions SET status=status WHERE bot_id='source'", times=1)
+    assert run(db, digest=digest)["profile_deleted"] is True
+    assert len(calls) == 2
+    assert advisory_locks(db) == 0
+
+
+def test_rows_that_never_stop_changing_are_busy_not_partial(db, monkeypatch):
+    digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
+    calls = _change_after_snapshot(
+        db, monkeypatch, "UPDATE sessions SET status=status WHERE bot_id='source'", times=99)
+    with pytest.raises(ex.PurgeLocked) as refused:
+        run(db, digest=digest)
+    assert refused.value.code == "busy" and len(calls) == ex.SNAPSHOT_ATTEMPTS
+    assert_untouched(db)
+    assert advisory_locks(db) == 0
+
+
+def test_run_recorded_after_the_snapshot_refuses_the_purge(db, monkeypatch):
+    """A run that slipped in before the job row was locked is seen by its foreign key."""
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO scheduled_jobs VALUES ('j-late','source')")
+    digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
+
+    class LateRun:
+        """Fix the snapshot and commit a run before the guard locks the job row."""
+
+        def __init__(self, conn, tables):
+            self.conn, self.tables = conn, tables
+
+        def guard(self, bots):
+            with db.begin() as other:
+                other.exec_driver_sql("INSERT INTO job_runs VALUES ('r-late','j-late','source','PENDING')")
+            real(self.conn, self.tables).guard(bots)
+
+    from llm_bawt import prompt_purge
+    real = prompt_purge.PromptPurgeGuard
+    monkeypatch.setattr(prompt_purge, "PromptPurgeGuard", LateRun)
+    with pytest.raises(ex.PurgeRefused):
+        run(db, digest=digest)
+    assert_untouched(db)
+    assert count(db, "SELECT count(*) FROM job_runs WHERE id='r-late'") == 1
+
+
 def test_concurrent_profile_writer_is_fenced_423_not_partial(db, monkeypatch):
     monkeypatch.setattr(ex, "LOCK_TIMEOUT", "200ms")
     digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
     holder = db.connect()
     tx = holder.begin()
-    holder.execute(text("UPDATE bot_profiles SET last_session_id=last_session_id WHERE slug='dash'"))
+    holder.execute(text("UPDATE bot_profiles SET last_session_id=last_session_id WHERE slug='source'"))
     try:
         with pytest.raises(ex.PurgeLocked) as refused:
             run(db, digest=digest)
@@ -413,6 +549,7 @@ def test_snapshot_is_taken_after_locks(db):
     digest = preview.preview_bot_purge(db, "source", delete_profile=True)["manifest_digest"]
     holder = db.connect()
     tx = holder.begin()
+    holder.execute(text("SELECT pg_advisory_xact_lock(hashtext('bot-tags'), hashtext('source'))"))  # lock_bot
     holder.execute(text("INSERT INTO bot_profile_tags VALUES ('source','reviewer')"))
     errors = []
 

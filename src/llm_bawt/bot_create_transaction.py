@@ -37,8 +37,7 @@ class BotCreateTransaction:
         Partition rows use a lossy sanitized ID; tag, setting and audit slugs
         can also identify a *different* bot that maps to that same ID (live
         bots are :func:`require_usable_new_slug`'s job). Check both forms under
-        the create storage lock before any write (purge serializes separately
-        via LOCK TABLE bot_profiles).
+        the create storage lock before any write (a purge holds the same lock).
         """
         tables = set(inspect(conn).get_table_names())
         from . import bot_slug_aliases
