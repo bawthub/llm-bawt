@@ -1,19 +1,11 @@
-"""Memory embeddings — thin HTTP client to the local-model-bridge /embed API.
+"""Text embeddings from the local-model-bridge /embed API.
 
-The MiniLM (``all-MiniLM-L6-v2``) model used to load in-process here; as of
-TASK-277 it lives in the local-model-bridge and is reached over HTTP, so the
-app process holds no local model. Public signatures are unchanged, so all
-callers (memory/postgresql.py, maintenance.py, migrations.py,
-service/animation_classifier.py, service/api.py warmup, mcp_server/storage.py)
-are untouched.
+Callers: the avatar animation classifier (``service/animation_classifier.py``),
+the startup warmup and the status page. The model runs in the bridge, so this
+process loads none.
 
-This sits on the synchronous memory hot path (every store/recall), so:
-- a single persistent httpx client is reused (no per-call connection setup),
-- connect timeout is short and retries are bounded,
-- persistent failure returns ``None`` — callers already guard ``if embedding:``
-  and degrade to non-vector search rather than crashing,
-- ``get_embedding_dimension`` returns a static constant and never does I/O, so
-  schema/DDL creation never blocks on bridge availability.
+One persistent httpx client is reused, the connect timeout is short, retries
+are bounded, and a lasting failure returns ``None`` instead of raising.
 """
 
 import logging
@@ -34,9 +26,7 @@ class EmbedOutcome:
 
 logger = logging.getLogger(__name__)
 
-# MiniLM dimension. Returned by get_embedding_dimension() with no network call
-# so DDL/schema sizing never depends on the bridge being up. If the embedding
-# model ever changes to a different dimension, update this AND the DB schema.
+# all-MiniLM-L6-v2; a reply of another size is refused as malformed.
 EMBED_DIM = 384
 
 # Base URL of the bridge embed API. Default matches the compose service name.
@@ -47,7 +37,7 @@ LOCAL_MODEL_EMBED_URL = os.getenv(
 # Bounded retry for transient failures on the hot path.
 _MAX_ATTEMPTS = 2
 # Throttle outage logging to once per window so a bridge outage doesn't spam a
-# line on every single memory operation.
+# line on every call.
 _OUTAGE_LOG_WINDOW_S = 60.0
 
 _client: httpx.Client | None = None
@@ -104,7 +94,7 @@ def embed_with_status(texts: list[str], model_name: str) -> EmbedOutcome:
             continue
         except Exception as exc:
             # Preserve the hot-path contract: closed clients, invalid URL
-            # configuration, etc. degrade to non-vector search, not a 500.
+            # configuration, etc. degrade, never a 500.
             last_err = exc
             break
 
@@ -133,7 +123,7 @@ def embed_with_status(texts: list[str], model_name: str) -> EmbedOutcome:
     else:
         _log_outage(
             f"Embedding service unavailable at {LOCAL_MODEL_EMBED_URL} "
-            f"({last_err}); memory ops will degrade to non-vector search until it recovers"
+            f"({last_err}); callers go without embeddings until it recovers"
         )
     return EmbedOutcome(None, failure)
 
@@ -201,21 +191,3 @@ def generate_embeddings_batch(
     for i, emb in zip(valid_indices, embeddings):
         result[i] = emb
     return result
-
-
-def get_embedding_dimension(
-    model_name: str = "all-MiniLM-L6-v2", verbose: bool = False
-) -> int:
-    """Return the embedding dimension.
-
-    Static constant by design: schema/DDL paths call this and must never block
-    on the bridge being reachable.
-
-    Args:
-        model_name: Accepted for signature compatibility; unused
-        verbose: Accepted for signature compatibility; unused
-
-    Returns:
-        Embedding dimension (384 for MiniLM)
-    """
-    return EMBED_DIM

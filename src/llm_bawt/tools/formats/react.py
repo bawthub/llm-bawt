@@ -126,13 +126,6 @@ def _load_json_payload(payload: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         pass
 
-    try:
-        import json5  # type: ignore
-
-        return json5.loads(payload)
-    except Exception:
-        pass
-
     fixed = _try_fix_json(payload)
     if fixed:
         try:

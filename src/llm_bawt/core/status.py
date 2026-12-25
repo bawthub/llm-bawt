@@ -24,7 +24,6 @@ class MemoryInfo:
     postgres_host: str | None = None
     postgres_error: str | None = None
     messages_count: int = 0
-    pgvector_available: bool = False
     embeddings_available: bool = False
 
 
@@ -228,13 +227,6 @@ def _collect_memory_info(config: Config, default_bot_slug: str | None) -> Memory
         # Served by /status and /v1/status; driver text names the DB host/user.
         logger.warning("Memory status collection failed: %s", e)
         info.postgres_error = safe_error_text(e, "Database unreachable")
-
-    try:
-        from pgvector.psycopg2 import register_vector  # noqa: F401
-
-        info.pgvector_available = True
-    except ImportError:
-        pass
 
     return info
 

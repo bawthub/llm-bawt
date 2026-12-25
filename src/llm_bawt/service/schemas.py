@@ -488,7 +488,6 @@ class ServiceStatusResponse(BaseModel):
     database_host: str | None = None
     database_error: str | None = None
     messages_count: int = 0
-    pgvector_available: bool = False
     embeddings_available: bool = False
     # llm-bawt MCP server
     mcp_mode: str = "embedded"
