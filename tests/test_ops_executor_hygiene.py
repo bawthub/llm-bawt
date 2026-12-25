@@ -11,7 +11,7 @@ from llm_bawt.ops.executor import DockerExecutor, ExecutorError
 from llm_bawt.ops.health_runtime import WEDGE_EXIT_CODE, OpsHealthRuntime, _wedge_seconds
 from llm_bawt.ops.health_state import HealthSample, OpsHealthState
 from llm_bawt.ops.sealed_container import OPS_HELPER_LABEL
-from llm_bawt.ops.worker import OPS_JOB_LABEL
+from llm_bawt.ops.job_protocol import OPS_JOB_LABEL
 
 DONE = "a" * 32
 ACTIVE = "b" * 32

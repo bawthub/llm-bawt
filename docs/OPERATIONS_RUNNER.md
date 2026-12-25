@@ -159,7 +159,10 @@ the steps before it. The job's `sequence` lists every step.
 more. The row's argument `enum` is the list of names it may touch.
 
 **Test run** exports an exact commit and runs a suite in throwaway containers. It
-never touches a live database. With `"test_host": {"name": "spare", "socket_dir":
+never touches a live database. Its jobs run in the test runner image, which holds
+none of the code that restarts or recreates this installation's containers, and a
+suite that already passed at that commit on the same toolchain image is not run
+again. With `"test_host": {"name": "spare", "socket_dir":
 "/abs/dir"}` in its spec it uses a second machine, whose Docker listens on
 `<socket_dir>/docker.sock` here, for example through an SSH tunnel kept up by a user
 service. That machine needs only Docker, with the same image store as this host,
@@ -183,8 +186,9 @@ It needs:
 | Setting | Value |
 |---|---|
 | `LLM_BAWT_OPS_WORKER_IMAGE` | Image ID or digest of the worker. A tag is refused |
+| `LLM_BAWT_OPS_TEST_RUNNER_IMAGE` | Image ID or digest of the test runner. Only for running test suites from a source checkout; releases do not publish it. Without it, test runs are refused |
 | `LLM_BAWT_OPS_RECONCILER_IMAGE` | Image ID or digest of the reconciler |
-| `LLM_BAWT_OPS_RECONCILER_SOURCE_SHA` | The full commit both were built from |
+| `LLM_BAWT_OPS_RECONCILER_SOURCE_SHA` | The full commit they were all built from |
 | `LLM_BAWT_OPS_RECEIPT_VOLUME` | Name of a volume used for nothing else |
 
 Releases also need two saved provider connections. `github-release` reads Actions
@@ -197,7 +201,9 @@ Then review each row you want and enable it.
 ### Replacing the images
 
 Restarting the reconciler does not load new code: its source and the worker's are
-baked in. `scripts/image-pin-drift` reports when they fall behind. Build both from
+baked in. `scripts/image-pin-drift` reports when they fall behind. Nothing in the
+repo runs it: have a timer on the host run it every few hours against each Compose
+project, and ping a heartbeat monitor when it exits 0. Build them all from
 one landed commit, which has to stay available in the mounted checkout:
 
 ```sh
@@ -218,7 +224,7 @@ shown.
 ## Limits
 
 - The Docker socket is full control of the host. Only operator-written rows and
-  the pinned worker image may use it.
+  the pinned worker and test runner images may use it.
 - The source guard is checked before the action and after it. It does not lock the
   checkout.
 - Receipts contain resolved arguments. Treat the volume and its backups as private,

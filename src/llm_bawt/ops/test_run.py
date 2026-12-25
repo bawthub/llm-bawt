@@ -46,9 +46,6 @@ EXPORT_MEMORY_MB, EXPORT_CPUS = 1024, 2
 PG_MEMORY_MB, PG_CPUS = 1024, 2
 OUTPUT_TAIL = 16384
 POLL_SECONDS = 2
-#: Snapshot key the ops service sets when a PASSED run for the same
-#: repo + commit + suite exists: the worker returns that result unrun.
-REUSE_KEY = "test_run_reuse"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
@@ -1087,14 +1084,12 @@ def toolchain_ready(api, image: str) -> None:
         raise ToolchainUnavailable(f"toolchain image {image} is not available on the Docker host") from exc
 
 
-#: Snapshot field pinning the toolchain image's immutable ID at submission.
-IMAGE_ID_KEY = "test_run_image_id"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def toolchain_image_id(api, image: str) -> str | None:
     """The image's immutable content ID (``sha256:…``), or None when unknown.
-    Reuse and the run itself key on this, never on the mutable tag."""
+    The runner keys reuse and the run itself on this, never on the mutable tag."""
     try:
         found = api.request("GET", f"/images/{quote(image, safe='')}/json")
     except (OSError, RuntimeError, ValueError):
@@ -1271,7 +1266,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     from pathlib import Path
 
     host_cpus = host_cpus or os.cpu_count() or 4
-    # Job receipt directories sit beside the lock directory (worker.run).
+    # Job receipt directories sit beside the lock directory (job_protocol).
     jobs_root = Path(lock_root).parent if lock_root else None
     ledger = ledger or AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR, jobs_root=jobs_root)
     cancel_path = jobs_root / job_id / CANCEL_MARKER if jobs_root else None
@@ -1311,21 +1306,6 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     def admission_wait(seconds):  # main-thread admission waits end on a cancel
         check_cancel()
         api.fenced_sleep(seconds)
-    reuse = snapshot.get(REUSE_KEY) if _SHA.fullmatch(commit) else None
-    if reuse is not None:
-        if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
-            raise ValueError("test_run reuse record is malformed")
-        receipt["test_run"] = {"repo": spec["repo"], "commit": commit, "suite": suite,
-                               "key": receipt_key(spec["repo"], commit, suite, args.get("tests")), "verdict": "PASSED",
-                               "reused_from_job": reuse["job_id"], "jobs": []}
-        return (f"{spec['repo']} {commit[:12]} {suite}: PASSED (reused job {reuse['job_id']}, "
-                f"finished {reuse.get('finished_at')})\n{reuse.get('summary', '')}").rstrip()
-    pinned = snapshot.get(IMAGE_ID_KEY)
-    if pinned is not None:
-        if not isinstance(pinned, str) or not _IMAGE_ID.fullmatch(pinned):
-            raise ValueError("test_run pinned image ID is malformed")
-        # Run exactly the image the reuse key named, even if the tag moved since.
-        spec = {**spec, "toolchain_image": pinned}
     n = names(job_id)
     created: list = []
     volumes: list = []
@@ -1371,7 +1351,9 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         deps_vol = None
         if spec.get("deps"):
             locks = dict(line.split()[1:3] for line in lines if line.startswith("lock ") and len(line.split()) == 3)
-            image_id = pinned or toolchain_image_id(api, spec["toolchain_image"]) or spec["toolchain_image"]
+            image_id = spec["toolchain_image"]
+            if not _IMAGE_ID.fullmatch(image_id):
+                image_id = toolchain_image_id(api, image_id) or image_id
             deps_vol = deps_volume(spec, image_id, locks)
             result["deps_volume"] = deps_vol
             result["deps"] = _ensure_deps(api, spec, commit, deps_vol, job_id, created, host_cpus, ledger, raw_api,

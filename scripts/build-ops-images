@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build the ops reconciler and ops worker images from ONE published commit
-# (TASK-3286). Ops jobs run /ops/ code from the worker image, so building only
-# the reconciler left the worker on old code for weeks. Both come from
+# Build the ops reconciler, ops worker and test runner images from ONE published
+# commit (TASK-3286). Jobs run /ops/ code from the last two, so building only
+# the reconciler left the worker on old code for weeks. All come from
 # `git archive <sha>` (never the working tree) and carry the SHA as
 # org.opencontainers.image.revision, which scripts/image-pin-drift compares.
 #
 #   scripts/build-ops-images <sha> [--python-base TAG] [--write-env FILE]
 #
 # Each image is tagged with the SHA, so an image prune keeps it, and the last
-# KEEP builds stay for an undo. Prints the three .env pins. --write-env rewrites
+# KEEP builds stay for an undo. Prints the four .env pins. --write-env rewrites
 # them in FILE atomically and prints the previous pins to stderr as the undo (no
 # .bak copy: it would hold every secret); nothing is recreated: apply the pins
 # with one app + ops-reconciler recreate.
@@ -34,34 +34,36 @@ if ! git branch -r --contains "$sha" | grep -q .; then
   exit 1
 fi
 base_id=$(docker image inspect --format '{{.Id}}' "$base")
-echo "build-ops-images: $sha, worker base $base ($base_id)" >&2
+echo "build-ops-images: $sha, job image base $base ($base_id)" >&2
 
 build() {  # name, dockerfile, extra args...
   local name=$1 file=$2; shift 2
   git archive "$sha" | docker build -q -t "$name:$sha" --build-arg SOURCE_SHA="$sha" "$@" -f "$file" -
 }
 worker=$(build llm-bawt-ops-worker docker/Dockerfile.ops-worker --build-arg OPS_PYTHON_BASE="$base")
+test_runner=$(build llm-bawt-ops-test-runner docker/Dockerfile.test-runner --build-arg OPS_PYTHON_BASE="$base")
 reconciler=$(build llm-bawt-ops-reconciler Dockerfile.app-cpu)
 
-for image in "$worker" "$reconciler"; do
+for image in "$worker" "$test_runner" "$reconciler"; do
   got=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
   [ "$got" = "$sha" ] || { echo "build-ops-images: $image has revision '$got', not $sha" >&2; exit 1; }
 done
 
 # docker lists the newest first. An image a container still uses stays: rmi
 # without -f only removes the tag then.
-for name in llm-bawt-ops-worker llm-bawt-ops-reconciler; do
+for name in llm-bawt-ops-worker llm-bawt-ops-test-runner llm-bawt-ops-reconciler; do
   docker image ls --format '{{.Repository}}:{{.Tag}}' "$name" | tail -n +$((KEEP + 1)) | xargs -r docker rmi >&2 || true
 done
 
 pins="LLM_BAWT_OPS_WORKER_IMAGE=$worker
+LLM_BAWT_OPS_TEST_RUNNER_IMAGE=$test_runner
 LLM_BAWT_OPS_RECONCILER_IMAGE=$reconciler
 LLM_BAWT_OPS_RECONCILER_SOURCE_SHA=$sha"
 echo "$pins"
 
 if [ -n "$env_file" ]; then
-  # Never copy the env file (secret guard): the undo is the previous three pins.
-  pin_re='^(LLM_BAWT_OPS_WORKER_IMAGE|LLM_BAWT_OPS_RECONCILER_IMAGE|LLM_BAWT_OPS_RECONCILER_SOURCE_SHA)='
+  # Never copy the env file (secret guard): the undo is the previous pins.
+  pin_re='^(LLM_BAWT_OPS_WORKER_IMAGE|LLM_BAWT_OPS_TEST_RUNNER_IMAGE|LLM_BAWT_OPS_RECONCILER_IMAGE|LLM_BAWT_OPS_RECONCILER_SOURCE_SHA)='
   echo "build-ops-images: previous pins (undo):" >&2
   grep -E "$pin_re" "$env_file" >&2 || echo "  (none set)" >&2
   tmp=$(mktemp "$env_file.XXXXXX")

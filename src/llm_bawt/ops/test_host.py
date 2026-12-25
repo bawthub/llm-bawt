@@ -172,7 +172,7 @@ def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root,
     def here():
         return test_run.run_worker(local, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint)
 
-    if snapshot.get(test_run.REUSE_KEY) is not None or "test_host" not in spec:
+    if "test_host" not in spec:
         return here()
     host = TestHost(spec["test_host"]["name"], remote, lock_root)
     reason = host.refusal()

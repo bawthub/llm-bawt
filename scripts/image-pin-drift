@@ -7,7 +7,8 @@ directory given, this renders the Compose config through scripts/compose-secrets
 (so .env interpolation is the real one), resolves every service's declared image
 to an image ID, and compares it with the running container's image ID. It also
 reports ops jobs whose list of known mounts is behind their container, and an
-ops image older than the delivery rules it shares with the app.
+ops image older than the code that writes the tables it shares with the app.
+A host timer runs it; see docs/OPERATIONS_RUNNER.md.
 
 Prints one line per drifted service and exits 1 when any drift exists, 0 when
 none, 2 when it could not check. With --ping-url and --ping-token-file it pings
@@ -131,40 +132,46 @@ def _env(project_dir: str) -> dict:
 
 
 def worker_skew(project_dir: str) -> list[tuple[str, str]]:
-    """The ops worker image runs every Docker job's code, so it must be built from
-    the same source as the reconciler. Its rebuild is a manual step
-    (docs/OPERATIONS_RUNNER.md), which is how it fell behind."""
+    """Ops jobs run code from their own images, which must be built from the
+    same source as the reconciler: it refuses jobs on any other."""
     env = _env(project_dir)
-    worker, source = env.get("LLM_BAWT_OPS_WORKER_IMAGE"), env.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
-    if not worker or not source:
-        return []
-    try:
-        built = _run(["docker", "image", "inspect", "-f",
-                      '{{index .Config.Labels "org.opencontainers.image.revision"}}', worker]).strip()
-    except subprocess.CalledProcessError:
-        return [(f"worker/{worker}", f"ops worker image {worker[:19]} is not present locally")]
-    if built and built != source:
-        return [(f"worker/{built}/{source}", f"ops worker image built from {built[:8]} but the reconciler"
-                                             f" runs {source[:8]}: rebuild docker/Dockerfile.ops-worker at"
-                                             f" {source[:8]} and repin LLM_BAWT_OPS_WORKER_IMAGE")]
-    return []
+    source = env.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
+    drift = []
+    for what, name in (("ops worker", "LLM_BAWT_OPS_WORKER_IMAGE"), ("test runner", "LLM_BAWT_OPS_TEST_RUNNER_IMAGE")):
+        image = env.get(name)
+        if not image or not source:
+            continue
+        try:
+            built = _run(["docker", "image", "inspect", "-f",
+                          '{{index .Config.Labels "org.opencontainers.image.revision"}}', image]).strip()
+        except subprocess.CalledProcessError:
+            drift.append((f"worker/{image}", f"{what} image {image[:19]} is not present locally"))
+            continue
+        if built and built != source:
+            drift.append((f"worker/{name}/{built}/{source}",
+                          f"{what} image built from {built[:8]} but the reconciler runs {source[:8]}:"
+                          f" rebuild both with scripts/build-ops-images"))
+    return drift
 
 
-def stale_delivery_rules(project_dir: str) -> list[tuple[str, str]]:
-    """Delivery modules (turn admission, turn gates, settlement) that changed
-    since the ops image was built. The app and the ops service apply them to
-    the same tables, so both must run the same version (TASK-3994)."""
+def stale_shared_modules(project_dir: str) -> list[tuple[str, str]]:
+    """Modules marked ``shared`` in outside_modules.txt that changed since the
+    ops image was built. The app and the ops service write the same tables
+    with them, so both must run the same version (TASK-3994, TASK-4174)."""
     built = _env(project_dir).get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
     listing = Path(project_dir, "src", "llm_bawt", "ops", "outside_modules.txt")
     if not built or not listing.exists():
         return []
-    paths = ["src/" + line.replace(".", "/") + ".py" for line in listing.read_text().splitlines()
-             if line.startswith("llm_bawt.delivery.")]
+    modules = [line.split()[0] for line in listing.read_text().splitlines() if line.split()[1:] == ["shared"]]
+    if not modules:
+        raise RuntimeError(f"{listing.name} marks no shared module, so the ops image's age is unchecked")
+    paths = [f"src/{m.replace('.', '/')}{end}" for m in modules for end in (".py", "/__init__.py")]
     changed = _run(["git", "diff", "--name-only", built, "HEAD", "--", *paths], cwd=project_dir).split()
     if not changed:
         return []
-    return [(f"delivery-rules/{built}", f"ops service image built from {built[:8]} has older delivery rules than the"
-                                        f" app ({', '.join(Path(p).stem for p in changed)}): rebuild it with"
+    names = ", ".join(p.removeprefix("src/llm_bawt/") for p in changed)
+    return [(f"shared-modules/{built}", f"ops service image built from {built[:8]} has older copies than the app of"
+                                        f" code that writes shared tables ({names}): rebuild it with"
                                         f" scripts/build-ops-images and recreate app + ops-reconciler")]
 
 
@@ -208,7 +215,7 @@ def main() -> int:
     drift: list[tuple[str, str]] = []
     try:
         for directory in args.project_dirs:
-            drift += check(directory) + worker_skew(directory) + stale_delivery_rules(directory) + job_mounts(directory)
+            drift += check(directory) + worker_skew(directory) + stale_shared_modules(directory) + job_mounts(directory)
     except Exception as exc:  # a broken check must not look clean
         print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

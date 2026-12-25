@@ -299,9 +299,8 @@ Upgrading an installation from before TASK-3216, once:
   Running houses keep their image, but restore the old overlay (and its house
   image) with that rollback, so a recreated house gets the test environment.
 - The reconciler and the ops worker run ops code baked into their own images, so
-  an app restart does not load it. Rebuild and repin both
-  (`LLM_BAWT_OPS_RECONCILER_IMAGE`, `LLM_BAWT_OPS_WORKER_IMAGE`; see
-  `OPERATIONS_RUNNER.md`) before the first deploy, or the catalog refuses
+  an app restart does not load it. Rebuild and repin them (see "Replacing the
+  images" in `OPERATIONS_RUNNER.md`) before the first deploy, or the catalog refuses
   `houses_follow` and the job refuses its approval binding.
 - Build the bridge image with the Compose build args (`BRIDGE_UID`,
   `BRIDGE_GID`, `BW_SERVER_URL`). A plain `docker build` defaults to UID 1000;

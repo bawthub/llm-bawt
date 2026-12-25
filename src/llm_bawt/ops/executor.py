@@ -22,6 +22,7 @@ from ..providers.github_deploy import GhcrPullAdapter
 from ..utils.config import Config
 from .compose_config import (evaluate, selected_profile)
 # TASK-1169 S4: the error/result types live in executor_types; re-exported here.
+from .job_protocol import OPS_JOB_LABEL, atomic_json, utcnow
 from .executor_types import (ConfigCheckError, DispatchResult, ExecutorError,  # noqa: F401
                              WorkerOutdated, ReconcileResult, ReleaseImagePulling)
 from .compose_render import ComposeError, ComposeRenderer
@@ -35,13 +36,11 @@ from .runtime_source import (bind_runtime_source,
 from .validation import canonical_json
 from . import sequence
 from . import host_key
-from . import test_host
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
 from . import actions
-from .worker import (OPS_JOB_LABEL, DockerAPI, atomic_json, is_ops_worker,
-                     target_selector, utcnow)
+from .worker import DockerAPI, is_ops_worker, target_selector
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +160,8 @@ def _stored_pull_auth() -> dict | None:
 
 class DockerExecutor(Executor):
     enforces_quiesce = True
+    #: Names the pinned image its jobs run in.
+    IMAGE_ENV = "LLM_BAWT_OPS_WORKER_IMAGE"
 
     def __init__(self, *, client_factory=None, worker_image: str | None = None,
                  receipt_volume: str | None = None, receipt_root: str | None = None,
@@ -171,7 +172,7 @@ class DockerExecutor(Executor):
         # TASK-1518: the sealed Compose renderer speaks the worker's stdlib
         # Docker API (attach before start); injectable in tests.
         self._render_api_factory = render_api_factory or (lambda: DockerAPI(60))
-        self.worker_image = worker_image or os.getenv("LLM_BAWT_OPS_WORKER_IMAGE", "")
+        self.worker_image = worker_image or os.getenv(self.IMAGE_ENV, "")
         self.source_sha = baked_source_sha() if source_sha is None else source_sha
         self.receipt_volume = receipt_volume or os.getenv("LLM_BAWT_OPS_RECEIPT_VOLUME", "")
         self.receipt_root = receipt_root or os.getenv("LLM_BAWT_OPS_RECEIPT_ROOT", "/var/lib/llm-bawt-ops")
@@ -494,8 +495,8 @@ class DockerExecutor(Executor):
 
     def preflight(self, snapshot):
         action = actions.for_snapshot(snapshot)
-        if action.executor_kind != self.kind():
-            raise ExecutorError(f"{action.kind} runs only on the {action.executor_kind} executor")
+        if action.runs_on != self.kind():
+            raise ExecutorError(f"{action.kind} runs only on the {action.runs_on} executor")
         self._check_prerequisites(snapshot["execution"])
         try:
             action.preflight(self, snapshot)
@@ -560,7 +561,7 @@ class DockerExecutor(Executor):
     def _check_settings(self, settings):
         image = settings.get("worker_image", "")
         if not re.fullmatch(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}", image):
-            raise ExecutorError("configure LLM_BAWT_OPS_WORKER_IMAGE as immutable image ID or digest")
+            raise ExecutorError(f"configure {self.IMAGE_ENV} as immutable image ID or digest")
         volume = settings.get("receipt_volume", "")
         root = settings.get("receipt_root", "")
         if not volume or not root or not Path(root).is_absolute():
@@ -587,8 +588,8 @@ class DockerExecutor(Executor):
         revision = ((worker.attrs.get("Config") or {}).get("Labels") or {}).get(REVISION_LABEL)
         if revision != self.source_sha:
             raise WorkerOutdated(
-                f"the ops worker image was built from {str(revision)[:40]}, this ops service from {self.source_sha}; "
-                "build both from one commit and repin LLM_BAWT_OPS_WORKER_IMAGE")
+                f"the job image was built from {str(revision)[:40]}, this ops service from {self.source_sha}; "
+                f"build both from one commit and repin {self.IMAGE_ENV}")
 
     worker_name = staticmethod(container_worker_name)
 
@@ -671,6 +672,10 @@ class DockerExecutor(Executor):
                 raise ExecutorError("worker receipt already exists; never replay")
             return self._dispatch_locked(job_id=job_id, snapshot=snapshot, fence=fence)
 
+    def worker_volumes(self, spec: dict) -> dict:
+        """Mounts this job's container needs beyond the receipts and the Docker socket."""
+        return {}
+
     def _dispatch_locked(self, *, job_id: str, snapshot: dict, fence: dict | None = None):
         settings = snapshot["execution"]
         try:
@@ -703,7 +708,7 @@ class DockerExecutor(Executor):
                 raise ExecutorError("immutable request conflict")
             digest = hashlib.sha256(raw).hexdigest()
             name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest,
-                                         volumes=test_host.mounts(snapshot["spec"]))
+                                         volumes=self.worker_volumes(snapshot["spec"]))
             return DispatchResult(name, str(directory / "receipt.json"))
         except ExecutorError:
             raise

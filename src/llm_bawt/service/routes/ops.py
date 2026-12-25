@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ...ops.quiesce_status import attach_members, live_holds
-from ...ops import release_view
+from ...ops import job_holds, release_view
 from ..dependencies import get_ops_service, get_ops_store, get_service
 from .service_auth import NO_STORE, read_body, require_service_token
 
@@ -340,7 +340,7 @@ def release_job_holds(job_id: str, body: OperatorNote):
 
     A job that ended lost or timed out keeps them, because its target may be
     down or half replaced. Call this once the target has been checked."""
-    outcome, job, released = _service().release_job_holds(job_id, actor=body.actor, reason=body.reason)
+    outcome, job, released = job_holds.release_job_holds(_store(), job_id, actor=body.actor, reason=body.reason)
     if outcome == "missing":
         raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
     if outcome == "not_finished":
@@ -355,7 +355,7 @@ def list_holds():
     """Every live hold/deny gate (``job`` is null for operator-owned gates), and
     in ``stuck`` the finished jobs whose GPU or house reservation an operator
     frees with ``release-holds``."""
-    return {"holds": live_holds(_store().engine), "stuck": _service().stuck_holds()}
+    return {"holds": live_holds(_store().engine), "stuck": job_holds.stuck_holds(_store())}
 
 
 # ---------------------------------------------------------------------------

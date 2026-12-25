@@ -422,8 +422,7 @@ class OpsJob(SQLModel, table=True):
     )
     # Structured parent-only sequence progress, never subject to text-tail truncation.
     sequence_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
-    # TASK-2699: test_run pin (toolchain image ID + reuse), written once by
-    # the reconciler before dispatch; the app never resolves images.
+    #: Unused since TASK-4174. Mapped while the column exists; TASK-4205 drops both.
     test_run_pin_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     #: A running job's latest worker progress, e.g. why a test run waits (TASK-3262).
     progress_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))

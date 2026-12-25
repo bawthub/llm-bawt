@@ -106,7 +106,10 @@ def gpu_voice_stop_target(spec: dict, resolved_args: dict, executor) -> str | No
     return _gated_service(_selector_identities(spec, resolved_args, executor))
 
 
-class _NoReads:
+class NoReads:
+    """Stands in for an executor where no Docker read may happen: a target is
+    then resolved only from the spec itself (TASK-1169 S3b)."""
+
     @staticmethod
     def target_compose_identity(spec, args):
         raise ExecutorError("no Docker read is available here")
@@ -118,8 +121,8 @@ def handoff_only_service(spec: dict, resolved_args: dict) -> str | None:
     an operation, so an agent's ``ops_run`` or approval card never can. A target
     the spec cannot prove returns None; the creation guard still decides it."""
     try:
-        return (gpu_voice_target(spec, resolved_args, _NoReads())
-                or gpu_voice_stop_target(spec, resolved_args, _NoReads()))
+        return (gpu_voice_target(spec, resolved_args, NoReads())
+                or gpu_voice_stop_target(spec, resolved_args, NoReads()))
     except GpuGuardUnverifiable:
         return None
 

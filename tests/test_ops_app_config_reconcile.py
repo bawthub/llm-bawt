@@ -27,7 +27,8 @@ from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.source_state import SourceStateError, _path_list
 from llm_bawt.ops.validation import canonical_json
 from llm_bawt.ops.service import OpsDispatchError
-from llm_bawt.ops.worker import OPS_JOB_LABEL, run as worker_run
+from llm_bawt.ops.job_protocol import OPS_JOB_LABEL
+from llm_bawt.ops.worker import run as worker_run
 from tests.test_ops_image_deploy import (
     CONFIG_HASH, JOB_ID, RENDERER, RENDERER_ID, FakeDocker, FakeVerifier, _frame, _service, _Stream,
     compose_project,
