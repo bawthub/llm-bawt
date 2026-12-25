@@ -13,10 +13,9 @@ import pytest
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver, TrustedCaller
 from llm_bawt.bot_access.context import bind_bot_access
-from llm_bawt.memory import storage_search
+from llm_bawt.mcp_server import storage_search
+from llm_bawt.mcp_server.storage_search import StorageSearchMixin
 from llm_bawt.retrieval import ranked
-
-from tests.storage_stub import unconnected_storage
 
 ROWS = [{"slug": "public-fixture", "include_in_global_search": True},
         {"slug": "private_fixture", "include_in_global_search": False}]
@@ -89,7 +88,8 @@ def _fakes(monkeypatch):
 
 
 def make_storage(engine=None):
-    storage = unconnected_storage(engine if engine is not None else _Engine())
+    storage = StorageSearchMixin()
+    storage._require_engine = lambda: engine if engine is not None else _Engine()
     storage.hydrate_message_authors = lambda rows, bot_id: rows
     return storage
 
@@ -99,7 +99,7 @@ def run(coro):
 
 
 def test_unbound_message_search_uses_a_fresh_no_caller_policy():
-    rows = run(make_storage().search.search_all_messages("TASK-1281"))
+    rows = run(make_storage().search_all_messages("TASK-1281"))
     assert _Resolver.calls == [None]
     assert _Searcher.calls[0]["partitions"] == ["publicfixture"]
     # Sources come back as canonical slugs, not partition names.
@@ -110,14 +110,14 @@ def test_bound_access_is_used_and_policy_is_not_reread(monkeypatch):
     monkeypatch.setattr(storage_search, "BotPolicyResolver", _FailingResolver)
     access = BotPolicyResolver._compile(ROWS, TrustedCaller("private_fixture", "user_a", "service"))
     with bind_bot_access(access):
-        rows = run(make_storage().search.search_all_messages("query"))
+        rows = run(make_storage().search_all_messages("query"))
     assert set(_Searcher.calls[0]["partitions"]) == {"publicfixture", "private_fixture"}
     assert {row["source"] for row in rows} == {"public-fixture", "private_fixture"}
 
 
 @pytest.mark.parametrize("call", [
-    lambda s: s.search.search_all_messages("query"),
-    lambda s: s.search.search_all_messages("query", bot_id="public-fixture"),
+    lambda s: s.search_all_messages("query"),
+    lambda s: s.search_all_messages("query", bot_id="public-fixture"),
 ])
 def test_policy_read_failure_raises_instead_of_searching_everything(monkeypatch, call):
     monkeypatch.setattr(storage_search, "BotPolicyResolver", _FailingResolver)
@@ -129,19 +129,19 @@ def test_policy_read_failure_raises_instead_of_searching_everything(monkeypatch,
 @pytest.mark.parametrize("bot_id", ["private_fixture", "privatefixture", "ghost"])
 def test_protected_or_unknown_bot_filter_is_denied(bot_id):
     with pytest.raises(BotAccessError, match="^access_denied$"):
-        run(make_storage().search.search_all_messages("query", bot_id=bot_id))
+        run(make_storage().search_all_messages("query", bot_id=bot_id))
     assert _Searcher.calls == []
 
 
 def test_bot_filter_narrows_to_one_partition():
-    run(make_storage().search.search_all_messages("query", bot_id="Public-Fixture"))
+    run(make_storage().search_all_messages("query", bot_id="Public-Fixture"))
     assert _Searcher.calls[0]["partitions"] == ["publicfixture"]
 
 
 def test_search_failure_is_unavailable_not_an_empty_match():
     _Searcher.fail = True
     with pytest.raises(BotAccessError, match="^source_unavailable$"):
-        run(make_storage().search.search_all_messages("query"))
+        run(make_storage().search_all_messages("query"))
 
 
 def test_missing_engine_is_unavailable():
@@ -150,7 +150,7 @@ def test_missing_engine_is_unavailable():
     def no_engine():
         raise RuntimeError("storage not initialized")
 
-    storage.require_engine = no_engine
+    storage._require_engine = no_engine
     with pytest.raises(BotAccessError, match="^source_unavailable$"):
-        run(storage.search.search_all_messages("query"))
+        run(storage.search_all_messages("query"))
 

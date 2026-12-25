@@ -112,7 +112,7 @@ def test_unreadable_budget_is_recorded_in_maintenance_health(utility, monkeypatc
     service, client, _ = utility
     service.config.get_model_context_window.side_effect = _AmbiguousBareKey("x")
     health = MagicMock()
-    monkeypatch.setattr("llm_bawt.service.health.maintenance.maintenance_health", lambda: health)
+    monkeypatch.setattr("llm_bawt.service.maintenance_health.maintenance_health", lambda: health)
     with pytest.raises(HTTPException) as caught:
         llm.complete_utility(RawCompletionRequest(prompt="evidence", system="extract"), timeout_seconds=20)
     assert (caught.value.status_code, caught.value.detail) == (503, "recall_model_budget_unavailable")
@@ -420,7 +420,7 @@ def test_topic_terms_keep_identifier_parts():
 
 def test_synthesis_prompt_carries_server_time_speaker_and_supersession_rule():
     from llm_bawt.recall.completion import synthesis_prompt
-    from llm_bawt.prompts.synced_defaults import shipped_body
+    from llm_bawt.prompt_synced_defaults import shipped_body
 
     SYSTEM = shipped_body("recall.synthesis.system")
     from llm_bawt.recall.contracts import Evidence

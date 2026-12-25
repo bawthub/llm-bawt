@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from llm_bawt.service.ollama import library as library
+from llm_bawt.service import ollama_library as library
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ollama_library"
 

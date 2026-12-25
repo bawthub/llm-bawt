@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from agent_bridge.events import AgentEventKind
+from claude_code_bridge.event_ops import ClaudeEventMixin
 from claude_code_bridge.turn_phase import TurnPhaseTracker
-from tests.claude_bridge_parts import proxy_runs
 
 
 class _Clock:
@@ -175,9 +175,12 @@ def test_proxy_states_map_to_phases_and_unknown_states_drop():
     assert status["attempt"] == 1
 
 
-class _ProxyHarness:
+class _ProxyHarness(ClaudeEventMixin):
+    _backend_name = "claude-code"
+
     def __init__(self):
-        self.proxy = proxy_runs(publish_event=self._publish_event, sessions={"req_1": "codex:operator"})
+        self._proxy_request_sessions = {"req_1": "codex:operator"}
+        self._trigger_message_ids = {}
         self.events = []
 
     def _publish_event(self, *_args, **kwargs):
@@ -187,9 +190,9 @@ class _ProxyHarness:
 def test_proxy_status_routes_through_registered_tracker():
     harness = _ProxyHarness()
     tracker, published, _clock = _tracker()
-    harness.proxy.phases["req_1"] = tracker
+    harness._turn_phase_trackers = {"req_1": tracker}
 
-    harness.proxy.publish_status("req_1", {"state": "reconnecting", "attempt": 1})
+    harness.publish_proxy_status("req_1", {"state": "reconnecting", "attempt": 1})
 
     assert harness.events == []  # the tracker is the single publisher
     assert _phases(published) == ["reconnecting"]
@@ -197,7 +200,7 @@ def test_proxy_status_routes_through_registered_tracker():
 
 def test_proxy_status_without_tracker_keeps_legacy_event():
     harness = _ProxyHarness()
-    harness.proxy.publish_status("req_1", {"state": "reconnecting", "message": "x"})
+    harness.publish_proxy_status("req_1", {"state": "reconnecting", "message": "x"})
 
     assert len(harness.events) == 1
     assert harness.events[0]["kind"] is AgentEventKind.UPSTREAM_STATUS

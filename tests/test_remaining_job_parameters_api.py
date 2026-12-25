@@ -126,7 +126,7 @@ def test_execution_uses_claimed_defaults_for_both_probe_and_worker_off_loop(api)
             return SimpleNamespace(status=TaskStatus.COMPLETED, result={}, error=None)
 
     scheduler = JobScheduler(engine, Processor())
-    build = scheduler._create_task_for_job
+    build = scheduler._build_task_for_job
 
     def probe(job):
         assert threading.get_ident() != main_thread
@@ -134,12 +134,12 @@ def test_execution_uses_claimed_defaults_for_both_probe_and_worker_off_loop(api)
         shared.resolve_summarization_job = lambda: SHIFTED
         return True, None
 
-    def checked_build(job):
+    def checked_build(job, parameters):
         assert threading.get_ident() != main_thread
-        return build(job)
+        return build(job, parameters)
 
     scheduler._has_new_activity_for_job = probe
-    scheduler._create_task_for_job = checked_build
+    scheduler._build_task_for_job = checked_build
     with Session(engine) as session:
         job = session.get(ScheduledJob, "history_summarization")
         session.expunge(job)

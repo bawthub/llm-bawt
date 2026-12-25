@@ -19,7 +19,6 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.run_contract import UNATTEMPTED, TeardownReport
 from agent_bridge.session_queue import SessionQueue
 from claude_code_bridge.bridge import ClaudeCodeBridge
-from tests.claude_bridge_parts import tool_approvals
 from tests.test_claude_code_send_boundaries import (
     CANCELLED,
     SESSION,
@@ -119,7 +118,6 @@ class _FileWorkHarness(_SendHarness):
     """A send in a code folder: the real event queue, with a slow end snapshot."""
 
     SHUTDOWN_SEND_GRACE_SECONDS = 5.0
-    _cwd = "/app"
     _publish_run_event_with_changed_file = ChangedFileLifecycleMixin._publish_run_event_with_changed_file
 
     def __init__(self):
@@ -170,8 +168,7 @@ def _bridge(order):
     bridge = ClaudeCodeBridge.__new__(ClaudeCodeBridge)
     bridge._session_queue = SessionQueue()
     bridge._run_terminals = {}
-    bridge._command_task = bridge._cleanup_task = None
-    bridge.approvals = tool_approvals()
+    bridge._command_task = bridge._cleanup_task = bridge._approval_reload_task = None
     bridge._publisher = Mock()
     bridge._publisher.close.side_effect = lambda: order.append("publisher.close")
     return bridge

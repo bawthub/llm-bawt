@@ -16,7 +16,7 @@ from uuid import UUID
 
 from cryptography.fernet import InvalidToken
 
-from .providers.crypto import _get_fernet
+from .service.providers.crypto import _get_fernet
 
 TASK_TURN_CONTEXT_HEADER = "X-LLM-Bawt-Task-Turn-Context"
 # TASK-1249: the same signed capability, forwarded by bots_send_message only to

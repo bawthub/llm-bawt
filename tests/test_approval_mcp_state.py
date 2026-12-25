@@ -27,13 +27,26 @@ try:
     from sqlmodel import Session, create_engine, select
     from sqlalchemy.pool import StaticPool
 
-    from llm_bawt.approvals.models import (
-        ApprovalPersistError, CONT_DELIVERED, CONT_DISPATCHING, CONT_FAILED, CONT_NOT_NEEDED, CONT_PENDING,
-        EXEC_FAILED, EXEC_PENDING, EXEC_RUNNING, EXEC_SKIPPED, EXEC_SUCCEEDED, KIND_HARNESS, KIND_MCP,
-        REQ_APPROVED, REQ_PENDING, ToolApprovalRequest,
+    from llm_bawt.approval_policies import (
+        ApprovalPersistError,
+        CONT_DELIVERED,
+        CONT_DISPATCHING,
+        CONT_FAILED,
+        CONT_NOT_NEEDED,
+        CONT_PENDING,
+        EXEC_FAILED,
+        EXEC_PENDING,
+        EXEC_RUNNING,
+        EXEC_SKIPPED,
+        EXEC_SUCCEEDED,
+        KIND_HARNESS,
+        KIND_MCP,
+        REQ_APPROVED,
+        REQ_PENDING,
+        ToolApprovalPolicyStore,
+        ToolApprovalRequest,
     )
-    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
-    from tests.approval_tables import create_approval_tables, unprepared_approval_store
+    from tests.approval_tables import create_approval_tables
 
     _OK = True
     _SKIP_REASON = ""
@@ -43,7 +56,7 @@ except Exception as exc:  # noqa: BLE001
 
 
 def _store():
-    store = unprepared_approval_store()
+    store = object.__new__(ToolApprovalPolicyStore)
     store.engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -93,7 +106,7 @@ def _mcp_req(**over):
 
 def _approve(store, request_id):
     """Flip a request to REQ_APPROVED (simulate the resolve path)."""
-    from llm_bawt.approvals.models import REQ_APPROVED as _APPROVED
+    from llm_bawt.approval_policies import REQ_APPROVED as _APPROVED
     with Session(store.engine) as session:
         row = session.get(ToolApprovalRequest, request_id)
         row.status = _APPROVED
@@ -105,7 +118,7 @@ def _approve(store, request_id):
 
 
 def _default_pattern(category: str) -> str:
-    from llm_bawt.approvals.defaults import _DEFAULT_POLICIES
+    from llm_bawt.approval_defaults import _DEFAULT_POLICIES
 
     return next(p["pattern"] for p in _DEFAULT_POLICIES if p["category"] == category)
 
@@ -120,7 +133,7 @@ def test_seed_defaults_only_adds_shell_rules_and_is_idempotent():
 
 
 def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
-    from llm_bawt.approvals.models import ToolApprovalPolicy
+    from llm_bawt.approval_models import ToolApprovalPolicy
 
     store = _store()
     # Represent a pre-upgrade row; new authoring cannot create ops policies.
@@ -195,7 +208,7 @@ _FIRST_DOCKER_RULE = (
 @pytest.mark.parametrize("index,old", [(0, _FIRST_MAKE_RULE), (1, _FIRST_DOCKER_RULE)])
 def test_store_start_upgrades_the_old_release_denials(index, old):
     """An untouched release rule follows the default; an edited one stays."""
-    from llm_bawt.approvals.defaults import _STABLE_SHELL_DEFAULT_POLICIES
+    from llm_bawt.approval_defaults import _STABLE_SHELL_DEFAULT_POLICIES
 
     default = _STABLE_SHELL_DEFAULT_POLICIES[index]
     for edited in (False, True):
@@ -210,7 +223,7 @@ def test_store_start_upgrades_the_old_release_denials(index, old):
 
 def test_every_replaced_starter_pattern_is_recorded_and_no_current_one_is():
     """A default edited without recording the old text strands existing installs."""
-    from llm_bawt.approvals import defaults
+    from llm_bawt import approval_defaults as defaults
 
     current = {
         rule.get("id") or rule["category"]: hashlib.sha256(rule["pattern"].encode()).hexdigest()
@@ -253,7 +266,7 @@ def test_seed_defaults_does_not_reintroduce_ops_rules_into_existing_policy_table
 
 def test_record_mcp_writes_kind_mcp_row_with_pending_execution():
     store = _store()
-    row = store.mcp.record_mcp_request(**_mcp_req())
+    row = store.record_mcp_request(**_mcp_req())
     assert row is not None
     assert row.id == "req-mcp-1"
     assert row.request_kind == KIND_MCP
@@ -268,8 +281,8 @@ def test_record_mcp_writes_kind_mcp_row_with_pending_execution():
 
 def test_record_mcp_idempotent_on_request_id():
     store = _store()
-    first = store.mcp.record_mcp_request(**_mcp_req())
-    second = store.mcp.record_mcp_request(**_mcp_req())
+    first = store.record_mcp_request(**_mcp_req())
+    second = store.record_mcp_request(**_mcp_req())
     assert first.id == second.id == "req-mcp-1"
     assert second.tool_name == "ops_run"
     with Session(store.engine) as s:
@@ -278,22 +291,23 @@ def test_record_mcp_idempotent_on_request_id():
 
 def test_record_mcp_reports_creator_and_rejects_id_collision():
     store = _store()
-    first, first_created = store.mcp.record_mcp_request(**_mcp_req(), with_created=True)
-    second, second_created = store.mcp.record_mcp_request(**_mcp_req(), with_created=True)
+    first, first_created = store.record_mcp_request(**_mcp_req(), with_created=True)
+    second, second_created = store.record_mcp_request(**_mcp_req(), with_created=True)
     assert first.id == second.id
     assert first_created is True
     assert second_created is False
     with pytest.raises(ApprovalPersistError, match="different invocation"):
-        store.mcp.record_mcp_request(
+        store.record_mcp_request(
             **_mcp_req(invocation_hash="0" * 64), with_created=True
         )
 
 
 def test_record_mcp_none_engine_raises():
-    store = unprepared_approval_store()
+    store = object.__new__(ToolApprovalPolicyStore)
+    store.engine = None
     raised = False
     try:
-        store.mcp.record_mcp_request(**_mcp_req())
+        store.record_mcp_request(**_mcp_req())
     except ApprovalPersistError:
         raised = True
     assert raised
@@ -303,16 +317,16 @@ def test_record_mcp_none_engine_raises():
 
 def test_claim_execution_fails_when_not_approved():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     # Still REQ_PENDING — must not be claimable.
-    assert store.mcp.claim_mcp_execution("req-mcp-1") is None
+    assert store.claim_mcp_execution("req-mcp-1") is None
 
 
 def test_claim_execution_succeeds_on_approved_pending():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    row = store.mcp.claim_mcp_execution("req-mcp-1")
+    row = store.claim_mcp_execution("req-mcp-1")
     assert row is not None
     assert row.execution_state == EXEC_RUNNING
     assert row.execution_started_at is not None
@@ -321,48 +335,48 @@ def test_claim_execution_succeeds_on_approved_pending():
 
 def test_claim_execution_rejects_double_claim_within_lease():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    assert store.mcp.claim_mcp_execution("req-mcp-1", lease_seconds=60) is not None
+    assert store.claim_mcp_execution("req-mcp-1", lease_seconds=60) is not None
     # Second immediate claim must fail — lease held.
-    assert store.mcp.claim_mcp_execution("req-mcp-1", lease_seconds=60) is None
+    assert store.claim_mcp_execution("req-mcp-1", lease_seconds=60) is None
 
 
 def test_claim_execution_reclaims_after_stale_lease():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1", lease_seconds=60)
+    store.claim_mcp_execution("req-mcp-1", lease_seconds=60)
     # Backdate the lease so it's expired, no result yet.
     with Session(store.engine) as s:
         r = s.get(ToolApprovalRequest, "req-mcp-1")
         r.execution_started_at = datetime.now(timezone.utc) - timedelta(seconds=120)
         s.add(r); s.commit()
-    reclaimed = store.mcp.claim_mcp_execution("req-mcp-1", lease_seconds=60)
+    reclaimed = store.claim_mcp_execution("req-mcp-1", lease_seconds=60)
     assert reclaimed is not None
     assert reclaimed.execution_attempts == 2
 
 
 def test_claim_execution_never_reclaims_terminal_row():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"ok":true}', is_error=False,
     )
     # Terminal — even with expired lease, cannot reclaim.
-    assert store.mcp.claim_mcp_execution("req-mcp-1", lease_seconds=0) is None
+    assert store.claim_mcp_execution("req-mcp-1", lease_seconds=0) is None
 
 
 # ---- complete_mcp_execution ------------------------------------------------
 
 def test_complete_execution_success_sets_result_and_state():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    row = store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    row = store.complete_mcp_execution(
         "req-mcp-1", result_json='{"job_id":"j-1"}', is_error=False,
     )
     assert row.execution_state == EXEC_SUCCEEDED
@@ -373,10 +387,10 @@ def test_complete_execution_success_sets_result_and_state():
 
 def test_complete_execution_error_sets_failed():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    row = store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    row = store.complete_mcp_execution(
         "req-mcp-1", result_json='{"error":"nope"}', is_error=True,
         error="ssh: connection refused",
     )
@@ -387,14 +401,14 @@ def test_complete_execution_error_sets_failed():
 
 def test_complete_execution_is_idempotent_on_terminal():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    first = store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    first = store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
     # Second call with different data must NOT overwrite the stored result.
-    second = store.mcp.complete_mcp_execution(
+    second = store.complete_mcp_execution(
         "req-mcp-1", result_json='{"b":2}', is_error=True,
     )
     assert second.result_json == '{"a":1}'
@@ -407,7 +421,7 @@ def test_complete_execution_is_idempotent_on_terminal():
 def test_record_mcp_rejects_unroutable_continuation():
     store = _store()
     with pytest.raises(ApprovalPersistError, match="routable continuation"):
-        store.mcp.record_mcp_request(**_mcp_req(continuation_capable=False))
+        store.record_mcp_request(**_mcp_req(continuation_capable=False))
 
 
 @pytest.mark.parametrize("field", [
@@ -417,41 +431,41 @@ def test_record_mcp_rejects_unroutable_continuation():
 def test_record_mcp_rejects_sentinel_identity(field):
     store = _store()
     with pytest.raises(ApprovalPersistError, match="missing or invalid"):
-        store.mcp.record_mcp_request(**_mcp_req(**{field: "unknown"}))
+        store.record_mcp_request(**_mcp_req(**{field: "unknown"}))
 
 
 def test_enqueue_continuation_moves_to_pending_when_capable():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    row = store.mcp.enqueue_continuation("req-mcp-1")
+    row = store.enqueue_continuation("req-mcp-1")
     assert row.continuation_state == CONT_PENDING
     assert row.continuation_next_attempt_at is not None
 
 
 def test_enqueue_continuation_ignores_incomplete_execution():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
     # execution never claimed/completed
-    row = store.mcp.enqueue_continuation("req-mcp-1")
+    row = store.enqueue_continuation("req-mcp-1")
     assert row.continuation_state == CONT_NOT_NEEDED
 
 
 def test_claim_continuation_moves_pending_to_dispatching():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    store.mcp.enqueue_continuation("req-mcp-1")
-    row = store.mcp.claim_continuation("req-mcp-1")
+    store.enqueue_continuation("req-mcp-1")
+    row = store.claim_continuation("req-mcp-1")
     assert row is not None
     assert row.continuation_state == CONT_DISPATCHING
     assert row.continuation_attempts == 1
@@ -459,45 +473,45 @@ def test_claim_continuation_moves_pending_to_dispatching():
 
 def test_claim_continuation_rejects_delivered():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    store.mcp.enqueue_continuation("req-mcp-1")
-    store.mcp.claim_continuation("req-mcp-1")
-    store.mcp.mark_continuation_delivered("req-mcp-1")
-    assert store.mcp.claim_continuation("req-mcp-1") is None
+    store.enqueue_continuation("req-mcp-1")
+    store.claim_continuation("req-mcp-1")
+    store.mark_continuation_delivered("req-mcp-1")
+    assert store.claim_continuation("req-mcp-1") is None
 
 
 def test_mark_continuation_delivered_is_idempotent():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    store.mcp.enqueue_continuation("req-mcp-1")
-    store.mcp.claim_continuation("req-mcp-1")
-    first = store.mcp.mark_continuation_delivered("req-mcp-1")
-    second = store.mcp.mark_continuation_delivered("req-mcp-1")
+    store.enqueue_continuation("req-mcp-1")
+    store.claim_continuation("req-mcp-1")
+    first = store.mark_continuation_delivered("req-mcp-1")
+    second = store.mark_continuation_delivered("req-mcp-1")
     assert first.continuation_state == second.continuation_state == CONT_DELIVERED
     assert first.continuation_delivered_at == second.continuation_delivered_at
 
 
 def test_mark_continuation_failed_reschedules_with_backoff():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    store.mcp.enqueue_continuation("req-mcp-1")
-    store.mcp.claim_continuation("req-mcp-1")
-    row = store.mcp.mark_continuation_failed(
+    store.enqueue_continuation("req-mcp-1")
+    store.claim_continuation("req-mcp-1")
+    row = store.mark_continuation_failed(
         "req-mcp-1", error="redis offline", backoff_seconds=10,
     )
     assert row.continuation_state == CONT_PENDING  # rescheduled
@@ -511,22 +525,22 @@ def test_mark_continuation_failed_reschedules_with_backoff():
 
 def test_mark_continuation_failed_terminates_after_max_attempts():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     _approve(store, "req-mcp-1")
-    store.mcp.claim_mcp_execution("req-mcp-1")
-    store.mcp.complete_mcp_execution(
+    store.claim_mcp_execution("req-mcp-1")
+    store.complete_mcp_execution(
         "req-mcp-1", result_json='{"a":1}', is_error=False,
     )
-    store.mcp.enqueue_continuation("req-mcp-1")
+    store.enqueue_continuation("req-mcp-1")
     # Simulate 5 failed dispatches.
     for _ in range(5):
-        store.mcp.claim_continuation("req-mcp-1", lease_seconds=0)
-        store.mcp.mark_continuation_failed(
+        store.claim_continuation("req-mcp-1", lease_seconds=0)
+        store.mark_continuation_failed(
             "req-mcp-1", error="broken", max_attempts=5, backoff_seconds=0,
         )
-    row = store.mcp.claim_continuation("req-mcp-1", lease_seconds=0)  # last claim
+    row = store.claim_continuation("req-mcp-1", lease_seconds=0)  # last claim
     # After hitting max, the mark on the LAST attempt sets CONT_FAILED
-    store.mcp.mark_continuation_failed(
+    store.mark_continuation_failed(
         "req-mcp-1", error="broken", max_attempts=5, backoff_seconds=0,
     )
     with Session(store.engine) as s:
@@ -539,47 +553,47 @@ def test_mark_continuation_failed_terminates_after_max_attempts():
 
 def test_find_pending_returns_due_pending_rows():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req(request_id="req-1"))
+    store.record_mcp_request(**_mcp_req(request_id="req-1"))
     # Distinct invocation: identical pending calls are refused (TASK-959).
-    store.mcp.record_mcp_request(**_mcp_req(request_id="req-2", invocation_hash="cafebabe" * 8))
+    store.record_mcp_request(**_mcp_req(request_id="req-2", invocation_hash="cafebabe" * 8))
     for rid in ("req-1", "req-2"):
         _approve(store, rid)
-        store.mcp.claim_mcp_execution(rid)
-        store.mcp.complete_mcp_execution(rid, result_json='{"ok":1}', is_error=False)
-        store.mcp.enqueue_continuation(rid)
-    due = store.mcp.find_pending_continuations(limit=10)
+        store.claim_mcp_execution(rid)
+        store.complete_mcp_execution(rid, result_json='{"ok":1}', is_error=False)
+        store.enqueue_continuation(rid)
+    due = store.find_pending_continuations(limit=10)
     assert {r.id for r in due} == {"req-1", "req-2"}
 
 
 def test_find_pending_excludes_future_attempts():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req(request_id="req-1"))
+    store.record_mcp_request(**_mcp_req(request_id="req-1"))
     _approve(store, "req-1")
-    store.mcp.claim_mcp_execution("req-1")
-    store.mcp.complete_mcp_execution("req-1", result_json='{"ok":1}', is_error=False)
-    store.mcp.enqueue_continuation("req-1")
+    store.claim_mcp_execution("req-1")
+    store.complete_mcp_execution("req-1", result_json='{"ok":1}', is_error=False)
+    store.enqueue_continuation("req-1")
     # Push next_attempt_at into the future.
     with Session(store.engine) as s:
         r = s.get(ToolApprovalRequest, "req-1")
         r.continuation_next_attempt_at = datetime.now(timezone.utc) + timedelta(minutes=5)
         s.add(r); s.commit()
-    assert store.mcp.find_pending_continuations(limit=10) == []
+    assert store.find_pending_continuations(limit=10) == []
 
 
 def test_find_pending_includes_stale_dispatching():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req(request_id="req-1"))
+    store.record_mcp_request(**_mcp_req(request_id="req-1"))
     _approve(store, "req-1")
-    store.mcp.claim_mcp_execution("req-1")
-    store.mcp.complete_mcp_execution("req-1", result_json='{"ok":1}', is_error=False)
-    store.mcp.enqueue_continuation("req-1")
-    store.mcp.claim_continuation("req-1")
+    store.claim_mcp_execution("req-1")
+    store.complete_mcp_execution("req-1", result_json='{"ok":1}', is_error=False)
+    store.enqueue_continuation("req-1")
+    store.claim_continuation("req-1")
     # Backdate the dispatching lease.
     with Session(store.engine) as s:
         r = s.get(ToolApprovalRequest, "req-1")
         r.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(minutes=10)
         s.add(r); s.commit()
-    due = store.mcp.find_pending_continuations(
+    due = store.find_pending_continuations(
         limit=10, include_dispatching_older_than_s=60,
     )
     assert len(due) == 1
@@ -591,9 +605,9 @@ def test_find_pending_includes_stale_dispatching():
 def test_existing_record_request_still_defaults_to_kind_harness():
     """TASK-639 must not change legacy harness behavior: record_request() rows
     still land as KIND_HARNESS with EXEC_NOT_APPLICABLE."""
-    from llm_bawt.approvals.models import EXEC_NOT_APPLICABLE
+    from llm_bawt.approval_policies import EXEC_NOT_APPLICABLE
     store = _store()
-    row = store.requests.record_request(
+    row = store.record_request(
         request_id="tuid-legacy",
         bot_id="snark",
         user_id="operator",
@@ -622,40 +636,40 @@ def _dup(**over):
 
 
 def test_identical_pending_call_is_refused_with_existing_id():
-    from llm_bawt.approvals.models import ApprovalDuplicatePending
+    from llm_bawt.approval_policies import ApprovalDuplicatePending
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     with pytest.raises(ApprovalDuplicatePending) as refused:
-        store.mcp.record_mcp_request(**_dup())
+        store.record_mcp_request(**_dup())
     assert refused.value.existing_request_id == "req-mcp-1"
     assert isinstance(refused.value, ApprovalPersistError)  # fails closed
-    assert store.requests.get_request("req-mcp-2") is None
+    assert store.get_request("req-mcp-2") is None
 
 
 def test_same_request_id_retry_is_still_idempotent_not_refused():
     store = _store()
-    first = store.mcp.record_mcp_request(**_mcp_req())
-    again, created = store.mcp.record_mcp_request(**_mcp_req(), with_created=True)
+    first = store.record_mcp_request(**_mcp_req())
+    again, created = store.record_mcp_request(**_mcp_req(), with_created=True)
     assert again.id == first.id and created is False
 
 
 @pytest.mark.parametrize("terminal", ["approved", "denied", "expired"])
 def test_identical_call_allowed_again_after_resolution(terminal):
-    from llm_bawt.approvals.models import REQ_DENIED, REQ_EXPIRED
+    from llm_bawt.approval_policies import REQ_DENIED, REQ_EXPIRED
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
+    store.record_mcp_request(**_mcp_req())
     status = {"approved": REQ_APPROVED, "denied": REQ_DENIED, "expired": REQ_EXPIRED}[terminal]
-    store.requests.resolve_request("req-mcp-1", status=status)
-    row, created = store.mcp.record_mcp_request(**_dup(), with_created=True)
+    store.resolve_request("req-mcp-1", status=status)
+    row, created = store.record_mcp_request(**_dup(), with_created=True)
     assert created and row.id == "req-mcp-2" and row.status == REQ_PENDING
 
 
 def test_different_args_or_caller_are_not_duplicates():
     store = _store()
-    store.mcp.record_mcp_request(**_mcp_req())
-    other_args = store.mcp.record_mcp_request(**_dup(invocation_hash="cafebabe" * 8))
+    store.record_mcp_request(**_mcp_req())
+    other_args = store.record_mcp_request(**_dup(invocation_hash="cafebabe" * 8))
     assert other_args.status == REQ_PENDING
-    other_bot = store.mcp.record_mcp_request(**_mcp_req(
+    other_bot = store.record_mcp_request(**_mcp_req(
         request_id="req-mcp-3", tool_use_id="toolu_03", turn_id="turn-3",
         bot_id="caid", session_key="caid:operator"))
     assert other_bot.status == REQ_PENDING

@@ -78,7 +78,7 @@ def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
     An empty list means the model found nothing worth telling. The link and
     source always come from the app's own record of the story.
     """
-    from ..prompts.text import prompt_text
+    from ..prompt_text import prompt_text
 
     answer = ask(prompt_text(PROMPT_KEY, None, {
         "topic": topic.label, "max_items": str(MAX_ITEMS), "stories": render(stories),

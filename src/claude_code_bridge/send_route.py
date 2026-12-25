@@ -35,7 +35,7 @@ class TurnRoute:
         """The route before its credential is checked, so a failure in
         :meth:`resolve` is still reported against the right provider."""
         provider = (
-            bridge._model_provider_prefix(model) if bridge.proxy.base_url is not None else None
+            bridge._model_provider_prefix(model) if bridge._proxy_base_url is not None else None
         )
         return cls(model, access_path, provider, claude_subscription=provider is None)
 

@@ -14,8 +14,7 @@ import threading
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.delivery.turn_admission import activate_hold
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import activate_hold, lock_target
 from llm_bawt.delivery.turn_gates import (
     OWNER_OPERATOR,
     GateActor,
@@ -31,7 +30,6 @@ from tests.test_delivery_inbox_batch_pg import _opt_in
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
 from tests.support.terminal_turns import start_run
-from tests.service_stub import ServiceStub
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -219,10 +217,11 @@ def _live_hold(gated, bot):
 
 def _stop(gated, turn_id, source="chat_stop"):
     import asyncio
+    from types import SimpleNamespace
 
     from llm_bawt.service.turn_abort import abort_turn
 
-    service = ServiceStub(_turn_log_store=gated.store, config=gated.store.config, _redis_subscriber=None)
+    service = SimpleNamespace(_turn_log_store=gated.store, config=gated.store.config, _redis_subscriber=None)
     return asyncio.run(abort_turn(service, gated.store.get_turn(turn_id), source=source, peer=None))
 
 
@@ -390,7 +389,7 @@ def test_stop_on_a_reservation_cancels_it_and_holds_the_rest(gated):
     from llm_bawt.delivery.user_stop_hold import hold_owner, snapshot
 
     bot = gated.bot()
-    _opt_in(gated, bot, False)  # one message per turn, so the second stays queued
+    _opt_in(gated, bot, on=False)  # else one claim takes both rows
     deliveries, stopped = _enqueue(gated, bot, "reserved, never started")
     _, waiting = _enqueue(gated, bot, "queued behind it")
     gated.owners.append(hold_owner(bot))
@@ -433,7 +432,7 @@ def test_no_hold_for_a_non_user_stop_or_a_zero_ttl(gated, monkeypatch, source, t
     monkeypatch.setattr(runtime_setting_resolution, "resolve_global_runtime_setting",
                         lambda config, key, fallback=None: ttl if key == HOLD_SETTING else real(config, key, fallback))
     bot = gated.bot()
-    _opt_in(gated, bot, False)
+    _opt_in(gated, bot, on=False)  # else one claim takes both rows
     deliveries, stopped = _enqueue(gated, bot)
     _, waiting = _enqueue(gated, bot)
     gated.owners.append(hold_owner(bot))

@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
-from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
+from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.tool_execution_stamps import ToolExecutionStamps
 from llm_bawt.service.turn_logs import TurnLog

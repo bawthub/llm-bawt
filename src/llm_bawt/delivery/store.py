@@ -276,7 +276,7 @@ class InterBotDeliveryStore:
             "sender_turn": (sender_turn_id or "").strip() or None,
         }
         with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
-            from ..utils.bot_lock import lock_target
+            from .turn_admission import lock_target
 
             # Enqueue and idle context rotation share the target lock. Otherwise
             # a queued delivery could appear between the reset's queue check
@@ -522,7 +522,7 @@ class InterBotDeliveryStore:
             ), {"id": delivery_id}).scalar_one_or_none()
             if target is None:
                 return False
-            from ..utils.bot_lock import lock_target
+            from .turn_admission import lock_target
 
             lock_target(conn, target)
             row = conn.execute(sa_text(
@@ -847,7 +847,7 @@ class InterBotDeliveryStore:
             if not target:
                 return None
             # Same lock order as claim_next: target advisory lock, then row lock.
-            from ..utils.bot_lock import lock_target
+            from .turn_admission import lock_target
             lock_target(conn, target)
             current = conn.execute(sa_text("""
                 SELECT * FROM inter_bot_deliveries WHERE id=:id FOR UPDATE

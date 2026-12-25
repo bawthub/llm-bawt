@@ -13,7 +13,7 @@ from llm_bawt.clients.grok_client import GrokClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.models.message import Message
-from llm_bawt.service.health.maintenance import MaintenanceHealth, MonitoredClient
+from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 
 

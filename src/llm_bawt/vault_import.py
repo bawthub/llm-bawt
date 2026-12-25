@@ -60,7 +60,7 @@ from sqlalchemy import Column, DateTime, MetaData, String, Table, select, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
 
-from llm_bawt.providers.base import AUTH_API_KEY, STATUS_CONNECTED, ConnectionRecord, CredentialStore
+from llm_bawt.service.providers.base import AUTH_API_KEY, STATUS_CONNECTED, ConnectionRecord, CredentialStore
 
 logger = logging.getLogger(__name__)
 

@@ -24,9 +24,8 @@ from typing import Any, Callable, Iterable
 
 from sqlalchemy import text as sa_text
 
-from ..utils import commit_wake
-from ..utils.background_loops import LoopHealth, this_loop
-from . import coming_up
+from . import coming_up, commit_wake
+from .runtime_health import LoopHealth, this_loop
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +143,7 @@ def state_changed_event(topics: Iterable[str]) -> dict | None:
 async def publish_state_changed(service: Any, topics: Iterable[str]) -> bool:
     """Publish on the global config stream. Never raises; False when not sent."""
     event = state_changed_event(topics)
-    subscriber = service._redis_subscriber
+    subscriber = getattr(service, "_redis_subscriber", None)
     if event is None or subscriber is None:
         return False
     try:
@@ -184,7 +183,7 @@ def live_jobs_event(jobs: list[dict] | None, as_of: int) -> dict:
 
 async def publish_live_jobs(service: Any) -> bool:
     """Publish the live job list on the global stream. Never raises."""
-    subscriber = service._redis_subscriber
+    subscriber = getattr(service, "_redis_subscriber", None)
     if subscriber is None:
         return False
     as_of = int(time.time() * 1000)
@@ -329,7 +328,7 @@ class StateWatcher:
 
 
 def watcher_of(service: Any) -> StateWatcher | None:
-    return service._state_watcher
+    return getattr(service, "_state_watcher", None)
 
 
 def mark(service: Any, *topics: str) -> None:

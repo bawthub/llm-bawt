@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - FastAPI is optional at import time
             self.detail = detail
             super().__init__(detail)
 
-from ..approvals.policy_store import ToolApprovalPolicyStore
+from ..approval_policies import ToolApprovalPolicyStore
 from ..ops import OpsStore
 from ..ops.control_client import build_admission_ops_service
 from .logging import generate_request_id as _generate_request_id

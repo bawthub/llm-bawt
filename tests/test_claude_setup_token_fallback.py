@@ -9,11 +9,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.providers import claude_setup_token
+from llm_bawt.service.providers import claude_setup_token
 from llm_bawt.service.routes.providers import router
-from llm_bawt.providers import claude_oauth as oauth
-from llm_bawt.providers.failed_refresh import FailedRefreshes
-from llm_bawt.providers.rotating_login import PROACTIVE_BUFFER_S
+from llm_bawt.service.usage import claude_oauth as oauth
+from llm_bawt.service.usage.failed_refresh import FailedRefreshes
+from llm_bawt.service.usage.rotating_login import PROACTIVE_BUFFER_S
 
 SETUP = "sk-ant-oat01-dummy-setup"
 
@@ -217,7 +217,7 @@ def test_a_passing_refresh_error_is_retried_after_a_short_wait(login, monkeypatc
     oauth.get_inference_token()
     oauth.get_inference_token()
     assert calls == ["refresh-a"]
-    monkeypatch.setattr("llm_bawt.providers.failed_refresh.RETRY_SECONDS", 0)
+    monkeypatch.setattr("llm_bawt.service.usage.failed_refresh.RETRY_SECONDS", 0)
     monkeypatch.setattr(oauth.login(), "_failed", FailedRefreshes())
     oauth.get_inference_token()
     oauth.get_inference_token()

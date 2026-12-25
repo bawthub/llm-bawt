@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from sqlalchemy import update
 
-from llm_bawt.utils.commit_wake import notify_in_transaction
+from llm_bawt.service.commit_wake import notify_in_transaction
 from sqlmodel import Session, select
 
 from llm_bawt.bot_tags import BehaviorTag, BotTags, TagSnapshot

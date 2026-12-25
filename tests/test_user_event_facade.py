@@ -10,7 +10,7 @@ import pytest
 from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.user_events import publish_user_event
 from llm_bawt import redis_clients
-from llm_bawt.sessions import approval_events
+from llm_bawt.service import approval_events
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 
 CONFIG = SimpleNamespace(REDIS_URL="redis://unused")
@@ -146,7 +146,7 @@ def test_delegated_ops_fixture_records_public_subscriber_events_without_a_databa
     )
     ops = delegated.ops.__wrapped__(api, monkeypatch)
     asyncio.run(approval_events.publish_approval_resolved(
-        delegated.approval_routes.approval_subscriber(), delegated.REQUESTER, delegated.USER,
+        delegated.approval_routes._subscriber(), delegated.REQUESTER, delegated.USER,
         "fixture-approval", "fixture-turn", "approved", has_result=False))
     [(stream, event)] = ops.events
     assert stream == f"events:{delegated.REQUESTER}:{delegated.USER}"

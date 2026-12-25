@@ -77,7 +77,7 @@ def previous_turn_cutoff(engine, *, bot_id: str, session_key: str, request_id: s
 
 
 def render_notice(cutoff: TurnCutoff, bot_id: str | None) -> str:
-    from .prompts.text import prompt_text
+    from .prompt_text import prompt_text
 
     ended = cutoff.ended_at
     if isinstance(ended, datetime):

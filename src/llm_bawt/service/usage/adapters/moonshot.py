@@ -37,7 +37,7 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from ..balance import BALANCE_PROVIDER
-from ....providers.bridge_keys import MoonshotKeyAdapter
+from ...providers.bridge_keys import MoonshotKeyAdapter
 from .api_key_balance import ApiKeyBalanceAdapter
 from .stored_key import stored_api_key
 from ..canonical import (

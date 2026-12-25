@@ -9,7 +9,7 @@ from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 
 def _store():
     engine = create_engine("sqlite://")
-    from llm_bawt.sessions.tool_call_store import ToolCallRecord
+    from llm_bawt.service.tool_call_store import ToolCallRecord
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__])
     store = TurnLogStore.on_engine(engine)
     return store

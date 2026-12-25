@@ -126,7 +126,7 @@ def test_ops_policies_cannot_be_authored(tool):
 
 def test_existing_ops_policy_can_be_retired_without_being_reseeded():
     from sqlmodel import Session
-    from llm_bawt.approvals.models import ToolApprovalPolicy
+    from llm_bawt.approval_models import ToolApprovalPolicy
     from tests.approval_tables import approval_store
 
     store = approval_store(ops_store().engine)

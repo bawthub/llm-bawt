@@ -14,7 +14,7 @@ from typing import Any, Iterator, List
 from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
-from ..prompts.text import system_message
+from ..prompt_text import system_message
 from ..utils.config import Config
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
@@ -41,7 +41,7 @@ class ResponsesClient(LLMClient):
         if api_key is None:
             # Stored OpenAI connection only. Subclasses (GrokClient) pass
             # their own resolved key explicitly.
-            from ..providers.api_key import resolve_api_key
+            from ..service.providers.api_key import resolve_api_key
 
             api_key = resolve_api_key(config, "openai-api")
         self.api_key = api_key

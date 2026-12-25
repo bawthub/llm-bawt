@@ -14,8 +14,8 @@ from sqlmodel import Session, create_engine
 from agent_bridge.ui_stream import unified_stream_keys
 from llm_bawt import redis_clients
 from llm_bawt.service import coming_up
-from llm_bawt.service.scheduled_prompts.management import PromptManagement
-from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from llm_bawt.service.prompt_schedule_management import PromptManagement
+from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.routes import prompt_schedules as routes
 from llm_bawt.service.scheduler import JobRun
 from tests.scheduler_tables import create_schedule, create_scheduler_tables

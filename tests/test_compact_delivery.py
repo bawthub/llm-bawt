@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route
@@ -24,7 +24,7 @@ def delivery_route(monkeypatch):
     store.payload.return_value = {}
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="fixture-user"),
-                              dispatcher=dispatcher)
+                              _inter_bot_dispatcher=dispatcher)
     bot = SimpleNamespace(agent_backend="claude-code", harness="claude-code")
     monkeypatch.setattr(route, "get_service", lambda: service)
     monkeypatch.setattr(send, "BotManager", lambda config: SimpleNamespace(get_bot=lambda slug: bot))
@@ -163,7 +163,7 @@ def test_mcp_through_real_route_and_preflight(delivery_route, monkeypatch):
         enqueued = dispatcher.store.enqueue.call_args.kwargs
         message = enqueued["payload"]["messages"][0]["content"]
         bridge = SimpleNamespace(
-            _trigger_message_ids={}, _app_api_url="",
+            _trigger_message_ids={},
             _preprocess_new_command=AsyncMock(side_effect=lambda text, **kw: text),
         )
         prepared = await prepare_send(bridge, {

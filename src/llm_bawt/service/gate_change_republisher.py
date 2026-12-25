@@ -120,11 +120,11 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
     listened was not heard. A failed connect retries after
     :data:`RECONNECT_SECONDS`.
     """
-    from ..utils.background_loops import this_loop
+    from .runtime_health import this_loop
 
     health = this_loop()
-    dispatcher = service.dispatcher
-    engine = dispatcher.store.engine
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    engine = getattr(getattr(dispatcher, "store", None), "engine", None)
     if engine is None or engine.dialect.name != "postgresql":
         return "no PostgreSQL"
     waiter = waiter_factory(engine, channel=GATE_CHANGED_CHANNEL)
@@ -168,7 +168,7 @@ async def _republish(dispatcher: Any) -> None:
     # the state watcher re-reads the queue-hold fingerprint.
     from .state_events import watcher_of
 
-    watcher = watcher_of(dispatcher.service)
+    watcher = watcher_of(getattr(dispatcher, "service", None))
     if watcher is not None:
         watcher.nudge()
     try:

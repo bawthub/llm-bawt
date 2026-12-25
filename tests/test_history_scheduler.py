@@ -8,10 +8,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.service import history_scheduler
-from llm_bawt.service.routes import history_pages, sessions
-from tests.service_stub import ServiceStub
-from tests.storage_stub import storage_stub
+from llm_bawt.media import assets
+from llm_bawt.service.routes import history_pages, history_scheduler, sessions
 
 
 @pytest.fixture
@@ -27,8 +25,8 @@ def fixture(monkeypatch):
             "CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT)",
         ]:
             conn.execute(text(ddl))
-    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda config: engine)
-    service = ServiceStub(config=SimpleNamespace(DEFAULT_USER="alice"), _default_bot="bot")
+    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
+    service = SimpleNamespace(config=SimpleNamespace(DEFAULT_USER="alice"), _default_bot="bot")
     calls = []
     event.listen(engine, "before_cursor_execute", lambda conn, cursor, sql, params, context, many: calls.append((sql, params)))
     yield engine, service, calls
@@ -142,7 +140,7 @@ def test_page_only_bounded_queries_no_n_plus_one(fixture):
 
 def test_empty_nonuser_or_missing_owner_skips_engine(fixture, monkeypatch):
     _, service, _ = fixture
-    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda config: pytest.fail("should not access engine"))
+    monkeypatch.setattr(assets, "_build_engine", lambda config: pytest.fail("should not access engine"))
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", []) == {}
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", [{"id": "a", "role": "assistant"}]) == {}
     assert history_scheduler.hydrate_scheduler_for_page(service, "bot", [{"id": "u", "role": "user"}], " ") == {}
@@ -210,7 +208,7 @@ def test_session_route_owner_check_precedes_enrichment(fixture, monkeypatch):
     app = make_app(monkeypatch, service, [row])
     monkeypatch.setattr(sessions, "get_service", lambda: service)
     monkeypatch.setattr(sessions, "get_effective_bot_id", lambda bot: bot)
-    storage = storage_stub(
+    storage = SimpleNamespace(
         get_session=AsyncMock(return_value={"id": "s-one", "bot_id": "bot", "user_id": "alice", "status": "active"}),
         get_messages=AsyncMock(return_value=[row]),
     )

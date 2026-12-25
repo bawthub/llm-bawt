@@ -16,8 +16,8 @@ from contextvars import ContextVar
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from ....providers.base import STATUS_CONNECTED
-from ....providers.xai_management import CONNECTION_ID, balance_url, prepaid_usd, reporting_headers
+from ...providers.base import STATUS_CONNECTED
+from ...providers.xai_management import CONNECTION_ID, balance_url, prepaid_usd, reporting_headers
 from ..balance import BALANCE_ANCHOR, BALANCE_PROVIDER
 from ..canonical import STATUS_ERROR, STATUS_OK, STATUS_RATE_LIMITED, STATUS_UNAUTHORIZED, UsageBalance
 from .api_key_balance import ApiKeyBalanceAdapter
@@ -36,7 +36,7 @@ class XaiUsageAdapter(ApiKeyBalanceAdapter):
 
     def _management_connection(self):
         from ....utils.config import Config
-        from ....providers.base import CredentialStore
+        from ...providers.base import CredentialStore
 
         store = CredentialStore(Config())
         if not store.available:

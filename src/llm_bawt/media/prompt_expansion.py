@@ -14,7 +14,7 @@ import binascii
 from dataclasses import dataclass
 from typing import Callable
 
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..service.schemas import RawCompletionRequest, RawCompletionResponse
 from .asset_kinds import image_format
 

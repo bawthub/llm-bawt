@@ -16,8 +16,8 @@ from sqlmodel import Session, delete, select
 
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
-from ..sessions.tool_call_store import ToolCallRecord, ToolCallStore
-from ..sessions.turn_log_schema import (  # noqa: F401 — re-exported for existing importers
+from .tool_call_store import ToolCallRecord, ToolCallStore
+from .turn_log_schema import (  # noqa: F401 — re-exported for existing importers
     TurnLog,
     _extract_trigger_id,
 )
@@ -32,12 +32,12 @@ from ..delivery.turn_admission import (
     MAIN_LANE,
     classify_target,
     fence_consumption,
+    lock_target,
     lane_of,
     peek_target,
     release_reservation,
     reserve_turn,
 )
-from ..utils.bot_lock import lock_target
 from ..delivery.turn_gates import GateActor, gate_blocks, pin_member_request
 from ..statuses import TURN_RUNNING
 
@@ -733,20 +733,24 @@ class TurnLogStore(DatabaseStore):
     # ---- Changed files (TASK-661) ----
 
     def _changed_files_store(self):
-        from .changed_files.store import ChangedFilesStore
+        from .changed_files_store import ChangedFilesStore
         return ChangedFilesStore(self.engine)
 
     def changed_files_summary(self, turn_id: str, *, user_id: str | None = None) -> dict:
-        from .changed_files.summary import turn_summary
-        return turn_summary(self._changed_files_store(), turn_id, user_id=user_id)
+        if self.engine is None:
+            from .changed_files_store import build_turn_summary
+            return build_turn_summary(turn_id, [])
+        return self._changed_files_store().summary_for_turn(turn_id, user_id=user_id)
 
     def changed_files_summaries_for_triggers(self, message_ids: list[str], *, user_id: str | None = None) -> dict:
-        from .changed_files.summary import trigger_summaries
-        return trigger_summaries(self._changed_files_store(), message_ids, user_id=user_id)
+        if self.engine is None:
+            return {}
+        return self._changed_files_store().summaries_for_triggers(message_ids, user_id=user_id)
 
     def changed_files_summaries_for_turns(self, turn_ids: list[str]) -> dict:
-        from .changed_files.summary import turn_summaries
-        return turn_summaries(self._changed_files_store(), turn_ids)
+        if self.engine is None:
+            return {}
+        return self._changed_files_store().summaries_for_turns(turn_ids)
 
     def uncommitted_changed_files_summaries(
         self,
@@ -756,10 +760,16 @@ class TurnLogStore(DatabaseStore):
         user_id: str,
         anchor_turn_id: str | None = None,
     ) -> tuple[str | None, dict, dict]:
-        from .changed_files.summary import uncommitted_summaries
-        return uncommitted_summaries(
-            self._changed_files_store(), session_id=session_id, anchor_turn_id=anchor_turn_id,
-            bot_id=bot_id, user_id=user_id)
+        if self.engine is None:
+            from .changed_files_store import build_uncommitted_summary
+            empty = build_uncommitted_summary([])
+            return None, empty, empty
+        return self._changed_files_store().uncommitted_summaries_for_session(
+            session_id=session_id,
+            anchor_turn_id=anchor_turn_id,
+            bot_id=bot_id,
+            user_id=user_id,
+        )
 
     def mark_changed_files_commit_requested(
         self,

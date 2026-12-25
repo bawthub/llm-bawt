@@ -74,7 +74,7 @@ async def run_terminal_recovery_pump(protocol, subscriber, stop: asyncio.Event, 
 
     ``resume(turn_id)`` follows a confirmed-live run again (TASK-3745).
     """
-    from ..utils.background_loops import this_loop
+    from .runtime_health import this_loop
 
     health = this_loop()
     while not stop.is_set():

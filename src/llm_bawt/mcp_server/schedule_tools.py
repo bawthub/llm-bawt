@@ -195,7 +195,7 @@ def _created(schedule: dict, zone: str | None, **extra: Any) -> str:
 def _timing(at: str | None, in_minutes: int | None, cron: str | None,
             zone: str | None) -> tuple[dict | None, str | None]:
     """The schedule's timing, reading a time without an offset in ``zone``."""
-    from llm_bawt.utils.prompt_timing import resolve_local
+    from llm_bawt.service.prompt_timing import resolve_local
 
     now = _now()
     clock = f"It is now {spoken_time(now, zone or 'UTC')}."
@@ -275,7 +275,7 @@ async def schedule_wakeup(
     except BotAccessError:
         return _error("unauthorized", "a signed bot turn is required")
     bot, user = caller.bot_id.strip().lower(), caller.user_id.strip().lower()
-    from llm_bawt.service.scheduled_prompts.management import schedule_identifier, wakeup_create_key
+    from llm_bawt.service.prompt_schedule_management import schedule_identifier, wakeup_create_key
 
     zone = await asyncio.to_thread(_user_zone, user)
 
@@ -359,7 +359,7 @@ async def schedule_wakeup(
         "idempotency_key": key,
     }
     from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal
-    from llm_bawt.service.scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
+    from llm_bawt.service.prompt_schedule_identity import CREATE_PURPOSE, create_invocation
 
     proof = ServicePrincipal(bot, user).mint(CREATE_PURPOSE, create_invocation(user, body))
     payload, error = await _call("POST", "/v1/prompt-schedules", user, body, headers={SERVICE_HEADER: proof},

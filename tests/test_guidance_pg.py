@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory import guidance as g
 from llm_bawt.memory.postgresql import ensure_bot_partitions
-from llm_bawt.prompts.registry import PromptTemplate, PromptTemplateVersion
+from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
 from llm_bawt.runtime_settings import BotProfile
 from llm_bawt.utils import db
 from tests.pg_isolation import require_test_db_config

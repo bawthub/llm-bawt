@@ -11,14 +11,11 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session as SqlSession, SQLModel, create_engine
 
 from agent_bridge.events import AgentEventKind
-from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
+from claude_code_bridge.approval_ops import ClaudeApprovalMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
-from llm_bawt.prompts.synced_defaults import shipped_body
-from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
-from llm_bawt.service import steer_turn
+from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.service.chat_pending_questions import PendingQuestion, PendingQuestionStore
 from llm_bawt.service.routes import chat
-from tests.service_stub import ServiceStub
-from tests.claude_bridge_parts import tool_approvals
 
 
 @pytest.fixture
@@ -42,14 +39,13 @@ def add(store, *, live=True, question_id="t1"):
     return deadline
 
 
-class FakeBridge(ClaudeToolHooksMixin, ClaudeCommandMixin):
+class FakeBridge(ClaudeApprovalMixin, ClaudeCommandMixin):
     _backend_name = "claude-code"
     _app_api_url = "http://app"
 
     def __init__(self, store):
         self.store = store
         self._pending_question_futures = {}
-        self.approvals = tool_approvals(publish_event=self._publish_event)
         self.events = []
 
     def _publish_event(self, request_id, session_key, seq, **kwargs):
@@ -95,7 +91,7 @@ def app(monkeypatch, store):
     subscriber.sent = []
     subscriber.bridge = None
     subscriber.send_tool_result = send_tool_result
-    monkeypatch.setattr(chat, "get_service", lambda: ServiceStub(_pending_question_store=store))
+    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(_pending_question_store=store))
     monkeypatch.setattr(
         "llm_bawt.agent_backends.agent_bridge.get_agent_subscriber",
         lambda: subscriber,
@@ -297,7 +293,7 @@ def test_timeout_claim_wins_answer_race(store, app, monkeypatch):
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -337,7 +333,7 @@ def test_timeout_arbitration_failure_defers_without_raising(store, monkeypatch, 
                 raise ConnectionError("app restarting")
             return Response()
 
-    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -359,7 +355,7 @@ def test_timeout_failure_preserves_answer_already_in_future(store, monkeypatch):
             bridge._pending_question_futures["t1"][1].set_result("answer already delivered")
             raise ConnectionError("app restarting")
 
-    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -383,7 +379,7 @@ def test_unexpected_timeout_status_does_not_hang(store, monkeypatch):
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
@@ -412,7 +408,7 @@ def test_answer_claim_wins_bridge_timeout_without_redis_delivery(store, monkeypa
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs): return Response()
 
-    monkeypatch.setattr("claude_code_bridge.tool_hooks.httpx.AsyncClient", Client)
+    monkeypatch.setattr("claude_code_bridge.approval_ops.httpx.AsyncClient", Client)
 
     async def scenario():
         # The bridge's live wait times out only after the answer claim, so the
@@ -427,7 +423,7 @@ def test_answer_claim_wins_bridge_timeout_without_redis_delivery(store, monkeypa
             raise asyncio.TimeoutError
 
         monkeypatch.setattr(
-            "claude_code_bridge.tool_hooks.asyncio",
+            "claude_code_bridge.approval_ops.asyncio",
             SimpleNamespace(**{**vars(asyncio), "wait_for": timeout_after_claim}),
         )
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=30)
@@ -546,7 +542,7 @@ def test_live_dismiss_resolves_future(store, app):
 
 
 def _with_turn(monkeypatch, store, turn):
-    monkeypatch.setattr(chat, "get_service", lambda: ServiceStub(
+    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(
         _pending_question_store=store,
         _turn_log_store=SimpleNamespace(get_turn=lambda _tid: turn),
     ))
@@ -684,20 +680,20 @@ def test_user_message_releases_live_question_form(store, app):
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=5)
         pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
         await asyncio.sleep(0)
-        service = ServiceStub(_pending_question_store=store)
-        assert await steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+        service = SimpleNamespace(_pending_question_store=store)
+        assert await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
         assert (await pending).message == shipped_body("chat.question_superseded")
         assert store.get("t1").status == "skipped"
         assert '"question_answered"' in app._redis.events[-1][0][1]["payload"]
         # Already released: a second message leaves it alone.
-        assert not await steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+        assert not await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
 
     asyncio.run(scenario())
 
 
 def test_user_message_leaves_deferred_question_alone(store, app):
     add(store, live=False)
-    service = ServiceStub(_pending_question_store=store)
-    assert not asyncio.run(steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
+    service = SimpleNamespace(_pending_question_store=store)
+    assert not asyncio.run(chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
     assert store.get("t1").status == "awaiting"
     assert app.sent == []

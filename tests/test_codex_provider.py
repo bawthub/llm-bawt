@@ -5,8 +5,8 @@ import json
 
 import httpx
 
-from llm_bawt.providers import codex
-from llm_bawt.providers.base import AUTH_DEVICE_OAUTH
+from llm_bawt.service.providers import codex
+from llm_bawt.service.providers.base import AUTH_DEVICE_OAUTH
 
 _HTTPX_CLIENT = httpx.Client
 
@@ -225,7 +225,7 @@ def test_health_ok_when_refresh_chain_clean(monkeypatch) -> None:
 
 
 def test_a_leftover_login_file_never_reconnects_a_disconnected_account(monkeypatch, tmp_path) -> None:
-    from llm_bawt.providers import claude_oauth, codex_oauth
+    from llm_bawt.service.usage import claude_oauth, codex_oauth
 
     home = tmp_path / "home"
     (home / ".codex").mkdir(parents=True)

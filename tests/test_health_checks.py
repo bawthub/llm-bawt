@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from llm_bawt.ops.executor import DockerExecutor
 from llm_bawt.ops.models import JOB_QUEUED, JOB_RUNNING
 from llm_bawt.ops.service import OpsDispatchError, OpsService
-from llm_bawt.service.health.checks import (
+from llm_bawt.service.health_checks import (
     DEGRADED, DOWN, OK, check_ops_executors, check_ops_queue, overall,
 )
 from tests.test_ops_executor import SOURCE_SHA, worker_image

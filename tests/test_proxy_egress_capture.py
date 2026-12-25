@@ -10,7 +10,6 @@ from websockets.exceptions import InvalidStatus
 from claude_code_bridge.proxy.chatgpt_transport import ChatGPTResponsesTransport, TURN_HEADER
 from claude_code_bridge.proxy.request_context import ProxyRequestContext
 from tests.test_chatgpt_transport import DONE, Socket, kwargs
-from tests.claude_bridge_parts import proxy_runs
 
 
 def _context(captures):
@@ -83,17 +82,21 @@ def test_lite_http_fallback_capture_is_the_posted_body():
 
 
 def test_bridge_serializes_at_capture_time_and_skips_inactive_requests():
+    from claude_code_bridge.event_ops import ClaudeEventMixin
+
     async def run():
         posted = []
-        proxy = proxy_runs(app_api_url="http://app", sessions={"live": "session"})
+        bridge = ClaudeEventMixin.__new__(ClaudeEventMixin)
+        bridge._app_api_url = "http://app"
+        bridge._proxy_request_sessions = {"live": "session"}
 
         async def post(payload):
             posted.append(payload)
-        proxy._post_egress = post
+        bridge._post_proxy_egress = post
         body = {"model": "m", "input": ["one"]}
-        proxy.publish_egress("live", {"attempt": 1, "transport": "x", "body": body})
+        bridge.publish_proxy_egress("live", {"attempt": 1, "transport": "x", "body": body})
         body["input"].append("mutated later")
-        proxy.publish_egress("gone", {"attempt": 1, "transport": "x", "body": body})
+        bridge.publish_proxy_egress("gone", {"attempt": 1, "transport": "x", "body": body})
         await asyncio.sleep(0)
         (payload,) = posted
         assert payload["seq"] == 1 and payload["request_id"] == "live"

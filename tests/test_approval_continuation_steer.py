@@ -4,13 +4,12 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING
+from llm_bawt.approval_policies import CONT_DELIVERED, CONT_PENDING
 from llm_bawt.service import approval_continuation_steer as steer
 from llm_bawt.service import approval_continuations as conts
 from llm_bawt.service.approval_continuations import dispatch_mcp_result_continuation
 
 from tests.test_mcp_approval_continuations import FakeService, FakeTurnStore, _ready_row, _store
-from tests.service_stub import ServiceStub
 
 
 class FakeDeliveryStore:
@@ -60,7 +59,7 @@ class FakeDispatcher:
 def _service(store, *, busy=None):
     service = FakeService()
     service._turn_log_store = FakeTurnStore(busy=busy)
-    service.dispatcher = FakeDispatcher(store)
+    service._inter_bot_dispatcher = FakeDispatcher(store)
     return service
 
 
@@ -88,8 +87,8 @@ def test_busy_target_gets_one_steer_only_delivery_and_no_turn():
     assert sent["payload"]["steer_only"] is True and sent["payload"]["prefer_steer"] is True
     assert sent["payload"]["session_id"] is None
     assert '"job_id": "job-1"' in sent["message"]
-    assert service.dispatcher.announced == ["d-1"]
-    persisted = store.requests.get_request(row.id)
+    assert service._inter_bot_dispatcher.announced == ["d-1"]
+    persisted = store.get_request(row.id)
     assert persisted.continuation_state == CONT_PENDING
     assert "waiting for idle target" in persisted.continuation_last_error
 
@@ -103,7 +102,7 @@ def test_started_steer_marks_delivered_without_a_second_turn():
 
     assert service.requests == []
     assert service._turn_log_store.reservations == []
-    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def _never_reached(status):
@@ -120,7 +119,7 @@ def test_only_a_steer_proven_never_sent_falls_back_to_the_idle_turn():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert len(service.requests) == 1
-        assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+        assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_live_steer_blocks_the_idle_turn_even_when_target_is_idle():
@@ -139,7 +138,7 @@ def test_live_steer_blocks_the_idle_turn_even_when_target_is_idle():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert service.requests == [] and service._turn_log_store.reservations == []
-        persisted = store.requests.get_request(row.id)
+        persisted = store.get_request(row.id)
         assert persisted.continuation_state == CONT_PENDING
         assert "not settled" in persisted.continuation_last_error
 
@@ -158,7 +157,7 @@ def test_uncertain_or_accepted_then_ended_steer_is_never_resent():
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
         assert service.requests == []
-        assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+        assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_accepted_steer_that_never_started_settles_once_stale():
@@ -173,14 +172,14 @@ def test_accepted_steer_that_never_started_settles_once_stale():
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
     assert service.requests == []
-    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_stale_generation_start_does_not_count():
     row = SimpleNamespace(id="r", bot_id="b", request_kind="mcp")
     stale = {"status": "QUEUED", "delivery_mode": "steer", "transport_accepted_at": None,
              "metadata_json": {"steer_generation": 2, "steer_started": {"generation": 1}}}
-    service = ServiceStub(dispatcher=FakeDispatcher(FakeDeliveryStore(row=stale)))
+    service = SimpleNamespace(_inter_bot_dispatcher=FakeDispatcher(FakeDeliveryStore(row=stale)))
     assert steer.steer_lane(service, row) == steer.PENDING
 
 
@@ -191,18 +190,21 @@ def test_steer_enqueue_failure_keeps_the_idle_path():
 
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
 
-    persisted = store.requests.get_request(row.id)
+    persisted = store.get_request(row.id)
     assert persisted.continuation_state == CONT_PENDING
     assert "waiting for idle target" in persisted.continuation_last_error
 
 
-def test_harness_requests_are_never_steered():
+def test_harness_and_missing_dispatcher_are_never_steered():
     harness = SimpleNamespace(id="r", bot_id="b", request_kind="harness", user_id="u")
     deliveries = FakeDeliveryStore(row=_started_row())
-    service = ServiceStub(dispatcher=FakeDispatcher(deliveries))
+    service = SimpleNamespace(_inter_bot_dispatcher=FakeDispatcher(deliveries))
     steer.request_steer(service, harness, "x")
     assert deliveries.enqueued == []
     assert steer.steer_lane(service, harness) == steer.NONE
+    mcp = SimpleNamespace(id="r", bot_id="b", request_kind="mcp", user_id="u")
+    assert steer.steer_lane(SimpleNamespace(), mcp) == steer.NONE
+    steer.request_steer(SimpleNamespace(), mcp, "x")  # no dispatcher: silent no-op
 
 
 def test_retry_reuses_the_same_steer_key():
@@ -214,4 +216,4 @@ def test_retry_reuses_the_same_steer_key():
     conts.request_steer(service, row, "again")
     keys = {d["idempotency_key"] for d in deliveries.enqueued}
     assert keys == {f"approval-cont-steer:{row.id}"}
-    assert service.dispatcher.woken == [row.bot_id]
+    assert service._inter_bot_dispatcher.woken == [row.bot_id]

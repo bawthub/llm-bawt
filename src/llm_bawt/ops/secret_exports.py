@@ -89,7 +89,7 @@ def read_pull_auth() -> dict | None:
 
 # ── app side ────────────────────────────────────────────────────────────────
 def _derived(label: str) -> str:
-    from ..providers import crypto
+    from ..service.providers import crypto
 
     return crypto.derive_key(label).hex()
 
@@ -105,8 +105,8 @@ def _stored(provider: str) -> tuple[str | None, str] | None:
     from sqlalchemy import select
 
     from ..runtime_settings import RuntimeSetting, RuntimeSettingsStore
-    from ..providers import crypto
-    from ..providers.base import _SETTING_PREFIX, STATUS_CONNECTED
+    from ..service.providers import crypto
+    from ..service.providers.base import _SETTING_PREFIX, STATUS_CONNECTED
     from ..utils.config import Config
 
     try:

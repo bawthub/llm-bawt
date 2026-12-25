@@ -60,7 +60,7 @@ errors rather than anonymous fallback. No tool argument establishes caller
 identity.
 
 The app itself is not a caller of this server. It reads and writes its own
-history in process through `memory/client.py`'s `MemoryClient`, which is
+history in process through `mcp_server/client.py`'s `MemoryClient`, which is
 bound to one bot and, except for the operator's bot-wide routes, one user.
 
 All six `sessions_*` MCP tools require an explicit `bot_id`; the nonexistent

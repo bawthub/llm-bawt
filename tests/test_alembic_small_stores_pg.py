@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlmodel import SQLModel
 
-from llm_bawt.prompts.registry import PromptTemplate, PromptTemplateVersion
+from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
 from tests.store_tables import STORES

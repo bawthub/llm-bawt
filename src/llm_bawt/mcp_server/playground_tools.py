@@ -69,7 +69,7 @@ _REVISE_REFUSALS = {
 
 
 def _max_bytes() -> int:
-    from llm_bawt.media.upload_limits import max_file_upload_bytes
+    from llm_bawt.service.routes.uploads import max_file_upload_bytes
     return max_file_upload_bytes()
 
 

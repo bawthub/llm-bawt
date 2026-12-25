@@ -25,7 +25,6 @@ from tests.claude_sdk_fakes import MessageQuery
 from tests.virtual_clock import run as run_virtual
 from tests.virtual_clock import run_timing
 from claude_code_bridge.send_boundaries import separator_before_new_block
-from tests.claude_bridge_parts import proxy_runs
 
 
 def test_stream_blocks_preserve_order_boundaries_and_side_effects() -> None:
@@ -149,7 +148,7 @@ def test_proxy_turn_publishes_post_done_context_breakdown(
 
     async def run():
         harness = _SendHarness()
-        harness.proxy.base_url = "http://127.0.0.1:1"
+        harness._proxy_base_url = "http://127.0.0.1:1"
         harness._model_provider_prefix = lambda _model: "test-provider"
         sdk = _SDKStream(result=True)
 
@@ -188,10 +187,10 @@ def test_abort_arms_proxy_gate_before_task_cancel_and_never_disconnects() -> Non
             async def disconnect(self):
                 order.append("disconnect")
 
-        harness.proxy.cancel = lambda request_id: order.append(
+        harness._cancel_proxy_sampling = lambda request_id: order.append(
             f"gate:{request_id}"
         )
-        harness.proxy.clear_cancel = lambda request_id: order.append(
+        harness._clear_proxy_sampling_cancel = lambda request_id: order.append(
             f"clear:{request_id}"
         )
         harness._session_queue.set_active_client(SESSION, Client())
@@ -218,8 +217,12 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin, Change
         self._session_queue = SessionQueue()
         self._publisher = Mock()
         self._app_api_url = ""
-        self.proxy = proxy_runs(publish_event=self._publish_event)
-        self._native_limits = {}
+        self._proxy_base_url = None
+        self._proxy_request_sessions = {}
+        self._proxy_tool_errors = {}
+        self._proxy_reported_costs = {}
+        self._proxy_egress_seq = {}
+        self._turn_phase_trackers = {}
         self._run_teardowns = {}
         self._run_terminals = {}
         self._trigger_message_ids = {}
@@ -236,6 +239,9 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin, Change
         self._end_changed_file_request = AsyncMock()
         self._read_native_context_usage = AsyncMock(return_value=None)
         self.queued = asyncio.Event()
+
+    def _clear_proxy_sampling_cancel(self, request_id):
+        pass
 
     @staticmethod
     def _model_provider_prefix(model):

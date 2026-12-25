@@ -49,8 +49,8 @@ def _lookup_key(key: ProviderKey) -> bool | None:
     would switch media off on a keyed tenant during a credential-store
     outage. Store-only providers are read directly so the two stay distinct.
     """
-    from ..providers.connection_secrets import ConnectionUnavailable  # noqa: PLC0415 — keep media imports light
-    from ..providers.api_key import STORE_ONLY_PROVIDERS, resolve_stored_api_key  # noqa: PLC0415
+    from ..service.connection_secrets import ConnectionUnavailable  # noqa: PLC0415 — keep media imports light
+    from ..service.providers.api_key import STORE_ONLY_PROVIDERS, resolve_stored_api_key  # noqa: PLC0415
     from ..utils.config import Config  # noqa: PLC0415
 
     if key.connection_id not in STORE_ONLY_PROVIDERS:

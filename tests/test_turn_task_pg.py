@@ -199,7 +199,7 @@ def test_normalize_task_ref(raw, ref):
 
 
 def test_task_snapshot_is_turn_scoped_and_explicit_association_wins(rig):
-    from llm_bawt.sessions.turn_task_attribution import write_attribution
+    from llm_bawt.service.turn_task_attribution import write_attribution
 
     bot = rig.bot()
     turn = _turn(rig.engine, bot)
@@ -217,7 +217,7 @@ def test_task_snapshot_is_turn_scoped_and_explicit_association_wins(rig):
 
 
 def test_snapshot_scope_and_starting_delivery_exclude_steers(rig):
-    from llm_bawt.sessions.turn_task_attribution import starting_delivery, write_attribution
+    from llm_bawt.service.turn_task_attribution import starting_delivery, write_attribution
 
     sender, bot = rig.bot(), rig.bot()
     start = _deliver(rig, sender, bot, "TASK-71")
@@ -237,7 +237,7 @@ def test_snapshot_scope_and_starting_delivery_exclude_steers(rig):
 
 def test_retro_read_exact_turn_union_deduplicates_and_never_returns_content(rig):
     from llm_bawt.service.task_retro_read import read_retro_turns
-    from llm_bawt.sessions.turn_task_attribution import write_attribution
+    from llm_bawt.service.turn_task_attribution import write_attribution
 
     sender, bot = rig.bot(), rig.bot()
     delivery = _deliver(rig, sender, bot, "TASK-2019")

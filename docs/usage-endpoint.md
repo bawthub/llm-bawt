@@ -171,9 +171,9 @@ The usage read needs a login with the `user:profile` scope. Each Claude account 
 one encrypted `provider_connection:claude…` row, written by the Claude login on the
 Providers page; no login file on disk is read. The app is the only thing that
 refreshes it: on demand, and in a loop that renews it 20 minutes before it expires
-([claude_oauth.py](../src/llm_bawt/providers/claude_oauth.py), with the rules
+([claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py), with the rules
 every login shares in
-[rotating_login.py](../src/llm_bawt/providers/rotating_login.py)).
+[rotating_login.py](../src/llm_bawt/service/usage/rotating_login.py)).
 
 The Claude bridge asks the app for the current token through
 `GET /v1/providers/claude/token` (guarded by `X-Bridge-Token`). Claude requests go

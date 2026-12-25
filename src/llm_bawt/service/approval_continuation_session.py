@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import json
-from ..approvals.models import KIND_MCP, _as_aware_utc
+from ..approval_models import _as_aware_utc
+from ..approval_policies import KIND_MCP
 from ..memory.session_reset_lineage import SessionResetLineage
 from ..sessions.persistence import is_private_session
 

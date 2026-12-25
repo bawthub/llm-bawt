@@ -39,7 +39,7 @@ from sqlalchemy import text
 
 from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from .models import JOB_SUCCEEDED, JOB_TERMINAL_STATES
 from .quiesce import ACK_FINISHED
 from .quiesce_prompts import RESUME_BLOCKED_KEY, RESUME_KEY

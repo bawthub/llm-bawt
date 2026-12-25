@@ -290,7 +290,7 @@ async def run_quiesce_exit_sweep(service, *, interval_seconds: float = INTERVAL_
     The interval is capped at the pass budget, so the per-member bound in the
     module docstring holds whatever the caller passes.
     """
-    from ..utils.background_loops import this_loop
+    from .runtime_health import this_loop
 
     health = this_loop()
     interval_seconds = min(interval_seconds, PASS_BUDGET_SECONDS)

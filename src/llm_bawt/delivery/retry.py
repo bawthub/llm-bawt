@@ -146,7 +146,7 @@ def _replay(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dic
 
 def resolve_restart_retry_text(target_bot_id: str | None) -> str:
     """The live "you were interrupted, continue" text."""
-    from ..prompts.text import prompt_text
+    from ..prompt_text import prompt_text
 
     return prompt_text(RESTART_RETRY_PROMPT_KEY, target_bot_id)
 
@@ -267,7 +267,7 @@ def _retry(
         ), {"id": delivery_id}).scalar_one_or_none()
         if target is None:
             return None
-        from ..utils.bot_lock import lock_target
+        from .turn_admission import lock_target
 
         lock_target(conn, target)
         row = conn.execute(sa_text(
@@ -472,7 +472,7 @@ def fail_claim_with_restart_retry(
     """
     if store.engine is None:
         raise RuntimeError("Inter-bot delivery database unavailable")
-    from ..utils.bot_lock import lock_target
+    from .turn_admission import lock_target
 
     with store.engine.begin() as conn:
         lock_target(conn, record.target_bot_id)
@@ -612,7 +612,7 @@ def restart_retry_recovered(store: InterBotDeliveryStore) -> list[DeliveryRecord
     without the target lock, so retrying inside it would invert that order.
     Returns the inserted children.
     """
-    from ..utils.bot_lock import lock_target
+    from .turn_admission import lock_target
 
     if store.engine is None:
         return []

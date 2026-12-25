@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.service import turn_stream_publish
-from llm_bawt.sessions.chat_pending_questions import PendingQuestionStore
+from llm_bawt.service.chat_pending_questions import PendingQuestionStore
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
 from llm_bawt.utils.error_text import StoreUnavailable
 from tests.support.turn_context import turn_context

@@ -32,7 +32,7 @@ def resolve_media_api_key(
     if explicit:
         return explicit
     try:
-        from ...providers.api_key import resolve_api_key  # noqa: PLC0415 — keep media imports light
+        from ...service.providers.api_key import resolve_api_key  # noqa: PLC0415 — keep media imports light
         from ...utils.config import Config  # noqa: PLC0415
 
         key = resolve_api_key(

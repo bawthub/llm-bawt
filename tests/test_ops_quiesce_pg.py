@@ -29,7 +29,7 @@ from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.ops.quiesce import MARGIN_SECONDS, QuiesceDriver, TurnGates, caller_instruction, record_ack
 from llm_bawt.ops.receipt_callback import QuiesceReceiptSender
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from llm_bawt.delivery.turn_gates import EXECUTION_EXIT_KEY, EXIT_SOURCES, GateActor, gate_blocks
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_service import FakeExecutor, _op_data
@@ -685,7 +685,7 @@ def test_a_direct_caller_outside_the_scope_gets_no_callback(rig, monkeypatch):
 def test_a_held_caller_without_a_session_is_told_nothing_will_be_pushed(rig, monkeypatch):
     """Vex r2 N2: it is held (in scope), so it must end its turn, but with no
     session there is no callback; the instruction says so and promises no turn."""
-    from llm_bawt.prompts.synced_defaults import shipped_body
+    from llm_bawt.prompt_synced_defaults import shipped_body
 
     DEFAULT_END_TURN_NO_RECEIPT = shipped_body("ops.quiesce_end_turn.no_receipt")
 

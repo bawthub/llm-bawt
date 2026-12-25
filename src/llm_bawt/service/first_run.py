@@ -16,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from ..prompts.text import prompt_text
+from .. import computer_access
+from ..prompt_text import prompt_text
 from ..topic_reports import store as reports
 from ..topic_reports.writer import MORE
 from ..user_time_zone import save_user_time_zone
@@ -61,6 +62,17 @@ class InstallFacts(BaseModel):
     graphics_usable: bool = False
     #: The account bots would use when allowed on the computer.
     account: str | None = Field(default=None, max_length=64, pattern=r"^[\w.@-]+$")
+
+
+def lock_if_new(conn, slug: str) -> None:
+    """Start locked when ``slug`` is the first bot this install has ever had."""
+    if conn.dialect.name != "postgresql":
+        return
+    first = conn.execute(text(
+        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
+        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": slug}).scalar_one()
+    if first:
+        computer_access.lock_new_install(conn)
 
 
 def record(conn, bot_id: str, *, user_id: str, job: FirstJob, now: datetime) -> bool:

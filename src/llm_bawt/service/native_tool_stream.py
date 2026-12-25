@@ -10,7 +10,7 @@ import uuid
 
 from .logging import get_service_logger
 from .turn_stream_context import TurnStreamContext
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 log = get_service_logger(__name__)
 

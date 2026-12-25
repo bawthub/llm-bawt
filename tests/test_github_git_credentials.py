@@ -19,8 +19,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import FastAPI
 
-from llm_bawt.providers import crypto, github
-from llm_bawt.providers.base import ConnectionRecord, CredentialStore
+from llm_bawt.service.providers import crypto, github
+from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 from llm_bawt.service.routes import providers
 from llm_bawt.service.routes.service_auth import require_service_token
 

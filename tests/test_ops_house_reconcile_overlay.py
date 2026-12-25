@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import create_engine
 
-from llm_bawt.houses.retirement import RESERVATIONS, HouseAssignmentRetiring, assert_assignable, reservations
+from llm_bawt.house_retirement import RESERVATIONS, HouseAssignmentRetiring, assert_assignable, reservations
 from llm_bawt.ops.app_config_reconcile import approval_text, validate_label_compose_config
 from llm_bawt.ops.compose_config import BUILT_PROFILE, apply_desired, canonical_hash, translate
 from llm_bawt.ops.compose_render import (ComposeError, compose_source, overlay_files_valid, overlay_mounts,

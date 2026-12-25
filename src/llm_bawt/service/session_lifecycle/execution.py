@@ -158,7 +158,7 @@ class NewSessionExecution:
         reset still runs, with the plain receipt.
         """
         from agent_bridge.maintenance import parse_new_command
-        from ..history_seed import build_context_seed
+        from ..routes.history import build_context_seed
 
         command = parse_new_command(user_prompt)
         try:
@@ -259,14 +259,18 @@ class NewSessionExecution:
 
         Read like ``scheduled_history_scope``: only the server-stamped
         ``new_session_intent`` decides (docs/WORKING_MEMORY.md 10.1), never a
-        request field. A /new without a delivery is a human /new and pins (N1).
+        request field. A /new without a delivery, or a bare harness client
+        without a durable store, is a human /new and pins (N1).
         """
         from ...working_memory.session_state import PINNED
         from .lifecycle import NewSessionLifecycle
 
         if not delivery_id:
             return PINNED
-        record = service.dispatcher.store.get(delivery_id)
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        if dispatcher is None:
+            return PINNED
+        record = dispatcher.store.get(delivery_id)
         if record is None:
             raise ValueError("durable /new delivery is missing")
         return NewSessionLifecycle.working_memory_mode(record.metadata, record.session_policy)
@@ -282,7 +286,12 @@ class NewSessionExecution:
         """
         if not delivery_id:
             return None
-        record = service.dispatcher.store.get(delivery_id)
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        if dispatcher is None:
+            # Bare harness clients have no durable store; deployed /new
+            # deliveries are always dispatched through one.
+            return None
+        record = dispatcher.store.get(delivery_id)
         if record is None:
             raise ValueError("durable /new delivery is missing")
         raw = record.metadata.get("new_session_intent")
@@ -377,7 +386,7 @@ class NewSessionExecution:
         reset_scope = None
         if plan and plan.continuity is not Continuity.CLEAN and not prompt_record:
             from ...setting_definitions import HISTORY_SCOPES
-            from ...memory.history import effective_history_scope
+            from ...utils.history import effective_history_scope
 
             if plan.continuity is Continuity.CONFIGURED:
                 reset_scope = NewSessionExecution.scheduled_history_scope(service, delivery_id)
@@ -411,10 +420,10 @@ class NewSessionExecution:
                     "turns alongside summaries for this reset", bot_id,
                 )
                 reset_scope = "inline+summaries"
-        from ..history_seed import build_context_seed, maybe_build_session_seed
+        from ..routes.history import build_context_seed, maybe_build_session_seed
 
         if prompt_record:
-            from ..scheduled_prompts.execution import build_prompt_seed
+            from ..prompt_execution import build_prompt_seed
 
             seed = build_prompt_seed(service, llm_bawt, thread_binding)
         elif plan and plan.continuity is Continuity.RETAIN:
@@ -487,7 +496,7 @@ class NewSessionExecution:
         if is_agent and plan:
             # TASK-2080: a new session ends the house tenancy unless kept or
             # pinned; this reset's own command then publishes to the mansion.
-            from ...houses.lease import evict_for_reset
+            from ...house_lease import evict_for_reset
 
             evict_for_reset(
                 service, llm_bawt, bot_id,
@@ -511,7 +520,7 @@ class NewSessionExecution:
         """
         if not delivery_id:
             return
-        store = service.dispatcher.store
+        store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
         if getattr(store, "engine", None) is None:
             # Bare harness clients have no durable store and no receipt.
             return

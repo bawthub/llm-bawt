@@ -11,8 +11,8 @@ from llm_bawt.integrations.mcp_servers import tools as remote_tools
 from llm_bawt.integrations.mcp_servers.service import ResolvedServer
 from llm_bawt.integrations.mcp_servers.tools import RemoteMcpTools
 from llm_bawt.mcp_server import catalog
-from llm_bawt.ready_tools import MAX_READY, OWN_KEY, SHARED_KEY, check_write, combine, preload
-from llm_bawt.ready_tools.titles import TOOL_TITLES
+from llm_bawt.mcp_server.tool_titles import TOOL_TITLES
+from llm_bawt.ready_tools import MAX_READY, OWN_KEY, SHARED_KEY, check_write, combine
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 SHIPPED = SETTING_DEFINITIONS[SHARED_KEY].default
@@ -82,13 +82,13 @@ async def test_a_claude_bots_own_list_reaches_the_catalog(monkeypatch):
                         lambda _c, bot, _k: {"add": ["web_search"]} if bot == "fixture-bot" else None)
     monkeypatch.setattr("llm_bawt.bot_tags.facade.BotTags.snapshot", lambda _self: SimpleNamespace(
         available=True, tags={"fixture-bot": frozenset({"coder"})}))
-    preload._last_resolved.clear()
-    assert await preload.resolve_always_loaded("fixture-bot") == {"tasks_board", "web_search", "x_search"}
+    catalog._last_resolved.clear()
+    assert await catalog.resolve_always_loaded("fixture-bot") == {"tasks_board", "web_search", "x_search"}
     monkeypatch.setattr(catalog, "_caller_bot", lambda: "fixture-bot")
     ready = {t.name for t in await catalog.CatalogFastMCP.list_tools(_registry())
-             if (t.meta or {}).get(preload.ALWAYS_LOAD_META)}
+             if (t.meta or {}).get(catalog.ALWAYS_LOAD_META)}
     assert ready == {"tasks_board", "web_search", "x_search"}
-    preload._last_resolved.clear()
+    catalog._last_resolved.clear()
 
 
 def _registry():
@@ -99,9 +99,9 @@ def _registry():
 
 def test_a_servers_own_preload_mark_is_not_kept():
     forced = mcp_types.Tool(name="x", input_schema={"type": "object"},
-                            _meta={preload.ALWAYS_LOAD_META: True, "other": 1})
-    assert preload.mark_ready(forced, False).meta == {"other": 1}
-    assert preload.mark_ready(forced, True).meta == {"other": 1, preload.ALWAYS_LOAD_META: True}
+                            _meta={catalog.ALWAYS_LOAD_META: True, "other": 1})
+    assert catalog.mark_ready(forced, False).meta == {"other": 1}
+    assert catalog.mark_ready(forced, True).meta == {"other": 1, catalog.ALWAYS_LOAD_META: True}
 
 
 class _Mcp:

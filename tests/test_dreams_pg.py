@@ -392,9 +392,9 @@ def test_a_bot_with_dreams_off_never_dreams(quiet_chat):
 def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat, monkeypatch):
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
     from llm_bawt.models.message import Message
-    from llm_bawt.memory.history import HistoryManager
+    from llm_bawt.utils.history import HistoryManager
 
-    monkeypatch.setattr("llm_bawt.memory.history.user_time_zone", lambda _config, user: {"sam": "Asia/Tokyo"}[user])
+    monkeypatch.setattr("llm_bawt.utils.history.user_time_zone", lambda _config, user: {"sam": "Asia/Tokyo"}[user])
     here, there = chat.session(), chat.session()
     chat.say(there, 40 * 3600)
     elsewhere = chat.dream(chat.now - 30 * 3600)

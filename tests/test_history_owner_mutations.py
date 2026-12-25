@@ -9,14 +9,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.mcp_server import server as tools
-from llm_bawt.memory import storage as storage_module
+from llm_bawt.mcp_server import server as tools, storage as storage_module
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
-from llm_bawt.memory.client import MemoryClient, _run_async
+from llm_bawt.mcp_server.client import MemoryClient, _run_async
 from llm_bawt.mcp_server.tool_access import Access
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
-from tests.storage_stub import storage_stub
 
 pytestmark = pytest.mark.usefixtures("signer")
 
@@ -24,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("signer")
 @pytest.fixture
 def history_catalog(monkeypatch):
     read = AsyncMock(return_value=[{"id": "synthetic", "role": "assistant", "content": "fixture"}])
-    monkeypatch.setattr(tools, "get_storage", lambda: storage_stub(
+    monkeypatch.setattr(tools, "get_storage", lambda: SimpleNamespace(
         get_messages=read, with_dreams=AsyncMock(side_effect=lambda rows, *_, **__: rows)))
     server = CatalogFastMCP("history-owners", bot_policy_resolver=Resolver())
     server.add_tool(tools.get_messages, name="messages_get", access=Access.BOT)
@@ -150,7 +148,7 @@ def test_run_async_still_runs_inside_a_running_loop():
 
 def test_history_manager_passes_its_owner_to_a_shared_backend(tmp_path):
     from llm_bawt.models.message import Message
-    from llm_bawt.memory.history import HistoryManager
+    from llm_bawt.utils.history import HistoryManager
 
     backend = Mock()
     manager = HistoryManager(SimpleNamespace(console=Mock()),

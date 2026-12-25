@@ -3,7 +3,7 @@ prints its authorize link on claude.ai, and only claude.com was accepted."""
 
 import pytest
 
-from llm_bawt.providers import claude_login
+from llm_bawt.service.providers import claude_login
 
 URL = "https://claude.ai/oauth/authorize?sample-state-123"
 # Captured from `claude auth login --claudeai` (bundled CLI, Dec 2026) in a pty;

@@ -10,7 +10,7 @@
 
 The caller is the bot in the signed turn capability
 (``X-LLM-Bawt-Task-Turn-Context``, forwarded by the ``self_house`` MCP tool);
-nothing in the request names a bot. Rules live in :mod:`llm_bawt.houses.tenancy`.
+nothing in the request names a bot. Rules live in :mod:`llm_bawt.house_tenancy`.
 A refusal is ``{"detail": {"code", "message", ...}}``.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...houses import tenancy as house_tenancy
+from ... import house_tenancy
 from ...task_turn_context import (TASK_TURN_CONTEXT_HEADER, TaskTurnContext, TaskTurnContextError,
                                   open_task_turn_context)
 from ..dependencies import get_bot_profile_store, get_service
@@ -60,7 +60,7 @@ def _state() -> house_tenancy.HouseState:
     """Read live routing state; an unreadable Redis refuses (503), never guesses."""
 
     client = connect(get_service().config.REDIS_URL)
-    from ...houses.pool_config import configured_pool
+    from ...house_pool_config import configured_pool
 
     try:
         return house_tenancy.read_house_state(client, configured_pool())
@@ -93,7 +93,7 @@ async def _run(fn, *args) -> Any:
 def _recycle_stale(houses: list[str]) -> None:
     """TASK-3069: a free house on code older than the mansion restarts onto
     current code; the refused bot retries once it is back."""
-    from ...houses import lease as house_lease
+    from ... import house_lease
 
     for house in houses:
         house_lease.request_recycle(get_service().config, house)
@@ -105,7 +105,7 @@ def _store():
 
 def _after_move(slug: str, result: house_tenancy.MoveResult) -> None:
     """Make the move authoritative for the next turn; recycle an emptied house."""
-    from ...houses import lease as house_lease
+    from ... import house_lease
 
     service = get_service()
     house_lease._refresh_bot(service, None, slug)
@@ -117,7 +117,7 @@ def _continue_in_house(context: TaskTurnContext, house: str) -> bool:
     """Queue the turn that carries on inside ``house``; False when none was queued."""
     from ...delivery.house_continuation import enqueue
 
-    return enqueue(get_service().dispatcher, context, house) is not None
+    return enqueue(getattr(get_service(), "_inter_bot_dispatcher", None), context, house) is not None
 
 
 def _previews(houses: list[str]) -> dict[str, dict[str, Any]]:
@@ -128,8 +128,8 @@ def _previews(houses: list[str]) -> dict[str, dict[str, Any]]:
     up), null when none runs, ``"unknown"`` when Redis can't be read.
     """
 
-    from ...houses.pool_config import configured_pool
-    from ...houses.watcher import parse_preview
+    from ...house_pool_config import configured_pool
+    from ...house_watcher import parse_preview
 
     hosts = {h["id"]: h["preview_host"] for h in configured_pool() or []}
     out = {house: {"preview_host": hosts.get(house), "preview": "unknown"} for house in houses}

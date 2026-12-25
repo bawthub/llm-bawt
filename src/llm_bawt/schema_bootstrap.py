@@ -21,7 +21,7 @@ PARTITIONED_PARENTS = ("messages", "forgotten_messages")
 
 
 def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
-    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
     from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.store import OpsStore
@@ -35,7 +35,7 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("memory.postgresql:PostgreSQLMemoryBackend", lambda: PostgreSQLMemoryBackend(config, bot_id=SCRATCH_BOT_ID)),
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
         ("memory.model_catalog_migration:ensure_model_catalog", lambda: ensure_model_catalog(engine)),
-        ("approvals.policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
+        ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
     ]
 

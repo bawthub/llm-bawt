@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from llm_bawt.prompts.definitions import PromptDefinition
+from llm_bawt.prompt_definitions import PromptDefinition
 
 
 @dataclass(frozen=True)

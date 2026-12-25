@@ -91,7 +91,7 @@ def is_self_hosted(route: dict[str, Any]) -> bool:
 
 def _server(config: Any, route: dict[str, Any]) -> tuple[str, str, dict[str, str]] | None:
     """``(root, URL to probe, headers)`` of a self-hosted route's server."""
-    from ..providers.ollama import ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY, access_server
+    from .providers.ollama import ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY, access_server
 
     key = route.get("access_path")
     if route.get("engine_kind") == "ollama" or key in (ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY):
@@ -113,7 +113,7 @@ def _answers(url: str, headers: dict[str, str]) -> bool:
 
 
 def _place(root: str) -> str:
-    from ..providers.ollama import HOST_ALIAS
+    from .providers.ollama import HOST_ALIAS
 
     return "this computer" if urlsplit(root).hostname == HOST_ALIAS else root
 

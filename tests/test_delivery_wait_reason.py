@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from llm_bawt.service.delivery_wait_reason import reason_for
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnDecision
 from llm_bawt.delivery.turn_gates import GateBlock
-from tests.service_stub import ServiceStub
 
 NOW = datetime.now(timezone.utc)
 
@@ -70,7 +69,7 @@ def test_loop_listens_before_reading_gates_and_republishes_on_connect(monkeypatc
     monkeypatch.setattr(rep, "next_expiry_wait", lambda engine: calls.append("read") or None)
     monkeypatch.setattr(rep, "republish_waiting", lambda d: calls.append("republish"))
     engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
-    service = ServiceStub(dispatcher=SimpleNamespace(service=ServiceStub(), store=SimpleNamespace(engine=engine)))
+    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)))
     try:
         asyncio.run(rep.run_gate_change_republisher(service, waiter_factory=Waiter))
     except asyncio.CancelledError:
@@ -111,7 +110,7 @@ def test_a_dropped_listener_reconnects_and_republishes_without_waiting_out_the_l
     monkeypatch.setattr(rep, "next_expiry_wait", lambda engine: calls.append("read") or 3600.0)
     monkeypatch.setattr(rep, "republish_waiting", lambda d: calls.append("republish"))
     engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
-    service = ServiceStub(dispatcher=SimpleNamespace(service=ServiceStub(), store=SimpleNamespace(engine=engine)))
+    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=engine)))
     try:
         asyncio.run(rep.run_gate_change_republisher(service, waiter_factory=Waiter))
     except asyncio.CancelledError:

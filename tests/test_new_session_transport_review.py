@@ -31,7 +31,7 @@ def test_nonstream_follow_up_transport_preserves_task_and_visible_command(monkey
     bawt.prepare_messages_for_query.return_value = [visible]
     service._resolve_active_thread_binding.return_value = {"thread_session_id": "successor"}
     service._maybe_rotate_agent_session.return_value = "successor"
-    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", lambda *a, **k: [])
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", lambda *a, **k: [])
     request = _claimed(_request()).model_copy(update={
         "messages": [ChatMessage(role="user", content=command)],
         "inter_bot_typed_follow_up": True,

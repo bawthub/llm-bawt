@@ -58,6 +58,7 @@ import asyncio
 import base64
 import logging
 import mimetypes
+import os
 import re
 from datetime import datetime, timezone
 from typing import Annotated, Literal, Optional
@@ -85,7 +86,6 @@ from ...media.asset_kinds import (
 )
 from ..http_errors import internal_error
 from ..request_body import capped_route
-from ...media.upload_limits import max_file_upload_bytes
 from .service_auth import web_user
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,7 @@ def _max_request_bytes() -> int:
 router = APIRouter(tags=["Uploads"], route_class=capped_route(_max_request_bytes, "Upload too large"))
 
 
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -107,6 +108,10 @@ router = APIRouter(tags=["Uploads"], route_class=capped_route(_max_request_bytes
 #: WebP, so anything above this is either a misuse of the API or an attack.
 MAX_RAW_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
+#: Default cap for non-image files (TASK-847). Override with
+#: ``LLM_BAWT_MAX_FILE_UPLOAD_BYTES``. The body is buffered in memory, so
+#: keep this in the "large log / small video" range, not "disk image".
+DEFAULT_MAX_FILE_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 
 #: MIME types routed through the image pipeline. Kept under the historic
 #: name for callers that imported it; everything else is now a ``file``.
@@ -240,6 +245,19 @@ def decode_data_url(data_url: str) -> tuple[bytes, str]:
     return raw, declared_mime
 
 
+def max_file_upload_bytes() -> int:
+    """Cap for ``file``-kind uploads; env-tunable, read per request."""
+    raw = os.environ.get("LLM_BAWT_MAX_FILE_UPLOAD_BYTES", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning("LLM_BAWT_MAX_FILE_UPLOAD_BYTES=%r is not an int; using default", raw)
+    return DEFAULT_MAX_FILE_UPLOAD_BYTES
+
+
 def _sanitize_filename(name: object) -> Optional[str]:
     """Reduce a caller-supplied filename to a safe display name, or ``None``.
 
@@ -366,7 +384,7 @@ async def upload_asset(
     :func:`asset_to_upload_response_dict` for the exact shape.
     """
     entity_id = _require_entity_id(x_entity_id)
-    from ...sessions.private_attachments import bot_is_private
+    from ..private_attachments import bot_is_private
 
     maker = (made_by or "").strip().lower()
     private_bot_id = maker if maker and await asyncio.to_thread(bot_is_private, maker) else None

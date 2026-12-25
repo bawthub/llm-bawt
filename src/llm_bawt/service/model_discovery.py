@@ -172,11 +172,11 @@ class ExistingFetcherProvider(ModelDiscoveryProvider):
         self._missing_key_message = missing_key_message
 
     def fetch(self) -> list[dict[str, Any]]:
-        from ..providers.api_key import STORE_ONLY_PROVIDERS
+        from .providers.api_key import STORE_ONLY_PROVIDERS
 
         key = None
         if self._provider_id and self._config is not None:
-            from ..providers.api_key import resolve_api_key
+            from .providers.api_key import resolve_api_key
 
             key = resolve_api_key(
                 self._config,
@@ -248,7 +248,7 @@ class AnthropicDiscoveryProvider(ExistingFetcherProvider):
         except ModelDiscoveryError as exc:
             if str(exc) != self._missing_key_message:
                 raise
-            from ..providers.claude_oauth import get_access_token
+            from .usage.claude_oauth import get_access_token
 
             cred = get_access_token()
             if cred.state != "ok" or not cred.token:
@@ -311,7 +311,7 @@ class ClaudeSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
     aliases = ("claude",)
 
     def fetch(self) -> list[dict[str, Any]]:
-        from ..providers.claude_oauth import get_access_token
+        from .usage.claude_oauth import get_access_token
 
         cred = get_access_token()
         if cred.state != "ok" or not cred.token:
@@ -430,7 +430,7 @@ class ChatGPTSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
         if bridge_url:
             return CodexBridgeDiscoveryProvider(bridge_url).fetch()
 
-        from ..providers.codex_oauth import get_access_token
+        from .usage.codex_oauth import get_access_token
 
         cred = get_access_token()
         if cred.state != "ok" or not cred.token or not cred.account_id:
@@ -476,8 +476,8 @@ class ChatGPTAppDiscoveryProvider(ModelDiscoveryProvider):
         self._config = config
 
     def fetch(self) -> list[dict[str, Any]]:
-        from ..providers.chatgpt_app import ChatGPTAppAdapter
-        from ..providers.chatgpt_app_auth import SignInError
+        from .providers.chatgpt_app import ChatGPTAppAdapter
+        from .providers.chatgpt_app_auth import SignInError
 
         try:
             credential = ChatGPTAppAdapter(self._config).access_token()
@@ -550,9 +550,9 @@ class KimiCodingDiscoveryProvider(ModelDiscoveryProvider):
 
     def _key(self) -> str:
         """The stored Kimi For Coding key; legacy env only while none is stored (TASK-1476)."""
-        from ..providers.connection_secrets import ConnectionUnavailable
-        from ..providers.api_key import resolve_stored_api_key
-        from ..providers.bridge_keys import KimiCodingKeyAdapter
+        from .connection_secrets import ConnectionUnavailable
+        from .providers.api_key import resolve_stored_api_key
+        from .providers.bridge_keys import KimiCodingKeyAdapter
 
         try:
             key = resolve_stored_api_key(
@@ -657,8 +657,8 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
         self._access = access
 
     def fetch(self) -> list[dict[str, Any]]:
-        from .ollama.routes import ESTIMATED_CONTEXT, loaded_windows, served_window
-        from ..providers.ollama import OllamaAccessError, access_server
+        from .ollama_routes import ESTIMATED_CONTEXT, loaded_windows, served_window
+        from .providers.ollama import OllamaAccessError, access_server
 
         if self._config is None:
             raise ModelDiscoveryError("Ollama discovery needs the service config", status_code=500)
@@ -715,7 +715,7 @@ class LlamaServerDiscoveryProvider(ModelDiscoveryProvider):
         self._config = config
 
     def fetch(self) -> list[dict[str, Any]]:
-        from ..providers.llama_server import LlamaServerAdapter, list_models
+        from .providers.llama_server import LlamaServerAdapter, list_models
 
         root = LlamaServerAdapter(self._config).server_root() if self._config is not None else None
         if root is None:

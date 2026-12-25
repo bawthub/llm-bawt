@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from tests.bot_purge_rows import purge_rows
 from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from llm_bawt.bot_purge_execute import delete_scoped_rows
-from llm_bawt.prompts.purge import PromptPurgeGuard
+from llm_bawt.prompt_purge import PromptPurgeGuard
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 
 
@@ -128,8 +128,8 @@ def test_mcp_cancel_cannot_bypass_generic_route(delivery_api, monkeypatch):
 
 def schedule_tables(engine):
     from tests.scheduler_tables import create_schedule, create_scheduler_tables
-    from llm_bawt.service.scheduled_prompts.store import PromptScheduleStore
-    from llm_bawt.utils.prompt_timing import PromptTiming
+    from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
+    from llm_bawt.service.prompt_timing import PromptTiming
     create_scheduler_tables(engine)
     now = datetime.now(timezone.utc)
     job = create_schedule(engine, timing=PromptTiming(kind="once", once_at=now + timedelta(seconds=1)), now=now)

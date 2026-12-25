@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from llm_bawt.agent_backends.upstream_status import (
+from llm_bawt.service.upstream_status import (
     LiveTurnPhases,
     upstream_status_queue_item,
     upstream_status_sse_payload,

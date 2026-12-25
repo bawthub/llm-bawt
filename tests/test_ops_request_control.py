@@ -32,7 +32,7 @@ def test_rootless_request_creates_durable_card_and_retry_never_reprepares():
         envelope = mint(arguments, CALLER, canonical_invocation_hash("ops_run", arguments))
         result = app.request_invocation(envelope)
         assert result["status"] == "approval_required" and result["created"]
-        row = service.approval_store.requests.get_request(result["approval_request_id"])
+        row = service.approval_store.get_request(result["approval_request_id"])
         assert row.prompt == result["card"]["prompt"] and row.policy_id is None
         store.update_operation(operation.id, {"enabled": False})
         retry = app.request_invocation(envelope)

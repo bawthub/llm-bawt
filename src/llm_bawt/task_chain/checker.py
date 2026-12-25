@@ -35,13 +35,12 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..assigned_cards_notice import board_rows
-from ..bawthub_auth.task_api import API_PREFIX
 from ..service_urls import web_url
+from ..assigned_cards_notice import board_rows
 from ..bot_tags.capabilities import COORDINATE as COORDINATOR_CAPABILITY
 from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
@@ -117,7 +116,7 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
     from ..bawthub_auth import service_auth
 
     try:
-        resp = httpx.post(f"{web_url()}{API_PREFIX}/tasks/{task_ref}/activity",
+        resp = httpx.post(f"{web_url()}/api/tasks/tasks/{task_ref}/activity",
                           json={"type": kind, "meta": meta}, auth=service_auth(),
                           headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                           timeout=BOARD_TIMEOUT_SECONDS)
@@ -132,7 +131,7 @@ def block_card(task_ref: str, reason: str) -> None:
 
     from ..bawthub_auth import service_auth
 
-    resp = httpx.patch(f"{web_url()}{API_PREFIX}/tasks/{task_ref}",
+    resp = httpx.patch(f"{web_url()}/api/tasks/tasks/{task_ref}",
                        json={"status": "BLOCKED", "blockedReason": reason}, auth=service_auth(),
                        headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                        timeout=BOARD_TIMEOUT_SECONDS)

@@ -12,7 +12,7 @@ from typing import Any
 
 from ..media import MediaAssetNotFound, get_media_store
 from .chat_message_text import message_content_text
-from ..sessions.private_attachments import placeholder
+from .private_attachments import placeholder
 
 
 def has_user_turn(user_prompt: str, user_attachments: list, attachments_to_persist: list) -> bool:

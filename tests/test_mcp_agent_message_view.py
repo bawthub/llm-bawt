@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,8 +17,6 @@ from llm_bawt.bot_access.context import bind_bot_access
 from llm_bawt.bot_access.policy import TrustedCaller
 from llm_bawt.mcp_server import agent_view, find_tools
 from llm_bawt.mcp_server import server as tools
-
-from tests.storage_stub import storage_stub
 
 RENDER = "data:image/svg+xml;base64,AAAA"
 
@@ -56,7 +55,7 @@ def storage(monkeypatch):
     async def with_dreams(rows, *_args, **_kwargs):
         return rows
 
-    fake = storage_stub(search_all_messages=search_all_messages, get_messages=get_messages, with_dreams=with_dreams,
+    fake = SimpleNamespace(search_all_messages=search_all_messages, get_messages=get_messages, with_dreams=with_dreams,
                            get_message_by_id=get_message_by_id, history_calls=history_calls)
     monkeypatch.setattr(tools, "get_storage", lambda: fake)
     return fake

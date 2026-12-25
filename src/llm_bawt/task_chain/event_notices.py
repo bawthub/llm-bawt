@@ -19,7 +19,7 @@ from sqlalchemy import text
 from ..delivery.notice import send_system_notice, with_facts
 from ..delivery.record import DeliveryRecord
 from ..delivery.steer_only import NOT_NEEDED_PREFIX
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from . import prompts
 from .evidence import EVENT_KIND
 from .rules import card_key, owner, waits_on
@@ -66,7 +66,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
     Returns the notice and whether it already existed. Events the bot was
     already told about are not sent again. The caller announces the notice.
     """
-    from ..utils.bot_lock import lock_target
+    from ..delivery.turn_admission import lock_target
 
     key = card_key(card)
     with store.engine.begin() as conn:
@@ -100,7 +100,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
 
 def _stale_reason(card: dict | None, bot: str, kind: str) -> str | None:
     """Why ``bot`` no longer needs the notice; None to keep it, or when the card can't be read."""
-    from .wakeup_staleness import stale_reason
+    from ..service.wakeup_staleness import stale_reason
 
     if card is None:
         return None
@@ -120,9 +120,8 @@ def drop_stale(store, target: str, *, fetch: Callable[[str], dict | None] | None
     still waiting under a new owner takes its notice along.
     """
     from ..delivery.store import InterBotDeliveryStore
-    from ..delivery.turn_admission import peek_target
-    from ..utils.bot_lock import lock_target
-    from .wakeup_staleness import fetch_task
+    from ..delivery.turn_admission import lock_target, peek_target
+    from ..service.wakeup_staleness import fetch_task
 
     if getattr(store, "engine", None) is None:
         return []

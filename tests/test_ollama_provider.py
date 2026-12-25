@@ -10,9 +10,9 @@ import pytest
 
 from llm_bawt.service import model_discovery
 from llm_bawt.service.model_discovery import ModelDiscoveryError, OllamaDiscoveryProvider
-from llm_bawt.providers import ollama
-from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord
-from llm_bawt.providers.registry import _ACCESS_PATH_OWNERS, _ADAPTER_CLASSES
+from llm_bawt.service.providers import ollama
+from llm_bawt.service.providers.base import STATUS_CONNECTED, ConnectionRecord
+from llm_bawt.service.providers.registry import _ACCESS_PATH_OWNERS, _ADAPTER_CLASSES
 
 
 class _Store:
@@ -79,7 +79,7 @@ def transactional_adapter(monkeypatch):
     from sqlalchemy import create_engine, text
 
     from llm_bawt.runtime_settings import RuntimeSetting
-    from llm_bawt.providers import base
+    from llm_bawt.service.providers import base
 
     engine = create_engine("sqlite://")
     RuntimeSetting.__table__.create(engine)
@@ -89,7 +89,7 @@ def transactional_adapter(monkeypatch):
         conn.execute(text("INSERT INTO access_paths (key, base_url) VALUES ('ollama-anthropic', 'http://old:11434')"))
     monkeypatch.setattr(base.crypto, "encrypt", lambda value: value)
     monkeypatch.setattr(base.crypto, "decrypt", lambda value: value)
-    monkeypatch.setattr("llm_bawt.utils.health_changes.publish", lambda *_: None)
+    monkeypatch.setattr("llm_bawt.service.health_changes.publish", lambda *_: None)
     monkeypatch.setattr(ollama, "_catalog_engine", lambda _config: engine)
     monkeypatch.setattr(ollama, "_probe", lambda *_a, **_k: ("1", None, False))
     adapter = _adapter()
@@ -108,7 +108,7 @@ def transactional_adapter(monkeypatch):
 def test_connect_failure_rolls_back_url_and_key(monkeypatch, transactional_adapter, failure):
     from sqlalchemy import text
 
-    from llm_bawt.providers import base
+    from llm_bawt.service.providers import base
 
     adapter, engine = transactional_adapter
     save_in = adapter.store.save_in
@@ -398,8 +398,7 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
     assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
-        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144,
-         "tools": True},
+        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144},
         {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192},
     ]
 

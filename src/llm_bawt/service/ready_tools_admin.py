@@ -26,7 +26,7 @@ from ..bot_types import durable_agent_backend, is_chat_bot
 from ..integrations.bawthub_mcp.client import BawtHubMcpClient, BawtHubMcpToolError, parse_allowlist
 from ..integrations.mcp_servers.service import McpServers, failure_reason
 from ..integrations.mcp_servers.tools import RemoteMcpTools, split_tool_name
-from ..ready_tools.titles import TOOL_TITLES
+from ..mcp_server.tool_titles import TOOL_TITLES
 from ..runtime_setting_resolution import resolve_bot_runtime_setting
 from ..runtime_settings import RuntimeSettingsResolver
 from ..task_turn_context import mint_task_turn_context

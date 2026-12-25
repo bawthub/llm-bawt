@@ -248,7 +248,7 @@ turn. Approval status or a digest does not prove execution success.
 
 `tool_args` answers "what command did a bot run?" and "who edited this file?".
 It searches the recorded arguments of shell, file and browser-script calls
-(`SEARCH_TOOLS_SQL` in `sessions/tool_call_store.py`) under the
+(`SEARCH_TOOLS_SQL` in `service/tool_call_store.py`) under the
 **public-history** rule: the call's trigger message must pass the same
 partition/delivery authority as `messages`, for the trusted user. Results are
 never searched, sent to the utility model or quoted.

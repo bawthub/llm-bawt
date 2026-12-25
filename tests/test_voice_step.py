@@ -12,7 +12,6 @@ from llm_bawt.service import chat_response_adapter as adapter
 from llm_bawt.service import voice_step
 from llm_bawt.service.delivery_reply import DeliveryReplyMismatch
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from tests.service_stub import ServiceStub
 
 
 BINDING = {"turn_id": "turn-1", "run_request_id": "run-1", "steer_rpc_id": "rpc-1"}
@@ -261,9 +260,9 @@ def _request(*, voice=True, explicit_identity=True):
 
 def _service():
     subscriber = SimpleNamespace(close=AsyncMock(), _redis=SimpleNamespace(aclose=AsyncMock()))
-    return ServiceStub(
+    return SimpleNamespace(
         _default_bot="default-bot", config=SimpleNamespace(DEFAULT_USER="default-user"),
-        dispatcher=SimpleNamespace(store=object()), _turn_log_store=object(),
+        _inter_bot_dispatcher=SimpleNamespace(store=object()), _turn_log_store=object(),
         _redis_subscriber=subscriber, abort=AsyncMock(), chat_completion=AsyncMock(),
     )
 
@@ -304,7 +303,7 @@ def test_observer_uses_exact_durable_identity_and_closes_at_first_root_boundary(
         ])
         assert await _observe(service, reader) == voice_step.VoiceReply("answer")
         resolver.assert_called_once_with(
-            service.dispatcher.store, service._turn_log_store, "delivery-1",
+            service._inter_bot_dispatcher.store, service._turn_log_store, "delivery-1",
             bot_id="test-bot", user_id="test-user", user_message_id="message-1",
             include_voice_binding=True,
         )
@@ -382,12 +381,14 @@ def test_observer_delivery_identity_mismatch_fails_closed(resolver):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("missing", ["reader", "delivery_id"])
+@pytest.mark.parametrize("missing", ["reader", "store", "delivery_id"])
 def test_observer_missing_prerequisite_does_not_resolve_or_submit(resolver, missing):
     async def scenario():
         service, reader, receipt = _service(), _Reader(), dict(RECEIPT)
         if missing == "reader":
             reader = None
+        elif missing == "store":
+            service._inter_bot_dispatcher = None
         else:
             receipt.pop("delivery_id")
         assert await _observe(service, reader, receipt=receipt) is None
@@ -1252,7 +1253,7 @@ def test_only_a_call_message_takes_over_the_spoken_reply(resolver, from_call):
             {"status": "DELIVERED", "voice_direct_reply": True, "response_text": "One. Two."},
         ]
         service = _service()
-        service.dispatcher.store = SimpleNamespace(
+        service._inter_bot_dispatcher.store = SimpleNamespace(
             is_call_message=lambda message_id: from_call and message_id == "joined")
         spoken: list[str] = []
         reader = _Reader([

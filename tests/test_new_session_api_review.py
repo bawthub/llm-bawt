@@ -13,8 +13,6 @@ from llm_bawt.service.session_lifecycle.intent import (
     Continuity, NewSessionResult, Origin, Outcome, Stage,
 )
 
-from tests.storage_stub import storage_stub
-
 
 @pytest.fixture
 def api(monkeypatch):
@@ -27,7 +25,7 @@ def api(monkeypatch):
                           agent_backend_config={}, default_model="fixture")
     config = SimpleNamespace(DEFAULT_USER="default-owner", get_model_context_window=lambda _: 100000)
     service = SimpleNamespace(config=config, _publish_thread_switched=Mock(),
-                              dispatcher=SimpleNamespace(store=SimpleNamespace(engine=object())))
+                              _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=object())))
     def manager(_config):
         return SimpleNamespace(get_bot=lambda _slug: bot)
     monkeypatch.setattr(bots, "BotManager", manager)
@@ -44,8 +42,8 @@ def api(monkeypatch):
     monkeypatch.setattr(AgentContextStore, "__init__", lambda self, _config: None)
     subscriber = SimpleNamespace(send_rpc=AsyncMock(return_value={"ok": True}))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
-    storage = storage_stub(rotate_session=AsyncMock(return_value="legacy-successor"))
-    monkeypatch.setattr("llm_bawt.memory.storage.get_storage", lambda: storage)
+    storage = SimpleNamespace(rotate_session=AsyncMock(return_value="legacy-successor"))
+    monkeypatch.setattr("llm_bawt.mcp_server.storage.get_storage", lambda: storage)
     app = FastAPI()
     app.include_router(agent_context.router)
     app.include_router(chat.router)
@@ -69,7 +67,7 @@ def post(api, route, *, policy="reset_without_history", owner="caller-owner"):
 
 
 def no_adapter_side_effects(api):
-    api.storage.sessions.rotate_session.assert_not_awaited()
+    api.storage.rotate_session.assert_not_awaited()
     api.subscriber.send_rpc.assert_not_awaited()
     api.service._publish_thread_switched.assert_not_called()
 
@@ -177,7 +175,7 @@ async def test_private_create_is_non_activating_and_flagged(monkeypatch):
 
     from llm_bawt.service.routes import sessions
 
-    storage = storage_stub(rotate_session=AsyncMock(),
+    storage = SimpleNamespace(rotate_session=AsyncMock(),
                               create_inactive_session=AsyncMock(return_value="p1"))
     monkeypatch.setattr(sessions, "get_storage", lambda: storage)
     monkeypatch.setattr(sessions, "get_effective_bot_id", lambda b: "b")
@@ -186,8 +184,8 @@ async def test_private_create_is_non_activating_and_flagged(monkeypatch):
     out = await sessions.create_session(
         body=sessions.CreateSessionRequest(private=True), bot_id="b", user="u")
     assert (out.session_id, out.private, out.rotated) == ("p1", True, False)
-    assert storage.sessions.create_inactive_session.call_args.kwargs["is_private"] is True
-    storage.sessions.rotate_session.assert_not_called()
+    assert storage.create_inactive_session.call_args.kwargs["is_private"] is True
+    storage.rotate_session.assert_not_called()
 
     for body in (sessions.CreateSessionRequest(private=True, activate=True),
                  sessions.CreateSessionRequest(

@@ -11,9 +11,8 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from llm_bawt.sessions import tool_call_store
-from llm_bawt.service import turn_stream_publish
-from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
+from llm_bawt.service import tool_call_store, turn_stream_publish
+from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.turn_stream_publish import TurnStreamPublishMixin

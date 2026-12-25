@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text, update
 from sqlmodel import Session, select
 
-from .scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from .prompt_schedule_models import PromptOccurrence, PromptSchedule
 from .scheduler import JobRun
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def completion_notice(occurrence, record, turn, state, now):
 
 
 def render_notice(bot_id, notices, remaining):
-    from ..prompts.text import prompt_text
+    from ..prompt_text import prompt_text
 
     return prompt_text(NOTICE_KEY, bot_id, {
         "runs": json.dumps(notices, ensure_ascii=False), "remaining": remaining,
@@ -66,7 +66,7 @@ def reconcile_finished(engine, service, bot_id, user_id):
     Only already-terminal turns for this bot/owner are read, at most one notice
     batch; additional runs remain for the normal sweep or later main turns.
     """
-    from .scheduled_prompts.delivery import PromptDeliveryWorker
+    from .prompt_delivery import PromptDeliveryWorker
 
     with engine.connect() as conn:
         ids = conn.execute(text("""

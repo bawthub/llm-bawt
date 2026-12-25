@@ -6,7 +6,6 @@ from contextvars import ContextVar
 from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER
 
 from llm_bawt.bot_access import BotAccessError, TrustedCaller
-from llm_bawt.ready_tools.preload import local_model_turn
 from llm_bawt.task_turn_context import (
     TASK_TURN_CONTEXT_HEADER, TASK_TURN_CONTEXT_TTL_SECONDS,
     open_task_turn_context,
@@ -15,6 +14,8 @@ from .approval_interceptor import current_approved_caller_context
 from .task_association import current_task_turn_capability
 
 _raw_turn_capability: ContextVar[str | None] = ContextVar("mcp_raw_turn_capability", default=None)
+#: Whether the calling turn's model runs locally (LOCAL_MODEL_HEADER).
+local_model_turn: ContextVar[bool] = ContextVar("mcp_local_model_turn", default=False)
 
 
 def calling_turn():

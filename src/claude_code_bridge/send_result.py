@@ -71,7 +71,7 @@ class ClaudeResultMixin:
             cost_baseline_usd=cost_baseline_usd,
         )
         token_usage_payload = apply_provider_reported_cost(
-            self.proxy, request_id, token_usage_payload,
+            self, request_id, token_usage_payload,
         )
         if compact_status == "success":
             cm = await asyncio.to_thread(

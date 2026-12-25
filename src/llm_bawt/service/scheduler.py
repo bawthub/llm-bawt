@@ -16,10 +16,11 @@ from ..bot_tags import BehaviorTag, BotTags
 from ..default_user import default_user_id
 from ..runtime_settings import RuntimeSettingsResolver
 from ..utils.bot_partition import sanitize_table_name
-from .job_parameters import JOB_SPECS, PROFILE_OWNER_PLACEHOLDER, JobParameterRegistry, JobSeed
-from .tasks import Task
 
 logger = logging.getLogger(__name__)
+
+# What a profile maintenance job names until the owner account exists.
+PROFILE_OWNER_PLACEHOLDER = "user"
 
 # Longest observed maintenance run is ~10 min; anything RUNNING past this died.
 ORPHANED_RUN_TIMEOUT = timedelta(hours=1)
@@ -124,7 +125,7 @@ class JobScheduler:
         # TASK-2109: called after a maintenance run starts or finishes, so open
         # automation pages refresh (the app marks the `maintenance_jobs` topic).
         self.on_runs_changed = None
-        from ..utils.background_loops import LoopHealth
+        from .runtime_health import LoopHealth
         self.maintenance_health = LoopHealth("Maintenance scheduler")
         self.prompt_health = LoopHealth("Prompt scheduler")
     
@@ -138,7 +139,7 @@ class JobScheduler:
         if self._prompt_sweep is not None:
             self._prompt_task = asyncio.create_task(self._run_prompt_loop(), name="prompt-scheduler")
         from .jobs import dreams, memory_update
-        from ..utils.background_loops import start_loop
+        from .runtime_health import start_loop
         from .tasks import create_dreams_task, create_memory_update_task
 
         self._night_tasks = [
@@ -168,7 +169,7 @@ class JobScheduler:
         the trigger. TASK-2108: a committed delivery transition or gate change
         also wakes it, so an occurrence's terminal state reconciles at once.
         """
-        from ..utils.commit_wake import wait_for_wake
+        from .commit_wake import wait_for_wake
 
         wake = self.wake_hub.subscribe() if self.wake_hub is not None else None
         while self._running:
@@ -189,7 +190,7 @@ class JobScheduler:
 
     async def _run_night_loop(self, owed, make_task, every: int) -> None:
         """Work bots do on their own time; ``jobs.dreams`` says why it has no job row."""
-        from ..utils.background_loops import this_loop
+        from .runtime_health import this_loop
 
         health = this_loop()
         while self._running:
@@ -206,7 +207,7 @@ class JobScheduler:
     async def _run_topic_reports_loop(self) -> None:
         """Each report has its own time of day, and no job row for the reason dreams have none."""
         from .jobs.topic_reports import CHECK_SECONDS, any_due
-        from ..utils.background_loops import this_loop
+        from .runtime_health import this_loop
         from .tasks import create_topic_reports_task
 
         health = this_loop()
@@ -378,6 +379,8 @@ class JobScheduler:
 
         # Create job run record
         def create_run():
+            from .job_parameters import JobParameterRegistry
+
             with Session(self.engine) as session:
                 if job.job_type == JobType.IDLE_CONTEXT_RESET:
                     # Claim the occurrence and its ONE run atomically. A stale
@@ -448,10 +451,12 @@ class JobScheduler:
             elif job.job_type == JobType.IDLE_CONTEXT_RESET:
                 from .jobs.idle_context_reset import IdleContextResetJob
 
+                from .job_parameters import JobParameterRegistry
+
                 snapshot = json.loads(result_json)
                 if snapshot.get("configuration_error"):
                     raise ValueError(snapshot["configuration_error"])
-                parameters = JOB_SPECS[job.job_type].parameters.model_validate(snapshot["parameters"])
+                parameters = JobParameterRegistry.models[job.job_type].model_validate(snapshot["parameters"])
                 maintenance = IdleContextResetJob(
                     self.engine, self.task_processor, parameters=parameters,
                 )
@@ -624,9 +629,11 @@ class JobScheduler:
 
     def _has_new_activity_for_job(self, job: ScheduledJob) -> tuple[bool, str | None]:
         """Return whether this job has relevant new activity since last run."""
+        from .job_parameters import JobParameterRegistry
+
         config = (JobParameterRegistry.resolve(
             job.job_type, job.config_json, config=getattr(self.task_processor, "config", None),
-        ).model_dump(mode="json") if job.job_type in JOB_SPECS
+        ).model_dump(mode="json") if job.job_type in JobParameterRegistry.models
                   else self._parse_config_json(job.config_json))
         last_run_at = job.last_run_at
 
@@ -660,6 +667,18 @@ class JobScheduler:
                 if not entity_id:
                     return False, "This install has no owner account yet"
                 return self._profile_facts_waiting(entity_id, entity_type)
+
+            if job.job_type == JobType.MEDIA_GC:
+                # Always-on: GC sweep is cheap when there are no orphans
+                # and the worst case is a 24h pile-up at most. Activity
+                # gating would add a separate scan with no real win.
+                return True, None
+
+            if job.job_type in (JobType.TOOL_RESULT_GC, JobType.HARNESS_VERSION_CHECK,
+                                JobType.PLAYGROUND_EXPIRY, JobType.THREAD_AUTO_ARCHIVE,
+                                JobType.GUIDANCE_RUN):
+                # Always-on for the same reason as MEDIA_GC — a cheap sweep.
+                return True, None
         except Exception as e:
             logger.warning(
                 "Activity-gate check failed for job %s (%s); falling back to run: %s",
@@ -667,57 +686,121 @@ class JobScheduler:
                 job.job_type,
                 e,
             )
+            return True, None
 
-        return True, None  # the sweeps are cheap, so they always run
+        return True, None
     
-    def _create_task_for_job(self, job: ScheduledJob) -> Task | None:
+    def _create_task_for_job(self, job: ScheduledJob):
         """Use the same effective controls as the API and the run snapshot."""
-        spec = JOB_SPECS.get(job.job_type)
-        if spec is None or spec.task_type is None:
+        from .job_parameters import JobParameterRegistry
+
+        if job.job_type not in JobParameterRegistry.models:
             return None
         config = JobParameterRegistry.resolve(
             job.job_type, job.config_json, config=getattr(self.task_processor, "config", None),
         ).model_dump(mode="json")
-        if spec.explicit_pair and (
-            job.bot_id in ("", WILDCARD_BOT_ID) or not config["user_id"].strip()
-        ):
-            return None
-        if job.job_type == JobType.PROFILE_MAINTENANCE:
-            config["entity_id"] = (
-                profile_entity(config["entity_id"], config["entity_type"]) or config["entity_id"])
-        return Task(
-            task_type=spec.task_type,
-            bot_id=job.bot_id or SYSTEM_BOT_ID,
-            # A profile job has no user of its own; it runs as the profile it covers.
-            user_id=config["user_id"] if "user_id" in config else config["entity_id"],
-            priority=spec.priority,
-            payload=config,
+        task = self._build_task_for_job(job, config)
+        if task is not None:
+            task.payload.update(config)
+        return task
+
+    def _build_task_for_job(self, job: ScheduledJob, config: dict):
+        """Keep task routing and each maintenance operation's fixed flags."""
+        from llm_bawt.service.tasks import (
+            create_history_summarization_task,
+            create_media_assets_gc_task,
+            create_profile_maintenance_task,
+            create_harness_version_check_task,
+            create_playground_expiry_task,
+            create_thread_auto_archive_task,
+            create_tool_result_gc_task,
+            create_guidance_run_task,
         )
 
+        if job.job_type == JobType.PROFILE_MAINTENANCE:
+            entity_id = profile_entity(config["entity_id"], config["entity_type"]) or config["entity_id"]
+            config["entity_id"] = entity_id  # the payload is built from both
+            return create_profile_maintenance_task(
+                entity_id=entity_id,
+                entity_type=config["entity_type"],
+                bot_id=job.bot_id,
+            )
+        elif job.job_type == JobType.HISTORY_SUMMARIZATION:
+            return create_history_summarization_task(
+                bot_id=job.bot_id,
+                user_id=config["user_id"],
+                use_heuristic_fallback=config["use_heuristic_fallback"],
+                max_tokens_per_chunk=config["max_tokens_per_chunk"],
+                model=config["model"],
+            )
+        elif job.job_type == JobType.MEDIA_GC:
+            return create_media_assets_gc_task(
+                grace_days=config["grace_days"],
+                dry_run=config["dry_run"],
+                bot_id=job.bot_id or "system",
+                user_id=config["user_id"],
+            )
+        elif job.job_type == JobType.TOOL_RESULT_GC:
+            return create_tool_result_gc_task(
+                retention_days=config["retention_days"],
+                dry_run=config["dry_run"],
+                bot_id=job.bot_id or "system",
+                user_id=config["user_id"],
+            )
+        elif job.job_type == JobType.THREAD_AUTO_ARCHIVE:
+            return create_thread_auto_archive_task(
+                days=config["days"],
+                bot_id=job.bot_id or "system",
+                user_id=config["user_id"],
+            )
+        elif job.job_type == JobType.PLAYGROUND_EXPIRY:
+            return create_playground_expiry_task(
+                bot_id=job.bot_id or "system",
+                user_id=config["user_id"],
+            )
+        elif job.job_type == JobType.GUIDANCE_RUN:
+            # One explicit bot/person pair per row; never a wildcard (TASK-893).
+            if job.bot_id in ("", WILDCARD_BOT_ID) or not config["user_id"].strip():
+                return None
+            return create_guidance_run_task(
+                bot_id=job.bot_id,
+                user_id=config["user_id"],
+                max_evidence=config["max_evidence"],
+            )
+        elif job.job_type == JobType.HARNESS_VERSION_CHECK:
+            return create_harness_version_check_task(
+                config=config,
+                bot_id=job.bot_id or "system",
+                user_id=config["user_id"],
+            )
 
-def _ensure_job(session: Session, job_type: JobType, make_job, *, absorb: bool = False) -> ScheduledJob:
-    """Return the job of ``job_type``, creating it when there is none.
+        return None
 
-    Older installs had one job per bot. With ``absorb``, only a wildcard counts
-    as existing: a new one takes over the per-bot jobs' run history (each run
-    keeps its own ``bot_id``) and their rows are removed, in one transaction.
+
+def _ensure_wildcard_job(session: Session, job_type: JobType, make_wildcard) -> None:
+    """Make sure one wildcard job of ``job_type`` exists, absorbing legacy per-bot jobs.
+
+    Older installs had one job per bot. When no wildcard exists yet, this adds
+    it, moves the legacy jobs' run history onto it (each run keeps its own
+    ``bot_id``), then removes the legacy job rows, all in one transaction. Once
+    the wildcard exists, later startups change nothing.
     """
-    if session.get_bind().dialect.name == "postgresql":
-        # Two app workers starting together must not both create the job.
-        session.execute(text("SELECT pg_advisory_xact_lock(hashtext('scheduled-job-bootstrap'))"))
+    bind = session.get_bind()
+    if bind.dialect.name == "postgresql":
+        # Two app workers starting together must not both create a wildcard.
+        session.execute(text("SELECT pg_advisory_xact_lock(hashtext('wildcard-job-bootstrap'))"))
     jobs = session.exec(select(ScheduledJob).where(ScheduledJob.job_type == job_type)).all()
-    existing = next((job for job in jobs if not absorb or job.bot_id == WILDCARD_BOT_ID), None)
-    if existing is not None:
+    if any(job.bot_id == WILDCARD_BOT_ID for job in jobs):
         session.commit()  # release the advisory lock
-        return existing
-    created = make_job()
-    session.add(created)
+        return
+    wildcard = make_wildcard()
+    session.add(wildcard)
     session.flush()
     legacy_ids = [job.id for job in jobs]
     try:
         if legacy_ids:
             moved = session.execute(
-                sa_update(JobRun).where(JobRun.job_id.in_(legacy_ids)).values(job_id=created.id)
+                sa_update(JobRun).where(JobRun.job_id.in_(legacy_ids)).values(job_id=wildcard.id)
             ).rowcount
             session.execute(sa_delete(ScheduledJob).where(ScheduledJob.id.in_(legacy_ids)))
         session.commit()
@@ -730,8 +813,7 @@ def _ensure_job(session: Session, job_type: JobType, make_job, *, absorb: bool =
             len(legacy_ids), job_type.value, moved,
         )
     else:
-        logger.debug("Created %s job", job_type.value)
-    return created
+        logger.debug("Created wildcard %s job", job_type.value)
 
 
 def profile_entity(entity_id: str | None, entity_type: str) -> str:
@@ -762,39 +844,207 @@ def _name_profile_owner(session: Session, job: ScheduledJob, config) -> None:
     logger.info("Profile maintenance now covers the install owner")
 
 
-def _seed_job(job_type: JobType, seed: JobSeed, config, settings: RuntimeSettingsResolver) -> ScheduledJob:
-    interval = seed.interval_minutes
-    if seed.interval_setting:
-        interval = int(settings.resolve(
-            seed.interval_setting, getattr(config, seed.interval_setting.upper(), interval)))
-    next_run = None
-    if seed.daily_at_utc is not None:
-        now = datetime.now(timezone.utc)
-        hour, minute = seed.daily_at_utc
-        next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if next_run <= now:
-            next_run += timedelta(days=1)
-    return ScheduledJob(
-        job_type=job_type,
-        bot_id=WILDCARD_BOT_ID if seed.wildcard else SYSTEM_BOT_ID,
-        enabled=seed.enabled and config.SCHEDULER_ENABLED,
-        interval_minutes=interval,
-        next_run_at=next_run,
-        config_json=json.dumps(seed.parameters(config)),
-    )
-
-
 def init_default_jobs(engine, config) -> None:
-    """Create each job of ``JOB_SPECS`` that this install doesn't have yet."""
-    settings = RuntimeSettingsResolver(config=config)
+    """Initialize default scheduled jobs if they don't exist."""
+    global_settings = RuntimeSettingsResolver(config=config)
     with Session(engine) as session:
-        for name, spec in JOB_SPECS.items():
-            if spec.seed is None:
-                continue
-            job_type, seed = JobType(name), spec.seed
-            job = _ensure_job(
-                session, job_type, lambda: _seed_job(job_type, seed, config, settings),
-                absorb=seed.absorbs_per_bot_rows,
+        # Bootstrap at most one disabled automation job, even with two app workers.
+        # Activation is an explicit operator decision, never a source reload side effect.
+        if engine.dialect.name == "postgresql":
+            session.execute(text("SELECT pg_advisory_xact_lock(hashtext('idle-context-job-bootstrap'))"))
+        existing_idle = session.exec(select(ScheduledJob).where(
+            ScheduledJob.job_type == JobType.IDLE_CONTEXT_RESET,
+        )).first()
+        if not existing_idle:
+            from .job_parameters import IdleContextResetParameters
+
+            session.add(ScheduledJob(
+                job_type=JobType.IDLE_CONTEXT_RESET, bot_id=WILDCARD_BOT_ID,
+                enabled=False, interval_minutes=5,
+                config_json=IdleContextResetParameters().model_dump_json(),
+            ))
+            session.commit()
+        # Check if profile maintenance job exists
+        existing = session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.PROFILE_MAINTENANCE)
+        ).first()
+        
+        if not existing:
+            job = ScheduledJob(
+                job_type=JobType.PROFILE_MAINTENANCE,
+                bot_id=WILDCARD_BOT_ID,  # All bots
+                enabled=config.SCHEDULER_ENABLED,
+                interval_minutes=int(
+                    global_settings.resolve(
+                        "profile_maintenance_interval_minutes",
+                        config.PROFILE_MAINTENANCE_INTERVAL_MINUTES,
+                    )
+                ),
+                config_json=json.dumps({
+                    "entity_id": default_user_id(config) or PROFILE_OWNER_PLACEHOLDER,
+                    "entity_type": "user",
+                }),
             )
-            if job_type == JobType.PROFILE_MAINTENANCE:
-                _name_profile_owner(session, job, config)
+            session.add(job)
+            session.commit()
+            logger.debug("Created default profile maintenance job")
+        else:
+            _name_profile_owner(session, existing, config)
+
+        # Ensure a single wildcard history summarization job exists.
+        # At execution time, _execute_job expands bot_id="*" to all bots
+        # so newly-created bots are automatically included.
+        _ensure_wildcard_job(session, JobType.HISTORY_SUMMARIZATION, lambda: ScheduledJob(
+            job_type=JobType.HISTORY_SUMMARIZATION,
+            bot_id=WILDCARD_BOT_ID,
+            enabled=config.SCHEDULER_ENABLED,
+            interval_minutes=int(
+                global_settings.resolve(
+                    "history_summarization_interval_minutes",
+                    getattr(config, "HISTORY_SUMMARIZATION_INTERVAL_MINUTES", 30),
+                )
+            ),
+            config_json=json.dumps(
+                {
+                    "user_id": "system",
+                    "use_heuristic_fallback": True,
+                    "max_tokens_per_chunk": 4000,
+                }
+            ),
+        ))
+
+        # TASK-231: nightly media_assets GC. Single global job (bot_id="system"
+        # — it scans the whole table, not per-bot). Runs once a day at 04:00
+        # UTC: we anchor next_run_at to the next 04:00 boundary so the cadence
+        # holds across restarts. interval_minutes=1440 (24h) keeps it daily.
+        existing_media_gc = session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.MEDIA_GC)
+        ).first()
+
+        if not existing_media_gc:
+            now = datetime.now(timezone.utc)
+            # Next 04:00 UTC strictly after `now`.
+            next_run = now.replace(hour=4, minute=0, second=0, microsecond=0)
+            if next_run <= now:
+                next_run = next_run + timedelta(days=1)
+
+            media_gc_job = ScheduledJob(
+                job_type=JobType.MEDIA_GC,
+                bot_id=SYSTEM_BOT_ID,
+                enabled=config.SCHEDULER_ENABLED,
+                interval_minutes=1440,
+                next_run_at=next_run,
+                config_json=json.dumps(
+                    {
+                        "user_id": "system",
+                        "grace_days": 7,
+                        "dry_run": False,
+                    }
+                ),
+            )
+            session.add(media_gc_job)
+            session.commit()
+            logger.debug(
+                "Created media_assets GC job (nightly @ 04:00 UTC, next: %s)",
+                next_run.isoformat(),
+            )
+
+        # TASK-594: nightly tool-result GC. Prunes transient overflow blobs +
+        # legacy payload rows past retention. Single global job (scans the whole
+        # table). Anchored to 04:30 UTC so it doesn't overlap media_gc @ 04:00.
+        existing_tool_result_gc = session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.TOOL_RESULT_GC)
+        ).first()
+
+        if not existing_tool_result_gc:
+            now = datetime.now(timezone.utc)
+            next_run = now.replace(hour=4, minute=30, second=0, microsecond=0)
+            if next_run <= now:
+                next_run = next_run + timedelta(days=1)
+
+            tool_result_gc_job = ScheduledJob(
+                job_type=JobType.TOOL_RESULT_GC,
+                bot_id=SYSTEM_BOT_ID,
+                enabled=config.SCHEDULER_ENABLED,
+                interval_minutes=1440,
+                next_run_at=next_run,
+                config_json=json.dumps(
+                    {
+                        "user_id": "system",
+                        "retention_days": 14,
+                        "dry_run": False,
+                    }
+                ),
+            )
+            session.add(tool_result_gc_job)
+            session.commit()
+            logger.debug(
+                "Created tool_result GC job (nightly @ 04:30 UTC, next: %s)",
+                next_run.isoformat(),
+            )
+
+        # TASK-261: daily stale-thread archive, 05:00 UTC after the GC sweeps.
+        # The env value only seeds a new job; the saved job config owns it after.
+        # Seeded disabled: it archives across every bot's threads, so turning
+        # it on is a deliberate operator choice, not a side effect of a restart.
+        if not session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.THREAD_AUTO_ARCHIVE)
+        ).first():
+            now = datetime.now(timezone.utc)
+            next_run = now.replace(hour=5, minute=0, second=0, microsecond=0)
+            if next_run <= now:
+                next_run += timedelta(days=1)
+            session.add(ScheduledJob(
+                job_type=JobType.THREAD_AUTO_ARCHIVE,
+                bot_id=SYSTEM_BOT_ID,
+                enabled=False,
+                interval_minutes=1440,
+                next_run_at=next_run,
+                config_json=json.dumps({
+                    "user_id": "system",
+                    "days": int(getattr(config, "THREADS_AUTO_ARCHIVE_DAYS", 30)),
+                }),
+            ))
+            session.commit()
+
+        # TASK-2190/2195: Playground sweep. Deletes forever what has sat in
+        # Trash longer than playground_trash_days and retries failed blob
+        # deletes. Cheap indexed scan; every 5 min.
+        existing_playground_expiry = session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.PLAYGROUND_EXPIRY)
+        ).first()
+        if not existing_playground_expiry:
+            session.add(ScheduledJob(
+                job_type=JobType.PLAYGROUND_EXPIRY,
+                bot_id=SYSTEM_BOT_ID,
+                enabled=config.SCHEDULER_ENABLED,
+                interval_minutes=5,
+                next_run_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+                config_json=json.dumps({"user_id": "system"}),
+            ))
+            session.commit()
+            logger.debug("Created playground expiry job (every 5 minutes)")
+
+        # TASK-1975: weekly agent-harness version check. Read-only against
+        # PyPI; keeps one open upgrade task. The task owner comes from the
+        # job's config_json (agent_bot_id), set by the operator.
+        existing_harness_check = session.exec(
+            select(ScheduledJob).where(ScheduledJob.job_type == JobType.HARNESS_VERSION_CHECK)
+        ).first()
+        if not existing_harness_check:
+            now = datetime.now(timezone.utc)
+            next_run = now.replace(hour=13, minute=0, second=0, microsecond=0)
+            if next_run <= now:
+                next_run = next_run + timedelta(days=1)
+            session.add(
+                ScheduledJob(
+                    job_type=JobType.HARNESS_VERSION_CHECK,
+                    bot_id=SYSTEM_BOT_ID,
+                    enabled=config.SCHEDULER_ENABLED,
+                    interval_minutes=1440,  # TASK-2469: daily; a few PyPI/changelog GETs and an idempotent upsert.
+                    next_run_at=next_run,
+                    config_json=json.dumps({"user_id": "system", "agent_bot_id": None}),
+                )
+            )
+            session.commit()
+            logger.debug("Created harness version-check job (weekly, next: %s)", next_run.isoformat())

@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 
 from ...utils.config import has_database_credentials
 from ..dependencies import get_profile_manager, get_service
-from ..job_parameters import JOB_SPECS, JobConfigurationPatch, JobParameterRegistry
+from ..job_parameters import JobConfigurationPatch, JobParameterRegistry
 from ..schemas import JobRunInfo, JobRunsResponse, ScheduledJobInfo, ScheduledJobsResponse
 from ..state_events import MAINTENANCE_JOBS, mark
 from ..scheduler import JobRun, JobStatus, JobType, ScheduledJob
@@ -111,7 +111,7 @@ def update_job_configuration(job_id: str, patch: JobConfigurationPatch):
                     job.job_type, job.config_json, patch.parameters, config=_parameter_config(job.job_type),
                 )
             # Invalid parameters may be paused, but never enabled through this API.
-            if patch.enabled is True and job.job_type in JOB_SPECS:
+            if patch.enabled is True and job.job_type in JobParameterRegistry.models:
                 JobParameterRegistry.resolve(job.job_type, job.config_json, config=_parameter_config(job.job_type))
         except ValidationError as exc:
             errors = exc.errors(include_context=False, include_input=False, include_url=False)

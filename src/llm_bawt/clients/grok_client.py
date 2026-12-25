@@ -58,7 +58,7 @@ class GrokClient(ResponsesClient):
     @staticmethod
     def _resolve_api_key(config: Config, explicit: str | None) -> str | None:
         """The encrypted xAI connection, without deployment env fallback."""
-        from ..providers.api_key import resolve_api_key
+        from ..service.providers.api_key import resolve_api_key
 
         return resolve_api_key(
             config,

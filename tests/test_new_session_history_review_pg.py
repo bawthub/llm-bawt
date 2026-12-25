@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.memory import storage as storage_module
-from llm_bawt.memory.storage import MemoryStorage
+from llm_bawt.mcp_server import storage as storage_module
+from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
 from llm_bawt.service.routes import history_pages
 from agent_bridge.continuity import RESET_CONFIRMATION

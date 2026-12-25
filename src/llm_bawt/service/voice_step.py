@@ -256,8 +256,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
     if reader is None and receipt.get("busy") is True:
         return None
     loop = asyncio.get_running_loop()
-    deliveries = service.dispatcher.store
-    if not receipt.get("delivery_id"):
+    deliveries = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
+    if deliveries is None or not receipt.get("delivery_id"):
         return None
     bot = receipt.get("bot_id") or request.bot_id or service._default_bot
     user = await request_user_id(service.config, receipt.get("user_id"), request.user)

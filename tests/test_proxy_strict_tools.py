@@ -15,7 +15,6 @@ from claude_code_bridge.proxy.strict_tools import (
 from claude_code_bridge.proxy.translate import anthropic_to_responses
 from tests import virtual_clock
 from tests.test_proxy_progress_recovery import THINKING, TOOL, Harness, success_frames
-from tests.claude_bridge_parts import proxy_runs
 
 READ = {"type": "object", "properties": {
     "file_path": {"type": "string"},
@@ -237,7 +236,7 @@ def test_strict_flag_command_to_proxy_context_round_trip(monkeypatch):
     assert ChatSendCommand.from_fields(_FIELDS).responses_strict_tools is False
 
     class Mixin(ClaudeStreamMixin):
-        proxy = proxy_runs("http://127.0.0.1:12345")
+        _proxy_base_url = "http://127.0.0.1:12345"
 
     env = Mixin()._build_sdk_env(
         use_proxy=True, model=req.model, subagent_model=None, force_refresh=False,

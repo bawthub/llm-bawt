@@ -33,13 +33,14 @@ from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from ...bawthub_auth.service_token import service_auth
+from ...mcp_server.task_association import _INTERNAL_URL
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
     TaskTurnContext,
     TaskTurnContextError,
     open_task_turn_context,
 )
-from ...service_urls import internal_url, web_url
+from ...service_urls import web_url
 from .. import bot_admin_access
 from ..request_body import capped_route
 from .service_auth import NO_STORE
@@ -150,7 +151,7 @@ async def resolve_task_associations(request: Request) -> Response:
     ``turnIds`` in a POST body because a batch is too long for a URL.
     """
     turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
-    return await _forward("POST", f"{internal_url()}/internal/tasks/associations/resolve",
+    return await _forward("POST", f"{_INTERNAL_URL}/internal/tasks/associations/resolve",
                           {"Content-Type": "application/json", "X-Agent-Bot-Id": turn.bot_id},
                           await request.body())
 

@@ -155,7 +155,7 @@ def record(row: dict, *, engine: Any = None) -> None:
             """), row)
             # TASK-1184: wake the state watcher (topic ``utility_usage``) so an
             # open usage view refreshes, including for calls outside a turn.
-            from ...utils.commit_wake import notify_in_transaction
+            from ..commit_wake import notify_in_transaction
 
             notify_in_transaction(conn)
     except Exception as error:  # noqa: BLE001

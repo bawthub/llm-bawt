@@ -32,7 +32,7 @@ from ..canonical import (
     STATUS_STALE,
     STATUS_ERROR,
 )
-from ....providers.claude_oauth import load_usage_token
+from ..claude_oauth import load_usage_token
 
 logger = logging.getLogger(__name__)
 

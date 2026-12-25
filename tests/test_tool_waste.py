@@ -10,7 +10,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION as V
 from llm_bawt.service.llm_response_store import LlmResponseRecord
 from llm_bawt.service.routes import usage as usage_routes
-from llm_bawt.sessions.tool_call_store import ToolCallRecord
+from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.usage import tool_waste as tw
 

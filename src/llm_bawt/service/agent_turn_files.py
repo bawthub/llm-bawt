@@ -19,7 +19,7 @@ import base64
 import binascii
 from typing import Any
 
-from ..sessions.private_attachments import clean_mime, placeholder
+from .private_attachments import clean_mime, placeholder
 
 #: Largest single file copied to an agent's filesystem: the upload limit.
 MAX_FILE_BYTES = 100 * 1024 * 1024

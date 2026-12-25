@@ -5,8 +5,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from llm_bawt.service.ollama import context as ollama_context
-from llm_bawt.service.ollama.context import OllamaContextError, set_size, sized_name, try_size
+from llm_bawt.service import ollama_context
+from llm_bawt.service.ollama_context import OllamaContextError, set_size, sized_name, try_size
 
 ROOT = "http://box:11434"
 K = 1024

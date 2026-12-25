@@ -18,8 +18,9 @@ from sqlalchemy import text as sa_text
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.service import operator_freeze
 from llm_bawt.service.routes import admin_gates as route
-from llm_bawt.delivery.turn_admission import SystemGateRefused, activate_hold, refuse_if_gated
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import (
+    SystemGateRefused, activate_hold, lock_target, refuse_if_gated,
+)
 from llm_bawt.delivery.turn_gates import ACTOR_KINDS, GateActor, GateScope, GateSpec, gate_is_live
 from tests.pg_isolation import isolated_pg_store
 

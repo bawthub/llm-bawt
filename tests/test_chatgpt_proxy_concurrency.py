@@ -24,7 +24,6 @@ from claude_code_bridge.proxy.request_context import (
 )
 from claude_code_bridge.proxy.routes import _proxy_iter, messages
 from claude_code_bridge.send_stream import ClaudeStreamMixin
-from tests.claude_bridge_parts import proxy_runs
 
 
 def _run(coro):
@@ -65,7 +64,7 @@ def test_broker_epoch_seconds_cache_and_refresh_buffer(monkeypatch) -> None:
 def test_broker_route_preserves_epoch_seconds_contract(monkeypatch) -> None:
     from llm_bawt.service.routes.providers import chatgpt_access_token
     from llm_bawt.service import bridge_gate
-    from llm_bawt.providers import codex_oauth
+    from llm_bawt.service.usage import codex_oauth
 
     expires_at_seconds = 1_800_003_600.0
     monkeypatch.delenv("BRIDGE_CLAUDE_TOKEN_SECRET", raising=False)
@@ -192,7 +191,7 @@ def test_custom_header_channel_carries_only_opaque_metadata() -> None:
 
 def test_sdk_env_threads_durable_identity_into_proxy_headers() -> None:
     class Harness(ClaudeStreamMixin):
-        proxy = proxy_runs("http://127.0.0.1:12345")
+        _proxy_base_url = "http://127.0.0.1:12345"
 
     env = Harness()._build_sdk_env(
         use_proxy=True,

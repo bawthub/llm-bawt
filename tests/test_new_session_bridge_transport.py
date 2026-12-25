@@ -14,7 +14,6 @@ from claude_code_bridge.send_result import ClaudeResultMixin
 from claude_code_bridge.session_ops import ClaudeSessionMixin
 from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.models.message import Message
-from tests.claude_bridge_parts import proxy_runs
 
 
 @pytest.mark.parametrize("backend,action,message", [
@@ -257,8 +256,6 @@ def test_successful_follow_up_done_carries_reset_evidence_not_replacement_text()
     events = []
 
     class Bridge(ClaudeResultMixin):
-        proxy = proxy_runs()
-
         def _compute_result_usage(self, *_args, **_kwargs):
             return {}, None, None
 

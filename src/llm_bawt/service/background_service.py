@@ -7,13 +7,13 @@ Core orchestrator that composes focused mixins:
 - BackgroundTasksMixin  — background task processing
 """
 
-from __future__ import annotations
-
 import asyncio
+import os
 import threading
 import time
 from queue import PriorityQueue
-from typing import TYPE_CHECKING, Any
+from typing import Any
+from urllib.parse import urlparse
 
 from ..utils.bot_identity import configured_default_bot_id, optional_default_bot_id
 from ..utils.config import Config
@@ -25,19 +25,69 @@ from .schemas import ServiceStatusResponse
 from .tasks import Task, TaskResult
 from .turn_lifecycle import TurnLifecycleMixin
 
-if TYPE_CHECKING:
-    from agent_bridge.subscriber import RedisSubscriber
-
-    from ..houses.watcher import HouseWatcher
-    from ..system_events import SystemEventEmitter
-    from ..utils.commit_wake import WakeHub
-    from .changed_files.events import ChangedFilesPublisher
-    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
-    from .ollama.pulls import OllamaPulls
-    from .scheduler import JobScheduler
-    from .state_events import StateWatcher
-
 log = get_service_logger(__name__)
+
+SERVICE_VERSION = "0.1.0"
+
+_EXTERNAL_MCP_WAIT_SECONDS = 30
+
+
+def _is_tcp_listening(host: str, port: int) -> bool:
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.5)
+            return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+_mcp_thread: threading.Thread | None = None
+
+
+def _ensure_mcp_server(config: Config) -> None:
+    """Make sure the llm-bawt MCP server, which serves the bots' tools, is running."""
+    global _mcp_thread
+
+    # Default to local llm-bawt MCP server for llm-service if not configured.
+    if not config.MCP_SERVER_URL:
+        config.MCP_SERVER_URL = "http://127.0.0.1:8001"
+
+    parsed = urlparse(config.MCP_SERVER_URL)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8001
+
+    # If something is already listening, assume it's the llm-bawt MCP server.
+    if _is_tcp_listening(host, port):
+        log.info("llm-bawt MCP server already listening at %s", config.MCP_SERVER_URL)
+        return
+
+    # TASK-3694: server.sh starts its own MCP server alongside this service.
+    # Wait for it, and never start a second one on the same port: a server that
+    # is only slow would then find its port taken and exit, and server.sh stops
+    # the container when either process ends. A crashed one is restarted that way.
+    if os.environ.get("LLM_BAWT_MCP_EXTERNAL") == "1":
+        deadline = time.monotonic() + _EXTERNAL_MCP_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            if _is_tcp_listening(host, port):
+                log.info("llm-bawt MCP server listening at %s", config.MCP_SERVER_URL)
+                return
+        log.error("llm-bawt MCP server still not listening at %s after %ss; bot tools fail until it is",
+                  config.MCP_SERVER_URL, _EXTERNAL_MCP_WAIT_SECONDS)
+        return
+
+    # Start the MCP server in-process (HTTP transport) on a daemon thread.
+    def _run():
+        try:
+            from ..mcp_server.server import serve
+            serve(host=host, port=port)
+        except Exception as e:
+            log.error("Failed to start llm-bawt MCP server: %s", e)
+
+    _mcp_thread = threading.Thread(target=_run, daemon=True, name="llm-bawt-mcp")
+    _mcp_thread.start()
+    log.info("Started llm-bawt MCP server at %s", config.MCP_SERVER_URL)
 
 
 class BackgroundService(
@@ -49,22 +99,6 @@ class BackgroundService(
     """
     The main background service that processes async tasks.
     """
-
-    # Set while the app starts, before any request or loop runs.
-    _dispatcher: InterBotDeliveryDispatcher | None = None
-    _commit_wake_hub: WakeHub | None = None
-    _house_watcher: HouseWatcher | None = None
-    _ollama_pulls: OllamaPulls | None = None
-    # None when the feature is off or its backing service is unavailable.
-    _redis_subscriber: RedisSubscriber | None = None
-    _system_events: SystemEventEmitter | None = None
-    _scheduler: JobScheduler | None = None
-    _state_watcher: StateWatcher | None = None
-    _changed_files_publisher: ChangedFilesPublisher | None = None
-    _commit_wake_waiter: Any | None = None
-    _tool_persist_task: asyncio.Task | None = None
-    _terminal_recovery_stop: asyncio.Event | None = None
-    _ollama_reachability_stop: threading.Event | None = None
 
     def __init__(self, config: Config):
         self.config = config
@@ -117,18 +151,19 @@ class BackgroundService(
         from .turn_logs import TurnLogStore
         self._turn_log_store = TurnLogStore(config)
         # TASK-1074: last transient phase per in-flight turn (memory only).
-        from ..agent_backends.upstream_status import LiveTurnPhases
+        from .upstream_status import LiveTurnPhases
         self._live_turn_phases = LiveTurnPhases()
+        self._inter_bot_dispatcher: Any | None = None
         # Persistent registry of in-flight AskUserQuestion pauses.  Lets the
         # chat UI hydrate open pickers on page load / second tab / after a
         # bridge restart instead of relying solely on the live SSE event.
-        from ..sessions.chat_pending_questions import PendingQuestionStore
+        from .chat_pending_questions import PendingQuestionStore
         self._pending_question_store = PendingQuestionStore(config)
 
         # TASK-290: durable registry + audit of approval-gated tool calls. Used
         # by chat_streaming to persist a request row when the bridge emits
         # APPROVAL_REQUIRED, and by the resolve endpoint.
-        from ..approvals.policy_store import ToolApprovalPolicyStore
+        from ..approval_policies import ToolApprovalPolicyStore
         self._tool_approval_policy_store = ToolApprovalPolicyStore(config)
 
         # Keyed pool of background-task API clients, one per resolved model
@@ -165,17 +200,6 @@ class BackgroundService(
     @_default_bot.setter
     def _default_bot(self, value: str | None) -> None:
         self._default_bot_override = value or None
-
-    @property
-    def dispatcher(self) -> InterBotDeliveryDispatcher:
-        """The message dispatcher; every install has one from startup on."""
-        if self._dispatcher is None:
-            raise RuntimeError("The message dispatcher has not been created yet")
-        return self._dispatcher
-
-    @dispatcher.setter
-    def dispatcher(self, value: InterBotDeliveryDispatcher) -> None:
-        self._dispatcher = value
 
     @property
     def uptime_seconds(self) -> float:

@@ -6,9 +6,8 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import create_engine, text
 
-from llm_bawt.service.health.checks import collect
-from llm_bawt.service.health.runtime import RuntimeHealthChecks
-from llm_bawt.utils.background_loops import LoopHealth
+from llm_bawt.service.health_checks import collect
+from llm_bawt.service.runtime_health import LoopHealth, RuntimeHealthChecks
 
 NOW = datetime(2026, 10, 18, 18, tzinfo=UTC)
 
@@ -107,7 +106,7 @@ def delivery_host():
         conn.execute(text(
             "CREATE TABLE tool_call_records (turn_id TEXT, created_at TIMESTAMP, ended_at FLOAT)"))
     service = host()
-    service.dispatcher = SimpleNamespace(store=SimpleNamespace(engine=engine), _leader_task=task())
+    service._inter_bot_dispatcher = SimpleNamespace(store=SimpleNamespace(engine=engine), _leader_task=task())
     yield service
     engine.dispose()
 
@@ -119,7 +118,7 @@ def insert(service, status, *, age=0, delay=None, lease=60, target="rook", sende
            task_id=None, turn_id=None, author="bot", lane="normal"):
     """``delay`` sets available_at relative to NOW; by default it is created_at, as on enqueue."""
     n = next(_SEQ)
-    with service.dispatcher.store.engine.begin() as conn:
+    with service._inter_bot_dispatcher.store.engine.begin() as conn:
         conn.execute(text("""INSERT INTO inter_bot_deliveries (ordinal, id, status, target_bot_id,
                 sender_bot_id, author_entity_type, author_entity_id, task_id, turn_id, created_at,
                 updated_at, available_at, lease_expires_at, lane)
@@ -135,7 +134,7 @@ def insert(service, status, *, age=0, delay=None, lease=60, target="rook", sende
 
 
 def open_turn(service, bot, *, age=60, status="streaming", turn_id=None):
-    with service.dispatcher.store.engine.begin() as conn:
+    with service._inter_bot_dispatcher.store.engine.begin() as conn:
         conn.execute(text("INSERT INTO turn_logs VALUES (:id,:bot,:status,NULL,NULL,NULL,NULL,'u',:created,NULL,NULL,'main')"),
                      {"id": turn_id or f"turn-{bot}-{age}", "bot": bot, "status": status,
                       "created": NOW-timedelta(seconds=age)})
@@ -198,7 +197,7 @@ def test_wait_behind_a_turn_no_watchdog_ends_is_degraded(delivery_host):
 
 
 def test_wait_held_by_a_live_gate_is_ok(delivery_host, monkeypatch):
-    from llm_bawt.service.health import delivery_queue as delivery_queue_health
+    from llm_bawt.service import delivery_queue_health
 
     asked = []
 
@@ -300,13 +299,13 @@ def test_deliveries_surface_expired_leases_not_historical_failures(delivery_host
     assert row["status"] == "degraded"
     assert "lease expired" in row["reason"]
     assert "failed in the last hour" not in row["reason"]
-    delivery_host.dispatcher._leader_task = task(True)
+    delivery_host._inter_bot_dispatcher._leader_task = task(True)
     assert RuntimeHealthChecks(delivery_host).deliveries(NOW)["status"] == "down"
 
 
 def test_broken_capabilities_do_not_erase_remaining_report(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.health.checks.check_database", lambda _: {"name": "database", "status": "ok"})
-    monkeypatch.setattr("llm_bawt.service.health.checks.check_redis", lambda _: {"name": "redis", "status": "ok"})
+    monkeypatch.setattr("llm_bawt.service.health_checks.check_database", lambda _: {"name": "database", "status": "ok"})
+    monkeypatch.setattr("llm_bawt.service.health_checks.check_redis", lambda _: {"name": "redis", "status": "ok"})
     monkeypatch.setattr(RuntimeHealthChecks, "deliveries", Mock(side_effect=RuntimeError("DB unavailable")))
     ops = SimpleNamespace(executors=Mock(side_effect=RuntimeError("executor unavailable")))
     store = SimpleNamespace(engine=None)
@@ -325,11 +324,11 @@ def test_broken_capabilities_do_not_erase_remaining_report(monkeypatch):
 def loops():
     import asyncio
 
-    from llm_bawt.utils import background_loops
+    from llm_bawt.service import runtime_health
 
-    background_loops._loops.clear()
-    yield background_loops
-    asyncio.run(background_loops.stop_loops())
+    runtime_health._loops.clear()
+    yield runtime_health
+    asyncio.run(runtime_health.stop_loops())
 
 
 def test_a_loop_that_ends_or_dies_is_reported_down(loops, caplog):

@@ -161,7 +161,7 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
     ``only_gate_ids`` (TASK-1692 automatic stamp under an "in the room"
     freeze) stamps just those generations; any other gate still holds the row.
     """
-    from ..utils.bot_lock import lock_target
+    from .turn_admission import lock_target
     from .turn_gates import GateActor
 
     user_id = (user_id or "").strip().lower()

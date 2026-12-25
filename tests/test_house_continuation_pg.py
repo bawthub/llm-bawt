@@ -43,7 +43,7 @@ def move(fan, monkeypatch):  # noqa: F811
                                  wake=announced.append)
 
     def turn(turn_id, *, ended=True, lane="main", status=None, request=None, at=None):
-        from llm_bawt.sessions.turn_log_schema import TurnLog
+        from llm_bawt.service.turn_log_schema import TurnLog
 
         at = at or datetime.now(timezone.utc)
         with fan.deliveries.engine.begin() as conn:

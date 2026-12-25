@@ -46,7 +46,7 @@ def test_signed_association_links_only_after_success_with_returned_cuid(
     monkeypatch.setattr(task_association, "current_task_turn_context", lambda: ctx)
     monkeypatch.setattr(db, "get_shared_engine", lambda config: object())
     calls = []
-    from llm_bawt.sessions import turn_task_attribution
+    from llm_bawt.service import turn_task_attribution
     monkeypatch.setattr(turn_task_attribution, "write_attribution",
                         lambda engine, **kwargs: calls.append(("accounting", kwargs)))
 

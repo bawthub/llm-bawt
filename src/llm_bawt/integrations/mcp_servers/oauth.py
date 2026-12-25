@@ -33,7 +33,7 @@ from mcp.client.auth.utils import (
 from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
 
 from ..connections import IntegrationError, IntegrationStore, RowSnapshot, digest
-from ...providers.base import ConnectionRecord
+from ...service.providers.base import ConnectionRecord
 from ...utils.public_http import PrivateDestination, PublicBackend, public_addresses
 from .store import McpServer
 

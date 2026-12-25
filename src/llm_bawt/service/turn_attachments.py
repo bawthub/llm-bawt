@@ -10,7 +10,7 @@ from ..sessions.persistence import is_private_session
 from .agent_turn_files import (
     bound_turn_bytes, missing_attachments, stored_files, take_private_files, takes_files)
 from .chat_turn_files import refused_private_files
-from ..sessions.private_attachments import (
+from .private_attachments import (
     bot_is_private, drop_private_files, has_attachments, requests_no_store)
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
 

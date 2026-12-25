@@ -17,9 +17,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..utils.commit_wake import notify_in_transaction
+from ..service.commit_wake import notify_in_transaction
 from ..utils.config import Config
-from ..utils.db import get_shared_engine
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +55,22 @@ class Viewer:
         return "private_bot_id IS NULL", {}
 
 
+def _build_engine(config: Config):
+    """Return the process-wide shared SQLAlchemy engine (TASK-202).
+
+    Every Store in llm-bawt connects to the same Postgres database, so
+    they all share one engine + connection pool — see
+    ``llm_bawt.utils.db.get_shared_engine``.
+    """
+    from ..utils.db import get_shared_engine
+    return get_shared_engine(config)
+
+
 class MediaGenerationStore:
     """CRUD operations for the media_generations table."""
 
     def __init__(self, config: Config):
-        self.engine = get_shared_engine(config)
+        self.engine = _build_engine(config)
 
     # ------------------------------------------------------------------
     # Insert

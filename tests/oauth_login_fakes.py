@@ -10,7 +10,7 @@ import copy
 import json
 import time
 
-from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord
+from llm_bawt.service.providers.base import STATUS_CONNECTED, ConnectionRecord
 
 HOUR = 3600.0
 

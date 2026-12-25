@@ -19,7 +19,7 @@ import httpx
 from ..integrations.notify_bell import bell_http
 from ..ops import bell
 from . import state_events
-from ..utils.commit_wake import BACKSTOP_SECONDS, wait_for_wake
+from .commit_wake import BACKSTOP_SECONDS, wait_for_wake
 
 logger = logging.getLogger(__name__)
 
@@ -66,10 +66,10 @@ async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_ht
     engine = getattr(store, "engine", None)
     if engine is None:
         return "no ops store"
-    from ..utils.background_loops import this_loop
+    from .runtime_health import this_loop
 
     health = this_loop()
-    hub = service._commit_wake_hub
+    hub = getattr(service, "_commit_wake_hub", None)
     wake = hub.subscribe() if hub is not None else None
     # Retries come due on the backstop timer, not a commit.
     interval = BACKSTOP_SECONDS if wake is not None else RETRY_POLL_SECONDS

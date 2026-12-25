@@ -423,7 +423,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
                      "/run/llm-bawt-api-keys/app", "/run/llm-bawt-api-keys/bridge-claude-code",
                      "/run/llm-bawt-api-keys/bridge-local-model", "/run/llm-bawt-api-keys/bawthub-web",
                      "/run/llm-bawt-api-keys/bawthub-voice",
-                     # Read-only pin list the daily harness check reads (TASK-1975); never executed.
+                     # Read-only pin list the weekly harness check reads (TASK-1975); never executed.
                      "/app/docker/agent-bridge-constraints.txt",
                      # TASK-2842: Compose secret files (the env holds only NAME_FILE).
                      "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_SECRET_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET"],

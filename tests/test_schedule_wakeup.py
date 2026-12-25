@@ -14,8 +14,8 @@ from llm_bawt.bot_access import service as service_codec
 from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal, open_service_capability
 from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.mcp_server import bot_access_identity, schedule_tools
-from llm_bawt.service.scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
-from llm_bawt.service.scheduled_prompts.management import schedule_identifier
+from llm_bawt.service.prompt_schedule_identity import CREATE_PURPOSE, create_invocation
+from llm_bawt.service.prompt_schedule_management import schedule_identifier
 
 NOW = datetime(2026, 10, 29, 15, 0, tzinfo=timezone.utc)
 
@@ -373,7 +373,7 @@ def test_current_turn_task_fails_closed_without_a_turn():
 @pytest.mark.parametrize("creator", [None, "al"])
 async def test_duplicate_shortcut_refuses_unsigned_or_other_creator_row(rig, creator):
     import hashlib
-    from llm_bawt.service.scheduled_prompts.management import wakeup_create_key
+    from llm_bawt.service.prompt_schedule_management import wakeup_create_key
 
     nonce = hashlib.sha256(b"predictable").hexdigest()[:16]
     identifier = schedule_identifier("owner", wakeup_create_key("byte", nonce))

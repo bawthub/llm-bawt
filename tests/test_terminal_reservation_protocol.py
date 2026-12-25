@@ -93,8 +93,7 @@ class TestPostgresReservationHandoff:
 
     @staticmethod
     def reserve(handoff):
-        from llm_bawt.delivery.turn_admission import write_reservation
-        from llm_bawt.utils.bot_lock import lock_target
+        from llm_bawt.delivery.turn_admission import lock_target, write_reservation
 
         rig, store, _, turn = handoff  # noqa: F811
         with store.engine.begin() as conn:

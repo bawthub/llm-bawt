@@ -20,7 +20,7 @@ from agent_bridge.tool_results import (
     payload_from_event,
 )
 from codex_bridge.bridge import CodexBridge
-from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
+from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.turn_logs import TurnLog
 

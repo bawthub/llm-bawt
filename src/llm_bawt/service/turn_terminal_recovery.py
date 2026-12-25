@@ -19,7 +19,7 @@ from .turn_terminal_fold import IncompleteReplay, fold_retained_run
 from .turn_terminal_follower import TerminalFollower
 from .turn_terminal_observe import observe_bound_run
 from .turn_terminal_projection import project_committed_terminal
-from ..sessions.tool_call_store import reconcile_finished_tool_safely
+from .turn_termination import reconcile_finished_tool_safely
 
 log = logging.getLogger(__name__)
 TERMINAL_READ_SECONDS = 5.0

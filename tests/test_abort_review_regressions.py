@@ -24,11 +24,10 @@ from llm_bawt.service.turn_execution import TurnExecution, turn_executions
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol, protocol_reservation_fields
-from llm_bawt.sessions.tool_call_store import ToolCallRecord
+from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_termination import TurnAbortCoordinator
 from llm_bawt.service.turn_stream_context import TurnProgress
 from tests import virtual_clock
-from tests.service_stub import ServiceStub
 from tests.support.turn_context import stream_worker, turn_log_store
 from tests.support.terminal_turns import current_lease, end_turn, insert_turn
 
@@ -61,7 +60,7 @@ def execution(store, turn="A", agent=True):
 
 
 def service(store):
-    return ServiceStub(_turn_log_store=store, config=None, _redis_subscriber=None)
+    return SimpleNamespace(_turn_log_store=store, config=None, _redis_subscriber=None)
 
 
 @pytest.mark.parametrize("backend", ["codex", "local"])
@@ -284,7 +283,7 @@ def test_abort_during_command_publication_is_sent_after_chat_send(store, monkeyp
 
 
 def test_non_voice_optimized_worker_keeps_visual_markdown_and_emits_clean_audio(store, monkeypatch):
-    from llm_bawt.utils.speech_text import StreamingTTSScrubber, should_scrub_for_tts
+    from llm_bawt.bots import StreamingTTSScrubber, should_scrub_for_tts
 
     raw = "## **Hello**\n\nSee [docs](https://example.com)."
     def stream(*args, **kwargs):

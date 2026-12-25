@@ -97,7 +97,7 @@ def test_disconnected_does_not_mask_branch_or_network(client, monkeypatch):
 
 @pytest.mark.parametrize("status,expected", [(None, True), ("disconnected", True), ("error", True), ("connected", False)])
 def test_github_uses_connection_not_app_configuration(client, monkeypatch, status, expected):
-    from llm_bawt.providers import registry
+    from llm_bawt.service.providers import registry
     record = SimpleNamespace(status=status) if status else None
     adapter = SimpleNamespace(store=SimpleNamespace(load=lambda _: record))
     monkeypatch.setattr(registry, "get_adapter", lambda *_: adapter)

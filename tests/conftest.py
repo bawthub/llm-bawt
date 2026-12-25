@@ -215,7 +215,7 @@ def no_credential_event_delivery(monkeypatch):
     background delivery would open the configured database and notifier.
     ``tests/test_credential_events.py`` patches delivery back in explicitly.
     """
-    from llm_bawt.providers import claude_oauth, codex_oauth, credential_events
+    from llm_bawt.service.usage import claude_oauth, codex_oauth, credential_events
 
     monkeypatch.setattr(credential_events, "_dispatch", lambda *_a, **_k: None)
     monkeypatch.setattr(credential_events, "_alerted", set())
@@ -234,7 +234,7 @@ def isolated_master_key_file(monkeypatch, request):
     test gets its own lazily created temp path; tests that patch ``_key_file``
     or set ``LLM_BAWT_SECRET_KEY`` themselves still win.
     """
-    from llm_bawt.providers import crypto
+    from llm_bawt.service.providers import crypto
 
     real_key_file = crypto._key_file
     real_home = Path.home()
@@ -259,7 +259,7 @@ def persisted_master_key(isolated_master_key_file):
     """
     from cryptography.fernet import Fernet
 
-    from llm_bawt.providers import crypto
+    from llm_bawt.service.providers import crypto
 
     path = crypto._key_file()
     path.parent.mkdir(parents=True, exist_ok=True)

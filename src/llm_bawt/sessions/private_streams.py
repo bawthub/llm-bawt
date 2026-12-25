@@ -231,7 +231,7 @@ def sweep_quietly() -> None:
 async def run_private_stream_sweep() -> None:
     """At app start (every private session ended with the last process), then
     every minute, which is also what ends an idle session on time."""
-    from ..utils.background_loops import this_loop
+    from ..service.runtime_health import this_loop
 
     health = this_loop()
     while True:

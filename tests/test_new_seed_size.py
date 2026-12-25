@@ -13,7 +13,7 @@ from agent_bridge.maintenance import (
 from llm_bawt.memory.session_compaction import CompactionWindow
 from llm_bawt.memory.session_continuity import seed_empty_reason
 from llm_bawt.models.message import Message
-from llm_bawt.memory.history import HistoryManager
+from llm_bawt.utils.history import HistoryManager
 from llm_bawt.utils.token_estimate import estimate_message_tokens
 from tests.context_rows import context_rows
 

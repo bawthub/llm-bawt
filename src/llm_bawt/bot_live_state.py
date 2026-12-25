@@ -7,7 +7,7 @@ that owns it, never re-derived here:
 * turn: ``turn_admission.classify_targets`` (the admission classifier);
 * queued deliveries: ``delivery.query.in_flight_by_target``;
 * gate: ``turn_gates.covering_gates`` (strictest live gate, as admission picks);
-* pending approvals: ``approvals.request_store.pending_counts_by_bot``;
+* pending approvals: ``approval_request_store.pending_counts_by_bot``;
 * session: ``BotSessionState.resolve_many`` (the ``last_session_id`` pointer);
 * last turn: the newest ended ``turn_logs`` row;
 * task: ``turn_task.resolve_turn_tasks`` for the open and last turns
@@ -168,7 +168,7 @@ class BotLiveStateReader:
 
     @staticmethod
     def _approvals(conn, slugs: list[str]) -> Mapping[str, Any]:
-        from .approvals.request_store import pending_counts_by_bot
+        from .approval_request_store import pending_counts_by_bot
 
         counts = pending_counts_by_bot(conn, slugs)
         return {slug: counts.get(slug, 0) for slug in slugs}
@@ -176,7 +176,7 @@ class BotLiveStateReader:
     @staticmethod
     def _sessions(conn, slugs: list[str]) -> Mapping[str, Any]:
         from .bot_session_state import BotSessionState
-        from .service.scheduled_prompts.stale import STALE_KEY, public_view
+        from .service.prompt_stale import STALE_KEY, public_view
 
         resolved = BotSessionState.resolve_many(conn, bot_ids=slugs)
         sessions: dict[str, Any] = {}

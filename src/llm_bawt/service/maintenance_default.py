@@ -235,7 +235,7 @@ def _keyed_paths(config: Any) -> list[tuple[str, str]]:
 
 
 def _connected(config: Any, path_key: str) -> bool:
-    from ..providers.registry import access_path_connections
+    from .providers.registry import access_path_connections
 
     connection = access_path_connections(config, [path_key]).get(path_key)
     return bool(connection and connection.get("connected"))
@@ -243,9 +243,9 @@ def _connected(config: Any, path_key: str) -> bool:
 
 def _reload_catalog(config: Any) -> None:
     try:
-        from .model_catalog_reload import reload_model_catalog
+        from .routes.models import reload_models_catalog
 
-        reload_model_catalog()  # also refreshes the running service's model list
+        reload_models_catalog()  # also refreshes the running service's model list
     except Exception:
         from ..model_catalog import ModelCatalogStore
         from .dependencies import get_model_catalog_engine

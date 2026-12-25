@@ -9,9 +9,9 @@ import pytest
 
 from llm_bawt.media.clients.grok_media import GrokMediaClient
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
-from llm_bawt.providers import connection_secrets
-from llm_bawt.providers import registry as provider_registry
-from llm_bawt.providers.api_key import ApiKeyAdapter
+from llm_bawt.service import connection_secrets
+from llm_bawt.service.providers import registry as provider_registry
+from llm_bawt.service.providers.api_key import ApiKeyAdapter
 
 _ENV_NAMES = (
     "XAI_API_KEY", "LLM_BAWT_XAI_API_KEY", "OPENAI_API_KEY",

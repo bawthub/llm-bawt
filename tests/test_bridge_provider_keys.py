@@ -22,16 +22,16 @@ from claude_code_bridge.provider_key_broker import BrokerKeyError, BrokerKeyNotI
 from claude_code_bridge.proxy.adapters.kimi_coding import KimiCodingAdapter
 from claude_code_bridge.proxy.adapters.moonshot import MoonshotAdapter
 from claude_code_bridge.proxy.adapters.zai import ZaiAdapter
-from llm_bawt.providers.connection_secrets import ConnectionUnavailable
-from llm_bawt.providers import api_key as api_key_module
-from llm_bawt.providers.api_key import resolve_stored_api_key
-from llm_bawt.providers.base import ConnectionRecord
-from llm_bawt.providers.bridge_keys import (
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.service.providers import api_key as api_key_module
+from llm_bawt.service.providers.api_key import resolve_stored_api_key
+from llm_bawt.service.providers.base import ConnectionRecord
+from llm_bawt.service.providers.bridge_keys import (
     KimiCodingKeyAdapter,
     MoonshotKeyAdapter,
     ZaiKeyAdapter,
 )
-from llm_bawt.providers.registry import _ACCESS_PATH_OWNERS, _ADAPTER_CLASSES
+from llm_bawt.service.providers.registry import _ACCESS_PATH_OWNERS, _ADAPTER_CLASSES
 from llm_bawt.service.routes import providers as provider_routes
 from llm_bawt.service.usage.adapters import zai as zai_usage
 from llm_bawt.service.usage.adapters.kimi_coding import KimiCodingUsageAdapter
@@ -134,7 +134,7 @@ def real_store(monkeypatch):
 
 
 def _route(cls):
-    from llm_bawt.providers.registry import access_path_connections, route_eligibility
+    from llm_bawt.service.providers.registry import access_path_connections, route_eligibility
 
     path = cls.access_path_keys[0]
     connection = access_path_connections(SimpleNamespace(), [path])[path]
@@ -289,7 +289,7 @@ def _zai_response(payload):
     ],
 )
 def test_zai_key_check_reads_the_body_of_a_200(monkeypatch, payload, error):
-    from llm_bawt.providers import bridge_keys
+    from llm_bawt.service.providers import bridge_keys
 
     monkeypatch.setattr(bridge_keys.httpx, "get", lambda *_a, **_k: _zai_response(payload))
 
@@ -348,7 +348,7 @@ _ECHO_BAIT = "synthetic-key-must-not-echo"
 )
 def test_zai_failure_messages_never_echo_a_non_numeric_code(monkeypatch, code, described):
     """Only a bounded int from the body reaches the connect detail or usage.error."""
-    from llm_bawt.providers import bridge_keys
+    from llm_bawt.service.providers import bridge_keys
 
     payload = {"code": code, "success": False}
 

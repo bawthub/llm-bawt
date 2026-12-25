@@ -6,17 +6,13 @@ import pytest
 
 from llm_bawt.service.background_tasks import BackgroundTasksMixin
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
-from llm_bawt.service.tasks import Task, TaskType
+from llm_bawt.service.tasks import TaskType, create_guidance_run_task
 
 
 def _task(bot_id, cfg):
     job = ScheduledJob(job_type=JobType.GUIDANCE_RUN, bot_id=bot_id,
                        config_json=json.dumps(cfg) if cfg is not None else None)
     return JobScheduler(None, SimpleNamespace(config=None))._create_task_for_job(job)
-
-
-def _guidance(user_id, max_evidence=200):
-    return Task(TaskType.GUIDANCE_RUN, {"max_evidence": max_evidence}, bot_id="examplebot", user_id=user_id)
 
 
 def test_explicit_pair_builds_a_committing_task():
@@ -35,7 +31,7 @@ def test_wildcard_or_missing_person_never_runs(bot_id, cfg):
 def test_handler_refuses_non_person(user_id):
     with pytest.raises(ValueError):
         BackgroundTasksMixin._process_guidance_run(
-            SimpleNamespace(config=None), _guidance(user_id))
+            SimpleNamespace(config=None), create_guidance_run_task("examplebot", user_id))
 
 
 def test_handler_commits_through_run_pair(monkeypatch):
@@ -46,7 +42,7 @@ def test_handler_commits_through_run_pair(monkeypatch):
     seen = {}
     monkeypatch.setattr(guidance_run, "run_pair", lambda e, **kw: seen.update(kw) or {"status": "ok"})
     out = BackgroundTasksMixin._process_guidance_run(
-        SimpleNamespace(config=None), _guidance("alice", 7))
+        SimpleNamespace(config=None), create_guidance_run_task("examplebot", "alice", 7))
     assert out == {"status": "ok"}
     assert seen == {"bot_id": "examplebot", "user_id": "alice", "max_evidence": 7,
                     "dry_run": False, "proposed_by": "guidance-schedule"}
@@ -60,7 +56,7 @@ def _run_with(monkeypatch, proposal):
     marked = []
     monkeypatch.setattr(state_events, "mark", lambda svc, *t: marked.extend(t))
     out = BackgroundTasksMixin._process_guidance_run(
-        SimpleNamespace(config=None), _guidance("alice"))
+        SimpleNamespace(config=None), create_guidance_run_task("examplebot", "alice"))
     return out, marked
 
 

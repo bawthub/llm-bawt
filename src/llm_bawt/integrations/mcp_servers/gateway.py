@@ -30,7 +30,6 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
 
 from agent_bridge.content_provenance import label_mcp_output
-from ...ready_tools.preload import mark_ready, resolve_always_loaded
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, open_task_turn_context
 from .service import McpServers, ResolvedServer, failure_reason, list_all_tools, open_session, tool_name
 from .store import McpServerError, validate_slug
@@ -163,6 +162,8 @@ class RemoteMcpGateway:
             raise MCPError(-32603, f"{LIST_FAILED}: {reason}") from None
         # Results are relabelled (see labelled), so an upstream outputSchema no
         # longer describes what the client receives; clients must not validate against it.
+        from ...mcp_server.catalog import mark_ready, resolve_always_loaded
+
         ready = await resolve_always_loaded(turn.bot_id)
         return types.ListToolsResult(tools=[
             mark_ready(t.model_copy(update={"output_schema": None}), tool_name(server.slug, t.name) in ready)

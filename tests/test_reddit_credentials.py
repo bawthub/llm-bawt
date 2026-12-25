@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.search.base import SearchProvider
-from llm_bawt.providers import connection_secrets
-from llm_bawt.providers.connection_secrets import ConnectionSecret, ConnectionUnavailable
+from llm_bawt.service import connection_secrets
+from llm_bawt.service.connection_secrets import ConnectionSecret, ConnectionUnavailable
 from tests.stored_provider_keys import real_credential_store
 from tests.content_admission_fixtures import _content_store, _native_admission  # noqa: F401
 
@@ -65,7 +65,7 @@ def stub_integrations(monkeypatch, outcomes: dict[str, object]) -> list[str]:
             secret={n: outcome[n] for n in spec.secret},
         )
 
-    monkeypatch.setattr("llm_bawt.providers.connection_secrets.read_connection", fake_read)
+    monkeypatch.setattr("llm_bawt.service.connection_secrets.read_connection", fake_read)
     return reads
 
 
@@ -85,7 +85,7 @@ def _every_search_available(monkeypatch):
 
 def test_reddit_is_a_credential_integration_llm_bawt_reads_in_process_only():
     from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS
-    from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE, FieldSpec, integration_spec
+    from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, FieldSpec, integration_spec
 
     definition = CREDENTIAL_INTEGRATIONS["reddit"]
     assert definition.bawthub_readable is False

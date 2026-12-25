@@ -10,7 +10,7 @@ from sqlmodel import Session, SQLModel
 
 from llm_bawt.service.egress_capture_store import EgressCaptureRecord
 from llm_bawt.service.jobs.tool_result_gc import run_tool_result_gc
-from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
+from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord
 from tests.pg_lock_wait import wait_blocked_by
 from tests.private_postgres import private_url
 
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def gc_db(private_pg, private_module_db, monkeypatch):
-    from llm_bawt.sessions import tool_call_store
+    from llm_bawt.service import tool_call_store
     from llm_bawt.utils import db
 
     engine = create_engine(private_url(private_pg, private_module_db))
@@ -146,7 +146,7 @@ def test_flag_update_failure_rolls_back_postgres_payload_pruning(gc_db):
 def test_a_result_being_adopted_by_another_turn_is_not_deleted(gc_db, monkeypatch, cleanup):
     """TASK-3999: the writer found the stored file but has not committed its row."""
     from agent_bridge.tool_results import ToolResultPayload
-    from llm_bawt.sessions import tool_call_store as store
+    from llm_bawt.service import tool_call_store as store
 
     payload = ToolResultPayload.from_value("same output\x00" * 4000)
     key = payload.sha256
@@ -194,7 +194,7 @@ def test_a_result_being_adopted_by_another_turn_is_not_deleted(gc_db, monkeypatc
 
 def test_a_busy_key_keeps_the_result_in_postgres(gc_db, monkeypatch):
     from agent_bridge.tool_results import ToolResultPayload
-    from llm_bawt.sessions import tool_call_store as store
+    from llm_bawt.service import tool_call_store as store
 
     payload = ToolResultPayload.from_value("x" * 50_000)
     monkeypatch.setattr(store, "_get_tool_blob_backend", lambda: SimpleNamespace())

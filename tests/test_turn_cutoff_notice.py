@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt import turn_cutoff_notice as notice
-from llm_bawt.prompts.synced_defaults import shipped_body
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_synced_defaults import shipped_body
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
 TURN_CUTOFF_NOTICE = shipped_body("agents.turn_cutoff_notice")
 
@@ -53,10 +53,10 @@ def registry(monkeypatch):
         body = bodies.get(key, DEFAULT_PROMPT_DEFINITIONS[key].default_body())
         return SimpleNamespace(body=body, source="db")
 
-    from llm_bawt.prompts.registry import PromptResolver
+    from llm_bawt.prompt_registry import PromptResolver
     resolver = PromptResolver.__new__(PromptResolver)
     resolver.resolve = resolve
-    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
     return bodies
 
 

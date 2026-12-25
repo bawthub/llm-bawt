@@ -564,7 +564,7 @@ class InterBotDeliveryDispatcher:
 
     def _schedule_eligible_targets(self, eligible: list[str]) -> None:
         """Start a drain task per eligible target."""
-        subscriber = self.service._redis_subscriber
+        subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None or not getattr(subscriber, "connected", False):
             # Silent-dead-consumer guard: if the Redis subscriber isn't
             # connected we cannot dispatch, but that must not be an invisible
@@ -731,7 +731,7 @@ class InterBotDeliveryDispatcher:
                           steer: SteerGeneration, control):
         """Put the message into the turn its claim names, exactly as the composer does."""
         from ..delivery.reply_channel import delivery_reply_channel_note
-        from .steer_turn import ChatSteerRequest, steer_active_turn
+        from .routes.chat import ChatSteerRequest, steer_active_turn
 
         send_now = _is_send_now(record)
         # Registry and tag reads are synchronous DB work; keep them off the loop.
@@ -872,7 +872,7 @@ class InterBotDeliveryDispatcher:
 
     async def _dispatch(self, record: DeliveryRecord) -> None:
         from ..sessions.private_prompts import PRIVATE_PROMPTS
-        from ..sessions.private_attachments import InlineAttachmentLost, restore_inline_data
+        from .private_attachments import InlineAttachmentLost, restore_inline_data
 
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id)
@@ -1162,7 +1162,7 @@ class InterBotDeliveryDispatcher:
         # TASK-1308: logged before the Redis checks, so a missing or failing
         # subscriber can't drop it.
         log_delivery_event(record)
-        subscriber = self.service._redis_subscriber
+        subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None:
             return
         if record.status in DELIVERY_SETTLED:

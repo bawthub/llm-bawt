@@ -29,7 +29,7 @@ from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
 from llm_bawt.mcp_server import secret_tools
 from llm_bawt.service import bridge_gate
-from llm_bawt.providers import crypto
+from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import bawthub_auth_secrets as route
 from tests.store_tables import create_store_tables
 

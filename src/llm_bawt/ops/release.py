@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from ..providers.github_deploy import GitHubReleaseAdapter
+from ..service.providers.github_deploy import GitHubReleaseAdapter
 from ..utils.config import Config
 from .github_client import GitHubClient, GitHubWorkflowError
 from .image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION, parse_deployment

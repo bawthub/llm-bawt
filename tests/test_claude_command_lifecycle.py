@@ -16,7 +16,6 @@ from agent_bridge.houses import HouseSlot
 from agent_bridge.publisher import READ_TIMEOUT_S
 from claude_code_bridge.__main__ import _health_server
 from claude_code_bridge.bridge import ClaudeCodeBridge
-from tests.claude_bridge_parts import tool_approvals
 
 
 class FakeRedis:
@@ -81,8 +80,8 @@ def bridge_harness():
     bridge._session_queue = Mock()
     bridge._command_task = None
     bridge._command_ready = False
-    bridge.approvals = tool_approvals()
-    bridge.approvals._listen_for_reloads = AsyncMock()
+    bridge._approval_reload_task = None
+    bridge._approval_reload_listener = AsyncMock()
     return bridge
 
 
@@ -96,7 +95,7 @@ async def cleanup(bridge):
     bridge._command_task.cancel()
     await asyncio.gather(bridge._command_task, return_exceptions=True)
     slot = getattr(bridge, "_house_slot", None)
-    tasks = [bridge.approvals.reload_task, getattr(slot, "_task", None)]
+    tasks = [bridge._approval_reload_task, getattr(slot, "_task", None)]
     for task in tasks:
         if task is not None:
             task.cancel()
@@ -263,11 +262,11 @@ def test_listeners_reconnect_with_original_redis_url(monkeypatch, url):
         monkeypatch.setattr(HouseSlot, "_heartbeat", AsyncMock(side_effect=lambda: None))
         bridge._command_task = asyncio.create_task(bridge._command_listener())
         for _ in range(100):
-            if bridge.approvals._listen_for_reloads.await_count:
+            if bridge._approval_reload_listener.await_count:
                 break
             await asyncio.sleep(0.01)
         await cleanup(bridge)
         assert seen["url"] == url
         assert seen["kwargs"]["socket_timeout"] == READ_TIMEOUT_S
-        bridge.approvals._listen_for_reloads.assert_awaited_with(url)
+        bridge._approval_reload_listener.assert_awaited_with(url)
     asyncio.run(asyncio.wait_for(run(), 5))

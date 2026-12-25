@@ -6,21 +6,32 @@ from contextlib import asynccontextmanager
 
 from ..bots import invalidate_bots_cache
 from ..utils.config import Config
-from .background_service import BackgroundService
+from .background_service import BackgroundService, _ensure_mcp_server
 from .dependencies import (
     get_profile_manager,
     set_service,
 )
-from .embedded_mcp import ensure_mcp_server
 from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
-from .schemas.status import SERVICE_VERSION
-from ..utils.background_loops import LoopHealth, start_loop, stop_loops
+from .runtime_health import LoopHealth, start_loop, stop_loops
 
 log = get_service_logger(__name__)
 
 # Configuration
 DEFAULT_HTTP_PORT = 8642
+SERVICE_VERSION = "0.1.0"
+
+def _is_tcp_listening(host: str, port: int) -> bool:
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.5)
+            return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
 DEFAULT_WORKERS = 20
 
 
@@ -45,9 +56,10 @@ async def lifespan(app):
 
     await asyncio.to_thread(pin_redis_lib_version)
 
-    from .startup_imports import load_app_modules
+    # TASK-3879: the first chat otherwise imports these on the serving loop.
+    from .startup_imports import load_first_chat_modules
 
-    await asyncio.to_thread(load_app_modules)
+    await asyncio.to_thread(load_first_chat_modules)
 
     # TASK-1232: the startup recovery check only touches turns created before
     # this instant; anything newer belongs to this process's own workers.
@@ -133,7 +145,7 @@ async def lifespan(app):
 
     # Prefer MCP tool-based memory retrieval for llm-service.
     # This ensures memory retrieval happens via MCP tools and can be logged clearly.
-    ensure_mcp_server(config)
+    _ensure_mcp_server(config)
 
     # The normalized catalog is the only model authority. Seeding/repair is
     # transactional and intentionally fatal: serving with unresolved bot pins is
@@ -147,7 +159,7 @@ async def lifespan(app):
         raise RuntimeError("Normalized model catalog database unavailable")
     catalog_result = ensure_model_catalog(model_engine)
     log.info("normalized model catalog ready: %s", catalog_result)
-    from .ollama.routes import sync_routes
+    from .ollama_routes import sync_routes
     try:
         log.info("ollama routes: %s", sync_routes(model_engine))
     except Exception:  # rolled back whole: the saved routes still work as they were
@@ -185,19 +197,8 @@ async def lifespan(app):
     set_service(service)
     service.start_worker()
     # TASK-2108: committed work wakes the outbox loops via LISTEN; their timers are backstops.
-    from ..utils.commit_wake import WakeHub
-    from .commit_wake_listener import run_commit_wake_listener
+    from .commit_wake import WakeHub, run_commit_wake_listener
     service._commit_wake_hub = WakeHub()
-    # Created before any loop that may wake it; started once the transport is up.
-    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
-    from .recovery.sweep import RecoverySweep, StartupRecoveryCheck
-
-    # TASK-1232: the startup recovery check. It runs once, when this process
-    # takes dispatcher leadership, after the dispatcher's first
-    # recover_expired; never on a timer.
-    service.dispatcher = InterBotDeliveryDispatcher(service, startup_recovery=StartupRecoveryCheck(
-        RecoverySweep(model_engine, started_at=process_started_at),
-    ))
     # One committed ledger feeds both the bounded read API and Redis outbox.
     # Bootstrap off-loop; a schema outage keeps history visibly unavailable.
     from ..system_events import SystemEventEmitter
@@ -216,7 +217,7 @@ async def lifespan(app):
         pm = get_profile_manager(config)
         init_default_jobs(pm.engine, config)
 
-        from .scheduled_prompts.delivery import PromptDeliveryWorker
+        from .prompt_delivery import PromptDeliveryWorker
         prompt_worker = PromptDeliveryWorker(pm.engine, service)
         scheduler = JobScheduler(
             engine=pm.engine,
@@ -253,12 +254,78 @@ async def lifespan(app):
             # window once its state is migrated (agent_bridge.ui_stream).
 
             # Start persistence consumer for tool events → Postgres.
-            from .tool_event_drain import ToolEventDrain
+            async def _tool_event_sink(event_data: dict) -> None:
+                """Observe the live phase on the loop, then persist off it.
+
+                TASK-2787: the Postgres writes are synchronous, so they run in
+                a worker thread. The drain awaits each event before reading the
+                next, which keeps tool writes in stream order. Text is saved
+                by the turn itself (``TerminalFollower``), never from here.
+                """
+                service._live_turn_phases.observe(event_data)
+                if event_data.get("event") in ("tool_start", "tool_end"):
+                    await asyncio.to_thread(_persist_event, event_data)
+
+            def _persist_event(event_data: dict) -> None:
+                """Write one drained event through its turn's sink (TASK-3002)."""
+                from ..sessions.persistence import persistence_for_turn
+
+                persistence_for_turn(event_data.get("turn_id")).record(_write_event, event_data)
+
+            def _write_event(event_data: dict) -> None:
+                """Persist tool_start/tool_end events to Postgres."""
+                store = service._turn_log_store
+                event_type = event_data.get("event", "")
+                # Active chat turns persist synchronously through
+                # ToolEventCoordinator before public publication. The drain
+                # remains the compatibility path for passive/legacy producers.
+                if event_data.get("_tool_persisted"):
+                    return
+                if event_type == "tool_start" and not event_data.get("pending"):
+                    store.save_tool_call(
+                        turn_id=event_data.get("turn_id"),
+                        bot_id=event_data.get("bot_id"),
+                        user_id=event_data.get("user_id"),
+                        call_id=event_data.get("call_id"),
+                        tool_name=event_data.get("tool_name", "unknown"),
+                        arguments=event_data.get("arguments"),
+                        iteration=event_data.get("iteration", 1),
+                        started_at=event_data.get("ts"),
+                        text_offset=event_data.get("text_offset"),
+                        reasoning_offset=event_data.get("reasoning_offset"),
+                        tool_use_id=event_data.get("tool_use_id"),
+                        parent_tool_use_id=event_data.get("parent_tool_use_id"),
+                        response_id=event_data.get("response_id"),
+                    )
+                elif event_type == "tool_end":
+                    call_id = event_data.get("call_id")
+                    if call_id:
+                        store.update_tool_call_result(
+                            call_id=call_id,
+                            result=event_data.get("result", ""),
+                            ended_at=event_data.get("ts"),
+                            is_error=event_data.get("is_error"),
+                        )
+                    else:
+                        # No call_id — save as complete record
+                        store.save_tool_call(
+                            turn_id=event_data.get("turn_id"),
+                            bot_id=event_data.get("bot_id"),
+                            user_id=event_data.get("user_id"),
+                            call_id=None,
+                            tool_name=event_data.get("tool_name", "unknown"),
+                            result=event_data.get("result", ""),
+                            iteration=event_data.get("iteration", 1),
+                            ended_at=event_data.get("ts"),
+                            is_error=event_data.get("is_error"),
+                            tool_use_id=event_data.get("tool_use_id"),
+                            parent_tool_use_id=event_data.get("parent_tool_use_id"),
+                        )
 
             tool_events = LoopHealth("tool-events")
             service._tool_persist_task = start_loop(
                 "tool-events",
-                redis_subscriber.drain_tool_events(ToolEventDrain(service).receive, health=tool_events), tool_events,
+                redis_subscriber.drain_tool_events(_tool_event_sink, health=tool_events), tool_events,
             )
 
             log.info(
@@ -307,7 +374,19 @@ async def lifespan(app):
     # Durable callbacks target agent harnesses and require the shared Redis
     # transport. Start recovery only after subscriber initialization; when Redis
     # is unavailable rows remain QUEUED and no retry attempt is consumed.
-    service.dispatcher.start()
+    from .inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from .recovery.sweep import RecoverySweep, StartupRecoveryCheck
+
+    # TASK-1232: the startup recovery check. It runs once, when this process
+    # takes dispatcher leadership, after the dispatcher's first
+    # recover_expired; never on a timer.
+    startup_recovery = StartupRecoveryCheck(RecoverySweep(
+        model_engine, started_at=process_started_at,
+    ))
+    service._inter_bot_dispatcher = InterBotDeliveryDispatcher(
+        service, startup_recovery=startup_recovery,
+    )
+    service._inter_bot_dispatcher.start()
     start_loop("commit-wake-listener", run_commit_wake_listener(service, model_engine))
     # TASK-2109: one loop turns commit wakes into browser `state_changed` events.
     from .state_events import MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
@@ -317,7 +396,7 @@ async def lifespan(app):
     from .ops_bell_pump import run_ops_bell_pump
     start_loop("ops-bell-pump", run_ops_bell_pump(service, lambda: get_ops_store(config)))
     # TASK-2120: house up/down/recreating from lease keyspace events.
-    from ..houses.watcher import HouseWatcher
+    from ..house_watcher import HouseWatcher
     service._house_watcher = HouseWatcher(service.config)
     start_loop("house-watcher", service._house_watcher.run())
     # TASK-2403: the bridge's own watchers can't report its outage; the app does.
@@ -330,7 +409,7 @@ async def lifespan(app):
     from ..media.captioner import run_captioner
     start_loop("image-captioner", run_captioner(service))
     # TASK-3733: Ollama downloads run here, and unfinished ones resume.
-    from .ollama.pulls import OllamaPulls
+    from .ollama_pulls import OllamaPulls
     service._ollama_pulls = OllamaPulls(service)
     await service._ollama_pulls.resume()
     from .routes.media import resume_generations
@@ -354,7 +433,7 @@ async def lifespan(app):
     # refuse with [tool_registry_unavailable]; /v1/health/checks reports it)
     # rather than taking the whole app down.
     try:
-        from ..mcp_server.server import ensure_tools_registered
+        from ..mcp_server.registry import ensure_tools_registered
 
         ensure_tools_registered()
     except Exception:
@@ -392,18 +471,18 @@ async def lifespan(app):
     # TASK-635: the app is the SOLE refresher of the app-owned Claude
     # credential (bridge + usage are read-only consumers). Keep it fresh
     # proactively so readers never see a lapsed token, even when idle.
-    from ..providers.claude_oauth import proactive_refresh_loop
+    from .usage.claude_oauth import proactive_refresh_loop
     start_loop("claude-login-refresh", proactive_refresh_loop())
 
     # TASK-636 Phase 2: same pattern for the ChatGPT/codex OAuth bundle.
-    from ..providers.codex_oauth import proactive_refresh_loop as _codex_loop
+    from .usage.codex_oauth import proactive_refresh_loop as _codex_loop
     start_loop("codex-login-refresh", _codex_loop())
 
     # TASK-2105 S3: the one provider probe kept on a timer (a switched-off Ollama
     # or llama.cpp server has no event). Requests read its last result.
     # Uses the module-level threading import: a local one would make the name
     # local to lifespan and break the earlier skill-source thread (TASK-2534).
-    from ..providers.ollama import reachability_loop
+    from .providers.ollama import reachability_loop
     service._ollama_reachability_stop = threading.Event()
     threading.Thread(
         target=reachability_loop, args=(config, service._ollama_reachability_stop),
@@ -463,9 +542,9 @@ async def abandon_redis_subscriber(service, subscriber) -> None:
 
     if get_agent_subscriber() is subscriber:
         set_agent_subscriber(None)
-    if service._redis_subscriber is subscriber:
+    if getattr(service, "_redis_subscriber", None) is subscriber:
         service._redis_subscriber = None
-    task = service._tool_persist_task
+    task = getattr(service, "_tool_persist_task", None)
     if task is not None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -487,15 +566,17 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
     shutdown is never counted as a delivery failure.
     """
     phases: list = [("home audio worker", home_audio_worker.stop)]
-    if service._ollama_reachability_stop is not None:
+    if hasattr(service, "_ollama_reachability_stop"):
         phases.append(("ollama reachability stop", service._ollama_reachability_stop.set))
-    if service._ollama_pulls is not None:
+    if hasattr(service, "_ollama_pulls"):
         phases.append(("ollama downloads", service._ollama_pulls.stop))
-    if service._terminal_recovery_stop is not None:
+    if hasattr(service, "_terminal_recovery_stop"):
         phases.append(("terminal recovery stop", service._terminal_recovery_stop.set))
     if scheduler:
         phases.append(("scheduler", scheduler.stop))
-    phases.append(("inter-bot dispatcher", service.dispatcher.stop))
+    dispatcher = service._inter_bot_dispatcher
+    if dispatcher is not None:
+        phases.append(("inter-bot dispatcher", dispatcher.stop))
     phases.append(("background tasks", stop_loops))
     if redis_subscriber:
         async def close_redis() -> None:

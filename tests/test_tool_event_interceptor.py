@@ -13,7 +13,7 @@ from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
 from llm_bawt.service import tool_event_interceptor as tei
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor, js_len
 from llm_bawt.service.turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
-from llm_bawt.agent_backends.upstream_status import TurnCompactions
+from llm_bawt.service.upstream_status import TurnCompactions
 from tests.support.turn_context import turn_context
 
 
@@ -427,7 +427,7 @@ def test_stream_idle_with_empty_buffer_is_a_noop():
 
 def test_tool_call_ends_the_tts_block_without_waiting_for_the_next_one():
     """TASK-2613: pre-tool text is spoken at the tool start, once, in order."""
-    from llm_bawt.utils.speech_text import StreamingTTSScrubber
+    from llm_bawt.bots import StreamingTTSScrubber
 
     h = _make(tts=StreamingTTSScrubber())
     list(h.it.run([
@@ -447,7 +447,7 @@ def test_tool_call_ends_the_tts_block_without_waiting_for_the_next_one():
 
 
 def test_tts_end_block_holds_inside_an_open_code_fence():
-    from llm_bawt.utils.speech_text import StreamingTTSScrubber
+    from llm_bawt.bots import StreamingTTSScrubber
 
     sc = StreamingTTSScrubber()
     assert sc.feed("Here:\n```py\nx = 1") == ""
@@ -552,7 +552,7 @@ def test_speech_idle_speaks_held_text_while_the_model_thinks():
     import queue
 
     from llm_bawt.agent_backends.agent_bridge import drain_with_idle_flush
-    from llm_bawt.utils.speech_text import StreamingTTSScrubber
+    from llm_bawt.bots import StreamingTTSScrubber
 
     now = [0.0]
     script = iter(["I'll trace what's pulling her gaze down", queue.Empty, queue.Empty, None])

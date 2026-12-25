@@ -6,7 +6,7 @@ import pytest
 
 from llm_bawt import vault_import
 from llm_bawt.service.bot_admin_access import BotAdminCall
-from llm_bawt.sessions.commit_authoring_turns import CommitAuthoringTurn
+from llm_bawt.service.commit_authoring_turns import CommitAuthoringTurn
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
 from tests.test_alembic_ops_store_pg import HEAD, make_db  # noqa: F401

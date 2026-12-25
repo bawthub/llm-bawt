@@ -22,7 +22,7 @@ from sqlalchemy import text
 from llm_bawt.media.clients.grok_media import GrokMediaClient
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
 from llm_bawt.ops.reconciler import JobCreatedWaiter
-from llm_bawt.utils.commit_wake import WAKE_CHANNEL
+from llm_bawt.service.commit_wake import WAKE_CHANNEL
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 from llm_bawt.service.usage.balance import ApiBalanceStore, anchored_balance

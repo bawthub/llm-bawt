@@ -11,7 +11,7 @@ from tests.test_alembic_ops_store_pg import HEAD, make_db, new_process, stamp  #
 pytest.importorskip("alembic")
 
 from llm_bawt.memory import old_memory_cleanup
-from llm_bawt.prompts.registry import PromptTemplate
+from llm_bawt.prompt_registry import PromptTemplate
 from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]

@@ -52,7 +52,7 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import text
 
 from ..delivery.settle import CANCELLED, settle_where
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..system_events import SystemEventEmitter
 from ..delivery.turn_admission import activate_hold
 from ..delivery.turn_gates import (GateScope, GateSpec, extend_gate, gate_drain_status,
@@ -114,7 +114,7 @@ def cancel_pending_controls(conn, *, gate_ids: Iterable[int]) -> int:
     """
     from ..delivery.control_lane import NOT_NEEDED
     from ..delivery.system_gate_admission import LIVE_MEMBER_SQL
-    from ..utils.bot_lock import lock_target
+    from ..delivery.turn_admission import lock_target
 
     ids = sorted({int(i) for i in gate_ids})
     if not ids:

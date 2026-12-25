@@ -10,7 +10,7 @@ from llm_bawt.memory.summarization import (
     normalize_structured_summary_text, estimate_session_token_savings, find_budget_overflow_sessions,
     prioritize_summarizable_sessions,
 )
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 SUMMARIZATION_PROMPT = shipped_body("history.summarization.single")
 

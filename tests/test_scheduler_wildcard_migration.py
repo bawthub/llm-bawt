@@ -131,10 +131,9 @@ def test_failed_migration_keeps_legacy_jobs_and_runs(sqlite_engine, monkeypatch)
 
     monkeypatch.setattr(scheduler, "sa_delete", broken_delete)
     with Session(sqlite_engine) as session, pytest.raises(RuntimeError):
-        scheduler._ensure_job(
+        scheduler._ensure_wildcard_job(
             session, JobType.HISTORY_SUMMARIZATION,
             lambda: ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="*"),
-            absorb=True,
         )
 
     with Session(sqlite_engine) as session:

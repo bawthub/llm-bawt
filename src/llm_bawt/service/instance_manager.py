@@ -159,7 +159,7 @@ class InstanceManagerMixin:
 
         # Resolve default model: bot default → config default → first available
         # TASK-2404: a botless install (before first-run setup) has no default.
-        default_slug = self._default_bot_override or optional_default_bot_id(self.config)
+        default_slug = getattr(self, "_default_bot_override", None) or optional_default_bot_id(self.config)
         # A deleted default counts as none too: raising here stops the app from starting.
         default_bot = bot_manager.get_bot(default_slug) if default_slug else None
         if default_bot:
@@ -322,7 +322,7 @@ class InstanceManagerMixin:
             if cache_key in self._memory_clients:
                 return self._memory_clients[cache_key]
             try:
-                from ..memory.client import get_memory_client
+                from ..mcp_server.client import get_memory_client
                 self._memory_clients[cache_key] = get_memory_client(
                     config=self.config,
                     bot_id=bot_id,
@@ -549,7 +549,7 @@ class InstanceManagerMixin:
         the catalog, no client) also goes to the backup, and the
         ``maintenance_model`` health row says so until it serves again (TASK-3470).
         """
-        from .health.maintenance import (
+        from .maintenance_health import (
             UNAVAILABLE, MonitoredClient, maintenance_health, record_unconfigured,
         )
 
@@ -587,7 +587,7 @@ class InstanceManagerMixin:
         """
         from ..runtime_settings import resolve_job_model
         from .maintenance_fallback import FALLBACK_SETTING
-        from .health.maintenance import MonitoredClient, maintenance_health
+        from .maintenance_health import MonitoredClient, maintenance_health
 
         alias = resolve_job_model(self.config, FALLBACK_SETTING)
         if not alias:
@@ -615,7 +615,7 @@ class InstanceManagerMixin:
             COOLDOWN_SETTING, FALLBACK_SETTING, Backup, FallbackClient,
             default_state_health, default_store,
         )
-        from .health.maintenance import MonitoredClient, maintenance_health
+        from .maintenance_health import MonitoredClient, maintenance_health
 
         def incompatible(alias: str | None, why: str) -> None:
             maintenance_health().record_failure(
@@ -668,7 +668,7 @@ class InstanceManagerMixin:
             provider = model_def.get("provider") or provider_label(self.config, model_def)
             if not provider:
                 return None, None
-            from ..providers.base import CredentialStore
+            from .providers.base import CredentialStore
             record = CredentialStore(self.config).load(str(provider))
             return str(provider), (record.account or record.auth_method) if record else None
         except Exception:  # noqa: BLE001 - labels are best-effort, never fail the job

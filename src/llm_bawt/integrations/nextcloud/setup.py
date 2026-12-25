@@ -16,8 +16,8 @@ from sqlmodel import Session
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore, REGISTRY, digest
 from llm_bawt.runtime_settings import RuntimeSetting
-from llm_bawt.providers import crypto
-from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.providers.base import ConnectionRecord
 
 INTEGRATION_ID = "nextcloud-talk"
 LOGIN_TTL = 600

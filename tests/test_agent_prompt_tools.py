@@ -6,7 +6,7 @@ import pytest
 
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.utils.config import Config
 
 

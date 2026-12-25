@@ -171,7 +171,7 @@ def main():
 
     configure_logging("ops")  # standard one-line format (TASK-2225)
     from . import secret_exports
-    from ..providers import crypto
+    from ..service.providers import crypto
 
     if secret_exports.read_dir() is not None:
         # TASK-2386: this process reads the app's exports and holds no master

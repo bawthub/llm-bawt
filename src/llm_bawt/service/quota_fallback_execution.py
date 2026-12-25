@@ -35,9 +35,10 @@ class QuotaFallbackLLMBawt(BoundAgentLLMBawt):
 def quota_fallback_record(service, request):
     """The claimed system fallback delivery behind this request, if any."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    if not delivery_id:
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    if not delivery_id or dispatcher is None:
         return None
-    record = service.dispatcher.store.get(delivery_id)
+    record = dispatcher.store.get(delivery_id)
     if record is None or not (record.metadata or {}).get(METADATA_KEY):
         return None
     if record.sender_bot_id != SYSTEM_BOT_ID or record.target_bot_id != request.bot_id:

@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Any, AsyncIterator
 
-from ..utils.speech_text import StreamingEmoteFilter
+from ..bots import StreamingEmoteFilter
 from .http_errors import client_error_text, safe_error_text
 from .logging import get_service_logger
 from .turn_handle import TurnHandle

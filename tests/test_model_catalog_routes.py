@@ -281,7 +281,7 @@ def test_access_path_filter_rejects_bad_combinations(harness, agent_backend, mes
 
 def test_harness_for_agent_backend_matches_profile_derivation():
     from llm_bawt.model_catalog import AccessPath
-    from llm_bawt.service.backend_harness import harness_for_agent_backend
+    from llm_bawt.service.routes.model_catalog import harness_for_agent_backend
 
     def path(key, vendor, protocol):
         return AccessPath(1, key, vendor, protocol, None, "api-key")

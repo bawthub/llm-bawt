@@ -8,14 +8,15 @@ rows; the provider and integration APIs are the only way in.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetupStore
-from llm_bawt.providers import base as providers_base
-from llm_bawt.providers.base import CredentialStore
+from llm_bawt.service.providers import base as providers_base
+from llm_bawt.service.providers.base import CredentialStore
 from llm_bawt.service.routes import settings as settings_routes
 from tests.support.stores import settings_store
 from llm_bawt.service.schemas import (
@@ -23,7 +24,6 @@ from llm_bawt.service.schemas import (
     RuntimeSettingBatchUpsertRequest,
     RuntimeSettingUpsertRequest,
 )
-from tests.service_stub import ServiceStub
 
 PROVIDER_KEY = "provider_connection:example"
 INTEGRATION_KEY = "integration_connection:example"
@@ -41,7 +41,7 @@ RESERVED_KEYS = [
 @pytest.fixture
 def store(monkeypatch):
     settings = settings_store()
-    service = ServiceStub(config=None, _default_bot="examplebot")
+    service = SimpleNamespace(config=None, _default_bot="examplebot")
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)
     monkeypatch.setattr(settings_routes, "get_runtime_settings_store", lambda _config: settings)
     monkeypatch.setattr(settings_routes, "_invalidate_bot_instance_cache", lambda *_a: None)

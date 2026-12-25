@@ -100,7 +100,51 @@ class TaskResult:
         }
 
 
-# Tasks that no scheduled job describes (see job_parameters.JOB_SPECS for those).
+# Task factory functions for common operations
+def create_profile_maintenance_task(
+    entity_id: str,
+    bot_id: str,
+    entity_type: str = "user",
+    dry_run: bool = False,
+    priority: int = 5,
+) -> Task:
+    """Create a profile maintenance task."""
+    # Task requires user_id; for profile maintenance, treat entity_id as user_id.
+    # (If entity_type is "bot", this is still a required identifier for service routing.)
+    return Task(
+        task_type=TaskType.PROFILE_MAINTENANCE,
+        bot_id=bot_id,
+        user_id=entity_id,
+        priority=priority,
+        payload={
+            "entity_id": entity_id,
+            "entity_type": entity_type,
+            "dry_run": dry_run,
+        },
+    )
+
+
+def create_history_summarization_task(
+    bot_id: str = "",
+    user_id: str = "system",
+    use_heuristic_fallback: bool = True,
+    max_tokens_per_chunk: int = 4000,
+    model: str | None = None,
+    priority: int = -1,
+) -> Task:
+    """Create a history summarization task."""
+    return Task(
+        task_type=TaskType.HISTORY_SUMMARIZATION,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={
+            "use_heuristic_fallback": use_heuristic_fallback,
+            "max_tokens_per_chunk": max_tokens_per_chunk,
+            "model": model,
+        },
+    )
+
 
 def create_topic_reports_task(user_id: str = "system") -> Task:
     """Make every topic report that is due (TASK-4073)."""
@@ -132,4 +176,119 @@ def create_history_compaction_task(
         user_id=user_id,
         priority=priority,
         payload={"session_id": session_id, "threshold": int(threshold), "target": int(target)},
+    )
+
+
+def create_media_assets_gc_task(
+    grace_days: int = 7,
+    dry_run: bool = False,
+    bot_id: str = "system",
+    user_id: str = "system",
+    priority: int = -1,
+) -> Task:
+    """Create a media-assets garbage-collection task.
+
+    Scans ``media_assets`` for rows that are either past their ``expires_at``
+    or are older than ``grace_days`` and unreferenced by any
+    ``{bot}_messages.attachments`` JSONB. Each orphan is removed via
+    :meth:`llm_bawt.media.store.MediaStore.delete` so the on-disk blob
+    variants are cleaned up alongside the row.
+    """
+    return Task(
+        task_type=TaskType.MEDIA_ASSETS_GC,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={
+            "grace_days": grace_days,
+            "dry_run": dry_run,
+        },
+    )
+
+
+def create_tool_result_gc_task(
+    retention_days: int = 14,
+    dry_run: bool = False,
+    bot_id: str = "system",
+    user_id: str = "system",
+    priority: int = -1,
+) -> Task:
+    """Create a tool-result garbage-collection task (TASK-594).
+
+    Prunes overflow tool-result blobs (``toolblobs/<sha256>`` in the object
+    store) and legacy ``tool_call_result_payloads`` rows older than
+    ``retention_days``. Content-addressed blobs shared by a newer record are
+    preserved via a keep-set. The ``tool_call_records`` rows themselves are
+    never deleted — only the heavy result body is reclaimed.
+    """
+    return Task(
+        task_type=TaskType.TOOL_RESULT_GC,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={
+            "retention_days": retention_days,
+            "dry_run": dry_run,
+        },
+    )
+
+
+def create_harness_version_check_task(
+    config: dict | None = None,
+    bot_id: str = "system",
+    user_id: str = "system",
+    priority: int = -1,
+) -> Task:
+    """Create a weekly harness version-check task (TASK-1975)."""
+    return Task(
+        task_type=TaskType.HARNESS_VERSION_CHECK,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload=dict(config or {}),
+    )
+
+
+def create_thread_auto_archive_task(
+    days: int = 30,
+    bot_id: str = "system",
+    user_id: str = "system",
+    priority: int = -1,
+) -> Task:
+    """Archive active chat threads idle longer than ``days`` (TASK-261)."""
+    return Task(
+        task_type=TaskType.THREAD_AUTO_ARCHIVE,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={"days": days},
+    )
+
+
+def create_playground_expiry_task(
+    bot_id: str = "system",
+    user_id: str = "system",
+    priority: int = -1,
+) -> Task:
+    """Expire Playground artifacts left open past the view timeout (TASK-2190)."""
+    return Task(
+        task_type=TaskType.PLAYGROUND_EXPIRY,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={},
+    )
+
+
+def create_guidance_run_task(bot_id: str, user_id: str, max_evidence: int = 200,
+                             priority: int = -1) -> Task:
+    """Draft one pending guidance proposal for a bot/person pair (TASK-893).
+
+    Nothing is applied: the proposal waits for the person's decision."""
+    return Task(
+        task_type=TaskType.GUIDANCE_RUN,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={"max_evidence": max_evidence},
     )

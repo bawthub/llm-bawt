@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 
 from agent_bridge.terminal_publish import TerminalPublishStatus
 from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
-from llm_bawt.sessions.turn_log_schema import TurnLog
+from llm_bawt.service.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_finalize import project_execution_terminal
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost

@@ -15,7 +15,6 @@ from llm_bawt.service.routes import sessions
 class _FakeStorage:
     def __init__(self):
         self.calls: list[tuple] = []
-        self.sessions = self
 
     async def set_session_status(self, session_id, status, bot_id=None):
         self.calls.append(("status", status))

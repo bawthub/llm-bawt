@@ -15,8 +15,8 @@ from sqlmodel import Session
 
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service.scheduled_prompts.delivery import PromptDeliveryWorker, _notifies_after_commit
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.service.prompt_delivery import PromptDeliveryWorker, _notifies_after_commit
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.pg_isolation import isolated_pg_store
 
 pytest_plugins = ("tests.private_postgres",)
@@ -32,7 +32,7 @@ def rig(monkeypatch):
     profiles = BotProfileStore(store.config)
     for bot in bots:
         profiles.upsert({"slug": bot, "name": "Disposable notice test bot"})
-    monkeypatch.setattr("llm_bawt.service.scheduled_prompts.delivery.failed_notice",
+    monkeypatch.setattr("llm_bawt.service.prompt_delivery.failed_notice",
                         lambda *args: "Disposable failure notice, not a retry")
     return store, bots
 
@@ -51,7 +51,7 @@ class Worker(PromptDeliveryWorker):
 
     def __init__(self, store):
         self.engine = store.engine
-        self.service = SimpleNamespace(dispatcher=SimpleNamespace(store=store))
+        self.service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
         self._notices = []
         self._failed_pending = []
 

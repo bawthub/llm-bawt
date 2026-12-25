@@ -184,8 +184,8 @@ def load_claim_head(conn, target: str, config):
             return check_route_claim(conn, head, config)
         return head
 
-    from ..service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
-    from ..service.scheduled_prompts.delivery_state import gate_reason, receipt, schedule_author, transition
+    from ..service.prompt_schedule_models import PromptOccurrence, PromptSchedule
+    from ..service.prompt_delivery_state import gate_reason, receipt, schedule_author, transition
     from ..service.scheduler import ScheduledJob, JobRun
 
     # Origin metadata is only a hint; validate against the immutable outbox.

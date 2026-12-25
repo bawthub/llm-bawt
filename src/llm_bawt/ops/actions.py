@@ -473,7 +473,7 @@ class ComposeSecretsAction(Action):
             return
         # TASK-2890: bind one stored ciphertext; the sealed helper refuses to
         # publish a master key that doesn't open it.
-        from ..providers.crypto import sample_record
+        from ..service.providers.crypto import sample_record
         try:
             snapshot["master_key_check"] = sample_record(ops.store.engine)
         except Exception as exc:  # noqa: BLE001 - can't tell which key opens the store

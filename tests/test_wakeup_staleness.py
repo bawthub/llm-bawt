@@ -2,7 +2,7 @@
 
 import pytest
 
-from llm_bawt.task_chain import wakeup_staleness as ws
+from llm_bawt.service import wakeup_staleness as ws
 
 
 def snap(**overrides):

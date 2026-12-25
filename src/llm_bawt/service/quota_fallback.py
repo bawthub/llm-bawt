@@ -18,7 +18,7 @@ import logging
 from typing import Any
 
 from ..delivery.notice import announcer, send_system_notice
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +163,7 @@ def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: An
     if _has_unknown_tool(details):
         log.info("Quota fallback for %s refused: a tool call has no recorded result", turn_id)
         return None
-    if dispatcher.store.engine is None:
+    if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
         log.warning("Quota fallback for %s skipped: no delivery store", turn_id)
         return None
     bundle = resolve_bundle(row.bot_id, config)
@@ -199,7 +199,7 @@ def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
             return None
         svc = ctx.svc
         row = svc._turn_log_store.get_turn(ctx.turn_log_id)
-        return enqueue_for_turn(row, dispatcher=svc.dispatcher,
+        return enqueue_for_turn(row, dispatcher=getattr(svc, "_inter_bot_dispatcher", None),
                                 config=svc.config, tool_details=ctx.progress.tool_calls,
                                 cancelled=cancelled,
                                 engine=getattr(svc._turn_log_store, "engine", None))

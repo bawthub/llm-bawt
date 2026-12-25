@@ -9,10 +9,10 @@ import pytest
 from sqlalchemy import insert
 
 from llm_bawt.house_reconcile_runtime import operate
-from llm_bawt.houses.retirement import (
+from llm_bawt.house_retirement import (
     RESERVATIONS, HouseAssignmentRetiring, assert_assignable, reservations,
 )
-from llm_bawt.houses.tenancy import HouseMoveRefused, list_houses, move_in
+from llm_bawt.house_tenancy import HouseMoveRefused, list_houses, move_in
 from tests.test_house_tenancy import Store, state
 
 
@@ -153,7 +153,7 @@ def test_json_cli_reuses_stream_rules_for_a_stopped_house(monkeypatch, capsys, p
                         lambda: SimpleNamespace(REDIS_URL="redis://fixture/0"))
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: store.engine)
     monkeypatch.setattr(redis.Redis, "from_url", lambda *args, **kwargs: client)
-    monkeypatch.setattr("llm_bawt.houses.pool_config.configured_pool", lambda: [
+    monkeypatch.setattr("llm_bawt.house_pool_config.configured_pool", lambda: [
         {"id": "h3", "harness": "claude-code", "preview_host": "https://h3.example.test"},
     ])
     assert main() == (1 if pending else 0)
@@ -178,7 +178,7 @@ def test_json_cli_reserves_a_house_through_the_apps_own_config(monkeypatch, caps
                         lambda: SimpleNamespace(REDIS_URL="redis://fixture/0"))
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
     monkeypatch.setattr(redis.Redis, "from_url", lambda *args, **kwargs: client)
-    monkeypatch.setattr("llm_bawt.houses.pool_config.configured_pool", lambda: [
+    monkeypatch.setattr("llm_bawt.house_pool_config.configured_pool", lambda: [
         {"id": "h3", "harness": "claude-code"},
     ])
     assert main() == 0, capsys.readouterr().out

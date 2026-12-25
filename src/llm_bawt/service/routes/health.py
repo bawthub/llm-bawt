@@ -30,7 +30,7 @@ def get_health_checks():
     the BawtHub aggregator treats an unreachable service as its own failure.
     """
     from ..dependencies import get_ops_service, get_ops_store
-    from ..health.checks import collect
+    from ..health_checks import collect
 
     service = get_service()
     config = service.config
@@ -55,7 +55,7 @@ async def get_health_changes(seen: str):
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import JSONResponse
 
-    from ...utils.health_changes import health_changes
+    from ..health_changes import health_changes
 
     if not seen.isdigit() or len(seen) > 18:
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -86,7 +86,7 @@ def get_maintenance_health():
     from ..maintenance_fallback import (
         StateUnavailable, default_state_health, default_store, fallback_checks,
     )
-    from ..health.maintenance import maintenance_health
+    from ..maintenance_health import maintenance_health
 
     try:
         fallback_rows = fallback_checks(default_store(get_service().config))

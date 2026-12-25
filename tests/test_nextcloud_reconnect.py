@@ -18,8 +18,8 @@ from llm_bawt.integrations.nextcloud.setup import SetupError
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from llm_bawt.integrations.nextcloud.signing import ACTIVE, CANDIDATE, SigningStore
 from llm_bawt.integrations.nextcloud.webhook import verify_nextcloud_signature
-from llm_bawt.providers import crypto
-from llm_bawt.providers.base import ConnectionRecord, CredentialStore
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 from tests.support.stores import settings_store
 
 INSTANCE = "https://cloud.example.test"

@@ -13,7 +13,7 @@ import pytest
 
 from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
 from llm_bawt.seeding.data import EndpointSeed, ModelSeed
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.seeding.engine import TenantSeeder
 from tests.host_only import host_only
 

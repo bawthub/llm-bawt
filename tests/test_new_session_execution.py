@@ -8,7 +8,6 @@ from llm_bawt.service.chat_message_text import last_user_text
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from tests.turn_fakes import finished_turn
-from tests.service_stub import ServiceStub, dispatcher_stub, new_session_record
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -17,8 +16,7 @@ def test_shared_reset_preparation_uses_one_continuity_contract(monkeypatch, stre
     events = []
     predecessor = {"thread_session_id": "old-thread", "thread_resume_id": "old-sdk"}
     successor = {"thread_session_id": "new-thread"}
-    service = ServiceStub(
-        dispatcher=dispatcher_stub(new_session_record()),
+    service = SimpleNamespace(
         _maybe_summarize_on_new=Mock(side_effect=lambda *_a, **kw: events.append(
             ("summary", kw["thread_binding"]["thread_session_id"])
         )),
@@ -28,11 +26,11 @@ def test_shared_reset_preparation_uses_one_continuity_contract(monkeypatch, stre
         _resolve_active_thread_binding=Mock(return_value=successor),
     )
     monkeypatch.setattr(
-        "llm_bawt.service.history_seed.maybe_build_session_seed",
+        "llm_bawt.service.routes.history.maybe_build_session_seed",
         lambda *_a, **_kw: events.append(("seed", "old-thread")) or ["configured"],
     )
     monkeypatch.setattr(
-        "llm_bawt.service.history_seed.build_context_seed",
+        "llm_bawt.service.routes.history.build_context_seed",
         lambda *_a, **kw: events.append(("seed", kw["session_id"])) or {"messages": ["retained"]},
     )
     request = SimpleNamespace(
@@ -68,10 +66,10 @@ def test_shared_reset_preparation_uses_one_continuity_contract(monkeypatch, stre
 
 
 def test_retain_without_predecessor_does_not_summarize_fresh_successor(monkeypatch):
-    service = ServiceStub(dispatcher=dispatcher_stub(new_session_record()), _maybe_summarize_on_new=Mock(),
-                          _maybe_rotate_agent_session=Mock())
+    service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
+                              _maybe_rotate_agent_session=Mock())
     monkeypatch.setattr(
-        "llm_bawt.service.history_seed.maybe_build_session_seed",
+        "llm_bawt.service.routes.history.maybe_build_session_seed",
         Mock(side_effect=AssertionError("unexpected configured seed")),
     )
     result = NewSessionExecution.prepare_agent(
@@ -89,8 +87,6 @@ def test_retain_without_predecessor_does_not_summarize_fresh_successor(monkeypat
 
 def test_claimed_policy_successor_is_not_a_user_selected_explicit_thread():
     class Service(BridgeSessionResetMixin):
-        _turn_log_store = None
-
         def _resolve_thread_sdk_key(self, _llm_bawt, binding, _backend):
             return binding
 
@@ -108,9 +104,9 @@ def test_claimed_policy_successor_is_not_a_user_selected_explicit_thread():
 def test_typed_follow_up_uses_only_parsed_task_for_bridge(monkeypatch):
     from llm_bawt.models.message import Message
 
-    service = ServiceStub(dispatcher=dispatcher_stub(new_session_record()), _maybe_summarize_on_new=Mock(),
-                          _maybe_rotate_agent_session=Mock(return_value="successor"))
-    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
+    service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
+                              _maybe_rotate_agent_session=Mock(return_value="successor"))
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
                         lambda *_args, **_kwargs: ["seed"])
     monkeypatch.setattr("llm_bawt.service.agent_new_rotation.bind_new_successor",
                         lambda *_args, **_kwargs: {"thread_session_id": "successor"})
@@ -152,9 +148,9 @@ def test_stored_last_user_command_parses_text_parts_only(messages, command):
 
 
 def test_native_codex_standalone_clean_reset_keeps_explicit_empty_seed(monkeypatch):
-    service = ServiceStub(dispatcher=dispatcher_stub(new_session_record()), _maybe_summarize_on_new=Mock(),
-                          _maybe_rotate_agent_session=Mock())
-    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
+    service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
+                              _maybe_rotate_agent_session=Mock())
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
                         Mock(side_effect=AssertionError("configured seed")))
     result = NewSessionExecution.prepare_agent(
         service, SimpleNamespace(),
@@ -174,12 +170,11 @@ def test_native_codex_configured_history_is_seeded_and_bound_before_rotation(mon
     that exact seed before any rotation side effect."""
     order = []
     seed = [{"role": "summary", "content": "previous"}]
-    service = ServiceStub(
-        dispatcher=dispatcher_stub(new_session_record()),
+    service = SimpleNamespace(
         _maybe_summarize_on_new=Mock(),
         _maybe_rotate_agent_session=Mock(side_effect=lambda *_a, **_k: order.append("rotate") or "new"),
     )
-    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed",
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
                         lambda *_args, **_kwargs: seed)
     monkeypatch.setattr("llm_bawt.service.agent_new_rotation.bind_new_successor",
                         lambda *_args, **_kwargs: {"thread_session_id": "new"})
@@ -196,11 +191,12 @@ def test_native_codex_configured_history_is_seeded_and_bound_before_rotation(mon
 
 
 def test_seed_record_is_skipped_without_a_durable_store():
+    NewSessionExecution.record_seed(SimpleNamespace(), "delivery-one", [])
     NewSessionExecution.record_seed(
-        ServiceStub(dispatcher=SimpleNamespace(store=SimpleNamespace(engine=None))),
+        SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=None))),
         "delivery-one", [],
     )
-    NewSessionExecution.record_seed(ServiceStub(dispatcher=Mock()), None, [])
+    NewSessionExecution.record_seed(SimpleNamespace(_inter_bot_dispatcher=Mock()), None, [])
 
 
 @pytest.mark.asyncio
@@ -267,8 +263,8 @@ async def test_successor_read_policy_failure_never_dispatches_provider_or_replay
 
 
 def test_policy_rejects_unknown_mode_before_side_effects():
-    service = ServiceStub(dispatcher=dispatcher_stub(new_session_record()), _maybe_summarize_on_new=Mock(),
-                          _maybe_rotate_agent_session=Mock())
+    service = SimpleNamespace(_maybe_summarize_on_new=Mock(),
+                              _maybe_rotate_agent_session=Mock())
     with pytest.raises(ValueError, match="unsupported reset policy"):
         NewSessionExecution.prepare_agent(
             service, SimpleNamespace(),

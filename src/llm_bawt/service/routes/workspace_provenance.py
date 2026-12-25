@@ -11,9 +11,9 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import bindparam, text
 from sqlmodel import Session, select
 
-from ..changed_files.store import ChangedFilesStore, TurnChangedFile
+from ..changed_files_store import ChangedFilesStore, TurnChangedFile
 from ..dependencies import get_turn_log_store
-from ..schemas.workspace_provenance import (
+from ..schemas_workspace_provenance import (
     WorkspaceCandidateResponse,
     WorkspaceFileAttributionResponse,
     WorkspaceProvenanceRequest,

@@ -24,7 +24,7 @@ Tenancy changes are captured at the one place a bot's ``house`` is written,
 ``BotProfileStore.upsert``, via :func:`note_tenancy_change`. The frame is sent
 from the session's ``after_commit``, so it fires for borrowed sessions too
 (whoever commits) and a rollback sends nothing. House state transitions come
-from :mod:`houses.watcher`. Publishing is best effort: a lost frame shows up as
+from :mod:`house_watcher`. Publishing is best effort: a lost frame shows up as
 a ``seq`` gap and the client refetches the snapshot. Private and inactive bots
 are never named (same policy as ``bots_list_available``); a visibility change
 arrives as ``bot_profile_changed``, on which the client refetches.

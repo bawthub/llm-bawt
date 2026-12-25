@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
-from llm_bawt.approvals.models import REQ_APPROVED
+from llm_bawt.approval_policies import REQ_APPROVED
 from llm_bawt.ops.approved_admission import (
     TOOL_ERROR_RESULT,
     AdmissionOutcome,
@@ -29,7 +29,7 @@ from llm_bawt.ops.models import JOB_FAILED
 from llm_bawt.ops.reconciler import OpsReconciler
 from llm_bawt.ops.service import OpsService
 from llm_bawt.ops.store import OpsStore
-from llm_bawt.service.health.checks import (
+from llm_bawt.service.health_checks import (
     DEGRADED, DOWN, OK, check_mcp_tool_registry, check_ops_admission,
 )
 from tests.approval_tables import approval_store
@@ -77,7 +77,7 @@ def system(tmp_path):
 def _approved(system, *, request_id="req-1", arguments=None):
     arguments = arguments or {"operation": "demo", "args": {}}
     snapshot = system.service.prepare_invocation(arguments["operation"], arguments.get("args"))
-    row = system.approvals.mcp.record_mcp_request(
+    row = system.approvals.record_mcp_request(
         request_id=request_id, tool_use_id="toolu-" + request_id, mcp_server="bawthub",
         bot_id="bot", user_id="user", turn_id="turn-1", trigger_message_id="message-1",
         session_key="bot:user", backend="claude-code", tool_name="ops_run",
@@ -89,7 +89,7 @@ def _approved(system, *, request_id="req-1", arguments=None):
             "trigger_message_id": "message-1", "bot_id": "bot", "user_id": "user",
             "issued_at": 1, "agent_request_id": "a", "session_key": "bot:user",
             "backend": "claude-code", "tool_use_id": "toolu-" + request_id}))
-    return system.approvals.requests.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
+    return system.approvals.resolve_request(row.id, status=REQ_APPROVED, continuation_owner="server")
 
 
 def _direct_ops_run(service, monkeypatch, **arguments):
@@ -107,7 +107,7 @@ def test_admitted_receipt_matches_direct_tool_receipt(system, monkeypatch):
                              idempotency_key="direct-key")
     row = _approved(system, arguments={"operation": "demo", "args": {}, "idempotency_key": " admitted-key "})
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    admitted = json.loads(system.approvals.requests.get_request(row.id).result_json)
+    admitted = json.loads(system.approvals.get_request(row.id).result_json)
     assert set(admitted) == set(direct)
     assert admitted["idempotency_key"] == "admitted-key"
     assert {k: admitted[k] for k in ("operation", "state")} == {k: direct[k] for k in ("operation", "state")}
@@ -119,7 +119,7 @@ def test_disabled_operation_error_text_matches_direct_tool(system, monkeypatch):
     with pytest.raises(RuntimeError) as direct:
         _direct_ops_run(system.service, monkeypatch, operation="demo", args={})
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    final = system.approvals.requests.get_request(row.id)
+    final = system.approvals.get_request(row.id)
     # One formatter, one code; ops words the approved-snapshot interlock differently.
     assert str(direct.value) == "[operation_disabled] operation 'demo' is disabled"
     expected = "[operation_disabled] operation is currently disabled or deleted"
@@ -154,7 +154,7 @@ def test_direct_tool_refuses_an_approved_caller_context(system, monkeypatch):
 def test_schema_invalid_stored_arguments_are_refused(system, arguments, code):
     row = _approved(system, arguments={"operation": "demo", "args": {}})
     from sqlmodel import Session
-    from llm_bawt.approvals.models import ToolApprovalRequest
+    from llm_bawt.approval_policies import ToolApprovalRequest
 
     with Session(system.approvals.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
@@ -163,14 +163,14 @@ def test_schema_invalid_stored_arguments_are_refused(system, arguments, code):
         session.add(current)
         session.commit()
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    assert json.loads(system.approvals.requests.get_request(row.id).result_json)["error"].startswith(code)
+    assert json.loads(system.approvals.get_request(row.id).result_json)["error"].startswith(code)
     assert not system.executor.calls
 
 
 def test_tampered_arguments_fail_the_invocation_hash(system):
     """M5: admission runs exactly the invocation the human approved."""
     from sqlmodel import Session
-    from llm_bawt.approvals.models import ToolApprovalRequest
+    from llm_bawt.approval_policies import ToolApprovalRequest
 
     row = _approved(system)
     with Session(system.approvals.engine) as session:
@@ -179,7 +179,7 @@ def test_tampered_arguments_fail_the_invocation_hash(system):
         session.add(current)
         session.commit()
     assert ApprovedOpsAdmission(system.approvals, system.service).admit_due() == 1
-    error = json.loads(system.approvals.requests.get_request(row.id).result_json)["error"]
+    error = json.loads(system.approvals.get_request(row.id).result_json)["error"]
     assert error.startswith("[invocation_mismatch]")
     assert not system.executor.calls and system.store.count_jobs() == 0
 
@@ -206,8 +206,8 @@ def test_one_failing_row_does_not_stop_the_batch(system, monkeypatch):
 
     monkeypatch.setattr(admission, "_decide", flaky)
     assert admission.admit_due() == 1
-    assert system.approvals.requests.get_request(second.id).result_json is not None
-    assert system.approvals.requests.get_request(first.id).result_json is None
+    assert system.approvals.get_request(second.id).result_json is not None
+    assert system.approvals.get_request(first.id).result_json is None
 
 
 class _Service:
@@ -268,7 +268,7 @@ def test_admission_health_without_a_store_is_down():
 
 
 def test_tool_registry_health(monkeypatch):
-    from llm_bawt.service.health import checks as health_checks
+    from llm_bawt.service import health_checks
 
     monkeypatch.setattr(health_checks, "tools_registration_complete", lambda: False)
     assert check_mcp_tool_registry()["status"] == DEGRADED
@@ -284,19 +284,20 @@ def test_tool_registry_health(monkeypatch):
 _PATH_FUNCTIONS = {
     "src/llm_bawt/ops/approved_admission.py": None,  # the whole module
     "src/llm_bawt/ops/reconciler.py": {"tick", "run"},
-    "src/llm_bawt/service/routes/approval_policies.py": {"resolve_approval"},
-    "src/llm_bawt/service/approval_resolution.py": None,  # the whole module
+    "src/llm_bawt/service/routes/approval_policies.py": {
+        "resolve_approval", "_resolve_mcp_request", "_stored_mcp_resolution",
+        "_subscriber", "_mcp_result_is_error", "resolve_mcp_card"},
     # TASK-1609: a grant holder's decision takes the same path.
     "src/llm_bawt/service/routes/ops_approvals.py": None,  # the whole module
-    "src/llm_bawt/sessions/approval_events.py": {"publish_approval_resolved"},
+    "src/llm_bawt/service/approval_events.py": {"publish_approval_resolved"},
     "src/llm_bawt/service/approval_continuations.py": {
         "dispatch_due_continuations_once", "_terminal_ops_result", "_admission_card_result",
         "_persist_terminal_ops_tool_result", "continuation_payload_from_row"},
-    "src/llm_bawt/sessions/tool_call_store.py": {"mark_approval_status", "resolve_approval_result"},
+    "src/llm_bawt/service/tool_call_store.py": {"mark_approval_status", "resolve_approval_result"},
     # The outbox's production ops-service lookup (Loopy r1 H2).
     "src/llm_bawt/service/dependencies.py": {
         "get_ops_service", "get_ops_store", "get_tool_approval_policy_store", "_get_or_build_store"},
-    "src/llm_bawt/approvals/mcp_store.py": {"execution_fence", "complete_mcp_execution", "claim_mcp_execution"},
+    "src/llm_bawt/approval_mcp_store.py": {"execution_fence", "complete_mcp_execution", "claim_mcp_execution"},
     "src/llm_bawt/ops/store.py": {"create_job"},
 }
 
@@ -326,16 +327,15 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     # Everything the reconciler and app import at startup (build_reconciler,
     # the resolve route and the continuation outbox), and nothing more.
     from agent_bridge.mcp_call_context import canonical_invocation_hash
-    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
-    from llm_bawt.approvals.models import ToolApprovalPolicy, ToolApprovalRequest
-    from llm_bawt.approvals.models import REQ_APPROVED
+    from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
+    from llm_bawt.approval_models import ToolApprovalPolicy, ToolApprovalRequest
+    from llm_bawt.approval_policies import REQ_APPROVED
     from llm_bawt.utils.config import Config
     from llm_bawt.ops.approved_admission import ApprovedOpsAdmission
     from llm_bawt.ops.reconciler import OpsReconciler
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.executor import DispatchResult, Executor, ReconcileResult
     from llm_bawt.ops.service import OpsService
-    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
     from llm_bawt.service import approval_continuations as continuations
     from llm_bawt.service import dependencies
@@ -359,7 +359,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     approvals = ToolApprovalPolicyStore(None, engine=engine)
 
     def approved(request_id, arguments):
-        row = approvals.mcp.record_mcp_request(
+        row = approvals.record_mcp_request(
             request_id=request_id, tool_use_id="toolu-" + request_id, mcp_server="bawthub",
             bot_id="bot", user_id="user", turn_id="turn-1", trigger_message_id="m",
             session_key="bot:user", backend="claude-code", tool_name="ops_run",
@@ -381,12 +381,12 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     # App: the resolve route records the decision only (new and repeated
     # approve), marks the card and fans out, all through the real handler.
     routes._store = lambda: approvals
-    routes.get_turn_log_store = approval_resolution.get_turn_log_store = lambda: SimpleNamespace(engine=engine)
+    routes.get_turn_log_store = lambda: SimpleNamespace(engine=engine)
     for row in (ok, missing, ok):
         asyncio.run(routes.resolve_approval(row.id, routes.ResolveRequest(decision="approve", user_id="user")))
     # Reconciler: one tick admits both (one job, one dispatch failure).
     OpsReconciler(service, admission=ApprovedOpsAdmission(approvals, service)).tick()
-    assert approvals.requests.get_request(ok.id).result_json and approvals.requests.get_request(missing.id).result_json
+    assert approvals.get_request(ok.id).result_json and approvals.get_request(missing.id).result_json
     # App: the continuation outbox reads the ops receipt and builds its payload.
     # The production lookup: no injected ops service, so the outbox resolves
     # it through dependencies.get_ops_service (cache seeded, not built).
@@ -394,7 +394,7 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     dependencies._store_cache[("ops_service", id(config))] = service
     host = SimpleNamespace(config=config)
     for row in (ok, missing):
-        current = approvals.requests.get_request(row.id)
+        current = approvals.get_request(row.id)
         continuations._terminal_ops_result(host, current)
         continuations._admission_card_result(current)
         routes._stored_mcp_resolution(current)

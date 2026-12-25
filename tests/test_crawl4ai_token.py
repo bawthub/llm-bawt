@@ -169,7 +169,7 @@ def test_export_never_logs_the_token(tmp_path, caplog):
 def test_default_derivation_is_versioned_hex_and_follows_the_root(monkeypatch):
     from cryptography.fernet import Fernet
 
-    from llm_bawt.providers import crypto
+    from llm_bawt.service.providers import crypto
 
     monkeypatch.setattr(crawl4ai_token_export, "current_generation", lambda: 0)
     labels: list[str] = []

@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable
 
 from llm_bawt.media.object_store import BlobBackendUnavailable, S3Config, s3_config_from_env
-from llm_bawt.providers.connection_secrets import ConnectionUnavailable, resolve_integration
+from llm_bawt.service.connection_secrets import ConnectionUnavailable, resolve_integration
 
 logger = logging.getLogger(__name__)
 

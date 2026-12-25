@@ -10,17 +10,23 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.approvals.models import (
-    EXEC_FAILED, EXEC_PENDING, EXEC_SKIPPED, EXEC_SUCCEEDED, REQ_APPROVED, REQ_DENIED, ToolApprovalRequest,
+from llm_bawt.approval_policies import (
+    EXEC_FAILED,
+    EXEC_PENDING,
+    EXEC_SKIPPED,
+    EXEC_SUCCEEDED,
+    REQ_APPROVED,
+    REQ_DENIED,
+    ToolApprovalPolicyStore,
+    ToolApprovalRequest,
 )
-from llm_bawt.service import approval_resolution
 from llm_bawt.service.routes import approval_policies as routes
 from llm_bawt.service.routes.service_auth import require_service_token
-from tests.approval_tables import create_approval_tables, unprepared_approval_store
+from tests.approval_tables import create_approval_tables
 
 
 def _store():
-    store = unprepared_approval_store()
+    store = object.__new__(ToolApprovalPolicyStore)
     store.engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -95,7 +101,7 @@ class FakeMcp:
 
 
 def persisted_bot(store, request_id):
-    return store.requests.get_request(request_id).bot_id
+    return store.get_request(request_id).bot_id
 
 
 # A generic (non-ops) approved MCP tool: the app executes it in-process.
@@ -108,7 +114,7 @@ def _record(store, *, continuation_capable=True, invocation_hash=None, tool_name
     args = OPS_ARGS if tool_name == "ops_run" else GENERIC_ARGS
     extra = {} if tool_name == "ops_run" else {
         "operations_snapshot": None, "subject": "title=Ship it", "prompt": "Create task?"}
-    return store.mcp.record_mcp_request(**_mcp_req(
+    return store.record_mcp_request(**_mcp_req(
         tool_name=tool_name,
         tool_arguments=args,
         continuation_capable=continuation_capable,
@@ -118,7 +124,7 @@ def _record(store, *, continuation_capable=True, invocation_hash=None, tool_name
 
 
 def _run(store, row, *, outcome="approve", message=""):
-    return asyncio.run(approval_resolution.resolve_mcp_request(
+    return asyncio.run(routes._resolve_mcp_request(
         store,
         row,
         outcome=outcome,
@@ -135,7 +141,7 @@ def test_approve_executes_stored_call_once_and_persists_actual_result(monkeypatc
     monkeypatch.setattr(registry, "mcp", fake)
 
     first = _run(store, row)
-    second = _run(store, store.requests.get_request(row.id))
+    second = _run(store, store.get_request(row.id))
 
     assert len(fake.calls) == 1
     name, public_args = fake.calls[0]
@@ -155,7 +161,7 @@ def test_approve_executes_stored_call_once_and_persists_actual_result(monkeypatc
     assert first["server_dispatched"] is True
     assert second["already_resolved"] is True
     assert second["result"] == first["result"]
-    persisted = store.requests.get_request(row.id)
+    persisted = store.get_request(row.id)
     assert persisted.status == REQ_APPROVED
     assert persisted.execution_attempts == 1
 
@@ -174,11 +180,6 @@ def test_resolve_route_reconciles_original_tool_record_and_fanout(monkeypatch):
         "get_turn_log_store",
         lambda: SimpleNamespace(engine=object()),
     )
-    monkeypatch.setattr(
-        approval_resolution,
-        "get_turn_log_store",
-        lambda: SimpleNamespace(engine=object()),
-    )
 
     class FakeToolCallStore:
         def __init__(self, engine):
@@ -188,15 +189,13 @@ def test_resolve_route_reconciles_original_tool_record_and_fanout(monkeypatch):
             reconciled.append(kwargs)
             return True
 
-    monkeypatch.setattr(approval_resolution, "ToolCallStore", FakeToolCallStore)
+    monkeypatch.setattr(routes, "ToolCallStore", FakeToolCallStore)
 
     async def capture_fanout(*args, **kwargs):
         fanout.append((args, kwargs))
 
     monkeypatch.setattr(routes, "publish_approval_resolved", capture_fanout)
-    monkeypatch.setattr(approval_resolution, "publish_approval_resolved", capture_fanout)
-    monkeypatch.setattr(routes, "approval_subscriber", lambda: object())
-    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: object())
+    monkeypatch.setattr(routes, "_subscriber", lambda: object())
     monkeypatch.setattr(routes, "_store", lambda: store)
 
     app = FastAPI()
@@ -239,26 +238,26 @@ def test_approved_ops_run_records_decision_only_and_never_executes(monkeypatch):
     monkeypatch.setattr(registry, "mcp", fake)
 
     first = _run(store, row)
-    second = _run(store, store.requests.get_request(row.id))
+    second = _run(store, store.get_request(row.id))
 
     assert fake.calls == []
     for response in (first, second):
         assert response["ok"] is True
         assert response["execution_state"] == EXEC_PENDING
         assert response["awaiting_admission"] is True
-        assert response["pending_message"] == approval_resolution.OPS_ADMISSION_PENDING_MESSAGE
+        assert response["pending_message"] == routes.OPS_ADMISSION_PENDING_MESSAGE
         assert "result" not in response
         assert response["server_dispatched"] is False
     assert first["already_resolved"] is False and second["already_resolved"] is True
-    persisted = store.requests.get_request(row.id)
+    persisted = store.get_request(row.id)
     assert persisted.status == REQ_APPROVED
     assert persisted.execution_attempts == 0 and persisted.result_json is None
-    assert [r.id for r in store.mcp.find_admittable_ops_requests()] == [row.id]
+    assert [r.id for r in store.find_admittable_ops_requests()] == [row.id]
     # The admitted result is then reported through the same contract.
-    completed = store.mcp.complete_mcp_execution(
+    completed = store.complete_mcp_execution(
         row.id, result_json=json.dumps({"status": "failed", "error": "[admission_expired] x"}),
         is_error=True, error="[admission_expired] x",
-        claim_token=store.mcp.claim_mcp_execution(row.id).execution_claim_token)
+        claim_token=store.claim_mcp_execution(row.id).execution_claim_token)
     stored = routes._stored_mcp_resolution(completed)
     assert stored["ok"] is False and stored["result"]["error"] == "[admission_expired] x"
     assert "awaiting_admission" not in stored
@@ -269,7 +268,6 @@ def test_resolve_route_for_ops_run_marks_card_and_fanout_without_result(monkeypa
     row = _record(store, tool_name="ops_run")
     marked, finalized, events = [], [], []
     monkeypatch.setattr(routes, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
-    monkeypatch.setattr(approval_resolution, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
 
     class FakeToolCallStore:
         def __init__(self, engine):
@@ -285,12 +283,11 @@ def test_resolve_route_for_ops_run_marks_card_and_fanout_without_result(monkeypa
         async def xadd(self, stream, fields, **kwargs):
             events.append((stream, json.loads(fields["payload"])))
 
-    monkeypatch.setattr(approval_resolution, "ToolCallStore", FakeToolCallStore)
+    monkeypatch.setattr(routes, "ToolCallStore", FakeToolCallStore)
     from agent_bridge.subscriber import RedisSubscriber
     subscriber = RedisSubscriber.__new__(RedisSubscriber)
     subscriber._redis = FakeRedis()
-    monkeypatch.setattr(routes, "approval_subscriber", lambda: subscriber)
-    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: subscriber)
+    monkeypatch.setattr(routes, "_subscriber", lambda: subscriber)
     monkeypatch.setattr(routes, "_store", lambda: store)
     app = FastAPI()
     app.dependency_overrides[require_service_token] = lambda: None  # BawtHub's bearer (TASK-2370)
@@ -321,7 +318,7 @@ def test_deny_never_executes_and_stores_refusal(monkeypatch):
         current.continuation_capable = False
         session.add(current)
         session.commit()
-    row = store.requests.get_request(row.id)
+    row = store.get_request(row.id)
     fake = FakeMcp()
     from llm_bawt.mcp_server import registry
     monkeypatch.setattr(registry, "mcp", fake)
@@ -373,9 +370,9 @@ def test_hash_mismatch_fails_without_invoking(monkeypatch):
 def test_live_execution_claim_cannot_be_taken_twice():
     store = _store()
     row = _record(store)
-    store.requests.resolve_request(row.id, status=REQ_APPROVED)
-    first = store.mcp.claim_mcp_execution(row.id, lease_seconds=60)
-    second = store.mcp.claim_mcp_execution(row.id, lease_seconds=60)
+    store.resolve_request(row.id, status=REQ_APPROVED)
+    first = store.claim_mcp_execution(row.id, lease_seconds=60)
+    second = store.claim_mcp_execution(row.id, lease_seconds=60)
     assert first is not None
     assert second is None
     assert first.execution_attempts == 1
@@ -423,7 +420,7 @@ def test_ensure_tools_registered_populates_bare_app_process_singleton():
 
             assert "ops_run" not in asyncio.run(names()), "expected bare singleton"
             assert registry.mcp.tools_registered is False
-            importlib.import_module("llm_bawt.mcp_server.server").ensure_tools_registered()
+            registry.ensure_tools_registered()
             after = asyncio.run(names())
             assert {"ops_run", "ops_job_status"} <= after, after
             assert registry.mcp.tools_registered is True

@@ -9,7 +9,7 @@ memory. Also provides MemoryClient, the app's own direct history client.
 from typing import TYPE_CHECKING
 
 # Client imports are always available (no mcp dependency)
-from ..memory.client import MemoryClient, get_memory_client
+from .client import MemoryClient, get_memory_client
 
 # Server imports require mcp package - lazy load
 if TYPE_CHECKING:

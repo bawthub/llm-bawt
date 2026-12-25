@@ -23,7 +23,7 @@ from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
 from .delivery_reply import IN_FLIGHT_RECEIPT, QUEUED_RECEIPT
 from .delivery_wait_reason import wait_reason as read_wait_reason
-from ..utils.bot_lock import lock_target
+from ..delivery.turn_admission import lock_target
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,8 @@ def admit_agent_request(
     queued_request = request
     queue = getattr(service, "_ordinary_turn_queue", None)
     if queue is None:
-        queue = OrdinaryTurnQueue(service._turn_log_store, service.dispatcher.store)
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        queue = OrdinaryTurnQueue(service._turn_log_store, getattr(dispatcher, "store", None))
     return queue.decide(
         request=queued_request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
         chat_reset=chat_reset, **({} if allow_steer else {"allow_steer": False}),
@@ -112,8 +113,8 @@ def admit_ordinary_agent_turn(
         service, request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
         chat_reset=not is_agent_backend,
     )
-    dispatcher = service.dispatcher
-    if decision.delivery_id:
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    if dispatcher is not None and decision.delivery_id:
         record = dispatcher.store.get(decision.delivery_id) if decision.delivery_status == "QUEUED" else None
         if record is not None and record.status == "QUEUED":
             dispatcher.announce_admitted(record)
@@ -154,7 +155,7 @@ class OrdinaryTurnQueue:
         next turn, never a steer into whatever run is live at the claim."""
         message_id = getattr(request, "user_message_id", None)
         # TASK-3360: inline attachment bytes never enter the durable row.
-        from ..sessions.private_attachments import vault_inline_data
+        from .private_attachments import vault_inline_data
 
         payload = vault_inline_data(request.model_dump(exclude_none=True))
         voice_input = bool(getattr(request, "voice_input", False))

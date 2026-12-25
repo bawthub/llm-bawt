@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.entity_presentation import EntityPresentationResolver
-from llm_bawt.memory.client import MemoryClient
+from llm_bawt.mcp_server.client import MemoryClient
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.memory.speaker_attribution import TOOL, USER, speaker_of
 from llm_bawt.message_authorship import (

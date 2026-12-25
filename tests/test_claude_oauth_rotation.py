@@ -4,8 +4,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.service.routes.providers import router
-from llm_bawt.providers import claude_oauth
-from llm_bawt.providers.rotating_login import token_sha256
+from llm_bawt.service.usage import claude_oauth
+from llm_bawt.service.usage.rotating_login import token_sha256
 from tests.oauth_login_fakes import LoginHarness, claude_bundle
 
 

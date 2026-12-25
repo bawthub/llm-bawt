@@ -31,7 +31,7 @@ def app(monkeypatch):
     handle.reply = httpx.Response(200, json=PROFILE)
     handle.seen = seen
     monkeypatch.setenv("LLM_BAWT_SECRET_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr("llm_bawt.providers.crypto._fernet", None)
+    monkeypatch.setattr("llm_bawt.service.providers.crypto._fernet", None)
     handle.capability = mint_task_turn_context(
         session_id=str(uuid.uuid4()), turn_id=f"turn-{uuid.uuid4().hex}", trigger_message_id=str(uuid.uuid4()),
         bot_id="sample", user_id="sam")

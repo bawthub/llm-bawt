@@ -47,17 +47,6 @@ def lock_new_install(conn) -> None:
         " ON CONFLICT (id) DO NOTHING"))
 
 
-def lock_if_new(conn, slug: str) -> None:
-    """Start locked when ``slug`` is the first bot this install has ever had."""
-    if conn.dialect.name != "postgresql":
-        return
-    first = conn.execute(text(
-        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
-        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": slug}).scalar_one()
-    if first:
-        lock_new_install(conn)
-
-
 def set_allowed(conn, allowed: bool, *, actor: str) -> dict[str, Any]:
     """Record a signed-in person's choice; turns already running keep theirs."""
     conn.execute(text(
@@ -101,7 +90,7 @@ def turn_lock(engine, backend: str) -> str | None:
 def with_locked_notice(prompt: str, state: str | None, *, bot_id: str | None,
                        reset_action: str | None = None) -> str:
     """``prompt``, prefixed with what the bot can't do while locked."""
-    from .prompts.text import prompt_text
+    from .prompt_text import prompt_text
     from .turn_cutoff_notice import is_session_command
 
     if state != LOCKED or is_session_command(prompt, reset_action):

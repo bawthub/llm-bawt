@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import companion_memories as memories
 from .dreams import SAID_BY_USER

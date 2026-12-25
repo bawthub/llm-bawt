@@ -73,7 +73,7 @@ async def test_accepted_talk_registers_exact_reply_before_ack_and_notifies_once(
 
     dispatcher = SimpleNamespace(talk_replies=SimpleNamespace(register=register), wake=wakes.append)
     monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(
-        chat_completion=complete, dispatcher=dispatcher,
+        chat_completion=complete, _inter_bot_dispatcher=dispatcher,
     ))
     first = await webhook.handle_nextcloud_webhook(FakeRequest())
     second = await webhook.handle_nextcloud_webhook(FakeRequest())
@@ -235,7 +235,7 @@ async def test_failed_registration_after_accepted_ack_is_not_a_false_processing_
 
     dispatcher = SimpleNamespace(talk_replies=SimpleNamespace(register=unavailable))
     monkeypatch.setattr(dependencies, "get_service", lambda: SimpleNamespace(
-        chat_completion=complete, dispatcher=dispatcher,
+        chat_completion=complete, _inter_bot_dispatcher=dispatcher,
     ))
     result = await webhook.handle_nextcloud_webhook(FakeRequest())
     assert result["status"] == "accepted_unverified"

@@ -139,7 +139,7 @@ class SyncRedis:
 
 
 def test_app_asks_each_live_backend_with_its_epoch(monkeypatch):
-    from llm_bawt.houses import lease as house_lease
+    from llm_bawt import house_lease
 
     client = SyncRedis({lease_key("h1", "codex"): "7", lease_key("h10", "codex"): "3"})
     monkeypatch.setattr(house_lease, "_publish", lambda config, action: action(client))

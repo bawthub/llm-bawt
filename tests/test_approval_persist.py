@@ -1,6 +1,6 @@
 """Tests for confirmed approval-request persistence (TASK-306 Section A).
 
-Exercises ``ToolApprovalPolicyStore.requests.record_request`` against a real in-memory
+Exercises ``ToolApprovalPolicyStore.record_request`` against a real in-memory
 SQLite engine — commit, idempotency, and the two hard-failure paths that now
 raise ``ApprovalPersistError`` instead of silently returning ``None``.
 
@@ -16,9 +16,13 @@ from tests.support.turn_context import turn_context
 try:
     from sqlmodel import Session, create_engine, select
 
-    from llm_bawt.approvals.models import ApprovalPersistError, REQ_PENDING, ToolApprovalRequest
-    from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
-    from tests.approval_tables import create_approval_tables, unprepared_approval_store
+    from llm_bawt.approval_policies import (
+        ApprovalPersistError,
+        REQ_PENDING,
+        ToolApprovalPolicyStore,
+        ToolApprovalRequest,
+    )
+    from tests.approval_tables import create_approval_tables
 
     _OK = True
     _SKIP_REASON = ""
@@ -30,8 +34,9 @@ except Exception as exc:  # noqa: BLE001
 def _store(*, with_tables: bool = True, engine_none: bool = False) -> "ToolApprovalPolicyStore":
     """Build a store with an isolated in-memory engine, bypassing __init__
     (which needs a Config + live DB credentials)."""
-    store = unprepared_approval_store()
+    store = object.__new__(ToolApprovalPolicyStore)
     if engine_none:
+        store.engine = None
         return store
     # A fresh in-memory DB per store; StaticPool keeps it alive across sessions.
     from sqlalchemy.pool import StaticPool
@@ -67,7 +72,7 @@ def _req(**over):
 
 def test_commit_returns_pending_row():
     store = _store()
-    row = store.requests.record_request(**_req())
+    row = store.record_request(**_req())
     assert row is not None
     assert row.id == "tuid-1"
     assert row.status == REQ_PENDING
@@ -81,10 +86,10 @@ def test_commit_returns_pending_row():
 
 def test_idempotent_on_request_id():
     store = _store()
-    first = store.requests.record_request(**_req())
+    first = store.record_request(**_req())
     # Same request_id, different incidental fields — must NOT insert a 2nd row
     # and must return the pre-existing record.
-    second = store.requests.record_request(**_req(tool_name="something-else"))
+    second = store.record_request(**_req(tool_name="something-else"))
     assert first.id == second.id == "tuid-1"
     assert second.tool_name == "make rebuild-prod"  # original preserved
     with Session(store.engine) as s:
@@ -96,7 +101,7 @@ def test_none_engine_raises():
     store = _store(engine_none=True)
     raised = False
     try:
-        store.requests.record_request(**_req())
+        store.record_request(**_req())
     except ApprovalPersistError as exc:
         raised = True
         assert "no DB engine" in str(exc)
@@ -109,7 +114,7 @@ def test_insert_failure_raises():
     store = _store(with_tables=False)
     raised = False
     try:
-        store.requests.record_request(**_req())
+        store.record_request(**_req())
     except ApprovalPersistError as exc:
         raised = True
         assert "tuid-1" in str(exc)
@@ -119,19 +124,19 @@ def test_insert_failure_raises():
 def _record_mcp(store, words):
     from tests.test_approval_mcp_state import _mcp_req
 
-    store.mcp.record_mcp_request(**_mcp_req(
+    store.record_mcp_request(**_mcp_req(
         tool_arguments={"note": words}, subject=words, prompt=words))
 
 
 def _record_orchestration(store, words):
-    store.requests.record_orchestration_request(
+    store.record_orchestration_request(
         request_id="orch-1", bot_id="snark", user_id="operator", turn_id="turn-1",
         backend="server", tool_name="ops_run", tool_arguments={"note": words}, subject=words,
         grant_key="", severity="high", prompt=words)
 
 
 def _record_harness(store, words):
-    store.requests.record_request(**_req(tool_arguments={"note": words}, subject=words, prompt=words))
+    store.record_request(**_req(tool_arguments={"note": words}, subject=words, prompt=words))
 
 
 def test_a_failed_save_never_quotes_the_request(caplog):

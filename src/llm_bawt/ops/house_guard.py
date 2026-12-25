@@ -25,8 +25,8 @@ from typing import Any, Callable
 from sqlalchemy import delete, insert, text
 
 # Eager (TASK-2406): admission/pump paths must not lazily import live-tree modules.
-from ..houses.retirement import RESERVATIONS, reservations
-from ..houses.tenancy import lock_house_assignments
+from ..house_retirement import RESERVATIONS, reservations
+from ..house_tenancy import lock_house_assignments
 
 from .worker import target_selector
 from ..redis_clients import connect

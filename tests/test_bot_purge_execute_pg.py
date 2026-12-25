@@ -9,8 +9,8 @@ from sqlalchemy import text
 
 from llm_bawt import bot_purge_execute as ex
 from llm_bawt import bot_purge_preview as preview
-from llm_bawt.service.scheduled_prompts.management import PromptManagement
-from llm_bawt.utils.prompt_timing import PromptTiming
+from llm_bawt.service.prompt_schedule_management import PromptManagement
+from llm_bawt.service.prompt_timing import PromptTiming
 from llm_bawt.service.routes.prompt_schedules import ScheduleInput
 from tests.message_schema_fixture import create_ownership_activations
 from tests.scheduler_tables import create_schedule, create_scheduler_tables
@@ -79,7 +79,7 @@ def test_delete_and_purge_removes_profile_tags_and_data_in_one_commit(db):
 
 
 def test_purge_takes_private_facts_captured_requests_and_unshared_result_files(db, monkeypatch):
-    from llm_bawt.sessions import tool_call_store
+    from llm_bawt.service import tool_call_store
 
     files = {"only-source": 1, "shared": 1}
     monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",
@@ -570,7 +570,7 @@ def test_run_recorded_after_the_snapshot_refuses_the_purge(db, monkeypatch):
                 other.exec_driver_sql("INSERT INTO job_runs VALUES ('r-late','j-late','source','PENDING')")
             real(self.conn, self.tables).guard(bots)
 
-    from llm_bawt.prompts import purge as prompt_purge
+    from llm_bawt import prompt_purge
     real = prompt_purge.PromptPurgeGuard
     monkeypatch.setattr(prompt_purge, "PromptPurgeGuard", LateRun)
     with pytest.raises(ex.PurgeRefused):

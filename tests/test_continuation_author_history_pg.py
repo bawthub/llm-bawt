@@ -13,13 +13,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.memory.client import MemoryClient
+from llm_bawt.mcp_server.client import MemoryClient
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
 from llm_bawt.memory.speaker_attribution import TOOL, USER, speaker_of
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.inter_bot_claims import continuation_author
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
-from llm_bawt.memory.history import HistoryManager
+from llm_bawt.utils.history import HistoryManager
 
 pytestmark = pytest.mark.integration
 

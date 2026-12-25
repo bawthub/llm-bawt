@@ -214,7 +214,7 @@ def test_profile_previews_print_profile_text_literally(monkeypatch, token):
 
 def test_persona_title_prints_literally(monkeypatch):
     from llm_bawt.core import base as core_base
-    import llm_bawt.prompts.registry as registry
+    import llm_bawt.prompt_registry as registry
 
     console = _plain_console(monkeypatch, core_base)
     row = NS(category=registry.PERSONA_CATEGORY, title="Persona " + CONCEAL,

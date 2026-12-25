@@ -17,7 +17,7 @@ from llm_bawt.service.job_parameters import IdleContextResetParameters
 from llm_bawt.service.jobs.cache_reset_protection import CACHE_WRITE_HOLD
 from llm_bawt.service.jobs.idle_context_candidates import IdleContextCandidates
 from llm_bawt.service.jobs.idle_context_reset import IdleContextResetJob
-from llm_bawt.service.scheduled_prompts.stale import STALE_KEY
+from llm_bawt.service.prompt_stale import STALE_KEY
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.service.session_lifecycle.intent import Outcome
 from tests.session_lifecycle_pg_fixtures import scheduled_intent

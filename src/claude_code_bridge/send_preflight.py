@@ -93,7 +93,7 @@ async def prepare_parsed_send(
     if is_bare_compact(message):
         try:
             guidance = await asyncio.wait_for(
-                asyncio.to_thread(fetch_compact_prompt, bridge._app_api_url),
+                asyncio.to_thread(fetch_compact_prompt, getattr(bridge, "_app_api_url", "")),
                 timeout=2.0,
             )
         except TimeoutError:

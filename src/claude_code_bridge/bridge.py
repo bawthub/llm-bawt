@@ -5,30 +5,32 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
 
 from agent_bridge.abort_contract import HOST_SHUTDOWN
+from agent_bridge.approval import (
+    PolicyBundle,
+)
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.run_contract import TeardownReport
 from agent_bridge.session_queue import SessionQueue
 from .session_ops import ClaudeSessionMixin
+from .approval_ops import ClaudeApprovalMixin
 from .event_ops import ClaudeEventMixin
 from ._bridge_helpers import _get_fresh_oauth_token as _get_fresh_oauth_token  # facade re-export for __main__
 from .command_ops import ClaudeCommandMixin
 from .run_terminal import RunTerminalLatch
-from .proxy_runs import ProxyRuns
 from .send_handler import ClaudeSendMixin
-from .tool_approvals import ToolApprovals
-from .tool_hooks import ClaudeToolHooksMixin
 
 logger = logging.getLogger(__name__)
 
 
 class ClaudeCodeBridge(
     ClaudeSessionMixin,
-    ClaudeToolHooksMixin,
+    ClaudeApprovalMixin,
     ClaudeEventMixin,
     ClaudeCommandMixin,
     ClaudeSendMixin,
@@ -39,6 +41,7 @@ class ClaudeCodeBridge(
     # Default timeout for a single query() call (seconds).
     # The CLI's internal API_TIMEOUT_MS is 600s; we cut shorter to fail fast.
     DEFAULT_REQUEST_TIMEOUT = 300
+
 
     def __init__(
         self,
@@ -68,11 +71,15 @@ class ClaudeCodeBridge(
         # assistant_*, etc.) carries the originating message id.
         # _forget_request drops this and the other per-request entries below.
         self._trigger_message_ids: dict[str, str] = {}
-        self.proxy = ProxyRuns(app_api_url=app_api_url, publish_event=self._publish_event)
-        self.approvals = ToolApprovals(
-            backend_name=backend_name, app_api_url=app_api_url, cwd=cwd,
-            publish_event=self._publish_event,
-        )
+        # Proxy status callbacks run in-process and resolve request_id back to
+        # the active Redis run without exposing the session key in HTTP headers.
+        self._proxy_request_sessions: dict[str, str] = {}
+        self._proxy_tool_errors: dict[str, str] = {}
+        self._proxy_reported_costs: dict[str, float] = {}
+        self._proxy_egress_seq: dict[str, int] = {}
+        # request_id -> live TurnPhaseTracker (TASK-1074). Proxy statuses route
+        # through it so one owner decides the transient turn phase.
+        self._turn_phase_trackers: dict[str, Any] = {}
         # (model, compact setting) -> the limits the CLI last reported (TASK-3780).
         self._native_limits: dict[tuple[str, int | None], dict] = {}
         # request_id -> RunTeardown of its live SDK client (TASK-1232 P4), so
@@ -87,6 +94,38 @@ class ClaudeCodeBridge(
         self._pending_question_futures: dict[str, tuple[str, asyncio.Future[str | dict]]] = {}
         # Load MCP servers from settings file
         self._mcp_servers = self._load_mcp_servers()
+        # TASK-270: Anthropic-compat proxy URL set by __main__ after the
+        # ProxyServer binds. None when proxy is disabled. When set and the
+        # request's model starts with a known provider prefix (see
+        # ``proxy.adapters.REGISTRY``), the SDK subprocess is spawned with
+        # ANTHROPIC_BASE_URL pointing here so its outbound /v1/messages
+        # call lands on the proxy instead of api.anthropic.com.
+        self._proxy_base_url: str | None = None
+        # ---- Approval-gated tool policies (TASK-291 / TASK-292) ----
+        # Compiled bundle fetched from the app, TTL-cached. Grants are one-shot
+        # allows keyed by grant_key, populated by approval.grant commands when a
+        # user approves a gated call, consumed when the model re-issues it.
+        self._policy_bundle: PolicyBundle | None = None
+        self._policy_bundle_fetched_at: float = 0.0
+        self._policy_bundle_ttl: float = float(
+            os.getenv("CLAUDE_CODE_APPROVAL_BUNDLE_TTL", "15")
+        )
+        # When the app is unreachable, fail OPEN by default (allow tools) so a
+        # transient app blip never halts every agent. Set 1/true to fail CLOSED
+        # (deny every tool, gated or not, while the policy fetch is failing).
+        self._approval_fail_closed: bool = os.getenv(
+            "CLAUDE_CODE_APPROVAL_FAIL_CLOSED", ""
+        ).strip().lower() in ("1", "true", "yes")
+        self._approval_reload_task: asyncio.Task | None = None
+        # Tracks whether the last bundle fetch reached the app. Only consulted
+        # when fail-closed is on: a failing fetch then denies all tools.
+        self._policy_fetch_ok: bool = True
+
+    def set_proxy_base_url(self, url: str) -> None:
+        """Wire up the in-process Anthropic-compat proxy. Called by __main__
+        after ``ProxyServer.start()`` binds its ephemeral port."""
+        self._proxy_base_url = url
+        logger.info("Bridge proxy base_url set: %s", url)
 
     @staticmethod
     def _model_provider_prefix(model: str) -> str | None:
@@ -218,16 +257,17 @@ class ClaudeCodeBridge(
         # Single-flight: __main__ awaits stop() while run_forever's finally
         # also calls it. A second caller must not close the listener and
         # publisher while the first is still waiting on shutdown publication.
-        if self._stopping is None:
-            self._stopping = asyncio.ensure_future(self._stop_once())
-        await asyncio.shield(self._stopping)
+        stopping = getattr(self, "_stopping", None)
+        if stopping is None:
+            stopping = self._stopping = asyncio.ensure_future(self._stop_once())
+        await asyncio.shield(stopping)
 
     async def _stop_once(self) -> None:
         # Listener first: a chat.send read during the shutdown grace would
         # otherwise register after cancel_all and outlive the publisher.
         await self._cancel_and_wait(self._command_task)
         await self._cancel_sends_for_shutdown()
-        for task in (self._cleanup_task, self.approvals.reload_task):
+        for task in (self._cleanup_task, self._approval_reload_task):
             await self._cancel_and_wait(task)
         self._publisher.close()
         logger.info("ClaudeCodeBridge stopped")

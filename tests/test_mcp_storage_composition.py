@@ -4,12 +4,26 @@ These are extraction/dispatch tests, not proof of protected-bot enforcement.
 """
 
 import asyncio
+from inspect import getattr_static
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from llm_bawt.memory.storage import Message
+from llm_bawt.mcp_server.storage import MemoryStorage, Message
+from llm_bawt.mcp_server.storage_admin import StorageAdminMixin
+from llm_bawt.mcp_server.storage_search import StorageSearchMixin
+from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
 
-from tests.storage_stub import unconnected_storage
+
+def test_facade_exposes_each_mixin_method_without_shadowing():
+    """Removing an inheritance edge must break the public facade contract."""
+    seen = set()
+    for mixin in (StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin):
+        for name, method in vars(mixin).items():
+            if not callable(method):
+                continue
+            assert name not in seen
+            seen.add(name)
+            assert getattr_static(MemoryStorage, name) is method
 
 
 def test_result_types_keep_their_public_import_and_serialization():
@@ -21,32 +35,32 @@ def test_result_types_keep_their_public_import_and_serialization():
 
 
 def test_session_forwarding_preserves_read_and_mutation_provisioning():
-    storage = unconnected_storage()
+    storage = object.__new__(MemoryStorage)
     manager = Mock()
     manager.get_session.return_value = {"id": "session"}
     manager.close_session.return_value = True
     storage.get_short_term_manager = Mock(return_value=manager)
 
-    assert asyncio.run(storage.sessions.get_session("session", bot_id="public_fixture")) == {"id": "session"}
+    assert asyncio.run(storage.get_session("session", bot_id="public_fixture")) == {"id": "session"}
     storage.get_short_term_manager.assert_called_once_with("public_fixture")
     manager.get_session.assert_called_once_with("session")
     storage.get_short_term_manager.reset_mock()
-    assert asyncio.run(storage.sessions.close_session("session", bot_id="public_fixture")) is True
+    assert asyncio.run(storage.close_session("session", bot_id="public_fixture")) is True
     storage.get_short_term_manager.assert_called_once_with("public_fixture", provision_schema=True)
     manager.close_session.assert_called_once_with("session")
 
 
 def test_admin_hydration_keeps_neighbor_boundaries():
-    storage = unconnected_storage()
+    storage = object.__new__(MemoryStorage)
     raw = {"before": [{"id": "before"}], "message": {"id": "hit"}, "after": [{"id": "after"}]}
     backend = SimpleNamespace(get_message_by_id=Mock(return_value=raw))
-    storage.get_backend = Mock(return_value=backend)
+    storage._get_backend = Mock(return_value=backend)
     storage.hydrate_message_authors = Mock(
         side_effect=lambda rows, **kwargs: [{**row, "hydrated": True} for row in rows]
     )
 
-    result = asyncio.run(storage.admin.get_message_by_id("public_fixture", "hit", before=1, after=1))
-    storage.get_backend.assert_called_once_with("public_fixture")
+    result = asyncio.run(storage.get_message_by_id("public_fixture", "hit", before=1, after=1))
+    storage._get_backend.assert_called_once_with("public_fixture")
     backend.get_message_by_id.assert_called_once_with("hit", before=1, after=1, user_id=None)
     storage.hydrate_message_authors.assert_called_once_with(
         [{"id": "before"}, {"id": "hit"}, {"id": "after"}], bot_id="public_fixture"

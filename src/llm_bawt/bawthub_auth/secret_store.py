@@ -12,7 +12,7 @@ TASK-3871: a signed-in person may view a bot secret (``reveal``); each view
 is recorded by name, person and time in ``bot_secret_reveals``, never the value.
 
 Values are encrypted with the provider-credential Fernet envelope
-(``providers.crypto``). They live in their own table, not in
+(``service.providers.crypto``). They live in their own table, not in
 ``runtime_settings``: the generic ``/v1/settings`` routes list and overwrite
 that table without the service token, and an overwritten session secret would
 let a caller forge BawtHub sessions. Reads accept only ciphertext, so a
@@ -30,7 +30,7 @@ from sqlalchemy import Column, DateTime, MetaData, String, Table, Text, delete, 
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Connection, Engine
 
-from llm_bawt.providers import crypto
+from llm_bawt.service.providers import crypto
 
 SESSION_SECRET = "session-secret"
 # TASK-2812: the web push VAPID key pair, generated once by BawtHub.

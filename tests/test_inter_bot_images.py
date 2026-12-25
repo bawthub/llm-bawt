@@ -31,7 +31,7 @@ def env(monkeypatch):
     store.payload.return_value = {}
     dispatcher = SimpleNamespace(store=store, _emit=AsyncMock(), wake=Mock())
     config = SimpleNamespace(DEFAULT_USER="fixture-user", ensure_model_catalog=_catalog("anthropic"))
-    service = SimpleNamespace(config=config, dispatcher=dispatcher)
+    service = SimpleNamespace(config=config, _inter_bot_dispatcher=dispatcher)
     bot = SimpleNamespace(agent_backend=None, harness=None, endpoint_id=7)
     bots = {"fixture-target": bot, "fixture-sender": bot}
     monkeypatch.setattr(route, "get_service", lambda: service)

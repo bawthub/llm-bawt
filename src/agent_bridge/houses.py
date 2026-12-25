@@ -225,10 +225,6 @@ class HouseSlot:
         self._recycle_tasks: set[asyncio.Task] = set()
         # What this house's preview serves (house_preview.PreviewPublisher).
         self._preview: Any = None
-        # Whether the mansion report must be republished, and the vanished
-        # consumer groups already accounted for.
-        self._versions_stale = False
-        self._seen_recreations = 0
 
     @property
     def is_house(self) -> bool:
@@ -269,10 +265,10 @@ class HouseSlot:
         listener failed since, or the reader recreated a vanished consumer
         group (Redis restarted on a retained connection and lost the key).
         Houses need nothing here: every heartbeat republishes."""
-        if recreations != self._seen_recreations:
+        if recreations != getattr(self, "_seen_recreations", 0):
             self._seen_recreations = recreations
             self._versions_stale = True
-        if self._versions_stale:
+        if getattr(self, "_versions_stale", False):
             self._versions_stale = False
             if not self.is_house:
                 await self._publish_versions(redis)

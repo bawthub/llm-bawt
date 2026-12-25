@@ -21,8 +21,6 @@ from llm_bawt.service.session_lifecycle.intent import (
 )
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 from llm_bawt.working_memory.session_state import mode_from_flag, require_mode
-from tests.service_stub import ServiceStub
-from tests.storage_stub import storage_stub
 
 
 @pytest.fixture
@@ -156,12 +154,13 @@ def test_claimed_delivery_mode(metadata, policy, mode):
 
 def _service(record):
     store = SimpleNamespace(get=lambda delivery_id: record if delivery_id == "delivery-1" else None)
-    return ServiceStub(dispatcher=SimpleNamespace(store=store))
+    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store))
 
 
 def test_typed_new_mode_comes_from_the_durable_delivery():
     clean = SimpleNamespace(metadata={}, session_policy="reset_without_history")
     assert NewSessionExecution.working_memory_mode(_service(clean), None) == "pinned"
+    assert NewSessionExecution.working_memory_mode(SimpleNamespace(), "delivery-1") == "pinned"
     assert NewSessionExecution.working_memory_mode(_service(clean), "delivery-1") == "suppressed"
     typed = SimpleNamespace(metadata={"new_session_intent": NewSessionLifecycle._encode(
         _intent(continuity=Continuity.CLEAN))}, session_policy="reset_without_history")
@@ -182,7 +181,7 @@ def test_sessions_rotate_tool_maps_the_flag(monkeypatch, flag, mode):
         seen.update(kwargs)
         return "next"
 
-    monkeypatch.setattr(session_tools, "get_storage", lambda: storage_stub(rotate_session=rotate_session))
+    monkeypatch.setattr(session_tools, "get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
     kwargs = {} if flag is None else {"include_working_memory": flag}
     assert asyncio.run(session_tools.rotate_session(bot_id="test-bot", user_id="test-user", **kwargs)) == "next"
     assert seen["working_memory_mode"] == mode
@@ -199,7 +198,7 @@ def _route(monkeypatch):
 
     monkeypatch.setattr(sessions, "get_effective_bot_id", lambda bot: bot)
     monkeypatch.setattr(sessions, "_resolve_user", lambda user: user)
-    monkeypatch.setattr(sessions, "get_storage", lambda: storage_stub(rotate_session=rotate_session))
+    monkeypatch.setattr(sessions, "get_storage", lambda: SimpleNamespace(rotate_session=rotate_session))
     return sessions, seen
 
 

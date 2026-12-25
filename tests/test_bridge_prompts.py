@@ -10,8 +10,8 @@ import pytest
 
 from agent_bridge import bridge_prompts
 from claude_code_bridge import skill_hooks
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 KEY = "bridge.policy_blocked"
 

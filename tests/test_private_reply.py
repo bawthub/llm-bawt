@@ -57,7 +57,7 @@ def _service(turn, *, receipt=None, engine=None, reader=None):
     return SimpleNamespace(
         chat_completion=completion, chat_completion_stream=stream, _default_bot="test-bot",
         config=SimpleNamespace(DEFAULT_USER="test-user"),
-        dispatcher=SimpleNamespace(store=SimpleNamespace(get=lambda _id: record)),
+        _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(get=lambda _id: record)),
         _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn, engine=engine),
         _redis_subscriber=SimpleNamespace(ui_stream=lambda *_: reader) if reader else None)
 
@@ -159,7 +159,7 @@ def test_speech_during_a_busy_private_turn_waits_for_its_own_reply(store):
 def test_a_message_merged_into_a_private_turn_gets_that_reply(store):
     """TASK-4014: its messages have no saved rows to prove where it went."""
     service = _service(_finish(), engine=object(), receipt={**RECEIPT, "user_message_id": "prompt-2"})
-    deliveries = service.dispatcher.store
+    deliveries = service._inter_bot_dispatcher.store
     deliveries.engine = object()
     record = deliveries.get("delivery-1")
     record.__dict__.update(user_message_id="prompt-2", turn_id="turn-2", delivery_mode="steer",

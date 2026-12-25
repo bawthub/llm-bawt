@@ -30,7 +30,7 @@ def test_retry_of_queued_new_does_not_rotate_durable_thread_twice(monkeypatch):
     # Exercise the real rotation guard, not the fixture's Mock.
     del service._maybe_rotate_agent_session
     monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
-    monkeypatch.setattr("llm_bawt.service.history_seed.maybe_build_session_seed", Mock(return_value=[]))
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed", Mock(return_value=[]))
     monkeypatch.setattr(
         "llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
         AsyncMock(return_value=("/new", [], [], None)),

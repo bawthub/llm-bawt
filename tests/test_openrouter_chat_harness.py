@@ -20,7 +20,7 @@ from llm_bawt.model_catalog import (
     ProtocolCompatibility,
 )
 from llm_bawt.service.core import ServiceLLMBawt
-from llm_bawt.providers import registry
+from llm_bawt.service.providers import registry
 from llm_bawt.service.usage import usage_adapter_for_access_path
 
 BASE = "https://openrouter.ai/api/v1"
@@ -75,7 +75,7 @@ def test_chat_client_uses_the_broker_key():
     model_def = _catalog().resolve("deepseek-flash", harness="chat")
     svc = _service(model_def)
     owner = SimpleNamespace(id="openrouter", api_key=lambda: "sk-or-test")
-    with patch("llm_bawt.providers.registry.access_path_adapter",
+    with patch("llm_bawt.service.providers.registry.access_path_adapter",
                return_value=owner) as lookup, \
          patch("llm_bawt.clients.openai_client.OpenAI") as sdk:
         client = ServiceLLMBawt._initialize_client(svc)
@@ -88,7 +88,7 @@ def test_chat_client_uses_the_broker_key():
 def test_chat_client_without_a_connected_key_fails_visibly():
     svc = _service(_catalog().resolve("deepseek-flash", harness="chat"))
     owner = SimpleNamespace(id="openrouter", api_key=lambda: None)
-    with patch("llm_bawt.providers.registry.access_path_adapter", return_value=owner), \
+    with patch("llm_bawt.service.providers.registry.access_path_adapter", return_value=owner), \
          pytest.raises(ValueError, match="no connected API key"):
         ServiceLLMBawt._initialize_client(svc)
 
@@ -96,7 +96,7 @@ def test_chat_client_without_a_connected_key_fails_visibly():
 def test_inline_key_never_bypasses_a_disconnected_provider():
     model_def = dict(_catalog().resolve("deepseek-flash", harness="chat"), api_key="sk-inline")
     owner = SimpleNamespace(id="openrouter", api_key=lambda: None)
-    with patch("llm_bawt.providers.registry.access_path_adapter", return_value=owner), \
+    with patch("llm_bawt.service.providers.registry.access_path_adapter", return_value=owner), \
          pytest.raises(ValueError, match="no connected API key"):
         ServiceLLMBawt._initialize_client(_service(model_def))
 
@@ -104,7 +104,7 @@ def test_inline_key_never_bypasses_a_disconnected_provider():
 def test_inline_key_still_serves_an_unowned_custom_path():
     from llm_bawt.service.background_clients import endpoint_api_key
 
-    with patch("llm_bawt.providers.registry.access_path_adapter", return_value=None):
+    with patch("llm_bawt.service.providers.registry.access_path_adapter", return_value=None):
         assert endpoint_api_key(None, {"access_path": "openai-compatible",
                                        "auth_mechanism": "configured",
                                        "api_key": "sk-custom"}) == "sk-custom"
@@ -127,7 +127,7 @@ def test_tool_call_round_trips_over_chat_completions():
     svc.config.TOP_P = 1.0
     svc.config.SYSTEM_MESSAGE = ""
     svc.config.get_model_max_tokens = lambda _alias: 256
-    with patch("llm_bawt.providers.registry.access_path_adapter", return_value=owner), \
+    with patch("llm_bawt.service.providers.registry.access_path_adapter", return_value=owner), \
          patch("llm_bawt.clients.openai_client.OpenAI") as sdk:
         sdk.return_value.chat.completions.create.return_value = completion
         client = ServiceLLMBawt._initialize_client(svc)

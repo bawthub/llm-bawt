@@ -16,7 +16,7 @@ from sqlalchemy import text as sa_text
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery import notice as notice_jobs
 from llm_bawt.delivery import cancel_notice as cn
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import gated  # noqa: F401  (gated is a fixture)

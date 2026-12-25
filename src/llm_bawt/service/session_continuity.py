@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from ..memory.session_continuity import SessionContinuity
-from ..memory.storage import get_storage
+from ..mcp_server.storage import get_storage
 
 log = logging.getLogger(__name__)
 

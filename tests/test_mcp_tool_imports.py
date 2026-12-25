@@ -45,5 +45,5 @@ def test_only_entry_points_import_server():
                     node.module == "server"
                     or not node.module and "server" in {alias.name for alias in node.names}):
                 importers.add(path.name)
-    # The package facade and ``python -m``.
-    assert importers == {"__init__.py", "__main__.py"}
+    # The package facade, ``python -m`` and the app's registration call.
+    assert importers == {"__init__.py", "__main__.py", "registry.py"}

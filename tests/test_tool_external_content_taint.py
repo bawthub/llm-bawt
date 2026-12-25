@@ -11,7 +11,7 @@ from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.formats.native_openai import NativeOpenAIFormatHandler
 from llm_bawt.tools.formats.react import ReActFormatHandler
 from llm_bawt.tools.parser import ToolCall, format_tool_result, strip_tool_result_tags
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 UNTRUSTED_LABEL = shipped_body("tools.external_content_label")
 

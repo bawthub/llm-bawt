@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from llm_bawt.prompts import synced_defaults as prompt_synced_defaults
-from llm_bawt.prompts.registry import PromptTemplate, PromptTemplateStore, PromptTemplateVersion
-from llm_bawt.prompts.sync import (
+from llm_bawt import prompt_synced_defaults
+from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateStore, PromptTemplateVersion
+from llm_bawt.prompt_sync import (
     DEFAULT_MODE_KEY,
     DEFAULT_SHA_KEY,
     INSTALL,
@@ -21,8 +21,8 @@ from llm_bawt.prompts.sync import (
     export_report,
     is_following,
 )
-from llm_bawt.prompts.synced_defaults import body_sha256, load_manifest
-from llm_bawt.prompts.template_text import extract_placeholders
+from llm_bawt.prompt_synced_defaults import body_sha256, load_manifest
+from llm_bawt.prompt_template_text import extract_placeholders
 from tests.prompt_fixtures import FixturePrompt
 from tests.store_tables import create_store_tables
 
@@ -117,7 +117,7 @@ def test_export_holds_bodies_naming_install_terms(tmp_path: Path) -> None:
 
 
 def test_install_notes_prompt_is_install_only() -> None:
-    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
     definition = DEFAULT_PROMPT_DEFINITIONS["agents.install_notes"]
     assert definition.default_body() == ""
@@ -139,7 +139,7 @@ def test_body_path_rejects_traversal() -> None:
 
 @pytest.fixture
 def store(monkeypatch):
-    import llm_bawt.prompts.registry as registry
+    import llm_bawt.prompt_registry as registry
 
     defs = {"k.follow": _defn("k.follow", "v1"), "k.custom": _defn("k.custom", "v1"), "k.legacy": _defn("k.legacy", "v1")}
     monkeypatch.setattr(registry, "DEFAULT_PROMPT_DEFINITIONS", defs)
@@ -267,7 +267,7 @@ def test_explicit_override_matching_new_default_stays_overridden_until_reset(sto
 
     # A promotion changes the product, not this tenant's explicit override.
     # Reset after publication uses the latest fallback immediately.
-    from llm_bawt.prompts.registry import PromptResolver
+    from llm_bawt.prompt_registry import PromptResolver
 
     resolver = PromptResolver.__new__(PromptResolver)
     resolver.store = s
@@ -317,7 +317,7 @@ def test_edited_and_ambiguous_legacy_equality_does_not_enable_following(store, w
 
 
 def test_scoped_override_survives_global_default_releases_and_reset(store) -> None:
-    from llm_bawt.prompts.registry import PromptResolver
+    from llm_bawt.prompt_registry import PromptResolver
 
     s, defs = store
     s.seed_defaults()
@@ -333,8 +333,8 @@ def test_scoped_override_survives_global_default_releases_and_reset(store) -> No
 
 
 def test_synced_fixture_catalog_is_portable_and_matches_definitions() -> None:
-    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
-    from llm_bawt.prompts.promotion import validate_promotion_item
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_promotion import validate_promotion_item
 
     for path in sorted(prompt_synced_defaults.SYNCED_DIR.glob("*.txt")):
         key = path.stem
@@ -412,7 +412,7 @@ def test_stock_role_defaults_are_not_materialized(monkeypatch, tenant_seed_first
 
 
 def test_fresh_repos_defaults_seed_render_and_fallback_use_one_body(monkeypatch) -> None:
-    import llm_bawt.prompts.registry as registry
+    import llm_bawt.prompt_registry as registry
 
     definitions = {key: definition for key, definition in registry.DEFAULT_PROMPT_DEFINITIONS.items()
                    if key.startswith("repos.workspace.")}
@@ -451,8 +451,8 @@ def test_health_check_degrades_only_on_stale_managed_defaults(monkeypatch) -> No
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
-    import llm_bawt.prompts.registry as registry
-    from llm_bawt.service.health import checks as health_checks
+    import llm_bawt.prompt_registry as registry
+    from llm_bawt.service import health_checks
 
     now = datetime(2026, 11, 7, tzinfo=timezone.utc)
     rows = [_row("edited", "B2", updated_by="system:seed")]
@@ -539,7 +539,7 @@ def test_check_sends_the_callers_api_key(tmp_path, monkeypatch):
     import io
     import urllib.request
 
-    from llm_bawt.prompts import sync as prompt_sync
+    from llm_bawt import prompt_sync
 
     key_file = tmp_path / "api-key"
     key_file.write_text("bridge-example.abc123")

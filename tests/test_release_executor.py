@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.approvals.models import REQ_APPROVED, ToolApprovalRequest
+from llm_bawt.approval_models import REQ_APPROVED, ToolApprovalRequest
 from llm_bawt.ops import release_view
 from llm_bawt.ops.executor import ConfigCheckError, DispatchResult, Executor, ExecutorError, ReconcileResult
 from llm_bawt.ops.github_client import GitHubWorkflowError

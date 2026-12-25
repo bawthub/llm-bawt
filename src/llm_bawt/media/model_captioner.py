@@ -16,7 +16,7 @@ import asyncio
 import io
 import logging
 from typing import Any
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
 
 def model_describer(service: Any) -> tuple[Any, Any] | None:
     """Async ``(describe(data_url), answers())`` on the background job model, or None when it can't caption."""
-    from ..service.health.maintenance import maintenance_health
+    from ..service.maintenance_health import maintenance_health
     from .captioner import clean_caption
 
     client, ref = service._get_background_client(job=JOB)

@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 
 from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore
-from llm_bawt.providers import crypto
+from llm_bawt.service.providers import crypto
 from llm_bawt.utils.db import get_shared_engine
 from tests.pg_isolation import require_test_db_config
 

@@ -9,8 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from ..prompts.sync import install_terms_in
-from ..prompts.synced_defaults import synced_body
+from ..prompt_sync import install_terms_in
+from ..prompt_synced_defaults import synced_body
 from .bot_presets import GENERATED_PACK, PresetError, nonportable_content, parse_pack, portable_icon, safe_color
 from .setup_live_source import LiveSetupSource
 from .setup_role_dependencies import required_roles

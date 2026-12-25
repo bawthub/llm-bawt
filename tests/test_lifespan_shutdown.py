@@ -18,7 +18,6 @@ from sqlalchemy.exc import OperationalError
 
 from llm_bawt.service import api
 from llm_bawt.service.lifespan_shutdown import run_shutdown_phases
-from tests.service_stub import ServiceStub
 
 
 def _phase(events: list[str], name: str, *, raises: Exception | None = None):
@@ -56,10 +55,10 @@ async def test_no_failures_returns_an_empty_list():
 # --- what api.py wires -------------------------------------------------------
 
 
-class _Service(ServiceStub):
+class _Service:
     def __init__(self, events: list[str], dispatcher):
         self.events = events
-        self.dispatcher = dispatcher
+        self._inter_bot_dispatcher = dispatcher
         self._group_cleanup_task = None
 
     async def shutdown(self) -> None:
@@ -73,7 +72,7 @@ def _wiring(events: list[str], *, dispatcher_raises: Exception | None = None, wi
             raise raises
 
     dispatcher = SimpleNamespace(stop=lambda: stop_named("dispatcher", dispatcher_raises))
-    service = _Service(events, dispatcher)
+    service = _Service(events, dispatcher if with_optional else None)
     scheduler = SimpleNamespace(stop=lambda: stop_named("scheduler")) if with_optional else None
     redis = SimpleNamespace(close=lambda: stop_named("redis")) if with_optional else None
     home_audio = SimpleNamespace(stop=lambda: stop_named("home audio"))
@@ -126,4 +125,4 @@ def test_phases_omit_absent_optional_components():
     names = [name for name, _ in api.shutdown_phases(
         service, scheduler=scheduler, redis_subscriber=redis, home_audio_worker=home_audio,
     )]
-    assert names == ["home audio worker", "inter-bot dispatcher", "background tasks", "service"]
+    assert names == ["home audio worker", "background tasks", "service"]

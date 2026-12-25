@@ -8,8 +8,8 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 
 from llm_bawt.integrations.nextcloud import signing
-from llm_bawt.providers import crypto
-from llm_bawt.providers.base import CredentialStore
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.providers.base import CredentialStore
 from llm_bawt.utils.db import get_shared_engine
 from tests.bot_tag_fixtures import insert_bot
 

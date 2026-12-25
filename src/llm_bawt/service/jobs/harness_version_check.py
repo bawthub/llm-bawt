@@ -1,4 +1,4 @@
-"""Daily agent-harness version check (TASK-1975).
+"""Weekly agent-harness version check (TASK-1975).
 
 Compares the harness packages pinned in ``docker/agent-bridge-constraints.txt``
 with their latest PyPI releases. When any pin is behind, it keeps exactly one
@@ -111,7 +111,7 @@ def collect(client: httpx.Client, pins: dict[str, str]) -> list[dict[str, Any]]:
 
 def describe(behind: list[dict[str, Any]]) -> str:
     lines = [
-        "The daily harness version check found newer releases than the pins in "
+        "The weekly harness version check found newer releases than the pins in "
         "`docker/agent-bridge-constraints.txt`:",
         "",
     ]
@@ -185,9 +185,9 @@ def upsert_task(
 
 def _task_client() -> httpx.Client:
     from llm_bawt.bawthub_auth import service_auth
-    from llm_bawt.service_urls import web_url
+    from llm_bawt.mcp_server.task_api import BASE_URL
 
-    return httpx.Client(base_url=web_url(), timeout=30.0, auth=service_auth())
+    return httpx.Client(base_url=BASE_URL, timeout=30.0, auth=service_auth())
 
 
 def run_harness_version_check(

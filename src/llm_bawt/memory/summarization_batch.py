@@ -12,7 +12,7 @@ import logging
 from typing import Any
 
 from ..models.message import Message
-from ..prompts.registry import PromptResolver
+from ..prompt_registry import PromptResolver
 from ..utils.token_estimate import estimate_tokens
 from .summarization import (
     Session,

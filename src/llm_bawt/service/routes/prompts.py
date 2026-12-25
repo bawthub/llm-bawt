@@ -6,8 +6,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ...prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
-from ...prompts.registry import (
+from ...prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from ...prompt_registry import (
     COMPACT_SUMMARY_KEY,
     PromptChanged,
     PromptResolver,
@@ -61,8 +61,8 @@ def _refuse_deprecated_write(key: str) -> None:
 
 
 def _row_to_response(row: PromptTemplate) -> PromptTemplateResponse:
-    from ...prompts.registry import _parse_json_dict, _parse_json_list
-    from ...prompts.sync import prompt_provenance
+    from ...prompt_registry import _parse_json_dict, _parse_json_list
+    from ...prompt_sync import prompt_provenance
 
     return PromptTemplateResponse(
         **_deprecation(row.key),
@@ -289,7 +289,7 @@ def seed_prompt_defaults():
 @router.get("/v1/prompts/sync/drift", tags=["Admin"])
 def prompt_sync_drift(include_body: bool = Query(default=False)):
     """Product prompt rows whose live body is not the shipped default."""
-    from ...prompts.sync import drift_report
+    from ...prompt_sync import drift_report
 
     service = get_service()
     resolver = PromptResolver(service.config)
@@ -301,7 +301,7 @@ def prompt_sync_drift(include_body: bool = Query(default=False)):
 @router.put("/v1/prompts/{key}/sync-class", tags=["Admin"])
 def set_prompt_sync_class(key: str, request: dict[str, Any]):
     """Classify a live prompt row as ``product`` or ``install`` (or clear with null)."""
-    from ...prompts.sync import SYNC_CLASSES, classify
+    from ...prompt_sync import SYNC_CLASSES, classify
 
     value = request.get("sync")
     if value is not None and value not in SYNC_CLASSES:
@@ -591,7 +591,7 @@ def create_persona(request: PersonaCreateRequest):
 @router.get("/v1/personas/{persona_id}", tags=["System"])
 def get_persona(persona_id: int):
     """Get one persona by id."""
-    from ...prompts.registry import PERSONA_CATEGORY
+    from ...prompt_registry import PERSONA_CATEGORY
 
     store = _persona_store()
     row = store.get_by_id(persona_id)

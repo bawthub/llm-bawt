@@ -52,7 +52,7 @@ def stage_turn_end(session, row) -> None:
                 "task_ref": (str(row.task_ref)[:128] if getattr(row, "task_ref", None) else None),
             })
         if result.rowcount:
-            from ..utils.commit_wake import notify_in_transaction
+            from ..service.commit_wake import notify_in_transaction
 
             notify_in_transaction(session.connection(), "task_chain")
     except Exception:  # noqa: BLE001 - the turn ends regardless

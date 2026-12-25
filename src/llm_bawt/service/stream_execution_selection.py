@@ -5,7 +5,7 @@ from ..default_user import default_user_id
 from ..delivery.prompt_capabilities import (
     CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target,
 )
-from .scheduled_prompts.execution import (
+from .prompt_execution import (
     create_prompt_instance, is_unpinned_card_wakeup, prompt_delivery_record,
 )
 from .request_model_execution import create_bound_instance, routed_delivery_record

@@ -7,8 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.service import usage as usage_registry
-from llm_bawt.providers.api_key import ApiKeyAdapter
-from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.service.providers.api_key import ApiKeyAdapter
+from llm_bawt.service.providers.base import ConnectionRecord
 from llm_bawt.service.routes import providers as provider_routes
 from llm_bawt.service.routes.service_auth import require_service_token
 from llm_bawt.service.usage import usage_push

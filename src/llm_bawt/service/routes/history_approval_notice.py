@@ -43,9 +43,9 @@ def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[
     if not message_ids:
         return {}
     try:
-        from ...utils.db import get_shared_engine
+        from ...media.assets import _build_engine
 
-        engine = get_shared_engine(service.config)
+        engine = _build_engine(service.config)
         if engine is None:
             return {}
         with engine.connect() as conn:
@@ -65,11 +65,10 @@ def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[
 
 def _notice(conn, approver: str, owner: str, found) -> dict:
     from .approval_policies import _store
-    from .ops_approvals import approver_detail
-    from ..ops_approval_card import ops_approval_card as _card
+    from .ops_approvals import _card, approver_detail
 
     request_id = str(found["request_id"])
-    row = _store().requests.get_request(request_id)
+    row = _store().get_request(request_id)
     card = _card(row) if row is not None and eligible_on(
         conn, approver=approver, row=row, user_id=owner) else None
     # /v1/history is not bot-authenticated, so the resolver-only reason never rides here.

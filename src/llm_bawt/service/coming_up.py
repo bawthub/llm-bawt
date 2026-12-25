@@ -19,9 +19,9 @@ from typing import Any
 from sqlalchemy import or_, text
 from sqlmodel import Session, select
 
-from .scheduled_prompts.management import display_name
-from .scheduled_prompts.models import PromptOccurrence, PromptSchedule
-from .scheduled_prompts.store import db_utc
+from .prompt_schedule_management import display_name
+from .prompt_schedule_models import PromptOccurrence, PromptSchedule
+from .prompt_schedule_store import db_utc
 from .scheduler import ScheduledJob
 
 log = logging.getLogger(__name__)

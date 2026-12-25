@@ -19,8 +19,7 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.service.inter_bot_claims import turn_admission_claim
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.delivery.turn_admission import SystemGateRefused, TargetBusy
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import SystemGateRefused, TargetBusy, lock_target
 from llm_bawt.delivery.turn_gates import GateScope, insert_gate, release_gates
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import _activate, _spec, gated  # noqa: F401
@@ -96,7 +95,7 @@ class _Durable:
         self.dispatcher.store = deliveries
         self.dispatcher.service = SimpleNamespace(
             config=deliveries.config, start_turn=self._stream,
-            _turn_log_store=ctx.store, dispatcher=self.dispatcher,
+            _turn_log_store=ctx.store, _inter_bot_dispatcher=self.dispatcher,
         )
 
         async def heartbeat(*_a):
@@ -224,13 +223,13 @@ def test_claim_takes_the_shared_target_lock(gated):
 @pytest.mark.integration
 def test_claim_calls_lock_target_not_a_private_lock(gated, monkeypatch):
     """B2: claim_next linearizes through the one per-bot admission lock function."""
-    from llm_bawt.utils import bot_lock
+    from llm_bawt.delivery import turn_admission
 
     bot = gated.bot()
     deliveries, _ = _enqueue(gated, bot)
     calls = []
-    real = bot_lock.lock_target
-    monkeypatch.setattr(bot_lock, "lock_target", lambda conn, b: calls.append(b) or real(conn, b))
+    real = turn_admission.lock_target
+    monkeypatch.setattr(turn_admission, "lock_target", lambda conn, b: calls.append(b) or real(conn, b))
     assert _claim(deliveries, bot) is not None
     assert calls[:1] == [bot]
 

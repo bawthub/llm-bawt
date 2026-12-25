@@ -24,8 +24,7 @@ from ...delivery.record import DeliveryRecord
 from ...delivery.store import fail_reserved_turn
 from ..jobs.cache_reset_protection import CACHE_WRITE_HOLD
 from ..jobs.idle_context_candidates import IdleContextCandidates
-from ...delivery.turn_admission import SIDE_LANE, classify_target
-from ...utils.bot_lock import lock_target
+from ...delivery.turn_admission import SIDE_LANE, classify_target, lock_target
 from .intent import Admission, Continuity, NewSessionIntent, NewSessionResult, Origin, Outcome, Stage
 
 
@@ -38,8 +37,8 @@ class NewSessionLifecycle:
 
     def __init__(self, service: Any):
         self.service = service
-        dispatcher = service.dispatcher
-        if dispatcher.store.engine is None:
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        if dispatcher is None or dispatcher.store.engine is None:
             raise RuntimeError("new-session delivery service is unavailable")
         self.dispatcher = dispatcher
         self.store = dispatcher.store
@@ -356,7 +355,7 @@ class NewSessionLifecycle:
         from ...agent_context import capabilities_for_backend
         from ...config_resolver import ConfigResolver
         from ...setting_definitions import HISTORY_SCOPES
-        from ...memory.history import effective_history_scope
+        from ...utils.history import effective_history_scope
 
         caps = capabilities_for_backend(durable_agent_backend(bot))
         override = (

@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.service.routes import history_pages
-from tests.service_stub import ServiceStub
 
 
 @pytest.fixture
@@ -24,7 +23,7 @@ def history_client(monkeypatch):
         return [row for row in rows if not session_id or row.get("session_id") == session_id]
 
     client = SimpleNamespace(get_messages=get_messages)
-    service = ServiceStub(_default_bot="sample", get_memory_client=lambda bot: client)
+    service = SimpleNamespace(_default_bot="sample", get_memory_client=lambda bot: client)
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
     for name in (
         "_hydrate_attachments_for_page",

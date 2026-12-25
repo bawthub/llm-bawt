@@ -204,7 +204,7 @@ class TenantSeeder:
 
     def _seed_prompt_defaults(self) -> dict[str, Any]:
         """Seed missing prompts and advance managed defaults, preserving overrides."""
-        from ..prompts.registry import PromptTemplateStore
+        from ..prompt_registry import PromptTemplateStore
 
         store = PromptTemplateStore(self.config)
         if store.engine is None:
@@ -233,7 +233,7 @@ class TenantSeeder:
         :func:`agent_bridge.approval.evaluate` when nothing matches — but the
         seeded rows are what make the gating visible and carve-out-able.
         """
-        from ..approvals.policy_store import ToolApprovalPolicyStore
+        from ..approval_policies import ToolApprovalPolicyStore
 
         store = ToolApprovalPolicyStore(self.config, engine=self.engine)
         if store.engine is None:

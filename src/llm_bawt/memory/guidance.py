@@ -29,7 +29,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Session
 
-from ..prompts.registry import stage_prompt_upsert
+from ..prompt_registry import stage_prompt_upsert
 from .history_classification import HIGH, HUMAN, MEDIUM, _partitions, classify
 
 PROPOSALS = "guidance_proposals"

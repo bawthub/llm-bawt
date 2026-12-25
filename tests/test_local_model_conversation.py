@@ -26,7 +26,7 @@ def _client(backend: str) -> AgentBackendClient:
 
 def _bot(monkeypatch, backend: str):
     monkeypatch.setattr(
-        "llm_bawt.prompts.registry.get_prompt_resolver",
+        "llm_bawt.prompt_registry.get_prompt_resolver",
         lambda _config: SimpleNamespace(resolve=lambda _key: None),
     )
     return SimpleNamespace(

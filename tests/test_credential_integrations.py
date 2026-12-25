@@ -21,9 +21,9 @@ from llm_bawt.integrations.credential_integrations import (
     CREDENTIAL_INTEGRATIONS,
     CredentialIntegrations,
 )
-from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE, FieldSpec, read_connection
-from llm_bawt.providers import crypto
-from llm_bawt.providers.base import ConnectionRecord, STATUS_CONNECTED
+from llm_bawt.service.connection_secrets import BAWTHUB_READABLE, FieldSpec, read_connection
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.providers.base import STATUS_CONNECTED, ConnectionRecord
 from llm_bawt.service.routes import integrations as routes
 from llm_bawt.service.routes.service_auth import require_service_token
 from tests.support.stores import settings_store

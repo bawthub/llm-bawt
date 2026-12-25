@@ -185,7 +185,7 @@ class BridgeSessionResetMixin:
     def _is_card_wakeup(self, request) -> bool:
         from ..task_session_route import is_card_wakeup
 
-        engine = getattr(self._turn_log_store, "engine", None)
+        engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
         return is_card_wakeup(engine, getattr(request, "inter_bot_delivery_id", None))
 
     def _activate_routed(self, llm_bawt, session_id: str) -> None:
@@ -216,7 +216,7 @@ class BridgeSessionResetMixin:
 
         bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
         user_id = getattr(llm_bawt, "user_id", None) or ""
-        engine = getattr(self._turn_log_store, "engine", None)
+        engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
         try:
             from ...runtime_setting_resolution import resolve_global_runtime_setting
 
@@ -330,7 +330,7 @@ class BridgeSessionResetMixin:
         if not row:
             log.warning("Thread SDK key resolve: no session row for %s (cold-start)", sid)
             return binding
-        from ..agent_session_key import resolve_agent_session_key
+        from ..routes.sessions import resolve_agent_session_key
 
         metadata = row.get("session_metadata") or {}
         bc = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
@@ -346,7 +346,7 @@ class BridgeSessionResetMixin:
             # the main session it was opened beside.
             from ..side_chat import adopt_parent_pin, fork_binding, latest_message_id
 
-            engine = getattr(self._turn_log_store, "engine", None)
+            engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
             parent_id = str(metadata["side_of"])
             parent = get_sess(parent_id)
             fork_binding(binding, backend_name, parent,
@@ -420,7 +420,7 @@ class BridgeSessionResetMixin:
             if thread_binding and thread_binding.get("explicit_thread"):
                 log.info("/new summarize skipped: explicit-thread turn (bot=%s)", bot_id)
                 return False
-            from ...memory.history import effective_history_scope, scope_flags
+            from ...utils.history import effective_history_scope, scope_flags
             try:
                 scope = effective_history_scope(llm_bawt.config_resolver, history_scope)
             except Exception:

@@ -245,7 +245,7 @@ class ToolCallLookup:
             "FROM tool_call_records WHERE id=:id"), {"cap": cap, "id": row["id"]}).mappings().one()
         content, integrity, whole = None, "unverified", False
         if source["result_blob_key"]:
-            from llm_bawt.sessions.tool_call_store import _get_tool_blob_backend
+            from llm_bawt.service.tool_call_store import _get_tool_blob_backend
             try:
                 backend = _get_tool_blob_backend()
                 if backend is None:

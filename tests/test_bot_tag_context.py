@@ -237,7 +237,7 @@ def test_capability_order_never_changes_the_bytes():
 
 
 def test_the_shipped_section_says_which_bots_exist_and_how_to_add_one():
-    from llm_bawt.prompts.synced_defaults import shipped_body
+    from llm_bawt.prompt_synced_defaults import shipped_body
 
     solo = _render(bots=[RosterBot("fixture-solo", ("fixture_a",), None, "vendor-z")])
     body = shipped_body("agents.tag_context").format(**solo.variables())

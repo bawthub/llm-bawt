@@ -11,7 +11,7 @@ import random
 
 import pytest
 
-from llm_bawt.utils.speech_text import StreamingEmoteFilter, strip_emotes
+from llm_bawt.bots import StreamingEmoteFilter, strip_emotes
 
 CORPUS = [
     "",

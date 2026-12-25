@@ -31,7 +31,6 @@ from fastapi.testclient import TestClient
 from llm_bawt.service import dependencies as service_deps
 from llm_bawt.service.routes import history as history_routes
 from llm_bawt.service.routes import history_pages
-from tests.service_stub import ServiceStub
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +99,7 @@ class FakeMediaAssetStore:
         return self._rows.get(asset_id)
 
 
-class FakeService(ServiceStub):
+class FakeService:
     """Bare-minimum stand-in for ``BackgroundService``."""
 
     def __init__(self, client: FakeMemoryClient, *, default_bot: str = "nova"):

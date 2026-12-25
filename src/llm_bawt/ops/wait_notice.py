@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from ..delivery.notice import send_system_notice
 from .models import JOB_RUNNING
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 

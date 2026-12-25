@@ -35,7 +35,7 @@ profile_tools = sys.modules["llm_bawt.mcp_server.profile_tools"]
 @pytest.fixture(autouse=True)
 def no_default_user(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_SECRET_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr("llm_bawt.providers.crypto._fernet", None)
+    monkeypatch.setattr("llm_bawt.service.providers.crypto._fernet", None)
     monkeypatch.setattr(turn_user, "default_user_id", lambda: "")
 
 
@@ -103,7 +103,7 @@ def test_an_approval_card_never_names_another_bot():
     with pytest.raises(tool_gates.GateRefused, match="caller_mismatch"):
         tool_gates.record_gate(store, "email_send", {"bot_id": "other", "to": ["friend@example.org"], "body": "b"},
                                {"bot_id": "helper"})
-    store.mcp.record_mcp_request.assert_not_called()
+    store.record_mcp_request.assert_not_called()
 
 
 def test_no_user_is_never_invented():

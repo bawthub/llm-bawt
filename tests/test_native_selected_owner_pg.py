@@ -261,7 +261,7 @@ def test_actual_http_admission_rejects_before_model_or_write(native_runtime, rig
 @pytest.mark.parametrize("stream", [False, True])
 def test_concurrent_owners_each_write_their_own_session(
         native_runtime, rig, record_property, stream):
-    from llm_bawt.memory.history import HistoryManager
+    from llm_bawt.utils.history import HistoryManager
 
     # Distinct (bot,user) cache keys use distinct actual ServiceLLMBawt and
     # MemoryClient instances, not the separate same-cache mutable-override concurrency contract.

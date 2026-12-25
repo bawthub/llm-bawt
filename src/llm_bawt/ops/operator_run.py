@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ..approvals.models import KIND_ORCHESTRATION, REQ_APPROVED, RESOLVED_VIA_USER
+from ..approval_models import KIND_ORCHESTRATION, REQ_APPROVED, RESOLVED_VIA_USER
 from .gpu_guard import snapshot_handoff_only
 from .actions import for_operation
 from .service import APPROVAL_REQUIRED, OpsDispatchError
@@ -40,7 +40,7 @@ def dispatch_operator_run(ops, approvals, *, user_id: str, operation: str,
     digest = hashlib.sha256(canonical_json([user_id, idempotency_key]).encode()).hexdigest()
     key = f"operator:{digest}"
     request_id = f"operator-run-{digest}"
-    row = approvals.requests.get_request(request_id)
+    row = approvals.get_request(request_id)
     if row is None:
         # Preserve the separate approval-card-only source-reconcile fence. A
         # manual Run cannot prepare its sealed source check or supply its MCP
@@ -53,7 +53,7 @@ def dispatch_operator_run(ops, approvals, *, user_id: str, operation: str,
             raise OpsDispatchError("gpu_handoff_required", (
                 f"this operation starts, restarts or stops the GPU voice service {service!r}; "
                 "only a GPU handoff can run it"))
-        row, _ =approvals.requests.record_orchestration_request(
+        row, _ =approvals.record_orchestration_request(
             request_id=request_id, bot_id="ops", user_id=user_id, turn_id=key,
             backend=OPERATOR_BACKEND, tool_name=OPERATOR_TOOL,
             tool_arguments={"operation": operation, "args": args},
@@ -73,7 +73,7 @@ def dispatch_operator_run(ops, approvals, *, user_id: str, operation: str,
     except (ValueError, TypeError, KeyError) as exc:
         raise OpsDispatchError("idempotency_conflict", str(exc)) from exc
     if row.status != REQ_APPROVED:
-        row = approvals.requests.resolve_request(
+        row = approvals.resolve_request(
             row.id, status=REQ_APPROVED, resolved_by=user_id, resolved_turn_id=key,
             message="Authenticated operator Run approved the entire selected operation.",
             continuation_owner="none", resolved_via=RESOLVED_VIA_USER)

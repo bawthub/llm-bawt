@@ -13,8 +13,7 @@ from agent_bridge.harness_telemetry import (
 from claude_code_bridge.native_auth import LegacyNativeRoute
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from codex_bridge import app_server
-from llm_bawt.providers import claude_login
-from tests.claude_bridge_parts import proxy_runs
+from llm_bawt.service.providers import claude_login
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +44,7 @@ def test_returned_env_is_a_copy():
 
 def _sdk_env(*, use_proxy: bool) -> dict:
     bridge = ClaudeStreamMixin()
-    bridge.proxy = proxy_runs("http://127.0.0.1:9")
+    bridge._proxy_base_url = "http://127.0.0.1:9"
     return bridge._build_sdk_env(
         use_proxy=use_proxy,
         model="openai_chatgpt/gpt-5" if use_proxy else "claude-opus-5-5",

@@ -18,10 +18,9 @@ from uuid import uuid4
 
 from sqlalchemy import bindparam, text
 
-from ..delivery.turn_admission import SIDE_LANE, classify_target
-from ..utils.bot_lock import lock_target
+from ..delivery.turn_admission import SIDE_LANE, classify_target, lock_target
 from ..utils.temporal import iso_utc
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -242,7 +241,7 @@ def fork_binding(binding: dict, backend_name: str, parent: Mapping[str, Any] | N
     binding["lane"] = SIDE_LANE
     if binding.get("thread_resume_id"):
         return
-    from .agent_session_key import resolve_agent_session_key
+    from .routes.sessions import resolve_agent_session_key
 
     key = resolve_agent_session_key(
         metadata_of((parent or {}).get("session_metadata")), backend_name, model,
@@ -338,7 +337,7 @@ def with_side_notice(note: str | None, binding: Mapping[str, Any] | None,
 
 
 def render_side_notice(bot_id: str | None) -> str:
-    from ..prompts.text import prompt_text
+    from ..prompt_text import prompt_text
 
     return prompt_text(SIDE_NOTICE_KEY, bot_id, {})
 
@@ -357,7 +356,7 @@ async def publish_side_ended_by_new(service: Any, bot_id: str, user_id: str, pro
 
 async def publish_side(service: Any, bot_id: str, user_id: str, side: dict | None) -> None:
     """Tell every open window the side chat's current state; best effort."""
-    subscriber = service._redis_subscriber
+    subscriber = getattr(service, "_redis_subscriber", None)
     if subscriber is None:
         return
     try:

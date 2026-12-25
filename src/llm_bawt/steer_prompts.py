@@ -5,7 +5,7 @@ model-facing word of a steer here and sends the results on ``chat.steer``
 (:mod:`agent_bridge.steer_contract`). The bridge only joins these strings.
 
 Each body is a registered prompt resolved per bot at call time, so the user can
-edit it in BawtHub's Prompt Registry (:func:`llm_bawt.prompts.text.prompt_text`
+edit it in BawtHub's Prompt Registry (:func:`llm_bawt.prompt_text.prompt_text`
 covers a blank or broken edit). If even the shipped text can't render, the steer
 fails with :class:`SteerPromptUnavailable` instead of going out unframed.
 
@@ -18,7 +18,7 @@ import logging
 
 from agent_bridge.steer_contract import STEER_ITEMS_SLOT
 
-from .prompts.text import prompt_text
+from .prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 

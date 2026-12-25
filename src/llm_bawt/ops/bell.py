@@ -31,7 +31,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import aliased
 from sqlmodel import Field, SQLModel
 
-from ..utils.commit_wake import notify_in_transaction
+from ..service.commit_wake import notify_in_transaction
 from .models import (JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_RUNNING, JOB_SUCCEEDED,
                      JOB_TERMINAL_STATES, JOB_TIMED_OUT, OpsJob)
 

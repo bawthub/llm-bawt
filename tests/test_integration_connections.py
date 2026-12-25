@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from llm_bawt.integrations.connections import (
     CALLBACK_PATH, KEEP_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore, keep_failure_code,
 )
-from llm_bawt.providers import crypto
+from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import integrations as routes
 from tests.support.stores import settings_store
 

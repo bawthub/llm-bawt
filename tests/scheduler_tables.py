@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from sqlmodel import SQLModel
 
-from llm_bawt.service.scheduled_prompts.management import PromptManagement
-from llm_bawt.service.scheduled_prompts.models import PromptOccurrence, PromptSchedule
+from llm_bawt.service.prompt_schedule_management import PromptManagement
+from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.scheduler import JobRun, ScheduledJob
 
 MODELS = (ScheduledJob, JobRun, PromptSchedule, PromptOccurrence)
@@ -25,5 +25,5 @@ def create_schedule(engine, *, timing, now, owner="owner", bot_id="test", name="
 
     request = CreateSchedule(idempotency_key=uuid4(), bot_id=bot_id, name=name, prompt=prompt,
                              timing=timing, **fields)
-    with patch("llm_bawt.service.scheduled_prompts.management.now_utc", lambda: now):
+    with patch("llm_bawt.service.prompt_schedule_management.now_utc", lambda: now):
         return PromptManagement(engine).create(owner, request, creator_bot_id=creator_bot_id)["id"]

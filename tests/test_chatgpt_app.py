@@ -17,9 +17,9 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from llm_bawt.providers import chatgpt_app_auth as auth
-from llm_bawt.providers import chatgpt_app as connection
-from llm_bawt.providers.base import ConnectionRecord, STATUS_CONNECTED
+from llm_bawt.service.providers import chatgpt_app_auth as auth
+from llm_bawt.service.providers import chatgpt_app as connection
+from llm_bawt.service.providers.base import ConnectionRecord, STATUS_CONNECTED
 from tests.stored_provider_keys import real_credential_store
 
 _REAL_CLIENT = httpx.Client

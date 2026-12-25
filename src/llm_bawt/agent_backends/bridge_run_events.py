@@ -16,7 +16,7 @@ from typing import Any
 from agent_bridge.abort_contract import abort_cause_of
 from agent_bridge.events import AgentEventKind
 
-from .upstream_status import upstream_status_queue_item
+from ..service.upstream_status import upstream_status_queue_item
 
 logger = logging.getLogger(__name__)
 

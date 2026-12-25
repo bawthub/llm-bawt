@@ -44,7 +44,7 @@ def scoped_env(private_app_pg):
     """
     from sqlalchemy import text
     from tests.pg_isolation import require_test_db_config
-    from llm_bawt.memory.client import get_memory_client
+    from llm_bawt.mcp_server.client import get_memory_client
 
     bot = f"_t251_pytest_{uuid.uuid4().hex[:8]}"
     user = "operator"
@@ -170,7 +170,7 @@ class TestScopedContextProofs:
     """Proofs 3 & 4 — context pool scoping through HistoryManager."""
 
     def _history_manager(self, env, *, manager=None, user=None):
-        from llm_bawt.memory.history import HistoryManager
+        from llm_bawt.utils.history import HistoryManager
 
         class _NullClient:  # console shim for file-fallback error paths
             pass
@@ -231,14 +231,14 @@ class TestScopedContextProofs:
         assert "rolling summary husk" in joined
 
     def test_task1774_userless_load_fails_closed_and_warns(self, scoped_env, caplog):
-        from llm_bawt.memory.history import HistoryManager
+        from llm_bawt.utils.history import HistoryManager
 
         e = scoped_env
         hm = HistoryManager(
             client=object(), config=e["config"], db_backend=e["manager"], bot_id=e["bot"],
         )
         hm.messages = ["stale"]
-        with caplog.at_level("WARNING", logger="llm_bawt.memory.history"):
+        with caplog.at_level("WARNING", logger="llm_bawt.utils.history"):
             hm.load_history()
         assert hm.messages == []
         assert any(
@@ -316,7 +316,7 @@ class TestDispatchSetsOverrideFresh:
         """load_history() without session_id must never call the scoped loader."""
         from types import SimpleNamespace
 
-        from llm_bawt.memory.history import HistoryManager
+        from llm_bawt.utils.history import HistoryManager
 
         history = HistoryManager(
             SimpleNamespace(console=None), SimpleNamespace(HISTORY_FILE=""),

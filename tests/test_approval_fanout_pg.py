@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.approvals.models import REQ_DENIED
+from llm_bawt.approval_models import REQ_DENIED
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.notice import NOTIFY, OFF, REPORT, RETRY_BASE_S
 from llm_bawt.delivery.steer_only import STEER_ONLY_KEY
@@ -33,7 +33,7 @@ def fan(ops, monkeypatch):  # noqa: F811
     # The delivery store on the rig's database, beside the approval rows.
     monkeypatch.setattr(inter_bot_delivery, "get_shared_engine", lambda _config: ops.api.rig.engine)
     # Enqueue stamps the target's latest turn (maintenance barrier); the rig has no turn log.
-    from llm_bawt.sessions.turn_log_schema import TurnLog
+    from llm_bawt.service.turn_log_schema import TurnLog
     TurnLog.__table__.create(ops.api.rig.engine, checkfirst=True)
     revisions = alembic_state._script()
     with ops.api.rig.engine.begin() as conn:
@@ -179,7 +179,7 @@ def test_a_card_decided_before_its_notice_ran_withdraws_it(fan):
     request_id = fan.card()
     fan.pump.run_pass()
     [notice] = _notices(fan)
-    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     fan.pump.run_pass()
@@ -194,7 +194,7 @@ def test_a_seen_notice_gets_one_steer_only_follow_up_without_the_reason(fan):
     fan.pump.run_pass()
     [notice] = _notices(fan)
     _deliver(fan, notice["id"])
-    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     fan.pump.run_pass()
@@ -244,7 +244,7 @@ def test_history_marks_notice_rows_and_stubs_them_once_ineligible(fan, monkeypat
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user'), ('m-plain', :b, 's1', 'user')"),
                      {"m": message_id, "b": sanitize_table_name(HOLDER)})
-    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: fan.deliveries.engine)
+    monkeypatch.setattr(assets, "_build_engine", lambda _config: fan.deliveries.engine)
     service = SimpleNamespace(config=None)
     page = [{"id": message_id, "role": "user"}, {"id": "m-plain", "role": "user"}]
 
@@ -265,7 +265,7 @@ def test_a_notice_fenced_at_claim_after_the_decision_gets_no_follow_up(fan):
     request_id = fan.card()
     fan.pump.run_pass()
     [notice] = _notices(fan)
-    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     assert _claim(fan, HOLDER) is None      # fenced before the pump saw the decision
@@ -279,6 +279,7 @@ def test_a_notice_fenced_at_claim_after_the_decision_gets_no_follow_up(fan):
 def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
     from types import SimpleNamespace
 
+    from llm_bawt.media import assets
     from llm_bawt.service.routes.history_approval_notice import hydrate_approver_notices_for_page
 
     request_id = fan.card()
@@ -291,7 +292,7 @@ def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
         conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS sessions (id text, bot_id text, user_id text)")
         conn.execute(sa_text("INSERT INTO sessions VALUES ('s1', :b, :u)"), {"b": HOLDER, "u": USER})
         conn.execute(sa_text("INSERT INTO messages VALUES (:m, :b, 's1', 'user')"), {"m": message_id, "b": sanitize_table_name(HOLDER)})
-    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: fan.deliveries.engine)
+    monkeypatch.setattr(assets, "_build_engine", lambda _config: fan.deliveries.engine)
 
     [card] = hydrate_approver_notices_for_page(
         SimpleNamespace(config=None), HOLDER, [{"id": message_id, "role": "user"}], USER).values()
@@ -301,7 +302,7 @@ def test_history_never_carries_the_resolver_reason(fan, monkeypatch):
 
 def _requeued(ctx, bot):
     """TASK-2142: an app restart requeued the notice before its run started."""
-    from llm_bawt.sessions.tool_call_store import ToolCallRecord
+    from llm_bawt.service.tool_call_store import ToolCallRecord
     ToolCallRecord.__table__.create(ctx.deliveries.engine, checkfirst=True)  # the settle checks tool rows
     claimed = _claim(ctx, bot)
     assert claimed is not None
@@ -327,7 +328,7 @@ def test_a_requeued_notice_withdrawn_ends_its_unstarted_turn(fan, withdrawn_by, 
     fan.pump.run_pass()
     claimed = _requeued(fan, HOLDER)
     assert _turn(fan, claimed.turn_id).status == "reserved"
-    fan.store.requests.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
+    fan.store.resolve_request(request_id, status=REQ_DENIED, resolved_by="fixture-person",
                               message="person reason", continuation_owner="server")
 
     if withdrawn_by == "claim_fence":

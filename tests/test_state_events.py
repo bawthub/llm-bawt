@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 from llm_bawt.service import state_events
 from llm_bawt.service.state_events import StateWatcher, state_changed_event
-from tests.service_stub import ServiceStub
 
 
 class _Subscriber:
@@ -23,7 +22,7 @@ class _Subscriber:
 
 
 def _watcher(readings, subscriber):
-    service = ServiceStub(_redis_subscriber=subscriber)
+    service = SimpleNamespace(_redis_subscriber=subscriber)
     watcher = StateWatcher(service, engine=None)
     seq = iter(readings)
     watcher._read = lambda: next(seq)
@@ -88,7 +87,7 @@ def test_failed_read_keeps_the_baseline():
             raise value
         return value
 
-    watcher = StateWatcher(ServiceStub(_redis_subscriber=sub), engine=None)
+    watcher = StateWatcher(SimpleNamespace(_redis_subscriber=sub), engine=None)
     watcher._read = read
 
     async def main():
@@ -105,7 +104,7 @@ def test_run_coalesces_a_burst_of_wakes_into_one_pass():
 
     async def main():
         hub = state_events.commit_wake.WakeHub()
-        service = ServiceStub(_redis_subscriber=sub, _commit_wake_hub=hub)
+        service = SimpleNamespace(_redis_subscriber=sub, _commit_wake_hub=hub)
         watcher = StateWatcher(service, engine=None, min_interval=0.2)
         watcher._read = lambda: dict(state)
         task = asyncio.create_task(watcher.run())
@@ -132,7 +131,9 @@ def test_run_coalesces_a_burst_of_wakes_into_one_pass():
 
 
 def test_helpers_are_noops_without_a_watcher():
-    state_events.mark(ServiceStub(), "media")
+    service = SimpleNamespace()
+    state_events.mark(service, "media")
+    state_events.mark(None, "media")
 
 
 class _BotSubscriber(_Subscriber):
@@ -153,7 +154,7 @@ def test_fanout_rows_publish_deliveries_and_other_rows_do_not(monkeypatch):
 
     monkeypatch.setattr(inter_bot_delivery_events, "lifecycle_event", lifecycle)
     sub = _BotSubscriber()
-    me = SimpleNamespace(service=ServiceStub(_redis_subscriber=sub, config=SimpleNamespace(DEFAULT_USER="u")),
+    me = SimpleNamespace(service=SimpleNamespace(_redis_subscriber=sub, config=SimpleNamespace(DEFAULT_USER="u")),
                          store=SimpleNamespace(engine=None))
 
     def row(author, metadata):
@@ -247,7 +248,7 @@ def test_unreadable_or_oversized_live_rows_go_out_as_a_reload_hint(monkeypatch):
 
     monkeypatch.setattr(state_events, "_read_live_jobs", boom)
     sub = _Subscriber()
-    assert asyncio.run(state_events.publish_live_jobs(ServiceStub(_redis_subscriber=sub)))
+    assert asyncio.run(state_events.publish_live_jobs(SimpleNamespace(_redis_subscriber=sub)))
     assert sub.events[0]["jobs"] is None
     many = [{"id": str(i)} for i in range(state_events.MAX_LIVE_JOBS_IN_EVENT + 1)]
     assert state_events.live_jobs_event(many, 1)["jobs"] is None

@@ -22,8 +22,8 @@ from ..memory.heard_cut import PENDING_CUTS
 from .logging import get_service_logger
 from .model_failure import is_self_hosted, turn_route
 from .session_lifecycle.auto_new import stamp_auto_new
-from .turn_stream_context import TurnStreamContext, _TEXT_DELTA_FLUSH_CHARS
-from ..agent_backends.upstream_status import TurnCompactions, upstream_status_sse_payload
+from .turn_stream_context import _TEXT_DELTA_FLUSH_CHARS, TurnStreamContext
+from .upstream_status import TurnCompactions, upstream_status_sse_payload
 
 # Same logger name as the worker the code came from, so log filters and
 # operators' searches keep matching.

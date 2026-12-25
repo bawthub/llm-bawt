@@ -21,7 +21,6 @@ from llm_bawt.service.leader_side_pumps import CONTROL_RECHECK_CAP_SECONDS, Lead
 from llm_bawt.delivery.system_gate_admission import ControlGrantRefused, ControlTarget
 from llm_bawt.steer_capabilities import ALL_STEER_CAPS, LEGACY_STEER_CAPS, NEXT
 from tests.steer_session_fixture import steer_store_factory  # noqa: F401
-from tests.service_stub import ServiceStub
 
 GRANT = DeliveryControlGrant(bot_id="bot", turn_id="turn", delivery_id="d1", claim_token="tok")
 PINNED = ControlTarget(request_id="req-pinned", backend="claude-code", session_key="sess-pinned",
@@ -34,11 +33,11 @@ def _service(steer_store_factory):
                            agent_request_id="req-current", trigger_message_id="trigger")
     store = steer_store_factory(turn)
     engine = store.engine
-    return ServiceStub(_turn_log_store=store, config=None, get_memory_client=lambda *_a: None), engine
+    return SimpleNamespace(_turn_log_store=store, config=None, get_memory_client=lambda *_a: None), engine
 
 
 def _request(**overrides):
-    from llm_bawt.service.steer_turn import ChatSteerRequest
+    from llm_bawt.service.routes.chat import ChatSteerRequest
 
     return ChatSteerRequest(**{"turn_id": "turn", "bot_id": "bot", "user_id": "user",
                                "message_id": str(uuid.uuid4()), "message": "please stop", **overrides})
@@ -65,7 +64,7 @@ def bridge(monkeypatch):
 
 
 def test_a_control_steer_addresses_only_the_pinned_run(monkeypatch, bridge, steer_store_factory):
-    from llm_bawt.service.steer_turn import steer_active_turn
+    from llm_bawt.service.routes.chat import steer_active_turn
 
     asked = []
 
@@ -86,7 +85,7 @@ def test_a_control_steer_addresses_only_the_pinned_run(monkeypatch, bridge, stee
 
 
 def test_a_control_steer_to_a_pinned_run_on_another_backend_is_refused(monkeypatch, bridge, steer_store_factory):
-    from llm_bawt.service.steer_turn import steer_active_turn
+    from llm_bawt.service.routes.chat import steer_active_turn
 
     monkeypatch.setattr(gates, "check_steer", lambda *_a, **_k: ControlTarget("req", "codex", "sess"))
     service, _ = _service(steer_store_factory)
@@ -99,7 +98,7 @@ def test_a_control_steer_to_a_pinned_run_on_another_backend_is_refused(monkeypat
 def test_a_control_steer_follows_the_pinned_caps_not_the_backend_name(monkeypatch, bridge, steer_store_factory):
     """TASK-1243: a run pinned with ``next`` steers on any backend; one pinned
     without it is refused even on claude-code."""
-    from llm_bawt.service.steer_turn import steer_active_turn
+    from llm_bawt.service.routes.chat import steer_active_turn
 
     service, _ = _service(steer_store_factory)
     capable = ControlTarget("req", "codex", "sess", steer_caps=frozenset({NEXT}))
@@ -116,7 +115,7 @@ def test_a_control_steer_follows_the_pinned_caps_not_the_backend_name(monkeypatc
 
 
 def test_a_control_steer_needs_its_dedupe_id(monkeypatch, bridge, steer_store_factory):
-    from llm_bawt.service.steer_turn import steer_active_turn
+    from llm_bawt.service.routes.chat import steer_active_turn
 
     monkeypatch.setattr(gates, "check_steer", lambda *_a, **_k: pytest.fail("refused before the gate"))
     service, _ = _service(steer_store_factory)
@@ -126,7 +125,7 @@ def test_a_control_steer_needs_its_dedupe_id(monkeypatch, bridge, steer_store_fa
 
 
 def test_a_refused_grant_never_reaches_the_bridge(monkeypatch, bridge, steer_store_factory):
-    from llm_bawt.service.steer_turn import steer_active_turn
+    from llm_bawt.service.routes.chat import steer_active_turn
 
     def check(*_a, grant=None, **_k):
         raise ControlGrantRefused(grant)
@@ -255,7 +254,7 @@ class Producer:
 
 def _pumps(producer):
     dispatcher = Dispatcher()
-    pumps = LeaderSidePumps(ServiceStub(dispatcher=dispatcher), SimpleNamespace(engine=None),
+    pumps = LeaderSidePumps(SimpleNamespace(_inter_bot_dispatcher=dispatcher), SimpleNamespace(engine=None),
                             quiesce_control=producer)
     return pumps, dispatcher
 

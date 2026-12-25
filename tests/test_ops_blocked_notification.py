@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import create_engine
 from sqlmodel import SQLModel
 
-from llm_bawt.prompts import registry as registry
+from llm_bawt import prompt_registry as registry
 from llm_bawt.service import ops_blocked_notification as notice
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def delivered_message():
         store=SimpleNamespace(enqueue=Mock(return_value=(object(), False))),
         announce_admitted=Mock(),
     )
-    notice.OpsBlockedNotifier(SimpleNamespace(dispatcher=dispatcher)).notify(
+    notice.OpsBlockedNotifier(SimpleNamespace(_inter_bot_dispatcher=dispatcher)).notify(
         SimpleNamespace(id="approval-1", bot_id="fixture-bot", user_id="fixture-user"),
         {"job_id": "job-1", "operation": "fixture.op", "state": "queued",
          "error_text": "missing prerequisite"},

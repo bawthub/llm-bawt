@@ -8,7 +8,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.service.routes import chat
-from tests.service_stub import ServiceStub
 
 
 @pytest.mark.parametrize("path", ["delivery", "direct", "voice"])
@@ -40,9 +39,9 @@ def test_exact_persisted_animation_reaches_negotiated_completion(monkeypatch, pa
         yield f"data: {json.dumps(receipt)}\n\n"
         raise AssertionError("must discard internal receipt trailer without replay")
 
-    service = ServiceStub(
+    service = SimpleNamespace(
         config=SimpleNamespace(), chat_completion_stream=stream, _turn_log_store=turns,
-        dispatcher=SimpleNamespace(store=deliveries),
+        _inter_bot_dispatcher=SimpleNamespace(store=deliveries),
     )
     monkeypatch.setattr(chat, "get_service", lambda: service)
     monkeypatch.setattr(chat, "_reject_unknown_bot", lambda *a: None)

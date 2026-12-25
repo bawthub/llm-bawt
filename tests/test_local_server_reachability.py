@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service.ollama import routes as ollama_routes
-from llm_bawt.providers import llama_server, ollama
+from llm_bawt.service import ollama_routes
+from llm_bawt.service.providers import llama_server, ollama
 
 ROOT = "http://box:1234"
 

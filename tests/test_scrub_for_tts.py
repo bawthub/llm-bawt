@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.utils.speech_text import StreamingTTSScrubber, scrub_for_tts, should_scrub_for_tts
+from llm_bawt.bots import StreamingTTSScrubber, scrub_for_tts, should_scrub_for_tts
 
 
 def test_tts_scrubbing_is_independent_of_prompt_style_and_voice_selection():

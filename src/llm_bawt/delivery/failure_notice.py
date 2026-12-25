@@ -143,7 +143,7 @@ class FailureNoticePump(NoticePump):
             """), {**_PARAMS, "limit": _SETTLE_BATCH}).rowcount
 
     def _decide(self, candidate) -> DeliveryRecord | bool:
-        from ..utils.bot_lock import lock_target
+        from .turn_admission import lock_target
 
         with self.store.engine.begin() as conn:
             for bot in sorted({candidate["sender_bot_id"], candidate["target_bot_id"]}):
@@ -178,7 +178,7 @@ class FailureNoticePump(NoticePump):
                 self._stamp(conn, row["id"], "restart_retried")
                 return True
             variables["existing_retry_delivery_id"] = existing_retry["id"] if existing_retry else "none"
-            from ..prompts.text import prompt_text
+            from ..prompt_text import prompt_text
 
             message = prompt_text(PROMPT_KEY, origin.bot_id, variables)
             notice, _ = send_system_notice(

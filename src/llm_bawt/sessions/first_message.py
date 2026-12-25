@@ -77,7 +77,7 @@ def first_message_lateral(messages_table: str, session_alias: str = "s", alias: 
     Exposes ``{alias}_id``, ``{alias}_text``, ``{alias}_author_type``,
     ``{alias}_author_id`` and ``{alias}_schedule_id``. A schedule origin comes
     only from the trusted occurrence -> delivery -> message join (the same
-    rule as ``service/history_scheduler.py``), never from session metadata.
+    rule as ``routes/history_scheduler.py``), never from session metadata.
     """
     s = session_alias
     return f"""

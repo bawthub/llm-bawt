@@ -24,7 +24,7 @@ from typing import Any, Mapping, Sequence
 from sqlalchemy import Column, DateTime, Text, update
 from sqlmodel import Field, Session, SQLModel, select
 
-from ..utils.commit_wake import notify_in_transaction
+from ..service.commit_wake import notify_in_transaction
 from .store import _OP_WRITABLE
 
 PENDING, APPROVED, REJECTED, STALE = "pending", "approved", "rejected", "stale"

@@ -19,7 +19,7 @@ SETTLED_RUN_STREAM_TTL_S = 900
 
 async def shorten_settled_runs(service: Any, request_ids: Iterable[str]) -> None:
     """Cap settled run streams at 15 minutes; never raises into the settle path."""
-    subscriber = service._redis_subscriber
+    subscriber = getattr(service, "_redis_subscriber", None)
     ids = list(request_ids)
     if subscriber is None or not ids:
         return

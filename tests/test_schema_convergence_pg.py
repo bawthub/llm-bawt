@@ -22,7 +22,7 @@ pytestmark = pytest.mark.integration
 def schema_db(private_pg, monkeypatch):
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.sessions.chat_pending_questions import PendingQuestionStore
+    from llm_bawt.service.chat_pending_questions import PendingQuestionStore
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils import db
     from llm_bawt.utils.alembic_state import upgrade_on_startup
@@ -118,7 +118,7 @@ def test_fresh_foreign_keys_and_delete_paths(schema_db):
                 VALUES ('schema_proof', :id, 'user', 'synthetic', 1.0, :session)
             """), {"id": message_id if value else str(uuid.uuid4()), "session": value})
         conn.execute(text("UPDATE sessions SET status='archived' WHERE id=:id"), {"id": session_id})
-        from llm_bawt.sessions.turn_log_schema import TurnLog
+        from llm_bawt.service.turn_log_schema import TurnLog
         conn.execute(TurnLog.__table__.insert().values(
             id=turn_id, created_at=datetime.now(timezone.utc),
         ))

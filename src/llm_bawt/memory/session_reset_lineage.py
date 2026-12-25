@@ -40,7 +40,7 @@ class SessionResetLineage:
         with (nullcontext(connection) if connection is not None else engine.begin()) as conn:
             postgres = conn.dialect.name == "postgresql"
             if postgres:
-                from ..utils.bot_lock import lock_target
+                from ..delivery.turn_admission import lock_target
 
                 lock_target(conn, bot_id)
                 conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:bot), hashtext(:user))"),

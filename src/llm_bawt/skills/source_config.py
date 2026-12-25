@@ -34,8 +34,8 @@ def store_from_env() -> SourceStore:
 
 def _github_token(config):
     def token_for(spec: GitSpec) -> str | None:
-        from ..providers.github import GitHubAdapter, GitHubNotConnectedError
-        from ..providers.registry import get_adapter
+        from ..service.providers.github import GitHubAdapter, GitHubNotConnectedError
+        from ..service.providers.registry import get_adapter
 
         adapter = get_adapter(config, "github")
         if not isinstance(adapter, GitHubAdapter):

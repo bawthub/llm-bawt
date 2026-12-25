@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from llm_bawt.approvals.models import REQ_DENIED, ToolApprovalRequest
+from llm_bawt.approval_models import REQ_DENIED, ToolApprovalRequest
 from llm_bawt.bawthub_auth import TokenCheck
 from llm_bawt.ops.operator_run import OPERATOR_BACKEND, dispatch_operator_run
 from llm_bawt.ops.release_view import release_run
@@ -44,7 +44,7 @@ def rig():
 def test_manual_run_has_one_audited_authority_and_one_verified_deploy(rig):
     parent = rig.run()
     job = rig.store.get_job(parent["id"])
-    approval = rig.approvals.requests.get_request(job.approval_request_id)
+    approval = rig.approvals.get_request(job.approval_request_id)
     snapshot = json.loads(job.invocation_snapshot_json)
     assert snapshot["release_source"]["expected_sha"] == BASE
     assert snapshot["release_source"]["expected_current_image_id"] == OLD
@@ -128,7 +128,7 @@ def test_existing_denied_intent_is_not_reinterpreted(rig, monkeypatch):
     monkeypatch.setattr(rig.ops, "dispatch_job", lambda **_kw: (_ for _ in ()).throw(RuntimeError("crash")))
     with pytest.raises(RuntimeError):
         rig.run()
-    row = rig.approvals.requests.list_requests()[0]
+    row = rig.approvals.list_requests()[0]
     with Session(rig.store.engine) as session:
         current = session.get(ToolApprovalRequest, row.id)
         current.status = REQ_DENIED
@@ -193,7 +193,7 @@ def test_manual_run_preserves_approval_card_only_preparation_fence(rig, monkeypa
     with pytest.raises(OpsDispatchError) as error:
         rig.run()
     assert error.value.code == "approval_required"
-    assert rig.approvals.requests.list_requests() == [] and rig.docker.builds == []
+    assert rig.approvals.list_requests() == [] and rig.docker.builds == []
 
 
 @pytest.mark.parametrize("slug", ["bawthub.stop-moshi-tts", "bawthub.start-moshi-stt", "bawthub.restart-tts"])
@@ -204,7 +204,7 @@ def test_manual_run_records_no_doomed_gpu_handoff_run(rig, slug):
         dispatch_operator_run(rig.ops, rig.approvals, user_id=USER, operation=slug, args={},
                               idempotency_key="fixture-moshi")
     assert error.value.code == "gpu_handoff_required"
-    assert rig.approvals.requests.list_requests() == [] and rig.store.list_jobs() == []
+    assert rig.approvals.list_requests() == [] and rig.store.list_jobs() == []
 
 
 def test_legacy_http_cannot_assert_new_operator_authority(client, rig):

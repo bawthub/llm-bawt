@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
 
-from ..sessions.turn_log_schema import TurnLog
+from .turn_log_schema import TurnLog
 from ..statuses import TURN_ENDED, TURN_FAILED, TURN_STOPPED, TURN_UNSUCCESSFUL
 
 logger = logging.getLogger(__name__)
@@ -100,8 +100,8 @@ def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
     (the Tasks timeline) merge it from the event instead of re-reading
     /turn-logs. Same fields and derivations as the list route."""
     from sqlalchemy import func
-    from .turn_response_tail import response_tail as _response_tail
-    from ..sessions.tool_call_store import ToolCallRecord
+    from .routes.turn_logs import _response_tail
+    from .tool_call_store import ToolCallRecord
     from .trigger_authors import trigger_authors
     tool_calls: int | None = None
     try:
@@ -260,7 +260,7 @@ class TurnTerminalProtocol:
         """
         if not session_id or session_id != session_id.strip() or len(session_id) > 36:
             raise ValueError("history binding requires a canonical session ID")
-        from ..utils.bot_lock import lock_target
+        from ..delivery.turn_admission import lock_target
 
         with Session(self.engine) as session:
             bot_id = session.exec(select(TurnLog.bot_id).where(TurnLog.id == lease.turn_id)).first()

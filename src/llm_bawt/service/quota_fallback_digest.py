@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..statuses import TURN_SUCCEEDED, TURN_UNSUCCESSFUL
 
 log = logging.getLogger(__name__)
@@ -51,9 +51,10 @@ def render_digests(digests: list[dict]) -> str:
 
 def _fallback_of(ctx) -> str | None:
     delivery_id = getattr(getattr(ctx, "request", None), "inter_bot_delivery_id", None)
-    if not delivery_id:
+    dispatcher = getattr(ctx.svc, "_inter_bot_dispatcher", None)
+    if not delivery_id or dispatcher is None:
         return None
-    record = ctx.svc.dispatcher.store.get(delivery_id)
+    record = dispatcher.store.get(delivery_id)
     failed = (getattr(record, "metadata", None) or {}).get(METADATA_KEY) if record else None
     return str(failed) if failed else None
 

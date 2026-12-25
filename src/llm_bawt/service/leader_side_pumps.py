@@ -146,7 +146,9 @@ class LeaderSidePumps:
         except Exception:
             logger.exception("Quiesce control producer pass failed")
             return
-        dispatcher = self.service.dispatcher
+        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
+        if dispatcher is None:
+            return
         if result.enqueued:
             dispatcher.wake()
         if result.retry_in is not None:
@@ -180,8 +182,9 @@ class LeaderSidePumps:
         notices = (await asyncio.to_thread(pump.run_pass)).notified
         for notice in notices:
             await emit(notice)
-        if notices:
-            self.service.dispatcher.wake()  # claim the new notices now, not on the next interval
+        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
+        if notices and dispatcher is not None:
+            dispatcher.wake()  # claim the new notices now, not on the next interval
 
     async def _settle_session_receipts(self, emit: Emit) -> None:
         from .session_lifecycle.outbox import NewSessionOutbox
@@ -192,7 +195,7 @@ class LeaderSidePumps:
             await emit(delivery)
         if self._new_session_outbox is None:
             self._new_session_outbox = NewSessionOutbox(engine)
-        await self._new_session_outbox.drain(self.service._redis_subscriber)
+        await self._new_session_outbox.drain(getattr(self.service, "_redis_subscriber", None))
 
     def running_tasks(self) -> list[asyncio.Task]:
         """Tasks the dispatcher cancels with its own workers on stop."""

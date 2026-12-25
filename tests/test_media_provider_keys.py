@@ -10,7 +10,7 @@ import pytest
 from llm_bawt.media.clients import grok_media, openai_images
 from llm_bawt.media import availability
 from llm_bawt.media.clients.local_video import LocalVideoClient
-from llm_bawt.providers import api_key
+from llm_bawt.service.providers import api_key
 from llm_bawt.service.routes import media
 
 REACHABLE = LocalVideoClient.reachable  # the real check; the fixture below replaces it
@@ -139,7 +139,7 @@ def test_setup_check_failure_keeps_the_tool_listed(monkeypatch):
 
 def test_store_outage_keeps_image_generation_on(monkeypatch):
     """A failed key lookup is not a missing key: the tool stays listed, no false reason."""
-    from llm_bawt.providers.connection_secrets import ConnectionUnavailable
+    from llm_bawt.service.connection_secrets import ConnectionUnavailable
 
     def down(*_a, **_k):
         raise ConnectionUnavailable("store_unavailable")
@@ -150,7 +150,7 @@ def test_store_outage_keeps_image_generation_on(monkeypatch):
 
 
 def test_disconnected_key_counts_as_missing(monkeypatch):
-    from llm_bawt.providers.connection_secrets import ConnectionUnavailable
+    from llm_bawt.service.connection_secrets import ConnectionUnavailable
 
     def disconnected(*_a, **_k):
         raise ConnectionUnavailable("not_connected")

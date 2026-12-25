@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from llm_bawt.service.changed_files.store import FileContent, TurnChangedFile
-from llm_bawt.service.schemas.workspace_provenance import WorkspaceProvenanceRequest
+from llm_bawt.service.changed_files_store import FileContent, TurnChangedFile
+from llm_bawt.service.schemas_workspace_provenance import WorkspaceProvenanceRequest
 from llm_bawt.service.workspace_provenance import (
     CurrentWorkspaceFile,
     LineChange,

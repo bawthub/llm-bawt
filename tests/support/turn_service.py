@@ -9,7 +9,6 @@ import pytest
 from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_execution import turn_executions
-from tests.service_stub import dispatcher_stub, new_session_record
 from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 
 
@@ -19,7 +18,6 @@ def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundServic
     Everything between the request and the client is the real turn path.
     """
     service = BackgroundService.__new__(BackgroundService)
-    service.dispatcher = dispatcher_stub(new_session_record())
     service.config = SimpleNamespace(DEFAULT_BOT="nova", DEFAULT_USER="operator")
     service._redis_subscriber = SimpleNamespace(publish_tool_event=AsyncMock())
     service._resolve_request_model = Mock(return_value=("test-model", []))
@@ -106,7 +104,7 @@ def _isolate(monkeypatch):
         if getattr(req, "inter_bot_delivery_id", None) == "delivery-test" else claim(svc, req)
     ))
     monkeypatch.setattr(
-        "llm_bawt.service.history_seed.maybe_build_session_seed",
+        "llm_bawt.service.routes.history.maybe_build_session_seed",
         lambda *_a, **_k: None,
     )
     minted: list[dict] = []

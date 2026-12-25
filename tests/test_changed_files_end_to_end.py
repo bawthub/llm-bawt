@@ -7,13 +7,13 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from agent_bridge.changed_files import ToolChangedFileCapture
-from llm_bawt.service.changed_files.summary import _net_zero_chain, turn_summary
-from llm_bawt.service.changed_files.store import (
+from llm_bawt.service.changed_files_store import (
     TurnChangedFile,
     TurnDiffPayloadRecord,
+    _net_zero_chain,
     reset_diff_blob_backend,
 )
-from llm_bawt.service.changed_files.identity import WorkspaceIdentityResolver
+from llm_bawt.service.changed_file_identity import WorkspaceIdentityResolver
 from llm_bawt.service.tool_changed_files import ToolChangedFilesCoordinator
 from llm_bawt.sessions.persistence import EphemeralSink, bind_turn
 
@@ -132,8 +132,8 @@ def test_overlapping_turns_keep_only_their_declared_files(tmp_path: Path, coordi
             "file": finished[2],
         }) is not None
 
-    assert [f["path"] for f in turn_summary(coordinator.store, "turn-a")["files"]] == [str(a)]
-    assert [f["path"] for f in turn_summary(coordinator.store, "turn-b")["files"]] == [str(b)]
+    assert [f["path"] for f in coordinator.store.summary_for_turn("turn-a")["files"]] == [str(a)]
+    assert [f["path"] for f in coordinator.store.summary_for_turn("turn-b")["files"]] == [str(b)]
 
 
 def test_a_private_turn_saves_nothing_of_the_files_it_edits(tmp_path: Path, coordinator):

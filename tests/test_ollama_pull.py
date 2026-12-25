@@ -8,8 +8,8 @@ import json
 import httpx
 import pytest
 
-from llm_bawt.service.ollama.library import download_size
-from llm_bawt.service.ollama.pull import OllamaPullError, OllamaPullFailed, model_name, plain_error, pull_lines
+from llm_bawt.service.ollama_library import download_size
+from llm_bawt.service.ollama_pull import OllamaPullError, OllamaPullFailed, model_name, plain_error, pull_lines
 
 
 def _run(handler) -> list[dict]:
@@ -91,7 +91,7 @@ class _Cfg:
 
 
 def _patch_rows(monkeypatch, rows, key="secret"):
-    from llm_bawt.providers import ollama
+    from llm_bawt.service.providers import ollama
 
     monkeypatch.setattr(ollama, "_stored_path_url", lambda config: None)
     monkeypatch.setattr(ollama, "_access_row", lambda config, k: rows.get(k))

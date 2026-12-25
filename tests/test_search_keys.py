@@ -17,11 +17,11 @@ from llm_bawt.integrations.newsapi.client import NewsAPIClient
 from llm_bawt.search import credentials
 from llm_bawt.search.base import SearchProvider
 from llm_bawt.search.credentials import resolve_key, search_key
-from llm_bawt.providers.connection_secrets import ConnectionUnavailable
-from llm_bawt.providers import search_keys
-from llm_bawt.providers.base import ConnectionRecord
-from llm_bawt.providers.registry import _ADAPTER_CLASSES
-from llm_bawt.providers.search_keys import (
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.service.providers import search_keys
+from llm_bawt.service.providers.base import ConnectionRecord
+from llm_bawt.service.providers.registry import _ADAPTER_CLASSES
+from llm_bawt.service.providers.search_keys import (
     SEARCH_KEY_ADAPTERS,
     BraveSearchKeyAdapter,
     NewsApiKeyAdapter,
@@ -66,7 +66,7 @@ def test_each_search_key_is_a_registered_tool_credential(real_store, cls):
 
 
 def test_brave_setup_link_points_at_the_key_dashboard():
-    from llm_bawt.providers.search_keys import BraveSearchKeyAdapter
+    from llm_bawt.service.providers.search_keys import BraveSearchKeyAdapter
 
     assert BraveSearchKeyAdapter.setup_url == "https://api-dashboard.search.brave.com/app/keys"
     url, _ = BraveSearchKeyAdapter._probe_request("k")

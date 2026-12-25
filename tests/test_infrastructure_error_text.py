@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service.health import checks as health_checks
+from llm_bawt.service import health_checks
 from llm_bawt.service.chat_response_adapter import completion_stream
 from llm_bawt.service.openai_stream import ChunkFormat
 from llm_bawt.service.http_errors import (
@@ -27,7 +27,7 @@ from llm_bawt.service.http_errors import (
     names_infrastructure,
     safe_error_text,
 )
-from llm_bawt.utils.background_loops import LoopHealth
+from llm_bawt.service.runtime_health import LoopHealth
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.delivery.turn_admission import AdmissionUnavailable
 

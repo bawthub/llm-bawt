@@ -193,7 +193,7 @@ async def _wait(seconds: float) -> None:
 
 
 async def _publish(service: Any, owner: str | None, asset_id: str, caption: str) -> None:
-    subscriber = service._redis_subscriber
+    subscriber = getattr(service, "_redis_subscriber", None)
     if subscriber is None or not owner:
         return
     try:
@@ -258,7 +258,7 @@ async def run_captioner(service: Any) -> str:
     global _wake_event, _loop
     if os.environ.get("LLM_BAWT_CAPTIONER_DISABLED") == "1":
         return "switched off by LLM_BAWT_CAPTIONER_DISABLED"
-    from ..utils.background_loops import this_loop
+    from ..service.runtime_health import this_loop
     from .store import get_media_store
 
     _loop = asyncio.get_running_loop()

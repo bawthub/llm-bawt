@@ -9,7 +9,7 @@ These share one command (``python -m claude_code_bridge.skill_hooks <name>``):
   the system prompt is sent again on every turn.
 
 :func:`command_gates` runs inside the bridge's own PreToolUse hook
-(``tool_hooks``). :func:`git_gate` denies a mutating git command until a
+(``approval_ops``). :func:`git_gate` denies a mutating git command until a
 git-relevant skill is in context: loaded with the Skill tool this session, or
 injected into this turn's system prompt.
 

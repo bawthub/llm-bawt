@@ -34,12 +34,10 @@ from llm_bawt.service import (
     voice_step,
 )
 from llm_bawt.service.inter_bot_delivery_events import delivery_event
-from llm_bawt.service import history_scheduler
-from llm_bawt.service.routes import agent_context, history_approval_notice, sessions
+from llm_bawt.service.routes import agent_context, history_approval_notice, history_scheduler, sessions
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import mint_task_turn_context
-from tests.service_stub import ServiceStub
 from llm_bawt.utils.config import Config
 
 UNSET = SimpleNamespace(DEFAULT_USER=None)
@@ -71,7 +69,7 @@ def owner(monkeypatch):
 @pytest.fixture
 def sam_turn(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_SECRET_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr("llm_bawt.providers.crypto._fernet", None)
+    monkeypatch.setattr("llm_bawt.service.providers.crypto._fernet", None)
     token = set_current_task_turn_capability(mint_task_turn_context(
         session_id=str(uuid.uuid4()), turn_id=f"turn-{uuid.uuid4().hex}", trigger_message_id=str(uuid.uuid4()),
         bot_id="helper", user_id="sam"))
@@ -148,7 +146,7 @@ def engine():
 
 
 def _boot(engine, monkeypatch):
-    """Start once and return the profile job."""
+    """init_default_jobs up to and including the profile job."""
     class Settings:
         def __init__(self, **_kwargs):
             pass
@@ -156,10 +154,19 @@ def _boot(engine, monkeypatch):
         def resolve(self, key, fallback=None):
             return fallback
 
+    class Stop(Exception):
+        pass
+
+    def stop(*_args):
+        raise Stop
+
     monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", Settings)
-    config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
-                             THREADS_AUTO_ARCHIVE_DAYS=30)
-    scheduler.init_default_jobs(engine, config)
+    monkeypatch.setattr(scheduler, "_ensure_wildcard_job", stop)
+    config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60)
+    try:
+        scheduler.init_default_jobs(engine, config)
+    except Stop:
+        pass
     with Session(engine) as session:
         return session.exec(select(ScheduledJob).where(
             ScheduledJob.job_type == JobType.PROFILE_MAINTENANCE)).one()
@@ -237,7 +244,7 @@ def test_context_tools_and_self_model_fall_back_to_the_owner(owner, requests):
 
 
 def test_routes_without_a_user_resolve_the_owner(owner, monkeypatch):
-    service = ServiceStub(config=UNSET)
+    service = SimpleNamespace(config=UNSET)
     monkeypatch.setattr(sessions, "get_service", lambda: service)
     assert sessions._resolve_user(None) == "casey"
     assert sessions._resolve_user("sam") == "sam"
@@ -253,7 +260,7 @@ def test_routes_without_a_user_resolve_the_owner(owner, monkeypatch):
 
 def test_the_bridge_down_alert_names_the_owner(owner, monkeypatch):
     push = AsyncMock(return_value={"result": "sent"})
-    monkeypatch.setattr("llm_bawt.houses.fallback.push_system_notice", push)
+    monkeypatch.setattr("llm_bawt.house_fallback.push_system_notice", push)
 
     class Once:
         def __init__(self, _probe, send, **_kwargs):
@@ -294,7 +301,7 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
     monkeypatch.setattr(AuthorReference, "user", author)
     monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_a: None)
     monkeypatch.setattr(chat_streaming, "continuation_author", lambda _request: None)
-    service = ServiceStub(config=UNSET, _default_bot="helper")
+    service = SimpleNamespace(config=UNSET, _default_bot="helper")
 
     with pytest.raises(_Seen):
         asyncio.run(chat_streaming.ChatStreamingMixin._start_turn(
@@ -306,8 +313,8 @@ def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, 
                          [(None, None, "casey"), (None, "sam", "sam"), ("riley", "sam", "riley")])
 def test_a_reply_is_awaited_for_the_same_user(owner, monkeypatch, receipt_user, named, expected):
     receipt = {"delivery_id": "d1", "user_message_id": "u1", "user_id": receipt_user}
-    service = ServiceStub(config=UNSET, _default_bot="helper", _turn_log_store=None,
-                              dispatcher=SimpleNamespace(store=object()))
+    service = SimpleNamespace(config=UNSET, _default_bot="helper", _turn_log_store=None,
+                              _inter_bot_dispatcher=SimpleNamespace(store=object()))
     wait = AsyncMock(return_value={})
     monkeypatch.setattr(chat_response_adapter, "wait_for_receipt_reply", wait)
     resolve = MagicMock(return_value=None)
@@ -334,7 +341,7 @@ def test_a_voice_step_listens_on_the_same_users_stream(owner, named, expected):
         return
         yield
 
-    service = ServiceStub(config=UNSET, _default_bot="helper", chat_completion_stream=nothing,
+    service = SimpleNamespace(config=UNSET, _default_bot="helper", chat_completion_stream=nothing,
                               _redis_subscriber=SimpleNamespace(ui_stream=ui_stream))
 
     async def run():
@@ -370,7 +377,6 @@ def test_history_badges_are_read_for_the_named_user_or_the_owner(owner, monkeypa
     engine = MagicMock()
     execute = engine.connect.return_value.__enter__.return_value.execute
     execute.return_value.mappings.return_value.all.return_value = []
-    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: engine)
-    monkeypatch.setattr(history_scheduler, "get_shared_engine", lambda _config: engine)
-    assert hydrate(ServiceStub(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
+    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: engine)
+    assert hydrate(SimpleNamespace(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
     assert execute.call_args.args[1]["owner"] == expected

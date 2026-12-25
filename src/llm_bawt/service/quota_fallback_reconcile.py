@@ -57,8 +57,8 @@ class QuotaFallbackReconcile:
 
     def run_pass(self) -> tuple[int, int]:
         """(follow-ups admitted, digests written); each row is best effort."""
-        store = self.service._turn_log_store
-        dispatcher = self.service.dispatcher
+        store = getattr(self.service, "_turn_log_store", None)
+        dispatcher = getattr(self.service, "_inter_bot_dispatcher", None)
         engine = getattr(store, "engine", None)
         if engine is None or not is_postgresql(engine):
             return 0, 0

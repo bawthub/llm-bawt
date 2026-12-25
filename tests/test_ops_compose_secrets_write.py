@@ -216,7 +216,7 @@ def test_run_worker_refuses_a_master_key_write_without_a_bound_check():
 def test_sample_record_returns_one_ciphertext(tmp_path):
     from sqlalchemy import create_engine, text
 
-    from llm_bawt.providers.crypto import sample_record
+    from llm_bawt.service.providers.crypto import sample_record
     engine = create_engine(f"sqlite:///{tmp_path / 'db.sqlite'}")
     assert sample_record(engine) is None
     with engine.begin() as conn:

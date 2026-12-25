@@ -11,7 +11,6 @@ from agent_bridge.prompt_cache import PROMPT_CACHE_TTLS, normalize_prompt_cache_
 from claude_code_bridge.context_env import PROMPT_CACHE_TTL_ENV, prompt_cache_ttl_env
 from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
-from tests.claude_bridge_parts import proxy_runs
 
 
 class _FakeStore:
@@ -130,7 +129,7 @@ def test_publisher_and_send_request_round_trip() -> None:
 
 
 class _Harness(ClaudeStreamMixin):
-    proxy = proxy_runs("http://127.0.0.1:12345")
+    _proxy_base_url = "http://127.0.0.1:12345"
 
 
 def _env(*, use_proxy: bool, ttl: str | None, model: str = "claude-opus-5-5") -> dict:

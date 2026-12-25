@@ -20,12 +20,13 @@ from agent_bridge import computer_lock as lock
 from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.publisher import COMMANDS_STREAM
+from claude_code_bridge.approval_ops import ClaudeApprovalMixin
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from llm_bawt import computer_access as access
 from llm_bawt.bawthub_auth import TokenCheck
 from llm_bawt.mcp_server import computer_tools, server  # noqa: F401  (registers every tool)
 from llm_bawt.mcp_server.registry import mcp
-from llm_bawt.prompts.text import prompt_text
+from llm_bawt.prompt_text import prompt_text
 from llm_bawt.service import bot_admin_access
 from llm_bawt.service.routes import computer_access as route
 from llm_bawt.service.routes import service_auth

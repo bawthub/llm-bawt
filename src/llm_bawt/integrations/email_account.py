@@ -25,7 +25,7 @@ from email.utils import formatdate, getaddresses, make_msgid, parseaddr
 from html import unescape
 from urllib.parse import urlsplit
 
-from llm_bawt.providers.connection_secrets import ConnectionUnavailable, integration_spec, read_connection
+from llm_bawt.service.connection_secrets import ConnectionUnavailable, integration_spec, read_connection
 
 INTEGRATION_ID = "email"
 TIMEOUT_S = 30

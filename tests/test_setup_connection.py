@@ -13,7 +13,7 @@ from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
 from llm_bawt.model_catalog import AccessPath
 from llm_bawt.service import setup_connection as sc
 from llm_bawt.service.model_discovery import ModelDiscoveryError
-from llm_bawt.service.backend_harness import harness_for_agent_backend
+from llm_bawt.service.routes.model_catalog import harness_for_agent_backend
 from llm_bawt.service.setup_models import CONNECTIONS, GB, display_name, recommend
 
 

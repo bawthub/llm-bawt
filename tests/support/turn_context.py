@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from sqlmodel import SQLModel
 
-from llm_bawt.sessions.tool_call_store import ToolCallRecord
+from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_execution import TurnCancel, TurnExecution, turn_executions
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.turn_stream_context import TurnProgress, TurnStreamContext

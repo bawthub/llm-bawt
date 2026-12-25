@@ -11,7 +11,7 @@ from llm_bawt.delivery.failure import ORIGIN, FailureOrigin, failure_code
 from llm_bawt.delivery.notice import PassResult
 from llm_bawt.delivery.failure_notice import FailureNoticePump
 from llm_bawt.delivery.failure_notice import PROMPT_KEY
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.task_turn_context import TaskTurnContext
 
 DEFAULT_FAILURE_NOTICE = shipped_body("deliveries.failure_notice")
@@ -105,7 +105,7 @@ def test_failure_code_is_a_fixed_classification_not_provider_text(error, expecte
 
 
 def test_failure_prompt_is_registered_with_only_redacted_variables():
-    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
     definition = DEFAULT_PROMPT_DEFINITIONS[PROMPT_KEY]
     assert set(definition.required_vars) == {
@@ -134,7 +134,7 @@ def test_leader_announces_failure_notices_and_wakes_only_for_new_notices(notifie
         return PassResult(notified=list(notified))
 
     side = LeaderSidePumps(
-        SimpleNamespace(dispatcher=SimpleNamespace(wake=lambda: woken.append(True))),
+        SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(wake=lambda: woken.append(True))),
         SimpleNamespace(engine=None), failure_notices=SimpleNamespace(run_pass=run_pass),
     )
 

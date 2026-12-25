@@ -54,7 +54,7 @@ def negations_kept(raw: str, cleaned: str) -> bool:
 
 
 def resolve_cleanup_prompt() -> str:
-    from .prompts.text import prompt_text
+    from .prompt_text import prompt_text
 
     return prompt_text(STT_CLEANUP_PROMPT_KEY)
 

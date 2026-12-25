@@ -5,11 +5,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from llm_bawt.approvals.models import (
+from llm_bawt.approval_models import (
     EXEC_SUCCEEDED, KIND_MCP, ToolApprovalRequest, decode_stored_mcp_result,
 )
 from llm_bawt.service.recovery import purge_ops
-from llm_bawt.service.approval_resolution import _stored_mcp_resolution
+from llm_bawt.service.routes.approval_policies import _stored_mcp_resolution
 
 
 @pytest.mark.parametrize(("encoded", "decoded"), [

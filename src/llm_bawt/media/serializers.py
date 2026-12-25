@@ -34,7 +34,7 @@ from typing import Any, Iterable
 
 from .asset_kinds import IMAGE_KIND, kind_by_name
 from .assets import MediaAsset
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 

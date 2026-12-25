@@ -12,8 +12,7 @@ from ...voice_resolution import global_default_voice, resolve_bot_voice
 from ...entity_presentation import stable_entity_color
 from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
-from ..model_catalog_reload import ModelCatalogUnavailable, reload_model_catalog
-from ...providers.registry import access_path_connections, route_eligibility
+from ..providers.registry import access_path_connections, route_eligibility
 from .service_auth import require_service_token
 from ..schemas import (
     BotInfo,
@@ -156,7 +155,7 @@ def list_upstream_models(
 @router.get("/v1/models/ollama/library", tags=["Models"])
 async def search_ollama_library(q: str = Query("", max_length=200)):
     """Models in Ollama's public library matching ``q`` (TASK-3715)."""
-    from ..ollama import library as ollama_library
+    from .. import ollama_library
 
     try:
         return {"models": await ollama_library.search(q)}
@@ -167,7 +166,7 @@ async def search_ollama_library(q: str = Query("", max_length=200)):
 @router.get("/v1/models/ollama/library/versions", tags=["Models"])
 async def list_ollama_library_versions(name: str = Query(..., max_length=300)):
     """A library model's downloads with size and context window; 404 = no such model."""
-    from ..ollama import library as ollama_library
+    from .. import ollama_library
 
     try:
         return await ollama_library.versions(name)
@@ -203,8 +202,8 @@ async def start_ollama_pull(request: OllamaPullRequest):
     The server owns the download: it outlives this request and an app restart.
     A download already running for the same access and model is joined.
     """
-    from ..ollama.pull import OllamaPullError, model_name
-    from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
+    from ..ollama_pull import OllamaPullError, model_name
+    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
         name = model_name(request.model)
@@ -232,8 +231,8 @@ class OllamaContextRequest(BaseModel):
 
 
 def _ollama_context(request: OllamaContextRequest, action):
-    from ..ollama.context import OllamaContextError
-    from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
+    from ..ollama_context import OllamaContextError
+    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
         root, headers = access_server(get_service().config, (request.access or "").strip() or ACCESS_PATH_KEY)
@@ -247,7 +246,7 @@ def _ollama_context(request: OllamaContextRequest, action):
 @router.post("/v1/models/ollama/context/try", tags=["Models"], dependencies=[Depends(require_service_token)])
 def try_ollama_context(request: OllamaContextRequest):
     """Load a model at one context size and report its memory and speed (TASK-3744)."""
-    from ..ollama.context import try_size
+    from ..ollama_context import try_size
 
     return _ollama_context(request, try_size)
 
@@ -255,7 +254,7 @@ def try_ollama_context(request: OllamaContextRequest):
 @router.post("/v1/models/ollama/context", tags=["Models"], dependencies=[Depends(require_service_token)])
 def set_ollama_context(request: OllamaContextRequest):
     """The name that serves the model at this context size, made on the server when needed."""
-    from ..ollama.context import set_size
+    from ..ollama_context import set_size
 
     return {"model": _ollama_context(request, set_size)}
 
@@ -296,11 +295,32 @@ def switch_model(request: ModelSwitchRequest):
 @router.post("/v1/models/reload", tags=["Models"])
 def reload_models_catalog():
     """Reload model catalog from DB and refresh service model availability."""
-    try:
-        return reload_model_catalog()
-    except ModelCatalogUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    service = get_service()
+    config = service.config
 
+    from ...memory.model_catalog_migration import ensure_model_catalog
+    from ...model_catalog import ModelCatalogStore
+    from ..dependencies import get_model_catalog_engine
+
+    engine = get_model_catalog_engine(config)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Model catalog database unavailable")
+    # Runs after every catalog save: so it must not take exclusive
+    # locks on live tables: those could deadlock with running turns (TASK-3767).
+    ensure_model_catalog(engine)
+    normalized_catalog = ModelCatalogStore(engine).load()
+    config.install_model_catalog(normalized_catalog)
+
+    service._load_available_models()
+    cleared = service.invalidate_model_catalog()
+
+    return {
+        "ok": True,
+        "models": list(service._available_models),
+        "default_model": service._default_model,
+        "catalog_endpoints_loaded": len(normalized_catalog),
+        "cleared_instances": cleared,
+    }
 
 @router.get("/v1/bots", response_model=BotsResponse, tags=["System"])
 def list_bots():

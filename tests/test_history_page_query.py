@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
+from llm_bawt.media import assets
 from llm_bawt.service.routes import history_pages
 from llm_bawt.service.routes.history_page_query import load_history_page
 
@@ -40,7 +41,7 @@ def page_db(monkeypatch):
     statements = []
     event.listen(engine, "before_cursor_execute",
                  lambda conn, cursor, sql, params, context, many: statements.append((sql, params)))
-    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: engine)
+    monkeypatch.setattr(assets, "_build_engine", lambda config: engine)
     monkeypatch.setattr(history_pages, "_hydrate_window_authors",
                         lambda page, bot: hydrated.append(page) or page)
     yield SimpleNamespace(config=None), rows, statements, hydrated
@@ -115,5 +116,5 @@ def test_unlimited_legacy_contract_falls_back_without_query(page_db, limit):
 
 
 def test_unavailable_engine_falls_back(monkeypatch):
-    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: None)
+    monkeypatch.setattr(assets, "_build_engine", lambda config: None)
     assert load_history_page(SimpleNamespace(config=None), "bot", 10, None, None, None, None) is None

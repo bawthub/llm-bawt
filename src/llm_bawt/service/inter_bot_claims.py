@@ -34,8 +34,8 @@ def validate_inter_bot_claim(service: Any, request: Any):
 
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if delivery_id:
-        dispatcher = service.dispatcher
-        if not dispatcher.store.validate_claim(
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        if dispatcher is None or not dispatcher.store.validate_claim(
             delivery_id=delivery_id,
             claim_token=getattr(request, "inter_bot_claim_token", None) or "",
             target_bot_id=(getattr(request, "bot_id", None) or service._default_bot),
@@ -110,17 +110,19 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
     approval_claim = getattr(request, "_internal_approval_claim", None)
     if approval_claim is not None:
         if store is None:
-            store = service._tool_approval_policy_store
-        if store is None:
+            store = getattr(service, "_tool_approval_policy_store", None)
+        fence_for = getattr(store, "continuation_claim_fence", None)
+        if fence_for is None:
             raise RuntimeError("Approval store unavailable; refusing unfenced continuation turn")
         request_id, token = approval_claim
-        return AdmissionClaim(owner=token, fence=store.mcp.continuation_claim_fence(request_id, token))
+        return AdmissionClaim(owner=token, fence=fence_for(request_id, token))
 
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:
         return None
-    delivery_store = service.dispatcher.store
-    if delivery_store.engine is None:
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    delivery_store = getattr(dispatcher, "store", None)
+    if delivery_store is None or getattr(delivery_store, "engine", None) is None:
         raise RuntimeError("Delivery store unavailable; refusing unfenced delivery turn")
     token = getattr(request, "inter_bot_claim_token", None) or ""
     target = getattr(request, "bot_id", None) or service._default_bot
@@ -150,7 +152,7 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
 def trigger_delivery(service: Any, request: Any) -> Any | None:
     """The durable delivery that started this turn; None for a direct turn."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    store = service.dispatcher.store
+    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
     if not delivery_id or store is None:
         return None
     try:

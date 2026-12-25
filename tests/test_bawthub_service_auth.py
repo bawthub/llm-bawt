@@ -27,7 +27,7 @@ from llm_bawt.bawthub_auth import (
     TokenCheck,
     service_token,
 )
-from llm_bawt.providers import crypto
+from llm_bawt.service.providers import crypto
 
 TOKEN = "fixture-service-token-0123456789"
 DERIVED = "fixture-derived-token-" + "d" * 42
@@ -365,7 +365,7 @@ def test_recall_task_source_sends_bearer(bawthub):
 
 
 def test_changed_file_commit_evidence_sends_bearer(bawthub):
-    from llm_bawt.service.changed_files.commits import reconcile_files
+    from llm_bawt.service.changed_file_commits import reconcile_files
 
     reconcile_files([{"path": "repo/file", "in_repo": True}])
     _assert_bearer(bawthub)

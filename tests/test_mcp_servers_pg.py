@@ -13,8 +13,8 @@ from llm_bawt.integrations.mcp_servers.oauth import store_id
 from llm_bawt.integrations.mcp_servers.service import McpServers
 from llm_bawt.integrations.mcp_servers.store import McpServerError
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.providers import crypto
-from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.providers.base import ConnectionRecord
 from tests.private_postgres import private_url
 from tests.store_tables import create_remaining_stores
 

@@ -1,9 +1,9 @@
 """TASK-2064: title cleaning and the non-blocking schedule guard (no DB)."""
 import pytest
 
-from llm_bawt.prompts.registry import get_prompt_resolver
+from llm_bawt.prompt_registry import get_prompt_resolver
 from llm_bawt.sessions import generated_title as gt
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 
 @pytest.mark.parametrize("raw,expected", [

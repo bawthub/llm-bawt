@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from ..approvals.models import ApprovalPersistError
+from ..approval_policies import ApprovalPersistError
 from ..media.assets import MediaAssetStore
 from ..media.serializers import enrich_attachments_for_messages
 from ..utils.error_text import StoreUnavailable
@@ -150,11 +150,11 @@ class TurnStreamPublishMixin:
             return
         progress.handled_approvals.add(req_id)
         tool_args = chunk.get("arguments") or {}
-        store = ctx.svc._tool_approval_policy_store
+        store = getattr(ctx.svc, "_tool_approval_policy_store", None)
 
         persist_failure: dict | None = None
         if store is not None:
-            last_err = _save_with_retry(f"approval id={req_id}", lambda: store.requests.record_request(
+            last_err = _save_with_retry(f"approval id={req_id}", lambda: store.record_request(
                 request_id=req_id,
                 bot_id=bot_id,
                 user_id=user_id,

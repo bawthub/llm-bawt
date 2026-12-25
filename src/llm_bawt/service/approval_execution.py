@@ -19,7 +19,7 @@ async def run_with_execution_lease(store, row, invocation):
             await asyncio.sleep(30)
             try:
                 renewed = await asyncio.to_thread(
-                    store.mcp.renew_mcp_execution_claim, row.id, row.execution_claim_token,
+                    store.renew_mcp_execution_claim, row.id, row.execution_claim_token,
                 )
             except Exception as exc:
                 raise ApprovalExecutionLeaseLost("Could not renew approved MCP execution lease") from exc

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from llm_bawt.utils.background_loops import check_loops, start_loop, stop_loops
+from llm_bawt.service.runtime_health import check_loops, start_loop, stop_loops
 from llm_bawt.service.scheduler import JobScheduler
 from llm_bawt.service.tasks import TaskResult, TaskStatus, create_dreams_task
 

@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from ...memory.storage import get_storage
+from ...mcp_server.storage import get_storage
 from ...memory.session_search import SessionSearch
 from ..logging import get_service_logger
 

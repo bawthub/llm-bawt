@@ -19,7 +19,6 @@ from llm_bawt.model_catalog import (
 from llm_bawt.service.routes import bot_profile_validation as validation
 from llm_bawt.service.routes import settings
 from llm_bawt.service.schemas import BotProfileResponse
-from tests.service_stub import ServiceStub
 
 
 def _endpoint(endpoint_id, key, protocol, vendor="local", engine=None):
@@ -82,7 +81,7 @@ def profile_api(monkeypatch):
     store = MagicMock(engine=object())
     store.get.return_value = existing
     store.upsert.side_effect = lambda payload, **_kwargs: BotProfileResponse(**payload)
-    service = ServiceStub(config=SimpleNamespace(ensure_model_catalog=lambda: catalog))
+    service = SimpleNamespace(config=SimpleNamespace(ensure_model_catalog=lambda: catalog))
     monkeypatch.setattr(validation, "get_service", lambda: service)
     monkeypatch.setattr(settings, "get_service", lambda: service)
     monkeypatch.setattr(settings, "get_bot_profile_store", lambda _config: store)

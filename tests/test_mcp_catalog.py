@@ -11,11 +11,9 @@ from mcp.server.mcpserver import MCPServer as FastMCP
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
-    CatalogFastMCP,
+    ALWAYS_LOAD_META, CatalogFastMCP,
     compact_schema, published_schema, tool_reference,
 )
-from llm_bawt.ready_tools import preload
-from llm_bawt.ready_tools.preload import ALWAYS_LOAD_META
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 from llm_bawt.mcp_server.server import mcp
@@ -141,9 +139,9 @@ DEFAULT_PRELOAD = frozenset(SETTING_DEFINITIONS["mcp_always_loaded_tools"].defau
 
 @pytest.mark.anyio
 async def test_only_configured_tools_are_always_loaded(monkeypatch):
-    async def ready(_bot_id):
+    async def preload():
         return DEFAULT_PRELOAD
-    monkeypatch.setattr(catalog, "resolve_always_loaded", ready)
+    monkeypatch.setattr(catalog, "resolve_always_loaded", preload)
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     assert DEFAULT_PRELOAD <= set(tools)
     loaded = {name for name, tool in tools.items()
@@ -168,13 +166,13 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     monkeypatch.setattr(catalog, "trusted_caller", bad_caller)
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting",
                         lambda *_a, **_k: {"default": ["x"]})
-    preload._last_resolved.clear()
-    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}
+    catalog._last_resolved.clear()
+    assert await catalog.resolve_always_loaded() == {"x"}
 
     def db_down(*_a, **_k):
         raise RuntimeError("db")
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
-    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}  # last good, not the code default
+    assert await catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
 
     release = threading.Event()
 
@@ -182,12 +180,12 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
         release.wait(5)
         return {"default": ["y"]}
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_stalled)
-    monkeypatch.setattr(preload, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
-    assert await preload.resolve_always_loaded(catalog._caller_bot()) == {"x"}  # timeout keeps last good
+    monkeypatch.setattr(catalog, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
+    assert await catalog.resolve_always_loaded() == {"x"}  # timeout keeps last good
     release.set()  # let the abandoned worker thread finish before teardown
-    preload._last_resolved.clear()
+    catalog._last_resolved.clear()
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
-    assert await preload.resolve_always_loaded(catalog._caller_bot()) == DEFAULT_PRELOAD
+    assert await catalog.resolve_always_loaded() == DEFAULT_PRELOAD
 
 
 @pytest.mark.anyio
@@ -200,12 +198,12 @@ async def test_local_model_header_leaves_tools_to_be_searched(monkeypatch):
     seen = []
 
     async def app(_scope, _receive, _send):
-        seen.append(await preload.resolve_always_loaded(catalog._caller_bot()))
+        seen.append(await catalog.resolve_always_loaded())
 
-    preload._last_resolved.clear()
+    catalog._last_resolved.clear()
     for headers in ([(b"x-llm-bawt-local-model", b"1")], []):
         await BotAccessMiddleware(app)({"type": "http", "headers": headers}, None, None)
-    preload._last_resolved.clear()
+    catalog._last_resolved.clear()
     assert seen == [frozenset(), {"x"}]
 
 

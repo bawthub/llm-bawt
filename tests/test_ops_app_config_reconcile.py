@@ -959,7 +959,7 @@ def test_an_approved_ops_run_is_admitted_and_a_key_replay_stays_a_read():
     system = _approval_system(service)
     row = _approved(system, arguments={"operation": SEED["slug"], "args": {}, "idempotency_key": "app-1"})
     assert ApprovedOpsAdmission(system.approvals, service).admit_due() == 1
-    receipt = json.loads(system.approvals.requests.get_request(row.id).result_json)
+    receipt = json.loads(system.approvals.get_request(row.id).result_json)
     assert receipt["state"] == "accepted" and len(recorder.dispatched) == 1
     job = store.get_job(recorder.dispatched[0])
     assert job.approval_request_id == row.id

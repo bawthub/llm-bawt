@@ -95,7 +95,7 @@ class ClaudeCodeBackend(AgentBridgeBackend):
                 # Keep the construction-time value if a transient catalog reload
                 # fails; the turn still has a valid, previously resolved config.
                 pass
-        from ..prompts.text import prompt_text
+        from ..prompt_text import prompt_text
 
         model_block = prompt_text("agents.runtime_context_template", variables={"model": model})
         augmented_sp = f"{model_block}\n\n{sp}" if sp else model_block

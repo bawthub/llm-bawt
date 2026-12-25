@@ -27,7 +27,7 @@ from sqlalchemy import text as sa_text
 from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
 from ..bot_types import normalize_bot_type
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..setting_definitions import setting_default
 
 SETTING_KEY = "inbox_batch"

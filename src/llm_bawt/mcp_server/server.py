@@ -30,8 +30,8 @@ from .tool_access import Access
 from .bot_access_identity import BotAccessMiddleware
 from .agent_view import for_agent
 from .history_owner import history_caller_user
-from ..memory.storage import get_storage
-from ..utils.timestamps import parse_timestamp
+from .storage import get_storage
+from .timestamps import parse_timestamp
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ async def search_all_messages(
     """
     logger.debug("MCP tool invoked: tools/search_all_messages")
     storage = get_storage()
-    return for_agent(await storage.search.search_all_messages(
+    return for_agent(await storage.search_all_messages(
         query=query,
         n_results=n_results,
         role_filter=role_filter,
@@ -131,7 +131,7 @@ async def get_recent_context(
         max_age_seconds=3600,
         authority=authority,
     )
-    return {"messages": await storage.admin.with_dreams(
+    return {"messages": await storage.with_dreams(
         [m.to_dict() for m in messages], bot_id, authority.user_id)}
 
 
@@ -146,7 +146,7 @@ async def stats(bot_id: str | None = None) -> dict:
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
     storage = get_storage()
-    return await storage.admin.stats(bot_id=bot_id, authority=authority)
+    return await storage.stats(bot_id=bot_id, authority=authority)
 
 
 def _forget_owner(bot_id: str) -> str:
@@ -169,7 +169,7 @@ async def preview_recent_messages(
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
-    return await storage.admin.preview_recent_messages(
+    return await storage.preview_recent_messages(
         bot_id=bot_id, count=count, user_id=owner)
 
 
@@ -184,7 +184,7 @@ async def preview_messages_since_minutes(
 ) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
-    return await storage.admin.preview_messages_since_minutes(
+    return await storage.preview_messages_since_minutes(
         bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
@@ -197,7 +197,7 @@ async def preview_messages_since_minutes(
 async def preview_ignored_messages(bot_id: str | None = None) -> list[dict]:
     owner = _forget_owner(bot_id)
     storage = get_storage()
-    return await storage.admin.preview_ignored_messages(bot_id=bot_id, user_id=owner)
+    return await storage.preview_ignored_messages(bot_id=bot_id, user_id=owner)
 
 
 @mcp.tool(
@@ -212,7 +212,7 @@ async def ignore_recent_messages(
     bot_id: str | None = None, count: int = 10) -> int:
     owner = _forget_owner(bot_id)
     storage = get_storage()
-    return await storage.admin.ignore_recent_messages(bot_id=bot_id, count=count, user_id=owner)
+    return await storage.ignore_recent_messages(bot_id=bot_id, count=count, user_id=owner)
 
 
 @mcp.tool(
@@ -224,7 +224,7 @@ async def ignore_messages_since_minutes(
     bot_id: str | None = None, minutes: int = 60) -> int:
     owner = _forget_owner(bot_id)
     storage = get_storage()
-    return await storage.admin.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
+    return await storage.ignore_messages_since_minutes(bot_id=bot_id, minutes=minutes, user_id=owner)
 
 
 @mcp.tool(
@@ -255,16 +255,16 @@ async def get_message_by_id(
     """
     user_id = history_caller_user(bot_id, None)
     storage = get_storage()
-    found = await storage.admin.get_message_by_id(
+    found = await storage.get_message_by_id(
         bot_id=bot_id, message_id=message_id, before=before, after=after, user_id=user_id,
     )
     if found is None:
-        return await storage.admin.get_dream(bot_id, user_id, message_id)
+        return await storage.get_dream(bot_id, user_id, message_id)
     if "message" in found:
         target = found["message"]
         rows = [*found["before"], target, *found["after"]]
         # A full side ends at its last row; a short one runs to the thread's end.
-        rows = await storage.admin.with_dreams(
+        rows = await storage.with_dreams(
             rows, bot_id, user_id,
             before=float(rows[-1]["timestamp"]) if len(found["after"]) >= after else None)
         at = next(i for i, row in enumerate(rows) if row["id"] == target["id"])
@@ -286,7 +286,7 @@ async def ignore_message_by_id(
     """Move a specific message to the forgotten table by ID (soft delete)."""
     user_id = history_caller_user(bot_id, user_id)
     storage = get_storage()
-    return await storage.admin.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
+    return await storage.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
 
 
 @mcp.tool(
@@ -297,7 +297,7 @@ async def ignore_message_by_id(
 async def restore_ignored_messages(bot_id: str | None = None, user_id: str | None = None) -> int:
     user_id = history_caller_user(bot_id, user_id)
     storage = get_storage()
-    return await storage.admin.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
+    return await storage.restore_ignored_messages(bot_id=bot_id, user_id=user_id)
 
 
 @mcp.tool(
@@ -340,7 +340,7 @@ async def get_messages(
         exclude_summarized=exclude_summarized, user_id=user_id,
     )
     if not summaries_only:
-        rows = await storage.admin.with_dreams(rows, bot_id, user_id, session_id=session_id)
+        rows = await storage.with_dreams(rows, bot_id, user_id, session_id=session_id)
     return for_agent(rows)
 
 
@@ -562,22 +562,6 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
             raise
         export_inspection_key()
         uvicorn.Server(config).run(sockets=[sock])
-
-
-def ensure_tools_registered() -> None:
-    """Mark ``mcp`` ready to dispatch: importing this module registered every tool.
-
-    The app and the MCP server are separate processes in one container. The app
-    reaches for the ``mcp`` singleton only when executing an *approved* MCP call,
-    and a bare one fails with "Unknown tool: ops_run" after the user already
-    approved it (TASK-639).
-
-    The app calls this once in its lifespan, before it serves (TASK-1220). It
-    must never run at approval time: the tree is bind-mounted, so a late import
-    loads whatever is on disk *now* into a process still holding modules from
-    its start.
-    """
-    mcp.mark_tools_registered()
 
 
 if __name__ == "__main__":

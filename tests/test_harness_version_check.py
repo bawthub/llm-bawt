@@ -1,4 +1,4 @@
-"""TASK-1975: daily harness version check keeps one open upgrade task."""
+"""TASK-1975: weekly harness version check keeps one open upgrade task."""
 
 import json
 

@@ -13,7 +13,7 @@ from llm_bawt import runtime_settings
 from llm_bawt.bot_tags.store import BotTagStore
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpToolError, McpToolDefinition
 from llm_bawt.integrations.mcp_servers.service import ResolvedServer
-from llm_bawt.ready_tools.titles import TOOL_TITLES
+from llm_bawt.mcp_server.tool_titles import TOOL_TITLES
 from llm_bawt.ready_tools import MAX_READY, OWN_KEY, SHARED_KEY, combine
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service import ready_tools_admin

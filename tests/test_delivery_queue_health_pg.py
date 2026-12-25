@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.service.health.delivery_queue import DeliveryQueueHealth
+from llm_bawt.service.delivery_queue_health import DeliveryQueueHealth
 from llm_bawt.delivery.turn_gates import GateScope, GateSpec, insert_gate
 from tests.pg_isolation import require_test_db_config
 

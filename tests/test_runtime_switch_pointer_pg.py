@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.runtime_switch_rotation import rotate_active_threads
-from llm_bawt.utils.bot_lock import lock_target
+from llm_bawt.delivery.turn_admission import lock_target
 from tests.pg_lock_wait import wait_blocked_by
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]

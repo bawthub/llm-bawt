@@ -17,7 +17,7 @@ from ..clients.agent_backend_client import AgentBackendClient
 from ..clients.openai_client import OpenAIClient
 from ..core.base import BaseLLMBawt, is_operator_turn
 from ..utils.config import Config, has_database_credentials
-from ..memory.history import Message
+from ..utils.history import Message
 from .logging import get_service_logger
 
 if TYPE_CHECKING:
@@ -234,7 +234,7 @@ class ServiceLLMBawt(BaseLLMBawt):
         return bot_model_ref(self.config, self.bot)
 
     def _history_manager_type(self):
-        from ..memory.history import HistoryManager
+        from ..utils.history import HistoryManager
         return HistoryManager
 
     def _init_history(self):
@@ -250,7 +250,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             db_backend = self.memory.get_short_term_manager()
         elif has_database_credentials(self.config):
             try:
-                from ..memory.client import get_memory_client
+                from ..mcp_server.client import get_memory_client
                 _history_client = get_memory_client(
                     config=self.config,
                     bot_id=self.bot_id,
@@ -316,7 +316,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             return
 
         try:
-            from ..memory.client import get_memory_client
+            from ..mcp_server.client import get_memory_client
             from ..profiles import ProfileManager
 
             self.memory = get_memory_client(
@@ -353,7 +353,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             return None
         try:
             from ..setting_definitions import setting_default
-            from ..memory.context_selection import raw_history_cap
+            from ..utils.context_selection import raw_history_cap
 
             _, _, budget = self.config.resolve_context_budget(
                 getattr(self.client, "model_alias", None)
@@ -560,7 +560,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             base_url = self.model_definition.get("base_url") or (
                 f"{self.config.OLLAMA_URL.rstrip('/')}/v1"
             )
-            from ..providers.ollama import resolve_api_key as resolve_ollama_key
+            from .providers.ollama import resolve_api_key as resolve_ollama_key
 
             client = OpenAIClient(
                 model_id,

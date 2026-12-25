@@ -36,7 +36,7 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("LLM_BAWT_PUBLIC_ORIGIN", raising=False)
     monkeypatch.delenv("BAWTHUB_INSPECTION_KEY_EXPORT_FILE", raising=False)
     # Product defaults unless a test installs registry overrides.
-    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: _FakeResolver())
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: _FakeResolver())
     # No verified own host unless a test says so (no DB in unit tests).
     monkeypatch.setattr("llm_bawt.agent_backends.installation_context.own_host_alias", lambda: "")
 
@@ -128,7 +128,7 @@ def test_wording_comes_from_the_prompt_registry(monkeypatch):
             "agents.inspection_hint": "Inspect with the tool.",
         }
     )
-    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
     assert installation_context_block() == f"## Here\nOpen {ORIGIN}.\nInspect with the tool."
 
 
@@ -137,12 +137,12 @@ def test_wording_comes_from_the_prompt_registry(monkeypatch):
     [_FakeResolver(fail=True), _FakeResolver({"agents.installation_context_template": "Bad {nope}"})],
 )
 def test_registry_failure_or_bad_template_uses_the_default(monkeypatch, resolver):
-    from llm_bawt.prompts.synced_defaults import shipped_body
+    from llm_bawt.prompt_synced_defaults import shipped_body
 
     INSTALLATION_CONTEXT_TEMPLATE = shipped_body("agents.installation_context_template")
 
     monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", ORIGIN)
-    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
     assert installation_context_block() == INSTALLATION_CONTEXT_TEMPLATE.format(origin=ORIGIN)
 
 
@@ -155,18 +155,18 @@ def test_registry_failure_or_bad_template_uses_the_default(monkeypatch, resolver
     ],
 )
 def test_saved_template_renders_exactly_as_the_registry_previews_it(monkeypatch, body):
-    from llm_bawt.prompts.template_text import extract_placeholders, render_template
+    from llm_bawt.prompt_template_text import extract_placeholders, render_template
 
     monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", ORIGIN)
     resolver = _FakeResolver({"agents.installation_context_template": body})
-    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda: resolver)
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
     assert extract_placeholders(body) == ["origin"]  # the registry accepts it
     assert installation_context_block() == render_template(body, {"origin": ORIGIN})
     assert "## Here" in installation_context_block()
 
 
 def test_installation_prompts_are_registered():
-    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
     template = DEFAULT_PROMPT_DEFINITIONS["agents.installation_context_template"]
     assert template.required_vars == ("origin",)
@@ -212,7 +212,7 @@ def test_own_host_alias_reads_the_verified_installer_record(tmp_path, monkeypatc
 
 
 def test_own_host_hint_is_registered():
-    from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
     hint = DEFAULT_PROMPT_DEFINITIONS["agents.own_host_hint"]
     assert hint.required_vars == ("alias",)

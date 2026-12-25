@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from llm_bawt.service import chat_response_adapter as adapter
 from llm_bawt.service.routes import botchat, chat
-from tests.service_stub import ServiceStub
 
 RECEIPT = {
     "object": "chat.completion.queued", "status": "QUEUED",
@@ -25,7 +24,7 @@ def _client(monkeypatch, *, botchat_route=False, stream_events=None):
         for event in stream_events or []:
             yield event
 
-    service = ServiceStub(chat_completion=AsyncMock(return_value=dict(RECEIPT)),
+    service = SimpleNamespace(chat_completion=AsyncMock(return_value=dict(RECEIPT)),
                               chat_completion_stream=stream)
     route = botchat if botchat_route else chat
     monkeypatch.setattr(route, "get_service", lambda: service)

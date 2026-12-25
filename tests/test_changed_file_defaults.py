@@ -3,10 +3,9 @@
 # ruff: noqa: F811
 import pytest
 
-from llm_bawt.service.changed_files.summary import turn_summary, uncommitted_summaries
 from tests.test_changed_files_store import store, _conversation, _trigger, _mod  # noqa: F401
 from tests.test_changed_file_decisions import decide
-from llm_bawt.service.changed_files.defaults import default_ignored
+from llm_bawt.service.changed_file_defaults import default_ignored
 
 
 @pytest.mark.parametrize("path", [
@@ -46,13 +45,13 @@ def test_defaults_apply_to_history_and_totals_without_changing_capture(store):
     _conversation(store, session_id="s")
     _trigger(store, message_id="cache-turn", session_id="s")
     save(store)
-    summary = turn_summary(store, "cache-turn")
+    summary = store.summary_for_turn("cache-turn")
     # Both rows are still present in turn history; only source counts.
     assert len(summary["files"]) == 2
     assert (summary["total_files"], summary["total_additions"], summary["total_deletions"]) == (1, 2, 1)
     cache = next(f for f in summary["files"] if f["path"].endswith(".pyc"))
     assert cache["ignored"] and cache["has_content"]
-    _, pending, _ = uncommitted_summaries(store, session_id="s", bot_id="b", user_id="u")
+    _, pending, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert [f["path"] for f in pending["files"]] == ["src/real.py"]
     assert len(pending["history_files"]) == 2
     assert pending["history_files"][0]["ignored"]
@@ -66,21 +65,21 @@ def test_restore_is_durable_for_exact_snapshot_and_new_edits_default_again(store
     _conversation(store, session_id="s")
     _trigger(store, message_id="cache-turn", session_id="s")
     save(store)
-    cache = turn_summary(store, "cache-turn")["files"][0]
+    cache = store.summary_for_turn("cache-turn")["files"][0]
     decide(store, [cache], False)
-    assert not turn_summary(store, "cache-turn")["files"][0]["ignored"]
-    _, pending, _ = uncommitted_summaries(store, session_id="s", bot_id="b", user_id="u")
+    assert not store.summary_for_turn("cache-turn")["files"][0]["ignored"]
+    _, pending, _ = store.uncommitted_summaries_for_session(session_id="s", bot_id="b", user_id="u")
     assert pending["total_files"] == 2
     save(store)  # Same capture retry preserves Restore.
-    assert not turn_summary(store, "cache-turn")["files"][0]["ignored"]
+    assert not store.summary_for_turn("cache-turn")["files"][0]["ignored"]
     save(store, after="changed")  # New bytes invalidate the exact-snapshot override.
-    assert turn_summary(store, "cache-turn")["files"][0]["ignored"]
+    assert store.summary_for_turn("cache-turn")["files"][0]["ignored"]
     save(store, after="new")  # Old bytes must not resurrect an expired override.
-    assert turn_summary(store, "cache-turn")["files"][0]["ignored"]
-    latest = turn_summary(store, "cache-turn")["files"][0]
+    assert store.summary_for_turn("cache-turn")["files"][0]["ignored"]
+    latest = store.summary_for_turn("cache-turn")["files"][0]
     decide(store, [latest], False)
     decide(store, [latest], True)
-    assert turn_summary(store, "cache-turn")["files"][0]["ignored"]
+    assert store.summary_for_turn("cache-turn")["files"][0]["ignored"]
     _trigger(store, message_id="next", session_id="s")
     save(store, turn="next")
-    assert turn_summary(store, "next")["files"][0]["ignored"]
+    assert store.summary_for_turn("next")["files"][0]["ignored"]

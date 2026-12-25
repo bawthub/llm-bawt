@@ -9,7 +9,7 @@ import yaml
 
 from llm_bawt.api_auth import mcp, wiring
 from llm_bawt.api_auth.mode import MODE_ENV, ModeResolver
-from llm_bawt.service.health.checks import DEGRADED, OK, check_login_checks
+from llm_bawt.service.health_checks import DEGRADED, OK, check_login_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -231,6 +231,6 @@ longer wanted, revoke the old key and archive or delete the old bucket.
 | Prefix per family, backend selection | `src/llm_bawt/media/object_store.py` (`BLOB_FAMILIES`, `get_blob_backend`) |
 | Uploaded media keys | `src/llm_bawt/media/store.py`, `src/llm_bawt/media/asset_kinds.py` |
 | Generated media keys | `src/llm_bawt/media/storage.py`, `src/llm_bawt/media/db.py` |
-| Tool-result overflow | `src/llm_bawt/sessions/tool_call_store.py` |
-| Changed-file diffs | `src/llm_bawt/service/changed_files/store.py` |
+| Tool-result overflow | `src/llm_bawt/service/tool_call_store.py` |
+| Changed-file diffs | `src/llm_bawt/service/changed_files_store.py` |
 | BawtHub uploads (`blobs/`, rebuilt on config change) | BawtHub `frontend/src/lib/storage.ts` (`resolveS3Config`, `getStorage`) |

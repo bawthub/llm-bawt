@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from ..prompts.text import prompt_text
+from ..prompt_text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from .read_scope import not_private_sql
 

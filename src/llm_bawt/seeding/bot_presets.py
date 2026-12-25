@@ -258,7 +258,7 @@ def pack_digest(document: Mapping[str, Any]) -> str:
 
 
 def load_generated_pack(path: Path) -> PresetPack:
-    from ..prompts.synced_defaults import SYNCED_DIR
+    from ..prompt_synced_defaults import SYNCED_DIR
     from .setup_role_dependencies import portable_role_prompt_keys, required_roles
 
     raw = json.loads(path.read_bytes())

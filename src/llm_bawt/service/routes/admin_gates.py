@@ -123,7 +123,8 @@ def _unavailable() -> HTTPException:
 
 def get_dispatch_wake():
     """Wakes the delivery dispatcher, so held deliveries go out as soon as a freeze lifts."""
-    return get_service().dispatcher.wake
+    dispatcher = getattr(get_service(), "_inter_bot_dispatcher", None)
+    return dispatcher.wake if dispatcher is not None else (lambda: None)
 
 
 def get_freeze_changed():

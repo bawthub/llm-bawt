@@ -13,7 +13,7 @@ from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434
 from ..shared.rich_safe import escape
 
 from ..tools import get_tools_prompt
-from ..prompts.template_text import render_template
+from ..prompt_template_text import render_template
 from .conversation_gap import humanize_gap, previous_message_gap
 from .prompt_builder import PromptBuilder, SectionPosition
 

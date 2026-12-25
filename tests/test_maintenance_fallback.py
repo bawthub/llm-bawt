@@ -12,7 +12,7 @@ from llm_bawt.service import maintenance_fallback as mf
 from llm_bawt.service.maintenance_fallback import (
     Backup, Exhaustion, FallbackClient, MemoryExhaustionStore, StateHealth, fallback_checks, served_model,
 )
-from llm_bawt.service.health.maintenance import MaintenanceHealth, MonitoredClient
+from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient
 from llm_bawt.utils.provider_errors import ProviderError, is_timeout
 
 PRIMARY, PRIMARY_PROVIDER = "primary-model", "prov-a"

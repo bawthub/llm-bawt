@@ -17,7 +17,6 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from agent_bridge.continuity import RESET_CONFIRMATION
 from tests.test_new_session_typed_pg import _dispatcher
-from tests.service_stub import ServiceStub, dispatcher_stub, new_session_record
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -76,7 +75,7 @@ def test_chat_claim_rotation_and_exact_receipt(rig, command, answer):
         )
         return successor
 
-    service = ServiceStub(dispatcher=dispatcher_stub(new_session_record()),
+    service = SimpleNamespace(
         _maybe_summarize_on_new=Mock(), _rotate_chat_session=Mock(side_effect=rotate),
     )
     plan = NewSessionExecution.prepare_chat(

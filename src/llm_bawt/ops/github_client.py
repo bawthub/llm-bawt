@@ -74,7 +74,7 @@ class GitHubClient:
                 retryable=True,
             ) from exc
         if token and self._observe_as:
-            from ..providers.api_key_health import observe_github_response
+            from ..service.providers.api_key_health import observe_github_response
 
             observe_github_response(self._observe_as, token, response.status_code,
                                     response.headers, response.content)

@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-from llm_bawt.prompts.synced_defaults import write_manifest
+from llm_bawt.prompt_synced_defaults import write_manifest
 from llm_bawt.seeding import product_sync as sync
 from llm_bawt.seeding.setup_role_dependencies import portable_role_prompt_keys
 from llm_bawt.seeding.setup_live_source import LiveSetupSource

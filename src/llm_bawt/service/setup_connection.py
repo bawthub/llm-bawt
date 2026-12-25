@@ -66,7 +66,7 @@ def _listed(config: Any, connection: Connection) -> dict[str, dict]:
 
 def _register(config: Any, connection: Connection, row: dict) -> int:
     from ..seeding.engine import TenantSeeder
-    from .ollama.routes import PAIR, add_twin
+    from .ollama_routes import PAIR, add_twin
 
     local = connection.billing == "local"
     seeder = TenantSeeder(config)
@@ -86,7 +86,7 @@ def _register(config: Any, connection: Connection, row: dict) -> int:
 
 def _agent_route(config: Any, endpoint_id: int):
     """The endpoint and the harness a new bot would run it on."""
-    from .backend_harness import harness_for_agent_backend
+    from .routes.model_catalog import harness_for_agent_backend
 
     catalog = config.ensure_model_catalog()
     endpoint = next((e for e in catalog.endpoints() if e.id == endpoint_id), None) if catalog else None

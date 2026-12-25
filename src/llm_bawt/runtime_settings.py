@@ -263,9 +263,9 @@ class BotProfileStore(DatabaseStore):
             if "house" in payload:
                 # Every house assignment writer serializes here first (TASK-2118),
                 # so a manual PATCH can't interleave with a self-move's check.
-                from .houses.tenancy import lock_house_assignments
+                from .house_tenancy import lock_house_assignments
                 lock_house_assignments(session.connection())
-                from .houses.retirement import assert_assignable
+                from .house_retirement import assert_assignable
                 assert_assignable(session.connection(), payload.get("house"), slug)
             if guard is not None:
                 guard.lock(session.connection(), slug)
@@ -315,7 +315,7 @@ class BotProfileStore(DatabaseStore):
             if row is None:
                 if create_only and before_create is not None:
                     before_create(session.connection())
-                from .computer_access import lock_if_new
+                from .service.first_run import lock_if_new
 
                 lock_if_new(session.connection(), slug)
                 row = BotProfile(
@@ -520,6 +520,49 @@ class BotProfileStore(DatabaseStore):
             policy_changed(session.connection())
             session.commit()
             return True
+
+    def seed_from_yaml(self, bots_dict: dict[str, Any]) -> int:
+        """Inactive: nothing calls this (pinned by test_route_eligibility).
+
+        It writes ``endpoint_id`` through an unguarded :meth:`upsert`, so it
+        bypasses the bot-save route gate (TASK-1302 A1′). Reactivating it means
+        passing the route save's ``guard=`` first.
+        """
+        if self.engine is None:
+            raise RuntimeError("Bot profiles DB unavailable")
+        if not isinstance(bots_dict, dict):
+            return 0
+
+        seeded = 0
+        for slug, bot_data in bots_dict.items():
+            if not isinstance(bot_data, dict):
+                continue
+            payload = {
+                "slug": slug,
+                "name": bot_data.get("name", str(slug).title()),
+                "description": bot_data.get("description", ""),
+                "system_prompt": bot_data.get("system_prompt", ""),
+                "requires_memory": bot_data.get("requires_memory", True),
+                "voice_optimized": bot_data.get("voice_optimized", False),
+                "tts_mode": bot_data.get("tts_mode", False),
+                "include_summaries": bot_data.get("include_summaries", True),
+                "include_in_global_search": bot_data.get("include_in_global_search", True),
+                "uses_tools": bot_data.get("uses_tools", False),
+                "uses_search": bot_data.get("uses_search", False),
+                "uses_home_assistant": bot_data.get("uses_home_assistant", False),
+                "default_model": bot_data.get("default_model"),
+                "harness": bot_data.get("harness"),
+                "endpoint_id": bot_data.get("endpoint_id"),
+                "bot_type": normalize_bot_type(
+                    bot_data.get("bot_type"),
+                    bot_data.get("agent_backend"),
+                ),
+                "agent_backend": bot_data.get("agent_backend"),
+                "agent_backend_config": bot_data.get("agent_backend_config"),
+            }
+            self.upsert(payload)
+            seeded += 1
+        return seeded
 
 
 def cleanup_orphaned_bot_data(config: Config, dry_run: bool = True,

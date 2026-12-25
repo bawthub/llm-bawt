@@ -59,7 +59,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 
 from ..media.assets import _encode_crockford
-from ..utils.commit_wake import notify_in_transaction
+from ..service.commit_wake import notify_in_transaction
 
 logger = logging.getLogger(__name__)
 

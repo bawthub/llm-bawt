@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from llm_bawt.bot_purge_execute import delete_scoped_rows
-from llm_bawt.prompts.purge import PromptPurgeGuard
+from llm_bawt.prompt_purge import PromptPurgeGuard
 
 
 def purge_rows(engine, slug: str) -> dict[str, int]:

@@ -42,7 +42,7 @@ from llm_bawt.media.asset_kinds import image_format
 from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
-from llm_bawt.sessions.private_attachments import bot_is_private
+from llm_bawt.service.private_attachments import bot_is_private
 from llm_bawt.utils.config import Config
 
 from .bot_access_identity import current_turn_id, trusted_caller

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from llm_bawt.approvals.defaults import _DEFAULT_POLICIES
+from llm_bawt.approval_defaults import _DEFAULT_POLICIES
 
 
 WRAPPERS = [

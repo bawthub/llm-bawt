@@ -7,7 +7,7 @@ from llm_bawt.service.tool_call_events import (
     message_id_matches,
     parse_message_filters,
 )
-from llm_bawt.memory.history import HistoryManager
+from llm_bawt.utils.history import HistoryManager
 
 
 class _DummyConsole:

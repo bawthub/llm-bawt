@@ -56,8 +56,8 @@ def _error(status: int, detail: str, code: str) -> JSONResponse:
 
 
 def _github_disconnected() -> bool:
-    from ...providers.registry import get_adapter
-    from ...providers.base import STATUS_CONNECTED
+    from ..providers.registry import get_adapter
+    from ..providers.base import STATUS_CONNECTED
     adapter = get_adapter(get_service().config, "github")
     record = adapter.store.load("github") if adapter is not None else None
     return record is None or record.status != STATUS_CONNECTED

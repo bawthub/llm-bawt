@@ -9,7 +9,7 @@ import uuid
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, Text, select, update
 from sqlalchemy.exc import IntegrityError
 
-from llm_bawt.utils.commit_wake import notify_in_transaction
+from llm_bawt.service.commit_wake import notify_in_transaction
 
 _metadata = MetaData()
 _jobs = Table(

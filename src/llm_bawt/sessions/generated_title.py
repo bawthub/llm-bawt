@@ -152,7 +152,7 @@ def generate_session_title(engine, session_id: str, bot_id: str, user_id: str | 
         return NOT_TRIGGERED
     content = row["fm_text"] or ""
 
-    from ..prompts.text import prompt_text
+    from ..prompt_text import prompt_text
     from ..service.schemas import RawCompletionRequest
 
     prompt = prompt_text(TITLE_PROMPT_KEY, variables={"message": content.strip()[:MAX_INPUT_CHARS]})

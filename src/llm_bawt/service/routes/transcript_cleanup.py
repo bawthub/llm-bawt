@@ -93,7 +93,7 @@ def _vocabulary(service) -> list[str]:
     return build_vocabulary(
         resolve_global_runtime_setting(service.config, "stt_vocabulary") or "",
         bot_names,
-        list(service._available_models or []),
+        list(getattr(service, "_available_models", None) or []),
     )
 
 

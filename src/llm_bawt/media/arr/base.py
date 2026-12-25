@@ -125,7 +125,7 @@ def resolve_credentials(service: str, url_var: str, key_var: str, *, config=None
     credentials form) wins. Only when no record exists are the legacy env vars
     read, with a one-time deprecation warning naming the vars, never a value.
     """
-    from llm_bawt.providers.connection_secrets import resolve_integration
+    from llm_bawt.service.connection_secrets import resolve_integration
 
     if config is None:
         from llm_bawt.utils.config import Config

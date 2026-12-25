@@ -17,7 +17,13 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
-from llm_bawt.approvals.models import CONT_DELIVERED, CONT_PENDING, REQ_APPROVED, REQ_DENIED, REQ_RESPONDED
+from llm_bawt.approval_policies import (
+    CONT_DELIVERED,
+    CONT_PENDING,
+    REQ_APPROVED,
+    REQ_DENIED,
+    REQ_RESPONDED,
+)
 from llm_bawt.content_provenance import ContentProvenanceStore
 from llm_bawt.service import approval_continuations as continuations
 from llm_bawt.service.approval_continuations import (
@@ -37,7 +43,6 @@ from llm_bawt.delivery.turn_admission import (
 )
 from tests.turn_fakes import finished_turn
 from tests.store_tables import create_store_tables
-from tests.service_stub import ServiceStub
 from tests.support.gates import _mcp_claim
 
 
@@ -54,17 +59,17 @@ def _store():
 
 
 def _harness_claim(store, status, request_id="h-1"):
-    row = store.requests.record_request(
+    row = store.record_request(
         request_id=request_id, bot_id="snark", user_id="operator", turn_id="turn-1",
         backend="claude-code", tool_name="Bash", tool_arguments={"command": "x"},
         subject="x", grant_key="g", policy_id=None, severity="high",
         prompt="Approve?", session_id="session-1",
     )
-    store.requests.resolve_request(
+    store.resolve_request(
         row.id, status=status, message="do y instead", continuation_owner="server",
     )
-    store.requests.prepare_harness_continuation(row.id)
-    return store.mcp.claim_continuation(row.id)
+    store.prepare_harness_continuation(row.id)
+    return store.claim_continuation(row.id)
 
 
 class FakeTurnStore(SharedFakeTurnStore):
@@ -74,7 +79,7 @@ class FakeTurnStore(SharedFakeTurnStore):
         super().__init__(busy=busy)
 
 
-class FakeService(ServiceStub):
+class FakeService:
     def __init__(self, store, turn_store, *, save_busy=False):
         self._tool_approval_policy_store = store
         self._turn_log_store = turn_store
@@ -115,12 +120,10 @@ class Grants:
 
 @pytest.fixture
 def grants(monkeypatch):
-    from llm_bawt.service import approval_resolution
     from llm_bawt.service.routes import approval_policies as routes
 
     value = Grants()
-    monkeypatch.setattr(routes, "approval_subscriber", lambda: value)
-    monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: value)
+    monkeypatch.setattr(routes, "_subscriber", lambda: value)
     monkeypatch.setattr(continuations.asyncio, "sleep", _no_sleep(asyncio.sleep))
     return value
 
@@ -373,7 +376,7 @@ def test_superseded_claim_cannot_consume_any_reservation(sqlite_turns, successor
     approvals, turns = sqlite_turns
     old = _mcp_claim(approvals)
     stale = _claimed_request(approvals, old)
-    new = approvals.mcp.claim_continuation(old.id, lease_seconds=0)
+    new = approvals.claim_continuation(old.id, lease_seconds=0)
     # Either the old worker's own reservation is still there (lease reclaimed
     # but not yet re-reserved) or the successor has re-armed the same id.
     owner = new.continuation_claim_token if successor_reserved else stale.owner
@@ -389,7 +392,7 @@ def test_superseded_claim_cannot_insert_a_fresh_turn(sqlite_turns):
     approvals, turns = sqlite_turns
     old = _mcp_claim(approvals)
     stale = _claimed_request(approvals, old)
-    approvals.mcp.claim_continuation(old.id, lease_seconds=0)
+    approvals.claim_continuation(old.id, lease_seconds=0)
     with pytest.raises(AdmissionFenceLost):
         _consume(turns, "turn-c", stale)
     assert turns.get_turn("turn-c") is None
@@ -399,7 +402,7 @@ def test_superseded_claim_on_busy_target_leaves_successor_reservation(sqlite_tur
     approvals, turns = sqlite_turns
     old = _mcp_claim(approvals)
     stale = _claimed_request(approvals, old)
-    new = approvals.mcp.claim_continuation(old.id, lease_seconds=0)
+    new = approvals.claim_continuation(old.id, lease_seconds=0)
     _sqlite_row(turns, "turn-c", owner=new.continuation_claim_token)
     _sqlite_row(turns, "turn-running", status="streaming")
     with pytest.raises(AdmissionFenceLost):
@@ -469,8 +472,8 @@ def _sqlite_delivery_claim(turns):
         bot_id="snark", inter_bot_turn_id=turn_id, user_message_id="msg-1",
         inter_bot_bridge_request_id="req-1",
     )
-    service = ServiceStub(
-        dispatcher=SimpleNamespace(store=SimpleNamespace(engine=turns.engine)),
+    service = SimpleNamespace(
+        _inter_bot_dispatcher=SimpleNamespace(store=SimpleNamespace(engine=turns.engine)),
     )
     return request, service, turn_admission_claim(service, request)
 
@@ -605,13 +608,13 @@ def test_admission_claim_fails_closed_without_a_fence_capable_store():
     from llm_bawt.service.inter_bot_claims import turn_admission_claim
 
     request = _request()
-    assert turn_admission_claim(ServiceStub(), request) is None
+    assert turn_admission_claim(SimpleNamespace(), request) is None
     request._internal_approval_claim = ("req", "token")
     with pytest.raises(RuntimeError, match="refusing unfenced"):
-        turn_admission_claim(ServiceStub(_tool_approval_policy_store=None), request)
+        turn_admission_claim(SimpleNamespace(_tool_approval_policy_store=object()), request)
     delivery = SimpleNamespace(inter_bot_delivery_id="delivery-1")
     with pytest.raises(RuntimeError, match="refusing unfenced"):
-        turn_admission_claim(ServiceStub(), delivery)
+        turn_admission_claim(SimpleNamespace(), delivery)
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +633,7 @@ def test_busy_target_defers_mcp_continuation_without_starting_a_turn(grants):
 
     assert service.requests == []
     assert turn_store.reservations == []
-    saved = store.requests.get_request(row.id)
+    saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_PENDING
     assert saved.continuation_claim_token is None
     assert saved.continuation_attempts == attempts - 1  # waiting is not an attempt
@@ -648,7 +651,7 @@ def test_busy_target_sends_no_harness_grant(grants, status):
 
     assert grants.sent == []
     assert service.requests == []
-    saved = store.requests.get_request(row.id)
+    saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_PENDING
     assert saved.grant_state == "pending"
 
@@ -684,7 +687,7 @@ def test_idle_target_reserves_before_grant_then_dispatches_once(grants, status):
         assert grants.sent[0]["request_id"] == row.id
     else:
         assert order == ["reserve"] and grants.sent == []
-    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
 def test_losing_authoritative_save_defers_and_releases_own_reservation(grants):
@@ -697,7 +700,7 @@ def test_losing_authoritative_save_defers_and_releases_own_reservation(grants):
 
     identity = _continuation_identity(row)
     assert turn_store.released == [identity["inter_bot_turn_id"]]
-    saved = store.requests.get_request(row.id)
+    saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_PENDING
     assert "turn-late" in saved.continuation_last_error
 
@@ -707,7 +710,7 @@ def test_deferred_continuation_runs_exactly_once_after_target_goes_idle(grants):
 
     from sqlmodel import Session
 
-    from llm_bawt.approvals.models import ToolApprovalRequest
+    from llm_bawt.approval_policies import ToolApprovalRequest
 
     store = _store()
     row = _harness_claim(store, REQ_APPROVED)
@@ -723,7 +726,7 @@ def test_deferred_continuation_runs_exactly_once_after_target_goes_idle(grants):
         session.add(saved)
         session.commit()
     turn_store.busy = None
-    retried = store.mcp.claim_continuation(row.id)
+    retried = store.claim_continuation(row.id)
     _run(service, store, retried)
 
     assert len(grants.sent) == 1
@@ -732,19 +735,19 @@ def test_deferred_continuation_runs_exactly_once_after_target_goes_idle(grants):
     identity = _continuation_identity(row)
     assert request.inter_bot_turn_id == identity["inter_bot_turn_id"]
     assert request.inter_bot_bridge_request_id == identity["inter_bot_bridge_request_id"]
-    assert store.requests.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
     # A duplicate terminal pass is an ack-only no-op: no second turn or grant.
-    assert store.mcp.claim_continuation(row.id) is None
+    assert store.claim_continuation(row.id) is None
 
 
 def test_defer_is_fenced_by_claim_token():
     store = _store()
     row = _mcp_claim(store)
-    assert not store.mcp.defer_continuation_claim(
+    assert not store.defer_continuation_claim(
         row.id, claim_token="stale", reason="busy", delay_seconds=1,
     )
-    assert store.requests.get_request(row.id).continuation_claim_token == row.continuation_claim_token
+    assert store.get_request(row.id).continuation_claim_token == row.continuation_claim_token
 
 
 def test_bare_reservation_may_still_follow_new(grants):
@@ -812,7 +815,7 @@ def test_busy_peek_defers_before_any_session_lineage_read(grants, make_row):
     assert reads == []
     assert turn_store.peeks == [("snark", _continuation_identity(row)["inter_bot_turn_id"])]
     assert turn_store.reservations == [] and service.requests == [] and grants.sent == []
-    saved = store.requests.get_request(row.id)
+    saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_PENDING
     assert saved.continuation_claim_token is None
     assert "waiting for idle target" in saved.continuation_last_error
@@ -831,7 +834,7 @@ def test_idle_peek_still_defers_to_locked_reservation_authority(grants):
 
     assert reads  # idle-looking target proceeds to resolve its delivery session
     assert turn_store.reservations == [] and service.requests == []
-    saved = store.requests.get_request(row.id)
+    saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_PENDING
     assert "turn-raced" in saved.continuation_last_error
 

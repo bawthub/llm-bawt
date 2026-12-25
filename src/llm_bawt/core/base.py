@@ -11,9 +11,11 @@ Subclasses override _initialize_client() for their specific client types.
 """
 
 import copy
+import json
 import logging
 import re
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
@@ -21,11 +23,11 @@ from ..shared.rich_safe import escape
 
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
-from ..sessions.turn_payload import write_debug_turn_log
-from ..prompts.registry import prompts_read_once
+from ..utils.paths import resolve_log_dir
+from ..prompt_registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
-from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
-from ..memory.history import HistoryManager, Message, scope_flags
+from ..utils.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
+from ..utils.history import HistoryManager, Message, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -168,7 +170,7 @@ def bot_base_prompt(config: Any, bot: Any, *, verbose: bool = False) -> str:
         return bot.system_prompt
 
     try:
-        from ..prompts.registry import PERSONA_CATEGORY, PromptTemplateStore
+        from ..prompt_registry import PERSONA_CATEGORY, PromptTemplateStore
 
         store = PromptTemplateStore(config)
         row = store.get_by_id(int(override_id))
@@ -447,8 +449,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # Write debug turn log if enabled
             if self.debug:
                 persistence.write_debug_turn(
-                    write_debug_turn_log, context_messages, assistant_response, self.resolved_model_alias,
-                    self.bot_id, self.user_id, tool_call_details,
+                    self._write_debug_turn_log, context_messages, prompt, assistant_response, tool_call_details,
                 )
 
             return assistant_response
@@ -608,7 +609,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # the bridges parse them with a literal startswith() before the
             # agent ever sees them.
             if not _SLASH_COMMAND_RE.match(prompt or ""):
-                from ..prompts.registry import get_prompt_resolver
+                from ..prompt_registry import get_prompt_resolver
                 resolver = get_prompt_resolver(self.config)
                 prefix_parts: list[str] = []
                 applied_keys: list[tuple[str, int, str]] = []
@@ -883,3 +884,105 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         from ..sessions.persistence import persistence_for_session
 
         return persistence_for_session((getattr(self, "_session_id_override", None) or "").strip() or None)
+
+    def _write_debug_turn_log(
+        self,
+        context_messages: list[Message],
+        user_prompt: str,
+        assistant_response: str,
+        tool_calls: list[dict] | None = None,
+    ):
+        """Write the current turn's request/response data to a debug log file.
+
+        Only called when --debug is enabled. Overwrites the file on each turn
+        to show the most recent request/response for review.
+
+        Args:
+            context_messages: Full list of messages sent to the LLM
+            user_prompt: The user's input for this turn
+            assistant_response: The assistant's response
+            tool_calls: Per-call tool details from the tool loop
+        """
+        try:
+            logs_dir = resolve_log_dir()
+            logs_dir.mkdir(parents=True, exist_ok=True)
+
+            log_file = logs_dir / "debug_turn.txt"
+
+            # Build the log content
+            lines = []
+            lines.append("=" * 80)
+            lines.append(f"DEBUG TURN LOG - {datetime.now().isoformat()}")
+            lines.append(f"Model: {self.resolved_model_alias}")
+            lines.append(f"Bot: {self.bot_id} ({self.bot.name})")
+            lines.append(f"User: {self.user_id}")
+            lines.append("=" * 80)
+            lines.append("")
+
+            # Request data - all context messages
+            lines.append("─" * 40)
+            lines.append("REQUEST MESSAGES")
+            lines.append("─" * 40)
+            for i, msg in enumerate(context_messages):
+                lines.append(f"\n[{i}] Role: {msg.role}")
+                lines.append(f"    Timestamp: {msg.timestamp}")
+                lines.append(f"    Content ({len(msg.content)} chars):")
+                lines.append("    " + "─" * 36)
+                # Indent content for readability
+                for content_line in msg.content.split("\n"):
+                    lines.append(f"    {content_line}")
+                lines.append("")
+
+            # Tool calls section (between request and response)
+            if tool_calls:
+                total_calls = len(tool_calls)
+                iterations = max((tc.get("iteration", 1) for tc in tool_calls), default=1)
+                lines.append("─" * 40)
+                lines.append(f"TOOL CALLS ({total_calls} call{'s' if total_calls != 1 else ''} across {iterations} iteration{'s' if iterations != 1 else ''})")
+                lines.append("─" * 40)
+                for idx, tc in enumerate(tool_calls, 1):
+                    lines.append("")
+                    lines.append(f"[{idx}] Tool: {tc.get('tool', 'unknown')}")
+                    params = tc.get('parameters', {})
+                    if isinstance(params, dict):
+                        for pk, pv in params.items():
+                            lines.append(f"    {pk}: {pv}")
+                    else:
+                        lines.append(f"    Parameters: {params}")
+                    result = tc.get('result', '')
+                    lines.append(f"    Result ({len(result)} chars):")
+                    lines.append("    " + "─" * 36)
+                    for result_line in str(result)[:2000].split("\n"):
+                        lines.append(f"    {result_line}")
+                lines.append("")
+
+            # Response data
+            lines.append("─" * 40)
+            lines.append("RESPONSE")
+            lines.append("─" * 40)
+            lines.append(f"Length: {len(assistant_response)} chars")
+            lines.append("")
+            lines.append(assistant_response)
+            lines.append("")
+
+            # Also dump as JSON for machine parsing
+            lines.append("─" * 40)
+            lines.append("JSON FORMAT (for parsing)")
+            lines.append("─" * 40)
+            json_data = {
+                "timestamp": datetime.now().isoformat(),
+                "model": self.resolved_model_alias,
+                "bot_id": self.bot_id,
+                "user_id": self.user_id,
+                "request": [msg.to_dict() for msg in context_messages],
+                "tool_calls": tool_calls or [],
+                "response": assistant_response,
+            }
+            lines.append(json.dumps(json_data, indent=2, ensure_ascii=False))
+
+            # Write to file (overwrite)
+            log_file.write_text("\n".join(lines), encoding="utf-8")
+            logger.debug(f"Debug turn log written to: {log_file}")
+
+        except Exception as e:
+            logger.warning(f"Failed to write debug turn log: {e}")

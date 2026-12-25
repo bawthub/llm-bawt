@@ -11,7 +11,7 @@ import pytest
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.integrations import notify, notify_bell, notify_web_push
 from llm_bawt.integrations.ha_credentials import HACredentials
-from llm_bawt.providers.connection_secrets import ConnectionUnavailable
+from llm_bawt.service.connection_secrets import ConnectionUnavailable
 from llm_bawt.integrations.notify import (
     MAX_TEXT, Notifier, NotifyNotConfigured, NotifySettings, build_payload, push_text,
     resolve_link,

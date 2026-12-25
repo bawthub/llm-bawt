@@ -15,7 +15,7 @@ SERVICE = SimpleNamespace(config=None)
 def voice_backend(monkeypatch):
     calls = []
     # BawtHub's server, which proxies to the voice backend on every install.
-    monkeypatch.setenv("LLM_BAWT_TASK_API_URL", "http://bawthub.example:3002/")
+    monkeypatch.setattr("llm_bawt.mcp_server.task_api.BASE_URL", "http://bawthub.example:3002/")
 
     def install(handler):
         def transport_client(*_a, **_kw):

@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, Session, create_engine, select
 
 from agent_bridge.tool_results import ToolResultPayload
-from llm_bawt.sessions.tool_call_store import (
+from llm_bawt.service.tool_call_store import (
     ToolCallRecord,
     ToolCallResultPayloadRecord,
     ToolCallStore,

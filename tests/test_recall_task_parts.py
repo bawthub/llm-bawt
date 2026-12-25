@@ -9,7 +9,7 @@ from llm_bawt.recall.contracts import (
     Evidence, EvidenceBatch, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
 )
 from llm_bawt.recall.excerpts import focused_window
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
 from llm_bawt.recall.task_source import PART_CHARS, RESPONSE_BYTES, TaskDetailSource, TaskSource
 

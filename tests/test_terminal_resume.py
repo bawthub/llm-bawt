@@ -17,7 +17,7 @@ from agent_bridge.publisher import RUN_STREAM_PREFIX
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge
 from llm_bawt.service import turn_terminal_recovery as recovery
-from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallStore
+from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallStore
 from llm_bawt.service.turn_execution import turn_executions
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.turn_terminal_follower import TerminalFollower

@@ -8,7 +8,7 @@ from typing import Any
 from .base import ToolCallRequest, ToolFormatHandler
 from ..parser import strip_tool_result_tags
 from ..taint import escape_react_markers, escape_tool_body
-from ...prompts.text import prompt_text
+from ...prompt_text import prompt_text
 from ...shared.output_sanitizer import strip_tool_protocol_leakage
 
 logger = logging.getLogger(__name__)

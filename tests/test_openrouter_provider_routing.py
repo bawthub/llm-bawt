@@ -33,7 +33,6 @@ from tests.test_proxy_passthrough_adapters import (  # noqa: F401 — pytest fix
     fake_upstream,
 )
 from tests.publish_eval_args import split_publish_eval
-from tests.claude_bridge_parts import proxy_runs
 
 ROUTING = {"ignore": ["Wafer"], "allow_fallbacks": True}
 COMPACT = '{"allow_fallbacks":true,"ignore":["Wafer"]}'
@@ -229,7 +228,7 @@ def test_command_to_header_to_proxy_context_round_trip(monkeypatch):
     from claude_code_bridge.send_stream import ClaudeStreamMixin
 
     class Harness(ClaudeStreamMixin):
-        proxy = proxy_runs("http://127.0.0.1:12345")
+        _proxy_base_url = "http://127.0.0.1:12345"
 
     req = ChatSendCommand.from_fields({**_FIELDS, "openrouter_provider": COMPACT})
     env = Harness()._build_sdk_env(

@@ -137,11 +137,19 @@ class ClaudeSendAdmissionMixin:
     async def _forget_request(self, request_id: str) -> None:
         """Drop everything the bridge keeps per request, however the send ended.
 
-        The one cleanup list: new request-keyed state is dropped here. Returns
+        The one cleanup list: a new request-keyed dict is added here. Returns
         once the request's queued events are out, so ``done`` follows them.
         """
-        self.proxy.forget(request_id)
-        self._trigger_message_ids.pop(request_id, None)
+        self._clear_proxy_sampling_cancel(request_id)
+        for state in (
+            self._trigger_message_ids,
+            self._proxy_request_sessions,
+            self._proxy_tool_errors,
+            self._proxy_reported_costs,
+            self._proxy_egress_seq,
+            self._turn_phase_trackers,
+        ):
+            state.pop(request_id, None)
         await self._end_changed_file_request(request_id)
 
     async def _publish_request_cancelled(

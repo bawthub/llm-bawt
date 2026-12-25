@@ -1,6 +1,6 @@
 """Prompts for the profile maintenance and profile summary jobs."""
 
-from ..prompts.registry import get_prompt_resolver
+from ..prompt_registry import get_prompt_resolver
 
 
 def get_profile_curation_prompt(live: str, candidates: str) -> str:

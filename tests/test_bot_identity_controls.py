@@ -27,7 +27,7 @@ def test_namespace_owners_reject_omission(owner):
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
     from llm_bawt.memory.summarization import HistorySummarizer
     from llm_bawt.service.tasks import Task, TaskType
-    from llm_bawt.memory.history import HistoryManager
+    from llm_bawt.utils.history import HistoryManager
 
     constructors = {
         "backend": lambda: PostgreSQLMemoryBackend(None),

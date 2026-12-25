@@ -8,7 +8,7 @@ import pytest
 
 from agent_bridge.skill_selection import SkillSelectionError, injected_field
 from claude_code_bridge import skill_hooks
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from claude_code_bridge.skill_hooks import (
     INJECTED_SKILLS_ENV,
     git_gate,

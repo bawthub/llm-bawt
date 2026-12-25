@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.prompts import registry as prompt_registry
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
-from llm_bawt.prompts.synced_defaults import BODY_SUFFIX, SYNCED_DIR, load_manifest, shipped_body
-from llm_bawt.prompts.template_text import extract_placeholders
-from llm_bawt.prompts.text import prompt_text
+from llm_bawt import prompt_registry
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_synced_defaults import BODY_SUFFIX, SYNCED_DIR, load_manifest, shipped_body
+from llm_bawt.prompt_template_text import extract_placeholders
+from llm_bawt.prompt_text import prompt_text
 from tests.prompt_fixtures import FixturePrompt
 from tests.test_no_bot_slug_literals import SHARDS, partition
 

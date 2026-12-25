@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.service.routes import settings
-from llm_bawt.service.agent_session_key import resolve_agent_session_key
+from llm_bawt.service.routes.sessions import resolve_agent_session_key
 from llm_bawt.service.runtime_switch_rotation import (
     RUNTIME_SWITCH_SOURCE,
     rotate_active_threads,

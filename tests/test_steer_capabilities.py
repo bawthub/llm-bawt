@@ -35,7 +35,6 @@ from llm_bawt.steer_capabilities import (
     steer_refusal,
     turn_steer_caps,
 )
-from tests.service_stub import ServiceStub
 
 # --- codec --------------------------------------------------------------------
 
@@ -121,7 +120,7 @@ def _harness(monkeypatch, steer_store_factory, turn, *, bot_backend=None, result
     from llm_bawt.bots import BotManager
     from llm_bawt.service.routes import chat
 
-    service = ServiceStub(config=object(), _turn_log_store=steer_store_factory(turn),
+    service = SimpleNamespace(config=object(), _turn_log_store=steer_store_factory(turn),
                               get_memory_client=lambda *args: None)
     subscriber = SimpleNamespace(send_steer=AsyncMock(return_value=result or {"ok": True}))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)

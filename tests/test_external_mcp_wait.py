@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from llm_bawt.service import embedded_mcp as bs
+from llm_bawt.service import background_service as bs
 
 
 def _config():
@@ -16,7 +16,7 @@ def test_external_mcp_is_awaited_not_started(monkeypatch):
     monkeypatch.setattr(bs.time, "sleep", lambda _s: None)
     started = []
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
-    bs.ensure_mcp_server(_config())
+    bs._ensure_mcp_server(_config())
     assert started == []
 
 
@@ -28,7 +28,7 @@ def test_a_slow_external_mcp_keeps_its_port(monkeypatch):
     monkeypatch.setattr(bs.time, "monotonic", lambda: next(clock))
     started = []
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
-    bs.ensure_mcp_server(_config())
+    bs._ensure_mcp_server(_config())
     assert started == []
 
 
@@ -37,7 +37,7 @@ def test_without_external_mcp_the_service_starts_its_own(monkeypatch):
     monkeypatch.setattr(bs, "_is_tcp_listening", lambda host, port: False)
     started = []
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
-    bs.ensure_mcp_server(_config())
+    bs._ensure_mcp_server(_config())
     assert len(started) == 1
 
 
@@ -50,7 +50,7 @@ def test_the_in_process_server_ignores_the_apps_own_command_line(monkeypatch):
     monkeypatch.setattr(bs.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
     served = []
     monkeypatch.setattr(server, "serve", lambda **k: served.append(k))
-    bs.ensure_mcp_server(_config())
+    bs._ensure_mcp_server(_config())
     assert served == [{"host": "127.0.0.1", "port": 8001}]
 
 

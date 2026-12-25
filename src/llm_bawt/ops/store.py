@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from ..utils.commit_wake import notify_in_transaction
+from ..service.commit_wake import notify_in_transaction
 from ..system_events import SystemEventEmitter
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
@@ -391,7 +391,7 @@ class OpsStore(DatabaseStore):
                 raise ValueError(f"the catalog cannot store this edit: {exc.orig}") from exc
             return row
         self._record_revision(session, row)
-        from ..approvals.ops_revision import invalidate_pending_ops
+        from ..approval_ops_revision import invalidate_pending_ops
 
         invalidate_pending_ops(session, row, getattr(self, "events", None))
         self._notify_catalog(session, row.slug)

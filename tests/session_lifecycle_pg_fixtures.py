@@ -88,7 +88,7 @@ def real_lifecycle(rig, monkeypatch, lifecycle_backend):
     fake_bot = SimpleNamespace(slug=rig.bot, agent_backend=lifecycle_backend, harness=lifecycle_backend)
     monkeypatch.setattr("llm_bawt.service.session_lifecycle.lifecycle.BotManager",
                         lambda config: SimpleNamespace(get_bot=lambda slug: fake_bot))
-    service = SimpleNamespace(config=rig.config, dispatcher=SimpleNamespace(
+    service = SimpleNamespace(config=rig.config, _inter_bot_dispatcher=SimpleNamespace(
         store=store, wake=lambda bot: None,
     ))
     return NewSessionLifecycle(service)

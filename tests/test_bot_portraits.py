@@ -306,7 +306,7 @@ def test_a_bridge_upload_names_its_bot_and_a_private_one_stays_private(monkeypat
     media = MagicMock()
     media.upload.side_effect = ValueError("stop here")
     monkeypatch.setattr(uploads, "_store", lambda: media)
-    monkeypatch.setattr("llm_bawt.sessions.private_attachments.bot_is_private", lambda bot: bot == "quiet")
+    monkeypatch.setattr("llm_bawt.service.private_attachments.bot_is_private", lambda bot: bot == "quiet")
     app = FastAPI()
     app.include_router(uploads.router)
     client = TestClient(app)

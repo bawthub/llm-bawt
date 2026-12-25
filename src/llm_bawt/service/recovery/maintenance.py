@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 from sqlmodel import Session, select
 
-from ...approvals.models import (
+from ...approval_models import (
     CONT_DISPATCHING,
     CONT_FAILED,
     CONT_SUPPRESSED,
@@ -17,8 +17,7 @@ from ...approvals.models import (
 )
 from ...delivery.turn_admission import peek_target
 from ..turn_logs import TurnLog
-from ...sessions.tool_call_store import interrupt_unresolved_tools
-from ..turn_termination import merge_audit
+from ..turn_termination import interrupt_unresolved_tools, merge_audit
 from .base import Plan, RecoveryStep, SweepScope
 
 

@@ -183,7 +183,7 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
     def report_identity(self):
         """Read the connected account without refreshing or exposing tokens."""
         from ...dependencies import get_service
-        from ....providers.base import CredentialStore, STATUS_CONNECTED
+        from ...providers.base import CredentialStore, STATUS_CONNECTED
 
         record = CredentialStore(get_service().config).load(self.provider)
         if record is None or record.status != STATUS_CONNECTED:
@@ -293,8 +293,8 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
     async def _fetch_live_snapshot(self) -> dict | None:
         """Fetch usage directly, force-rotating the app-owned token once on 401."""
         try:
-            from ....providers.codex_oauth import get_access_token
-            from ....providers.rotating_login import token_sha256
+            from ..codex_oauth import get_access_token
+            from ..rotating_login import token_sha256
 
             result = await asyncio.to_thread(get_access_token)
             if not result.token:

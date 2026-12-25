@@ -8,8 +8,9 @@ from sqlalchemy import event, text
 
 from llm_bawt.memory import model_catalog_migration as catalog
 from llm_bawt.runtime_settings import BotProfileStore
-from llm_bawt.service import model_catalog_reload
+from llm_bawt.service import dependencies
 from llm_bawt.service.routes import model_catalog as routes
+from llm_bawt.service.routes import models
 
 pytestmark = pytest.mark.integration
 MODEL = "fixture-save-model"
@@ -28,8 +29,8 @@ def engine(private_app_pg, monkeypatch):
         config=Mock(), _load_available_models=Mock(), invalidate_model_catalog=Mock(return_value=0),
         _available_models=[], _default_model=None,
     )
-    monkeypatch.setattr(model_catalog_reload, "get_service", lambda: service)
-    monkeypatch.setattr(model_catalog_reload, "get_model_catalog_engine", lambda _config: engine)
+    monkeypatch.setattr(models, "get_service", lambda: service)
+    monkeypatch.setattr(dependencies, "get_model_catalog_engine", lambda _config: engine)
     monkeypatch.setattr(routes, "_engine", lambda: engine)
     yield engine
     with engine.begin() as conn:

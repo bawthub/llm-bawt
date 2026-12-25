@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from llm_bawt.approvals.defaults import _STABLE_SHELL_DEFAULT_POLICIES
+from llm_bawt.approval_defaults import _STABLE_SHELL_DEFAULT_POLICIES
 
 
 @pytest.mark.parametrize("command", [

@@ -29,7 +29,7 @@ def in_room(engine, bot_id: str) -> bool:
 
 
 def render_notice(bot_id: str | None) -> str:
-    from .prompts.text import prompt_text
+    from .prompt_text import prompt_text
 
     return prompt_text(ROOM_FREEZE_NOTICE_KEY, bot_id, {})
 

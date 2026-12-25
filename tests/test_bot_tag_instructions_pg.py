@@ -14,7 +14,7 @@ from sqlmodel import SQLModel
 
 from llm_bawt.bot_tags.store import BotTagStore
 from llm_bawt.bot_tags.errors import TagConflict
-from llm_bawt.prompts.registry import PromptTemplate, PromptTemplateVersion
+from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
 from tests.bot_tag_fixtures import bots_revision, owned
 from tests.test_bot_tag_api_pg import api  # noqa: F401
 from tests.test_bot_tags_pg import rig  # noqa: F401

@@ -1,6 +1,6 @@
 import httpx
 
-from llm_bawt.service.changed_files.commits import reconcile_files
+from llm_bawt.service.changed_file_commits import reconcile_files
 
 
 def test_unavailable_evidence_never_reports_success(monkeypatch):
@@ -33,7 +33,7 @@ def test_scratch_does_not_contact_evidence_service(monkeypatch):
 
 
 def test_cleared_workspace_leaves_the_pending_summary(monkeypatch):
-    from llm_bawt.service.changed_files.commits import pending_summary
+    from llm_bawt.service.changed_file_commits import pending_summary
 
     def cleared(*args, **kwargs):
         return httpx.Response(200, json={"evidence": {

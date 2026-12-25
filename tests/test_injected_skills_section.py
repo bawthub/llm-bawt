@@ -16,9 +16,9 @@ from agent_bridge.skill_sources import SkillBody, SkillEntry, SkillSource
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.skills.prompts import ENTRY_KEY, PREAMBLE_KEY
-from llm_bawt.prompts.synced_defaults import shipped_body
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.skills.resolver import Assignment, BotFacts, Caps, resolve
 
 DEFAULT_ENTRY = shipped_body("agents.injected_skills.entry")

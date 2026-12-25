@@ -1,7 +1,7 @@
 """Provider credential audit and single alert (TASK-2974)."""
 from __future__ import annotations
 
-from llm_bawt.providers import credential_events
+from llm_bawt.service.usage import credential_events
 
 
 def _capture(monkeypatch):
@@ -54,7 +54,7 @@ def test_audit_failure_never_raises(monkeypatch):
 def test_undelivered_alert_rearms(monkeypatch):
     import asyncio as _asyncio
 
-    from llm_bawt.houses import fallback as house_fallback
+    from llm_bawt import house_fallback
 
     monkeypatch.setattr(credential_events, "_alerted", {"codex"})
 

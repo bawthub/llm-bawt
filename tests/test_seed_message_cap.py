@@ -7,7 +7,7 @@ registration. The cap exists because inter-bot task-report deliveries
 
 import pytest
 
-from llm_bawt.service.history_seed import cap_seed_contents
+from llm_bawt.service.routes.history_seed import cap_seed_contents
 from llm_bawt.setting_definitions import setting_default
 
 

@@ -161,7 +161,7 @@ class CommitStagedAppends:
                 logger.exception("system event not recorded; the transaction still commits")
         if staged:
             # Delivered by Postgres only if this transaction commits (TASK-2108).
-            from .utils.commit_wake import notify_in_transaction
+            from .service.commit_wake import notify_in_transaction
             notify_in_transaction(conn)
 
 

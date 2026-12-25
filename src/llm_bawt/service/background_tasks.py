@@ -127,7 +127,7 @@ class BackgroundTasksMixin:
             or resolve_job_model(self.config, "maintenance_model")
         )
         if not requested_model:
-            from .health.maintenance import record_unconfigured
+            from .maintenance_health import record_unconfigured
             record_unconfigured("profile_maintenance", "maintenance_model", fallback=False)
             return {"error": "No model configured for profile maintenance"}
 
@@ -262,8 +262,8 @@ class BackgroundTasksMixin:
 
         Records at most a pending proposal; the cursor advances only in the
         same transaction as a successful draft or no-change outcome."""
-        from llm_bawt.approvals.mcp_store import _SENTINEL_IDENTITIES
-        from llm_bawt.approvals.models import BOT_RESOLVER_PREFIX
+        from llm_bawt.approval_mcp_store import _SENTINEL_IDENTITIES
+        from llm_bawt.approval_models import BOT_RESOLVER_PREFIX
         from llm_bawt.memory import guidance_run
         from llm_bawt.utils.db import get_shared_engine
 

@@ -14,8 +14,7 @@ import pytest
 from sqlalchemy import create_engine, event, text as sa_text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.approvals import request_store as approval_request_store
-from llm_bawt import bot_session_state, turn_task
+from llm_bawt import approval_request_store, bot_session_state, turn_task
 from llm_bawt.delivery import query as inter_bot_delivery_query
 from llm_bawt.bot_live_state import BotIdentity, BotLiveStateReader
 from llm_bawt.delivery import turn_admission, turn_gates
