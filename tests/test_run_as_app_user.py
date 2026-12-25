@@ -81,13 +81,14 @@ def test_a_share_that_maps_root_away_is_named_and_never_opened_up(tmp_path, monk
     assert {path: path.stat().st_mode for path in before} == before
 
 
-def test_a_folder_that_stays_closed_is_named_with_its_fix(tmp_path, capsys):
-    closed = tmp_path / "closed"
-    closed.mkdir(mode=0o700)
-    other = os.getuid() + 1
-    entry["prepare"](other, other, [str(closed)], home_dirs=())
+@pytest.mark.parametrize(("owner", "suggested"), [(4321, True), (0, False)])  # never suggest running as root
+def test_a_folder_that_stays_closed_is_named_with_its_fix(tmp_path, monkeypatch, capsys, owner, suggested):
+    closed = str(tmp_path / "closed")  # only os.stat sees it, so the test's own user doesn't matter
+    _owned(monkeypatch, {closed: (owner, owner)})
+    entry["prepare"](1001, 1002, [closed], home_dirs=())
     err = capsys.readouterr().err
-    assert f"can't write {closed}" in err and f"LLM_BAWT_UID={os.getuid()}" in err
+    assert f"can't write {closed} (owner {owner})" in err and "chown -R 1001:1002" in err
+    assert (f"LLM_BAWT_UID={owner}" in err) is suggested
 
 
 def test_a_share_that_fails_mid_walk_is_reported_and_never_stops_the_start(tmp_path, monkeypatch, capsys):
