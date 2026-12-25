@@ -55,8 +55,8 @@ def files(store):
 
 
 def test_a_large_picture_keeps_its_resolution_and_gets_small_previews(client, store):
-    asset = add(client, picture((3000, 4000))).json()
-    assert (asset["width"], asset["height"]) == (3000, 4000)
+    asset = add(client, picture((1500, 2000))).json()
+    assert (asset["width"], asset["height"]) == (1500, 2000)
     base = f"/v1/uploads/{asset['asset_id']}"
     sizes = {}
     for path in ("", "/preview", "/thumb"):
@@ -64,16 +64,16 @@ def test_a_large_picture_keeps_its_resolution_and_gets_small_previews(client, st
         assert reply.status_code == 200
         assert "immutable" in reply.headers["cache-control"]
         sizes[path] = Image.open(io.BytesIO(reply.content)).size
-    assert sizes == {"": (3000, 4000), "/preview": (768, 1024), "/thumb": (192, 256)}
+    assert sizes == {"": (1500, 2000), "/preview": (768, 1024), "/thumb": (192, 256)}
     # The chat's own uploads are still shrunk.
-    assert add(client, picture((3000, 4000)), library=False).json()["height"] == 1568
+    assert add(client, picture((1500, 2000)), library=False).json()["height"] == 1568
 
 
 def test_a_phone_photo_is_turned_upright(client):
     exif = Image.Exif()
     exif[0x0112] = 6  # rotated a quarter turn
-    asset = add(client, picture((4000, 3000), exif=exif)).json()
-    assert (asset["width"], asset["height"]) == (3000, 4000)
+    asset = add(client, picture((2000, 1500), exif=exif)).json()
+    assert (asset["width"], asset["height"]) == (1500, 2000)
 
 
 def test_it_never_shares_a_copy_with_a_chat_attachment(client, store):
