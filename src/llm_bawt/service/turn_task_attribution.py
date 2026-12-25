@@ -63,7 +63,7 @@ def assigned_task(payload, bot_id):
     if (not isinstance(row, dict) or row.get("agentBotId") != bot_id
             or row.get("status") != "IN_PROGRESS" or row.get("archivedAt") is not None):
         return None, "unavailable"
-    ref = normalize_task_ref(row.get("id"))
+    ref = normalize_task_ref(row.get("shortId") or row.get("id"))
     return (ref, "active_assignment") if ref else (None, "unavailable")
 
 

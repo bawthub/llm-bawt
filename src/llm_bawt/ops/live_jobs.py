@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from ..task_refs import short_task_ref
 from .quiesce_status import attach_members
 
 logger = logging.getLogger(__name__)
@@ -18,41 +19,13 @@ logger = logging.getLogger(__name__)
 #: Outcomes stay this long, so a short job can't finish and vanish between reads.
 RECENT_TERMINAL_SECONDS = 60
 
-#: cuid -> ``TASK-N`` (or None when BawtHub didn't know it). A card's short id
-#: never changes, so one lookup per card serves every later snapshot.
-_SHORT_IDS: dict[str, str | None] = {}
-
-
-def _short_id(ref: str) -> str | None:
-    if ref.upper().startswith("TASK-"):
-        return ref
-    if ref in _SHORT_IDS:
-        return _SHORT_IDS[ref]
-    short: str | None = None
-    try:
-        import httpx
-
-        from ..bawthub_auth import service_auth
-        from ..mcp_server.task_api import API_PREFIX, BASE_URL
-
-        response = httpx.get(f"{BASE_URL}{API_PREFIX}/refs", params={"ref": ref},
-                             auth=service_auth(), timeout=0.5)
-        response.raise_for_status()
-        match = (response.json().get("tasks") or {}).get(ref)
-        if isinstance(match, dict) and match.get("shortId"):
-            short = str(match["shortId"])
-    except Exception:
-        logger.debug("live jobs: no short id for %s", ref, exc_info=True)
-        return None  # not cached: a transient failure retries next snapshot
-    _SHORT_IDS[ref] = short
-    return short
-
 
 def attach_caller_task(engine: Any, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Set ``caller.task`` (``TASK-N``) from the submitting turn's card (TASK-3250).
 
     Restart ops take no card argument, so the card the requesting turn was
-    working on is the only way the UI can say which card a restart serves.
+    working on is the only way the UI can say which card a restart serves. The
+    ops service calls this too and can't ask BawtHub, so turns store ``TASK-N``.
     """
     turn_ids = sorted({str(c["turn_id"]) for j in jobs
                        if isinstance(c := j.get("caller"), dict) and c.get("turn_id")})
@@ -72,7 +45,7 @@ def attach_caller_task(engine: Any, jobs: list[dict[str, Any]]) -> list[dict[str
     for job in jobs:
         caller = job.get("caller")
         if isinstance(caller, dict) and (ref := by_turn.get(str(caller.get("turn_id") or ""))):
-            caller["task"] = _short_id(ref)
+            caller["task"] = short_task_ref(ref)
     return jobs
 
 

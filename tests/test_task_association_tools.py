@@ -82,7 +82,7 @@ def test_signed_association_links_only_after_success_with_returned_cuid(
     assert calls == [("/internal/tasks/TASK-900/associations", "test-bot"),
                      "association_committed",
                      ("accounting", dict(turn_id="turn-abc", bot_id="test-bot", user_id="test-user",
-                                         task_ref="canonical-cuid", source="association", explicit=True)),
+                                         task_ref="TASK-900", source="association", explicit=True)),
                      (ctx, "canonical-cuid")]
     assert result["workingMemoryLink"] == {
         "state": "linked", "taskId": "canonical-cuid", "itemId": "memory-item"}

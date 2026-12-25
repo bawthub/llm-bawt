@@ -14,6 +14,7 @@ from agent_bridge.shared_tls import shared_tls
 from agent_bridge.mcp_call_context import MCP_REQUEST_CONTEXT_HEADER
 
 from ..bawthub_auth import service_auth
+from ..task_refs import short_task_ref
 from ..task_turn_context import (
     SENDER_TURN_CONTEXT_HEADER,
     TASK_TURN_CONTEXT_HEADER,
@@ -204,7 +205,7 @@ async def associate_current_task(task_ref: str) -> dict[str, Any]:
             await asyncio.to_thread(
                 write_attribution, get_shared_engine(Config()),
                 turn_id=context.turn_id, bot_id=context.bot_id, user_id=context.user_id,
-                task_ref=canonical, source="association", explicit=True,
+                task_ref=short_task_ref(task_ref) or canonical, source="association", explicit=True,
             )
         except Exception:
             logger.warning("Task association committed but accounting stamp failed", exc_info=True)

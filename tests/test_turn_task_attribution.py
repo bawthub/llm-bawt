@@ -14,6 +14,8 @@ from llm_bawt.service import turn_task_attribution as attribution
     ({"tasks": [], "total": 1}, (None, "unavailable")),
     ({"tasks": [{"id": "cm-task", "agentBotId": "bot", "status": "IN_PROGRESS"}],
       "total": 1}, ("cm-task", "active_assignment")),
+    ({"tasks": [{"id": "cm-task", "shortId": "TASK-7", "agentBotId": "bot", "status": "IN_PROGRESS"}],
+      "total": 1}, ("TASK-7", "active_assignment")),
     ({"tasks": [{"id": "cm-task", "agentBotId": "other", "status": "IN_PROGRESS"}],
       "total": 1}, (None, "unavailable")),
     ({"tasks": [{"id": "cm-task", "agentBotId": "bot", "status": "REVIEW"}],
