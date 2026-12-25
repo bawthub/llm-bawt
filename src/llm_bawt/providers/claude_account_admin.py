@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from sqlalchemy import Engine, text
 
-from ... import claude_accounts
+from .. import claude_accounts
 
 
 def add_claude_account(engine: Engine) -> int:
@@ -63,11 +63,11 @@ def add_claude_account(engine: Engine) -> int:
 
 def extra_account_numbers(config=None) -> list[int]:
     """Numbers of the extra accounts present in the installed catalog, sorted."""
-    from ...utils.config import Config  # noqa: PLC0415
+    from ..utils.config import Config  # noqa: PLC0415
 
     if config is None:
         try:
-            from ..dependencies import get_service  # noqa: PLC0415
+            from ..service.dependencies import get_service  # noqa: PLC0415
 
             config = get_service().config
         except Exception:  # noqa: BLE001 — service not up (CLI)

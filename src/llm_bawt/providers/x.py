@@ -1,6 +1,6 @@
 """X public-post search credentials, separate from xAI model credentials."""
 
-from ...integrations.x_api import XApiError, request_x
+from ..integrations.x_api import XApiError, request_x
 from .api_key import ApiKeyAdapter
 from .base import HEALTH_BROKEN, HEALTH_UNCONFIGURED, health_block
 

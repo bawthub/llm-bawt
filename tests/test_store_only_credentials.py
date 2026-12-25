@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.media.clients.base import resolve_media_api_key
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 from llm_bawt.service.model_discovery import ExistingFetcherProvider, ModelDiscoveryError
-from llm_bawt.service.providers.api_key import resolve_api_key, resolve_stored_api_key
-from llm_bawt.service.providers.base import ConnectionRecord
-from llm_bawt.service.providers.openai_key import OpenAIKeyAdapter
-from llm_bawt.service.providers.xai import XaiAdapter
+from llm_bawt.providers.api_key import resolve_api_key, resolve_stored_api_key
+from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.providers.openai_key import OpenAIKeyAdapter
+from llm_bawt.providers.xai import XaiAdapter
 from llm_bawt.service.usage.adapters.api_key_balance import OpenAIApiUsageAdapter
 from llm_bawt.service.usage.adapters.xai import XaiUsageAdapter
 from tests.stored_provider_keys import real_credential_store, stub_stored_keys
@@ -71,7 +71,7 @@ def test_media_lookup_failure_never_resurrects_env(monkeypatch, adapter_cls, env
         raise RuntimeError("synthetic lookup failure")
 
     target = "llm_bawt.utils.config.Config" if failure == "config" else (
-        "llm_bawt.service.providers.api_key.resolve_api_key"
+        "llm_bawt.providers.api_key.resolve_api_key"
     )
     monkeypatch.setattr(target, broken)
     config = None if failure == "config" else SimpleNamespace()

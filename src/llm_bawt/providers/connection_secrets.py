@@ -27,8 +27,8 @@ from sqlmodel import Session, select
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegration
 from llm_bawt.runtime_settings import RuntimeSetting
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import STATUS_CONNECTED, CredentialStore
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import STATUS_CONNECTED, CredentialStore
 
 logger = logging.getLogger(__name__)
 

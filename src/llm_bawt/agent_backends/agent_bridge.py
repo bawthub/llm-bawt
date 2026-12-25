@@ -557,7 +557,7 @@ class AgentBridgeBackend(AgentBackend):
             run.execution.record_exit(event.raw)
         elif (event.kind == AgentEventKind.ERROR
                 and meta.get("error_code") == "credential_expired" and meta.get("provider")):
-            from ..service.usage import credential_events
+            from ..providers import credential_events
 
             credential_events.record(
                 str(meta["provider"]), credential_events.EXPIRED,

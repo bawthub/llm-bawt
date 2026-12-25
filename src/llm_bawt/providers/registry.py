@@ -10,7 +10,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from ...utils.config import Config
+from ..utils.config import Config
 from .anthropic_admin import AnthropicAdminAdapter
 from .anthropic_key import AnthropicKeyAdapter
 from .base import (
@@ -21,7 +21,7 @@ from .base import (
     BillingMode,
     ProviderAdapter,
 )
-from ... import claude_accounts
+from .. import claude_accounts
 from . import claude_account_admin
 from .claude import ClaudeAdapter, claude_account_adapter
 from .claude_setup_token import ClaudeSetupTokenAdapter

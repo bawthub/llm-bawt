@@ -16,7 +16,7 @@ from llm_bawt.integrations.connections import (
     CALLBACK_PATH, KEEP_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore, keep_failure_code,
 )
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 from llm_bawt.service.routes import integrations as routes
 
 ORIGIN = "https://dev.bawthub.com"

@@ -25,7 +25,7 @@ def classify_turn_cost(usage: dict[str, Any]) -> dict[str, Any]:
         # Older frozen snapshots name the serving path without its billing
         # capability. Consult only that path's static owner, never auth or the
         # bot's current model. Explicit frozen values remain authoritative.
-        from .providers.registry import access_path_billing_mode
+        from ..providers.registry import access_path_billing_mode
 
         billing_mode = access_path_billing_mode(access.get("key"))
     raw = usage.get("total_cost_usd")
@@ -72,7 +72,7 @@ def access_path_snapshot(catalog: Any, model_ref: str | None) -> dict[str, Any] 
         return None
     # Keep this shared write-side module independent of provider imports at load
     # time: adapters can themselves depend on service/turn-log code.
-    from .providers.registry import access_path_billing_mode
+    from ..providers.registry import access_path_billing_mode
 
     access = endpoint.access_path
     return {

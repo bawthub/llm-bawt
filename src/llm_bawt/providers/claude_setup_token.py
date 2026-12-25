@@ -58,7 +58,7 @@ class ClaudeSetupTokenAdapter(ApiKeyAdapter):
 def setup_token() -> str | None:
     """The stored fallback token, or None when absent or unreadable."""
     try:
-        from ..dependencies import get_service  # noqa: PLC0415
+        from ..service.dependencies import get_service  # noqa: PLC0415
 
         return ClaudeSetupTokenAdapter(get_service().config).api_key()
     except Exception:  # noqa: BLE001 — store down or service not up: no fallback

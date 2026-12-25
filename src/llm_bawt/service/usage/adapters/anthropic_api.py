@@ -99,7 +99,7 @@ class AnthropicApiUsageAdapter(ApiKeyBalanceAdapter):
 
     def _admin_key(self) -> str | None:
         from ...dependencies import get_service
-        from ...providers.base import CredentialStore, STATUS_CONNECTED
+        from ....providers.base import CredentialStore, STATUS_CONNECTED
 
         record = CredentialStore(get_service().config).load(ADMIN_CONNECTION)
         if record is None or record.status != STATUS_CONNECTED:

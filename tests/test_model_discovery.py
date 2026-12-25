@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 from llm_bawt.service.model_discovery import (
     CodexBridgeDiscoveryProvider,
     KimiCodingDiscoveryProvider,
@@ -177,7 +177,7 @@ def test_kimi_provider_aliases_resolve(monkeypatch):
 
 def test_openai_discovery_enriches_live_astra_with_documented_metadata(monkeypatch):
     monkeypatch.setattr(
-        "llm_bawt.service.providers.api_key.resolve_api_key",
+        "llm_bawt.providers.api_key.resolve_api_key",
         lambda *_args, **_kwargs: "stored-key",
     )
     monkeypatch.setattr(
@@ -291,7 +291,7 @@ def test_upstream_lookup_always_fetches_current_catalog(monkeypatch):
 
 def _stub_anthropic(monkeypatch, rows):
     monkeypatch.setattr(
-        "llm_bawt.service.providers.api_key.resolve_api_key",
+        "llm_bawt.providers.api_key.resolve_api_key",
         lambda *_args, **_kwargs: "stored-key",
     )
     monkeypatch.setattr(
@@ -469,10 +469,10 @@ class _Resp:
 
 
 def _claude_token(monkeypatch, state="ok", token="oauth-token"):
-    from llm_bawt.service.usage.claude_oauth import UsageToken
+    from llm_bawt.providers.claude_oauth import UsageToken
 
     monkeypatch.setattr(
-        "llm_bawt.service.usage.claude_oauth.get_access_token",
+        "llm_bawt.providers.claude_oauth.get_access_token",
         lambda **_kw: UsageToken(token if state == "ok" else None, state),
     )
 
@@ -571,10 +571,10 @@ def test_claude_subscription_discovery_requires_a_usable_login(monkeypatch, stat
 
 
 def _codex_token(monkeypatch, state="ok", account_id="acct-1"):
-    from llm_bawt.service.usage.codex_oauth import CodexToken
+    from llm_bawt.providers.codex_oauth import CodexToken
 
     monkeypatch.setattr(
-        "llm_bawt.service.usage.codex_oauth.get_access_token",
+        "llm_bawt.providers.codex_oauth.get_access_token",
         lambda **_kw: CodexToken("chatgpt-token" if state == "ok" else None, account_id, state=state),
     )
 
@@ -676,7 +676,7 @@ def test_chatgpt_subscription_discovery_uses_bridge_only_when_configured(monkeyp
         raise AssertionError("bridge path must not read the app token")
 
     monkeypatch.setenv("CODEX_BRIDGE_MODELS_URL", "http://codex-bridge:8682/models")
-    monkeypatch.setattr("llm_bawt.service.usage.codex_oauth.get_access_token", no_token)
+    monkeypatch.setattr("llm_bawt.providers.codex_oauth.get_access_token", no_token)
     monkeypatch.setattr("llm_bawt.service.model_discovery.httpx.get", fake_get)
 
     rows = discover_models("codex")
@@ -694,7 +694,7 @@ def test_codex_bridge_provider_is_not_alias_addressable():
 
 def _no_anthropic_key(monkeypatch):
     monkeypatch.setattr(
-        "llm_bawt.service.providers.api_key.resolve_api_key",
+        "llm_bawt.providers.api_key.resolve_api_key",
         lambda *_args, **_kwargs: None,
     )
     for name in ("LLM_BAWT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"):

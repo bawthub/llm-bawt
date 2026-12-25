@@ -16,7 +16,7 @@ from uuid import uuid4
 from authlib.integrations.base_client.errors import OAuthError
 from sqlalchemy import text
 
-from ..usage.rotating_login import REFRESH_BUFFER_S, RotatingLogin
+from .rotating_login import REFRESH_BUFFER_S, RotatingLogin
 from . import chatgpt_app_auth as auth
 from .base import (
     HEALTH_BROKEN, HEALTH_OK, HEALTH_UNCONFIGURED, STATUS_CONNECTED,

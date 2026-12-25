@@ -95,4 +95,4 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> str:
         await wait_for_wake(wake, interval)
 
 
-__all__ = ["announce", "build_receipt_sender", "build_resume_sender", "run_ops_receipt_outbox"]
+__all__ = ["build_receipt_sender", "build_resume_sender", "run_ops_receipt_outbox"]

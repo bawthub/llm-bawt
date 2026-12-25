@@ -7,7 +7,7 @@ from sqlalchemy import text
 from ..seeding import FIRST_BOT_AGENT_BACKEND, bot_presets as presets
 from .backend_harness import harness_for_agent_backend
 from .dependencies import get_bot_profile_store, get_runtime_settings_store
-from .providers.registry import access_path_connections, route_eligibility
+from ..providers.registry import access_path_connections, route_eligibility
 from .setup_coordinator import read_coordinators
 
 

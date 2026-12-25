@@ -40,12 +40,12 @@ class ApiKeyBalanceAdapter(UsageAdapter):
 
     def _connection(self):
         from ....utils.config import Config
-        from ...providers.base import CredentialStore
+        from ....providers.base import CredentialStore
 
         return CredentialStore(Config()).load(self.connection_id)
 
     def key_connected(self) -> bool:
-        from ...providers.base import STATUS_CONNECTED
+        from ....providers.base import STATUS_CONNECTED
 
         record = self._connection()
         return record is not None and record.status == STATUS_CONNECTED

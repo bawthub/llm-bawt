@@ -26,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
-from ..service.providers.crypto import derive_key
+from ..providers.crypto import derive_key
 from .task_links import TaskInfo
 from .contracts import (
     ARCHIVED_STATUSES,

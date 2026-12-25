@@ -108,7 +108,7 @@ def encrypted_records_exist() -> bool:
     configured database that can't be reached or queried raises, and the
     caller treats that as "records may exist": a missing root plus a
     temporarily unavailable database must never mint a replacement."""
-    from ...utils.config import Config, has_database_credentials
+    from ..utils.config import Config, has_database_credentials
 
     config = Config()
     if not has_database_credentials(config):
@@ -118,7 +118,7 @@ def encrypted_records_exist() -> bool:
         if _database_named(config):
             raise RuntimeError("database configured without its password")
         return False
-    from ...utils.db import get_shared_engine
+    from ..utils.db import get_shared_engine
 
     engine = get_shared_engine(config)
     if engine is None:

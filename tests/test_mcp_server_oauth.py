@@ -12,12 +12,12 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
-from llm_bawt.service.providers.base import ConnectionRecord
+from llm_bawt.providers.base import ConnectionRecord
 from llm_bawt.integrations.mcp_servers import oauth as oauth_module
 from llm_bawt.integrations.mcp_servers.oauth import McpOAuth, callback_path, check_destination, store_id
 from llm_bawt.integrations.mcp_servers.store import McpServer, McpServerError, validate_slug, validate_url
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 ORIGIN = "https://hub.example.com"
 MCP_URL = "https://tools.example.net/mcp"

@@ -25,9 +25,10 @@ from llm_bawt.media import object_store_credentials as creds
 from llm_bawt.media.object_store import BlobBackendUnavailable, S3BlobBackend, S3Config, get_blob_backend
 from llm_bawt.media.object_store_credentials import ObjectStoreUnavailable, StoredS3Config, resolve_s3_config
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service import changed_files_store, connection_secrets, tool_call_store
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import STATUS_DISCONNECTED
+from llm_bawt.service import changed_files_store, tool_call_store
+from llm_bawt.providers import connection_secrets
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import STATUS_DISCONNECTED
 
 STORED_SECRET = "stored-s3-secret-do-not-echo"
 ROTATED_SECRET = "rotated-s3-secret-do-not-echo"

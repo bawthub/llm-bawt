@@ -462,18 +462,18 @@ async def lifespan(app):
     # TASK-635: the app is the SOLE refresher of the app-owned Claude
     # credential (bridge + usage are read-only consumers). Keep it fresh
     # proactively so readers never see a lapsed token, even when idle.
-    from .usage.claude_oauth import proactive_refresh_loop
+    from ..providers.claude_oauth import proactive_refresh_loop
     start_loop("claude-login-refresh", proactive_refresh_loop())
 
     # TASK-636 Phase 2: same pattern for the ChatGPT/codex OAuth bundle.
-    from .usage.codex_oauth import proactive_refresh_loop as _codex_loop
+    from ..providers.codex_oauth import proactive_refresh_loop as _codex_loop
     start_loop("codex-login-refresh", _codex_loop())
 
     # TASK-2105 S3: the one provider probe kept on a timer (a switched-off Ollama
     # or llama.cpp server has no event). Requests read its last result.
     # Uses the module-level threading import: a local one would make the name
     # local to lifespan and break the earlier skill-source thread (TASK-2534).
-    from .providers.ollama import reachability_loop
+    from ..providers.ollama import reachability_loop
     service._ollama_reachability_stop = threading.Event()
     threading.Thread(
         target=reachability_loop, args=(config, service._ollama_reachability_stop),

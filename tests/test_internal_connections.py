@@ -21,10 +21,10 @@ from sqlmodel import Session, SQLModel
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service import connection_secrets
-from llm_bawt.service.connection_secrets import BAWTHUB_READABLE
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import (
+from llm_bawt.providers import connection_secrets
+from llm_bawt.providers.connection_secrets import BAWTHUB_READABLE
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import (
     STATUS_CONNECTED,
     STATUS_ERROR,
     ConnectionRecord,

@@ -19,7 +19,7 @@ from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.integrations.nextcloud import setup_bindings
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 from llm_bawt.service.routes import nextcloud_setup as routes
 from llm_bawt.service.routes.service_auth import require_service_token
 

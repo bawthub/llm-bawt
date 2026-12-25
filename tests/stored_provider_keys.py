@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from llm_bawt.service.connection_secrets import ConnectionSecret
+from llm_bawt.providers.connection_secrets import ConnectionSecret
 
 
 def stub_stored_keys(monkeypatch, outcomes: dict[str, object]) -> list[str]:
@@ -30,7 +30,7 @@ def stub_stored_keys(monkeypatch, outcomes: dict[str, object]) -> list[str]:
             return None
         return ConnectionSecret(kind=kind, id=connection_id, meta={}, secret={"api_key": outcome})
 
-    monkeypatch.setattr("llm_bawt.service.connection_secrets.read_connection", fake_read)
+    monkeypatch.setattr("llm_bawt.providers.connection_secrets.read_connection", fake_read)
     monkeypatch.setattr(
         "llm_bawt.service.dependencies.get_service",
         lambda: SimpleNamespace(config=SimpleNamespace()),
@@ -51,7 +51,7 @@ def real_credential_store(monkeypatch) -> Iterator[tuple[object, Callable[[], No
     from sqlmodel import SQLModel
 
     from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-    from llm_bawt.service.providers import base, crypto
+    from llm_bawt.providers import base, crypto
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])

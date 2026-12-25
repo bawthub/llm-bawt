@@ -27,8 +27,8 @@ from llm_bawt.integrations.keep_workspace import (
     TOKEN_URL, WorkspaceAuthError, delegated_token, validate_service_account,
 )
 from llm_bawt.runtime_settings import RuntimeSetting
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import ConnectionRecord, CredentialStore
 
 KEEP_SCOPE = "https://www.googleapis.com/auth/keep"
 IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]

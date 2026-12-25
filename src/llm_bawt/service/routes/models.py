@@ -13,7 +13,7 @@ from ...entity_presentation import stable_entity_color
 from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
 from ..model_catalog_reload import ModelCatalogUnavailable, reload_model_catalog
-from ..providers.registry import access_path_connections, route_eligibility
+from ...providers.registry import access_path_connections, route_eligibility
 from .service_auth import require_service_token
 from ..schemas import (
     BotInfo,
@@ -204,7 +204,7 @@ async def start_ollama_pull(request: OllamaPullRequest):
     A download already running for the same access and model is joined.
     """
     from ..ollama_pull import OllamaPullError, model_name
-    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
+    from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
         name = model_name(request.model)
@@ -233,7 +233,7 @@ class OllamaContextRequest(BaseModel):
 
 def _ollama_context(request: OllamaContextRequest, action):
     from ..ollama_context import OllamaContextError
-    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
+    from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
         root, headers = access_server(get_service().config, (request.access or "").strip() or ACCESS_PATH_KEY)

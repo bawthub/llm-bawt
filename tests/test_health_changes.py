@@ -10,7 +10,7 @@ import httpx
 from llm_bawt.utils import health_changes as hc
 from llm_bawt.utils.health_changes import HealthChanges
 from llm_bawt.service.maintenance_health import MaintenanceHealth
-from llm_bawt.service.providers import ollama
+from llm_bawt.providers import ollama
 
 
 def test_publish_coalesces_a_burst_into_one_bump():

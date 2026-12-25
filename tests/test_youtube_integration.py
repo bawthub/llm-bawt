@@ -18,7 +18,7 @@ from llm_bawt.integrations.connections import (
 )
 from llm_bawt.integrations.youtube import YouTube, snippet_fields, thumbnail_bytes
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 ORIGIN = "https://dev.example.com"
 CLIENT_ID = "test.apps.googleusercontent.com"

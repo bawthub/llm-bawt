@@ -31,7 +31,7 @@ from ...bot_create_transaction import BotCreateTransaction
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
 from ...orphan_partitions import PartitionExecutionHalted
-from ..providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
+from ...providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
 from ...working_memory.contracts import WorkingMemoryError
 from ...working_memory.policy import WorkingMemoryPolicy
 from ..profile_route_gate import ProfileRouteGate, ProfileSaveGuard, RouteIneligible

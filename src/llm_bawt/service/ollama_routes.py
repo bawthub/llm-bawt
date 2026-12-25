@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from sqlalchemy import text
 
-from .providers.ollama import (
+from ..providers.ollama import (
     ACCESS_PATH_KEY,
     AGENT_ACCESS_PATH_KEY,
     OllamaUrlError,
@@ -248,7 +248,7 @@ def settle_windows(config: Any) -> int:
     """
     from .dependencies import get_model_catalog_engine
     from .maintenance_default import _reload_catalog
-    from .providers.ollama import access_server
+    from ..providers.ollama import access_server
 
     engine = get_model_catalog_engine(config)
     if engine is None:

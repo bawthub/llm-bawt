@@ -668,7 +668,7 @@ class InstanceManagerMixin:
             provider = model_def.get("provider") or provider_label(self.config, model_def)
             if not provider:
                 return None, None
-            from .providers.base import CredentialStore
+            from ..providers.base import CredentialStore
             record = CredentialStore(self.config).load(str(provider))
             return str(provider), (record.account or record.auth_method) if record else None
         except Exception:  # noqa: BLE001 - labels are best-effort, never fail the job

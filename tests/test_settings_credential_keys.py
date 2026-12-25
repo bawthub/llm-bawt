@@ -19,8 +19,8 @@ from sqlmodel import SQLModel
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetupStore
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service.providers import base as providers_base
-from llm_bawt.service.providers.base import CredentialStore
+from llm_bawt.providers import base as providers_base
+from llm_bawt.providers.base import CredentialStore
 from llm_bawt.service.routes import settings as settings_routes
 from llm_bawt.service.schemas import (
     RuntimeSettingBatchItem,

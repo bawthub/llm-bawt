@@ -25,7 +25,7 @@ from sqlalchemy import text
 
 from ..runtime_settings import BotProfile, ProfileRuntime
 from .profile_switch_gate import ProfileSwitchGate
-from .providers.registry import access_path_connections, route_eligibility
+from ..providers.registry import access_path_connections, route_eligibility
 from ..delivery.turn_admission import lock_target
 
 _ENDPOINT_PATH_SQL = text(

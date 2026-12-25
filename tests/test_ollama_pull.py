@@ -91,7 +91,7 @@ class _Cfg:
 
 
 def _patch_rows(monkeypatch, rows, key="secret"):
-    from llm_bawt.service.providers import ollama
+    from llm_bawt.providers import ollama
 
     monkeypatch.setattr(ollama, "_stored_path_url", lambda config: None)
     monkeypatch.setattr(ollama, "_access_row", lambda config, k: rows.get(k))

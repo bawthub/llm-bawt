@@ -41,9 +41,9 @@ async def stored_api_key(provider_id: str, label: str, env_vars: Sequence[str]) 
     No record and no env gives ``StoredKey(status=unauthorized)``. A record
     that can't be used never falls back to env.
     """
-    from ...connection_secrets import ConnectionUnavailable  # noqa: PLC0415
+    from ....providers.connection_secrets import ConnectionUnavailable  # noqa: PLC0415
     from ...dependencies import get_service  # noqa: PLC0415
-    from ...providers.api_key import resolve_stored_api_key  # noqa: PLC0415
+    from ....providers.api_key import resolve_stored_api_key  # noqa: PLC0415
 
     def read() -> str | None:
         return resolve_stored_api_key(get_service().config, provider_id, env_vars)

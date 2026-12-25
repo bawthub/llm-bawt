@@ -11,7 +11,7 @@ TASK-636: the minted ``claudeAiOauth`` bundle is stored in the encrypted
 CredentialStore row (``secret["claudeAiOauth"]`` — Fernet at rest) instead of
 a host file. The DB row is the single source of truth:
 
-* the app's owned-mode refresher (``usage/claude_oauth.py``) reads/writes the
+* the app's owned-mode refresher (``claude_oauth.py``) reads/writes the
   row and keeps it fresh forever (proactive loop + on-demand), and
 * the claude-code bridge consumes it via the
   ``GET /v1/providers/claude/token`` broker endpoint — readers never refresh,
@@ -27,9 +27,9 @@ import time
 from datetime import datetime
 from typing import Any
 
-from ... import claude_accounts
-from ..usage import credential_events
-from ..usage.claude_oauth import bundle_status
+from .. import claude_accounts
+from . import credential_events
+from .claude_oauth import bundle_status
 from . import claude_login
 from .base import (
     AUTH_CLI_OAUTH,

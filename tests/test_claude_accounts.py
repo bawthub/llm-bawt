@@ -6,7 +6,7 @@ import pytest
 
 from llm_bawt import claude_accounts
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.usage import claude_oauth
+from llm_bawt.providers import claude_oauth
 from tests.oauth_login_fakes import LoginHarness, claude_bundle
 
 
@@ -24,7 +24,7 @@ def test_account_naming_round_trips():
 
 
 def test_each_account_has_its_own_token_and_refresh_chain(monkeypatch):
-    from llm_bawt.service.providers import claude_setup_token
+    from llm_bawt.providers import claude_setup_token
 
     monkeypatch.setattr(claude_setup_token, "setup_token", lambda: "setup-token")
     first, second, _ = accounts = [
@@ -61,7 +61,7 @@ def test_bare_model_key_keeps_the_first_account():
 
 
 def test_registry_owns_extra_account_paths(monkeypatch):
-    from llm_bawt.service.providers import registry
+    from llm_bawt.providers import registry
     from llm_bawt.service import usage
 
     assert registry.access_path_billing_mode("anthropic-oauth-2") == "subscription"
@@ -72,7 +72,7 @@ def test_registry_owns_extra_account_paths(monkeypatch):
     assert (adapter.provider, adapter.display_name) == ("claude-2", "Claude account 2")
     assert usage.usage_adapter_for_access_path("anthropic-oauth").provider == "claude"
 
-    from llm_bawt.service.providers import claude_account_admin
+    from llm_bawt.providers import claude_account_admin
     monkeypatch.setattr(claude_account_admin, "extra_account_numbers", lambda config=None: [2])
     built = []
     monkeypatch.setattr(registry, "claude_account_adapter", lambda n: (lambda cfg: built.append(n) or n))
@@ -118,8 +118,8 @@ def test_account_2_credential_failure_points_recovery_at_account_2():
 def test_login_session_finishes_only_on_the_account_that_started_it():
     from pathlib import Path
 
-    from llm_bawt.service.providers import claude_login
-    from llm_bawt.service.providers.claude import ClaudeAdapter
+    from llm_bawt.providers import claude_login
+    from llm_bawt.providers.claude import ClaudeAdapter
 
     session = claude_login.LoginSession("s-1", "claude-2", pid=0, fd=-1, config_dir=Path("/nonexistent"))
     claude_login._SESSIONS["s-1"] = session

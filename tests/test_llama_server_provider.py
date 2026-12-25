@@ -8,7 +8,7 @@ import pytest
 
 from llm_bawt.model_catalog import ModelCatalog
 from llm_bawt.service import background_clients, model_discovery
-from llm_bawt.service.providers import llama_server, ollama
+from llm_bawt.providers import llama_server, ollama
 from tests.test_model_catalog import _endpoint
 from tests.test_ollama_provider import _Store
 

@@ -170,7 +170,7 @@ def test_progress_adds_layers_up():
 def test_the_route_refuses_a_bad_name_or_access(monkeypatch):
     from fastapi import HTTPException
 
-    from llm_bawt.service.providers import ollama
+    from llm_bawt.providers import ollama
     from llm_bawt.service.routes import models as routes
 
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=None))

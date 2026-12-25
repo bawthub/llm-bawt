@@ -20,7 +20,7 @@ from .base import SearchProvider
 from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 if TYPE_CHECKING:
-    from ..service.providers.search_keys import SearchKeyAdapter
+    from ..providers.search_keys import SearchKeyAdapter
     from ..utils.config import Config
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ class SearchKey:
 
 
 def _adapter_cls(provider_id: str) -> type[SearchKeyAdapter]:
-    from ..service.providers.search_keys import SEARCH_KEY_ADAPTERS  # noqa: PLC0415 — import cycle
+    from ..providers.search_keys import SEARCH_KEY_ADAPTERS  # noqa: PLC0415 — import cycle
 
     for cls in SEARCH_KEY_ADAPTERS:
         if cls.id == provider_id:
@@ -59,7 +59,7 @@ def _warn_unusable(label: str, connection_id: str, code: str) -> None:
 
 def resolve_key(config: Config, provider_id: str) -> SearchKey:
     """The ``brave``, ``tavily`` or ``newsapi`` key for this call."""
-    from ..service.connection_secrets import (  # noqa: PLC0415 — import cycle
+    from ..providers.connection_secrets import (  # noqa: PLC0415 — import cycle
         ConnectionUnavailable,
         FieldSpec,
         has_connection_store,
@@ -118,7 +118,7 @@ _REDDIT_LEGACY_NAMES = ("LLM_BAWT_REDDIT_CLIENT_ID", "LLM_BAWT_REDDIT_CLIENT_SEC
 
 def reddit_credentials(config: Config) -> RedditCredentials:
     """Reddit credentials for this call: the ``integration_connection:reddit`` record first."""
-    from ..service.connection_secrets import (  # noqa: PLC0415 — import cycle
+    from ..providers.connection_secrets import (  # noqa: PLC0415 — import cycle
         ConnectionUnavailable,
         resolve_integration,
     )

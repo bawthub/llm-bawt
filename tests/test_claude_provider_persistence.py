@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from llm_bawt.service.providers import claude_login
-from llm_bawt.service.providers.claude import ClaudeAdapter
+from llm_bawt.providers import claude_login
+from llm_bawt.providers.claude import ClaudeAdapter
 
 
 def test_completed_login_preserves_recovery_until_save_succeeds(monkeypatch, tmp_path, caplog):

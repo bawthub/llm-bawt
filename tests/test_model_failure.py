@@ -23,7 +23,7 @@ CLOUD = {"access_vendor": "sample", "access_path": "sample-chat", "engine_kind":
 def server(monkeypatch):
     """The Ollama server's address, and whether it answers."""
     state = {"root": "http://models.example:11434", "up": True}
-    monkeypatch.setattr("llm_bawt.service.providers.ollama.access_server",
+    monkeypatch.setattr("llm_bawt.providers.ollama.access_server",
                         lambda _config, _key: (state["root"], {}))
 
     def get(url, **_kwargs):

@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, event, insert, select, update
 
 from llm_bawt.ops import github_workflow, release
 from llm_bawt.runtime_settings import RuntimeSetting
-from llm_bawt.service.providers import api_key_health as health, base, github_deploy
+from llm_bawt.providers import api_key_health as health, base, github_deploy
 
 
 @pytest.fixture

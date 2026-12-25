@@ -234,7 +234,7 @@ def _keyed_paths(config: Any) -> list[tuple[str, str]]:
 
 
 def _connected(config: Any, path_key: str) -> bool:
-    from .providers.registry import access_path_connections
+    from ..providers.registry import access_path_connections
 
     connection = access_path_connections(config, [path_key]).get(path_key)
     return bool(connection and connection.get("connected"))

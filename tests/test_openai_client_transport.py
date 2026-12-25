@@ -102,7 +102,7 @@ def test_streaming_query_round_trips_through_sdk(server):
 
 
 def test_unreachable_endpoint_is_reported(monkeypatch):
-    from llm_bawt.service.providers import ollama
+    from llm_bawt.providers import ollama
 
     seen: list[str] = []
     monkeypatch.setattr(ollama, "report_unreachable", lambda url, err: seen.append(url))

@@ -35,7 +35,7 @@ profile_tools = sys.modules["llm_bawt.mcp_server.profile_tools"]
 @pytest.fixture(autouse=True)
 def no_default_user(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_SECRET_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr("llm_bawt.service.providers.crypto._fernet", None)
+    monkeypatch.setattr("llm_bawt.providers.crypto._fernet", None)
     monkeypatch.setattr(turn_user, "default_user_id", lambda: "")
 
 

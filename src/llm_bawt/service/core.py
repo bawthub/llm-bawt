@@ -601,7 +601,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             base_url = self.model_definition.get("base_url") or (
                 f"{self.config.OLLAMA_URL.rstrip('/')}/v1"
             )
-            from .providers.ollama import resolve_api_key as resolve_ollama_key
+            from ..providers.ollama import resolve_api_key as resolve_ollama_key
 
             client = OpenAIClient(
                 model_id,

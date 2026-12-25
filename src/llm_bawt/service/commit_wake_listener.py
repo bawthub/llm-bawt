@@ -14,9 +14,6 @@ from .runtime_health import this_loop
 
 async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=None) -> str:
     """LISTEN on :data:`WAKE_CHANNEL`; wake the hub and dispatcher on each notify."""
-    from ..service.gate_change_republisher import GateChangeWaiter
-    from ..service.runtime_health import this_loop
-
     hub = hub_of(service)
     if hub is None or engine is None or engine.dialect.name != "postgresql":
         return "no PostgreSQL"

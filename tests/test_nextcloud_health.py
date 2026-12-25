@@ -12,7 +12,7 @@ from llm_bawt.integrations.nextcloud import webhook
 from llm_bawt.integrations.nextcloud.signing import binding_ref
 from llm_bawt.integrations.nextcloud.setup import INTEGRATION_ID, NextcloudSetup, SetupError
 from llm_bawt.service import dependencies
-from llm_bawt.service.providers.base import ConnectionRecord
+from llm_bawt.providers.base import ConnectionRecord
 
 from tests.test_nextcloud_reconnect import NEW as BOUND_SECRET
 from tests.test_nextcloud_reconnect import INSTANCE, env, profile, raw_settings, reconnect  # noqa: F401

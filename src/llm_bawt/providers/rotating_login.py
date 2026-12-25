@@ -32,7 +32,7 @@ from . import credential_events
 from .failed_refresh import FailedRefreshes
 
 if TYPE_CHECKING:
-    from ..providers.base import ConnectionRecord, CredentialStore
+    from .base import ConnectionRecord, CredentialStore
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +96,8 @@ class RotatingLogin(ABC):
     def store(self) -> CredentialStore | None:
         """The app's CredentialStore, or None when the service isn't up yet."""
         try:
-            from ..dependencies import get_service
-            from ..providers.base import CredentialStore
+            from ..service.dependencies import get_service
+            from .base import CredentialStore
 
             store = CredentialStore(get_service().config)
         except Exception:  # noqa: BLE001 - service not initialized (CLI contexts)
@@ -215,7 +215,7 @@ class RotatingLogin(ABC):
             self._error, self._error_at = error[:300], now
         if was_failing != (error is not None):
             # Provider health reads this without a credential write: publish the flip.
-            from ...utils.health_changes import publish
+            from ..utils.health_changes import publish
 
             publish("refresh-outcome")
 

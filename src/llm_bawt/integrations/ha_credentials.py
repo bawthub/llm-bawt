@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from llm_bawt.service.connection_secrets import integration_spec, read_connection
+from llm_bawt.providers.connection_secrets import integration_spec, read_connection
 
 INTEGRATION_ID = "home-assistant"
 _MCP_PATH = "/api/mcp"

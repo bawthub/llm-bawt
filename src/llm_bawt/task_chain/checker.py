@@ -28,7 +28,6 @@ escalation, restore and event wake is also written to the card's activity.
 from __future__ import annotations
 
 import fnmatch
-import json
 import logging
 import os
 from collections.abc import Callable

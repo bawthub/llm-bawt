@@ -21,7 +21,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore, RowSnapshot
-from llm_bawt.service.providers.base import STATUS_CONNECTED, STATUS_DISCONNECTED, ConnectionRecord
+from llm_bawt.providers.base import STATUS_CONNECTED, STATUS_DISCONNECTED, ConnectionRecord
 
 AUTH_METHOD = "credentials"
 MAX_VALUE_LENGTH = 4096

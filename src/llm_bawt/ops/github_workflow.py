@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from ..service.providers.github_deploy import GitHubReleaseDispatchAdapter
+from ..providers.github_deploy import GitHubReleaseDispatchAdapter
 from ..utils.config import Config
 from .github_client import GitHubClient, GitHubWorkflowError
 

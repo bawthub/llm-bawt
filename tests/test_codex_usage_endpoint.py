@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-from llm_bawt.service.usage import codex_oauth
-from llm_bawt.service.usage.rotating_login import token_sha256
+from llm_bawt.providers import codex_oauth
+from llm_bawt.providers.rotating_login import token_sha256
 from llm_bawt.service.usage.adapters import openai_chatgpt as mod
 
 

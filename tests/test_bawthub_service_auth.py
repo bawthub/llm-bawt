@@ -27,7 +27,7 @@ from llm_bawt.bawthub_auth import (
     TokenCheck,
     service_token,
 )
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 TOKEN = "fixture-service-token-0123456789"
 DERIVED = "fixture-derived-token-" + "d" * 42

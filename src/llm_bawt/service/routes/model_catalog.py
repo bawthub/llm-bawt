@@ -25,7 +25,7 @@ from ..dependencies import get_model_catalog_engine, get_service
 from .. import ollama_routes
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
-from ..providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
+from ...providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
 from .service_auth import require_service_token
 from ..backend_harness import harness_for_agent_backend
 

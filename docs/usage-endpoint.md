@@ -206,9 +206,9 @@ Claude usage is separate from Claude inference.
   `user:profile` scope.
 
 Credential handling is implemented in
-[claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py), on the renewal
+[claude_oauth.py](../src/llm_bawt/providers/claude_oauth.py), on the renewal
 rules every login shares in
-[rotating_login.py](../src/llm_bawt/service/usage/rotating_login.py).
+[rotating_login.py](../src/llm_bawt/providers/rotating_login.py).
 
 ### One login, stored in the database (TASK-635, TASK-636)
 

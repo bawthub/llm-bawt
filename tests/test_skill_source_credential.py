@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from llm_bawt.service.providers import github as gh
+from llm_bawt.providers import github as gh
 from llm_bawt.skills import source_config
 from llm_bawt.skills.source_store import GitSpec, SourceError
 
@@ -17,7 +17,7 @@ class _Adapter(gh.GitHubAdapter):
 
 
 def _mint(monkeypatch, exc):
-    from llm_bawt.service.providers import registry
+    from llm_bawt.providers import registry
     monkeypatch.setattr(registry, "get_adapter", lambda config, name: _Adapter(exc))
     spec = GitSpec.__new__(GitSpec)
     object.__setattr__(spec, "url", "https://github.com/example/skills.git")

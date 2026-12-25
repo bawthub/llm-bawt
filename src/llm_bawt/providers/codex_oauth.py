@@ -30,7 +30,7 @@ import httpx
 from .rotating_login import RotatingLogin, keep_fresh
 
 if TYPE_CHECKING:
-    from ..providers.base import ConnectionRecord
+    from .base import ConnectionRecord
 
 # ── Constants (lifted from codex-rs/login + proxy/adapters/openai_chatgpt.py) ──
 
@@ -92,7 +92,7 @@ class CodexLogin(RotatingLogin):
         return bundle if isinstance(bundle, dict) and bundle else None
 
     def to_record(self, bundle: dict, previous: ConnectionRecord | None) -> ConnectionRecord:
-        from ..providers.base import (  # noqa: PLC0415 - import cycle
+        from .base import (  # noqa: PLC0415 - import cycle
             AUTH_CLI_OAUTH,
             STATUS_CONNECTED,
             ConnectionRecord,

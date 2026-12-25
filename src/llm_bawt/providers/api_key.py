@@ -18,8 +18,8 @@ import logging
 import os
 from collections.abc import Sequence
 
-from ...utils.config import Config
-from ...utils.error_text import note_fallback
+from ..utils.config import Config
+from ..utils.error_text import note_fallback
 from llm_bawt.settings_locations import PROVIDER_SETTINGS
 from .base import (
     AUTH_API_KEY,
@@ -74,7 +74,7 @@ class ApiKeyAdapter(ProviderAdapter):
             return super().health()
         # Same strict read as the broker and resolve_stored_api_key, so a
         # route is assignable only when the key its readers get is usable.
-        from ..connection_secrets import (  # noqa: PLC0415 — import cycle
+        from .connection_secrets import (  # noqa: PLC0415 — import cycle
             ConnectionUnavailable,
             FieldSpec,
             read_connection,
@@ -179,7 +179,7 @@ def resolve_api_key(
         return explicit
 
     if provider_id in STORE_ONLY_PROVIDERS:
-        from ..connection_secrets import ConnectionUnavailable  # noqa: PLC0415
+        from .connection_secrets import ConnectionUnavailable  # noqa: PLC0415
 
         what = f"the stored {provider_id} key"
         try:
@@ -241,10 +241,10 @@ def resolve_stored_api_key(config: Config, provider_id: str, env_vars: Sequence[
     one warning per provider that names the vars
     and never a value. A record that exists but can't be used (disconnected,
     undecryptable, store down) raises
-    :class:`~llm_bawt.service.connection_secrets.ConnectionUnavailable`; it
+    :class:`~llm_bawt.providers.connection_secrets.ConnectionUnavailable`; it
     never falls back to env. Returns None when there is no record and no env.
     """
-    from ..connection_secrets import FieldSpec, read_connection  # noqa: PLC0415 — import cycle
+    from .connection_secrets import FieldSpec, read_connection  # noqa: PLC0415 — import cycle
 
     found = read_connection(config, "provider", provider_id, FieldSpec(secret=(_SECRET_FIELD,)))
     if found is not None:

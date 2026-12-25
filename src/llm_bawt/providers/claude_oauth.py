@@ -37,7 +37,7 @@ import httpx
 from .rotating_login import RotatingLogin, keep_fresh, token_sha256
 
 if TYPE_CHECKING:
-    from ..providers.base import ConnectionRecord
+    from .base import ConnectionRecord
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ class ClaudeLogin(RotatingLogin):
         return bundle if isinstance(bundle, dict) and bundle else None
 
     def to_record(self, bundle: dict, previous: ConnectionRecord | None) -> ConnectionRecord:
-        from ..providers.base import (  # noqa: PLC0415 - import cycle
+        from .base import (  # noqa: PLC0415 - import cycle
             AUTH_CLI_OAUTH,
             STATUS_CONNECTED,
             ConnectionRecord,
@@ -199,7 +199,7 @@ def get_inference_token(
             provider=provider,
         )
     global _rejected_access_sha256
-    from ..providers.claude_setup_token import setup_token  # noqa: PLC0415 — import cycle
+    from .claude_setup_token import setup_token  # noqa: PLC0415 — import cycle
 
     guessed = None
     if force_refresh and rejected_token_sha256 is None:
@@ -255,8 +255,8 @@ async def proactive_refresh_loop() -> None:
 
 def _account_providers() -> list[str]:
     """The first account plus every extra account in the catalog (TASK-3033)."""
-    from ... import claude_accounts  # noqa: PLC0415
-    from ..providers import claude_account_admin  # noqa: PLC0415
+    from .. import claude_accounts  # noqa: PLC0415
+    from . import claude_account_admin  # noqa: PLC0415
 
     try:
         extra = claude_account_admin.extra_account_numbers()

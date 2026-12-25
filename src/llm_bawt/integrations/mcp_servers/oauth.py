@@ -34,7 +34,7 @@ from mcp.client.auth.utils import (
 from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
 
 from ..connections import IntegrationError, IntegrationStore, RowSnapshot, digest
-from ...service.providers.base import ConnectionRecord
+from ...providers.base import ConnectionRecord
 from .store import McpServer
 
 logger = logging.getLogger(__name__)

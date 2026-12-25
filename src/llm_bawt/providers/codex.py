@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from ..usage.codex_oauth import refresh_health
+from .codex_oauth import refresh_health
 from .base import (
     AUTH_DEVICE_OAUTH,
     HEALTH_BROKEN,
@@ -376,7 +376,7 @@ class CodexAdapter(ProviderAdapter):
         )
         self.store.save(record)
         logger.info("Saved codex OAuth bundle to DB (account=%s)", account_id)
-        from ..usage import credential_events
+        from . import credential_events
         credential_events.record("codex", credential_events.CONNECTED, actor_type="user", actor_id=None)
 
     def disconnect(self) -> bool:

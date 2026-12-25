@@ -42,7 +42,7 @@ class _ConnectReportingTransport(httpx.HTTPTransport):
         try:
             return super().handle_request(request)
         except httpx.ConnectError as error:
-            from ..service.providers.ollama import report_unreachable
+            from ..providers.ollama import report_unreachable
 
             try:
                 report_unreachable(self._base_url, error)
@@ -107,7 +107,7 @@ class OpenAIClient(LLMClient):
 
     def _get_api_key(self) -> str | None:
         """The encrypted OpenAI connection, without deployment env fallback."""
-        from ..service.providers.api_key import resolve_api_key
+        from ..providers.api_key import resolve_api_key
 
         return resolve_api_key(self.config, "openai-api")
 

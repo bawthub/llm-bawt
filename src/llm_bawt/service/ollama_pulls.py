@@ -19,7 +19,7 @@ from typing import Any
 
 from .ollama_library import download_size
 from .ollama_pull import OllamaPullFailed, pull_lines
-from .providers.ollama import OllamaAccessError, access_server
+from ..providers.ollama import OllamaAccessError, access_server
 
 log = logging.getLogger(__name__)
 

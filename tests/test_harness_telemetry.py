@@ -13,7 +13,7 @@ from agent_bridge.harness_telemetry import (
 from claude_code_bridge.native_auth import LegacyNativeRoute
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from codex_bridge import app_server
-from llm_bawt.service.providers import claude_login
+from llm_bawt.providers import claude_login
 
 
 @pytest.fixture(autouse=True)

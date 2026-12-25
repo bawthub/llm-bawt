@@ -18,7 +18,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from threading import Thread
 
-from ..service.providers.github_deploy import GhcrPullAdapter
+from ..providers.github_deploy import GhcrPullAdapter
 from ..utils.config import Config
 from .compose_config import (evaluate, selected_profile)
 # TASK-1169 S4: the error/result types live in executor_types; re-exported here.

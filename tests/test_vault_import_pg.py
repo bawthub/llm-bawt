@@ -10,8 +10,8 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 
 from llm_bawt import vault_import
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import (
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import (
     STATUS_CONNECTED,
     STATUS_DISCONNECTED,
     ConnectionRecord,
@@ -392,7 +392,7 @@ def test_import_refuses_a_root_key_that_was_not_persisted(env, monkeypatch, tmp_
     # real crypto module separately from the fixture's in-memory Fernet.
     import importlib.util
 
-    from llm_bawt.service.providers import base
+    from llm_bawt.providers import base
 
     engine, store = env
     vault_set(engine, "ANTHROPIC_API_KEY", ANTHROPIC)

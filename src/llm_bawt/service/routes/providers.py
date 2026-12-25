@@ -29,10 +29,10 @@ from ..dependencies import get_service
 from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
-from ..providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED
-from ..providers.ollama import AUTH_ENDPOINT
-from ..providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
-from ..providers.registry import all_adapters, get_adapter
+from ...providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED
+from ...providers.ollama import AUTH_ENDPOINT
+from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
+from ...providers.registry import all_adapters, get_adapter
 from .service_auth import require_service_token
 
 logger = logging.getLogger(__name__)
@@ -228,7 +228,7 @@ class BrowserLoginRequest(BaseModel):
 
 
 def _browser_adapter(provider_id: str):
-    from ..providers.chatgpt_app import ChatGPTAppAdapter
+    from ...providers.chatgpt_app import ChatGPTAppAdapter
 
     adapter = _adapter_or_404(provider_id)
     if not isinstance(adapter, ChatGPTAppAdapter):
@@ -238,7 +238,7 @@ def _browser_adapter(provider_id: str):
 
 @router.post("/v1/providers/{provider_id}/browser/start", dependencies=_SERVICE)
 async def browser_login_start(provider_id: str, response: Response):
-    from ..providers.chatgpt_app_auth import SignInError
+    from ...providers.chatgpt_app_auth import SignInError
 
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -251,7 +251,7 @@ async def browser_login_start(provider_id: str, response: Response):
 
 @router.post("/v1/providers/{provider_id}/browser/complete", dependencies=_SERVICE)
 async def browser_login_complete(provider_id: str, body: BrowserLoginRequest, response: Response):
-    from ..providers.chatgpt_app_auth import SignInError
+    from ...providers.chatgpt_app_auth import SignInError
 
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -425,7 +425,7 @@ async def add_claude_account():
     """
     from ... import claude_accounts  # noqa: PLC0415
     from ..dependencies import get_model_catalog_engine  # noqa: PLC0415
-    from ..providers.claude_account_admin import add_claude_account as add  # noqa: PLC0415
+    from ...providers.claude_account_admin import add_claude_account as add  # noqa: PLC0415
 
     engine = get_model_catalog_engine(get_service().config)
     if engine is None:
@@ -464,7 +464,7 @@ async def claude_access_token(
     network plus the ``X-Bridge-Token`` broker gate (``bridge_gate``).
     """
     from ... import claude_accounts  # noqa: PLC0415
-    from ..usage.claude_oauth import get_inference_token  # noqa: PLC0415
+    from ...providers.claude_oauth import get_inference_token  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
     # The fallback is a year-long bearer: never let anything cache it.
@@ -502,7 +502,7 @@ async def chatgpt_access_token(request: Request):
     refresher — readers never refresh. Same trust model as the Claude broker
     above: internal network only; ``X-Bridge-Token`` defense in depth.
     """
-    from ..usage.codex_oauth import get_access_token  # noqa: PLC0415
+    from ...providers.codex_oauth import get_access_token  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
@@ -529,7 +529,7 @@ async def chatgpt_auth_bundle(request: Request):
     Same trust model as the token broker above. Returns the full bundle dict
     suitable for writing verbatim to auth.json.
     """
-    from ..usage.codex_oauth import login  # noqa: PLC0415
+    from ...providers.codex_oauth import login  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
@@ -765,7 +765,7 @@ async def chatgpt_app_access_token(
     request: Request, response: Response,
     rejected_token_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ):
-    from ..providers.chatgpt_app_auth import SignInError
+    from ...providers.chatgpt_app_auth import SignInError
 
     bridge_gate.check(request, bridge_gate.BROKER)
     response.headers["Cache-Control"] = "no-store"
@@ -794,7 +794,7 @@ async def api_key_token(provider_id: str, request: Request):
     Same trust model as the brokers above: internal network plus the
     ``X-Bridge-Token`` broker gate.
     """
-    from ..providers.api_key import ApiKeyAdapter  # noqa: PLC0415
+    from ...providers.api_key import ApiKeyAdapter  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
@@ -805,7 +805,7 @@ async def api_key_token(provider_id: str, request: Request):
         # TASK-1476: 503 is the one answer that lets a bridge use its legacy
         # env key, so it means "no record" only. A record that can't be used
         # (disconnected, undecryptable) is 409 and a store outage is 500.
-        from ..connection_secrets import ConnectionUnavailable, FieldSpec, read_connection  # noqa: PLC0415
+        from ...providers.connection_secrets import ConnectionUnavailable, FieldSpec, read_connection  # noqa: PLC0415
 
         try:
             found = await run_in_threadpool(

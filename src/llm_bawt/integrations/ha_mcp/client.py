@@ -22,7 +22,7 @@ from ..ha_credentials import (
     resolve_ha_credentials,
 )
 
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 
 logger = logging.getLogger(__name__)
 

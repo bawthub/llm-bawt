@@ -88,7 +88,7 @@ def test_bootstrap_refuses_private_bot_bad_hook_and_ephemeral_key(env, monkeypat
         env.bindings.bootstrap("fixture-private", "room123", "u", HOOK, "Bot")
     with pytest.raises(SetupError, match="invalid_webhook_url"):
         env.bindings.bootstrap("test-bot", "room123", "u", "https://user:pw@x.test/h", "Bot")
-    from llm_bawt.service.providers.base import CredentialStore
+    from llm_bawt.providers.base import CredentialStore
     monkeypatch.setattr(CredentialStore, "durable_key_problem", staticmethod(lambda: "ephemeral_root"))
     with pytest.raises(SetupError, match="storage_unavailable"):
         start(env)

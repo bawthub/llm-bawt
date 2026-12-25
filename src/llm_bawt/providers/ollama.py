@@ -83,7 +83,7 @@ def _store_probe(root: str, key: str | None, result: tuple[str | None, str | Non
         _health_cache.clear()  # one server URL at a time; drop stale entries
         _health_cache[(root, key)] = (time.monotonic(), result)
     if previous is not None and _state_of(previous) != _state_of(result):
-        from ...utils.health_changes import publish  # noqa: PLC0415
+        from ..utils.health_changes import publish  # noqa: PLC0415
 
         publish(f"ollama {_state_of(previous)} -> {_state_of(result)}")
 
@@ -132,7 +132,7 @@ def reachability_loop(config: Any, stop: threading.Event) -> None:
     While Ollama is up, each tick also settles any saved context window the
     server can now report (TASK-3734); with none pending that is one DB read.
     """
-    from ..ollama_routes import settle_windows  # noqa: PLC0415 — import cycle
+    from ..service.ollama_routes import settle_windows  # noqa: PLC0415 — import cycle
     from . import llama_server  # noqa: PLC0415 — import cycle
 
     while not stop.is_set():
@@ -188,9 +188,9 @@ def submitted_server_url(raw: str) -> str:
 
 
 def _catalog_engine(config: Any):
-    from ..dependencies import get_model_catalog_engine  # noqa: PLC0415 — import cycle
+    from ..utils.db import get_shared_engine  # noqa: PLC0415
 
-    return get_model_catalog_engine(config)
+    return get_shared_engine(config)
 
 
 def _stored_path_url(config: Any) -> str | None:

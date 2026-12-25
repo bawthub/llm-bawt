@@ -98,10 +98,10 @@ def _write_event(provider: str, change: str, *, actor_type: str, actor_id: str |
                  bot_id: str | None) -> None:
     from sqlmodel import select
 
-    from ...profiles import EntityProfile, EntityType
-    from ...system_events import SystemEventEmitter
-    from ...utils.config import Config
-    from ...utils.db import get_shared_engine
+    from ..profiles import EntityProfile, EntityType
+    from ..system_events import SystemEventEmitter
+    from ..utils.config import Config
+    from ..utils.db import get_shared_engine
 
     tone, template = _SUMMARIES[change]
     summary = template.format(label=_LABELS.get(provider, provider))
@@ -121,8 +121,8 @@ def _write_event(provider: str, change: str, *, actor_type: str, actor_id: str |
 
 
 def _alert(provider: str, change: str) -> None:
-    from ...house_fallback import push_system_notice
-    from ...integrations import notify_bell
+    from ..house_fallback import push_system_notice
+    from ..integrations import notify_bell
 
     label = _LABELS.get(provider, provider)
     what = "expired" if change == EXPIRED else "could not be renewed"

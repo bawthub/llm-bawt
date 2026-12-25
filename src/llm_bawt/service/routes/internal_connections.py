@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from llm_bawt.service.connection_secrets import (
+from llm_bawt.providers.connection_secrets import (
     BAWTHUB_READABLE,
     ConnectionUnavailable,
     read_connection,

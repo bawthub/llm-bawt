@@ -14,7 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.providers.registry import route_eligibility
+from llm_bawt.providers.registry import route_eligibility
 from llm_bawt.service.routes import bot_profile_validation as validation
 
 #: The app package; every BotProfileStore writer lives here.

@@ -10,10 +10,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_bawt.integrations import x_api
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import CredentialStore
-from llm_bawt.service.providers.registry import get_adapter
-from llm_bawt.service.providers.x import XAdapter
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import CredentialStore
+from llm_bawt.providers.registry import get_adapter
+from llm_bawt.providers.x import XAdapter
 from llm_bawt.service.routes import providers as routes
 from llm_bawt.service.routes.service_auth import require_service_token
 
@@ -37,7 +37,7 @@ def store(monkeypatch):
             return self.values.pop(key, None) is not None
 
     settings = MemorySettings()
-    monkeypatch.setattr("llm_bawt.service.providers.base.RuntimeSettingsStore", lambda _: settings)
+    monkeypatch.setattr("llm_bawt.providers.base.RuntimeSettingsStore", lambda _: settings)
     from cryptography.fernet import Fernet
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
     fernet = Fernet(Fernet.generate_key())
@@ -113,7 +113,7 @@ def test_timeout_is_sanitized(monkeypatch):
 
 
 def test_search_single_page_recency_fields_and_time_filters(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.providers.api_key.resolve_api_key", lambda config, provider: "stored-token" if provider == "x" else None)
+    monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda config, provider: "stored-token" if provider == "x" else None)
     calls = []
     data = {"data": [{"id": "1234", "text": "Server down", "author_id": "42", "created_at": "2026-09-21T23:00:00Z"}], "meta": {"result_count": 1, "next_token": "next-page"}}
     monkeypatch.setattr(x_api.httpx, "get", lambda url, **kw: calls.append((url, kw)) or response(data=data))
@@ -147,14 +147,14 @@ def test_invalid_inputs_never_make_paid_request(monkeypatch, kwargs):
 
 
 def test_missing_credentials_never_fall_back(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.providers.api_key.resolve_api_key", lambda *a: None)
+    monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda *a: None)
     with pytest.raises(x_api.XApiError) as err:
         x_api.recent_search(SimpleNamespace(), "outage")
     assert err.value.code == "not_connected"
 
 
 def test_empty_search_is_distinct_from_failure(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.providers.api_key.resolve_api_key", lambda *a: "token")
+    monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda *a: "token")
     monkeypatch.setattr(x_api.httpx, "get", lambda *a, **kw: response(data={"meta": {"result_count": 0}}))
     result = x_api.recent_search(SimpleNamespace(), "outage")
     assert result["count"] == 0
@@ -173,14 +173,14 @@ def test_mcp_error_is_structured(monkeypatch):
 
 def test_x_not_a_first_bot_provider_or_automatic_search_target(store):
     from llm_bawt.search.multi import available_providers
-    from llm_bawt.service.providers.x import XAdapter
+    from llm_bawt.providers.x import XAdapter
     # The first bot runs on an access path; X authorizes none, so it can't back one.
     assert XAdapter.access_path_keys == ()
     assert "x" not in [p.value for p in available_providers(SimpleNamespace())]
 
 
 def test_search_relevancy_metrics_and_opt_in_authors(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.providers.api_key.resolve_api_key", lambda *a: "token")
+    monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda *a: "token")
     calls = []
     data = {
         "data": [
@@ -205,7 +205,7 @@ def test_search_relevancy_metrics_and_opt_in_authors(monkeypatch):
 
 
 def test_counts_buckets_peaks_and_params(monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.providers.api_key.resolve_api_key", lambda *a: "token")
+    monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda *a: "token")
     calls = []
     data = {"data": [{"start": f"s{i}", "end": f"e{i}", "tweet_count": c} for i, c in enumerate([5, 50, 7])], "meta": {"total_tweet_count": 62}}
     monkeypatch.setattr(x_api.httpx, "get", lambda url, **kw: calls.append((url, kw)) or response(data=data))

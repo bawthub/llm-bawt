@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from ...runtime_settings import RuntimeSettingsStore
-from ...utils.config import Config
+from ..runtime_settings import RuntimeSettingsStore
+from ..utils.config import Config
 from . import crypto
 
 logger = logging.getLogger(__name__)
@@ -233,10 +233,10 @@ class CredentialStore:
         """Stamp ``record`` and build the stored row JSON (secret encrypted)."""
         record.updated_at = _now()
         # Every credential write builds its row here (TASK-2105 S3).
-        from ...utils.health_changes import publish
+        from ..utils.health_changes import publish
 
         publish(f"credential write: {record.provider}")
-        from ...ops.secret_exports import credential_changed
+        from ..ops.secret_exports import credential_changed
 
         credential_changed(record.provider)
         if record.status == STATUS_CONNECTED and not record.connected_at:
@@ -289,7 +289,7 @@ class CredentialStore:
     def _insert_absent(self, conn: Any, record: ConnectionRecord) -> bool:
         from sqlalchemy.dialects import postgresql, sqlite
 
-        from ...runtime_settings import RuntimeSetting
+        from ..runtime_settings import RuntimeSetting
 
         dialect = {"postgresql": postgresql, "sqlite": sqlite}[conn.dialect.name]
         statement = dialect.insert(RuntimeSetting.__table__).values(
@@ -307,7 +307,7 @@ class CredentialStore:
         reads pre-commit state until the 60s reconciliation."""
         from sqlalchemy.dialects import postgresql, sqlite
 
-        from ...runtime_settings import RuntimeSetting
+        from ..runtime_settings import RuntimeSetting
 
         dialect = {"postgresql": postgresql, "sqlite": sqlite}[conn.dialect.name]
         values = {
@@ -324,7 +324,7 @@ class CredentialStore:
         """:meth:`load` through ``conn``, so it sees that transaction's own writes."""
         from sqlalchemy import select
 
-        from ...runtime_settings import RuntimeSetting
+        from ..runtime_settings import RuntimeSetting
 
         table = RuntimeSetting.__table__
         raw = conn.execute(select(table.c.value_json).where(
@@ -350,7 +350,7 @@ class CredentialStore:
             raise RuntimeError("Runtime settings DB unavailable — cannot persist provider credential")
         from sqlalchemy import select
 
-        from ...runtime_settings import RuntimeSetting
+        from ..runtime_settings import RuntimeSetting
 
         table = RuntimeSetting.__table__
         with self._store.engine.begin() as conn:
@@ -375,7 +375,7 @@ class CredentialStore:
         """True when ANY row (any status, even undecodable) exists for ``provider``."""
         from sqlalchemy import select
 
-        from ...runtime_settings import RuntimeSetting
+        from ..runtime_settings import RuntimeSetting
 
         table = RuntimeSetting.__table__
         return conn.execute(select(table.c.id).where(
@@ -388,10 +388,10 @@ class CredentialStore:
             return False
         removed = self._store.delete_value("global", "*", self._key(provider))
         if removed:
-            from ...utils.health_changes import publish
+            from ..utils.health_changes import publish
 
             publish(f"credential delete: {provider}")
-            from ...ops.secret_exports import credential_changed
+            from ..ops.secret_exports import credential_changed
 
             credential_changed(provider)
         return removed

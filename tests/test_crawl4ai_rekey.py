@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.service import crawl4ai_rekey as rekey
 from llm_bawt.service import crawl4ai_token_export as tokens
-from llm_bawt.service.providers import crypto
+from llm_bawt.providers import crypto
 
 
 @pytest.fixture

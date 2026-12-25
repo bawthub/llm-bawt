@@ -101,7 +101,7 @@ def _current(store: CredentialStore, provider: str, value: dict[str, Any]) -> tu
     app's exported copy of the key instead of decrypting the row, which would
     fail and log a warning on every GitHub call (TASK-2736). A provider with
     no exported copy yields no key, so nothing is recorded."""
-    from ...ops import secret_exports
+    from ..ops import secret_exports
 
     if secret_exports.read_dir() is None:
         current = store._record(provider, value)
@@ -114,7 +114,7 @@ def _current(store: CredentialStore, provider: str, value: dict[str, Any]) -> tu
 def _record_observation(store: CredentialStore, provider: str, key: str, meta: dict[str, Any]) -> bool:
     from sqlalchemy import select, update
 
-    from ...runtime_settings import RuntimeSetting
+    from ..runtime_settings import RuntimeSetting
 
     if not store.available:
         return False
@@ -144,7 +144,7 @@ def _record_observation(store: CredentialStore, provider: str, key: str, meta: d
             value_json=json.dumps(value, ensure_ascii=False), updated_at=now,
         )).rowcount == 1
     if changed:
-        from ...utils.health_changes import publish
+        from ..utils.health_changes import publish
 
         publish(f"credential observation: {provider}")
     return changed
@@ -157,7 +157,7 @@ def observe_github_response(provider: str, key: str, status: int, headers: Mappi
     if not meta:
         return
     try:
-        from ...utils.config import Config
+        from ..utils.config import Config
 
         record_observation(CredentialStore(Config()), provider, key, meta)
     except Exception as exc:

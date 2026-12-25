@@ -88,7 +88,7 @@ def endpoint_api_key(config: Any, model_def: dict) -> str:
     ``api-key`` path with no connected key raises, so the job fails visibly
     instead of calling upstream unauthenticated. Other paths get :data:`NO_KEY`.
     """
-    from .providers.registry import access_path_adapter
+    from ..providers.registry import access_path_adapter
 
     # A provider-owned path takes its key only from that connection, so a
     # disconnected provider can't keep sending on an inline key (TASK-1764).
@@ -110,7 +110,7 @@ def endpoint_api_key(config: Any, model_def: dict) -> str:
 def provider_label(config: Any, model_def: dict) -> str | None:
     """Stable provider id for a job model: the access path's credential owner,
     else the access path vendor (local engines), else the legacy type mapping."""
-    from .providers.registry import access_path_adapter
+    from ..providers.registry import access_path_adapter
 
     adapter = access_path_adapter(config, model_def.get("access_path"))
     if adapter is not None:
@@ -211,7 +211,7 @@ class OllamaFactory(BackgroundClientFactory):
 
     def build(self, config: Any, model_def: dict, alias: str) -> Any:
         from ..clients.openai_client import OpenAIClient
-        from .providers.ollama import resolve_api_key
+        from ..providers.ollama import resolve_api_key
 
         base_url = model_def.get("base_url") or f"{config.OLLAMA_URL.rstrip('/')}/v1"
         return OpenAIClient(self.model_id(model_def, alias), config=config, base_url=base_url,

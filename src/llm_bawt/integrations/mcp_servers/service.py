@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from ..connections import IntegrationError, IntegrationStore
 from ...runtime_settings import RuntimeSettingsStore
-from ...service.providers.base import ConnectionRecord
+from ...providers.base import ConnectionRecord
 from .oauth import McpOAuth, owned_by, store_id
 from .store import (AUTH_KINDS, GRANT_SCOPES, TRANSPORTS, Grant, McpServer, McpServerError,
                     McpServerStore, validate_slug, validate_url)

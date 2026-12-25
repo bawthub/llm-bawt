@@ -21,13 +21,13 @@ from sqlmodel import SQLModel
 from llm_bawt.integrations.connections import IntegrationStore
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import HACredentials, resolve_ha_credentials
-from llm_bawt.service.connection_secrets import ConnectionUnavailable
+from llm_bawt.providers.connection_secrets import ConnectionUnavailable
 from llm_bawt.integrations.ha_mcp.client import HAToolError, HomeAssistantNativeClient
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
-from llm_bawt.service import connection_secrets
-from llm_bawt.service.providers import crypto
-from llm_bawt.service.providers.base import STATUS_DISCONNECTED
+from llm_bawt.providers import connection_secrets
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import STATUS_DISCONNECTED
 
 STORED_TOKEN = "stored-ha-token-do-not-echo"
 ROTATED_TOKEN = "rotated-ha-token-do-not-echo"

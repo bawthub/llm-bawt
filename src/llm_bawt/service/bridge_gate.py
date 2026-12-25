@@ -113,7 +113,7 @@ class State(enum.Enum):
 
 
 def _derive(label: str) -> str:
-    from .providers import crypto
+    from ..providers import crypto
 
     return crypto.derive_key(label).hex()
 
