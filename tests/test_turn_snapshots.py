@@ -388,6 +388,16 @@ def test_too_many_changed_paths_skips_tree(repo: Path, monkeypatch) -> None:
     assert files == [] and receipts[0]["status"] == "skipped_too_many_paths"
 
 
+def test_a_staged_deletion_does_not_stop_tracking(repo: Path) -> None:
+    git(repo, "rm", "-q", "a.txt")
+    obs = TurnSnapshotObserver()
+    bash(obs, "r1", "sed b.txt", repo)
+    (repo / "b.txt").write_text("changed\n")
+    files, receipts = obs.finish("r1")
+    assert receipts[0]["status"] == "observed"
+    assert [(Path(f["path"]).name, f["change_kind"]) for f in files] == [("b.txt", "modified")]
+
+
 def test_marker_from_previous_bridge_process_is_dead(repo: Path) -> None:
     import json
     import socket

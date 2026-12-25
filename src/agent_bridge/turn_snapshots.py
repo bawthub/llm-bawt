@@ -611,6 +611,8 @@ class TurnSnapshotObserver:
                 p for p in paths
                 if p not in state.sensitive_paths
                 and not is_sensitive_path(p, tracked=p in state.tracked_paths)
+                # A staged deletion is in neither place, and `add` fails on it.
+                and (p in indexed or os.path.lexists(root / p))
             ]
             if paths:
                 # Git compares cached stat times to the second, so a same-size
