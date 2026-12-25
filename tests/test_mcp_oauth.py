@@ -73,7 +73,7 @@ def test_config_is_dormant_unless_both_urls_are_set():
     assert config.resource == RESOURCE
     assert config.principals == frozenset({"owner", "ops"})
     assert config.introspect_url == "http://hub-internal:3002/internal/auth/mcp-introspect"
-    assert config.metadata_url == "https://mcp.example.test/.well-known/oauth-protected-resource/mcp"
+    assert config.full.metadata_url == "https://mcp.example.test/.well-known/oauth-protected-resource/mcp"
 
 
 def test_protected_resource_metadata_is_public():
@@ -161,7 +161,7 @@ def test_wrap_installs_the_layer_only_when_configured(monkeypatch):
 def test_metadata_names_the_exact_provider_issuer():
     # Strict MCP clients (RFC 8414 3.3) compare this to the provider's own
     # metadata issuer, which Better Auth sets to <origin>/api/auth.
-    assert load_config(ENV).metadata()["authorization_servers"] == [ISSUER]
+    assert load_config(ENV).full.metadata()["authorization_servers"] == [ISSUER]
 
 
 def test_verified_user_and_client_reach_tool_execution():
@@ -278,3 +278,31 @@ def test_authorization_server_routes_on_the_mcp_host_say_where_to_sign_in():
         assert status == 404, path
         assert ISSUER in body["error_description"] and RESOURCE in body["error_description"]
         assert "www-authenticate" not in headers
+
+
+# --- TASK-4247: the voice tool set is its own resource ---
+
+VOICE = "https://mcp.example.test/voice/mcp"
+VOICE_ACTIVE = {**ACTIVE, "scope": "voice offline_access", "resource": VOICE}
+
+
+def test_voice_metadata_and_challenge_name_the_voice_resource():
+    layer, gate, _ = _layer()
+    status, body, _ = _call(layer, gate, method="GET",
+                            path="/.well-known/oauth-protected-resource/voice/mcp")
+    assert (status, body["resource"]) == (200, VOICE)
+    assert body["scopes_supported"] == ["voice", "offline_access"]
+    status, _, headers = _call(layer, gate, path="/voice/mcp")
+    assert status == 401
+    assert "/.well-known/oauth-protected-resource/voice/mcp" in headers["www-authenticate"]
+    assert 'scope="voice offline_access"' in headers["www-authenticate"]
+
+
+def test_a_token_works_only_for_the_tool_set_it_was_made_for():
+    layer, gate, _ = _layer(answers={"full": ACTIVE, "voice": VOICE_ACTIVE})
+    assert _call(layer, gate, _bearer("full"))[0] == 200
+    assert _call(layer, gate, _bearer("voice"), path="/voice/mcp")[0] == 200
+    for token, path in (("voice", "/mcp"), ("voice", "/remote-mcp/x/mcp"), ("voice", "/voices/mcp"),
+                        ("voice", "//voice/mcp"), ("full", "/voice/mcp"), ("full", "/voice")):
+        status, body, _ = _call(layer, gate, _bearer(token), path=path)
+        assert (status, body["detail"]) == (401, "invalid_token"), (token, path)

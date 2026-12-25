@@ -536,10 +536,14 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
 
         # TASK-2946: connected installs exchange bot mail at /.well-known/bawthub/*,
         # behind the same caller gate.
-        app = mcp_auth.wrap(WithInstallMail(with_remote_mcp(
+        # TASK-4247: outside voice assistants get their own small tool set at
+        # /voice/mcp, behind its own OAuth sign-in.
+        from .voice_relay import with_voice_relay
+
+        app = mcp_auth.wrap(with_voice_relay(WithInstallMail(with_remote_mcp(
             BotAccessMiddleware(TaskTurnCapabilityMiddleware(
                 mcp.streamable_http_app(**HTTP_APP_OPTIONS, host=host))),
-            security_settings=HTTP_APP_OPTIONS["transport_security"])))
+            security_settings=HTTP_APP_OPTIONS["transport_security"])), host=host, **HTTP_APP_OPTIONS))
         config = uvicorn.Config(
             app,
             host=host,

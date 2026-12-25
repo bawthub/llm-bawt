@@ -10,6 +10,8 @@ OAuth protected resource in front of the TASK-2381 gate:
   cached briefly (keyed by a hash of the token, never past ``exp``), failures
   are not cached.
 * Only entities in the principal set are admitted (403 otherwise).
+* The small voice tool set at ``/voice/mcp`` is its own resource with its own
+  scope (TASK-4247): a token for one is refused at the other.
 * Every 401 from :8001 carries ``WWW-Authenticate: Bearer resource_metadata=...``
   so clients such as Claude Code discover sign-in on their own.
 
@@ -52,7 +54,40 @@ AUTH_SERVER_PATHS = frozenset({"/register", "/authorize", "/token"})
 AUTH_SERVER_PREFIXES = ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration")
 CACHE_TTL = 60.0
 CACHE_CAP = 512
-SCOPES = ("mcp",)
+VOICE_PREFIX = "/voice"
+
+
+def is_voice_path(path: str) -> bool:
+    """Whether a :8001 path belongs to the small voice tool set (TASK-4247).
+
+    The one rule both this layer and the voice app route by, so a request can't
+    be authorized for one tool set and served by the other.
+    """
+    return path == VOICE_PREFIX or path.startswith(VOICE_PREFIX + "/")
+
+
+@dataclass(frozen=True)
+class Resource:
+    """One OAuth protected resource: a public URL and the scope it needs."""
+
+    url: str
+    issuer: str
+    name: str
+    scopes: tuple[str, ...]
+
+    @property
+    def metadata_url(self) -> str:
+        parts = urlsplit(self.url)
+        return f"{parts.scheme}://{parts.netloc}{METADATA_PREFIX}{parts.path.rstrip('/')}"
+
+    def metadata(self) -> dict:
+        return {"resource": self.url, "authorization_servers": [self.issuer],
+                "scopes_supported": list(self.scopes), "bearer_methods_supported": ["header"],
+                "resource_name": self.name}
+
+    @property
+    def challenge(self) -> str:
+        return f'Bearer resource_metadata="{self.metadata_url}", scope="{" ".join(self.scopes)}"'
 
 
 @dataclass(frozen=True)
@@ -63,14 +98,23 @@ class OAuthConfig:
     introspect_url: str
 
     @property
-    def metadata_url(self) -> str:
-        parts = urlsplit(self.resource)
-        return f"{parts.scheme}://{parts.netloc}{METADATA_PREFIX}{parts.path.rstrip('/')}"
+    def full(self) -> Resource:
+        return Resource(self.resource, self.issuer, "BawtHub MCP", ("mcp",))
 
-    def metadata(self) -> dict:
-        return {"resource": self.resource, "authorization_servers": [self.issuer],
-                "scopes_supported": list(SCOPES), "bearer_methods_supported": ["header"],
-                "resource_name": "BawtHub MCP"}
+    @property
+    def voice(self) -> Resource:
+        """The voice tools beside the full URL: /mcp -> /voice/mcp.
+
+        BawtHub derives the same address (its auth/instance.ts voiceResource).
+        offline_access is asked for by name: without it a voice assistant is
+        signed out every hour, where nobody can sign in again.
+        """
+        parts = urlsplit(self.resource)
+        url = f"{parts.scheme}://{parts.netloc}{VOICE_PREFIX}{parts.path.rstrip('/')}"
+        return Resource(url, self.issuer, "BawtHub voice", ("voice", "offline_access"))
+
+    def resource_for(self, path: str) -> Resource:
+        return self.voice if is_voice_path(path) else self.full
 
 
 def _url(raw: str) -> str | None:
@@ -203,7 +247,6 @@ class McpOAuthLayer:
         self.config = config
         self._introspect = introspect or http_introspect(config)
         self.cache = cache or TokenCache()
-        self._challenge = f'Bearer resource_metadata="{config.metadata_url}", scope="{" ".join(SCOPES)}"'
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -211,9 +254,11 @@ class McpOAuthLayer:
         path = scope.get("path") or ""
         if path == METADATA_PREFIX or path.startswith(METADATA_PREFIX + "/"):
             if scope.get("method") in ("GET", "HEAD"):
-                return await self._json(send, 200, self.config.metadata(),
+                named = self.config.resource_for(path.removeprefix(METADATA_PREFIX))
+                return await self._json(send, 200, named.metadata(),
                                         cache="public, max-age=300")
             return await self._json(send, 405, {"detail": "method_not_allowed"})
+        resource = self.config.resource_for(path)
         if path in AUTH_SERVER_PATHS or path.startswith(AUTH_SERVER_PREFIXES):
             # TASK-3282: a client that can't use the resource metadata (e.g.
             # it was pointed at an internal address the metadata doesn't name)
@@ -233,11 +278,11 @@ class McpOAuthLayer:
                 bearer = value[7:].strip()
         elif len(authz) > 1:
             return await self._json(send, 401, {"detail": "repeated_authorization"},
-                                    challenge='error="invalid_request"')
+                                    resource=resource, challenge='error="invalid_request"')
         if bearer is not None:
             if _header(scope, TURN_HEADER) or _header(scope, b"x-llm-bawt-key"):
                 return await self._json(send, 401, {"detail": "ambiguous_credentials"},
-                                        challenge='error="invalid_request"')
+                                        resource=resource, challenge='error="invalid_request"')
             answer = self.cache.get(bearer)
             if answer is None:
                 try:
@@ -246,25 +291,25 @@ class McpOAuthLayer:
                     logger.warning("MCP OAuth: introspection unavailable (%s)", error)
                     return await self._json(send, 503, {"detail": "introspection_unavailable"})
                 self.cache.put(bearer, answer)
-            if not answer.get("active") or answer.get("resource") != self.config.resource:
+            if not answer.get("active") or answer.get("resource") != resource.url:
                 return await self._json(send, 401, {"detail": "invalid_token"},
-                                        challenge='error="invalid_token"')
+                                        resource=resource, challenge='error="invalid_token"')
             entity = answer.get("entityId")
             client = answer.get("clientId")
             if not (isinstance(client, str) and client):
                 return await self._json(send, 401, {"detail": "invalid_token"},
-                                        challenge='error="invalid_token"')
+                                        resource=resource, challenge='error="invalid_token"')
             if not isinstance(entity, str) or entity not in self.config.principals:
                 return await self._json(send, 403, {"detail": "principal_not_allowed"})
             scope.setdefault("state", {})[PRE_AUTH_KEY] = Principal(entity, "user")
             caller = OAuthCaller(entity, client)
             token = _oauth_caller.set(caller)
             try:
-                send_response = self._with_challenge(send)
+                send_response = self._with_challenge(send, resource)
                 return await self.gate(scope, receive, self._with_oauth_audit(send_response, caller))
             finally:
                 _oauth_caller.reset(token)
-        return await self.gate(scope, receive, self._with_challenge(send))
+        return await self.gate(scope, receive, self._with_challenge(send, resource))
 
     @staticmethod
     def _with_oauth_audit(send, caller: OAuthCaller):
@@ -286,23 +331,24 @@ class McpOAuthLayer:
 
         return wrapped
 
-    def _with_challenge(self, send):
+    @staticmethod
+    def _with_challenge(send, resource: Resource):
         async def wrapped(message):
             if message.get("type") == "http.response.start" and message.get("status") == 401:
                 headers = list(message.get("headers") or ())
                 if not any(k.lower() == b"www-authenticate" for k, _ in headers):
-                    headers.append((b"www-authenticate", self._challenge.encode()))
+                    headers.append((b"www-authenticate", resource.challenge.encode()))
                 message = {**message, "headers": headers}
             await send(message)
         return wrapped
 
-    async def _json(self, send, status: int, payload: dict, *, challenge: str | None = None,
-                    cache: str = "no-store") -> None:
+    async def _json(self, send, status: int, payload: dict, *, resource: Resource | None = None,
+                    challenge: str | None = None, cache: str = "no-store") -> None:
         body = json.dumps(payload).encode()
         headers = [(b"content-type", b"application/json"), (b"cache-control", cache.encode()),
                    (b"content-length", str(len(body)).encode())]
-        if status == 401:
-            value = self._challenge + (f", {challenge}" if challenge else "")
+        if resource is not None:
+            value = resource.challenge + (f", {challenge}" if challenge else "")
             headers.append((b"www-authenticate", value.encode()))
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": body})
