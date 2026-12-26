@@ -201,6 +201,7 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
     except Exception:
         with engine.begin() as conn:
             store.release(conn, watch, now=datetime.now(UTC))
+        publish(engine, bot_id, user_id)
         raise
 
 
