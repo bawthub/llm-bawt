@@ -16,7 +16,7 @@ from llm_bawt.ready_tools.titles import TOOL_TITLES
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 SHIPPED = SETTING_DEFINITIONS[SHARED_KEY].default
-CHAT_DEFAULT = ("call_switch", "companion_memory_search", "companion_remember", "context_recall",
+CHAT_DEFAULT = ("call_settings", "call_switch", "companion_memory_search", "companion_remember", "context_recall",
                 "working_memory_create", "working_memory_list", "working_memory_update")
 
 

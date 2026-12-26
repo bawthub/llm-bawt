@@ -1,6 +1,9 @@
-"""``call_switch``: hand the user's live call to another bot (TASK-4241).
+"""What a bot can do to its live call: hand it over, or read and change its settings.
 
-The signed caller and its turn come from the turn's own capability, never from
+``call_settings`` (TASK-4515) reaches only the window running the signed caller's
+own call; see :mod:`llm_bawt.calls.settings`.
+
+``call_switch`` (TASK-4241): the signed caller and its turn come from the turn's own capability, never from
 arguments. The voice server refuses unless one of that turn's messages is
 something the caller said in the call this bot is on, so another bot's message, a
 schedule or a typed chat can't move a call. ``content_provenance.write_kind``
@@ -12,12 +15,14 @@ import asyncio
 import logging
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
+from llm_bawt.calls import settings as call_setting
 from llm_bawt.calls.handover import HandoverTicket, clean_note, display_names, match_bot, turn_messages
 
 from .bot_access_identity import current_turn_trigger_message_id, signed_caller
 from .registry import mcp
 from .task_api import BASE_URL
 from .tool_access import Access
+from ..redis_clients import connect_async, redis_url
 
 log = logging.getLogger(__name__)
 
@@ -126,3 +131,48 @@ async def call_switch(to_bot: str, note: str | None = None) -> dict:
     # Told to write nothing, a bot leaves filler ("No response requested.") in its chat.
     return {"moved": True, "message": "The call has moved; what you write now is not spoken. End with just: "
                                       f"\"Passed the call to {to_bot.strip()}.\""}
+
+
+async def _ask_window(event: dict) -> dict:
+    url = redis_url()
+    if not url:
+        raise RuntimeError("live events unavailable")
+    client = connect_async(url, read_timeout=None)  # waits for the window's answer
+    try:
+        return await call_setting.ask(client, event)
+    finally:
+        await client.aclose()
+
+
+def _words(value: str | float | None) -> str | None:
+    text = f"{value:g}" if isinstance(value, float) else str(value if value is not None else "")
+    return text.strip() or None
+
+
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read or change live call settings: volume, voice, speech speed, chimes, effort. "
+        "No arguments lists all. value: a choice, number, up, down, next or back (undo). "
+        "Claim only what it confirms."
+    ),
+)
+async def call_settings(setting: str | None = None, value: str | float | None = None) -> dict:
+    """Read or change a setting of the caller's live voice call."""
+    name, wanted = _words(setting), _words(value)
+    if wanted and not name:
+        return {"error": "Say which setting to change. Call with no arguments to list them."}
+    if max(len(name or ""), len(wanted or "")) > call_setting.MAX_TEXT:
+        return {"error": f"setting and value take at most {call_setting.MAX_TEXT} characters"}
+    try:
+        caller = signed_caller()
+    except BotAccessError as error:
+        return {"error": error.code}
+    if not caller.user_id or not await on_call(caller.user_id, caller.bot_id):
+        return {"error": "No live call between you and the user was found, so nothing was read or changed."}
+    try:
+        return await _ask_window(call_setting.new_event(
+            bot_id=caller.bot_id, user_id=caller.user_id, setting=name, value=wanted))
+    except Exception:
+        log.warning("call_settings: the call's window could not be asked", exc_info=True)
+        return {"error": "The app could not be reached. Read the setting again before saying it changed."}

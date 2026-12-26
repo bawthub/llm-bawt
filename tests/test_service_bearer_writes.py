@@ -314,6 +314,7 @@ OPEN_WRITES = {
     "POST /v1/playground/{artifact_id}/delete",
     # ui_navigation
     "POST /v1/ui/navigate/{request_id}/ack",
+    "POST /v1/ui/call-setting/{request_id}/answer",
     # computer_control
     "POST /v1/ui/computer/{request_id}/reply",
     # bawthub_auth_secrets

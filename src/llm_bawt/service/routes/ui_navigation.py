@@ -1,23 +1,25 @@
-"""A tab reports what it did with a ``ui_navigate`` request (TASK-2626)."""
+"""A tab reports what it did with a bot's ``ui_navigate`` (TASK-2626) or ``call_settings`` request."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from ... import ui_navigation as nav
+from ...calls.settings import MAX_ANSWER_CHARS
 from ..dependencies import get_service
 from .sessions import _resolve_user
 from ...redis_clients import connect_async
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v1/ui/navigate", tags=["UI"])
+router = APIRouter(prefix="/v1/ui", tags=["UI"])
 
 
-@router.post("/{request_id}/ack")
+@router.post("/navigate/{request_id}/ack")
 async def ack_navigation(
     request_id: str,
     user: str | None = Query(None),
@@ -25,10 +27,30 @@ async def ack_navigation(
     outcome: Literal["claimed", "navigated", "released", "offered", "no_page"] = Body(..., embed=True),
 ):
     """Accept one tab's outcome. Unknown, expired or another user's request: 404."""
+    return await _record(request_id, user, bot_id, outcome)
 
+
+@router.post("/call-setting/{request_id}/answer")
+async def answer_call_setting(
+    request_id: str,
+    user: str | None = Query(None),
+    bot_id: str = Body(..., embed=True, max_length=64),
+    claimed: bool = Body(False, embed=True),
+    answer: dict | None = Body(None, embed=True),
+):
+    """The window running a call claims a ``call_settings`` request, then answers it (TASK-4515)."""
+    if claimed == (answer is not None):
+        raise HTTPException(status_code=422, detail="send either claimed or answer")
+    text = nav.CLAIMED if claimed else json.dumps(answer, ensure_ascii=False)
+    if len(text) > MAX_ANSWER_CHARS:
+        raise HTTPException(status_code=413, detail="answer too long")
+    return await _record(request_id, user, bot_id, text)
+
+
+async def _record(request_id: str, user: str | None, bot_id: str, outcome: str) -> dict:
     user_id = await asyncio.to_thread(_resolve_user, user)
     if not nav.valid_request_id(request_id):
-        raise HTTPException(status_code=404, detail="navigation request not found")
+        raise HTTPException(status_code=404, detail="request not found")
     url = get_service().config.REDIS_URL
     if not url:
         raise HTTPException(status_code=503, detail="live events unavailable")
@@ -38,10 +60,10 @@ async def ack_navigation(
                                         bot_id=bot_id.strip().lower(), user_id=user_id,
                                         outcome=outcome)
     except Exception:
-        log.warning("ui_navigate ack: redis unavailable", exc_info=True)
+        log.warning("app window answer: redis unavailable", exc_info=True)
         raise HTTPException(status_code=503, detail="live events unavailable") from None
     finally:
         await client.aclose()
     if not accepted:
-        raise HTTPException(status_code=404, detail="navigation request not found")
+        raise HTTPException(status_code=404, detail="request not found")
     return {"ok": True}

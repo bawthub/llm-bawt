@@ -1,0 +1,68 @@
+"""A bot reads or changes a setting of its live call (TASK-4515).
+
+``call_settings`` publishes one ``call_setting`` event on the bot/user stream.
+The window running the call claims it, applies it to the live call and answers
+with the value it reads back. The window's list (``callSettingList.ts``) decides
+what exists and what each setting takes, so names and values only pass through
+here. The request's Redis keys are those of :mod:`llm_bawt.ui_navigation`.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+
+from llm_bawt import ui_navigation as nav
+
+EVENT_TYPE = "call_setting"
+MAX_TEXT = 200
+#: The answer is JSON from the user's own app; this only bounds a bot's turn.
+MAX_ANSWER_CHARS = 20_000
+CLAIM_SECONDS = 4.0
+#: After the claim: the window waits up to 3 s for a change to show, plus its saves.
+ANSWER_SECONDS = 10.0
+
+NO_WINDOW = {"error": "The device on the call did not answer, so nothing was changed. It may be asleep or need a reload."}
+UNCONFIRMED = {"error": "The device took the request but did not confirm it. Read the setting again before saying it changed."}
+
+
+def new_event(*, bot_id: str, user_id: str, setting: str | None, value: str | None) -> dict:
+    return {
+        "_type": EVENT_TYPE,
+        "request_id": uuid.uuid4().hex,
+        "bot_id": bot_id,
+        "user_id": user_id,
+        "setting": setting,
+        "value": value,
+        "ts": time.time(),
+        "expires_in": nav.EVENT_TTL_SECONDS,
+    }
+
+
+async def ask(client, event: dict) -> dict:
+    """Publish ``event`` and return the call window's answer."""
+    from agent_bridge.user_events import publish_user_event
+
+    request, answers = nav.request_key(event["request_id"]), nav.ack_key(event["request_id"])
+    await client.set(request, nav.owner_value(event["bot_id"], event["user_id"]), ex=nav.KEY_TTL_SECONDS)
+    await publish_user_event(client, event["bot_id"], event["user_id"], json.dumps(event, ensure_ascii=False))
+    loop = asyncio.get_running_loop()
+    got: list[str] = []
+    deadline = loop.time() + CLAIM_SECONDS
+    while not _answer(got) and (left := deadline - loop.time()) > 0:
+        item = await client.blpop([answers], timeout=left)
+        if not item:
+            break
+        if not got:
+            deadline = loop.time() + ANSWER_SECONDS
+        got.append(item[1])
+    # Closed first, so a window that wakes later can't claim it; then count what got in before.
+    await client.delete(request)
+    got.extend(await client.lrange(answers, 0, -1))
+    await client.delete(answers)
+    return _answer(got) or (UNCONFIRMED if got else NO_WINDOW)
+
+
+def _answer(got: list[str]) -> dict | None:
+    return next((json.loads(item) for item in got if item != nav.CLAIMED), None)
