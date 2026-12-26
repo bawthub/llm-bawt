@@ -1,7 +1,7 @@
 """The note that carries a message's files to a bot that can't open files.
 
 That is every chat bot, and an agent while computer access is off (TASK-4511):
-each file's name, type and size, and the text of text files and PDFs up to a cap.
+each file's name, type and size, and the text of text, PDF, Word and Excel files up to a cap.
 """
 
 from __future__ import annotations

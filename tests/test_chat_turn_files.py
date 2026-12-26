@@ -132,7 +132,7 @@ def test_an_image_that_did_not_load_is_named():
 def test_text_is_recognised_by_content_and_other_files_are_named():
     note = _note("ma_log", "ma_zip")
     assert "caf\u00e9 opened" in note
-    assert "data.zip (application/zip, 7 B): you can't read it: it isn't a text file or a PDF" in note
+    assert "data.zip (application/zip, 7 B): you can't read it: the file is damaged" in note
 
 
 def test_long_text_is_cut_to_the_model_and_says_so(monkeypatch):

@@ -11,7 +11,7 @@ an MCP image block, which works in every harness and in headless runs.
   which is what vision inlining uses elsewhere).
 - Task-UI uploads are fetched from BawtHub's serve route on its internal
   address (``service_urls.web_url``), which needs no sign-in.
-- A text file or PDF attached to the message the calling turn answers comes back
+- A text, PDF, Word or Excel file attached to the message the calling turn answers comes back
   as text, a chunk at a time. No other stored file can be read this way.
 - A task reference returns that card's images, up to ``max_images``.
 """
@@ -148,7 +148,7 @@ async def _task_image_refs(task_ref: str) -> list[str]:
 @mcp.tool(
     name="attachment_get",
     access=Access.NOT_HISTORY,
-    description="See an uploaded image (ma_ id, URL/path, TASK-N) or read this message's text files and PDFs.",
+    description="See an uploaded image (ma_ id, URL/path, TASK-N) or read this message's files as text.",
     published_fields=("ref", "text_from"),  # max_images is named when images were left out
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
@@ -160,7 +160,7 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
     or ``/api/uploads/serve/…``, with or without the BawtHub host), or a
     task (``TASK-N``) to load that card's images (in stored order, at most
     ``max_images``, capped at 8). No host or sign-in needed.
-    A text file or PDF on the message this turn answers returns
+    A text, PDF, Word or Excel file on the message this turn answers returns
     ``text``, 20,000 characters from ``text_from``; pass ``text_next`` to read on.
     Returns image blocks plus a short info entry; a reference that can't be
     loaded comes back as ``{"ref", "error"}`` without failing the others.

@@ -2,7 +2,7 @@
 
 Text files of every kind are recognised by content, whatever type they claim.
 A PDF gives its text layer, page by page; tables and figures need the optional
-converter (``pdf_convert``).
+converter (``pdf_convert``). Word and Excel files are read by :mod:`.office_text`.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ PDF_SECONDS = 20.0
 
 
 class NoText(ValueError):
-    """Why a file has no text to give, worded to follow "you can't read it: "."""
+    """Why a file has no text to give, worded to follow "you can't read it: ", and what to ask for instead."""
 
 
 def is_pdf(mime: str | None, filename: str | None) -> bool:
@@ -30,14 +30,20 @@ def file_text(raw: bytes, mime: str | None = None, filename: str | None = None,
               *, enough: int | None = None) -> tuple[str, bool]:
     """``(text, complete)``. Raises :class:`NoText` when there is none.
 
-    A PDF stops being read past ``enough`` characters, its page cap or its time
-    limit; ``complete`` is then False. A text file is always complete.
+    A PDF, Word or Excel file stops being read past ``enough`` characters or its bounds; ``complete`` is then False. A text file is always complete.
     """
     if raw.startswith(b"%PDF") or is_pdf(mime, filename):
         return _pdf_text(raw, enough)
+    from .office_text import OLD_OFFICE_MAGIC, UNKNOWN, ZIP_MAGIC, office_text, old_office_reason
+
+    if raw.startswith(ZIP_MAGIC):
+        text, complete = office_text(raw, enough)
+        return text.encode("utf-8", "replace").decode("utf-8"), complete
+    if raw.startswith(OLD_OFFICE_MAGIC):
+        raise NoText(old_office_reason(raw))
     text = decode_text(raw)
     if text is None:
-        raise NoText("it isn't a text file or a PDF")
+        raise NoText(UNKNOWN)
     return text, True
 
 
@@ -71,7 +77,7 @@ def _pdf_text(raw: bytes, enough: int | None) -> tuple[str, bool]:
     try:
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted and not reader.decrypt(""):
-            raise NoText("it is locked with a password")
+            raise NoText("it is locked with a password; ask for a copy without one")
         total = len(reader.pages)
         for number in range(total):
             if number >= MAX_PDF_PAGES or time.monotonic() > deadline or (
@@ -87,9 +93,9 @@ def _pdf_text(raw: bytes, enough: int | None) -> tuple[str, bool]:
     except Exception as exc:  # noqa: BLE001 - a damaged PDF raises almost anything
         logger.warning("PDF text not readable: %s", type(exc).__name__)
         if not found:
-            raise NoText("the PDF is damaged or unusual") from exc
+            raise NoText("the PDF is damaged or unusual; ask for it saved again") from exc
         complete = False
     if not found:
-        raise NoText("the PDF has no text in it, only pictures of pages")
+        raise NoText("the PDF has no text in it, only pictures of pages; ask for a PDF with text, or for the pages as images")
     # Lone surrogates from broken fonts can't be sent on as UTF-8.
     return "\n\n".join(parts).encode("utf-8", "replace").decode("utf-8"), complete
