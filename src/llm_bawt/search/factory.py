@@ -107,9 +107,9 @@ _PROVIDERS = {
         " Check your API key and network."),
     SearchProvider.REDDIT: _Provider(
         "Reddit", "Reddit search", "httpx", _WITH_HTTPX,
-        "Reddit search isn't connected, and Reddit no longer gives out new API keys; it closes API access "
-        "in March 2027. To find Reddit threads, use normal web search with site:reddit.com in the query. "
-        f"Only someone who already has a Reddit client ID and secret can connect it, in {INTEGRATIONS_SETTINGS}.",
+        "Reddit search isn't connected. Use normal web search with site:reddit.com to find Reddit threads. "
+        "Reddit no longer gives out new API keys. Public API access ends in March 2027. "
+        f"Only use {INTEGRATIONS_SETTINGS} if you already have a Reddit client ID and client secret.",
         " Check credentials and network."),
     SearchProvider.DUCKDUCKGO: _Provider(
         "DuckDuckGo", "DuckDuckGo search", "the ddgs package", _WITH_EXTRA),

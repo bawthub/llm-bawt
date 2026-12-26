@@ -182,10 +182,10 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             id="reddit",
             label="Reddit",
             description="No new keys · API ends Mar 2027",
-            limitations=("Reddit no longer gives out new API keys, so this only works if you already have "
-                         "a client ID and secret. From January 12, 2027 Reddit starts cutting off apps that "
-                         "aren't registered with it. Public API access ends in March 2027. "
-                         "Your bots can still find Reddit threads through normal web search."),
+            limitations=("Reddit no longer accepts new requests for public API access. You can only connect if "
+                         "you already have a Reddit client ID and client secret. Unregistered apps may lose "
+                         "access starting January 12, 2027. Public API access ends in March 2027. "
+                         "Your bots can still find Reddit threads through web search."),
             fields=(
                 CredentialField("client_id", "Client ID", "text"),
                 CredentialField("client_secret", "Client secret", "secret"),

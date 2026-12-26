@@ -58,4 +58,4 @@ def test_unavailable_reason_says_reddit_gives_out_no_new_keys(monkeypatch, creds
     assert "March 2027" in message
     assert "site:reddit.com" in message
     # Someone who already has a key can still enter it.
-    assert "already has" in message and "Settings → Integrations" in message
+    assert "already have" in message and "Settings → Integrations" in message
