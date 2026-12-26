@@ -7,6 +7,7 @@ the reply just stopped mid-thought until a reload.
 """
 from __future__ import annotations
 
+from llm_bawt.service.turn_stream_context import OUT_OF_ROOM_ERROR
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 
 ERR = "claude-code error: upstream API: API Error: Proxy stream failed: ChatGPTEventTimeout"
@@ -43,3 +44,9 @@ def test_live_stream_text_matches_persisted_text():
 def test_the_marker_says_in_plain_words_what_may_still_be_running():
     assert turn_failure_suffix("x", ERR).endswith(
         "_Anything already done stays done. It may still be working, so check before you try again._")
+
+
+def test_a_model_that_ran_out_of_room_is_told_as_stopped_with_what_to_change():
+    for partial in ("", "Let me look."):
+        assert turn_failure_suffix(partial, OUT_OF_ROOM_ERROR).endswith(
+            f"{OUT_OF_ROOM_ERROR}\n\n_Raise its reply limit or lower its thinking, then try again._")
