@@ -73,6 +73,9 @@ def failure_in(response_text: str | None) -> ModelFailure | None:
 
 def shown_error(error_text: str | None) -> str:
     """A turn's error for the user, without the parts only its log needs."""
+    silent = _SILENT.search(error_text or "")
+    if silent:
+        return f"Nothing new happened for {_waited(silent)}, so this reply was stopped."
     return _DRIVER.sub("", _BRIDGE_DETAIL.sub("", error_text or "").strip())
 
 
@@ -126,12 +129,17 @@ def _place(root: str) -> str:
     return "this computer" if on_this_computer(root) else root
 
 
-def _minutes(seconds: int) -> str:
-    minutes = max(1, round(seconds / 60))
-    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+def _waited(silent: re.Match[str]) -> str:
+    """How long a :data:`_SILENT` match waited."""
+    seconds = int(silent[1] or silent[2])
+    count, unit = (seconds, "second") if seconds < 60 else (round(seconds / 60), "minute")
+    return f"{count} {unit}{'' if count == 1 else 's'}"
 
 
-def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str) -> ModelFailure | None:
+def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str, *,
+             tool_running: bool = False) -> ModelFailure | None:
+    if tool_running and _SILENT.search(error_text):
+        return None  # The turn was waiting for its tool, not for the model.
     model = route.get("upstream_model_id") or route.get("model_key")
     name = f" ({model})" if model else ""
     if _TOO_LONG.search(error_text):
@@ -141,7 +149,7 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str)
     if _EXPLAINED.search(error_text):
         return None
     silent = _SILENT.search(error_text)
-    waited = f" for {_minutes(int(silent[1] or silent[2]))}" if silent else ""
+    waited = f" for {_waited(silent)}" if silent else ""
     if not is_self_hosted(route):
         if not silent and not _SERVER_FAULT.search(error_text):
             return None
@@ -162,7 +170,7 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str)
     return None
 
 
-def explain(llm_bawt: Any, error_text: str) -> ModelFailure | None:
+def explain(llm_bawt: Any, error_text: str, *, tool_running: bool = False) -> ModelFailure | None:
     """The plain message for a failed turn, or None when the model isn't the cause.
 
     May spend a few seconds asking the user's model server whether it is there,
@@ -171,7 +179,7 @@ def explain(llm_bawt: Any, error_text: str) -> ModelFailure | None:
     try:
         bot = getattr(llm_bawt, "bot", None)
         name = getattr(bot, "name", None) or getattr(bot, "slug", None) or "This bot"
-        return classify(llm_bawt.config, turn_route(llm_bawt), name, error_text)
+        return classify(llm_bawt.config, turn_route(llm_bawt), name, error_text, tool_running=tool_running)
     except Exception:  # noqa: BLE001 - the raw error is still shown
         log.warning("Could not explain a failed turn", exc_info=True)
         return None

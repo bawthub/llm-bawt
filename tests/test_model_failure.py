@@ -68,6 +68,18 @@ def test_a_server_that_is_up_but_silent_is_too_slow(server):
     assert mf.classify(None, OLLAMA, "Rook", "some tool broke") is None
 
 
+def test_a_turn_stopped_while_its_tool_ran_does_not_blame_the_model(server):
+    """TASK-4458: the bot's time limit ended a long command; the model had answered."""
+    silent = "bridge run req_1 produced no event for 20s [bridge abort: tombstoned]"
+    assert mf.classify(None, CLOUD, "Rook", silent, tool_running=True) is None
+    assert mf.classify(None, OLLAMA, "Rook", silent, tool_running=True) is None
+    saved = turn_failure_suffix("", silent)
+    assert "Turn failed** — Nothing new happened for 20 seconds, so this reply was stopped.\n" in saved
+    # Still the model's fault when no tool was running, and a real provider error always is.
+    assert "didn't answer for 20 seconds" in mf.classify(None, CLOUD, "Rook", silent).message
+    assert mf.classify(None, CLOUD, "Rook", GATEWAY, tool_running=True).title == mf.UNAVAILABLE
+
+
 def test_a_provider_fault_is_temporary_and_not_the_users_to_fix(server):
     failure = mf.classify(None, CLOUD, "Rook", GATEWAY)
     assert failure.title == mf.UNAVAILABLE and not failure.needs_user

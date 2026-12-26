@@ -148,7 +148,7 @@ def test_responses_completed_text_control():
 def test_worker_records_partial_text_and_disconnect(monkeypatch, tmp_path, superseded):
     client, failure = _openai(monkeypatch, partial=True)
     monkeypatch.setattr("llm_bawt.service.turn_stream_worker.explain_model_failure",
-                        lambda _bawt, error: ModelFailure("Model", f"explained: {error}"))
+                        lambda _bawt, error, **_: ModelFailure("Model", f"explained: {error}"))
     store = turn_log_store(tmp_path / "turns.db")
     owner = running_turn(store, agent=False)
 
