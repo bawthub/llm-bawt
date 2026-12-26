@@ -4,7 +4,9 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.calls.live_voice import recent_lines
-from llm_bawt.memory.cut_off_text import as_model_reads
+from llm_bawt.memory.cut_off_text import (
+    FAILED_TITLE, OLD_OUT_OF_ROOM_TAIL, OUT_OF_ROOM_NO_EFFORT_TAIL, OUT_OF_ROOM_TAIL, as_model_reads, failure_note,
+)
 from llm_bawt.memory.heard_cut import heard_text
 from llm_bawt.memory.summarization import Session, format_session_for_summarization
 from llm_bawt.models.message import Message
@@ -48,6 +50,12 @@ def _failed(partial, error=OUT_OF_ROOM_ERROR, failure=None):
 ])
 def test_the_failure_note_goes_and_the_reply_stays(partial, error, failure):
     assert as_model_reads("assistant", _failed(partial, error, failure)) == partial
+
+
+@pytest.mark.parametrize("tail", [OUT_OF_ROOM_TAIL, OUT_OF_ROOM_NO_EFFORT_TAIL, OLD_OUT_OF_ROOM_TAIL])
+def test_every_out_of_room_wording_ever_saved_goes(tail):
+    note = failure_note(FAILED_TITLE, OUT_OF_ROOM_ERROR)
+    assert as_model_reads("assistant", f"{HALF}\n\n{note}\n\n{tail}") == HALF
 
 
 @pytest.mark.parametrize("role, content", [

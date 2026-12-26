@@ -43,3 +43,11 @@ def saved_effort(config: Mapping[str, Any] | None, accepted: tuple[str, ...]) ->
     """The level saved in a bot's ``agent_backend_config``, if the model accepts it."""
     level = str((config or {}).get("effort") or "").strip().lower()
     return level if level in accepted else None
+
+
+def can_lower_effort(client: Any, config: Mapping[str, Any] | None) -> bool:
+    """Whether the bot running on *client* has a lighter level left to pick."""
+    accepted = getattr(client, "reasoning_efforts", None)  # an agent bot's; set for its turn
+    if accepted is None:
+        accepted = chat_efforts(getattr(client, "model_definition", None) or {})
+    return len(accepted) > 1 and saved_effort(config, accepted) != accepted[0]

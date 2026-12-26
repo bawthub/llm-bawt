@@ -12,7 +12,10 @@ from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, shown_error
 from .turn_stream_context import OUT_OF_ROOM_ERROR, QUESTION_NOT_SAVED_ERROR, TurnStreamContext
-from ..memory.cut_off_text import DONE_STAYS_DONE, FAILED_TAIL, FAILED_TITLE, OUT_OF_ROOM_TAIL, failure_note
+from ..memory.cut_off_text import (
+    DONE_STAYS_DONE, FAILED_TAIL, FAILED_TITLE, OUT_OF_ROOM_NO_EFFORT_TAIL, OUT_OF_ROOM_TAIL, failure_note,
+)
+from ..shared.reasoning_effort import can_lower_effort
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
@@ -21,20 +24,30 @@ from ..statuses import TURN_STOPPED
 log = get_service_logger(__name__)
 
 
-def turn_failure_suffix(partial: str, error_text: str | None, failure: ModelFailure | None = None) -> str:
+def _out_of_room_tail(llm_bawt: Any) -> str:
+    """What the person can change on the model this turn ran on."""
+    lower = can_lower_effort(getattr(llm_bawt, "client", None),
+                             getattr(getattr(llm_bawt, "bot", None), "agent_backend_config", None))
+    return OUT_OF_ROOM_TAIL if lower else OUT_OF_ROOM_NO_EFFORT_TAIL
+
+
+def turn_failure_suffix(
+    partial: str, error_text: str | None, failure: ModelFailure | None = None, *, llm_bawt: Any = None,
+) -> str:
     """Visible failure marker appended to a failed turn's partial reply.
 
     Single source for both surfaces: the live HTTP stream emits this suffix as a
     final content delta, and finalize persists ``partial.rstrip() + suffix`` —
     so the live bubble and the reloaded history row carry the same marker.
     ``failure`` is the plain message when the model itself is the cause.
+    ``llm_bawt`` is the turn's, so the advice fits its model.
     """
     has_partial = bool((partial or "").strip())
     if failure is not None:
         done = f"\n\n{DONE_STAYS_DONE}_" if has_partial else ""
         return f"{chr(10) * 2 if has_partial else ''}{failure.line}{done}"
     note = shown_error(error_text) or "upstream backend error"
-    tail = OUT_OF_ROOM_TAIL if note == OUT_OF_ROOM_ERROR else FAILED_TAIL
+    tail = _out_of_room_tail(llm_bawt) if note == OUT_OF_ROOM_ERROR else FAILED_TAIL
     marker = f"{failure_note(FAILED_TITLE, note)}\n\n{tail}"
     return f"\n\n{marker}" if has_partial else marker
 
@@ -172,7 +185,8 @@ class TurnStreamFinalizer:
             status, reason = "aborted", "aborted"
         elif error_text:
             status, reason = "error", "upstream_error"
-            suffix = turn_failure_suffix(response, error_text, ctx.progress.model_failure)
+            suffix = turn_failure_suffix(
+                response, error_text, ctx.progress.model_failure, llm_bawt=ctx.llm_bawt)
             response = response.rstrip() + suffix
         elif (response or question or ctx.progress.approval_id
               or moved_into_house(ctx.progress.tool_calls)):
@@ -185,7 +199,7 @@ class TurnStreamFinalizer:
         elif ctx.progress.empty_response:
             status, reason, error_text = "error", "empty_response", ctx.progress.empty_error
             # TASK-4347: with nothing saved, the message looks unanswered after a reload.
-            response = suffix = turn_failure_suffix("", error_text)
+            response = suffix = turn_failure_suffix("", error_text, llm_bawt=ctx.llm_bawt)
             ctx.progress.terminal_error_text = error_text
         else:
             status, reason = "timeout", "error"

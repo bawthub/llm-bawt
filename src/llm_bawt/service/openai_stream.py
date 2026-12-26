@@ -165,7 +165,8 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
             # The same marker finalize saves; the UI drops the warning whenever
             # partial text exists.
             yield fmt.text(turn_failure_suffix(
-                ctx.progress.text, safe_error_text(item, "Stream interrupted"), ctx.progress.model_failure))
+                ctx.progress.text, safe_error_text(item, "Stream interrupted"), ctx.progress.model_failure,
+                llm_bawt=ctx.llm_bawt))
             for event in fmt.stop():
                 yield event
             return
