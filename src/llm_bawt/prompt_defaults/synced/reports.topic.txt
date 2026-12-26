@@ -3,7 +3,7 @@ Write today's {topic} report for one reader from the numbered stories below. The
 Already reported to this reader:
 {reported}
 
-Pick up to {max_items} stories, the most important first. Tell each event once, however many stories cover it. Skip opinion, reviews, shopping and stock tips, and stories that only mention {topic} in passing. Skip anything that says no more than what was already reported. If a story is a development of something already reported, set "update" to true and say what changed. Pick none if nothing is worth telling.
+The stories are listed roughly biggest first. Pick up to {max_items}, the most important first: what someone following {topic} would be sorry to have missed. Tell each event once, however many stories cover it. Skip opinion columns, interviews, reviews, shopping and stock tips, and stories that only mention {topic} in passing. Skip anything that says no more than what was already reported. If a story is a development of something already reported, set "update" to true and say what changed. Pick none if nothing is worth telling.
 
 For each, write one plain sentence of at most 30 words on what happened and why it matters. Use only facts and numbers in that story. No links, source names, hype or opinion.
 
