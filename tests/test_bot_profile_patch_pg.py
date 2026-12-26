@@ -64,6 +64,14 @@ def test_a_bot_saved_without_a_harness_gets_the_one_for_its_backend(api, backend
     assert api.store.get("fixture-new").agent_backend == backend
 
 
+def test_a_chat_bot_keeps_its_effort_and_a_former_agent_drops_its_config(api):  # noqa: F811
+    api.store.upsert({"slug": "fixture-new", "agent_backend": None, "agent_backend_config": {"effort": "low"}})
+    saved = api.store.upsert({"slug": "fixture-new", "agent_backend": None, "description": "edited"})
+    assert saved.agent_backend_config == {"effort": "low"}
+    api.store.upsert({"slug": "fixture-new", "agent_backend": "claude-code"})
+    assert api.store.upsert({"slug": "fixture-new", "agent_backend": None}).agent_backend_config == {}
+
+
 def _changes(api, slug=BOT):  # noqa: F811
     with api.rig.engine.connect() as conn:
         return [dict(row) for row in conn.execute(text(

@@ -26,6 +26,7 @@ from ..ollama import routes as ollama_routes
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
 from ...providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
+from ...shared.reasoning_effort import agent_efforts, chat_efforts
 from .service_auth import require_service_token
 from ..backend_harness import harness_for_agent_backend
 
@@ -509,6 +510,10 @@ def list_endpoints(
         )
         if backend:
             row["harness"] = harness_for_agent_backend(backend, _endpoint_row_path(row))
+        # TASK-4345: the levels an effort menu offers, for the runtime asked about.
+        if backend or harness:
+            chat = not backend and _normalized_harness(harness) == "chat"
+            row["reasoning_efforts"] = list(chat_efforts(row) if chat else agent_efforts(row))
     return {"endpoints": rows}
 
 

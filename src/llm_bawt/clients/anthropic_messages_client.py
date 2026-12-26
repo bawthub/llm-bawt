@@ -159,6 +159,12 @@ class AnthropicMessagesClient(LLMClient):
             return {"thinking": {"type": "disabled"}}
         return {}
 
+    def chat_request_options(self, conversation: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
+        """``none`` turns thinking off; a level goes in ``output_config``."""
+        if reasoning_effort == "none":
+            return {"thinking": {"type": "disabled"}}
+        return {"output_config": {"effort": reasoning_effort}} if reasoning_effort else {}
+
     # -- LLMClient ---------------------------------------------------------
     def query(self, messages: List[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
         max_tokens = kwargs.get("max_tokens") or self.effective_max_tokens
@@ -188,7 +194,9 @@ class AnthropicMessagesClient(LLMClient):
         name others in passing ("`temperature` may only be set to 1 when
         thinking is enabled"), so the earliest mention wins, not dict order."""
         message = str(error).lower()
-        named = [(message.find(field), field) for field in sent if field in message]
+        # A model without effort levels names the effort, not the field it came in.
+        words = {field: "effort" if field == "output_config" else field for field in sent}
+        named = [(message.find(word), field) for field, word in words.items() if word in message]
         return min(named)[1] if named else None
 
     def _create(self, sdk: Any, messages: List[Message], *, max_tokens: int, optional: dict[str, Any]) -> str:

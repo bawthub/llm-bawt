@@ -198,7 +198,9 @@ class AnthropicChatClient(AnthropicMessagesClient):
             choice = _tool_choice(tool_choice)
             if choice:
                 payload["tool_choice"] = choice
-        optional: dict[str, Any] = {"thinking": THINKING}
+        optional: dict[str, Any] = {"thinking": kwargs.get("thinking") or THINKING}
+        if kwargs.get("output_config"):
+            optional["output_config"] = kwargs["output_config"]
         for name in ("temperature", "top_p"):
             if kwargs.get(name) is not None:
                 optional[name] = float(kwargs[name])

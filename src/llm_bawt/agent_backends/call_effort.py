@@ -9,9 +9,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from ..shared.reasoning_effort import AGENT_EFFORTS as EFFORTS
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+logger = logging.getLogger(__name__)
 
 
 def _unset_means_high(access_path: Any) -> bool:
@@ -24,8 +24,12 @@ def _unset_means_high(access_path: Any) -> bool:
     return path.startswith("anthropic-") or path in {"openai-oauth", "openai-chatgpt-app"}
 
 
-def effort_in_call(effort: Any, ceiling: Any, access_path: Any) -> Any:
-    """The effort for a turn spoken in a call: *effort*, or *ceiling* if that is lower."""
+def effort_in_call(effort: Any, ceiling: Any, access_path: Any, accepted: tuple[str, ...] = EFFORTS) -> Any:
+    """The effort for a turn spoken in a call: *effort*, or *ceiling* if that is lower.
+
+    A model without the ceiling's own level gets the nearest lower one it
+    accepts, else its lightest.
+    """
     limit = str(ceiling or "").strip().lower()
     if limit not in EFFORTS:
         if limit != "off":
@@ -36,4 +40,5 @@ def effort_in_call(effort: Any, ceiling: Any, access_path: Any) -> Any:
         current = "high"
     if current not in EFFORTS or EFFORTS.index(current) <= EFFORTS.index(limit):
         return effort
-    return limit
+    under = [level for level in accepted if EFFORTS.index(level) <= EFFORTS.index(limit)]
+    return under[-1] if under else next(iter(accepted), None)

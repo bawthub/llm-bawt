@@ -238,10 +238,10 @@ class ResponsesClient(LLMClient):
             options["reasoning_effort"] = reasoning_effort
         return options
 
-    def chat_request_options(self, conversation: str) -> dict[str, Any]:
-        """Stable cache routing key per chat; hashed, so no bot or user name leaves."""
+    def chat_request_options(self, conversation: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
+        """Stable cache routing key per chat (hashed, so no bot or user name leaves), plus any effort."""
         digest = hashlib.sha256(conversation.encode()).hexdigest()[:32]
-        return {"cache_routing_key": f"llm-bawt:chat:{digest}"}
+        return self.job_request_options(f"chat:{digest}", reasoning_effort=reasoning_effort)
 
     def _cache_routing_fields(self, key: str) -> dict[str, Any]:
         """Payload fields that pin same-prefix requests to one prompt cache."""

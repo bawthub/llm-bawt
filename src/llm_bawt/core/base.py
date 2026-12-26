@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
 from ..shared.rich_safe import escape
+from ..shared.reasoning_effort import chat_efforts, saved_effort
 
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
@@ -324,9 +325,15 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         }
 
     def _chat_request_options(self) -> dict[str, Any]:
-        """This chat's provider options: the same prompt-cache route every turn."""
+        """This chat's provider options: the same prompt-cache route every turn,
+        and the bot's thinking level when its model accepts it."""
         hook = getattr(self.client, "chat_request_options", None)
-        options = hook(f"{self.bot_id}\n{self.user_id}") if callable(hook) else None
+        if not callable(hook):
+            return {}
+        effort = saved_effort(
+            getattr(getattr(self, "bot", None), "agent_backend_config", None),
+            chat_efforts(getattr(self.client, "model_definition", None) or {}))
+        options = hook(f"{self.bot_id}\n{self.user_id}", reasoning_effort=effort)
         return options if isinstance(options, dict) else {}
 
     def query(self, prompt: str, plaintext_output: bool = False, stream: bool = True) -> str:

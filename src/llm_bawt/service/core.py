@@ -111,6 +111,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             from ..agent_backends.bridge_command import route_config
             from ..bot_types import agent_backend_for_model_def
             from ..model_catalog import resolve_model_config
+            from ..shared.reasoning_effort import agent_efforts, saved_effort
             default_alias = self._agent_model_ref()
             if default_alias:
                 model_def = resolve_model_config(
@@ -141,6 +142,12 @@ class ServiceLLMBawt(BaseLLMBawt):
                     and configured_effort.strip()
                 ):
                     self.client._bot_config["effort"] = configured_effort.strip().lower()
+                # A level this model refuses is left out, so it runs at its default.
+                self.client.reasoning_efforts = agent_efforts(model_def)
+                effort = saved_effort(self.client._bot_config, self.client.reasoning_efforts)
+                self.client._bot_config.pop("effort", None)
+                if effort:
+                    self.client._bot_config["effort"] = effort
                 # TASK-2836: the per-bot quota fallback is always a Claude SDK
                 # endpoint, resolved here from the same catalog as the primary.
                 self.client._bot_config.pop("secondary_route", None)

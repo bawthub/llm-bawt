@@ -407,6 +407,7 @@ class OpenAIClient(LLMClient):
                             tools_schema=tools_schema,
                             tool_choice=tool_choice,
                             stop=stop,
+                            **kwargs,
                         )
                         content = result.get("content", "")
                         if content:
@@ -469,6 +470,12 @@ class OpenAIClient(LLMClient):
             return {}
         effort = job_effort(self.model_definition, reasoning_effort)
         return {"reasoning": {"effort": effort}} if effort else {}
+
+    def chat_request_options(self, conversation: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
+        """OpenRouter's ``reasoning`` object; no level keeps the model's default."""
+        if not reasoning_effort or self.model_definition.get("access_vendor") != "openrouter":
+            return {}
+        return {"reasoning": {"effort": reasoning_effort}}
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,

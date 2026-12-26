@@ -18,6 +18,7 @@ from typing import Any, Iterator, List
 
 from ..utils.config import Config
 from ..models.message import Message
+from ..shared.reasoning_effort import AGENT_EFFORTS
 from .base import LLMClient
 from .usage_hook import last_finish_reason
 
@@ -89,6 +90,9 @@ class AgentBackendClient(LLMClient):
     is stashed in ``last_result`` for the caller to inspect after the
     query completes.
     """
+
+    #: Thinking levels the bot's model accepts, set with the bot's config.
+    reasoning_efforts: tuple[str, ...] = AGENT_EFFORTS
 
     def __init__(
         self,
@@ -399,6 +403,7 @@ class AgentBackendClient(LLMClient):
                 config.get("effort"),
                 settings.resolve("call_max_effort"),
                 config.get("access_path"),
+                self.reasoning_efforts,
             )}
         return {
             **config,

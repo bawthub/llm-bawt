@@ -228,11 +228,13 @@ class LLMClient:
         """
         return {}
 
-    def chat_request_options(self, conversation: str) -> dict[str, Any]:
+    def chat_request_options(self, conversation: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
         """Provider-specific request kwargs for one ongoing chat (TASK-3763).
 
         ``conversation`` stays the same on every turn, so a client that can
         route by prompt cache sends each turn to the cache the last one filled.
+        ``reasoning_effort`` is a level the model accepts (``none`` is off);
+        None keeps the model's default.
         """
         return {}
 

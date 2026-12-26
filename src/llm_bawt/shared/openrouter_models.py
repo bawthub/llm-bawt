@@ -30,7 +30,9 @@ _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 class PublishedModel(NamedTuple):
     reads_images: bool | None = None
-    lightest_effort: str | None = None
+    #: Thinking levels the model accepts, lightest first; ``none`` is off.
+    #: Empty when there is nothing to choose, None when the model isn't listed.
+    efforts: tuple[str, ...] | None = None
     #: USD per million tokens, in the catalog's ``pricing`` shape.
     rates: dict | None = None
     #: Longest reply, thinking included, the model's main provider allows.
@@ -39,6 +41,9 @@ class PublishedModel(NamedTuple):
 
 #: Providers whose own API bills the prices OpenRouter lists for their models.
 _LIST_PRICED_VENDORS = ("anthropic", "openai")
+#: Providers with their own API, by the name OpenRouter lists their models under.
+_MAKERS = {"anthropic": "anthropic", "openai": "openai", "xai": "x-ai",
+           "zai": "z-ai", "moonshot": "moonshotai", "kimi": "moonshotai"}
 _RATE_KEYS = {
     "prompt": "input", "completion": "output", "input_cache_read": "cache_read",
     "input_cache_write": "cache_write", "input_cache_write_1h": "cache_write_1h",
@@ -49,16 +54,15 @@ _models: dict[str, PublishedModel] = {}
 _refresh_at = float("-inf")
 
 
-def _lightest(reasoning: object) -> str | None:
-    """The least thinking a model can be asked for; None when there is nothing to ask."""
+def _efforts(reasoning: object) -> tuple[str, ...]:
+    """The thinking levels a model accepts, lightest first."""
     if not isinstance(reasoning, dict):
-        return None
-    efforts = reasoning.get("supported_efforts") or ()
-    if not reasoning.get("mandatory"):
+        return ()
+    accepted = reasoning.get("supported_efforts") or ()
+    if not accepted and not reasoning.get("mandatory"):
         # An empty list means the model only switches thinking on or off.
-        if not efforts or "none" in efforts:
-            return "none"
-    return next((effort for effort in _EFFORTS if effort in efforts), None)
+        return ("none",)
+    return tuple(effort for effort in _EFFORTS if effort in accepted)
 
 
 def _rates(pricing: object) -> dict | None:
@@ -89,7 +93,7 @@ def _fetch() -> dict[str, PublishedModel]:
         modalities = (item.get("architecture") or {}).get("input_modalities")
         found[item["id"]] = PublishedModel(
             reads_images="image" in modalities if isinstance(modalities, list) else None,
-            lightest_effort=_lightest(item.get("reasoning")),
+            efforts=_efforts(item.get("reasoning")),
             rates=_rates(item.get("pricing")),
             max_output=(item.get("top_provider") or {}).get("max_completion_tokens") or None)
     return found
@@ -158,7 +162,7 @@ def warm_list_rates(vendor: object, auth_mechanism: object) -> None:
 
 def warm_published_models(access_paths: Iterable[tuple[object, object]]) -> None:
     """At startup, for these (vendor, auth mechanism) pairs: hold the list before a turn needs it."""
-    if any(vendor == "openrouter" or _list_priced(vendor, auth) for vendor, auth in access_paths):
+    if any(vendor == "openrouter" or vendor in _MAKERS for vendor, _auth in access_paths):
         _warm()
 
 
@@ -172,10 +176,30 @@ def list_rates(vendor: object, auth_mechanism: object, model_id: str | None) -> 
     if not model_id or not _list_priced(vendor, auth_mechanism):
         return None
     warm_list_rates(vendor, auth_mechanism)
-    wanted = _plain(f"{vendor}/{model_id}")
-    by_name = {_plain(key): model.rates for key, model in _models.items()}
-    # A dated snapshot ("-20250929", "-2025-09-29") costs what its model costs.
-    return by_name.get(wanted) or by_name.get(re.sub(r"-(\d{8}|\d{4}-\d{2}-\d{2}|latest)$", "", wanted))
+    return _named(str(vendor), model_id).rates
+
+
+def _named(maker: str, model_id: str) -> PublishedModel:
+    """The listed model a provider's own API calls *model_id*, from the list already held."""
+    wanted = _plain(f"{maker}/{model_id}")
+    by_name = {_plain(key): model for key, model in _models.items()}
+    # A dated snapshot ("-20250929", "-2025-09-29") is its model.
+    return (by_name.get(wanted) or by_name.get(re.sub(r"-(\d{8}|\d{4}-\d{2}-\d{2}|latest)$", "", wanted))
+            or PublishedModel())
+
+
+def published_efforts(vendor: object, model_id: str | None) -> tuple[str, ...] | None:
+    """The thinking levels a model accepts on *vendor*'s API, lightest first; None when unknown.
+
+    Asked on every reply, so it reads only the list already held and refreshes
+    it off-thread.
+    """
+    if not model_id or not (vendor == "openrouter" or vendor in _MAKERS):
+        return None
+    _warm()
+    if vendor == "openrouter":
+        return _find(_models, model_id).efforts
+    return _named(_MAKERS[str(vendor)], model_id).efforts
 
 
 def job_effort(model_definition: dict, chosen: str | None) -> str | None:
@@ -187,5 +211,5 @@ def job_effort(model_definition: dict, chosen: str | None) -> str | None:
     """
     if chosen or model_definition.get("access_vendor") != "openrouter":
         return chosen
-    return _published(model_definition.get("upstream_model_id")
-                      or model_definition.get("model_id")).lightest_effort
+    efforts = _published(model_definition.get("upstream_model_id") or model_definition.get("model_id")).efforts
+    return efforts[0] if efforts else None

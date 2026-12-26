@@ -427,9 +427,11 @@ class BotProfileStore(DatabaseStore):
                 if "default_voice" in payload:
                     row.default_voice = payload.get("default_voice")
                 if "agent_backend" in payload:
-                    row.agent_backend = payload_agent_backend
-                    if payload_agent_backend is None and "agent_backend_config" not in payload:
+                    # Leaving an agent runtime drops its config; a chat bot keeps its own effort.
+                    if (row.agent_backend and payload_agent_backend is None
+                            and "agent_backend_config" not in payload):
                         row.agent_backend_config = {}
+                    row.agent_backend = payload_agent_backend
                 if "agent_backend_config" in payload:
                     row.agent_backend_config = payload["agent_backend_config"]
                 if "house" in payload:
