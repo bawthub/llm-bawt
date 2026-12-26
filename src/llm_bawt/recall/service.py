@@ -402,7 +402,7 @@ class RecallService:
         if not isinstance(system, str) or not system.strip():
             raise RecallError("model_unavailable")
         evidence: list[Evidence] = []
-        follow_ons: list[Evidence] = []
+        fillers: list[Evidence] = []
         seen = set()
         clipped = False
         admission_limited = False
@@ -412,7 +412,7 @@ class RecallService:
             if (len(evidence) >= MAX_RECORDS
                     or input_tokens(system, question, [*evidence, candidate]) > MAX_INPUT_TOKENS):
                 clipped = True
-                admission_limited = True
+                admission_limited |= not candidate.weak
                 return
             evidence.append(candidate)
 
@@ -498,19 +498,20 @@ class RecallService:
                 excerpt = clip(row.text, 512)
                 clipped |= excerpt != row.text or row.truncated
                 candidate = replace(row, text=excerpt)
-                if row.follows is None:
+                if row.follows is None and not row.weak:
                     admit(candidate)
                 else:
-                    follow_ons.append(candidate)
+                    fillers.append(candidate)
         # A total source outage cannot be interpreted as an empty search.
         unavailable = any(item["status"] == "unavailable" for item in coverage.values())
         if unavailable and all(item["status"] == "unavailable" for item in coverage.values()):
             raise RecallError("source_unavailable")
         # Follow-ons never displace any source's direct hits; they fill whatever
         # remains of the same global record/token caps, behind an admitted hit.
-        admitted = {(row.source, row.id) for row in evidence}
-        for candidate in follow_ons:
-            if (candidate.source, candidate.follows) in admitted:
+        # One-word hits, then what follows those, come after all of that.
+        for candidate in sorted(fillers, key=lambda row: (row.weak, row.follows is not None)):
+            if candidate.follows is None or any(
+                    (row.source, row.id) == (candidate.source, candidate.follows) for row in evidence):
                 admit(candidate)
         # Keep provider ranking for a timeout fallback; the model gets the same
         # admitted records oldest-first so corrections read as later.
@@ -546,13 +547,14 @@ class RecallService:
                 # Model-side failures after retrieval keep the already authorized
                 # evidence as degraded quotes (TASK-1751); policy errors stay errors.
                 code = "timeout" if isinstance(error, TimeoutError) else error.code
-                if code not in DEGRADABLE_SYNTHESIS_ERRORS:
+                usable = [row for row in ranked_evidence if not row.weak]
+                if code not in DEGRADABLE_SYNTHESIS_ERRORS or not usable:
                     raise
                 answers.degraded = True
                 answers.degraded_code = code
                 proposed_findings = [{"source": row.source, "id": row.id,
                                       "quote": cap_span(row.text.lstrip(), MAX_QUOTE_CHARS, MAX_QUOTE_TOKENS)}
-                                     for row in ranked_evidence]
+                                     for row in usable]
             else:
                 model_output_tokens = tokens(raw)
                 proposed_findings = parsed.findings
@@ -604,7 +606,8 @@ class RecallService:
             if answers.rejected and not answers.answers and not answers.omitted:
                 raise RecallError("ungrounded_synthesis")
         findings = answers.findings()
-        incomplete = (bool(evidence) or unavailable or admission_limited
+        # Leads the model turned down are a clean miss, like finding nothing.
+        incomplete = (any(not row.weak for row in evidence) or unavailable or admission_limited
                       or any(item["status"] == "partial" for item in coverage.values()))
         packet = {
             # A found answer stays ok when cut to fit; the cut is marked, never hidden.

@@ -166,9 +166,14 @@ miss falls back to relevance-ranked exact-all/exact-any candidates, then an
 indexed high-coverage lexical tier. Broad OR runs only when stronger tiers
 are empty. Within the same coverage bucket an authorized bot named in the
 query can outrank newer recaps by other speakers; naming a bot never changes
-which partitions or deliveries are authorized. A multi-word question needs at
-least two lexical matches on the lexical tiers, even with a missing exact
-identity; only an actual exact-tier match waives that floor. Each tier caps
+which partitions or deliveries are authorized. On the lexical tiers a match for
+a multi-word question shares at least two words with it. A message sharing only
+one is a **weak** hit (TASK-4463): it ranks after every other hit, fills only
+slots and budget they leave, and is there for the utility model to judge. It is
+never quoted without the model's verdict: if the model fails, weak hits are left
+out of the degraded quotes (or the call is an error when there is nothing else),
+and if the model picks none of them the result is `no_match`. A question naming
+an exact identity gets no weak hits. Each tier caps
 authorized candidates before final ranking, so broad OR cannot force per-row
 rank work across a whole history partition. Missing single-piece identifiers
 do not degrade to generic old fragments. Coverage buckets (`COVERAGE_BUCKETS`)
@@ -185,8 +190,9 @@ the start of history. A range that would be empty leaves the question unwindowed
 phrase leaves the lexical terms; every direct-hit tier is limited to the period;
 recency is measured from the period's end; and the lexical tiers keep the
 candidates that share the most query lexemes rather than the newest ones. If
-nothing in the period matches, the whole history is searched with the original
-question. Messages coverage then carries `time_window`
+nothing in the period matches (weak hits don't count), the whole history is
+searched with the original question; weak hits from the period are kept when that
+finds nothing better. Messages coverage then carries `time_window`
 (`{"from", "to", "applied"}`); `applied: false` means the fallback ran.
 This selects at most six **hits**. Each hit carries up to two **follow-ons**
 (`MAX_FOLLOW_ONS_PER_HIT`): the next messages in the same partition and session

@@ -1143,3 +1143,48 @@ def test_recall_completion_module_holds_no_prompt_literal():
 def test_blank_handle_counts_as_absent():
     assert RecallRequest(query="q", handle="").handle is None
     assert RecallRequest(query="q", handle="  ").handle is None
+
+
+def lead(id_="lead", text="My sister called.", **kwargs):
+    return Evidence("messages", id_, "reviewer", "operator", text, weak=True, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_one_word_hit_the_model_turns_down_is_a_clean_miss():
+    model = Model('{"findings":[],"answers_question":false}')
+    result = await RecallService([Source([lead()])], model).recall(request(), SCOPE)
+    assert result["status"] == "no_match" and not result["findings"] and len(model.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_one_word_hit_the_model_picks_is_quoted():
+    result = await RecallService([Source([lead()])], Model()).recall(request(), SCOPE)
+    assert result["status"] == "ok" and result["findings"][0]["quote"] == "My sister called."
+
+
+@pytest.mark.asyncio
+async def test_one_word_hits_are_never_quoted_when_the_model_fails():
+    class Down(Model):
+        async def synthesize(self, *_):
+            raise RecallError("model_unavailable")
+
+    strong = Source().rows[0]
+    result = await RecallService([Source([strong, lead()])], Down()).recall(request(), SCOPE)
+    assert result["degraded"] and [item["id"] for item in result["findings"]] == ["m1"]
+    alone = await RecallService([Source([lead()])], Down()).recall(request(), SCOPE)
+    assert alone["status"] == "error" and alone["error_code"] == "model_unavailable" and not alone["findings"]
+
+
+@pytest.mark.asyncio
+async def test_one_word_hits_take_only_the_budget_everything_else_leaves():
+    big = "Ω" * 2400
+    messages = ThreadSource([
+        Evidence("messages", "h", "reviewer", "operator", big), follow_on("f", "h", None, big),
+        *[lead(f"w{i}", big) for i in range(5)]])
+    tools = Source([Evidence("tool_evidence", f"t{i}", "reviewer", "operator", big) for i in range(6)])
+    tools.source = "tool_evidence"
+    model = Model()
+    await RecallService([messages, tools], model).recall(
+        RecallRequest(query="relay background", sources=("messages", "tool_evidence")), SCOPE)
+    kept = {row.id for row in model.calls[0][1]}
+    assert {"h", "f", *(f"t{i}" for i in range(6))} <= kept and len(kept) < 13

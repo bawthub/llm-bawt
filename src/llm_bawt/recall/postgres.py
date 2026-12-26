@@ -201,7 +201,7 @@ class PostgresSource(SourceProvider):
                          self.evidence_text(row), row.get("start_char", 0),
                          row.get("truncated", False), row.get("window_kind", "matched"),
                          utc_iso(row.get("at")), row.get("speaker"),
-                         str(row["follows"]) if row.get("follows") else None,
+                         str(row["follows"]) if row.get("follows") else None, row.get("weak", False),
                          row.get("source_bot"), row.get("session_id"),
                          review_ref(self.evidence_text(row))) for row in rows]
 
@@ -223,19 +223,23 @@ class MessageSource(PostgresSource):
         The time phrase leaves the lexical terms, since the window now carries
         it. If nothing in the period matches, the whole history is searched
         with the original question and coverage says the window was not applied.
+        One-word hits don't count as a match, but stay when nothing beats them.
         """
         window = time_window(query, self.clock())
         if window is None:
             return await self._with_dreams(await self._search(query, scope, {}), query, scope)
+        rows: list[Evidence] = []
         if topic_terms(window.residual):
             rows = await self._search(window.residual, scope, {
                 "since": window.since, "until": window.until, "rank_at": window.until},
                 self.statement_for(window.residual, windowed=True))
             rows = await self._with_dreams(rows, window.residual, scope, window.since, window.until)
-            if rows:
+            if any(not row.weak for row in rows):
                 return WindowedEvidence(rows, {**window.label(), "applied": True})
-        rows = await self._with_dreams(await self._search(query, scope, {}), query, scope)
-        return WindowedEvidence(rows, {**window.label(), "applied": False})
+        everywhere = await self._with_dreams(await self._search(query, scope, {}), query, scope)
+        if rows and all(row.weak for row in everywhere):
+            return WindowedEvidence(rows, {**window.label(), "applied": True})
+        return WindowedEvidence(everywhere, {**window.label(), "applied": False})
 
     async def _with_dreams(self, rows: list[Evidence], query: str, scope: RecallScope,
                            since: float | None = None, until: float | None = None) -> list[Evidence]:
@@ -368,21 +372,22 @@ class MessageSource(PostgresSource):
             CROSS JOIN query_lexemes q
         ), ranked AS (
             SELECT id, partition, source_bot, session_id, timestamp, tier,
+                   tier = 0 AND matched < LEAST(2, possible) AS weak,
                    row_number() OVER (PARTITION BY tier ORDER BY literals DESC,
                        CEIL(matched * {COVERAGE_BUCKETS}::numeric / GREATEST(possible, 1)) DESC,
                        named_author DESC, score DESC, timestamp DESC, id) AS tier_pos
             FROM scored
-            -- Broad fallback may return one generic word from a long question;
-            -- only an actual exact-tier match establishes identity without a
-            -- second lexical token. Having an exact token in the query does not.
-            WHERE tier > 0 OR matched >= LEAST(2, possible)
+            -- One shared word of a long question is only a lead: marked weak,
+            -- ranked last (TASK-4463). A question naming an exact token gets
+            -- none: generic words can't stand in for a missing identity.
+            WHERE tier > 0 OR matched >= LEAST(2, possible) OR (:exact_count = 0 AND matched > 0)
         ), hits AS MATERIALIZED (
-            SELECT id, partition, source_bot, session_id, timestamp,
-                   row_number() OVER (ORDER BY tier = 0, tier_pos > {TIER_HITS} AND tier > 0,
+            SELECT id, partition, source_bot, session_id, timestamp, weak,
+                   row_number() OVER (ORDER BY tier = 0, weak, tier_pos > {TIER_HITS} AND tier > 0,
                                                tier DESC, tier_pos) AS pos
             FROM ranked ORDER BY pos LIMIT :limit
         ), follow_ons AS (
-            SELECT f.id, h.partition, h.source_bot, h.pos, h.id AS hit_id, f.ord
+            SELECT f.id, h.partition, h.source_bot, h.pos, h.weak, h.id AS hit_id, f.ord
             FROM hits h CROSS JOIN LATERAL (
                 SELECT m.id, row_number() OVER (ORDER BY m.timestamp, m.id) AS ord
                 FROM messages m
@@ -396,17 +401,20 @@ class MessageSource(PostgresSource):
                 ORDER BY m.timestamp, m.id LIMIT {MAX_FOLLOW_ONS_PER_HIT}
             ) f
         ), picked AS (
-            SELECT DISTINCT ON (partition, id) id, partition, source_bot, pos, hit_id, ord
-            FROM (SELECT id, partition, source_bot, pos, id AS hit_id, 0 AS ord FROM hits
-                  UNION ALL SELECT id, partition, source_bot, pos, hit_id, ord FROM follow_ons) choices
-            ORDER BY partition, id, ord = 0 DESC, pos
+            -- A weak hit that also continues a better one stays with that one.
+            SELECT DISTINCT ON (partition, id) id, partition, source_bot, pos, weak, hit_id, ord
+            FROM (SELECT id, partition, source_bot, pos, weak, id AS hit_id, 0 AS ord FROM hits
+                  UNION ALL SELECT id, partition, source_bot, pos, weak, hit_id, ord FROM follow_ons) choices
+            ORDER BY partition, id, weak, ord = 0 DESC, pos
         )
         SELECT m.id, p.source_bot, m.session_id, {_MESSAGE_WINDOW[0]}, m.timestamp AS at,
-               CASE WHEN p.ord > 0 THEN p.hit_id END AS follows,
+               CASE WHEN p.ord > 0 THEN p.hit_id END AS follows, p.weak,
                CASE WHEN m.author_entity_type = 'bot' AND m.author_entity_id <> p.source_bot
                     THEN 'bot:' || m.author_entity_id ELSE m.role END AS speaker
         FROM picked p JOIN messages m ON m.id = p.id AND m.bot_id = p.partition
         {_MESSAGE_WINDOW[1]}
+        WHERE p.ord = 0 OR EXISTS (SELECT 1 FROM picked h WHERE h.ord = 0
+                                   AND h.id = p.hit_id AND h.partition = p.partition)
         ORDER BY p.pos, p.ord
         LIMIT {MAX_SOURCE_RECORDS * (1 + MAX_FOLLOW_ONS_PER_HIT)}
     """

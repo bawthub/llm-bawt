@@ -163,6 +163,9 @@ class Evidence:
     speaker: str | None = None
     # Id of the direct hit this record continues; None for a direct hit.
     follows: str | None = None
+    # Shares one word with a longer question (or continues such a hit). A lead
+    # for the model to judge, never quoted without its verdict (TASK-4463).
+    weak: bool = False
     # These identify the authorized source row, not the recipient/owner above.
     # Never derive a review reference from model output: it must occur in the
     # original, authorized message excerpt.

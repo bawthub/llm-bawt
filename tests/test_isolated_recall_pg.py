@@ -305,12 +305,57 @@ def test_prose_abbreviation_and_clock_do_not_override_lexical_evidence(rig, weak
                        at=rig.now - DAY)
     rows = rig.recall(f"What did we decide about the deploy order, {weak_literal} app first?")
     assert rows and rows[0].id == relevant
-    assert unrelated not in {row.id for row in rows}
+    assert unrelated not in {row.id for row in rows if not row.weak}
 
 
 def test_broad_single_word_hit_is_not_presented_as_a_relevant_answer(rig):
-    rig.add("The budget was adjusted in an unrelated initiative.", at=rig.now - 10)
-    assert not rig.recall("What were the migration findings and owners of the handshake budget?")
+    """It is marked weak; the service never quotes a weak hit on its own."""
+    lead = rig.add("The budget was adjusted in an unrelated initiative.", at=rig.now - 10)
+    rows = rig.recall("What were the migration findings and owners of the handshake budget?")
+    assert [(row.id, row.weak) for row in rows] == [(lead, True)]
+
+
+ALLERGY_QUESTION = "sister visit baking dessert food preferences allergies dietary restrictions"
+
+
+def test_a_one_word_hit_and_its_correction_are_kept_as_leads(rig):
+    lead = rig.add("My sister can't have walnuts.", at=rig.now - 5 * DAY, role="user")
+    correction = rig.add("Pecans, I mean.", at=rig.now - 5 * DAY + 30, role="user")
+    rows = rig.recall(ALLERGY_QUESTION)
+    assert [(row.id, row.follows, row.weak) for row in rows] == [(lead, None, True), (correction, lead, True)]
+
+
+def test_one_word_hits_rank_last_and_never_take_a_better_hits_slot(rig):
+    for n in range(20):
+        rig.add("My sister called.", at=rig.now - n)
+    good = [rig.add(f"Dessert idea {n}: lemon tart, her food preferences allow it.", at=rig.now - (n + 2) * DAY)
+            for n in range(MAX_SOURCE_RECORDS - 1)]
+    hits = [row for row in rig.recall(ALLERGY_QUESTION) if row.follows is None]
+    assert {row.id for row in hits[:-1]} == set(good) and not any(row.weak for row in hits[:-1])
+    assert len(hits) == MAX_SOURCE_RECORDS and hits[-1].weak
+
+
+def test_a_one_word_hit_that_continues_a_better_hit_stays_with_it(rig):
+    """Its own follow-on goes with it: no row may continue a hit that isn't returned."""
+    good = rig.add("Dessert for the visit: baking a tart.", at=rig.now - DAY, role="user")
+    both = rig.add("My sister said yes.", at=rig.now - DAY + 10, role="user")
+    rig.add("Good.", at=rig.now - DAY + 20)
+    rig.add("Noted.", at=rig.now - DAY + 30)
+    rows = rig.recall(ALLERGY_QUESTION)
+    assert (rows[0].id, rows[1].id, rows[1].follows, rows[1].weak) == (good, both, good, False)
+    hits = {row.id for row in rows if row.follows is None}
+    assert all(row.follows in hits for row in rows if row.follows)
+
+
+def test_a_one_word_hit_in_the_period_does_not_hide_a_better_one_outside_it(rig):
+    stamp = datetime.fromtimestamp(rig.now - 40 * DAY, UTC)
+    lead = rig.add("The rollout was loud.", at=stamp.timestamp())
+    question = f"rollout target region choice {stamp:%B} {stamp.day}"
+    rows = rig.recall(question)
+    assert [row.id for row in rows] == [lead] and rows.time_window["applied"] is True
+    better = rig.add("The rollout target region is the north one.", at=rig.now - 5 * DAY)
+    rows = rig.recall(question)
+    assert rows[0].id == better and rows.time_window["applied"] is False
 
 
 @pytest.mark.parametrize("query", [
@@ -439,9 +484,8 @@ def test_naming_a_bot_does_not_admit_its_one_word_replies(rig):
                      partition=public, session=session, author=public, author_type="bot")
              for i in range(6)}
     rows = rig.recall(f"{public} dashboard exports", allowed=frozenset({public}))
-    hits = [row.id for row in rows if row.follows is None]
-    assert answer in hits
-    assert not noise & set(hits)
+    assert rows[0].id == answer and not rows[0].weak
+    assert not noise & {row.id for row in rows if not row.weak}
 
 
 def literal_peer(rig):
