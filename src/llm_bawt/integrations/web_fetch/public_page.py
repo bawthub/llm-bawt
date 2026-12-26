@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import threading
-import time
 import zlib
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -41,10 +39,6 @@ _META_CHARSET = re.compile(rb"<meta[^>]{0,200}charset=[\"']?([\w-]{1,40})", re.I
 #: Each answers with the address a request came from; the second is asked only if the first fails.
 _ADDRESS_SERVICES = ("https://1.1.1.1/cdn-cgi/trace", "https://checkip.amazonaws.com/")
 _ADDRESS_LINE = re.compile(r"^(?:ip=)?(\d{1,3}(?:\.\d{1,3}){3})\s*$", re.MULTILINE)
-#: A home's address can change, so it is asked for again after this long.
-_OWN_ADDRESS_SECONDS = 300.0
-_own_address: tuple[str, float] | None = None
-_own_address_lock = threading.Lock()
 
 
 def _client(deadline: Deadline, refused: frozenset[str] = frozenset()) -> httpx.Client:
@@ -54,12 +48,11 @@ def _client(deadline: Deadline, refused: frozenset[str] = frozenset()) -> httpx.
 
 
 def _own_public_address(deadline: Deadline) -> str:
-    """The public address this network's requests come from. Without it nothing is opened."""
-    global _own_address
-    with _own_address_lock:
-        known = _own_address
-    if known and time.monotonic() < known[1]:
-        return known[0]
+    """The public address this network's requests come from. Without it nothing is opened.
+
+    Asked for every page, never remembered: a home's address changes when its
+    line reconnects. A home with several lines gets only the one asked over.
+    """
     for service in _ADDRESS_SERVICES:
         try:
             with _client(deadline) as http, final_response(http, service, max_redirects=0) as response:
@@ -68,8 +61,6 @@ def _own_public_address(deadline: Deadline) -> str:
         except (httpx.HTTPError, ValueError, WebFetchError):
             continue
         if address:
-            with _own_address_lock:
-                _own_address = (address, time.monotonic() + _OWN_ADDRESS_SECONDS)
             return address
     raise WebFetchError("Not opened: this network's own public address couldn't be checked, so the page "
                         "might have been on the home network. Try again in a minute.")
