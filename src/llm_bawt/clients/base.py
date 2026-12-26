@@ -11,6 +11,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.align import Align
 import logging
+import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List
 from ..models.message import Message
@@ -133,20 +134,25 @@ class LLMClient:
     # Set once this endpoint refused a JSON schema and then answered without it.
     _schema_rejected = False
 
-    def _with_accepted_schema(self, create: Callable[[dict], Any], payload: dict, field: str) -> Any:
-        """``create(payload)``, once more without the schema in ``field`` if the request is refused.
+    def _with_accepted_schema(
+        self, create: Callable[[dict, float], Any], payload: dict, field: str, timeout_seconds: float,
+    ) -> Any:
+        """``create(payload, seconds)``, once more without the schema in ``field`` if the request
+        is refused, in what is left of ``timeout_seconds``.
 
         Providers word that refusal in many ways, so any 400 or 422 counts; one
         with another cause fails the retry too and is raised from there.
         """
         if field not in payload:
-            return create(payload)
+            return create(payload, timeout_seconds)
+        deadline = time.monotonic() + timeout_seconds
         try:
-            return create(payload)
+            return create(payload, timeout_seconds)
         except Exception as error:
-            if getattr(error, "status_code", None) not in (400, 422):
+            left = deadline - time.monotonic()
+            if getattr(error, "status_code", None) not in (400, 422) or left <= 0:
                 raise
-        result = create({k: v for k, v in payload.items() if k != field})
+        result = create({k: v for k, v in payload.items() if k != field}, left)
         logger.info("%s rejects a JSON schema; no longer sending one", self.model)
         self._schema_rejected = True
         return result

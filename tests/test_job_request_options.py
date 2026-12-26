@@ -185,6 +185,8 @@ def test_a_refused_schema_is_dropped_and_remembered(kind):
     client, create, field = _schema_client(kind, reply)
     assert [_ask(client), _ask(client)] == ["ok", "ok"]
     assert [field in call.kwargs for call in create.call_args_list] == [True, False, False]
+    first, retry, later = [call.kwargs["timeout"] for call in client.client.with_options.call_args_list]
+    assert 0 < retry < first == later == 1  # the retry gets only what is left
 
 
 @pytest.mark.parametrize("kind", [ResponsesClient, OpenAIClient])

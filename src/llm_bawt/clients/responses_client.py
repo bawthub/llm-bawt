@@ -452,10 +452,11 @@ class ResponsesClient(LLMClient):
         if response_schema and not self._schema_rejected:
             payload["text"] = {"format": {"type": "json_schema", "name": "reply", "strict": True,
                                           "schema": response_schema}}
-        bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         with provider_call("Responses API"):
             response = self._with_accepted_schema(
-                lambda sent: self._create(bounded, sent), payload, "text")
+                lambda sent, seconds: self._create(
+                    self.client.with_options(timeout=seconds, max_retries=0), sent),
+                payload, "text", timeout_seconds)
         report_usage(self, response)
         return self._response_text(response).strip()
 

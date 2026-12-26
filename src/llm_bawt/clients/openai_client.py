@@ -489,12 +489,14 @@ class OpenAIClient(LLMClient):
         if response_schema and not self._schema_rejected:
             payload["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": "reply", "strict": True, "schema": response_schema}}
-        bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
+
+        def create(sent: dict, seconds: float) -> Any:
+            bounded = self.client.with_options(timeout=seconds, max_retries=0)
+            return self._with_accepted_sampling(
+                lambda fields: bounded.chat.completions.create(**fields), sent)
+
         with provider_call("OpenAI API"):
-            completion = self._with_accepted_schema(
-                lambda sent: self._with_accepted_sampling(
-                    lambda fields: bounded.chat.completions.create(**fields), sent),
-                payload, "response_format")
+            completion = self._with_accepted_schema(create, payload, "response_format", timeout_seconds)
         report_usage(self, completion)
         return (completion.choices[0].message.content or "").strip()
 
