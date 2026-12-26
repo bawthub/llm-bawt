@@ -40,7 +40,7 @@ def server(monkeypatch):
     monkeypatch.setattr(ollama, "_catalog_engine", lambda _c: SimpleNamespace(begin=lambda: nullcontext(None)))
     monkeypatch.setattr(ollama, "_in_container", lambda: True)
     monkeypatch.setattr(ollama.platform, "release", lambda: "6.8.0-generic")
-    monkeypatch.setattr(ollama, "_relay_answers", lambda _port: False)
+    monkeypatch.setattr(ollama, "_behind_relay", lambda _port: None)
     llama_server.clear_health_cache()
     yield state
     llama_server.clear_health_cache()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+import threading
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -230,7 +232,7 @@ def test_unreachable_server_saves_nothing(monkeypatch, path_url):
 
 
 def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True, port=11434, alias="172.17.0.1",
-               relay=False):
+               relay=None):
     """Only the computer's address answers (or nothing does), as seen from the app container."""
     def fake_get(url, headers=None, timeout=None):
         if answers and url.startswith(f"http://host.docker.internal:{port}/"):
@@ -241,7 +243,7 @@ def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True,
     monkeypatch.setattr(ollama, "_in_container", lambda: container)
     monkeypatch.setattr(ollama.platform, "release", lambda: release)
     monkeypatch.setattr(ollama.socket, "gethostbyname", lambda _host: alias)
-    monkeypatch.setattr(ollama, "_relay_answers", lambda _port: relay)
+    monkeypatch.setattr(ollama, "_behind_relay", lambda _port: relay)
 
 
 @pytest.mark.parametrize("raw", ["http://localhost:11434", "127.0.0.1:11434", "http://[::1]:11434", "0.0.0.0:11434"])
@@ -287,9 +289,39 @@ def test_connects_through_the_installers_relay(monkeypatch, path_url, raw, relea
 
 @pytest.mark.parametrize("release", [_WSL, "6.8.0-generic"])
 def test_a_relay_without_a_server_says_ollama_is_off(monkeypatch, path_url, release):
-    _host_only(monkeypatch, answers=False, release=release, relay=True)
+    _host_only(monkeypatch, answers=False, release=release, relay="off")
     detail = _adapter().connect_endpoint("http://localhost:11434").detail
     assert detail.startswith("Nothing is running on port 11434") and "sudo" not in detail
+
+
+def test_a_slow_server_behind_the_relay_is_not_called_off(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=False, relay="slow")
+    detail = _adapter().connect_endpoint("http://localhost:11434").detail
+    assert "didn't answer in time" in detail and "Nothing is running" not in detail and "sudo" not in detail
+
+
+@pytest.mark.parametrize(("server", "state"), [("hangs up", "off"), ("stays quiet", "slow"), ("no relay", None)])
+def test_what_is_behind_the_relay(monkeypatch, server, state):
+    # The relay always accepts; it hangs up at once when nothing listens behind it.
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    accepted = []
+
+    def serve():
+        conn, _ = listener.accept()
+        accepted.append(conn)
+        if server == "hangs up":
+            conn.close()
+
+    if server == "no relay":
+        listener.close()
+    else:
+        threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(ollama, "HOST_ALIAS", "127.0.0.1")
+    monkeypatch.setattr(ollama, "RELAY_PORTS", {11434: port})
+    monkeypatch.setattr(ollama, "_RELAY_WAIT", 0.5)
+    assert ollama._behind_relay(11434) == state
+    listener.close()
 
 
 def test_linux_help_for_another_port_does_not_blame_the_installer(monkeypatch, path_url):

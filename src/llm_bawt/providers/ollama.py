@@ -411,13 +411,26 @@ def is_this_computer(root: str) -> bool:
     return urlsplit(root).hostname == HOST_ALIAS or _host_root(root) is not None
 
 
-def _relay_answers(port: int) -> bool:
-    """Whether the installer's relay for ``port`` is there, with or without a server behind it."""
+_RELAY_WAIT = 3.0
+
+
+def _behind_relay(port: int) -> str | None:
+    """What the installer's relay for ``port`` leads to: "off", "slow" (something
+    is listening but didn't answer the probe), or None when there's no relay.
+
+    The relay itself always accepts, then hangs up at once if nothing listens.
+    """
     try:
-        socket.create_connection((HOST_ALIAS, RELAY_PORTS[port]), timeout=2).close()
+        conn = socket.create_connection((HOST_ALIAS, RELAY_PORTS[port]), timeout=_RELAY_WAIT)
     except OSError:
-        return False
-    return True
+        return None
+    with conn:
+        try:
+            return "slow" if conn.recv(1) else "off"
+        except TimeoutError:
+            return "slow"
+        except OSError:
+            return "off"
 
 
 def same_computer_help(name: str, root: str, usual_port: int, linux_step: str) -> str:
@@ -427,7 +440,13 @@ def same_computer_help(name: str, root: str, usual_port: int, linux_step: str) -
     setup page gives it a Copy button.
     """
     port = urlsplit(root).port or 80
-    if port in RELAY_PORTS and _relay_answers(port):
+    behind = _behind_relay(port) if port in RELAY_PORTS else None
+    if behind == "slow":
+        return (
+            f"Something is running on port {port} of this computer but didn't answer in time. "
+            f"If {name} is still starting or busy, give it a minute, then try again."
+        )
+    if behind == "off":
         return (
             f"Nothing is running on port {port} of this computer. Start {name}, then try again. "
             "If it uses another port, change the address."
