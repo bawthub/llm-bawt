@@ -6,7 +6,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS, SETTING_GROUPS
 # Registered so every read has a declared default, but not offered on Tuning (TASK-3996).
 NOT_ON_TUNING = {
     "bawthub_mcp_tool_allowlist", "bots_house_assign_capability", "history_reload_ttl_seconds",
-    "live_voice_model", "temperature", "top_p",
+    "live_voice_model", "temperature", "top_p", "agent_compact_size",
 }
 
 
