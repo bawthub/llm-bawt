@@ -79,6 +79,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0056_open_tools_index` adds the index on tool calls still open, which the startup recovery check looks for.
 `0057_unshown_stories` adds `topic_stories.unshown`, the stories a report had no room for.
 `0058_going_back` puts right a database that ran 0053 and 0054 before they shipped.
+`0059_one_claude_size` moves bots off the "1M" twin of a plain Claude model and keeps their compact size.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

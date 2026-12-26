@@ -86,8 +86,8 @@ def effective_context_window(
 def compact_window_env(compact_threshold: int | None) -> dict[str, str]:
     """Auto-compact window hint for any Claude Code turn, or ``{}`` when unset.
 
-    The app resolves the value (catalog ``models.compact_threshold``, else the
-    global ``agent_compact_threshold``). The CLI floors it at 100k and caps it at
+    The app resolves the value (``resolve_compact_threshold``: the bot's own
+    size, else its model's, else the global one). The CLI floors it at 100k and caps it at
     the model's context window, so no clamping is duplicated here.
     """
     if compact_threshold is None or compact_threshold <= 0:

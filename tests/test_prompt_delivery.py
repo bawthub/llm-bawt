@@ -1240,5 +1240,5 @@ def test_card_wakeup_uses_the_bound_models_compact_threshold(rig, monkeypatch):
                                              "agent_auto_new_percent": 80}[key])
     rig.service.config.resolve_model = lambda model, **_: (
         {"compact_threshold": 100000} if model == "small" else {})
-    assert rig.worker._compact_threshold("small") == 100000
-    assert rig.worker._compact_threshold("other") == 200000
+    assert rig.worker._compact_threshold(BOT, "small") == 100000
+    assert rig.worker._compact_threshold(BOT, "other") == 200000

@@ -202,16 +202,14 @@ class ServiceLLMBawt(BaseLLMBawt):
                         compact_threshold = model_def.get("compact_threshold")
                     if window and int(window) > 0:
                         self.client._bot_config["context_window"] = int(window)
-                    # Claude Code auto-compact window: catalog per-model value,
-                    # else the global agent_compact_threshold setting.
-                    if compact_threshold is None:
-                        from ..runtime_setting_resolution import resolve_global_runtime_setting
+                    from ..runtime_setting_resolution import resolve_compact_threshold
 
-                        compact_threshold = resolve_global_runtime_setting(
-                            self.config, "agent_compact_threshold"
-                        )
-                    if compact_threshold and int(compact_threshold) > 0:
-                        self.client._bot_config["compact_threshold"] = int(compact_threshold)
+                    compact_threshold = resolve_compact_threshold(
+                        self.config, self.bot_id,
+                        model_threshold=compact_threshold, context_window=window,
+                    )
+                    if compact_threshold:
+                        self.client._bot_config["compact_threshold"] = compact_threshold
                 except Exception:
                     logger.debug(
                         "TASK-609: could not resolve context_window "

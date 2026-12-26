@@ -23,6 +23,10 @@ STORAGE_REQUEST_FLAG = "request_flag"               # per-turn request-only flag
 
 BOT_TYPES_ALL = ("chat", "agent")
 
+#: A bot's own compact size, and the smallest one Claude Code accepts.
+AGENT_COMPACT_SIZE = "agent_compact_size"
+AGENT_COMPACT_SIZE_MIN = 100_000
+
 # The four canonical ``history_scope`` values: the full cross-product of the two
 # independent carry-bits decoded by ``memory.history.scope_flags``. Anything that
 # accepts a scope (e.g. a scheduled reset's continuity override) validates
@@ -489,7 +493,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Start fresh before compacting",
         help=(
-            "When a turn ends close to the model's compact size, the next message starts a new session with the usual recap instead."
+            "When a turn ends close to the bot's compact size, the next message starts a new session with the usual recap instead."
         ),
     ),
     "agent_auto_new_percent": SettingDefinition(
@@ -501,7 +505,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Start fresh at (% of compact size)",
         help=(
-            "How close to the model's compact size a turn must end before the next message starts a new session. 0 turns it off."
+            "How close to the bot's compact size a turn must end before the next message starts a new session. 0 turns it off."
         ),
     ),
     # TASK-3918: the expiry comes from the session's own cache record, so
@@ -796,14 +800,26 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         key="agent_compact_threshold",
         type="int",
         default=200000,
-        applies_to=(),  # GLOBAL-ONLY: per-model overrides live in the catalog
-                        # (models.compact_threshold), not on bots.
+        applies_to=(),  # GLOBAL-ONLY: a model's own value is in the catalog
+                        # (models.compact_threshold), a bot's is agent_compact_size.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
-        label="Agent compact threshold",
+        label="Agent compact size",
         help=(
-            "How large an agent's context, in tokens, gets before Claude Code compacts it, when the model sets no limit."
+            "How large an agent's context, in tokens, gets before it is compacted, when neither the bot nor its model sets a size."
         ),
+    ),
+    # Read by resolve_compact_threshold, bot scope only: unset follows the model,
+    # which this registry's bot-then-global order can't express. No group, so the
+    # Tuning page doesn't offer it as a global setting.
+    AGENT_COMPACT_SIZE: SettingDefinition(
+        key=AGENT_COMPACT_SIZE,
+        type="int",
+        default=None,
+        applies_to=("agent",),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Compact size",
+        help="How large this bot's context, in tokens, gets before it is compacted. Empty follows its model.",
     ),
     # Constrained str (no registry enum type yet): agent_bridge.prompt_cache
     # .PROMPT_CACHE_TTLS is the allowlist; anything else resolves to unset.

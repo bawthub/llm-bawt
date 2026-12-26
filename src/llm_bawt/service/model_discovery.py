@@ -239,9 +239,9 @@ class AnthropicDiscoveryProvider(ExistingFetcherProvider):
     Every Anthropic catalog endpoint runs through the Claude Code harness
     (``model_catalog`` maps vendor ``anthropic`` to ``claude-code``), so the
     upstream id must be the CLI's slug, not the bare API id. Verified defaults
-    are per model: recent bare Opus/Sonnet and Fable already use 1M. Explicit
-    ``[1m]`` choices remain available for compatibility, not as a requirement
-    to unlock that window. Other models keep the window the API reports.
+    are per model: recent bare Opus/Sonnet and Fable already use 1M, so only the
+    few that need the ``[1m]`` id for it are offered twice. Other models keep the
+    window the API reports.
     """
 
     def fetch(self) -> list[dict[str, Any]]:
@@ -288,7 +288,10 @@ def claude_code_slugs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         bare_window = (
             CLAUDE_CODE_STANDARD_WINDOW if row["id"] in CLAUDE_CODE_1M_ON_REQUEST else full_window
         )
-        for suffix, size in (("", bare_window), (CLAUDE_CODE_1M_SUFFIX, full_window)):
+        sizes = [("", bare_window)]
+        if bare_window < full_window:
+            sizes.append((CLAUDE_CODE_1M_SUFFIX, full_window))
+        for suffix, size in sizes:
             size_label = "1M" if size == CLAUDE_CODE_1M_WINDOW else f"{size // 1000}K"
             out.append({
                 **row,
@@ -855,24 +858,20 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
     """Discovered rows as the Add model window lists them (TASK-4234).
 
     Each row gets a readable ``name``, and ``description`` stays only when it
-    says more than the name. A Claude model and its ``[1m]`` id are one row when
-    both run at the same size; the dropped id is kept in ``aliases``, so the
-    window still knows the model is already added under it.
+    says more than the name.
     """
     from ..media.models import display_name, spaced_gpt
 
     provider_key = provider.strip().lower()
     local = provider_key in (*OllamaDiscoveryProvider.aliases, *LlamaServerDiscoveryProvider.aliases)
     claude = provider_key in ("claude", "claude-code", "anthropic")
-    sizes = {row["id"]: row.get("context_length") for row in rows}
+    listed_ids = {row["id"] for row in rows}
 
     out: list[dict[str, Any]] = []
     for row in rows:
         model_id, blurb = row["id"], row.get("description") or ""
         base = model_id.removesuffix(CLAUDE_CODE_1M_SUFFIX) if claude else model_id
-        is_twin = base != model_id and base in sizes
-        if is_twin and sizes[base] == sizes[model_id]:
-            continue
+        is_twin = base != model_id and base in listed_ids
         if local:
             name = model_id
         elif claude:
@@ -887,11 +886,7 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
             name = display_name(model_id)
             if spaced_gpt(blurb).lower() in name.lower():
                 blurb = ""
-        shown = {**row, "name": name, "description": blurb}
-        twin = f"{model_id}{CLAUDE_CODE_1M_SUFFIX}"
-        if claude and twin in sizes and sizes[twin] == sizes[model_id]:
-            shown["aliases"] = [twin]
-        out.append(shown)
+        out.append({**row, "name": name, "description": blurb})
     return out
 
 

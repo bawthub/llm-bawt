@@ -314,7 +314,6 @@ def test_anthropic_discovery_offers_claude_code_slugs_with_real_windows(monkeypa
 
     assert models == [
         {"id": "claude-opus-5-5", "description": "Claude Opus 5.5 · 1M context", "context_length": 1_000_000},
-        {"id": "claude-opus-5-5[1m]", "description": "Claude Opus 5.5 · 1M context", "context_length": 1_000_000},
         {"id": "claude-opus-4-5-20251101", "description": "Claude Opus 4.5", "context_length": 200_000},
         {"id": "claude-mystery", "description": "Claude Mystery"},
     ]
@@ -328,7 +327,7 @@ def test_claude_code_alias_uses_same_anthropic_shaping(monkeypatch):
 
     ids = [row["id"] for row in discover_models("claude-code", object())]
 
-    assert ids == ["claude-sonnet-5-5", "claude-sonnet-5-5[1m]"]
+    assert ids == ["claude-sonnet-5-5"]
 
 
 @pytest.mark.parametrize(
@@ -352,12 +351,8 @@ def test_verified_cli_windows_override_missing_or_stale_api_metadata(model_id, e
     assert models[0]["id"] == model_id
     assert models[0]["context_length"] == expected_window
     assert all(model["curated"] is True for model in models)
-    if expected_window == 1_000_000:
-        assert [model["id"] for model in models] == [model_id, f"{model_id}[1m]"]
-        assert all(model["context_length"] == 1_000_000 for model in models)
-        assert all(model["description"].endswith(" · 1M context") for model in models)
-    else:
-        assert len(models) == 1
+    assert len(models) == 1  # no "[1m]" twin: it would be the same model (TASK-4471)
+    assert models[0]["description"].endswith(" · 1M context") == (expected_window == 1_000_000)
 
 
 def test_unverified_models_keep_the_api_window_and_explicit_aliases_are_not_resuffixed():
@@ -377,14 +372,12 @@ def test_unverified_models_keep_the_api_window_and_explicit_aliases_are_not_resu
 
     assert [(model["id"], model.get("context_length"), model.get("description")) for model in models] == [
         ("claude-unknown-large", 1_000_000, "claude-unknown-large · 1M context"),
-        ("claude-unknown-large[1m]", 1_000_000, "claude-unknown-large · 1M context"),
         ("claude-unknown-medium", 500_000, "claude-unknown-medium · 500K context"),
-        ("claude-unknown-medium[1m]", 500_000, "claude-unknown-medium · 500K context"),
         ("claude-unknown-small", 128_000, None),
         ("claude-unknown-size", None, None),
         ("claude-opus-5-5[1m]", 1_000_000, None),
     ]
-    assert models[4:] == [unknown_small, unknown_size, explicit]
+    assert models[2:] == [unknown_small, unknown_size, explicit]
 
 
 @pytest.mark.parametrize("model_id", ["claude-opus-4-6", "claude-sonnet-4-6"])
@@ -410,13 +403,13 @@ def test_the_add_model_window_gets_one_named_row_per_claude_model():
         {"id": "claude-explicit[1m]", "context_length": 1_000_000},
     ]))
 
-    assert [(row["id"], row["name"], row["context_length"], row.get("aliases")) for row in rows] == [
-        ("claude-opus-5-5", "Claude Opus 5.5", 1_000_000, ["claude-opus-5-5[1m]"]),
-        ("claude-opus-4-6", "Claude Opus 4.6", 200_000, None),
-        ("claude-opus-4-6[1m]", "Claude Opus 4.6 (1M)", 1_000_000, None),
-        ("claude-haiku-4-5-20251001", "Claude Haiku 4.5", 200_000, None),
-        ("claude-sample-9", "Claude Sample 9", 1_000_000, ["claude-sample-9[1m]"]),
-        ("claude-explicit[1m]", "Claude Explicit", 1_000_000, None),
+    assert [(row["id"], row["name"], row["context_length"]) for row in rows] == [
+        ("claude-opus-5-5", "Claude Opus 5.5", 1_000_000),
+        ("claude-opus-4-6", "Claude Opus 4.6", 200_000),
+        ("claude-opus-4-6[1m]", "Claude Opus 4.6 (1M)", 1_000_000),
+        ("claude-haiku-4-5-20251001", "Claude Haiku 4.5", 200_000),
+        ("claude-sample-9", "Claude Sample 9", 1_000_000),
+        ("claude-explicit[1m]", "Claude Explicit", 1_000_000),
     ]
     assert {row["description"] for row in rows} == {""}
 
@@ -544,9 +537,7 @@ def test_claude_subscription_discovery_lists_live_models_with_oauth_headers(monk
     }
     assert rows == [
         {"id": "claude-opus-5-5", "description": "Claude Opus 5.5 · 1M context", "context_length": 1_000_000},
-        {"id": "claude-opus-5-5[1m]", "description": "Claude Opus 5.5 · 1M context", "context_length": 1_000_000},
         {"id": "claude-fable-5-1", "description": "Claude Fable 5.1 · 1M context", "context_length": 1_000_000},
-        {"id": "claude-fable-5-1[1m]", "description": "Claude Fable 5.1 · 1M context", "context_length": 1_000_000},
     ]
     assert not any(row.get("curated") for row in rows)
 
@@ -559,15 +550,11 @@ def test_claude_subscription_discovery_falls_back_to_curated_on_refusal(monkeypa
     rows = discover_models("claude")
 
     ids = [row["id"] for row in rows]
-    assert "claude-opus-5-5" in ids and "claude-opus-5-5[1m]" in ids
+    assert "claude-opus-5-5" in ids
     assert "claude-fable-5-1" in ids
     assert all(row["curated"] is True for row in rows)
     assert {row["id"]: row["context_length"] for row in rows} == {
         **{model: 1_000_000 for model in (
-            "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
-            "claude-sonnet-5", "claude-fable-5-1",
-        )},
-        **{f"{model}[1m]": 1_000_000 for model in (
             "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
             "claude-sonnet-5", "claude-fable-5-1",
         )},
@@ -757,7 +744,7 @@ def test_anthropic_alias_without_key_uses_connected_subscription(monkeypatch, al
 
     ids = [row["id"] for row in discover_models(alias, object())]
 
-    assert ids == ["claude-sonnet-5-5", "claude-sonnet-5-5[1m]"]
+    assert ids == ["claude-sonnet-5-5"]
 
 
 def test_anthropic_alias_without_key_or_subscription_still_asks_for_key(monkeypatch):

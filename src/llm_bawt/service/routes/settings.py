@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -30,7 +30,12 @@ from ...runtime_settings import (
     cleanup_orphaned_bot_data,
 )
 from ...bot_create_transaction import BotCreateTransaction
-from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
+from ...setting_definitions import (
+    AGENT_COMPACT_SIZE,
+    AGENT_COMPACT_SIZE_MIN,
+    SETTING_DEFINITIONS,
+    STORAGE_RUNTIME_SETTING,
+)
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
 from ...memory.memory_pauses import SETTING as MEMORY_SETTING
@@ -157,6 +162,31 @@ def _refuse_setting_identity_length(scope_id: str, key: str) -> None:
         )
 
 
+def _refuse_compact_size(engine, scope_type: str, slug: str, value: object, conn=None) -> None:
+    """Refuse a compact size Claude Code or the bot's model can't use, and say why."""
+    if scope_type != "bot":
+        raise HTTPException(status_code=400, detail=(
+            "Compact size is set per bot. The size for every bot is agent_compact_threshold."))
+    if value is None:
+        return
+    if value < AGENT_COMPACT_SIZE_MIN:
+        raise HTTPException(status_code=400, detail=(
+            f"Compact size must be at least {AGENT_COMPACT_SIZE_MIN:,} tokens: Claude Code can't go lower."))
+    query = text("""
+        SELECT COALESCE(e.context_window_override, m.default_context_window) AS size, m.display_name AS name
+        FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id
+        WHERE b.slug = :slug
+    """)
+    if conn is not None:
+        model = conn.execute(query, {"slug": slug}).first()
+    else:
+        with engine.connect() as own:
+            model = own.execute(query, {"slug": slug}).first()
+    if model is not None and value > model.size:
+        raise HTTPException(status_code=400, detail=(
+            f"Compact size can't be more than {model.size:,} tokens: that is all {model.name} can hold."))
+
+
 def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]], *, conn=None) -> None:
     """Refuse a setting write that a feature gate forbids, before anything is stored.
 
@@ -173,6 +203,8 @@ def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]],
             raise HTTPException(status_code=400, detail=f"Invalid value for {key}: expected {definition.type}")
     policy = WorkingMemoryPolicy(engine)
     for scope_type, scope_id, key, value in writes:
+        if key == AGENT_COMPACT_SIZE:
+            _refuse_compact_size(engine, scope_type, scope_id, value, conn)
         if key in RETIRED_BALANCE_SETTINGS:
             # One writer for API credit: the per-provider counter (TASK-1461).
             raise HTTPException(status_code=400, detail="Set API balances with PUT /v1/usage/{provider}/balance")

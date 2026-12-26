@@ -284,20 +284,20 @@ class PromptDeliveryWorker:
             logger.warning("card name lookup failed for wake-up on %s", task, exc_info=True)
             return None
 
-    def _compact_threshold(self, model) -> int:
-        """The bound model's compact threshold, else the global setting (as core.py)."""
-        from ...runtime_setting_resolution import resolve_global_runtime_setting
+    def _compact_threshold(self, bot_id, model) -> int:
+        """The bot's compact size on the bound model (as core.py)."""
+        from ...runtime_setting_resolution import resolve_compact_threshold
 
         config = getattr(self.service, "config", None)
-        value = None
+        found = {}
         if model and config is not None:
             try:
-                value = (config.resolve_model(model, default={}) or {}).get("compact_threshold")
+                found = config.resolve_model(model, default={}) or {}
             except Exception:
-                value = None
-        if value is None:
-            value = resolve_global_runtime_setting(config, "agent_compact_threshold")
-        return int(value or 0)
+                logger.debug("no catalog limits for %s", model, exc_info=True)
+        return resolve_compact_threshold(
+            config, bot_id, model_threshold=found.get("compact_threshold"),
+            context_window=found.get("context_window"))
 
     def _card_session_for(self, conn, snapshot, *, model=None, aliases=None) -> str | None:
         """TASK-3261: where a card-tagged wake-up runs, else None (its automation thread).
@@ -320,7 +320,7 @@ class PromptDeliveryWorker:
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
-            threshold = self._compact_threshold(model)
+            threshold = self._compact_threshold(snapshot["bot_id"], model)
             with conn.begin_nested():
                 return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
                               bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
