@@ -301,6 +301,24 @@ def test_the_biggest_story_leads_and_nothing_old_undated_or_off_topic_gets_in(lo
         ("Paper", "Chip export bill for AI clears Senate")]
 
 
+def test_a_story_found_twice_counts_once(look):
+    both = [row("Ferret shows return", url="https://paper.example/a?utm_source=x"), row("Ferret rescue opens", url="https://b.example/2")]
+    found = look("ferrets", [story("Ferret shows return", source="BBC", url="https://paper.example/a")], Search(both, both))
+    assert sorted((s.source, s.title) for s in found.stories) == [
+        ("BBC", "Ferret shows return"), ("Paper", "Ferret rescue opens")]
+
+
+@pytest.mark.parametrize(("title", "url", "kept"), [
+    ("Group threatens AI sites | World News", "https://times.example/1", "Group threatens AI sites"),
+    ("Leader urges a wake-up on AI - CBS News", "https://www.cbsnews.com/1", "Leader urges a wake-up on AI"),
+    ("AI call | World | Yahoo News UK", "https://uk.news.yahoo.com/1", "AI call"),
+    ("AI in schools - what parents say", "https://times.example/1", "AI in schools - what parents say"),
+    ("AI", "https://ai.example/1", "AI"),
+])
+def test_a_headline_leaves_out_the_site_it_came_from(title, url, kept):
+    assert news._story(row(title, url=url)).title == kept
+
+
 def test_an_empty_answer_is_asked_again_and_a_failed_search_passes_to_the_next(look):
     late = [row("Ferret shows return")]
     assert look("ferrets", [], Search([], [], late)).stories[0].source == "Paper"

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from .packet import words
+from .packet import story_key, words
 from .sources import TOPICS, Source, Story, Topic, _web_link, _when, fetch, plain
 
 logger = logging.getLogger(__name__)
@@ -107,9 +107,19 @@ def _outlet(raw: dict[str, Any], url: str) -> str:
     return name or (urlsplit(url).hostname or "").removeprefix("www.")
 
 
+def _headline(title: str, site: str) -> str:
+    """A page's title without the section or site name after it: "… | World News", "… - CBS News"."""
+    while tail := re.fullmatch(r"(.*\S)\s+([|–—-])\s+([^|]{1,40})", title):
+        if tail[2] != "|" and not all(word in site.casefold() for word in re.findall(r"[^\W_]+", tail[3].casefold())):
+            break
+        title = tail[1]
+    return title
+
+
 def _story(result) -> Story | None:
     raw = result.raw or {}
-    url, title = _web_link(result.url), plain(result.title, 200)
+    url = _web_link(result.url)
+    title = _headline(plain(result.title, 200), f"{urlsplit(url or '').hostname} {_outlet(raw, url or '')}")
     when = next((parsed for key in ("date", "published_date", "page_age")
                  if (parsed := _when(raw.get(key) if isinstance(raw.get(key), str) else None))), None)
     # Without a date nobody can say it is from the last day.
@@ -199,8 +209,12 @@ def collect(config, topic: Topic, *, now: datetime, window: timedelta) -> Found:
         searched = searching.result()
     stories = [story for story in fed if about(story, label)]
     stories += [story for story in searched or () if about(story, label, loosely=True)]
-    recent = [story for story in stories
-              if story.published and now - window <= story.published <= now + timedelta(hours=1)]
+    # The search is asked in two ways, and both may find a story a feed has too: the first one counts.
+    once: dict[str, Story] = {}
+    for story in stories:
+        if story.published and now - window <= story.published <= now + timedelta(hours=1):
+            once.setdefault(story_key(story), story)
+    recent = list(once.values())
     # A search that failed can't say there is no news; the feeds alone only can when they have some.
     return Found(ranked(recent, label), searched is not None or (feeds > 0 and bool(recent)))
 
