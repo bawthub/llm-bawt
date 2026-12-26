@@ -91,6 +91,7 @@ def test_linux_failure_never_opens_the_server_to_the_network(server, monkeypatch
 
 def test_a_firewall_gets_the_command_for_llama_cpps_relay(server, monkeypatch):
     monkeypatch.setattr(ollama, "_behind_relay", lambda _port: "blocked")
+    monkeypatch.setattr(ollama, "_containers_range", lambda: "172.18.0.0/16")
     server["host"] = "http://elsewhere:1"
     detail = _adapter().connect_endpoint("http://localhost:8080").detail
     assert "llama.cpp" in detail and "port 28080 proto tcp" in detail and "--host" not in detail
