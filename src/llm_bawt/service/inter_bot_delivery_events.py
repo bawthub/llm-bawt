@@ -17,6 +17,7 @@ from sqlalchemy import text as sa_text
 from ..delivery.store import DELIVERED, DISPATCHING, FAILED, QUEUED, DeliveryRecord
 from ..delivery.ledger import delivery_audience, proven_schedule
 from ..delivery.steer_fence import steer_uncertain
+from ..utils.bot_partition import sanitize_table_name
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def _target_got_message(engine, record: DeliveryRecord) -> bool:
         return bool(conn.execute(sa_text("""
             SELECT EXISTS (SELECT 1 FROM turn_logs WHERE id=:turn AND agent_request_id IS NOT NULL)
                 OR EXISTS (SELECT 1 FROM messages WHERE bot_id=:bot AND id=:message)
-        """), {"turn": record.turn_id, "bot": record.target_bot_id,
+        """), {"turn": record.turn_id, "bot": sanitize_table_name(record.target_bot_id),
                "message": record.user_message_id}).scalar_one())
 
 

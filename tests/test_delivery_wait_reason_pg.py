@@ -20,6 +20,7 @@ from llm_bawt.service.inter_bot_delivery_events import lifecycle_event
 from llm_bawt.delivery.turn_gates import GATE_CHANGED_CHANNEL, GateScope, release_gates
 from llm_bawt.delivery.user_stop_hold import hold_spec
 from llm_bawt.memory.postgresql import ensure_bot_partitions
+from llm_bawt.utils.bot_partition import sanitize_table_name
 from tests.support.gates import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -97,6 +98,7 @@ def test_a_failed_send_says_whether_the_bot_had_it(gated, evidence):
     deliveries, record = _chat_row(gated, bot)
     claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=False)
     assert deliveries.mark_transport_accepted(record.id, claim.claim_token)
+    failed = deliveries.fail_claim(record.id, claim.claim_token, "broke")
     with deliveries.engine.begin() as conn:
         if evidence == "run":
             conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-1' WHERE id=:id"),
@@ -106,8 +108,7 @@ def test_a_failed_send_says_whether_the_bot_had_it(gated, evidence):
             conn.execute(sa_text("""
                 INSERT INTO messages (bot_id, id, role, content, timestamp)
                 VALUES (:bot, :id, 'user', 'hi', 1)
-            """), {"bot": bot, "id": record.user_message_id})
-    failed = deliveries.fail_claim(record.id, claim.claim_token, "broke")
+            """), {"bot": sanitize_table_name(bot), "id": record.user_message_id})
     event = asyncio.run(lifecycle_event(deliveries.engine, failed, default_user="u"))
     assert event["status"] == "FAILED"
     assert event["failed_after_start"] is (evidence is not None)
