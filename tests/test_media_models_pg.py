@@ -232,6 +232,24 @@ def test_a_generation_refused_because_the_model_is_gone_leaves_no_failed_picture
         assert conn.execute(text("SELECT count(*) FROM media_generations")).scalar_one() == 0
 
 
+@pytest.mark.parametrize("kind, provider, model, refusal, shown", [
+    ("image", "openai", "gpt-image-2", (400, {"code": "moderation_blocked", "message": "Request req_1 was rejected"}),
+     "The provider's safety check blocked it (error 400)."),
+    ("image", "grok", "grok-imagine-image-2.0", (400, "The prompt is too long"),
+     "The provider refused it (400): The prompt is too long."),
+    ("video", "grok", "grok-imagine-video", (400, "The prompt is too long."),
+     "The provider refused it (400): The prompt is too long."),
+    ("image", "openai", "gpt-image-2", (400, {"message": "Incorrect API key provided: abcd****wxyz"}),
+     "The provider didn't accept the request (error 400)."),
+    ("image", "openai", "gpt-image-2", (500, {"message": "oops"}), "The provider had a problem (error 500)."),
+])
+def test_a_refused_generation_says_why_in_plain_words(rig, kind, provider, model, refusal, shown):
+    rig.providers.refusal = refusal
+    made = rig.api.post("/v1/media/generations", json={
+        "media_type": kind, "prompt": "a pier", "provider": provider, "model": model}).json()
+    assert (made["status"], made["error"]) == ("failed", shown)
+
+
 def test_the_provider_list_fills_price_and_shutdown_date_and_an_alias_counts(rig):
     rig.providers.openai[0]["shutdown_date"] = (date.today() + timedelta(days=30)).isoformat()
     assert asyncio.run(models.refresh_stale(rig.store.rows())) is True
