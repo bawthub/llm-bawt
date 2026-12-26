@@ -58,8 +58,7 @@ def check(topic: Annotated[str, Query(max_length=200)]) -> dict:
     if chosen.sources:
         return {**known, "ready_made": True}
     found = news.check(get_service().config, chosen, now=datetime.now(UTC), window=WINDOW["daily"])
-    return {**known, "ready_made": False, "answered": found.answered, "count": len(found.stories),
-            "examples": [{"title": story.title, "source": story.source} for story in found.stories[:3]]}
+    return {**known, "ready_made": False, "answered": found.answered, "count": len(found.stories)}
 
 
 @router.get("/{bot_id}")

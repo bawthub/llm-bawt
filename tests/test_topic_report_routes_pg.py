@@ -116,8 +116,7 @@ def test_a_bot_named_like_a_lookup_still_has_its_own_report(client, bot):
 def test_a_typed_topic_is_checked_kept_and_listed_as_what_it_is_about(client, private_app_pg, searched):  # noqa: F811
     asked = {"topic": "AI news in the past 24 hours"}
     checked = client.get("/v1/topic-reports/topics/check", params=asked).json()
-    assert checked == {"topic": "AI", "label": "AI", "ready_made": False, "answered": True, "count": 2, "examples": [
-        {"title": f"AI story {n}", "source": "BBC"} for n in range(2)]}
+    assert checked == {"topic": "AI", "label": "AI", "ready_made": False, "answered": True, "count": 2}
     assert client.get("/v1/topic-reports/topics/check", params={"topic": "Space news"}).json()["ready_made"]
     assert client.get("/v1/topic-reports/topics/check", params={"topic": "?"}).status_code == 422
     shown = put(client, **{**START, **asked}).json()["report"]

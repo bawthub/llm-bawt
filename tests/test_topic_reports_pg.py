@@ -283,6 +283,14 @@ def test_a_ready_made_topic_still_tells_a_story_missed_for_two_days(env):
     assert run(env) == "written"
 
 
+def test_pausing_or_a_new_time_never_changes_the_topic(env):
+    now = datetime.now(UTC)
+    with env.engine.begin() as conn:
+        for change in ({"topic": "USA Today news"}, {"state": "paused"}, {"state": "on", "local_time": "08:00"},
+                       {"topic": "USA Today", "local_time": "09:00"}):
+            assert store.change(conn, BOT, USER, now=now, **change)["topic"] == "USA Today"
+
+
 def test_a_typed_topic_is_reported_from_its_search(env, monkeypatch):
     with env.engine.begin() as conn:
         store.change(conn, BOT, USER, topic="AI news in the past 24 hours", now=datetime.now(UTC))

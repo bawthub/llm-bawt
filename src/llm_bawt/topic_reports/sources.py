@@ -83,8 +83,12 @@ TOPICS: dict[str, Topic] = {topic.id: topic for topic in (
 
 MAX_TOPIC = 60
 _KIND = r"(?:news|headlines|stories|updates)"
+#: Names that only look like a topic with an aside.
+_NAMES = {"usa today", "good news", "hacker news", *(f"{name} news" for name in ("abc", "bbc", "cbs", "fox", "nbc", "sky"))}
+#: "Psychology Today" is a name; "AI news Today" isn't.
+_TODAY = r"(?:(?-i:today)|(?:(?<=news )|(?<=headlines )|(?<=stories )|(?<=updates ))today)"
 _ASIDES = (
-    re.compile(r"[\s,]*\b(?:today|(?:in|from|over|during|within|for)\s+(?:the\s+)?(?:past|last)\s+(?:\w+\s+)?"
+    re.compile(rf"[\s,]*\b(?:{_TODAY}|(?:in|from|over|during|within|for)\s+(?:the\s+)?(?:past|last)\s+(?:\w+\s+)?"
                r"(?:hours?|days?|weeks?))[.!?]*$", re.IGNORECASE),
     re.compile(rf"^(?:(?:all|any|the|latest|recent|breaking|today['’]s)\s+)*{_KIND}\s+(?:about|on|in|from|for)\s+(?=\w)",
                re.IGNORECASE),
@@ -105,13 +109,15 @@ def resolve(value: str) -> Topic:
 def typed(text: str) -> Topic:
     """What someone wants a report on. "AI news in the past 24 hours" is about AI.
 
-    The id is empty when the text names nothing.
+    The id is empty when the text names nothing. A kept topic comes out as it went in.
     """
-    label = plain(text, 10_000)
-    for aside in _ASIDES:
-        if resolve(label).sources:
-            break
-        label = aside.sub("", label).strip(" .,;:!?\"“”")
+    label, before = plain(text, 10_000), None
+    while label != before:
+        before = label
+        for aside in _ASIDES:
+            if resolve(label).sources or label.casefold() in _NAMES:
+                break
+            label = aside.sub("", label).strip(" .,;:!?\"“”")
     return resolve(label if re.search(r"[^\W_]", label) else "")
 
 
