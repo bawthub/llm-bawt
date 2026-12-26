@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
+from ..memory.cut_off_text import without_cut_off_note
 from ..prompts.text import prompt_text
 from ..statuses import TURN_SUCCEEDED, TURN_UNSUCCESSFUL
 
@@ -32,7 +33,7 @@ _MAX_DIGESTS = 5
 def build_digest(*, user_prompt: str, reply: str, tool_details: Any) -> dict:
     return {
         "user": (user_prompt or "").strip()[:_MAX_USER_CHARS],
-        "reply": (reply or "").strip()[:_MAX_REPLY_CHARS],
+        "reply": without_cut_off_note("assistant", reply or "").strip()[:_MAX_REPLY_CHARS],
         "tools": _tool_lines(tool_details),
     }
 

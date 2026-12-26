@@ -1,8 +1,9 @@
 """The line that ends a reply the model had to stop at its limit (TASK-4323).
 
 Such a reply is finished, not failed: its text stays and this note follows it.
-The note is ordinary reply text, so the live chat, the saved message and a bot
-reading the reply all get the same words. Every reply goes through here; the
+The note is ordinary reply text, so the live chat, the saved message and another
+bot reading the reply all get the same words. The bot's own model never reads it
+back (``memory.cut_off_text``). Every reply goes through here; the
 client, or the local model bridge, only reports why it stopped. The coding agents
 report nothing, so they get no note.
 """
@@ -13,13 +14,9 @@ import re
 from typing import Any, Iterable, Iterator
 
 from ..clients.usage_hook import last_finish_reason, ran_out_of_room
+from ..memory.cut_off_text import CUT_OFF_NOTE
 from .blank_reply import is_blank
 from .tool_round import TOOL_LIMIT_REPLY
-
-CUT_OFF_NOTE = (
-    "_This reply was cut off because the model ran out of room. "
-    'Say "continue" for the rest._'
-)
 
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 

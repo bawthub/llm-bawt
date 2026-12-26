@@ -27,6 +27,7 @@ from llm_bawt.service.jobs import memory_update as job
 from llm_bawt.service.jobs.own_model import CannotAsk
 from llm_bawt.service.routes import companion_memory as routes
 from llm_bawt.task_turn_context import TaskTurnContextError
+from llm_bawt.tools.cut_off_note import cut_off_ending
 from llm_bawt.utils.provider_errors import ProviderError
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_dreams_pg import Chat
@@ -165,7 +166,7 @@ def test_a_day_waits_for_its_night_and_missed_nights_are_caught_up(chat):
 
 def test_only_what_the_two_said_openly_is_read(chat):
     chat.tell("10 12:00", "hello there")
-    chat.tell("10 12:01", "hello yourself", role="assistant", author="bot")
+    chat.tell("10 12:01", "hello yourself" + cut_off_ending("hello yourself"), role="assistant", author="bot")
     chat.tell("10 12:02", "a private thing", sid=chat.session(private=True))
     chat.tell("10 12:03", "another bot's errand", author="bot")
     chat.tell("10 12:04", "look:\n> I am moving to Oslo\nfunny, right?")

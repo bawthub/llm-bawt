@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Callable
 from ..models.message import Message
 from ..persona_markers import is_persona_marker
 from ..utils.token_estimate import estimate_message_tokens
+from .cut_off_text import without_cut_off_note
 
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
@@ -247,7 +248,8 @@ def _conversation_view(msg):
     """The model-visible form of a stored row, or None to leave it out (TASK-3394).
 
     A bare ``/new`` and its reset receipt are bookkeeping, not conversation.
-    ``/new <message>`` reads as the message it carried. Same rule for chat
+    ``/new <message>`` reads as the message it carried. A cut-off reply reads
+    without its note and is marked ``cut_off`` (TASK-4339). Same rule for chat
     context and agent seeds, from the one shared /new parser.
     """
     from agent_bridge.maintenance import is_reset_bookkeeping, new_command_follow_up
@@ -258,11 +260,17 @@ def _conversation_view(msg):
         return msg
     if is_reset_bookkeeping(role, content):
         return None
-    follow_up = new_command_follow_up(content) if role == "user" else None
-    if follow_up is None:
-        return msg
+    if role == "user":
+        shown = new_command_follow_up(content)
+        if shown is None:
+            return msg
+    else:
+        shown = without_cut_off_note(role, content)
+        if shown == content:
+            return msg
     view = copy(msg)
-    view.content = follow_up
+    view.content = shown
+    view.cut_off = role == "assistant"
     return view
 
 
@@ -529,7 +537,7 @@ def select_context(
     if include_history and summaries and read_source is not None and (
             seed is not None or (limits.history_tokens > 0 and limits.max_age_hours <= 0)):
         def source_with_dreams(summary_id: str) -> list:
-            rows = read_source(summary_id)
+            rows = [view for m in read_source(summary_id) if (view := _conversation_view(m)) is not None]
             return _with_dreams(rows, dreams_by_summary.get(summary_id, [])) if rows else rows
 
         raw, summaries, expanded, expand_stop = _expand_summaries(

@@ -31,6 +31,7 @@ from typing import Any, Mapping
 from sqlalchemy import text
 
 from ..delivery.session_choice import requested_mode
+from ..memory.cut_off_text import without_cut_off_note
 from ..memory.read_scope import not_private_session
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
@@ -356,7 +357,7 @@ def side_work_lines(engine, *, bot_id: str, session_id: str, limit: int = 5) -> 
     rows = sorted(newest.values(), key=lambda r: r["created_at"], reverse=True)[:limit]
     lines = []
     for row in rows:
-        gist = " ".join(str(row["response_text"] or "").split())
+        gist = " ".join(without_cut_off_note("assistant", str(row["response_text"] or "")).split())
         if len(gist) > 160:
             gist = gist[:157].rstrip() + "..."
         lines.append(f"- {row['task_ref']}: {gist or '(no reply text)'}")

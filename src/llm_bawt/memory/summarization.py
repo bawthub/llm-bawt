@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Callable, TYPE_CHECKING
 
 from .read_scope import history_owner_clause, not_private_sql
+from .cut_off_text import without_cut_off_note
 from .speaker_attribution import speaker_of, summary_label
 from .summarization_limits import SUMMARY_MAX_OUTPUT_TOKENS
 
@@ -548,7 +549,7 @@ def format_session_for_summarization(session: Session) -> str:
         speaker = speaker_of(msg)
         if speaker.kind in ("system", "tool"):
             continue  # Internal tool results are not a participant's speech.
-        content = msg.get("content", "").strip()
+        content = without_cut_off_note(msg.get("role"), msg.get("content", "")).strip()
         lines.append(f"{summary_label(speaker)}: {content}")
     return "\n".join(lines)
 
@@ -714,7 +715,8 @@ def summarize_session_heuristic(session: Session) -> str:
         return text[: limit - 3].rstrip() + "..."
 
     user_messages = [clean(msg.get("content", "")) for msg in session.messages if speaker_of(msg).is_human_user]
-    assistant_messages = [clean(msg.get("content", "")) for msg in session.messages if msg.get("role") == "assistant"]
+    assistant_messages = [clean(without_cut_off_note("assistant", msg.get("content") or ""))
+                          for msg in session.messages if msg.get("role") == "assistant"]
     user_messages = [m for m in user_messages if m]
     assistant_messages = [m for m in assistant_messages if m]
 

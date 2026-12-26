@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from ..memory.cut_off_text import without_cut_off_note
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 
@@ -69,7 +70,7 @@ def recent_lines(rows: list[Any]) -> list[dict[str, str]]:
             continue
         if role == "user" and kind not in (None, "user"):
             continue  # another bot's message, not the caller's
-        out.append({"role": role, "content": _clip(content, HISTORY_LINE_CHARS)})
+        out.append({"role": role, "content": _clip(without_cut_off_note(role, content), HISTORY_LINE_CHARS)})
     return out[-HISTORY_LINES:]
 
 

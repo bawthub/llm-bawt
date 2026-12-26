@@ -65,6 +65,21 @@ def _mark_history_gaps(bot: Any, messages: list, *, stop: int | None) -> list:
     return messages
 
 
+def _mark_cut_off_replies(messages: list) -> list:
+    """Say after each reply that stopped at the model's limit that it did (TASK-4339).
+
+    After every one, not only the last, so the cached prompt prefix keeps matching.
+    """
+    from ..prompts.text import prompt_text
+
+    out = []
+    for message in messages:
+        out.append(message)
+        if getattr(message, "cut_off", False):
+            out.append(Message(role="user", content=prompt_text("chat.cut_off_marker")))
+    return out
+
+
 def _following_assistant_id(history, index: int) -> str | None:
     """Db id of the assistant reply right after a tool-evidence row, if any."""
     following = history[index + 1] if index + 1 < len(history) else None
@@ -653,7 +668,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     (i for i in range(len(history) - 1, -1, -1) if is_operator_turn(history[i])),
                     len(history),
                 )
-                messages.extend(history[:current])
+                messages.extend(_mark_cut_off_replies(history[:current]))
             messages.append(Message(role="user", content=user_content))
             return messages
 
@@ -714,7 +729,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # TASK-3609: earlier quiet stretches keep a marker at their place, so
         # on later turns an old exchange and the new one don't read as
         # back to back. The current turn's gap is the note above.
-        return _mark_history_gaps(self, messages, stop=trigger)
+        return _mark_cut_off_replies(_mark_history_gaps(self, messages, stop=trigger))
 
     def _history_messages(self) -> list[Message]:
         """The conversation so far as outbound messages, ending with this turn's."""

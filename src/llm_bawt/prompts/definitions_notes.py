@@ -32,6 +32,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "chat.conversation_gap_marker": ("Conversation Gap Marker", "chat", ("gap",),
         "Placed in the history where a quiet stretch began a new conversation. chat.conversation_gap_note is the "
         "one for the gap before the current message."),
+    "chat.cut_off_marker": ("Cut-off Reply Marker", "chat", (),
+        "Placed in the history after a reply that stopped at the model's length limit, so \"continue\" picks up there."),
     "chat.queued_user_messages": ("Queued User Messages", "chat", ("count",),
         "Tells a working bot that {count} user messages wait; the oldest is {oldest} seconds old."),
     "chat.working_memory_list": ("Working Memory List", "chat", ("items",),

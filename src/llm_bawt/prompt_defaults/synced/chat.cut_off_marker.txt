@@ -1,0 +1,2 @@
+[Context, not from the user]
+Your previous message stopped early because it reached its length limit. If the user asks you to continue, carry on from exactly where it stopped, without repeating what you already wrote.
