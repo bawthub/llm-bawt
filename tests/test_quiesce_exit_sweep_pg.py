@@ -301,7 +301,12 @@ class _TurnLock:
             assert self._released_in_time, "the lock let go on its hang guard, not the test's release"
 
 
-def _deadlines(sweep, monkeypatch, *, probe=0.2, budget=1.5, reserve=0.5):
+def _deadlines(sweep, monkeypatch, *, probe=0.2, budget=3.0, reserve=0.5):
+    """Shorten the pass, leaving at least 2s to start probing (budget - probe - reserve).
+
+    A busy test host can take most of a second to list the members; a pass that
+    starts later than that defers them, and the write under test never happens.
+    """
     monkeypatch.setattr(quiesce_exit_sweep, "PROBE_TIMEOUT_SECONDS", probe)
     sweep.sweep.budget_seconds, sweep.sweep.write_reserve_seconds = budget, reserve
 
@@ -331,9 +336,9 @@ def test_a_write_unblocked_before_the_deadline_lands_within_the_pass(sweep, monk
     _job, gate_id = sweep.hold(turn_id)
     sweep.bridge.answer(req, "not_found", boot=BOOT)
     sweep.bridge.terminals[req] = RunTerminal(req, "claude-code", BOOT, TeardownReport(exited=True))
-    _deadlines(sweep, monkeypatch, budget=0.6, reserve=0.2)
+    _deadlines(sweep, monkeypatch, budget=4.0, reserve=1.8)
     with _TurnLock(sweep.engine, turn_id) as lock:
-        lock.release(after=0.4)  # after the probes' start-by (0.2s), before the write deadline (0.6s)
+        lock.release(after=2.3)  # after the probes' start-by (2s), before the write deadline (4s)
         assert sweep.run_once() == {"terminal_exited": 1}
         # run_once returned only after the write committed
         assert sweep.drain(gate_id)[turn_id] == (True, "execution_exit:c")
@@ -391,14 +396,13 @@ def test_two_lock_waits_share_one_absolute_write_deadline(sweep, monkeypatch):
     _job, gate_id = sweep.hold(turn_id)
     sweep.bridge.answer(req, "not_found", boot=BOOT)
     sweep.bridge.terminals[req] = RunTerminal(req, "claude-code", BOOT, TeardownReport(exited=True))
-    _deadlines(sweep, monkeypatch, probe=0.02, budget=1.0, reserve=0.1)
-    with _TurnLock(sweep.engine, turn_id) as row_lock, _ShareTableLock(sweep.engine, turn_id) as table_lock:
-        row_lock.release(after=0.6)
-        table_lock.release(after=1.3)
+    _deadlines(sweep, monkeypatch, probe=0.02, budget=3.0, reserve=0.1)
+    with _TurnLock(sweep.engine, turn_id) as row_lock, _ShareTableLock(sweep.engine, turn_id):
+        row_lock.release(after=1.0)  # the table lock stays until the pass has ended
         counts = sweep.run_once()
     drained = sweep.drain(gate_id)[turn_id]
     # End to end on real locks, the write misses its deadline and never lands.
-    # That the UPDATE's wait gets only the time left (not a fresh 1s, which the
+    # That the UPDATE's wait gets only the time left (not a fresh 3s, which the
     # pre-commit check would also turn into WRITE_DEADLINE) is pinned by
     # test_quiesce_exit's test_each_statement_gets_only_the_time_left_before_the_one_deadline.
     assert counts == {WRITE_DEADLINE: 1}, (counts, drained)
