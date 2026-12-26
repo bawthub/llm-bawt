@@ -44,16 +44,16 @@ def test_purge_evicts_actual_partition_caches(monkeypatch):
     assert forgotten == {}
 
 
-@pytest.mark.parametrize("bot,global_value,expected,source", [
-    (None, None, True, "code_default"),
-    (None, 20, 20, "global_override"),
-    (False, True, False, "bot_override"),
-    (0, 20, 0, "bot_override"),
+@pytest.mark.parametrize("key,bot,global_value,expected,source", [
+    ("inbox_batch", None, None, True, "code_default"),
+    ("inbox_batch", False, True, False, "bot_override"),
+    ("history_max_age_hours", None, 20, 20, "global_override"),
+    ("history_max_age_hours", 0, 20, 0, "bot_override"),
 ])
-def test_null_runtime_override_is_absent_not_a_value(bot, global_value, expected, source):
+def test_null_runtime_override_is_absent_not_a_value(key, bot, global_value, expected, source):
     resolver = runtime_settings.RuntimeSettingsResolver.__new__(runtime_settings.RuntimeSettingsResolver)
     resolver.config = SimpleNamespace()
-    resolver._bot_cache = {"inbox_batch": bot}
-    resolver._global_cache = {"inbox_batch": global_value}
+    resolver._bot_cache = {key: bot}
+    resolver._global_cache = {key: global_value}
     resolver._refresh_cache_if_needed = lambda: None
-    assert resolver.resolve_with_source("inbox_batch") == (expected, source)
+    assert resolver.resolve_with_source(key) == (expected, source)

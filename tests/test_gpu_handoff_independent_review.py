@@ -8,6 +8,7 @@ from llm_bawt.media.gpu_handoff_store import HandoffConflict
 from llm_bawt.media.gpu_profile import video_profile
 from local_model_bridge.video_server import VideoRequest
 from tests.gpu_tables import gpu_handoff_store
+from tests.media_library import Library, STOCK
 from tests.sqlite_support import fast_sqlite_engine
 from tests.test_gpu_handoff_executor import FakeAdapter, confirm, offer
 from tests.test_video_calibration import MEASUREMENT
@@ -87,6 +88,7 @@ def test_public_calibration_admission_survives_repeated_voice_offers(review_setu
     def stop_before_persisting(row):
         raise AdmissionReached()
 
+    monkeypatch.setattr(media._generation_service, "library", lambda: Library(*STOCK))
     monkeypatch.setattr(media, "_get_store", lambda: SimpleNamespace(insert=stop_before_persisting))
     monkeypatch.setattr(media, "_get_storage", lambda: object())
     monkeypatch.setattr(media, "get_service", lambda: SimpleNamespace(config=object()))

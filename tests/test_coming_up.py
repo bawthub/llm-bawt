@@ -38,7 +38,7 @@ def engine(sent):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     create_scheduler_tables(engine)
     with engine.begin() as conn:  # reports are PostgreSQL only: test_topic_report_routes_pg.py
-        conn.execute(text("CREATE TABLE topic_watches (id, bot_id, user_id, topic, state, cadence, local_time, timezone, due_at)"))
+        conn.execute(text("CREATE TABLE topic_watches (id, bot_id, user_id, topic, state, cadence, local_time, timezone, due_at, updated_at)"))
     yield engine
     engine.dispose()
 

@@ -84,9 +84,11 @@ class TurnStreamFinalizer:
 
     def finalize(self, *, prepared_messages: list[Any]) -> None:
         """No logger, publisher or persistence failure may strand the HTTP stream."""
+        from .turn_execution import TurnExecutionDetached
+
         ctx = self.ctx
+        execution = ctx.execution
         try:
-            execution = ctx.execution
             if execution is not None and execution.detached_exit:
                 # TASK-1286 detached mode: no status, response, ended_at or
                 # turn_complete. The turn row stays open for the process that
@@ -106,6 +108,12 @@ class TurnStreamFinalizer:
 
                     enqueue_after_failed_turn(
                         ctx, cancelled=bool(ctx.progress.cancelled or self._turn_was_aborted()))
+        except TurnExecutionDetached:
+            # Detached after the stream had ended, so the worker never saw it.
+            # Nothing is committed yet; the next process reads the run's end back.
+            if execution is not None:
+                execution.mark_detached_exit()
+            log.info("Turn %s detached as it ended; left open for reattach", ctx.turn_log_id)
         finally:
             try:
                 put_queue_item_threadsafe(ctx.loop, ctx.chunk_queue, None)
