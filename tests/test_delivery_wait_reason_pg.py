@@ -19,6 +19,7 @@ from llm_bawt.service.gate_change_republisher import next_expiry_wait, republish
 from llm_bawt.service.inter_bot_delivery_events import lifecycle_event
 from llm_bawt.delivery.turn_gates import GATE_CHANGED_CHANNEL, GateScope, release_gates
 from llm_bawt.delivery.user_stop_hold import hold_spec
+from llm_bawt.memory.postgresql import ensure_bot_partitions
 from tests.support.gates import _activate, _open, _spec, gated  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -41,7 +42,7 @@ def _chat_row(ctx, bot):
     ctx.senders.append(bot)
     record, _ = deliveries.enqueue(
         sender_bot_id=bot, target_bot_id=bot, author=AuthorReference.user("test-user"),
-        message="hi", payload={"messages": [{"role": "user", "content": "hi"}], "bot_id": bot},
+        message="hi", payload={"messages": [{"role": "user", "content": "hi"}], "bot_id": bot, "user": "operator"},
         user_message_id=str(uuid.uuid4()), metadata={"ordinary_chat": {"session_id": None}},
         producer="ordinary",
     )
@@ -101,6 +102,7 @@ def test_a_failed_send_says_whether_the_bot_had_it(gated, evidence):
             conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-1' WHERE id=:id"),
                          {"id": record.turn_id})
         elif evidence == "saved":
+            ensure_bot_partitions(conn, bot)
             conn.execute(sa_text("""
                 INSERT INTO messages (bot_id, id, role, content, timestamp)
                 VALUES (:bot, :id, 'user', 'hi', 1)
