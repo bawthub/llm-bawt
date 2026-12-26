@@ -5,7 +5,6 @@ import asyncio
 import gzip
 import socket
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -160,7 +159,11 @@ def test_nothing_is_opened_when_the_own_address_is_unknown(site, monkeypatch):
 @pytest.mark.parametrize("opening", [b"HTTP/1.1 200 OK\r\nX-Slow: ",
                                      b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"])
 def test_a_site_that_drips_is_dropped_at_the_deadline(site, monkeypatch, opening):
-    """Bytes keep coming, so no single read ever times out."""
+    """Bytes keep coming, so no single read ever times out.
+
+    The site hangs up by itself after a while: without the deadline the reader
+    would see a finished or broken page, not one that took too long.
+    """
     monkeypatch.setattr(public_page, "TOTAL_SECONDS", 0.6)
     done = threading.Event()
     with socket.create_server(("127.0.0.1", 0)) as listener:
@@ -169,19 +172,19 @@ def test_a_site_that_drips_is_dropped_at_the_deadline(site, monkeypatch, opening
             with connection:
                 connection.recv(4096)
                 connection.sendall(opening)
-                while not done.wait(0.05):
+                for _ in range(100):
+                    if done.wait(0.05):
+                        return
                     try:
                         connection.sendall(b"a")
                     except OSError:
                         return
         threading.Thread(target=drip, daemon=True).start()
-        started = time.monotonic()
         try:
             with pytest.raises(WebFetchError, match="too long"):
                 read_public_page(f"http://shop.example:{listener.getsockname()[1]}/")
         finally:
             done.set()
-    assert time.monotonic() - started < 5
 
 
 def test_a_stuck_name_lookup_is_dropped_at_the_deadline(monkeypatch):
