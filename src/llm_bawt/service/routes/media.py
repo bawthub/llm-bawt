@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from ...media.clients import MediaClient, media_provider_registry
+from ...media.clients import MediaClient, blocked_by_safety, media_provider_registry, provider_reason
 from ...media import availability as media_availability
 from ...media.asset_kinds import image_format
 from ...media.db import MediaGenerationStore, Viewer, new_generation_id
@@ -279,6 +279,17 @@ async def _advance_video_job(gen_id: str, provider: str) -> bool:
             logger.warning("Could not remove local video staging file for %s", gen_id, exc_info=True)
     logger.info("Generation %s completed: %s (%d bytes)", gen_id, rel_path, len(video_data))
     return True
+
+
+def _submit_failure(error: Exception) -> str:
+    """Why nothing was made, as a sentence for the failed tile.
+
+    The provider's own words are added unless its safety check blocked it:
+    those only carry a request number and a support address.
+    """
+    blocked = isinstance(error, httpx.HTTPStatusError) and blocked_by_safety(error)
+    why = provider_reason(error, quote=not blocked).strip() or "it couldn't be made"
+    return why[0].upper() + why[1:] + ("" if why[-1] in ".!?" else ".")
 
 
 async def _store_image_job(gen_id: str, img_data: bytes) -> None:
@@ -595,7 +606,7 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Failed to submit generation %s", gen_id)
-        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(exc)})
+        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": _submit_failure(exc)})
 
     db_row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not db_row:
