@@ -237,7 +237,8 @@ def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict],
     if current["state"] == "on":
         due = next_slot(current, now, last=now)
         if status == "no_sources":
-            due = min(due, now + RETRY)
+            due = (min(due, now + RETRY) if resolve(watch["topic"]).sources  # its feeds are free
+                   else _try_again(current, by_id(conn, report_id), RETRY, now))
         if (current["topic"] != watch["topic"] and current["due_at"] is not None
                 and watch["due_at"] < current["due_at"] <= now):
             # Another topic was asked for right away while this report was being made.
@@ -249,10 +250,23 @@ def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict],
 
 def release(conn, watch: dict, *, now: datetime) -> None:
     """Give an unexpected failure back to the scheduler, for another try later."""
-    conn.execute(text(
-        "UPDATE topic_watches SET claimed_until = NULL, due_at = CASE WHEN state = 'on' THEN :retry END"
-        " WHERE id = :id AND claimed_until = :until"),
-        {"retry": now + CLAIM, "id": watch["id"], "until": watch["claimed_until"]})
+    current = _held(conn, watch)
+    if current is None:
+        return
+    report = latest(conn, watch["id"])
+    _set_report(conn, report["id"], "no_sources", [], [])  # so the page doesn't say it's on its way
+    due = _try_again(current, report, CLAIM, now) if current["state"] == "on" else None
+    conn.execute(text("UPDATE topic_watches SET claimed_until = NULL, due_at = :due WHERE id = :id"),
+                 {"due": due, "id": watch["id"]})
+
+
+def _try_again(watch: dict[str, Any], report: dict[str, Any], least: timedelta, now: datetime) -> datetime:
+    """When to try an unfinished report again: each wait is as long as all the trying so far.
+
+    A try can cost a paid search and a model answer. Every report time starts over with short waits.
+    """
+    began = max(report["created_at"], _slot_reached(watch, report["slot"], now))
+    return min(now + max(least, now - began), next_slot(watch, now, last=now))
 
 
 # ---- reading -------------------------------------------------------------------

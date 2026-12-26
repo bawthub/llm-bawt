@@ -321,6 +321,36 @@ def test_a_crash_is_released_for_a_later_try(env, monkeypatch):
         run(env)
     next_at = datetime.fromisoformat(view(env)["next_at"])
     assert datetime.now(UTC) < next_at <= datetime.now(UTC) + store.CLAIM
+    assert env.events[-1][0]["report"]["status"] == "no_sources", "an open page stops saying it's on its way"
+
+
+@pytest.mark.parametrize("topic, crash, waits", [
+    ("space", True, [.25, .25, .5, 1, 2, 4, 8]),
+    ("ferrets", True, [.25, .25, .5, 1, 2, 4, 8]),
+    ("ferrets", False, [1, 1, 2, 4, 8]),
+    ("space", False, [1] * 23),
+])
+def test_a_report_that_keeps_failing_is_tried_less_and_less_until_the_next_one(env, topic, crash, waits):
+    """Every try can cost a paid search; only a ready-made topic's feeds are free."""
+    seven = datetime(2026, 1, 5, 7, tzinfo=UTC)
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE topic_watches SET topic = :topic, due_at = :at"), {"topic": topic, "at": seven})
+    now = seven
+    for day in (1, 2):
+        hours = []
+        while now < seven + timedelta(days=day):
+            with env.engine.begin() as conn:
+                watch, report = store.claim(conn, BOT, USER, now=now)
+                conn.execute(text("UPDATE topic_reports SET created_at = slot WHERE id = :id"), {"id": report["id"]})
+                if crash:
+                    store.release(conn, watch, now=now)
+                else:
+                    store.finish(conn, watch, report["id"], status="no_sources", items=[], missing=[], seen=[],
+                                 now=now)
+                later = store.get(conn, BOT, USER)["due_at"]
+            hours.append((later - now) / timedelta(hours=1))
+            now = later
+        assert hours[:len(waits)] == waits and now == seven + timedelta(days=day)
 
 
 def test_changes_take_effect_with_the_next_report(env):

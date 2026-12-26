@@ -168,6 +168,8 @@ def search(config, label: str, *, weekly: bool = False) -> list[Story] | None:
                     logger.warning("Topic news search failed: %s", error)
                     continue
                 stories += [story for result in results if (story := _story(result))]
+            if client.REQUIRES_API_KEY:  # may cost money, and nothing else records it
+                logger.info("Topic news: 2 searches on %s, %d stories", client.PROVIDER, len(stories))
             if stories:
                 return stories
     return None
