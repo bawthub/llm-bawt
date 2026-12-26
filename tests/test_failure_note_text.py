@@ -56,6 +56,9 @@ def test_the_failure_note_goes_and_the_reply_stays(partial, error, failure):
     ("assistant", "⚠️ **Model too slow** — Try a smaller model."),
     ("assistant", "⚠️ **Model not answering** — Restart it, or pick another model."),
     ("assistant", "⚠️ **Model too slow** — Try a smaller— (interrupted by user)"),
+    ("assistant", "⚠️— (interrupted by user)"),
+    ("assistant", "⚠️ **Model— (interrupted by user)"),
+    ("assistant", "⚠️ **Model too slow** — Try— (interrupted by user)"),
     ("assistant", "It said ⚠️ **Turn failed** — and stopped."),
 ])
 def test_anything_else_stays(role, content):
@@ -69,9 +72,10 @@ def test_an_earlier_quoted_note_stays():
 
 @pytest.mark.parametrize("partial", ["", HALF])
 @pytest.mark.parametrize("failure", [None, *FAILURES])
-def test_a_note_the_user_spoke_over_goes_wherever_it_stopped(partial, failure):
+def test_a_note_the_user_spoke_over_goes_once_it_can_be_told_apart(partial, failure):
     saved = _failed(partial, failure=failure)
-    for at in range(saved.index("⚠️") + 3, len(saved)):
+    known = "Al's" if failure else "failed**"
+    for at in range(saved.index(known) + len(known), len(saved)):
         heard = heard_text(saved, at)
         assert as_model_reads("assistant", heard) == partial, heard
 
