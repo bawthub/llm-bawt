@@ -20,7 +20,7 @@ from llm_bawt.service.scheduled_prompts.identity import CREATE_PURPOSE, create_i
 from llm_bawt.service.scheduled_prompts.management import PromptManagement
 from llm_bawt.service.routes import prompt_schedules as routes
 from llm_bawt.service.scheduler import ScheduledJob
-from tests.scheduler_tables import create_scheduler_tables
+from tests.scheduler_tables import create_schedule, create_scheduler_tables
 
 
 @pytest.fixture
@@ -132,6 +132,18 @@ def test_disabled_create_and_update_clear_due_pointer(client):
     assert client.get("/v1/prompt-schedules?user=test&lifecycle=paused").json()["total_count"] == 2
     resumed = client.patch(url, json={"expected_revision": 2, "enabled": True}).json()
     assert resumed["lifecycle"] == "active" and resumed["next_run_at"] is not None
+
+def test_an_edit_moves_a_call_but_cannot_make_it_repeat(client):
+    now = datetime.now(timezone.utc)
+    identifier = create_schedule(routes.management().engine, timing={"kind": "once", "once_at": now + timedelta(hours=1)},
+                                 now=now, owner="test", creator_bot_id="test", for_user=True, ring=True)
+    url = f"/v1/prompt-schedules/{identifier}?user=test"
+    refused = client.patch(url, json={"expected_revision": 1, "timing": payload()["timing"]})
+    assert refused.status_code == 422 and "can't repeat" in refused.json()["detail"]
+    later = {"kind": "once", "once_at": (now + timedelta(hours=2)).isoformat()}
+    moved = client.patch(url, json={"expected_revision": 1, "timing": later})
+    assert moved.status_code == 200 and moved.json()["ring"] is True
+
 
 def test_create_idempotency_and_payload_conflict(client):
     body = payload()

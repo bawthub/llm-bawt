@@ -184,6 +184,8 @@ class PromptManagement:
             parsed = validate.model_validate(merged)
             timing_changed = "timing" in changes
             if timing_changed:
+                if schedule.ring and parsed.timing.kind != "once":
+                    raise HTTPException(422, "A phone call can't repeat. Keep it one time, or ask the bot for a repeating reminder instead.")
                 due = parsed.timing.next_after(now)
                 if due is None:
                     raise HTTPException(422, "Schedule has no future execution")
