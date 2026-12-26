@@ -33,6 +33,8 @@ from ...bot_create_transaction import BotCreateTransaction
 from ...setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import BotSlugRefused
+from ...memory.memory_pauses import SETTING as MEMORY_SETTING
+from ...memory.memory_pauses import settings_changed
 from ...orphan_partitions import PartitionExecutionHalted
 from ...providers.base import CREDENTIAL_SETTING_PREFIXES, is_credential_setting_key
 from ...working_memory.contracts import WorkingMemoryError
@@ -460,6 +462,15 @@ def _apply_bot_change(service, slug: str, *, deleted: bool = False) -> None:
     _reload_service_model_catalog(service)
     _invalidate_bot_instance_cache(service, slug)
     _clear_session_model_overrides(service, bot_id=slug)
+    if not deleted:
+        settings_changed(service.config, slug)
+
+
+def _memory_switched(service, writes: list[tuple[str, str, str]]) -> None:
+    """After settings writes ``(scope, id, key)``: memory going on or off is noted when it happens."""
+    switched = {sid if st == "bot" else None for st, sid, key in writes if key == MEMORY_SETTING}
+    for bot_id in [None] if None in switched else sorted(switched):
+        settings_changed(service.config, bot_id)
 
 
 def _invalidate_all_instance_cache(service) -> int:
@@ -826,6 +837,7 @@ def upsert_runtime_setting(request: RuntimeSettingUpsertRequest):
         _invalidate_bot_instance_cache(service, sid)
     else:
         _invalidate_all_instance_cache(service)
+    _memory_switched(service, [(st, sid, request.key)])
     return {
         "success": True,
         "scope_type": st,
@@ -853,6 +865,7 @@ def delete_runtime_setting(
         _invalidate_bot_instance_cache(service, sid)
     else:
         _invalidate_all_instance_cache(service)
+    _memory_switched(service, [(st, sid, key)])
     return {
         "success": True,
         "scope_type": st,
@@ -899,6 +912,7 @@ def batch_upsert_runtime_settings(request: RuntimeSettingBatchUpsertRequest):
     else:
         for bot_id in touched_bots:
             _invalidate_bot_instance_cache(service, bot_id)
+    _memory_switched(service, [(st, sid, item.key) for st, sid, item in scoped])
     return {"success": True, "applied_count": len(applied), "applied": applied}
 
 

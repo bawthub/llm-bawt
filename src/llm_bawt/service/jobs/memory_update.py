@@ -10,12 +10,16 @@ the messages and ``companion_memory_updates``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from ...memory import companion_memories as memories
+from ...memory import memory_pauses
 from ...memory import memory_update as updates
 from ...user_time_zone import user_time_zone
 from .own_model import CannotAsk, active_chat_bots, can_ask, model_ref, own_model, user_name
@@ -47,18 +51,16 @@ def bots_due(service: Any) -> list[str]:
     from ...utils.db import get_shared_engine
 
     engine = get_shared_engine(service.config)
+    memory_pauses.settings_changed(service.config)
     return [bot.slug for bot in active_chat_bots(service, memories.memory_on)
             if _due(service.config, engine, bot.slug) and can_ask(service, bot)]
 
 
-def run(service: Any, bot_id: str, *, person: str | None = None, now_too: bool = False,
-        accept: str | None = None) -> dict[str, Any]:
+def run(service: Any, bot_id: str, *, person: str | None = None, now_too: bool = False) -> dict[str, Any]:
     """Go over what ``bot_id`` hasn't yet. The result counts changes and never quotes one.
 
     ``person`` keeps it to one person's conversations. ``now_too`` is their Update
     now: it reads up to this moment and doesn't wait for a retry's time.
-    ``accept`` is the id of one refused update that may change as much as it
-    wants; every other day and person keeps the limit.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -69,19 +71,25 @@ def run(service: Any, bot_id: str, *, person: str | None = None, now_too: bool =
         return {"skipped": True, "reason": "Memory is off"}
     result: dict[str, Any] = {"days": 0, "added": 0, "revised": 0, "retired": 0, "refused": 0, "failed": []}
     with engine.connect() as conn:
-        people = [user for user in updates.people(conn, bot_id)
-                  if person is None or memories.person_key(user) == memories.person_key(person)]
+        people = _people(conn, bot_id, person)
+    run_id = str(uuid.uuid4())
     for user in people:
         for _ in range(PER_RUN):
-            if not _one_stretch(service, engine, bot, user, result, now_too, accept):
+            if not _one_stretch(service, engine, bot, user, result, now_too, run_id):
                 break
     if result["failed"]:
         result["error"] = result["failed"][0]
     return result
 
 
+def _people(conn, bot_id: str, person: str | None) -> list[str]:
+    """Who the bot talks with, or that one person as their conversations spell them."""
+    return [user for user in updates.people(conn, bot_id)
+            if person is None or memories.person_key(user) == memories.person_key(person)]
+
+
 def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str, Any], now_too: bool,
-                 accept: str | None = None) -> bool:
+                 run_id: str) -> bool:
     """Go over this person's next stretch. False when there is none, or it didn't finish."""
     from ..health.maintenance import safe_detail
 
@@ -91,7 +99,7 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
     with engine.begin() as conn:
         stretch = updates.next_stretch(conn, bot.slug, user_id, until=now if now_too else night, zone=zone,
                                        max_chars=min(updates.MAX_STRETCH_CHARS, max(room // 2, 1)))
-        held = updates.claim(conn, bot.slug, user_id, stretch, now=now, force=now_too) if stretch else None
+        held = updates.claim(conn, bot.slug, user_id, stretch, now=now, force=now_too, run_id=run_id) if stretch else None
     if held is None:
         return False
     _show(service, engine, bot, user_id)
@@ -105,7 +113,7 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
                          updates.build_prompt(bot.slug, user_name(service, user_id), stretch, known))
         with engine.begin() as conn:
             changes = updates.apply(conn, held, reply, known, now=time.time(),
-                                    next_try=night + updates.DAY_SECONDS, accept=accept)
+                                    next_try=night + updates.DAY_SECONDS)
     except Exception as error:  # noqa: BLE001 - it stays due and is retried
         # A database error can carry the conversation in its parameters.
         ours = isinstance(error, (updates.UpdateFailed, CannotAsk))
@@ -115,6 +123,7 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
         with engine.begin() as conn:
             updates.give_up(conn, held, detail, now=time.time())
         _show(service, engine, bot, user_id)
+        _alert(engine, bot, held)
         return False
     if changes is None:  # another worker took over an update that ran too long
         return False
@@ -125,8 +134,33 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
         result["days"] += 1
         for kind in ("added", "revised", "retired"):
             result[kind] += len(getattr(changes, kind))
-    _show(service, engine, bot, user_id, [*changes.added, *changes.revised, *changes.retired])
+    _show(service, engine, bot, user_id, changes.ids)
+    if changes.refused:
+        _alert(engine, bot, held)
     return not changes.refused
+
+
+def _alert(engine, bot: Any, held: updates.Claim) -> None:
+    """Tell the person once, in the bell and on their phone, when their update has failed two nights running."""
+    from ...houses.fallback import push_system_notice
+
+    with engine.begin() as conn:
+        status = updates.take_alert(conn, held.id, now=time.time())
+    if status is None:
+        return
+    name = getattr(bot, "name", None) or bot.slug
+    try:
+        asyncio.run(push_system_notice(
+            bot_id=bot.slug, user_id=held.user_id, title=f"{name} hasn't saved memories for 2 nights",
+            message=("Its last update would change a lot of memories at once, so it's waiting for your go-ahead."
+                     if status == "refused" else "Its nightly update keeps failing. Nothing is lost: the chats are"
+                     " read once it works."),
+            urgency="normal", link=f"/bots/memory?bot={quote(bot.slug, safe='')}",
+            dedupe_key=f"memory-update:{held.id}", bell_first=True))
+    except Exception:  # noqa: BLE001 - told at the next failed try instead
+        log.warning("Couldn't alert about bot %s's memory update", bot.slug, exc_info=True)
+        with engine.begin() as conn:
+            updates.alert_unsent(conn, held.id)
 
 
 def _ask(ask, prompt: str) -> dict[str, list[dict[str, Any]]]:
@@ -144,12 +178,19 @@ _CANT = ("This bot's model runs on a subscription sign-in, which can't be used o
 
 
 def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
-    """For one person: whether memory is on, when it last saved, what each update changed and what is wrong."""
+    """For one person: whether memory is on, when it last saved, what each update changed, what is
+    wrong and what is still to read."""
     from ...utils.db import get_shared_engine
 
     now = time.time()
     with get_shared_engine(service.config).connect() as conn:
         recent, saved = updates.recent(conn, bot.slug, user_id), updates.last_saved(conn, bot.slug, user_id)
+        off_since = memory_pauses.paused_since(conn, bot.slug)
+        people = _people(conn, bot.slug, user_id)
+        unread = [updates.waiting(conn, bot.slug, user, now=now) for user in people]
+        first = next((day for user in people if (day := updates.first_progress(conn, bot.slug, user))), None)
+        mind = [memory_id for memory_id, _ in memories.always_in_mind(
+            memories.kept(conn, bot.slug, user_id), _zone(service.config, user_id))]
     able = can_ask(service, bot)
     stuck = next((r for r in recent if r["status"] in ("waiting", "refused")), None)
     return {
@@ -157,13 +198,27 @@ def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
         "can_update": able, "cannot_update_reason": None if able else _CANT,
         "updating": any(r["status"] == "claimed" and now - r["tried_at"] < updates.LEASE_SECONDS for r in recent),
         "last_saved_at": _iso(saved),
+        "off_since": _iso(off_since or None),
+        "waiting": {k: sum(w[k] for w in unread) for k in ("messages", "from_you")},
+        "first_update": first,
+        "in_mind": mind,
         "problem": stuck and {"update_id": stuck["id"], "kind": "refused" if stuck["status"] == "refused" else "failed",
                               "detail": stuck["last_error"], "since": _iso(stuck["failing_since"]),
-                              "day": stuck["day"].isoformat(), "retry_at": _iso(stuck["retry_at"])},
+                              "day": stuck["day"].isoformat(), "retry_at": _iso(stuck["retry_at"]), "tried_at": _iso(stuck["tried_at"]),
+                              "nights": updates.nights_failed(stuck), "held": _on_hold(stuck["held"])},
         "updates": [{"id": r["id"], "user_id": r["user_id"], "day": r["day"].isoformat(), "status": r["status"],
                      "at": _iso(r["finished_at"] or r["tried_at"]), "added": r["added"], "revised": r["revised"],
-                     "retired": r["retired"], "error": r["last_error"]} for r in recent],
+                     "retired": r["retired"], "error": r["last_error"], "run_id": r["run_id"],
+                     "messages_read": r["messages_read"], "discarded": r["discarded"]} for r in recent],
     }
+
+
+def _on_hold(plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The changes an update is holding back, as the user reads them. None when there is nothing to decide."""
+    return plan and {"touched": plan["touched"], "of": plan["of"],
+                     "revise": [{k: c[k] for k in ("id", "before", "what")} for c in plan["revise"]],
+                     "drop": [{k: c[k] for k in ("id", "before", "why")} for c in plan["drop"]],
+                     "add": [{"what": c["what"]} for c in plan["add"]]}
 
 
 def _iso(at: float | None) -> str | None:
@@ -176,13 +231,15 @@ def for_json(memory: dict[str, Any]) -> dict[str, Any]:
             else v.isoformat() if hasattr(v, "isoformat") else v for k, v in memory.items()}
 
 
-def publish(service: Any, bot: Any, user_id: str, changed: list[dict[str, Any]]) -> None:
-    """Send this person's open Memories pages the new status and the memories that changed."""
+def publish(service: Any, bot: Any, user_id: str, changed: list[dict[str, Any]],
+            deleted: list[str] | None = None) -> None:
+    """Send this person's open Memory pages the new status and the memories that changed or are gone for good."""
     from ...redis_clients import publish_ui_event
 
     publish_ui_event(bot.slug, user_id, {
         "_type": "companion_memory", "bot_id": bot.slug, "user_id": user_id, "ts": time.time(),
-        "status": status(service, bot, user_id), "memories": [for_json(m) for m in changed]}, service.config)
+        "status": status(service, bot, user_id), "memories": [for_json(m) for m in changed],
+        "deleted": deleted or []}, service.config)
 
 
 def _show(service: Any, engine, bot: Any, user_id: str, ids: list[str] | None = None) -> None:

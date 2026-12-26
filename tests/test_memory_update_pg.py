@@ -18,6 +18,7 @@ from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.mcp_server import companion_memory_tools as tools
 from llm_bawt.memory import companion_memories as memories
+from llm_bawt.memory import memory_pauses
 from llm_bawt.memory import memory_update as updates
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service import background_clients
@@ -43,6 +44,12 @@ class Nightly(Chat):
         self.sid = self.session()
         monkeypatch.setattr(background_clients, "has_background_client", lambda _config, ref: ref == "own-model")
         monkeypatch.setattr(job, "time", SimpleNamespace(time=lambda: self.now))
+        monkeypatch.setattr(memory_pauses, "time", SimpleNamespace(time=lambda: self.now))
+        self.notices = []
+
+        async def notice(**kw):
+            self.notices.append(kw)
+        monkeypatch.setattr("llm_bawt.houses.fallback.push_system_notice", notice)
         monkeypatch.setattr(job, "user_time_zone", lambda _config, _user: ZONE)
         monkeypatch.setattr(type(config), "resolve_context_budget", lambda _self, _ref: (0, 0, 100_000))
         monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event",
@@ -99,6 +106,14 @@ class Nightly(Chat):
 
     def setting(self, key, value):
         RuntimeSettingsStore(self.config).set_value("bot", self.bot, key, value)
+
+    def switch(self, when, on):
+        self.at(when)
+        self.setting("companion_memory", on)
+        memory_pauses.sync(self.config, self.bot)
+
+    def status(self, user="sam"):
+        return job.status(self.service, BotManager(self.config).get_bot(self.bot), user)
 
 
 def add(said, *cites, **more):
@@ -236,26 +251,94 @@ def test_what_the_user_edited_muted_or_told_later_is_left_alone(chat):
         "retired", "bot", "over")
 
 
-def test_a_day_that_would_change_too_much_changes_nothing_until_the_user_agrees(chat):
-    for n in range(8):
-        chat.keep(f"Fact {n} stands")
-    chat.tell("10 12:00")
-    drops = {"drop": [{"memory": n, "why": "over"} for n in range(1, 5)], "add": [add("New one", 1)]}
-    result = chat.night("11 03:00", drops)
-    assert (result["refused"], result["retired"], result["added"]) == (1, 0, 0)
+BIG = {"revise": [revise(1, "Fact 0 changed", 1, kind="promise", bring_up_after="2026-11-20")],
+       "drop": [{"memory": n, "why": "over"} for n in (2, 3, 4)], "add": [add("New one", 1, kind="joke")]}
+
+
+def held_day(chat):
+    """Eight memories and a day on hold that would change four of them."""
+    ids = [chat.keep(f"Fact {n} stands") for n in range(8)]
+    said = chat.tell("10 12:00")
+    assert chat.night("11 03:00", BIG)["refused"] == 1
+    ids = [m["id"] for m in sorted(chat.rows().values(), key=lambda m: (m["told_at"], m["id"])) if m["id"] in ids]
+    return ids, said, chat.status()["problem"]["update_id"]
+
+
+def test_a_day_that_would_change_too_much_waits_with_its_changes_spelled_out(chat):
+    ids, _, _ = held_day(chat)
     assert len(chat.texts()) == 8 and not chat.due("11 12:00") and chat.due("12 03:00")
-    status = job.status(chat.service, BotManager(chat.config).get_bot(chat.bot), "sam")
-    refused = status["problem"]["update_id"]
-    assert status["problem"]["kind"] == "refused" and "4 of 8" in status["problem"]["detail"]
-    assert len(status["updates"][0]["retired"]) == 4
-    # The go-ahead is for Sam's refused day only: Kim's own big change is still refused.
-    for n in range(8):
-        chat.keep(f"Kim fact {n} stands", user="kim")
-    chat.tell("11 12:00", "kim's own talk", sid=chat.session("kim"))
-    result = chat.night("11 13:00", drops, drops, now_too=True, accept=refused)
-    assert (result["refused"], result["retired"], result["added"]) == (1, 4, 1)
-    rows = chat.rows().values()
-    assert {m["user_id"] for m in rows if m["status"] == "retired"} == {"sam"}
+    problem = chat.status()["problem"]
+    assert problem["kind"] == "refused" and (problem["held"]["touched"], problem["held"]["of"]) == (4, 8)
+    assert [(c["id"], c["what"]) for c in problem["held"]["revise"]] == [(ids[0], "Fact 0 changed")]
+    assert [c["id"] for c in problem["held"]["drop"]] == ids[1:4]
+    assert problem["held"]["add"] == [{"what": "New one"}] and chat.status()["updates"][0]["retired"] == []
+
+
+def test_applying_a_held_day_makes_exactly_the_changes_shown_without_asking_the_bot_again(page):
+    chat = page.chat
+    ids, said, update = held_day(chat)
+    before = {i: chat.rows()[i]["what"] for i in ids}
+    chat.change(memories.edit, ids[1], what="My own words")  # since then
+    chat.change(memories.edit, ids[2], status="muted")
+    apply = f"{routes.UPDATE}/{update}/apply"
+    assert page.client.post(apply, params={"user_id": "kim"}).status_code == 409
+    answer = page.client.post(apply)
+    assert answer.status_code == 200, answer.text
+    rows = chat.rows()
+    assert (rows[ids[0]]["what"], rows[ids[0]]["kind"], rows[ids[0]]["follow_up_after"]) == (
+        "Fact 0 changed", "promise", date(2026, 11, 20))
+    assert rows[ids[0]]["old_versions"][0]["what"] == before[ids[0]]
+    assert memories.day_told(rows[ids[0]], ZONE) == date(2026, 11, 10)
+    assert (rows[ids[1]]["what"], rows[ids[2]]["status"], rows[ids[3]]["status"]) == (
+        "My own words", "muted", "retired")
+    [new] = [m for m in rows.values() if m["what"] == "New one"]
+    assert new["kind"] == "joke"
+    with chat.engine.connect() as conn:
+        assert [m["id"] for m in memories.sources(conn, chat.bot, "sam", new["id"])] == [said]
+    status = answer.json()["status"]
+    assert status["problem"] is None and status["updates"][0]["retired"] == [ids[3]]
+    assert len(chat.asked) == 1 and not chat.due("12 03:00")
+    assert page.client.post(apply).status_code == 409
+
+
+def test_discarding_a_held_day_changes_nothing_and_finishes_it(page):
+    chat = page.chat
+    _, _, update = held_day(chat)
+    before = chat.rows()
+    assert page.client.post(f"{routes.UPDATE}/{update}/shred").status_code == 422
+    status = page.client.post(f"{routes.UPDATE}/{update}/discard").json()["status"]
+    assert status["problem"] is None and status["updates"][0]["discarded"] is True
+    assert chat.rows() == before and not chat.due("12 03:00")
+
+
+def test_wiping_a_message_or_a_memorys_source_drops_the_held_changes_with_its_words(chat):
+    from llm_bawt.service.turn_wipe import _wipe_derived
+
+    ids, said, _ = held_day(chat)
+    partition = chat.backend.bot_id_sanitized
+
+    def wipe(message):
+        with chat.engine.begin() as conn:
+            _wipe_derived(conn, chat.bot, partition, [message])
+        return chat.status()["problem"]["held"]
+    assert wipe("some-other-message") is not None
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE companion_moments SET source_message_ids = '[\"older\"]' WHERE id = :id"),
+                     {"id": ids[1]})
+        plan = conn.execute(text("SELECT held FROM companion_memory_updates WHERE bot_id = :b AND held IS NOT NULL"),
+                            {"b": chat.bot}).scalar()
+    assert wipe("older") is None and ids[1] not in chat.rows()
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE companion_memory_updates SET held = CAST(:h AS jsonb)"
+                          " WHERE bot_id = :b AND status = 'refused'"), {"b": chat.bot, "h": json.dumps(plan)})
+    assert wipe(said) is None
+
+
+def test_a_held_day_starts_over_the_next_night_if_nobody_decides(page):
+    chat = page.chat
+    _, _, update = held_day(chat)
+    assert chat.night("12 03:00", {"drop": [{"memory": 1, "why": "over"}]})["retired"] == 1
+    assert page.client.post(f"{routes.UPDATE}/{update}/apply").status_code == 409
 
 
 def test_wording_the_user_corrected_or_forgot_never_comes_back(chat):
@@ -308,6 +391,12 @@ def test_two_failing_nights_ring_and_a_good_one_clears_it(chat):
     assert ringing() == []
     chat.night("12 03:00", RuntimeError("secret words"))
     assert ringing() == [chat.bot]
+    assert chat.status()["problem"]["nights"] == 2
+    [notice] = chat.notices  # once, with nothing of the error in it
+    assert notice["link"] == f"/bots/memory?bot={chat.bot}" and notice["user_id"] == "sam"
+    assert "2 nights" in notice["title"] and "secret" not in str(notice)
+    chat.night("12 05:00", RuntimeError("secret words"))
+    assert len(chat.notices) == 1
     assert chat.night("12 09:00")["days"] == 1
     assert ringing() == []
 
@@ -382,6 +471,113 @@ def test_the_page_edits_mutes_forgets_and_restores(page):
     assert all(e["_type"] == "companion_memory" and e["status"]["on"] for e in chat.events)
 
 
+def test_going_back_to_the_old_wording_brings_its_dates_back_and_keeps_it(page):
+    chat = page.chat
+    mid = chat.keep("The vet is on December 29", when="05 12:00", follow_up=date(2026, 12, 30))
+    chat.tell("10 12:00", "the vet moved to January 6")
+    chat.night("11 03:00", {"revise": [revise(1, "The vet is on January 6", 1, bring_up_after="2027-01-07")]})
+    assert chat.rows()[mid]["follow_up_after"] == date(2027, 1, 7)
+    back = page.client.post(f"{routes.BASE}/{mid}/revert").json()
+    assert (back["what"], back["follow_up_after"], back["user_edited"]) == (
+        "The vet is on December 29", "2026-12-30", True)
+    assert memories.day_told(chat.rows()[mid], ZONE) == date(2026, 11, 5)
+    assert [v["what"] for v in back["old_versions"]] == ["The vet is on December 29", "The vet is on January 6"]
+    never_changed = chat.keep("Something else")
+    assert page.client.post(f"{routes.BASE}/{never_changed}/revert").status_code == 404
+
+
+def test_only_a_forgotten_memory_can_be_deleted_for_good(page):
+    chat = page.chat
+    ids, _, _ = held_day(chat)
+    gone = f"{routes.BASE}/{ids[0]}"
+    assert page.client.delete(gone + "/forever").status_code == 404 and ids[0] in chat.rows()
+    page.client.delete(gone)
+    assert page.client.delete(gone + "/forever", params={"user_id": "kim"}).status_code == 404
+    assert page.client.delete(gone + "/forever").json() == {"id": ids[0], "deleted": True}
+    assert ids[0] not in chat.rows() and chat.events[-1]["deleted"] == [ids[0]]
+    assert chat.status()["problem"]["held"]["revise"] == []
+    assert page.client.post(gone + "/restore").status_code == 404
+
+
+def test_undoing_forget_on_a_muted_memory_keeps_it_muted(page):
+    one = f"{routes.BASE}/{page.chat.keep('A sore subject')}"
+    page.client.patch(one, json={"status": "muted"})
+    page.client.delete(one)
+    back = page.client.post(one + "/restore", params={"muted": True}).json()
+    assert back["status"] == "muted" and back["user_edited"] is False
+
+
+def test_what_is_said_while_memory_is_off_is_never_read_later(chat):
+    chat.tell("10 12:00", "before it went off")
+    chat.switch("10 13:00", False)
+    chat.switch("10 14:00", False)
+    chat.tell("10 15:00", "said in confidence")
+    assert chat.status()["off_since"] and chat.status()["waiting"] == {"messages": 1, "from_you": 1}
+    chat.switch("11 09:00", True)
+    chat.tell("11 12:00", "on again")
+    chat.night("12 03:00")
+    assert chat.status()["off_since"] is None
+    said = " ".join(chat.asked)
+    assert "before it went off" in said and "on again" in said and "confidence" not in said
+
+
+def test_the_switch_turns_memory_on_and_off_and_leaves_the_companion_style_alone(page, monkeypatch):
+    from llm_bawt.service.routes import settings
+
+    chat = page.chat
+    store, patched = RuntimeSettingsStore(chat.config), []
+    monkeypatch.setattr(settings, "upsert_runtime_setting",
+                        lambda r: (store.set_value(r.scope_type, r.scope_id, r.key, r.value),
+                                   settings._memory_switched(chat.service, [(r.scope_type, r.scope_id, r.key)])))
+
+    async def patch(slug, request, *_):
+        patched.append((slug, request.model_dump(exclude_unset=True)))
+    monkeypatch.setattr(settings, "patch_bot_profile", patch)
+    chat.at("10 12:00")
+    chat.setting("companion_style", True)
+    off = page.client.put(routes.SWITCH, json={"on": False})
+    assert off.status_code == 200 and off.json()["status"]["on"] is False and off.json()["status"]["off_since"]
+    assert page.client.put(routes.SWITCH, json={"on": True}).json()["status"]["on"] is True
+    assert patched == [] and store.get_value("bot", chat.bot, "companion_style") is True
+    assert page.client.put(routes.SWITCH, json={}).status_code == 422
+    real = BotManager(chat.config).get_bot(chat.bot)
+    monkeypatch.setattr(routes, "_bot", lambda _id: real)
+    monkeypatch.setattr(real, "requires_memory", False)
+    page.client.put(routes.SWITCH, json={"on": True})
+    assert patched == [(chat.bot, {"requires_memory": True})]
+    monkeypatch.setattr(real, "bot_type", "agent")
+    assert page.client.put(routes.SWITCH, json={"on": True}).status_code == 409
+
+
+def test_the_status_says_what_is_waiting_in_mind_and_how_far_the_first_update_is(chat, monkeypatch):
+    kept = chat.keep("Sam has a sister")
+    for day in ("02", "05", "09"):
+        chat.tell(f"{day} 12:00")
+    chat.tell("09 12:01", role="assistant", author="bot")
+    assert chat.status()["waiting"] == {"messages": 4, "from_you": 3} and chat.status()["first_update"] is None
+    monkeypatch.setattr(job, "PER_RUN", 2)
+    chat.night("10 03:00")
+    status = chat.status()
+    assert status["in_mind"] == [kept] and status["first_update"]["days"] == 30
+    assert 1 < status["first_update"]["day"] < 30
+    assert [u["messages_read"] for u in status["updates"]] == [1]
+    chat.night("10 03:15")
+    chat.night("10 03:30")
+    assert chat.status()["first_update"] is None and chat.status()["waiting"]["messages"] == 0
+    # Newest first; the 5th and 9th were read in one run, the 2nd in the one before.
+    runs = [u["run_id"] for u in chat.status()["updates"]]
+    assert len(runs) == 3 and runs[0] == runs[1] != runs[2]
+
+
+def test_older_kinds_are_labelled_as_your_life_or_not_at_all(chat):
+    for kind in ("loss", "open_thread", "milestone"):
+        mid = chat.keep(f"A {kind}")
+        with chat.engine.begin() as conn:
+            conn.execute(text("UPDATE companion_moments SET kind = :k WHERE id = :id"), {"k": kind, "id": mid})
+    assert {m["what"]: m["kind"] for m in chat.rows().values()} == {
+        "A loss": "life", "A open_thread": None, "A milestone": "milestone"}
+
+
 def test_nobody_sees_or_changes_what_a_bot_remembers_about_someone_else(page):
     chat, client, base = page.chat, page.client, routes.BASE
     chat.tell("10 12:00", "I fixed the gate!")
@@ -434,8 +630,7 @@ def test_the_page_refuses_bad_requests(page):
 def test_a_memory_shows_its_messages_and_update_now_reads_up_to_now(page):
     chat = page.chat
     said = chat.tell("10 12:00", "I fixed the gate!")
-    assert page.client.post(routes.UPDATE, json={"accept": "not-refused"}).status_code == 409
-    assert page.client.post(routes.UPDATE, json={}).json() == {"bot_id": chat.bot, "started": True}
+    assert page.client.post(routes.UPDATE).json()["started"] is True
     [task] = page.submitted
     chat.night("10 12:05", {"add": [add("Sam fixed the gate.", 1)]}, **task.payload)
     [mid] = chat.rows()
@@ -443,6 +638,7 @@ def test_a_memory_shows_its_messages_and_update_now_reads_up_to_now(page):
     assert [(m["id"], m["content"]) for m in found] == [(said, "I fixed the gate!")]
     status = page.client.get(routes.BASE).json()["status"]
     assert status["updates"][0]["added"] == [mid] and status["last_saved_at"] and status["problem"] is None
+    assert page.client.post(routes.UPDATE).json()["started"] is False and len(page.submitted) == 1
     chat.setting("companion_memory", False)
     assert page.client.post(routes.UPDATE, json={}).status_code == 409
 

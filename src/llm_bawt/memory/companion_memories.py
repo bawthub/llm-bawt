@@ -6,9 +6,9 @@ person (``user_id``, lower case). The bot writes them in its nightly update
 important ones are always in its prompt, one whose follow-up date has come
 rides the next message, and it searches for the rest.
 
-Nothing here deletes a memory. A retired one (by the bot or the user) leaves
-the bot's head, stays listed and can be restored; a changed one keeps its
-earlier wording in ``old_versions``. Chat history is never touched.
+A retired memory (by the bot or the user) leaves the bot's head, stays listed and
+can be restored; only the user can then delete it for good. A changed one keeps
+its earlier wording in ``old_versions``. Chat history is never touched.
 """
 from __future__ import annotations
 
@@ -36,8 +36,12 @@ FOLLOW_UPS_PER_TURN = 2
 #: A follow-up nobody asked about by then has passed.
 FOLLOW_UP_DAYS = 14
 SOURCE_LIMIT = 50
+#: What a memory is about, as the page labels it. ``memory`` is one without a label.
+KINDS = ("life", "promise", "style", "joke", "milestone")
+#: The kinds releases before the nightly update kept.
+_OLD_KINDS = dict.fromkeys(("life_event", "loss", "joy", "struggle", "disclosure"), "life")
 
-_PANEL = ("id, user_id, what, told_at, significance, follow_up_after, last_mentioned_at, status, origin,"
+_PANEL = ("id, user_id, what, kind, told_at, significance, follow_up_after, last_mentioned_at, status, origin,"
           " user_edited, old_versions, retired_at, retired_by, retired_why,"
           " CASE WHEN jsonb_typeof(source_message_ids) = 'array'"
           " THEN jsonb_array_length(source_message_ids) ELSE 0 END AS source_count")
@@ -100,8 +104,9 @@ def day_told(memory: dict[str, Any], zone: str | None) -> date:
     return memory["told_at"].replace(tzinfo=UTC).astimezone(ZoneInfo(zone or "UTC")).date()
 
 
-def render_kept(memories: list[dict[str, Any]], zone: str | None, budget: int = PROMPT_TOKENS) -> str:
-    """The most important active memories that fit the budget, oldest first; empty for none."""
+def always_in_mind(memories: list[dict[str, Any]], zone: str | None,
+                   budget: int = PROMPT_TOKENS) -> list[tuple[str, str]]:
+    """``(id, line)`` of the most important active memories that fit the budget, oldest first."""
     chosen, used = [], 0
     active = [m for m in memories if m["status"] == "active"]
     for memory in sorted(active, key=lambda m: (m["significance"], m["told_at"]), reverse=True):
@@ -111,9 +116,13 @@ def render_kept(memories: list[dict[str, Any]], zone: str | None, budget: int = 
         if used + cost <= budget:
             used += cost
             chosen.append((memory["told_at"], memory["id"], line))
-    if not chosen:
-        return ""
-    return prompt_text("companion.recall_heading") + "\n" + "\n".join(line for _, _, line in sorted(chosen))
+    return [(memory_id, line) for _, memory_id, line in sorted(chosen)]
+
+
+def render_kept(memories: list[dict[str, Any]], zone: str | None) -> str:
+    """The memories every chat starts with; empty for none."""
+    lines = [line for _, line in always_in_mind(memories, zone)]
+    return "\n".join([prompt_text("companion.recall_heading"), *lines]) if lines else ""
 
 
 def follow_ups(memories: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
@@ -152,15 +161,16 @@ def search(conn, bot_id: str, user_id: str, query: str, *, zone: str | None = No
 # ---------------------------------------------------------------------- write
 
 def insert(conn, bot_id: str, user_id: str, what: str, *, told_at: datetime, importance: int,
-           follow_up_after: date | None, source_message_ids: list[str], origin: str) -> str:
+           follow_up_after: date | None, source_message_ids: list[str], origin: str,
+           kind: str | None = None) -> str:
     memory_id = str(uuid.uuid4())
     conn.execute(text(f"""
         INSERT INTO {TABLE} (bot_id, id, user_id, what, told_at, significance, follow_up_after,
-            source_message_ids, origin)
-        VALUES (:b, :id, :u, :what, :told, :importance, :follow, CAST(:sources AS jsonb), :origin)
+            source_message_ids, origin, kind)
+        VALUES (:b, :id, :u, :what, :told, :importance, :follow, CAST(:sources AS jsonb), :origin, :kind)
     """), {"b": bot_id, "id": memory_id, "u": person_key(user_id), "what": what, "told": told_at,
            "importance": importance, "follow": follow_up_after, "sources": json.dumps(source_message_ids),
-           "origin": origin})
+           "origin": origin, "kind": kind if kind in KINDS else "memory"})
     return memory_id
 
 
@@ -180,24 +190,26 @@ def remember(conn, bot_id: str, user_id: str, what: str, *, follow_up_after: dat
                   follow_up_after=follow_up_after, source_message_ids=source_message_ids, origin="told"), True
 
 
-#: Adds the current wording to ``old_versions``. Binds ``:now``, ``:by`` and ``:update``.
+#: Adds the current wording, and what goes with it, to ``old_versions``. Binds ``:now``, ``:by`` and ``:update``.
 _KEEP_WORDING = ("old_versions = old_versions || jsonb_build_array(jsonb_build_object("
                  "'what', what, 'until', CAST(:now AS text), 'by', CAST(:by AS text),"
-                 " 'update_id', CAST(:update AS text)))")
+                 " 'update_id', CAST(:update AS text), 'told_at', told_at, 'follow_up_after', follow_up_after,"
+                 " 'last_mentioned_at', last_mentioned_at))")
 
 
 def revise(conn, bot_id: str, memory_id: str, what: str, *, told_at: datetime, importance: int,
-           follow_up_after: date | None, source_message_ids: list[str], update_id: str) -> None:
+           follow_up_after: date | None, source_message_ids: list[str], update_id: str,
+           kind: str | None = None) -> None:
     """The bot's own change: new wording, with its messages added to the ones it came from."""
     conn.execute(text(f"""
         UPDATE {TABLE} SET {_KEEP_WORDING}, what = :what, told_at = :told, significance = :importance,
-            follow_up_after = :follow, last_mentioned_at = NULL, updated_at = :now,
+            follow_up_after = :follow, last_mentioned_at = NULL, updated_at = :now, kind = COALESCE(:kind, kind),
             source_message_ids = CASE WHEN jsonb_typeof(source_message_ids) = 'array'
                 THEN source_message_ids ELSE '[]'::jsonb END || CAST(:sources AS jsonb)
         WHERE bot_id = :b AND id = :id
     """), {"b": bot_id, "id": memory_id, "what": what, "told": told_at, "importance": importance,
            "follow": follow_up_after, "sources": json.dumps(source_message_ids), "now": utc_now(),
-           "by": "bot", "update": update_id})
+           "by": "bot", "update": update_id, "kind": kind if kind in KINDS else None})
 
 
 def retire(conn, bot_id: str, user_id: str, memory_id: str, *, by: str,
@@ -208,10 +220,11 @@ def retire(conn, bot_id: str, user_id: str, memory_id: str, *, by: str,
                     "status <> 'retired'", by=by, why=why)
 
 
-def restore(conn, bot_id: str, user_id: str, memory_id: str) -> dict[str, Any] | None:
-    """Bring a retired memory back. One the bot had retired is now the user's call, so it is locked."""
+def restore(conn, bot_id: str, user_id: str, memory_id: str, *, muted: bool = False) -> dict[str, Any] | None:
+    """Bring a retired memory back, ``muted`` if it was. One the bot had retired is now the
+    user's call, so it is locked."""
     return _changed(conn, bot_id, user_id, memory_id,
-                    "status = 'active', user_edited = user_edited OR retired_by = 'bot',"
+                    f"status = '{'muted' if muted else 'active'}', user_edited = user_edited OR retired_by = 'bot',"
                     " retired_at = NULL, retired_by = NULL, retired_why = NULL", "status = 'retired'")
 
 
@@ -228,6 +241,29 @@ def edit(conn, bot_id: str, user_id: str, memory_id: str, *, what: str | None = 
     return _changed(conn, bot_id, user_id, memory_id, ", ".join(sets), "status <> 'retired'", **params)
 
 
+def revert(conn, bot_id: str, user_id: str, memory_id: str) -> dict[str, Any] | None:
+    """Go back to the wording before the last change, with the dates it had. The user's say, so it is locked."""
+    old = conn.execute(text(f"SELECT old_versions -> -1 FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND id = :id"
+                            " AND status <> 'retired' FOR UPDATE"),
+                       {"b": bot_id, "u": person_key(user_id), "id": memory_id}).scalar()
+    if not old:
+        return None
+    sets = [_KEEP_WORDING, "what = :what", "user_edited = TRUE"]
+    params: dict[str, Any] = {"what": old["what"], "by": "user", "update": None}
+    if old.get("told_at"):  # wordings kept before TASK-4090 have no dates of their own
+        sets += ["told_at = CAST(:told AS timestamp)", "follow_up_after = CAST(:follow AS date)",
+                 "last_mentioned_at = CAST(:mentioned AS timestamp)"]
+        params.update(told=old["told_at"], follow=old["follow_up_after"], mentioned=old["last_mentioned_at"])
+    return _changed(conn, bot_id, user_id, memory_id, ", ".join(sets), "status <> 'retired'", **params)
+
+
+def delete(conn, bot_id: str, user_id: str, memory_id: str) -> bool:
+    """Delete a memory for good. Only one already forgotten; False when there is no such one."""
+    return conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND id = :id"
+                             " AND status = 'retired'"),
+                        {"b": bot_id, "u": person_key(user_id), "id": memory_id}).rowcount == 1
+
+
 def _changed(conn, bot_id: str, user_id: str, memory_id: str, sets: str, where: str,
              **params: Any) -> dict[str, Any] | None:
     """Change one of this person's memories; None when they have no such memory to change."""
@@ -235,14 +271,19 @@ def _changed(conn, bot_id: str, user_id: str, memory_id: str, sets: str, where: 
         f"UPDATE {TABLE} SET {sets}, updated_at = :now WHERE bot_id = :b AND user_id = :u AND id = :id AND {where}"
         f" RETURNING {_PANEL}"), {"b": bot_id, "u": person_key(user_id), "id": memory_id, "now": utc_now(),
                                     **params}).mappings().first()
-    return dict(row) if row else None
+    return _labelled(row) if row else None
 
 
 # ----------------------------------------------------------------------- page
 
+def _labelled(row: Any) -> dict[str, Any]:
+    kind = _OLD_KINDS.get(row["kind"], row["kind"])
+    return {**row, "kind": kind if kind in KINDS else None}
+
+
 def for_page(conn, bot_id: str, user_id: str, ids: list[str] | None = None) -> list[dict[str, Any]]:
     """The bot's memories of this person, newest first, retired ones included; or only ``ids``."""
-    return [dict(r) for r in conn.execute(text(
+    return [_labelled(r) for r in conn.execute(text(
         f"SELECT {_PANEL} FROM {TABLE} WHERE bot_id = :b AND user_id = :u"
         " AND (CAST(:ids AS text[]) IS NULL OR id = ANY(:ids)) ORDER BY told_at DESC, id"),
         {"b": bot_id, "u": person_key(user_id), "ids": ids}).mappings()]

@@ -1,8 +1,9 @@
 """The Memories page: what a bot remembers, how its updates went, and the user's changes.
 
-Edit, mute ("don't bring this up"), forget, restore, see the messages one came
-from, or have the bot update now. Forgetting retires a memory; nothing here
-deletes one, or any chat history. Paths sit under ``/v1/memory`` so BawtHub's
+Switch memory on or off, edit, mute ("don't bring this up"), forget, restore, go
+back to an earlier wording, see the messages one came from, have the bot update
+now, or decide an update on hold. Forgetting retires a memory; only one already
+forgotten can be deleted for good. No chat history is ever touched. Paths sit under ``/v1/memory`` so BawtHub's
 voice proxy admits them for operators only; mutations take the same
 service-token switch as other memory writes.
 
@@ -17,6 +18,7 @@ Every change is also sent to that person's open windows as a
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -24,6 +26,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from ...memory import companion_memories as memories
+from ...memory import memory_pauses
+from ...memory import memory_update as updates
 from ..dependencies import get_service
 from ..jobs import memory_update as job
 from .service_auth import read_body, require_mutation_service_token
@@ -35,6 +39,7 @@ _USER = Query(..., min_length=1, max_length=128, pattern=r"\S", description="Who
 _ID = r"^[A-Za-z0-9-]{1,36}$"
 BASE = "/v1/memory/companion/moments"
 UPDATE = "/v1/memory/companion/update"
+SWITCH = "/v1/memory/companion/switch"
 
 
 class MomentPatch(BaseModel):
@@ -58,9 +63,8 @@ class MomentPatch(BaseModel):
         return self
 
 
-class UpdateNow(BaseModel):
-    #: Go ahead with this one update, refused for changing too much.
-    accept: str | None = Field(default=None, pattern=_ID)
+class Switch(BaseModel):
+    on: bool
 
 
 def _engine():
@@ -134,27 +138,88 @@ def forget_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER) -> d
 
 
 @router.post(BASE + "/{moment_id}/restore", tags=["Memory"], dependencies=_MUTATION)
-def restore_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
-    return _change(bot_id, user_id, moment_id, memories.restore)
+def restore_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER,
+                   muted: bool = Query(False, description="Bring it back muted")) -> dict[str, Any]:
+    return _change(bot_id, user_id, moment_id,
+                   lambda conn, bot, user, mid: memories.restore(conn, bot, user, mid, muted=muted))
+
+
+@router.post(BASE + "/{moment_id}/revert", tags=["Memory"], dependencies=_MUTATION)
+def revert_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
+    """Use the wording from before its last change."""
+    return _change(bot_id, user_id, moment_id, memories.revert)
+
+
+@router.delete(BASE + "/{moment_id}/forever", tags=["Memory"], dependencies=_MUTATION)
+def delete_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
+    """Delete a forgotten memory for good."""
+    moment_id = _known_id(moment_id)
+    with _engine().begin() as conn:
+        gone = memories.delete(conn, bot_id, user_id, moment_id)
+        if gone:
+            updates.drop_from_held(conn, bot_id, user_id, moment_id)
+    if not gone:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    job.publish(get_service(), _bot(bot_id), user_id, [], deleted=[moment_id])
+    return {"id": moment_id, "deleted": True}
 
 
 @router.post(UPDATE, tags=["Memory"], status_code=202, dependencies=_MUTATION)
-async def update_now(request: Request, bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
+def update_now(bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
     """Have the bot go over everything this person and it said until now.
 
-    Progress arrives as ``companion_memory`` events.
+    Progress arrives as ``companion_memory`` events. ``started`` is false while
+    one runs, or when they have said nothing since the last.
     """
     from ..tasks import create_memory_update_task
 
-    body = await read_body(request, UpdateNow)
-    status = await run_in_threadpool(lambda: job.status(get_service(), _bot(bot_id), user_id))
+    status = job.status(get_service(), _bot(bot_id), user_id)
     if not status["on"]:
         raise HTTPException(status_code=409, detail="Memory is off for this bot.")
     if not status["can_update"]:
         raise HTTPException(status_code=409, detail=status["cannot_update_reason"])
-    if body.accept and not any(u["id"] == body.accept and u["status"] == "refused" for u in status["updates"]):
-        raise HTTPException(status_code=409, detail="That update isn't waiting for your go-ahead.")
-    if not status["updating"]:
-        get_service().submit_task(create_memory_update_task(
-            bot_id, user_id, person=user_id, now_too=True, accept=body.accept))
-    return {"bot_id": bot_id, "started": not status["updating"]}
+    start = not status["updating"] and (status["waiting"]["from_you"] > 0 or status["problem"] is not None)
+    if start:
+        get_service().submit_task(create_memory_update_task(bot_id, user_id, person=user_id, now_too=True))
+    return {"bot_id": bot_id, "started": start, "status": status}
+
+
+@router.post(UPDATE + "/{update_id}/{decision}", tags=["Memory"], dependencies=_MUTATION)
+def decide_update(update_id: str, decision: Literal["apply", "discard"], bot_id: str = _BOT,
+                  user_id: str = _USER) -> dict[str, Any]:
+    """Make exactly the changes an update on hold showed, or none of them."""
+    bot = _bot(bot_id)
+    with _engine().begin() as conn:
+        changes = updates.decide(conn, bot_id, user_id, update_id, go_ahead=decision == "apply", now=time.time())
+        changed = memories.for_page(conn, bot_id, user_id, changes.ids) if changes else []
+    if changes is None:
+        raise HTTPException(status_code=409, detail="This update is no longer on hold.")
+    job.publish(get_service(), bot, user_id, changed)
+    return {"bot_id": bot_id, "status": job.status(get_service(), bot, user_id),
+            "moments": [job.for_json(m) for m in changed]}
+
+
+@router.put(SWITCH, tags=["Memory"], dependencies=_MUTATION)
+async def switch_memory(request: Request, bot_id: str = _BOT, user_id: str = _USER) -> dict[str, Any]:
+    """Turn this chat bot's memory on or off, for everyone who talks with it.
+
+    What is said while it is off is never read later.
+    """
+    from ..schemas import BotProfilePatchRequest, RuntimeSettingUpsertRequest
+    from .settings import patch_bot_profile, upsert_runtime_setting
+
+    body = await read_body(request, Switch)
+    bot = await run_in_threadpool(_bot, bot_id)
+    if bot.bot_type != "chat":
+        raise HTTPException(status_code=409, detail="Only chat bots keep memories.")
+    await run_in_threadpool(upsert_runtime_setting, RuntimeSettingUpsertRequest(
+        scope_type="bot", scope_id=bot.slug, key=memory_pauses.SETTING, value=body.on))
+    if body.on and not bot.requires_memory:
+        await patch_bot_profile(bot.slug, BotProfilePatchRequest(requires_memory=True), request, user_id)
+
+    def shown() -> dict[str, Any]:
+        bot = _bot(bot_id)
+        job.publish(get_service(), bot, user_id, [])
+        return job.status(get_service(), bot, user_id)
+
+    return {"bot_id": bot_id, "status": await run_in_threadpool(shown)}

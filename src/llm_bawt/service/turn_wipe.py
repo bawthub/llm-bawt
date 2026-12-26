@@ -180,6 +180,13 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
         "(jsonb_typeof(source_message_ids) = 'array' AND source_message_ids ?| CAST(:ids AS text[])) "
         "OR source_summary_id = ANY(:sids)) RETURNING id"),
         {"bots": bots, "ids": ids, "sids": summary_ids or [""]}).fetchall() if _has(conn, "companion_moments") else []
+    if _has(conn, "companion_memory_updates"):
+        # Changes on hold are read again rather than applied without what they came from.
+        conn.execute(text(
+            "UPDATE companion_memory_updates SET held = NULL WHERE bot_id = ANY(:bots) AND held IS NOT NULL AND EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements((held->'revise') || (held->'drop') || (held->'add')) c"
+            " WHERE c->'sources' ?| CAST(:ids AS text[]) OR c->>'id' = ANY(:moments))"),
+            {"bots": bots, "ids": ids, "moments": [str(r.id) for r in moments]})
     dreams = wipe_for_messages(conn, bots, ids) if _has(conn, "bot_dreams") else 0
     digests = 0
     # companion_digests exists only if v0.1.222 or older ran again after 0023.

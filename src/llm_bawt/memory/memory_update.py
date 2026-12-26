@@ -7,8 +7,9 @@ memories it touched. The next stretch starts where the last finished one ended,
 so a night the computer was off, or one that failed, is simply still due.
 
 The model proposes; :func:`apply` decides. It never touches a memory the user
-edited or muted, or one newer than the messages being read, and it applies
-nothing at all when one day would change too much (:func:`most_changes`).
+edited or muted, or one newer than the messages being read. When one day would
+change too much (:func:`most_changes`) it applies nothing and keeps the changes
+on hold, for the user to apply exactly those or discard them (:func:`decide`).
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from sqlalchemy import text
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import companion_memories as memories
+from . import memory_pauses
 from .dreams import SAID_BY_USER
 from .read_scope import not_private_session, owner_sql
 from .summarization import _extract_json_object
@@ -77,6 +79,10 @@ class Stretch:
         return self.from_ts == 0
 
     @property
+    def messages(self) -> int:
+        return sum(1 for message_id, _, _ in self.lines if message_id)
+
+    @property
     def ends(self) -> datetime:
         return datetime.fromtimestamp(self.through_ts, tz=UTC).replace(tzinfo=None)
 
@@ -99,14 +105,17 @@ class Claim:
 
 @dataclass
 class Changes:
+    """The ids of the memories an update added, changed or let go."""
+
     added: list[str] = field(default_factory=list)
     revised: list[str] = field(default_factory=list)
     retired: list[str] = field(default_factory=list)
     #: Why nothing was applied.
     refused: str = ""
 
-    def __bool__(self) -> bool:
-        return bool(self.added or self.revised or self.retired)
+    @property
+    def ids(self) -> list[str]:
+        return [*self.added, *self.revised, *self.retired]
 
 
 # --------------------------------------------------------------- what to read
@@ -141,7 +150,11 @@ def read_through(conn, bot_id: str, user_id: str) -> float | None:
 
 def _in_scope() -> str:
     return (f"m.bot_id = :partition AND {owner_sql('m.session_id', bot='b', user='u')}"
-            " AND COALESCE(m.recalled_history, FALSE) = FALSE AND m.timestamp > :after AND m.timestamp <= :until")
+            " AND COALESCE(m.recalled_history, FALSE) = FALSE AND m.timestamp > :after AND m.timestamp <= :until"
+            f" AND {memory_pauses.not_paused('m.timestamp')}")
+
+
+_READ = f"(({SAID_BY_USER}) OR m.role = 'assistant')"
 
 
 def next_said(conn, bot_id: str, user_id: str, after: float, until: float) -> float | None:
@@ -179,7 +192,7 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
     end = min(end, until)
     rows = conn.execute(text(
         f"SELECT m.id, m.role, m.content, m.timestamp AS at FROM messages m WHERE {_in_scope()}"
-        f" AND (({SAID_BY_USER}) OR m.role = 'assistant') ORDER BY m.timestamp, m.id"),
+        f" AND {_READ} ORDER BY m.timestamp, m.id"),
         {"b": bot_id, "u": user_id, "partition": sanitize_table_name(bot_id), "after": after, "until": end}).all()
     lines, size = [], 0
     for n, row in enumerate(rows):
@@ -223,24 +236,26 @@ _CLAIMABLE = """((u.status = 'claimed' AND u.lease_expires_at <= :now)
                  OR (u.status IN ('waiting', 'refused') AND (:force OR u.retry_at <= :now)))"""
 
 
-def claim(conn, bot_id: str, user_id: str, stretch: Stretch, *, now: float, force: bool = False) -> Claim | None:
+def claim(conn, bot_id: str, user_id: str, stretch: Stretch, *, now: float, force: bool = False,
+          run_id: str | None = None) -> Claim | None:
     """Take the stretch, or None while another worker has it or its next try isn't due.
 
     ``force`` is the user asking now: a waiting retry doesn't hold them back.
+    Reading a day again drops what it had on hold.
     """
     token = str(uuid.uuid4())
     row = conn.execute(text(f"""
         INSERT INTO {TABLE} AS u (id, bot_id, user_id, from_ts, through_ts, day, status, claim_token,
-            lease_expires_at, attempts, tried_at)
-        VALUES (:id, :b, :u, :from, :through, :day, 'claimed', :token, :lease, 1, :now)
+            lease_expires_at, attempts, tried_at, run_id)
+        VALUES (:id, :b, :u, :from, :through, :day, 'claimed', :token, :lease, 1, :now, :run)
         ON CONFLICT (bot_id, user_id, from_ts) DO UPDATE SET status = 'claimed', claim_token = :token,
             lease_expires_at = :lease, attempts = u.attempts + 1, tried_at = :now, retry_at = NULL,
-            through_ts = :through, day = :day
+            through_ts = :through, day = :day, run_id = :run, held = NULL
         WHERE {_CLAIMABLE}
         RETURNING id, attempts
     """), {"id": str(uuid.uuid4()), "b": bot_id, "u": user_id, "from": stretch.from_ts,
            "through": stretch.through_ts, "day": stretch.day, "token": token, "lease": now + LEASE_SECONDS,
-           "now": now, "force": force}).first()
+           "now": now, "force": force, "run": run_id}).first()
     return Claim(row.id, token, bot_id, user_id, stretch, row.attempts) if row else None
 
 
@@ -251,15 +266,14 @@ def give_up(conn, held: Claim, error: str, *, now: float) -> None:
 
 
 def _release(conn, held: Claim, status: str, error: str, *, now: float, retry_at: float,
-             changes: Changes | None = None) -> None:
-    changes = changes or Changes()
+             plan: dict[str, Any] | None = None) -> None:
     conn.execute(text(f"""
         UPDATE {TABLE} SET status = :status, last_error = :error, retry_at = :retry, claim_token = NULL,
             lease_expires_at = NULL, failing_since = COALESCE(failing_since, :now),
-            revised = CAST(:revised AS jsonb), retired = CAST(:retired AS jsonb)
+            messages_read = :read, held = CAST(:held AS jsonb)
         WHERE id = :id AND status = 'claimed' AND claim_token = :token
     """), {"id": held.id, "token": held.token, "status": status, "error": error[:500], "retry": retry_at,
-           "now": now, "revised": json.dumps(changes.revised), "retired": json.dumps(changes.retired)})
+           "now": now, "read": held.stretch.messages, "held": json.dumps(plan) if plan else None})
 
 
 # --------------------------------------------------------- ask and read a reply
@@ -343,20 +357,61 @@ def most_changes(kept: int) -> int:
 # ---------------------------------------------------------------------- apply
 
 def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list[dict[str, Any]], *,
-          now: float, next_try: float, accept: str | None = None) -> Changes | None:
+          now: float, next_try: float) -> Changes | None:
     """Make the reply's changes and finish the stretch, all in the caller's transaction.
 
     ``known`` is what the bot was shown, in order. A memory changed since then
     is left alone. None when the claim was lost meanwhile. A refused day changes
-    no memory, says what it would have touched, and is read again at ``next_try``;
-    ``accept`` is the id of the refused update the user has seen and wants anyway.
+    no memory: its changes are kept on hold for :func:`decide`, and it is read
+    again at ``next_try``.
     """
     stretch = held.stretch
     if conn.execute(text(f"SELECT 1 FROM {TABLE} WHERE id = :id AND status = 'claimed' AND claim_token = :token"
                          " FOR UPDATE"), {"id": held.id, "token": held.token}).first() is None:
         return None
     current = {m["id"]: m for m in memories.kept(conn, held.bot_id, held.user_id, lock=True)}
+    plan = _plan(stretch, reply, known, current)
 
+    earlier = _changed_that_day(conn, held)
+    touched, of = len(plan["revise"]) + len(plan["drop"]), len(current) + len(earlier["retired"])
+    allowed, before = most_changes(of), len(earlier["revised"]) + len(earlier["retired"])
+    if touched and touched + before > allowed:
+        changes = Changes(refused=f"It would have changed or retired {touched + before} of {of} memories in one day,"
+                                  f" more than the {allowed} allowed, so nothing was applied.")
+        _release(conn, held, "refused", changes.refused, now=now, retry_at=next_try,
+                 plan={**plan, "touched": touched + before, "of": of})
+        return changes
+
+    changes = _carry_out(conn, held.id, held.bot_id, held.user_id, plan, current)
+    if stretch.is_first and stretch.lines:
+        conn.execute(text(f"DELETE FROM {DIGESTS} WHERE bot_id = :b AND user_id = :u"),
+                     {"b": held.bot_id, "u": memories.person_key(held.user_id)})
+    _finish(conn, held.id, changes, now=now, messages_read=stretch.messages)
+    return changes
+
+
+def decide(conn, bot_id: str, user_id: str, update_id: str, *, go_ahead: bool, now: float) -> Changes | None:
+    """The user's word on an update on hold: make exactly the changes they saw, or none.
+
+    Either way its day is done. A memory changed since is left alone. None when
+    nothing of theirs is on hold under that id.
+    """
+    row = conn.execute(text(f"SELECT user_id, held, messages_read FROM {TABLE} WHERE id = :id AND bot_id = :b"
+                            " AND lower(user_id) = :u AND status = 'refused' AND held IS NOT NULL FOR UPDATE"),
+                       {"id": update_id, "b": bot_id, "u": memories.person_key(user_id)}).first()
+    if row is None:
+        return None
+    changes = Changes()
+    if go_ahead:
+        current = {m["id"]: m for m in memories.kept(conn, bot_id, row.user_id, lock=True)}
+        changes = _carry_out(conn, update_id, bot_id, row.user_id, row.held, current)
+    _finish(conn, update_id, changes, now=now, messages_read=row.messages_read, discarded=not go_ahead)
+    return changes
+
+
+def _plan(stretch: Stretch, reply: dict[str, list[dict[str, Any]]], known: list[dict[str, Any]],
+          current: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The reply's usable changes, spelled out so they can wait for the user (JSON)."""
     def pick(item: dict[str, Any]) -> dict[str, Any] | None:
         n = _number(item.get("memory"))
         seen = known[n - 1] if n and 1 <= n <= len(known) else None
@@ -365,65 +420,93 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
             return None
         return now_held
 
-    revisions: dict[str, tuple[dict[str, Any], str, set[int], dict[str, Any]]] = {}
-    drops: dict[str, str | None] = {}
+    def worded(item: dict[str, Any], importance: int) -> dict[str, Any] | None:
+        what, cited = _tidy(item.get("text")), _cited(item.get("from"), stretch)
+        if not what or not cited:  # nothing said, nothing kept
+            return None
+        due = _day(item.get("bring_up_after"), stretch)
+        kind = item.get("kind")
+        return {"what": what, "importance": _importance(item.get("importance"), importance),
+                "follow_up_after": due and due.isoformat(), "sources": _message_ids(cited, stretch),
+                "kind": kind if kind in memories.KINDS else None}
+
+    revise: dict[str, dict[str, Any]] = {}
+    drop: dict[str, dict[str, Any]] = {}
     # What older releases kept only adds: it can't be newer than a memory.
     for item in [] if stretch.is_first else reply["revise"]:
-        memory, what, cited = pick(item), _tidy(item.get("text")), _cited(item.get("from"), stretch)
-        if memory and what and cited and what != memory["what"]:
-            revisions.setdefault(memory["id"], (memory, what, cited, item))
+        memory = pick(item)
+        new = memory and worded(item, memory["significance"])
+        if new and new["what"] != memory["what"]:
+            revise.setdefault(memory["id"], {"id": memory["id"], "before": memory["what"], **new})
     for item in [] if stretch.is_first else reply["drop"]:
         memory = pick(item)
-        if memory and memory["id"] not in revisions:
-            drops.setdefault(memory["id"], _tidy(item.get("why")) or None)
+        if memory and memory["id"] not in revise:
+            drop.setdefault(memory["id"], {"id": memory["id"], "before": memory["what"],
+                                           "why": _tidy(item.get("why")) or None})
+    return {"told_at": stretch.told_at.isoformat(), "revise": list(revise.values()), "drop": list(drop.values()),
+            "add": [new for item in reply["add"] if (new := worded(item, 5))]}
 
-    earlier = _changed_that_day(conn, held)
-    touched, allowed = len(revisions) + len(drops), most_changes(len(current) + len(earlier["retired"]))
-    before = len(earlier["revised"]) + len(earlier["retired"])
-    if touched and touched + before > allowed and held.id != accept:
-        changes = Changes(revised=list(revisions), retired=list(drops), refused=(
-            f"It would have changed or retired {touched + before} of {len(current) + len(earlier['retired'])}"
-            f" memories in one day, more than the {allowed} allowed, so nothing was applied."))
-        _release(conn, held, "refused", changes.refused, now=now, retry_at=next_try, changes=changes)
-        return changes
+
+def _carry_out(conn, update_id: str, bot_id: str, user_id: str, plan: dict[str, Any],
+               current: dict[str, dict[str, Any]]) -> Changes:
+    """Make a plan's changes to the ``current`` memories that still read as they did when it was made."""
+    told_at = datetime.fromisoformat(plan["told_at"])
+
+    def untouched(change: dict[str, Any]) -> bool:
+        memory = current.get(change["id"])
+        return (memory is not None and memory["what"] == change["before"] and memory["status"] == "active"
+                and not memory["user_edited"])
+
+    def saved_as(change: dict[str, Any]) -> dict[str, Any]:
+        due = change["follow_up_after"]
+        return {"told_at": told_at, "importance": change["importance"], "kind": change["kind"],
+                "follow_up_after": due and date.fromisoformat(due), "source_message_ids": change["sources"]}
 
     changes = Changes()
-    for memory, what, cited, item in revisions.values():
-        memories.revise(conn, held.bot_id, memory["id"], what, told_at=stretch.told_at,
-                        importance=_importance(item.get("importance"), memory["significance"]),
-                        follow_up_after=_day(item.get("bring_up_after"), stretch),
-                        source_message_ids=_message_ids(cited, stretch), update_id=held.id)
-        changes.revised.append(memory["id"])
-    for memory_id, why in drops.items():
-        memories.retire(conn, held.bot_id, held.user_id, memory_id, by="bot", why=why)
-        changes.retired.append(memory_id)
+    revisions = [c for c in plan["revise"] if untouched(c)]
+    for change in revisions:
+        memories.revise(conn, bot_id, change["id"], change["what"], update_id=update_id, **saved_as(change))
+        changes.revised.append(change["id"])
+    for change in filter(untouched, plan["drop"]):
+        memories.retire(conn, bot_id, user_id, change["id"], by="bot", why=change["why"])
+        changes.retired.append(change["id"])
 
-    taken = [m["what"] for m in current.values() if m["id"] not in revisions]
-    taken += _taken_back(conn, held)
-    said_now = [(what, cited) for _, what, cited, _ in revisions.values()]
-    for item in reply["add"]:
-        what, cited = _tidy(item.get("text")), _cited(item.get("from"), stretch)
-        # Nothing said, nothing kept; and a changed fact is one memory, not a revised one and a new one.
-        if not what or not cited or any(memories.alike(what, t) >= ALREADY_KEPT for t in taken) or any(
-                memories.alike(what, t) >= (SAME_FROM_SAME_MESSAGE if cited & c else SAME) for t, c in said_now):
+    taken = [m["what"] for m in current.values() if m["id"] not in changes.revised]
+    taken += _taken_back(conn, bot_id, user_id)
+    for new in plan["add"]:
+        # A changed fact is one memory, not a revised one and a new one.
+        if any(memories.alike(new["what"], t) >= ALREADY_KEPT for t in taken) or any(
+                memories.alike(new["what"], c["what"])
+                >= (SAME_FROM_SAME_MESSAGE if set(new["sources"]) & set(c["sources"]) else SAME) for c in revisions):
             continue
-        changes.added.append(memories.insert(
-            conn, held.bot_id, held.user_id, what, told_at=stretch.told_at,
-            importance=_importance(item.get("importance"), 5),
-            follow_up_after=_day(item.get("bring_up_after"), stretch),
-            source_message_ids=_message_ids(cited, stretch), origin="nightly"))
-        taken.append(what)
-    if stretch.is_first and stretch.lines:
-        conn.execute(text(f"DELETE FROM {DIGESTS} WHERE bot_id = :b AND user_id = :u"),
-                     {"b": held.bot_id, "u": memories.person_key(held.user_id)})
+        changes.added.append(memories.insert(conn, bot_id, user_id, new["what"], origin="nightly", **saved_as(new)))
+        taken.append(new["what"])
+    return changes
+
+
+def _finish(conn, update_id: str, changes: Changes, *, now: float, messages_read: int | None,
+            discarded: bool = False) -> None:
     conn.execute(text(f"""
         UPDATE {TABLE} SET status = 'done', claim_token = NULL, lease_expires_at = NULL, retry_at = NULL,
             failing_since = NULL, last_error = NULL, finished_at = :now, added = CAST(:added AS jsonb),
-            revised = CAST(:revised AS jsonb), retired = CAST(:retired AS jsonb)
+            revised = CAST(:revised AS jsonb), retired = CAST(:retired AS jsonb), held = NULL,
+            messages_read = :read, discarded = :discarded
         WHERE id = :id
-    """), {"id": held.id, "now": now, "added": json.dumps(changes.added),
-           "revised": json.dumps(changes.revised), "retired": json.dumps(changes.retired)})
-    return changes
+    """), {"id": update_id, "now": now, "added": json.dumps(changes.added), "read": messages_read,
+           "revised": json.dumps(changes.revised), "retired": json.dumps(changes.retired),
+           "discarded": discarded})
+
+
+def drop_from_held(conn, bot_id: str, user_id: str, memory_id: str) -> None:
+    """A memory deleted for good leaves no wording behind in an update on hold."""
+    for row in conn.execute(text(f"SELECT id, held FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u"
+                                 " AND held IS NOT NULL FOR UPDATE"),
+                            {"b": bot_id, "u": memories.person_key(user_id)}).all():
+        left = {k: [c for c in v if c.get("id") != memory_id] if k in ("revise", "drop") else v
+                for k, v in row.held.items()}
+        if left != row.held:
+            conn.execute(text(f"UPDATE {TABLE} SET held = CAST(:held AS jsonb) WHERE id = :id"),
+                         {"id": row.id, "held": json.dumps(left)})
 
 
 def _message_ids(cited: set[int], stretch: Stretch) -> list[str]:
@@ -441,25 +524,49 @@ def _changed_that_day(conn, held: Claim) -> dict[str, set[str]]:
     return out
 
 
-def _taken_back(conn, held: Claim) -> list[str]:
+def _taken_back(conn, bot_id: str, user_id: str) -> list[str]:
     """What the user had the bot forget or corrected, in every wording it had. It isn't written down again."""
     rows = conn.execute(text(
         f"SELECT what, old_versions FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u"
         " AND (user_edited OR (status = 'retired' AND retired_by = 'user'))"),
-        {"b": held.bot_id, "u": memories.person_key(held.user_id)})
+        {"b": bot_id, "u": memories.person_key(user_id)})
     return [said for row in rows for said in (row.what, *(old["what"] for old in row.old_versions))]
 
 
 # --------------------------------------------------------------------- status
 
-def recent(conn, bot_id: str, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
+def recent(conn, bot_id: str, user_id: str, limit: int = 60) -> list[dict[str, Any]]:
     """This person's newest updates for the Memories page: what each changed, or why it didn't."""
     return [dict(r) for r in conn.execute(text(
         f"SELECT id, user_id, day, status, attempts, tried_at, retry_at, failing_since, last_error,"
-        f" added, revised, retired, finished_at FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u AND NOT"
+        f" added, revised, retired, finished_at, run_id, messages_read, held, discarded"
+        f" FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u AND NOT"
         "  (status = 'done' AND from_ts = 0 AND added = '[]'::jsonb)"
         " ORDER BY tried_at DESC, from_ts DESC LIMIT :n"),
         {"b": bot_id, "u": memories.person_key(user_id), "n": limit}).mappings()]
+
+
+def waiting(conn, bot_id: str, user_id: str, *, now: float) -> dict[str, int]:
+    """What the next update has to read: every message, and how many of them the person sent."""
+    after = read_through(conn, bot_id, user_id)
+    row = conn.execute(text(
+        f"SELECT count(*) AS messages, count(*) FILTER (WHERE {SAID_BY_USER}) AS from_you"
+        f" FROM messages m WHERE {_in_scope()} AND {_READ}"),
+        {"b": bot_id, "u": user_id, "partition": sanitize_table_name(bot_id), "until": now,
+         "after": after if after is not None else now - FIRST_DAYS * DAY_SECONDS}).one()
+    return {"messages": row.messages, "from_you": row.from_you}
+
+
+def first_progress(conn, bot_id: str, user_id: str) -> dict[str, int] | None:
+    """Which day of the first :data:`FIRST_DAYS` is next, while the first update isn't through them."""
+    start = conn.execute(text(f"SELECT through_ts FROM {TABLE} WHERE bot_id = :b AND user_id = :u"
+                              " AND from_ts = 0"), {"b": bot_id, "u": user_id}).scalar()
+    if start is None:
+        return None
+    read = read_through(conn, bot_id, user_id)
+    ahead = next_said(conn, bot_id, user_id, read if read is not None else start, start + FIRST_DAYS * DAY_SECONDS)
+    return None if ahead is None else {"day": min(int((ahead - start) // DAY_SECONDS) + 1, FIRST_DAYS),
+                                       "days": FIRST_DAYS}
 
 
 def last_saved(conn, bot_id: str, user_id: str) -> float | None:
@@ -470,6 +577,24 @@ def last_saved(conn, bot_id: str, user_id: str) -> float | None:
                 AND NOT (added = '[]'::jsonb AND revised = '[]'::jsonb AND retired = '[]'::jsonb)),
             (SELECT EXTRACT(EPOCH FROM max(created_at)) FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u))
     """), {"b": bot_id, "u": memories.person_key(user_id)}).scalar()
+
+
+def nights_failed(update: dict[str, Any]) -> int:
+    """How many nights running an unfinished update has failed; 2 as soon as :func:`failing` counts it."""
+    lasted = float(update["tried_at"]) - float(update["failing_since"] or update["tried_at"])
+    return 1 + int((lasted + DAY_SECONDS - TWO_NIGHTS_SECONDS) // DAY_SECONDS)
+
+
+def take_alert(conn, update_id: str, *, now: float) -> str | None:
+    """Mark that the user is being told about two failed nights. Its status, or None when that isn't due."""
+    return conn.execute(text(
+        f"UPDATE {TABLE} SET alerted_at = :now WHERE id = :id AND alerted_at IS NULL"
+        " AND status IN ('waiting', 'refused') AND tried_at - failing_since >= :nights RETURNING status"),
+        {"id": update_id, "now": now, "nights": TWO_NIGHTS_SECONDS}).scalar()
+
+
+def alert_unsent(conn, update_id: str) -> None:
+    conn.execute(text(f"UPDATE {TABLE} SET alerted_at = NULL WHERE id = :id"), {"id": update_id})
 
 
 def failing(conn, *, now: float) -> list[dict[str, Any]]:

@@ -9,6 +9,7 @@ Below are the memories you already keep about {user}, each with the date it was 
 - Dreams, stories, pretend scenes and role play didn't happen. Usually leave them out. If one matters to the two of you, say in the memory that it was made up.
 - Leave out passing chores and one-off questions. A quiet day leaves nothing, and that's fine.
 - Point each one at the numbers of the messages it came from.
+- kind is "life" for something in their life, "promise" for something you said you'd do, "style" for how they like you to talk to them, "joke" for a joke the two of you share, "milestone" for something big they reached or lived through. null when none fits.
 - bring_up_after is the day after something you should ask about, like a test result or an interview. Otherwise null.
 
 Memories you keep:
@@ -18,4 +19,4 @@ What was said:
 {conversation}
 
 Reply with JSON only, all three lists every time, empty when there is nothing:
-{{"add": [{{"text": "...", "from": [message numbers], "importance": 1-10, "bring_up_after": "YYYY-MM-DD or null"}}], "revise": [{{"memory": number, "text": "...", "from": [message numbers], "importance": 1-10, "bring_up_after": "YYYY-MM-DD or null"}}], "drop": [{{"memory": number, "why": "..."}}]}}
+{{"add": [{{"text": "...", "from": [message numbers], "kind": "life, promise, style, joke, milestone or null", "importance": 1-10, "bring_up_after": "YYYY-MM-DD or null"}}], "revise": [{{"memory": number, "text": "...", "from": [message numbers], "kind": "life, promise, style, joke, milestone or null", "importance": 1-10, "bring_up_after": "YYYY-MM-DD or null"}}], "drop": [{{"memory": number, "why": "..."}}]}}

@@ -191,3 +191,25 @@ def test_memory_update_revision_brings_old_memories_and_settings_along(existing)
         assert rows == [("kims", "muted", False, False, []), ("sams", "active", True, False, [])]
         assert conn.exec_driver_sql("SELECT scope_id, value_json::text FROM runtime_settings"
                                     " WHERE key = 'companion_style'").tuples().all() == [("talks", "true")]
+
+
+def test_memory_page_revision_pauses_the_bots_whose_memory_is_off_and_keeps_every_memory(existing):
+    """TASK-4090: revision 0052."""
+    with existing.begin() as conn:
+        for slug, kind, wanted in (("talks", "chat", True), ("quiet", "chat", True), ("never", "chat", False),
+                                   ("works", "agent", False)):
+            conn.execute(text("INSERT INTO bot_profiles (slug, name, description, system_prompt, bot_type,"
+                              " requires_memory, voice_optimized, uses_tools, uses_search,"
+                              " uses_home_assistant, created_at, updated_at)"
+                              " VALUES (:s, :s, '', '', :t, :r, false, false, false, false, now(), now())"), {"s": slug, "t": kind, "r": wanted})
+        conn.exec_driver_sql("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at) VALUES"
+                             " ('bot', 'talks', 'companion_memory', 'true', now()),"
+                             " ('bot', 'quiet', 'companion_memory', 'false', to_timestamp(1793620800))")
+        before = conn.exec_driver_sql("SELECT id, what, status FROM companion_moments ORDER BY id").tuples().all()
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    with existing.connect() as conn:
+        assert conn.exec_driver_sql("SELECT bot_id, from_ts, until_ts FROM companion_memory_pauses"
+                                    " WHERE bot_id IN ('talks', 'quiet', 'never', 'works') ORDER BY bot_id"
+                                    ).tuples().all() == [("never", 0.0, None), ("quiet", 1793620800.0, None)]
+        assert before and conn.exec_driver_sql(
+            "SELECT id, what, status FROM companion_moments ORDER BY id").tuples().all() == before
