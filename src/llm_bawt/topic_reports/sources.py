@@ -1,4 +1,4 @@
-"""The public feeds a topic report is built from. No key, account or sign-in."""
+"""What a report can be about, and the public feeds the ready-made topics use. No key, account or sign-in."""
 from __future__ import annotations
 
 import html
@@ -36,11 +36,12 @@ class Topic:
     label: str
     #: The topic in a sentence: "your first space report", "nothing new in world news".
     noun: str
-    sources: tuple[Source, ...]
+    #: Empty for a topic someone typed: ``news.collect`` finds its stories.
+    sources: tuple[Source, ...] = ()
 
     @property
     def news(self) -> str:
-        return self.noun if self.noun.endswith("news") else f"{self.noun} news"
+        return self.noun if self.noun.casefold().endswith("news") else f"{self.noun} news"
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,40 @@ TOPICS: dict[str, Topic] = {topic.id: topic for topic in (
         Source("The Guardian", "https://www.theguardian.com/world/rss"),
     )),
 )}
+
+
+MAX_TOPIC = 60
+_KIND = r"(?:news|headlines|stories|updates)"
+_ASIDES = (
+    re.compile(r"[\s,]*\b(?:today|(?:in|from|over|during|within|for)\s+(?:the\s+)?(?:past|last)\s+(?:\w+\s+)?"
+               r"(?:hours?|days?|weeks?))[.!?]*$", re.IGNORECASE),
+    re.compile(rf"^(?:(?:all|any|the|latest|recent|breaking|today['’]s)\s+)*{_KIND}\s+(?:about|on|in|from|for)\s+(?=\w)",
+               re.IGNORECASE),
+    re.compile(rf"^(?:(?:the|latest|recent|breaking|today['’]s)\s+)+(?=.*\b{_KIND}$)", re.IGNORECASE),
+    re.compile(rf"(?<=\w)\s+{_KIND}$", re.IGNORECASE),
+)
+
+
+def resolve(value: str) -> Topic:
+    """The topic a stored or typed ``value`` means: a ready-made one, or itself."""
+    label = " ".join(value.split())
+    for topic in TOPICS.values():
+        if label.casefold() in (topic.id, topic.label.casefold()):
+            return topic
+    return Topic(label, label, label)
+
+
+def typed(text: str) -> Topic:
+    """What someone wants a report on. "AI news in the past 24 hours" is about AI.
+
+    The id is empty when the text names nothing.
+    """
+    label = plain(text, 10_000)
+    for aside in _ASIDES:
+        if resolve(label).sources:
+            break
+        label = aside.sub("", label).strip(" .,;:!?\"“”")
+    return resolve(label if re.search(r"[^\W_]", label) else "")
 
 
 def plain(value: str | None, limit: int) -> str:

@@ -11,12 +11,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...topic_reports import store
-from ...topic_reports.sources import TOPICS
+from ...topic_reports import news, store
+from ...topic_reports.sources import TOPICS, resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
-from ..jobs.topic_reports import publish, run_soon
+from ..jobs.topic_reports import WINDOW, publish, run_soon
 
 router = APIRouter(prefix="/v1/topic-reports", tags=["Topic reports"])
 Bot = Annotated[str, Path(min_length=1, max_length=64)]
@@ -51,6 +51,21 @@ def _known(bot_id: str) -> None:
 def topics() -> dict:
     return {"topics": [{"id": topic.id, "label": topic.label, "noun": topic.noun,
                         "sources": [source.name for source in topic.sources]} for topic in TOPICS.values()]}
+
+
+@router.get("/check")
+def check(topic: Annotated[str, Query(max_length=200)]) -> dict:
+    """What a typed topic would find today, before anyone waits a day to learn it finds nothing."""
+    try:
+        chosen = resolve(store.check_topic(topic))
+    except store.WatchError as error:
+        raise HTTPException(422, str(error)) from error
+    known = {"topic": chosen.id, "label": chosen.label}
+    if chosen.sources:
+        return {**known, "ready_made": True}
+    found = news.check(get_service().config, chosen, now=datetime.now(UTC), window=WINDOW["daily"])
+    return {**known, "ready_made": False, "answered": found.answered, "count": len(found.stories),
+            "examples": [{"title": story.title, "source": story.source} for story in found.stories[:3]]}
 
 
 @router.get("/{bot_id}")

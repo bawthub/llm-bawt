@@ -147,7 +147,7 @@ def test_only_an_install_that_never_had_a_bot_starts_locked(env):
     assert computer_access.lock_state(env.engine) == computer_access.LOCKED
 
 
-@pytest.mark.parametrize("bad", [{"topic": "gossip", "timezone": "UTC"}, {"topic": "space"},
+@pytest.mark.parametrize("bad", [{"topic": " ? ", "timezone": "UTC"}, {"topic": "space"},
                                  {"topic": "space", "timezone": "Mars/Base"}])
 def test_a_first_job_that_cannot_run_is_refused_before_any_bot_is_made(bad):
     with pytest.raises(ValidationError):

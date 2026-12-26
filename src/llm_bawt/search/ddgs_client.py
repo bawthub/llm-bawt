@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 # without error and found nothing; any other exception is a real failure.
 _NO_RESULTS = "No results found."
 
+# Left to itself ddgs also asks Bing, whose news rows are old and off topic with made-up dates.
+_NEWS_BACKENDS = "duckduckgo,yahoo"
+
 # ddgs isn't safe to call concurrently: overlapping text()/news() calls from
 # parallel tool calls can deadlock its engine pool and wedge the whole server
 # (TASK-3530). Serialize every call process-wide.
@@ -149,7 +152,7 @@ class DuckDuckGoClient(SearchClient):
         Returns:
             List of SearchResult objects
         """
-        return self._run("news", "news search", query, max_results, timelimit=time_range)
+        return self._run("news", "news search", query, max_results, timelimit=time_range, backend=_NEWS_BACKENDS)
 
     def is_available(self) -> bool:
         """Check if DuckDuckGo search is available."""

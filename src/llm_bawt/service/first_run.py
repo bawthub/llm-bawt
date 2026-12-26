@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 class FirstJob(BaseModel):
     """The last setup step. ``topic`` is null for "Nothing yet"."""
     model_config = ConfigDict(extra="forbid")
-    topic: str | None = Field(default=None, max_length=16)
+    topic: str | None = Field(default=None, max_length=200)
     local_time: str = Field(default="07:00", max_length=5)
     #: The browser's own; a report needs one, and it is kept as the user's zone.
     timezone: str | None = Field(default=None, max_length=64)
@@ -41,7 +41,7 @@ class FirstJob(BaseModel):
     @model_validator(mode="after")
     def valid(self) -> FirstJob:
         if self.topic is not None:
-            reports.check_choice(self.topic, self.local_time, self.timezone or "")
+            self.topic = reports.check_choice(self.topic, self.local_time, self.timezone or "")
         return self
 
 

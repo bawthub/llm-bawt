@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import text
 
 from ..utils.prompt_timing import PromptTiming
-from .sources import TOPICS
+from .sources import MAX_TOPIC, resolve, typed
 
 #: How long a run may hold a watch before another takes it over.
 CLAIM = timedelta(minutes=15)
@@ -26,15 +26,26 @@ class WatchError(ValueError):
     """The request can't be met; the text is for the person who made it."""
 
 
-def check_choice(topic: str, local_time: str, timezone: str) -> None:
-    if topic not in TOPICS:
-        raise WatchError(f"Topics are {', '.join(TOPICS)}.")
+def check_topic(text: str) -> str:
+    """The topic to keep for what someone picked or typed."""
+    topic = typed(text)
+    if not topic.id:
+        raise WatchError("Say what the report should be about.")
+    if len(topic.id) > MAX_TOPIC:
+        raise WatchError(f"Keep the topic to {MAX_TOPIC} characters.")
+    return topic.id
+
+
+def check_choice(topic: str, local_time: str, timezone: str) -> str:
+    """The topic to keep, once the whole choice works."""
+    topic = check_topic(topic)
     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", local_time):
         raise WatchError("Give the time as HH:MM, for example 07:00.")
     try:
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError) as error:
         raise WatchError("That time zone isn't known.") from error
+    return topic
 
 
 def next_slot(watch: dict[str, Any], now: datetime, *, last: datetime | None = None) -> datetime:
@@ -67,7 +78,7 @@ def start(conn, *, bot_id: str, user_id: str, topic: str, local_time: str, timez
     if get(conn, bot_id, user_id, lock=True) is not None:
         return change(conn, bot_id, user_id, state="on", topic=topic, local_time=local_time,
                       timezone=timezone, now=now)
-    check_choice(topic, local_time, timezone)
+    topic = check_choice(topic, local_time, timezone)
     conn.execute(text(
         "INSERT INTO topic_watches (id, bot_id, user_id, topic, local_time, timezone, due_at)"
         " VALUES (:id, :bot, :user, :topic, :time, :zone, :now) ON CONFLICT (bot_id, user_id) DO NOTHING"),
@@ -85,7 +96,7 @@ def change(conn, bot_id: str, user_id: str, *, now: datetime, state: str | None 
         raise WatchError("There are no daily reports yet.")
     chosen = {"state": state, "topic": topic, "local_time": local_time, "timezone": timezone, "cadence": cadence}
     updated = {**watch, **{key: value for key, value in chosen.items() if value is not None}}
-    check_choice(updated["topic"], updated["local_time"], updated["timezone"])
+    updated["topic"] = check_choice(updated["topic"], updated["local_time"], updated["timezone"])
     if updated["state"] not in ("on", "paused", "stopped") or updated["cadence"] not in ("daily", "weekly"):
         raise WatchError("Reports can be on, paused or stopped, and daily or weekly.")
     if all(updated[key] == watch[key] for key in chosen):
@@ -256,7 +267,7 @@ def view(conn, bot_id: str, user_id: str) -> dict[str, Any] | None:
     watch = get(conn, bot_id, user_id)
     if watch is None:
         return None
-    topic, report = TOPICS[watch["topic"]], latest(conn, watch["id"])
+    topic, report = resolve(watch["topic"]), latest(conn, watch["id"])
     told = [row for row in recent_told(conn, watch["id"], 2) if report is None or row["id"] != report["id"]]
     count = conn.execute(text("SELECT count(*) FROM topic_reports WHERE watch_id = :id"),
                          {"id": watch["id"]}).scalar_one()
@@ -275,7 +286,7 @@ def view(conn, bot_id: str, user_id: str) -> dict[str, Any] | None:
 def _shown(report: dict[str, Any] | None) -> dict[str, Any] | None:
     if report is None:
         return None
-    topic = TOPICS[report["topic"]]
+    topic = resolve(report["topic"])
     return {
         "id": report["id"], "topic": topic.id, "label": topic.label, "noun": topic.noun,
         "status": report["status"], "slot": _iso(report["slot"]), "updated_at": _iso(report["updated_at"]),

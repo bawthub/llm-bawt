@@ -1,6 +1,7 @@
 """TASK-4073: the report's controls, and the bot's own tool for them."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -13,6 +14,8 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import topic_report_tools as tool
 from llm_bawt.service import coming_up
 from llm_bawt.service.routes import topic_reports as route
+from llm_bawt.topic_reports import news
+from llm_bawt.topic_reports.sources import Story
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -70,7 +73,7 @@ def test_each_person_has_their_own_report_and_only_real_bots_give_one(client):
     assert client.put("/v1/topic-reports/ghost", params=SAM, json=START).status_code == 404
 
 
-@pytest.mark.parametrize("change", [{"topic": "gossip"}, {"local_time": "7am"}, {"timezone": "Mars/Base"}])
+@pytest.mark.parametrize("change", [{"topic": " ? "}, {"local_time": "7am"}, {"timezone": "Mars/Base"}])
 def test_a_refused_change_says_why_and_changes_nothing(client, change):
     before = put(client, **START).json()
     reply = put(client, **change)
@@ -97,6 +100,26 @@ def test_no_thanks_can_be_undone(client):
 
 
 @pytest.fixture
+def searched(monkeypatch):
+    """Two stories on any typed topic."""
+    stories = [Story("BBC", f"AI story {n}", "", f"https://news.example/{n}", datetime.now(UTC)) for n in range(2)]
+    monkeypatch.setattr(news, "check", lambda config, topic, **_: news.Found(stories, True))
+
+
+def test_a_typed_topic_is_checked_kept_and_listed_as_what_it_is_about(client, private_app_pg, searched):  # noqa: F811
+    asked = {"topic": "AI news in the past 24 hours"}
+    checked = client.get("/v1/topic-reports/check", params=asked).json()
+    assert checked == {"topic": "AI", "label": "AI", "ready_made": False, "answered": True, "count": 2, "examples": [
+        {"title": f"AI story {n}", "source": "BBC"} for n in range(2)]}
+    assert client.get("/v1/topic-reports/check", params={"topic": "Space news"}).json()["ready_made"]
+    assert client.get("/v1/topic-reports/check", params={"topic": "?"}).status_code == 422
+    shown = put(client, **{**START, **asked}).json()["report"]
+    assert (shown["topic"], shown["label"], shown["noun"]) == ("AI", "AI", "AI")
+    [item] = coming_up.read(get_shared_engine(private_app_pg), "sam")["items"]
+    assert item["title"] == "AI report"
+
+
+@pytest.fixture
 def signed(client, monkeypatch):
     caller = SimpleNamespace(kind="turn", bot_id="reporter", user_id="sam")
     monkeypatch.setattr(tool, "trusted_caller", lambda: caller)
@@ -111,10 +134,11 @@ def signed(client, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_the_tool_changes_only_the_signed_callers_report(client, signed):
+async def test_the_tool_changes_only_the_signed_callers_report(client, signed, searched):
     assert await tool.topic_report() == {"state": "none"}
     assert (await tool.topic_report(**START))["topic"] == "tech"
     assert (await tool.topic_report(state="paused"))["state"] == "paused"
+    assert (await tool.topic_report(topic="knitting"))["stories_today"] == 2
     assert "HH:MM" in (await tool.topic_report(local_time="7am"))["error"]
 
 

@@ -15,14 +15,14 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ...topic_reports import packet, sources, store, writer
+from ...topic_reports import news, packet, sources, store, writer
 from ...utils.bot_partition import sanitize_table_name
 from .. import coming_up
 
 log = logging.getLogger(__name__)
 
-#: How old a story may be. Anything already seen is dropped whatever its age.
-WINDOW = {"daily": timedelta(days=3), "weekly": timedelta(days=8)}
+#: How old a story may be: since the last report, and a little for a run that starts late.
+WINDOW = {"daily": timedelta(hours=26), "weekly": timedelta(days=7, hours=2)}
 CHECK_SECONDS = 60
 
 
@@ -93,15 +93,19 @@ def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[st
 
 def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
     """``(status, items, missing sources, stories to remember, sources that answered)``."""
-    topic, now = sources.TOPICS[watch["topic"]], datetime.now(UTC)
-    found, missing = sources.collect(topic)
+    topic, now, window = sources.resolve(watch["topic"]), datetime.now(UTC), WINDOW[watch["cadence"]]
+    if topic.sources:
+        found, missing = sources.collect(topic)
+    else:
+        searched, missing = news.check(service.config, topic, now=now, window=window), []
+        found = {topic.id: searched.stories} if searched.answered else {}
     if not found:
         return "no_sources", [], missing, [], 0
     with engine.connect() as conn:
         seen = store.seen_stories(conn, watch["id"])
         reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
     fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
-                         now=now, window=WINDOW[watch["cadence"]])
+                         now=now, window=window)
     if not fresh:
         return "nothing_new", [], missing, [], len(found)
     offered = fresh[:packet.MAX_OFFERED]
@@ -170,14 +174,15 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
 
 def _hello(watch, report, bot_name, status, now, offer) -> str:
     """The bot's first message ever, about its first report."""
-    return writer.hello(name=bot_name, topic=sources.TOPICS[report["topic"]], status=status,
+    return writer.hello(name=bot_name, topic=sources.resolve(report["topic"]), status=status,
                         next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer)
 
 
 def _words(conn, watch, report, status, items, missing, answered, now) -> str:
-    return writer.message(topic=sources.TOPICS[report["topic"]], status=status, items=items, missing=missing,
+    return writer.message(topic=sources.resolve(report["topic"]), status=status, items=items, missing=missing,
                           answered=answered, slot=report["slot"], zone=watch["timezone"],
                           next_at=writer.when(watch["due_at"], watch["timezone"], now),
+                          weekly=watch["cadence"] == "weekly",
                           offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
 
 

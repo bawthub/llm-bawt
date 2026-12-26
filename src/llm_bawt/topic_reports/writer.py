@@ -13,6 +13,8 @@ from .sources import Story, Topic, plain
 
 PROMPT_KEY = "reports.topic"
 MAX_ITEMS = 5
+#: A report this short says that is all there was.
+FEW = 2
 MAX_LINE = 260
 MAX_TOKENS = 1200
 
@@ -138,13 +140,14 @@ def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> s
 
 def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None) -> str:
     """The coordinator's first message, once the first report has an outcome."""
+    noun, news = _escape(topic.noun), _escape(topic.news)
     first = {
-        "written": f"Your first {topic.noun} report is ready, and I'll be back with the next one {next_at}."
+        "written": f"Your first {noun} report is ready, and I'll be back with the next one {next_at}."
                    " I'll only bring you what's new.",
-        "headlines": f"My model didn't answer, so I couldn't write your first {topic.noun} report."
+        "headlines": f"My model didn't answer, so I couldn't write your first {noun} report."
                      f" Today's headlines are on the page, and I'll write the next one {next_at}.",
-        "nothing_new": f"There's no recent {topic.news} to report yet. I'll check again {next_at}.",
-        "no_sources": f"I couldn't get today's news, so there's no {topic.noun} report yet."
+        "nothing_new": f"I found no {news} from the last 24 hours. I'll check again {next_at}.",
+        "no_sources": f"I couldn't get today's news, so there's no {noun} report yet."
                       f" I'll try again {next_at}.",
     }[status]
     return greeting(name, first, offer=offer, more=f"I can take on more than news. {MORE}")
@@ -161,18 +164,20 @@ def missing_line(missing: list[str], answered: int) -> str:
 
 
 def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: list[str], answered: int,
-            slot: datetime, zone: str, next_at: str, offer_weekly: bool = False) -> str:
+            slot: datetime, zone: str, next_at: str, weekly: bool = False, offer_weekly: bool = False) -> str:
     """A later report as a chat message."""
     if status == "no_sources":
         return f"I couldn't get today's news. I'll try again {next_at}."
     if status == "nothing_new":
-        return f"Nothing new in {topic.noun} since your last report. I'll check again {next_at}."
+        return f"Nothing new in {_escape(topic.noun)} since your last report. I'll check again {next_at}."
     local = slot.astimezone(ZoneInfo(zone))
-    lines = [f"**{topic.label}, {local:%A}, {local:%B} {local.day}**"]
+    lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
     if status == "headlines":
         lines.append("My model didn't answer, so these are the headlines I collected, not a written report.")
     lines.append("\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})"
                            for item in items))
+    if status == "written" and len(items) <= FEW:
+        lines.append(f"That's all I found worth telling from the last {'week' if weekly else '24 hours'}.")
     if gone := missing_line(missing, answered):
         lines.append(gone)
     if offer_weekly:

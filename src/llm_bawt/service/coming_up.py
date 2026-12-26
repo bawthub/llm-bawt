@@ -71,12 +71,12 @@ def _reminders(session: Session, user: str, now: datetime) -> tuple[list[dict], 
 
 
 def _reports(session: Session, user: str) -> list[dict]:
-    from ..topic_reports.sources import TOPICS
+    from ..topic_reports.sources import resolve
 
     rows = session.connection().execute(text(
         "SELECT id, bot_id, topic, cadence, local_time, timezone, due_at FROM topic_watches"
         " WHERE lower(user_id) = :user AND state = 'on' AND due_at IS NOT NULL"), {"user": user}).mappings()
-    return [{"id": f"report:{row['id']}", "kind": "report", "title": f"{TOPICS[row['topic']].label} report",
+    return [{"id": f"report:{row['id']}", "kind": "report", "title": f"{resolve(row['topic']).label} report",
              "bot_id": row["bot_id"], "at": _iso(row["due_at"]), "cadence": row["cadence"],
              "local_time": row["local_time"], "timezone": row["timezone"]} for row in rows]
 

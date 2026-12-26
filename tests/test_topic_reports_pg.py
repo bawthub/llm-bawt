@@ -10,7 +10,7 @@ from sqlalchemy import text
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service import first_run, topic_report_notice
 from llm_bawt.service.jobs import topic_reports as job
-from llm_bawt.topic_reports import sources, store
+from llm_bawt.topic_reports import news, sources, store
 from llm_bawt.topic_reports.sources import Story
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -275,3 +275,20 @@ def test_made_weekly_after_todays_report_the_next_one_is_a_week_away(env):
     with env.engine.begin() as conn:
         store.change(conn, BOT, USER, now=datetime.now(UTC), cadence="weekly")
     assert datetime.fromisoformat(view(env)["next_at"]) > datetime.now(UTC) + timedelta(days=5)
+
+
+def test_a_typed_topic_is_reported_from_its_search(env, monkeypatch):
+    with env.engine.begin() as conn:
+        store.change(conn, BOT, USER, topic="AI news in the past 24 hours", now=datetime.now(UTC))
+    found = [news.Found([Story("BBC", "AI chip bill passes", "", "https://b.example/1", datetime.now(UTC))], True)]
+    monkeypatch.setattr(news, "check", lambda config, topic, **_: found[0])
+    env.answer = '{"items": [{"id": 1, "text": "The AI chip bill passed.", "update": false}]}'
+    assert run(env) == "written"
+    report = view(env)["report"]
+    assert (report["label"], report["source_count"], report["items"][0]["source"]) == ("AI", 0, "BBC")
+    assert "Your first AI report is ready" in chat(env)[0]
+    due(env)
+    assert run(env) == "nothing_new", "the same story is never told twice"
+    found[0] = news.Found([], False)
+    due(env)
+    assert run(env) == "no_sources"

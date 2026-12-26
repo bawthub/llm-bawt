@@ -10,8 +10,8 @@ from urllib.parse import urlsplit
 
 from .sources import Story
 
-#: Stories offered to the model. With their summaries this is about 1,500 tokens.
-MAX_OFFERED = 16
+#: Stories offered to the model. With their summaries this is about 2,200 tokens.
+MAX_OFFERED = 24
 _COMMON = frozenset("a an and are as at be by for from has have in into is it its of on or that the this to"
                     " was were will with after over says new".split())
 
@@ -24,13 +24,13 @@ def story_key(story: Story) -> str:
                           .encode()).hexdigest()
 
 
-def _words(title: str) -> frozenset[str]:
+def words(title: str) -> frozenset[str]:
     return frozenset(re.findall(r"[^\W_]+", title.casefold())) - _COMMON
 
 
 def same_story(one: str, other: str) -> bool:
     """Two outlets' titles for one event."""
-    a, b = _words(one), _words(other)
+    a, b = words(one), words(other)
     return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.75 and len(a & b) >= 3
 
 

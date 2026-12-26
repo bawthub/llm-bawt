@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from llm_bawt.topic_reports import packet, sources, store, writer
+from llm_bawt.topic_reports import news, packet, sources, store, writer
 from llm_bawt.topic_reports.sources import TOPICS, Source, Story
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
@@ -175,8 +175,16 @@ def test_a_report_message_escapes_feed_text_and_names_what_is_missing():
     assert said.startswith("**Space, Monday, January 5**")
 
 
+def test_a_thin_report_says_that_is_all_there_was():
+    items = [{"text": f"Story {n}", "source": "Example", "url": "https://news.example/a"} for n in range(3)]
+    said = {n: writer.message(topic=sources.typed("AI"), status="written", items=items[:n], missing=[], answered=1,
+                              slot=NOW, zone="UTC", next_at="tomorrow") for n in (2, 3)}
+    assert said[2].endswith("That's all I found worth telling from the last 24 hours.")
+    assert "That's all" not in said[3]
+
+
 def test_no_sentence_doubles_news():
-    for topic in TOPICS.values():
+    for topic in (*TOPICS.values(), sources.typed("Good News")):
         for status in store.FINISHED:
             assert "news news" not in writer.hello(
                 name="Rowan", topic=topic, status=status, next_at="at 7:00 AM", offer=None)
@@ -202,8 +210,106 @@ def test_a_weekly_report_does_not_come_again_the_day_it_was_made():
     assert store.next_slot(daily, early, last=early) == datetime(2026, 1, 5, 12, tzinfo=UTC)
 
 
-@pytest.mark.parametrize("choice", [("gossip", "07:00", "UTC"), ("space", "7:00", "UTC"), ("space", "25:00", "UTC"),
+@pytest.mark.parametrize("choice", [(" ?! ", "07:00", "UTC"), ("news", "7:00", "UTC"), ("x" * 61, "07:00", "UTC"),
+                                    ("space", "7:00", "UTC"), ("space", "25:00", "UTC"),
                                     ("space", "07:00", "Mars/Base"), ("space", "07:00", "../etc")])
 def test_a_choice_that_cannot_work_is_refused(choice):
     with pytest.raises(store.WatchError):
         store.check_choice(*choice)
+
+
+# ---- a typed topic -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,label", [
+    ("AI", "AI"), ("AI news in the past 24 hours", "AI"), ("the latest AI news", "AI"),
+    ("news about electric cars from the last day.", "electric cars"), ("Formula 1 today", "Formula 1"),
+    ("  the   Ohio State  Buckeyes ", "the Ohio State Buckeyes"), ("New York", "New York"), ("News", "News"),
+    ("latest developments in Gaza", "latest developments in Gaza"), ("<b>AI</b>\n", "AI")])
+def test_a_typed_topic_keeps_what_it_is_about(text, label):
+    topic = sources.typed(text)
+    assert (topic.label, topic.sources) == (label, ())
+    assert store.check_topic(topic.id) == topic.id, "saving it again changes nothing"
+
+
+@pytest.mark.parametrize("text", ["space", "Space news", "Tech", "world news", "World", "sports news today"])
+def test_typing_a_ready_made_topic_is_picking_it(text):
+    assert sources.typed(text).sources
+
+
+@pytest.mark.parametrize("label,title,on", [
+    ("AI", "OpenAI chief calls for AI oversight", True), ("ai", "New AI chips", True),
+    ("AI", "Rain again in Spain", False), ("artificial intelligence", "Pope warns of AI risks", True),
+    ("electric cars", "Electric car sales rise", True), ("electric cars", "Classic cars we love", False),
+    ("Formula 1", "F1 returns to Las Vegas", True), ("US", "He told us it rains", False)])
+def test_a_feed_story_counts_when_it_names_the_topic(label, title, on):
+    assert news.about(story(title), label) is on
+
+
+class Search:
+    PROVIDER, REQUIRES_API_KEY = "stub", False
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def search_news(self, query, max_results, time_range):
+        from llm_bawt.search.base import SearchError
+
+        answer = self.answers.pop(0) if self.answers else []
+        if answer is None:
+            raise SearchError(self.PROVIDER, "down")
+        return answer
+
+
+def row(title, url="https://paper.example/a", date="2026-01-05T10:00:00+00:00", **raw):
+    from llm_bawt.search.base import SearchResult
+
+    return SearchResult(title, url, "", raw={"date": date, "source": "Paper· via Yahoo News", **raw})
+
+
+@pytest.fixture
+def look(monkeypatch):
+    """``look(topic, feeds, *searches)`` with these feed stories and search clients."""
+    news._kept.clear()
+    monkeypatch.setattr(news.time, "sleep", lambda _: None)
+
+    def run(topic, feeds, *clients, ask=news.collect):
+        monkeypatch.setattr(news, "_clients", lambda config: iter(clients))
+        monkeypatch.setattr(news, "_feed_stories", lambda: (feeds, 1))
+        return ask(None, sources.typed(topic), now=NOW, window=timedelta(hours=26))
+
+    yield run
+    news._kept.clear()
+
+
+def test_the_biggest_story_leads_and_nothing_old_undated_or_off_topic_gets_in(look):
+    feeds = [story("AI poem wins prize", source="Wired", url="https://w.example/1"),
+             story("Senate passes landmark AI chip export bill", source="BBC", url="https://b.example/1"),
+             story("Old AI news", source="BBC", url="https://b.example/2", age_h=30),
+             story("Football results", source="BBC", url="https://b.example/3")]
+    found = look("AI news", feeds, Search([
+        row("Chip export bill for AI clears Senate"), row("Undated AI", date=None),
+        row("Recipe of the day"), row("AI", url="javascript:x")]))
+    assert [(s.source, s.title) for s in found.stories] == [
+        ("BBC", "Senate passes landmark AI chip export bill"), ("Wired", "AI poem wins prize"),
+        ("Paper", "Chip export bill for AI clears Senate")]
+
+
+def test_an_empty_answer_is_asked_again_and_a_failed_search_passes_to_the_next(look):
+    late = [row("Ferret shows return")]
+    assert look("ferrets", [], Search([], [], late)).stories[0].source == "Paper"
+    assert look("ferrets", [], Search(None, None, None, None), Search(late)).stories
+
+
+def test_nothing_found_is_not_the_same_as_nobody_answering(look):
+    assert look("ferrets", [], Search()).answered
+    assert not look("ferrets", [], Search(None, None, None, None)).answered
+    assert look("AI", [story("AI")], Search(None, None, None, None)).answered, "the feeds had it"
+
+
+def test_starting_a_checked_topic_does_not_look_twice_unless_the_look_failed(look):
+    def titles(*answers):
+        return [s.title for s in look("ferrets", [], Search(*answers), ask=news.check).stories]
+
+    assert titles(None, None, None, None) == []
+    assert titles([row("Ferrets")]) == ["Ferrets"] == titles([row("Other ferrets")])

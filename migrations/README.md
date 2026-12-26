@@ -76,6 +76,8 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0053_drop_release_runs` drops `ops_release_runs` and `ops_release_events`; the ops job records a release.
 `0054_memory_leftovers` drops the two tables the nightly memory update replaced, and deletes the profile
 maintenance job with its runs, prompt and interval setting.
+
+`0055_any_report_topic` widens the topic columns of `topic_watches` and `topic_reports`, so a report can be about typed words.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.
