@@ -50,12 +50,15 @@ class SectionSpec:
 # list is the whole map; the builder's integer positions enforce final order.
 PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # --- stable base (cached prefix) ---
-    SectionSpec("user_context", STABLE, "_sec_user_context"),
-    SectionSpec("bot_traits", STABLE, "_sec_bot_traits"),
     SectionSpec("base_prompt", STABLE, "_sec_base_prompt"),
     # --- per-turn (rides the copy) ---
-    # TASK-893: approved guidance. Shares USER_CONTEXT's position and is added
-    # after the stable sections, so it renders immediately after user_context.
+    # TASK-4443: the profiles change while a bot stays loaded. Read once with the
+    # stable base, a fact saved in one chat was missing from every later one until
+    # the app restarted. Same facts -> same bytes.
+    SectionSpec("user_context", PER_TURN, "_sec_user_context"),
+    SectionSpec("bot_traits", PER_TURN, "_sec_bot_traits"),
+    # TASK-893: approved guidance. Shares USER_CONTEXT's position and is walked
+    # after user_context, so it renders immediately after it.
     # Per turn so a cached owner sees approvals; same version -> same bytes.
     SectionSpec("user_guidance", PER_TURN, "_sec_user_guidance"),
     # TASK-1495: registry-backed (chat.global_recall_guidance), so it is resolved

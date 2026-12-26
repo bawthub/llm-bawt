@@ -748,6 +748,8 @@ class ProfileManager:
                     lines.append(f"{label}: {summary_value}")
                 continue
             
+            # One line each: run together, "sister: Priya; allergic to walnuts" read
+            # as the user's own allergy (TASK-4443).
             items = []
             for attr in attrs:
                 # Skip summary entries when mixed with other attributes
@@ -773,10 +775,11 @@ class ProfileManager:
                 
                 # Format key (convert snake_case to readable)
                 key_str = attr.key.replace("_", " ")
-                items.append(f"{key_str}: {val_str}")
+                items.append(f"- {key_str}: {val_str}")
             
             if items:
-                lines.append(f"{label}: {'; '.join(items)}")
+                lines.append(f"{label}:")
+                lines.extend(items)
 
         return lines
     

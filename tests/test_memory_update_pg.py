@@ -778,6 +778,20 @@ def test_the_tools_remember_and_search(chat, tool):
     assert chat.rows()[out["id"]]["status"] == "active"
 
 
+def test_a_bot_that_is_not_a_chat_bot_is_sent_to_the_profile(chat, tool, monkeypatch):
+    # TASK-4443: setup's bots are agents; "memory is off" lost a new user's allergy note.
+    bot = BotManager(chat.config).get_bot(chat.bot)
+    monkeypatch.setattr(BotManager, "get_bot", lambda _self, _slug: bot)
+    monkeypatch.setattr(bot, "bot_type", "agent")
+    kept = tool("companion_remember", what="Their sister can't have walnuts")
+    assert kept["error"] == "use_profile" and 'profile(action="set"' in kept["message"]
+    looked = tool("companion_memory_search", query="sister")
+    assert looked["error"] == "use_profile" and "context_recall" in looked["message"]
+    # Without a profile in its prompt there is nowhere to send it.
+    monkeypatch.setattr(bot, "requires_memory", False)
+    assert tool("companion_remember", what="anything")["error"] == "companion_memory_off"
+
+
 def test_the_tools_refuse_bad_input_a_bot_with_memory_off_and_no_turn(chat, tool, monkeypatch):
     assert tool("companion_remember", what="  ")["error"] == "invalid_request"
     assert tool("companion_remember", what="x", follow_up_after="soon")["error"] == "invalid_request"

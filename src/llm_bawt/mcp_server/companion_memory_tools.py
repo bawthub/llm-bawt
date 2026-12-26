@@ -32,6 +32,19 @@ logger = logging.getLogger(__name__)
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 25
 
+# TASK-4443: every bot setup creates is an agent. Its prompt has the user's
+# profile, so "memory is off" cost a new user what they had asked it to keep.
+SAVE_TO_PROFILE = (
+    "Not saved yet. What you know about this user is kept on their profile, which is in your prompt in every "
+    'new chat. Save it there now: profile(action="set", entity_type="user", key="a short name such as sister", '
+    'value="one full sentence that says who it is about, such as Their sister Priya is allergic to walnuts").'
+)
+READ_THE_PROFILE = (
+    "Nothing was searched. What you know about this user is on their profile, in your prompt under \"About the "
+    'User"; profile(action="list", entity_type="user") reads it as it is now. For what was said in earlier chats, '
+    "use context_recall."
+)
+
 
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -45,19 +58,26 @@ def _day(value: str | None) -> date | None:
     return date.fromisoformat(value.strip()[:10]) if value else None
 
 
-def _on(bot_id: str) -> bool:
+def _off(bot_id: str) -> str | None:
+    """Why this bot has no memories, or None when it does: ``use_profile`` for one
+    that isn't a chat bot, whose prompt carries the user's profile instead."""
     from llm_bawt.bots import BotManager, refresh_bots
     from llm_bawt.utils.config import Config
 
     config = Config()
     refresh_bots()
-    return memories.memory_on(config, BotManager(config).get_bot(bot_id))
+    bot = BotManager(config).get_bot(bot_id)
+    if memories.memory_on(config, bot):
+        return None
+    return "use_profile" if bot is not None and bot.bot_type != "chat" and bot.requires_memory else (
+        "companion_memory_off")
 
 
-async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]], *, failed: str = "") -> str:
+async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]], *, failed: str = "", instead: str) -> str:
     """Run ``work`` in a transaction, off the event loop, if this bot has Memory on.
 
-    ``failed`` follows the reason when it couldn't run."""
+    ``failed`` follows the reason when it couldn't run; ``instead`` is what a bot
+    that uses the user's profile should do."""
     def error(code: str, reason: str) -> str:
         return _error(code, f"{reason}. {failed}" if failed else reason)
 
@@ -65,8 +85,11 @@ async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]], *, failed:
         from llm_bawt.utils.config import Config
         from llm_bawt.utils.db import get_shared_engine
 
-        if not _on(bot_id):
-            return error("companion_memory_off", "memory is off for this bot")
+        off = _off(bot_id)
+        if off == "use_profile":
+            return _error(off, instead)
+        if off:
+            return error(off, "memory is off for this bot")
         engine = get_shared_engine(Config())
         if engine is None:
             return error("unavailable", "the memory store is unavailable")
@@ -116,7 +139,7 @@ async def companion_memory_search(query: str = "", since: str | None = None, lim
             conn, context.bot_id, context.user_id, query, since=since_day, limit=limit,
             zone=user_time_zone(Config(), context.user_id, connection=conn))}
 
-    return await _answer(context.bot_id, find, failed=COULD_NOT_CHECK)
+    return await _answer(context.bot_id, find, failed=COULD_NOT_CHECK, instead=READ_THE_PROFILE)
 
 
 @mcp.tool(
@@ -153,4 +176,4 @@ async def companion_remember(what: str, follow_up_after: str | None = None) -> s
                                              source_message_ids=[context.trigger_message_id])
         return {"saved": saved, "already_kept": not saved, "id": memory_id, "what": said}
 
-    return await _answer(context.bot_id, save)
+    return await _answer(context.bot_id, save, instead=SAVE_TO_PROFILE)

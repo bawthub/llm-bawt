@@ -57,6 +57,8 @@ class _PromptProbe:
     def _sec_user_guidance(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
+    _sec_user_context = _sec_bot_traits = _sec_user_guidance
+
     def _sec_cold_start_memory(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 

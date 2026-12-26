@@ -48,6 +48,14 @@ def test_name_fills_empty_display_name_behind_a_legacy_summary(manager):
     assert "User's name: Avery" in manager.get_profile_summary(U, "sample")
 
 
+def test_each_fact_has_its_own_line(manager):
+    # TASK-4443: joined by "; ", a sister's allergy was read as the user's own.
+    set_name("sample", "Biscuit; scared of fireworks.", category="fact", key="dog")
+    set_name("sample", "Priya; allergic to walnuts.", category="fact", key="sister")
+    assert manager.get_user_profile_summary("sample").splitlines() == [
+        "User's facts:", "- dog: Biscuit; scared of fireworks.", "- sister: Priya; allergic to walnuts."]
+
+
 def test_existing_display_name_is_never_replaced(manager):
     manager.get_or_create_profile(U, "sample")
     manager.update_profile(U, "sample", display_name="Sam")
