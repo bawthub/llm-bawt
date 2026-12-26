@@ -13,7 +13,8 @@ bell entry upserts and the push is deduplicated on the run id.
 
 "Call me at 5" rings their phone as a call from the bot instead (TASK-4242),
 even while they have the chat open: they asked for the call. One that is late
-comes as an ordinary push, and so does one no device of theirs can ring for.
+comes as an ordinary push, and so does one no device of theirs can ring for,
+which says so and why (TASK-4341).
 
 The person picked the time, so an on-time push ignores quiet hours. One more
 than ``ON_TIME`` late (BawtHub was down) respects them.
@@ -138,14 +139,15 @@ class ReminderAlerts:
         import httpx
         from agent_bridge.shared_tls import shared_tls
 
-        from ..integrations import notify, notify_bell
+        from ..integrations import notify, notify_bell, notify_web_push
         from ..integrations.notify_store import NotifyStore
         from ..utils.config import Config
 
         config = Config()
         key = f"reminder-{alert.run_id}"
         sender = await asyncio.to_thread(notify.sender_name, alert.bot_id)
-        title, shown = notify.push_text(alert.bot_id, None, alert.message, sender)
+        unrung = alert.ring and await notify_web_push.can_ring(alert.user_id) is False
+        title, shown = notify.push_text(alert.bot_id, None, alert.message, sender, unrung=unrung)
         async with notify_bell.bell_http() as http:
             belled = await notify_bell.record_push_bell(
                 http, push_id=key, bot_id=alert.bot_id, user_id=alert.user_id, title=title,
@@ -158,7 +160,8 @@ class ReminderAlerts:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             receipt = await notify.Notifier(config, NotifyStore(self.engine), http).notify(
                 alert.bot_id, alert.message, urgency="high" if alert.on_time else "normal",
-                link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True, ring=alert.ring)
+                link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True, ring=alert.ring,
+                unrung=unrung)
         # A duplicate already went out. With no phone set up, or in quiet hours,
         # the bell entry is the alert.
         result = receipt["result"]

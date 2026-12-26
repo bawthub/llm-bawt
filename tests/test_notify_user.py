@@ -134,6 +134,18 @@ def test_push_text_fits_every_channel():
     assert text.startswith("T" * 120 + "\nx")
 
 
+WHY = "\nNone of your devices can ring. Calls need the Android app, up to date and with notifications on."
+
+
+def test_a_call_no_device_can_ring_says_so_and_never_loses_the_reason():
+    assert push_text("fixture-bot", None, "Time to leave.", "Fixture", unrung=True) == (
+        "Fixture", "Couldn't ring you. Time to leave." + WHY)
+    assert push_text("fixture-bot", "Dentist", "Time to leave.", "Fixture", unrung=True)[1] == (
+        "Couldn't ring you. Dentist\nTime to leave." + WHY)
+    _, text = push_text("fixture-bot", None, "x" * 1000, "Fixture", unrung=True)
+    assert len(text) == MAX_TEXT and text.startswith("Couldn't ring you. x") and text.endswith("x…" + WHY)
+
+
 def test_sender_name_uses_profile_name_or_falls_back_to_id(monkeypatch):
     import llm_bawt.bots as bots
 
@@ -703,6 +715,13 @@ def asked(tool, rig, monkeypatch):
     rig.setting = {"quiet_hours": {"start": "00:00", "end": "23:59", "timezone": "UTC"}}
     rig.web_push_result, rig.rang = "sent", 1
     monkeypatch.setattr(notify_tools, "ring_request", lambda *args: tool.asked)
+    tool.can_ring = True
+
+    async def can_ring(user_id):
+        assert user_id == "fixture-user"
+        return tool.can_ring
+
+    monkeypatch.setattr(notify_web_push, "can_ring", can_ring)
     return tool
 
 
@@ -746,6 +765,26 @@ async def test_the_bot_is_told_when_nothing_could_ring(asked, rig):
     receipt = await call()
     assert receipt["result"] == "sent" and receipt["rang"] is False
     assert "did not ring" in receipt["detail"] and "normal notification" in receipt["detail"]
+
+
+@pytest.mark.anyio
+async def test_a_call_no_device_can_ring_says_so_on_the_phone_and_in_the_bell(asked, rig):
+    asked.can_ring, rig.rang = False, 0
+    receipt = await call(title="Dentist")
+    shown = "Couldn't ring you. Dentist\nYou asked me to call" + WHY
+    [body] = rig.web_push_bodies
+    [bell] = bell_bodies(asked)
+    assert (body["title"], body["body"], body["urgency"]) == ("Name-fixture-bot", shown, "high") and "ring" not in body
+    assert (bell["title"], bell["message"]) == ("Name-fixture-bot", shown)
+    assert receipt["rang"] is False and "did not ring" in receipt["detail"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("can_ring", [True, None])  # a device that can ring missed it, or nobody could check
+async def test_a_call_that_did_not_ring_for_another_reason_keeps_its_plain_text(asked, rig, can_ring):
+    asked.can_ring, rig.rang = can_ring, 0
+    await call()
+    assert rig.web_push_bodies[0]["body"] == bell_bodies(asked)[0]["message"] == "You asked me to call"
 
 
 @pytest.mark.anyio

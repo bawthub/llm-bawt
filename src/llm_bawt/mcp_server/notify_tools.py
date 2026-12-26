@@ -26,7 +26,7 @@ from pydantic import Field
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BotTags
 from llm_bawt.integrations import notify as notify_module
-from llm_bawt.integrations import notify_bell
+from llm_bawt.integrations import notify_bell, notify_web_push
 from llm_bawt.integrations.notify import Notifier
 from llm_bawt.integrations.notify_store import NotifyStore
 from llm_bawt.utils.config import Config
@@ -119,13 +119,13 @@ def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, st
 
 
 async def _record_bell(receipt: dict, *, bot_id: str, user_id: str, message: str,
-                       title: str | None, urgency: str, link: str | None) -> None:
+                       title: str | None, urgency: str, link: str | None, unrung: bool = False) -> None:
     """Best-effort bell entry for a delivered push; never changes the receipt."""
     if not notify_bell.delivered(str(receipt.get("result", ""))) or not receipt.get("id"):
         return
     try:
         sender = await asyncio.to_thread(notify_module.sender_name, bot_id)
-        shown_title, shown_message = notify_module.push_text(bot_id, title, message, sender)
+        shown_title, shown_message = notify_module.push_text(bot_id, title, message, sender, unrung=unrung)
         async with _bell_http() as http:
             await notify_bell.record_push_bell(
                 http, push_id=receipt["id"], bot_id=bot_id, user_id=user_id,
@@ -183,16 +183,17 @@ async def notify_user(
         # They picked the moment, so it passes quiet hours; one message is one ring.
         link, _ = await asyncio.to_thread(_resolve_link, None, bot_id, caller)
         urgency, dedupe_key = "high", ring_key(asked)
+    unrung = ring and await notify_web_push.can_ring(caller.user_id) is False
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
-            user_id=caller.user_id, requested=ring, ring=ring)
+            user_id=caller.user_id, requested=ring, ring=ring, unrung=unrung)
     if ring and notify_bell.delivered(receipt["result"]) and not receipt.get("rang"):
         receipt["detail"] = f"it did not ring: {CANNOT_RING}. It went as a normal notification that opens your chat"
     elif ring and receipt["result"] == "suppressed:dedupe":
         receipt["detail"] = RING_USED
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id,
-                       message=message, title=title, urgency=urgency, link=link)
+                       message=message, title=title, urgency=urgency, link=link, unrung=unrung)
     return receipt
 
 

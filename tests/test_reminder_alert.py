@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import timedelta
 
@@ -10,7 +11,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from llm_bawt.integrations import notify, notify_bell
+from llm_bawt.integrations import notify, notify_bell, notify_web_push
 from llm_bawt.service import reminder_alert
 from llm_bawt.service.reminder_alert import GIVE_UP_AFTER, LATE_AFTER, ON_TIME, Alert, ReminderAlerts, is_reminder_turn
 from tests.test_prompt_delivery import BOT, NOW, OWNER, end_wakeup, enqueue, occurrence, reserve, rig  # noqa: F401
@@ -105,7 +106,12 @@ def test_an_alert_that_cannot_be_sent_gives_up_eventually(rig):  # noqa: F811
 class Bell:
     def __init__(self, monkeypatch):
         self.status, self.read, self.entries, self.pushes, self.result = 200, False, [], [], "sent"
+        self.can_ring = True
         bell = self
+
+        async def can_ring(user_id):
+            assert user_id == OWNER
+            return bell.can_ring
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.method == "POST":
@@ -124,6 +130,7 @@ class Bell:
         monkeypatch.setattr(notify_bell, "bell_http", lambda: httpx.AsyncClient(
             base_url="http://bell.example.test", transport=httpx.MockTransport(handler)))
         monkeypatch.setattr(notify, "Notifier", Notifier)
+        monkeypatch.setattr(notify_web_push, "can_ring", can_ring)
         monkeypatch.setattr(notify, "sender_name", lambda bot_id: "Sample")
         monkeypatch.setattr(reminder_alert, "SEEN_WAIT_S", 0)
 
@@ -143,7 +150,7 @@ async def test_the_bell_comes_first_then_a_push(rig, bell):  # noqa: F811
     [(bot_id, message, kwargs)] = bell.pushes
     assert (bot_id, message) == (BOT, "Call the vet!")
     assert kwargs == {"urgency": "high", "link": ALERT.link, "dedupe_key": "reminder-run-1",
-                      "user_id": OWNER, "requested": True, "ring": False}
+                      "user_id": OWNER, "requested": True, "ring": False, "unrung": False}
 
 
 @pytest.mark.anyio
@@ -151,6 +158,18 @@ async def test_a_call_rings_even_while_the_chat_is_open(rig, bell):  # noqa: F81
     bell.read = True
     assert await ReminderAlerts(rig.engine)._deliver(replace(ALERT, ring=True))
     assert len(bell.entries) == 1 and bell.pushes[0][2]["ring"] is True
+    assert bell.pushes[0][2]["unrung"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ring,can_ring,says_so", [(True, False, True), (True, None, False), (False, False, False)])
+async def test_only_a_call_no_device_can_ring_says_so(rig, bell, ring, can_ring, says_so):  # noqa: F811
+    bell.can_ring = can_ring
+    assert await ReminderAlerts(rig.engine)._deliver(replace(ALERT, ring=ring))
+    entry = json.loads(bell.entries[0].content)
+    assert entry["message"].startswith("Couldn't ring you. Call the vet!\nNone of your devices") is says_so
+    assert (entry["message"] == "Call the vet!") is not says_so
+    assert bell.pushes[0][1] == "Call the vet!" and bell.pushes[0][2]["unrung"] is says_so
 
 
 @pytest.mark.anyio

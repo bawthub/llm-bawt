@@ -165,7 +165,7 @@ def sender_portrait(bot_id: str) -> str | None:
 
 
 def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
-                  url: str | None, sender: str | None = None) -> dict:
+                  url: str | None, sender: str | None = None, unrung: bool = False) -> dict:
     """The Home Assistant companion-app payload; iOS and Android keys side by side.
 
     Title and text come from :func:`push_text`, the one rule every surface uses.
@@ -178,7 +178,7 @@ def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
         data["push"] = {"interruption-level": "time-sensitive"}  # iOS
         data["priority"] = "high"                                 # Android
         data["ttl"] = 0                                           # Android: deliver now
-    shown_title, shown_message = push_text(bot_id, title, message, sender)
+    shown_title, shown_message = push_text(bot_id, title, message, sender, unrung=unrung)
     return {"message": shown_message, "title": shown_title, "data": data}
 
 
@@ -186,20 +186,29 @@ def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
 MAX_TEXT = 1000
 
 
+#: Around a call's text when none of the user's devices can ring (TASK-4341).
+UNRUNG = "Couldn't ring you. "
+UNRUNG_WHY = ("\nNone of your devices can ring. Calls need the Android app, up to date and with "
+              "notifications on.")
+
+
 def push_text(bot_id: str, title: str | None, message: str,
-              sender: str | None = None) -> tuple[str, str]:
+              sender: str | None = None, *, unrung: bool = False) -> tuple[str, str]:
     """``(title, text)`` shown on every surface: phone push, web push and bell.
 
     The title is the sender's name alone (TASK-3405), so it reads as who sent
     it and a bot can't hide or replace it through its own title text. The
-    bot's own title, if any, becomes the first line of the text.
+    bot's own title, if any, becomes the first line of the text. ``unrung``: this
+    was meant to be a call, and no device can ring; a long text is cut, never the why.
     """
     sender = (sender or bot_id).strip() or bot_id
     title = (title or "").strip()
     text = f"{title}\n{message}" if title else message
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT - 1].rstrip() + "…"
-    return sender, text
+    before, after = (UNRUNG, UNRUNG_WHY) if unrung else ("", "")
+    room = MAX_TEXT - len(before) - len(after)
+    if len(text) > room:
+        text = text[:room - 1].rstrip() + "…"
+    return sender, f"{before}{text}{after}"
 
 
 async def send_to_service(http: httpx.AsyncClient, credentials: HACredentials, service: str,
@@ -255,7 +264,7 @@ class Notifier:
                      urgency: str = "normal", link: str | None = None,
                      dedupe_key: str | None = None, user_id: str | None = None,
                      requested: bool = False, picture: str | None = None,
-                     ring: bool = False, tag: str | None = None) -> dict:
+                     ring: bool = False, unrung: bool = False, tag: str | None = None) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
         app's default recipients. ``requested`` is a push the user asked for (a
         reminder, a call, an approval only they can give): rate limits don't apply
@@ -264,7 +273,8 @@ class Notifier:
         ``tag``, by default the bot's last.
         ``ring`` rings the devices that can as a call from this bot, and the
         receipt's ``rang`` says whether any did. The caller has checked that
-        the user asked for the call."""
+        the user asked for the call. ``unrung``: it also found that no device
+        can ring, so the call goes as an ordinary push that says so."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -304,7 +314,7 @@ class Notifier:
         sender = await asyncio.to_thread(sender_name, bot_id)
         icon = await asyncio.to_thread(sender_portrait, bot_id) if picture or ring else None
         payload = build_payload(message, title=title, urgency=urgency, bot_id=bot_id, url=url,
-                                sender=sender)
+                                sender=sender, unrung=unrung)
         from llm_bawt.integrations.notify_web_push import web_push_body
         # Both channels go out together: a slow phone never delays Home Assistant.
         async def ha(service: str) -> str:
@@ -314,7 +324,7 @@ class Notifier:
         outcomes = await asyncio.gather(
             self.web_push(web_push_body(payload, message=message, bot_id=bot_id, urgency=urgency,
                                         url=url, user_id=user_id, picture=picture, icon=icon,
-                                        ring=ring, tag=tag)),
+                                        ring=ring and not unrung, tag=tag)),
             *(ha(service) for service in services))
         results = {"web_push": outcomes[0].result, **dict(zip(services, outcomes[1:]))}
         attempted = {k: v for k, v in results.items() if v not in ABSENT}
