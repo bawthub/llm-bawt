@@ -42,6 +42,15 @@ async def test_delete_posts_end_calls_through_the_voice_proxy(voice_backend):
 
 
 @pytest.mark.asyncio
+async def test_a_bot_made_private_ends_only_non_admin_calls(voice_backend):
+    calls, install = voice_backend
+    install(lambda _request: httpx.Response(200, json={"ended": 1}))
+    await settings_routes._end_voice_calls(SERVICE, "sample-bot", now_private=True)
+    assert [str(c.url) for c in calls] == [
+        "http://bawthub.example:3002/api/v1/internal/voice/bots/sample-bot/end-calls?now_private=true"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("handler", [
     lambda _r: httpx.Response(503),
     lambda _r: (_ for _ in ()).throw(httpx.ConnectError("down")),

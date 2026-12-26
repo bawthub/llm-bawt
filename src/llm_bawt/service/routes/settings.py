@@ -309,11 +309,13 @@ async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, ob
         logger.exception("Bot profile changed for %s but event publication failed", slug)
 
 
-async def _end_voice_calls(service, slug: str) -> None:
+async def _end_voice_calls(service, slug: str, *, now_private: bool = False) -> None:
     """TASK-3317: end any open call on a deleted bot, on every device.
 
     Otherwise its mic stays open and sends what it hears to a bot that no
-    longer exists. Best effort: the deletion is already committed.
+    longer exists. Best effort: the change is already committed.
+    ``now_private`` ends only the calls of people who aren't admins, for whom
+    a private bot doesn't exist either (TASK-4325).
 
     Goes through BawtHub's voice proxy (the same server the task tools use),
     which knows the voice backend on every install, Home Audio or not.
@@ -324,20 +326,22 @@ async def _end_voice_calls(service, slug: str) -> None:
     from ...bawthub_auth import service_auth
     from ...service_urls import web_url
 
+    change = "Private" if now_private else "Deleted"
     try:
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             response = await http.post(
                 web_url() + f"/api/v1/internal/voice/bots/{slug}/end-calls",
+                params={"now_private": "true"} if now_private else None,
                 # The proxy admits /v1/internal only for a verified service caller.
-                headers={"X-Agent-Cron": "bot-delete"},
+                headers={"X-Agent-Cron": "bot-private" if now_private else "bot-delete"},
                 timeout=3, auth=service_auth())
             response.raise_for_status()
             ended = response.json().get("ended", 0)
         if ended:
-            logger.info("Deleted bot %s: ended %s open call(s)", slug, ended)
-    except Exception as exc:  # noqa: BLE001 - never fail a committed delete
-        logger.warning("Deleted bot %s but could not end its open calls (%s)",
-                       slug, type(exc).__name__)
+            logger.info("%s bot %s: ended %s open call(s)", change, slug, ended)
+    except Exception as exc:  # noqa: BLE001 - never fail a committed change
+        logger.warning("%s bot %s but could not end its open calls (%s)",
+                       change, slug, type(exc).__name__)
 
 
 # TASK-3403: attempts and the pause before each retry. 409/422 are final.
@@ -648,12 +652,16 @@ async def _persist_bot_profile(
     def _finish():
         rotated = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
         runtime = _runtime_for_event(store.engine, profile) if previous is not None else None
-        return rotated, runtime, _to_profile_response(
-            profile, settings=_effective_bot_settings(service, profile.slug),
-            tags=_profile_tags(store.engine, [profile.slug]))
+        tags = _profile_tags(store.engine, [profile.slug])
+        # Unreadable tags count as private, as everywhere else.
+        private = previous is not None and "private" in (tags or {}).get(profile.slug, ["private"])
+        return rotated, runtime, private, _to_profile_response(
+            profile, settings=_effective_bot_settings(service, profile.slug), tags=tags)
 
-    rotated_threads, runtime, response = await asyncio.to_thread(_finish)
+    rotated_threads, runtime, private, response = await asyncio.to_thread(_finish)
     await _publish_bot_profile_changed(service, profile.slug, runtime)
+    if private:
+        await _end_voice_calls(service, profile.slug, now_private=True)
     await _publish_runtime_switch_threads(service, profile.slug, rotated_threads)
     if create_only and getattr(profile, "avatar", None) and not getattr(profile, "avatar_render", None):
         # TASK-3686: the create stayed egress-free; fetch the render afterwards.

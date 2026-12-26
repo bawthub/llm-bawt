@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
+from llm_bawt.campus_events import BOT_LOCATION_CHANGED
 from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, prompts, settings, turn_logs
 from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
 from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
@@ -298,7 +299,45 @@ def test_live_events_leave_out_private_bots(monkeypatch, caller):
         assert frame["bot_id"] == "helper" and frame["profile"] == {"name": "x"}
     else:
         assert [frame["bot_id"] for frame in frames] == ["secretive", "helper"]
-        assert "secretive" in repr(asked)
+
+
+@everyone
+@pytest.mark.parametrize("then", ["another frame", "a heartbeat"])
+def test_a_lite_window_gets_no_checkpoint_naming_a_bot_made_private(monkeypatch, tags, caller, then):
+    """Its frames were dropped while the bot was visible; the checkpoint is owed after."""
+    class Reader:
+        async def claim(self, *_args, **_kwargs) -> None: ...
+
+        async def events(self, **_kwargs):
+            yield {"_type": BOT_LOCATION_CHANGED}  # its own visibility check must not break the frames after it
+            yield {"_type": "text_delta", "bot_id": "secretive", "_cursor": ["events:secretive:bob", "1-0"]}
+            tags.value = TAGS
+            if then == "another frame":
+                yield {"_type": "turn_start", "bot_id": "secretive", "_cursor": ["events:secretive:bob", "2-0"]}
+            else:
+                monkeypatch.setattr(event_stream, "HEARTBEAT_INTERVAL_S", 0)
+                yield None
+
+    class Subscriber:
+        def __init__(self, _url: str) -> None: ...
+        async def connect(self) -> None: ...
+        async def close(self) -> None: ...
+
+        def ui_stream(self, *_args, **_kwargs) -> Reader:
+            return Reader()
+
+    tags.value = TagSnapshot.from_rows([{"slug": bot, "include_in_global_search": True, "tags": []}
+                                        for bot in ("helper", "secretive")])
+    monkeypatch.setattr(event_stream, "VIEW_MAX_AGE_S", 0)
+    monkeypatch.setattr(event_stream, "RedisSubscriber", Subscriber)
+    monkeypatch.setattr(event_stream, "get_service", lambda: SimpleNamespace(
+        _redis_subscriber=SimpleNamespace(_redis_url="redis://unused")))
+    reply = client(event_stream.router).get(
+        "/v1/ws?consumer_id=w&user_id=bob&bot_id=helper&bot_id=secretive&lite=true&lite_focus=helper",
+        headers=CALLERS[caller])
+    assert ('"cursor_checkpoint"' in reply.text) == (caller != "member")
+    if caller == "member":
+        assert "events:secretive" not in reply.text
 
 
 # ── Prompts ──

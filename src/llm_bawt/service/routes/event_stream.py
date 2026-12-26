@@ -63,7 +63,7 @@ class LiteFilter:
     def __init__(self, focus: list[str] | None) -> None:
         self.enabled = focus is not None
         self.focus = frozenset(focus or [])
-        self._owed: dict[str, str] = {}
+        self._owed: dict[str, tuple[str, str]] = {}  # stream -> its bot, newest dropped id
 
     def drops(self, event: dict, cursor: list | None) -> bool:
         if not self.enabled or event.get("_type") not in LITE_DROPPED_TYPES:
@@ -72,19 +72,24 @@ class LiteFilter:
         if not bot or bot in self.focus:
             return False
         if cursor and len(cursor) == 2:
-            self._owed[str(cursor[0])] = str(cursor[1])
+            self._owed[str(cursor[0])] = (str(bot), str(cursor[1]))
         return True
+
+    @staticmethod
+    def _checkpoint(stream: str, bot: str, last: str) -> dict:
+        # The stream is named after its bot, which ``bot_id`` tells the viewer's projection.
+        return {"_type": CURSOR_CHECKPOINT_TYPE, "bot_id": bot, "cursor": [stream, last]}
 
     def checkpoint_before(self, cursor: list | None) -> dict | None:
         """A checkpoint owed on this frame's stream, to send just before it."""
         if not cursor or len(cursor) != 2:
             return None
-        last = self._owed.pop(str(cursor[0]), None)
-        return {"_type": CURSOR_CHECKPOINT_TYPE, "cursor": [str(cursor[0]), last]} if last else None
+        owed = self._owed.pop(str(cursor[0]), None)
+        return self._checkpoint(str(cursor[0]), *owed) if owed else None
 
     def flush(self) -> list[dict]:
         """Every owed checkpoint, sent at an idle heartbeat."""
-        out = [{"_type": CURSOR_CHECKPOINT_TYPE, "cursor": [sk, last]} for sk, last in self._owed.items()]
+        out = [self._checkpoint(stream, *owed) for stream, owed in self._owed.items()]
         self._owed.clear()
         return out
 
@@ -231,6 +236,17 @@ async def _unified_event_stream(
     """
     sub = RedisSubscriber(redis_url)
     bots, bots_read = BotView(person), asyncio.get_running_loop().time()
+
+    async def as_seen(event: dict):
+        """``event`` as this window may see it, or ``HIDDEN``: every frame about a bot goes through here."""
+        nonlocal bots, bots_read
+        if person is None:
+            return event
+        # A bot can become private while this window is open.
+        if asyncio.get_running_loop().time() - bots_read >= VIEW_MAX_AGE_S:
+            bots, bots_read = BotView(person), asyncio.get_running_loop().time()
+        return await asyncio.to_thread(for_viewer, event, bots)
+
     try:
         await sub.connect()
         # Claim the cursor BEFORE announcing "hello". A stream without a stored
@@ -296,7 +312,7 @@ async def _unified_event_stream(
                     event_data = None
                 else:
                     owed = lite.checkpoint_before(cursor)
-                    if owed:
+                    if owed and (owed := await as_seen(owed)) is not HIDDEN:
                         yield _sse("event", owed)
             if event_data is not None:
                 if event_data.get("_type") == LIBRARY_EVENT and not shown_to(event_data["item"], user_id):
@@ -327,19 +343,16 @@ async def _unified_event_stream(
                     event_data = redact_for_delivery(event_data, shown)
                     if event_data is None:
                         continue
-                if person is not None:
-                    # A bot can become private while this window is open.
-                    if asyncio.get_running_loop().time() - bots_read >= VIEW_MAX_AGE_S:
-                        bots, bots_read = BotView(person), asyncio.get_running_loop().time()
-                    event_data = await asyncio.to_thread(for_viewer, event_data, bots)
-                    if event_data is HIDDEN:
-                        continue
+                event_data = await as_seen(event_data)
+                if event_data is HIDDEN:
+                    continue
                 yield _sse("event", {**event_data, "replayed": replayed, **({"cursor": cursor} if cursor else {})})
 
             now = asyncio.get_running_loop().time()
             if now - last_ping >= HEARTBEAT_INTERVAL_S:
                 for owed in lite.flush():
-                    yield _sse("event", owed)
+                    if (owed := await as_seen(owed)) is not HIDDEN:
+                        yield _sse("event", owed)
                 yield _sse("heartbeat", {"ts": datetime.now(timezone.utc).isoformat()})
                 last_ping = now
     except asyncio.CancelledError:

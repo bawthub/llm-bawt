@@ -155,7 +155,7 @@ def test_runtime_switch_pointer_and_all_rotations_rollback_together(engine, monk
                for row in rows(engine, bot_id="nova"))
 
 
-def _persist(monkeypatch, previous, profile, *, rotate=None):
+def _persist(monkeypatch, previous, profile, *, rotate=None, tags=None):
     store = SimpleNamespace(engine=object(), get=lambda _slug: previous,
                             upsert=lambda _p, *, guard, require_existing=False: profile)
     subscriber = SimpleNamespace(
@@ -172,12 +172,22 @@ def _persist(monkeypatch, previous, profile, *, rotate=None):
     monkeypatch.setattr(settings, "_invalidate_bot_instance_cache", lambda *_args: None)
     monkeypatch.setattr(settings, "_clear_session_model_overrides", lambda *_a, **_k: None)
     monkeypatch.setattr(settings, "_effective_bot_settings", lambda *_args: {})
+    monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {"nova": tags or []})
     monkeypatch.setattr(settings, "_to_profile_response", lambda profile, settings, tags=None: profile)
     monkeypatch.setattr(settings, "rotate_active_threads", rotate or (
         lambda engine, slug: (calls.append(slug), [("operator", "fresh-thread")])[1]
     ))
     asyncio.run(settings._persist_bot_profile({"slug": "nova"}, create_only=False))
     return calls, subscriber
+
+
+@pytest.mark.parametrize("tags", [[], ["private"]])
+def test_saving_a_private_bot_ends_non_admin_calls(monkeypatch, tags):
+    end_calls = AsyncMock()
+    monkeypatch.setattr(settings, "_end_voice_calls", end_calls)
+    _persist(monkeypatch, CLAUDE, CLAUDE, tags=tags)
+    assert [(call.args[1], call.kwargs) for call in end_calls.await_args_list] == (
+        [("nova", {"now_private": True})] if tags else [])
 
 
 def test_chat_to_agent_save_rotates_and_tells_the_ui(monkeypatch):
