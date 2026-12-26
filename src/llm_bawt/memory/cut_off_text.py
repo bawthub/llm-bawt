@@ -23,8 +23,9 @@ def without_cut_off_note(role: str | None, content: str) -> str:
     """
     if role != "assistant":
         return content
-    text, _, note = content.rstrip().rpartition("\n\n")
+    # The note always follows a reply, so without the gap there is no note.
+    text, gap, note = content.rstrip().rpartition("\n\n")
     heard = note.removesuffix(INTERRUPTION_MARK)
-    if note == CUT_OFF_NOTE or (heard and heard != note and CUT_OFF_NOTE.startswith(heard)):
+    if gap and (note == CUT_OFF_NOTE or (heard and heard != note and CUT_OFF_NOTE.startswith(heard))):
         return text.rstrip()
     return content

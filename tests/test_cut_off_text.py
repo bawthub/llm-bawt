@@ -30,6 +30,9 @@ MARKER = prompt_text("chat.cut_off_marker")
     ("assistant", "```py\nx = 1" + cut_off_ending("```py\nx = 1"), "```py\nx = 1\n```"),
     ("assistant", f"The note says:{cut_off_ending('x')} Then more.", None),
     ("assistant", HALF, None),
+    ("assistant", SAVED.removeprefix(HALF + "\n\n"), None),  # a whole reply, not a note under one
+    ("assistant", heard_text("_This one is quoted", len("_This one")), None),
+    ("assistant", heard_text("_This is emphasis_", len("_This")), None),
     ("user", SAVED, None),
 ])
 def test_only_the_note_ending_a_bots_own_message_goes(role, content, read):
