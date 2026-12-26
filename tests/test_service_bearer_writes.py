@@ -262,6 +262,7 @@ OPEN_WRITES = {
     "DELETE PATCH /v1/sessions/{session_id}",
     "PUT /v1/sessions/{session_id}/agent-session-key",
     "POST /v1/sessions/{session_id}/activate",
+    "POST /v1/sessions/release-agent-sessions",
     # session_continuity
     "POST /v1/sessions/{session_id}/continuity-receipt",
     # approval_policies

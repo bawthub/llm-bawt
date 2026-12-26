@@ -155,8 +155,9 @@ class ClaudeCodeBridge(
                 # thread's memory (see reference/agent-system-prompt.md). A
                 # 24h sweep here silently lobotomized every thread idle for a
                 # day ("No conversation found with session ID" → cold-start
-                # with no seed). The CLI's own `cleanupPeriodDays` (30d
-                # default) is the only sanctioned transcript retention.
+                # with no seed). Retention must first detach the thread
+                # (POST /v1/sessions/release-agent-sessions), so that it
+                # reopens seeded from its history, and only then delete.
 
                 if total_removed:
                     logger.info("Cache cleanup: removed %d stale entries", total_removed)

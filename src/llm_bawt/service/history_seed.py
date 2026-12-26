@@ -410,8 +410,8 @@ def maybe_build_session_seed(
     # A user-opened historical thread is hydration, not cross-session
     # carry. Resume its SDK transcript when present; otherwise seed from
     # that thread regardless of the active conversation's continuity
-    # setting.
-    if _explicit:
+    # setting. So is a reactivated thread whose transcript retention removed.
+    if _explicit or (_binding.get("transcript_released") and not _is_new):
         if _resume_id:
             return None
         if not _thread_id:

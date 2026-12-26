@@ -32,7 +32,9 @@ def test_docker_launch_failure_removes_fixture_socket(monkeypatch, tmp_path):
     launch = commands[0]
     assert launch[launch.index("--tmpfs") + 1] == "/var/lib/postgresql/data:rw,size=512m"
     assert launch[launch.index("--network") + 1] == "none"
+    assert launch[launch.index("--entrypoint") + 1] == "timeout"  # Ends even if teardown never runs.
     assert launch[launch.index(pg.IMAGE) + 1:] == [
+        "--signal=INT", "--kill-after=30", pg.MAX_LIFETIME, "docker-entrypoint.sh", "postgres",
         "-c", "listen_addresses=", "-c", f"port={pg.PORT}",
     ]  # Keep PostgreSQL durability settings; only the private storage changes.
     assert not (tmp_path / "socket").exists()

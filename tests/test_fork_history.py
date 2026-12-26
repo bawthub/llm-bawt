@@ -174,6 +174,19 @@ def _binding(metadata):
         SimpleNamespace(), llm, {"thread_session_id": "fork"}, "claude-code")
 
 
+def test_a_released_thread_reopens_from_its_own_history(monkeypatch):
+    # It was created by a clean reset, which must not blank it a second time.
+    binding = _binding({"agent_session_keys": {}, "agent_session_released_at": "2026-01-01",
+                        "context_lifecycle": {"action": "reset_without_history", "old_session_id": "old"}})
+    assert "session_policy" not in binding
+    out, built = _seed(binding, monkeypatch)
+    assert out == [{"role": "user", "content": "x"}]
+    assert built.call_args.kwargs["session_id"] == "fork"
+    # Once it has run again it resumes as usual.
+    keyed = _binding({"agent_session_keys": {"claude_code": "sdk-2"}, "agent_session_released_at": "2026-01-01"})
+    assert _seed(keyed, monkeypatch, scope="inline+summaries")[0] is None
+
+
 def test_binding_carries_fork_only_without_a_provider_key():
     assert _binding({"forked_from": FORK})["fork_from"] == FORK
     keyed = _binding({"forked_from": FORK, "agent_session_keys": {"claude_code": "sdk-1"}})

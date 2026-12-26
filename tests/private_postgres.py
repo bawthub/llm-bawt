@@ -26,6 +26,7 @@ from tests.pg_connection_guard import private_cluster_socket
 
 IMAGE = "pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b"
 PORT = "55439"
+MAX_LIFETIME = "3h"  # Longer than any test run.
 # The stress step (scripts/test_suite.py) pins the tests to a few CPUs. A
 # container doesn't inherit that affinity, so the cpuset arrives here instead.
 CPUSET_ENV = "LLM_BAWT_TEST_PG_CPUSET"
@@ -143,7 +144,11 @@ def private_pg(tmp_path_factory):
                "--env", "POSTGRES_USER=test_user",
                "--env", "POSTGRES_DB=llm_bawt_test",
                *cpuset_args(),
-               IMAGE, "-c", "listen_addresses=", "-c", f"port={PORT}"]
+               # A killed test run never reaches the teardown below, so the
+               # container also ends by itself (TASK-3869: 20 had piled up).
+               "--entrypoint", "timeout",
+               IMAGE, "--signal=INT", "--kill-after=30", MAX_LIFETIME, "docker-entrypoint.sh",
+               "postgres", "-c", "listen_addresses=", "-c", f"port={PORT}"]
     container_id = None
     try:
         started = subprocess.run(command, capture_output=True, text=True, check=True)

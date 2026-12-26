@@ -602,6 +602,37 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             )
             return (res.rowcount or 0) > 0
 
+    @store_errors("update the conversation")
+    def release_agent_sessions(self, key_name: str, session_keys: list[str]) -> int:
+        """Detach archived threads, of every bot, from provider transcripts
+        that retention is about to delete (TASK-3869).
+
+        A thread left pointing at a deleted transcript reopens blank, because
+        the app thinks it can resume. Without the key it is seeded from its own
+        history instead. One statement decides, so a thread reopened meanwhile
+        keeps its key. Side chats and private threads are never released: they
+        resume without becoming active.
+        """
+        with self._backend.engine.begin() as conn:
+            res = conn.execute(
+                text("""
+                    UPDATE sessions
+                    SET session_metadata = session_metadata || jsonb_build_object(
+                        'agent_session_keys',
+                            (session_metadata->'agent_session_keys') - CAST(:name AS text),
+                        'agent_session_key_models',
+                            COALESCE(session_metadata->'agent_session_key_models', '{}'::jsonb)
+                                - CAST(:name AS text),
+                        'agent_session_released_at', CURRENT_TIMESTAMP)
+                    WHERE session_metadata->'agent_session_keys'->>CAST(:name AS text) = ANY(:keys)
+                      AND status <> 'active'
+                      AND session_metadata->>'side_of' IS NULL
+                      AND NOT COALESCE(is_private, FALSE)
+                """),
+                {"name": key_name, "keys": session_keys},
+            )
+            return res.rowcount or 0
+
     def add_message(
         self,
         role: str,

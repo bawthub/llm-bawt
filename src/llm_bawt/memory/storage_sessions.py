@@ -219,3 +219,9 @@ class SessionStorage:
         """
         manager = self._storage.get_short_term_manager(bot_id, provision_schema=True)
         return manager.update_session_metadata(session_id, patch)
+
+    @off_loop
+    def release_agent_sessions(self, key_name: str, session_keys: list[str]) -> int:
+        """Detach archived threads of every bot from these provider sessions."""
+        manager = self._storage.get_short_term_manager("default", provision_schema=True)
+        return manager.release_agent_sessions(key_name, session_keys)
