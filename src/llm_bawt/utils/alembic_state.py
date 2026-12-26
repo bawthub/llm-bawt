@@ -40,9 +40,10 @@ logger = logging.getLogger(__name__)
 VERSION_TABLE = "schema_revision"
 _OLD_VERSION_TABLE = "alembic_version"
 
-#: How long a start waits for a table something else is using. A nightly pg_dump
-#: locks every table until it ends, which takes minutes on a large database.
-LOCKED_TABLE_WAIT_SECONDS = 30 * 60
+#: How long a start waits for a table something else is using, such as a pg_dump,
+#: which locks every table until it ends. Shorter than the containers' 5-minute
+#: health start period, so a longer lock fails the start with its reason.
+LOCKED_TABLE_WAIT_SECONDS = 4 * 60
 #: Between tries, so the queries queued behind the waiting ALTER get through.
 LOCKED_TABLE_RETRY_SECONDS = 5
 

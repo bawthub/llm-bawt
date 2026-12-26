@@ -6,7 +6,7 @@ leadership at startup, after the dispatcher's first ``recover_expired``
 on a timer. Turns the last process left running are not its business: the
 terminal recovery pump (``turn_terminal_pump``) follows or ends each one.
 ``RecoverySweep.run`` is also callable directly; no HTTP route calls it yet. A mutating pass holds this process's ``asyncio.Lock`` and a
-PostgreSQL advisory lock for its whole run; a pass that finds
+PostgreSQL advisory transaction lock for its whole run; a pass that finds
 either busy skips and reports ``busy``. A dry run takes no lock and changes
 nothing.
 
@@ -122,24 +122,25 @@ class RecoverySweep:
         return result
 
     def _try_cluster_lock(self):
-        # A session lock, not a transaction one: a pass can outlast the database's
-        # idle-transaction timeout, which would end the hold midway (TASK-4364).
-        conn = self.engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        conn = self.engine.connect()
+        transaction = conn.begin()
         if conn.dialect.name == "postgresql" and not conn.execute(
-            sa_text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": RECOVERY_LOCK_KEY},
+            sa_text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": RECOVERY_LOCK_KEY},
         ).scalar():
+            transaction.rollback()
             conn.close()
             return None
-        return conn
+        if conn.dialect.name == "postgresql":
+            # This transaction only holds the lock, so it is idle for the whole
+            # pass; a slow one was ended midway by the 30 s limit (TASK-4364).
+            conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+        return conn, transaction
 
     @staticmethod
-    def _release_cluster_lock(conn) -> None:
+    def _release_cluster_lock(hold) -> None:
+        conn, transaction = hold
         try:
-            if conn.dialect.name == "postgresql":
-                conn.execute(sa_text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": RECOVERY_LOCK_KEY})
-        except Exception:
-            logger.warning("recovery sweep: could not release its lock; closing the connection", exc_info=True)
-            conn.invalidate()  # never pool a connection that may still hold the lock
+            transaction.rollback()  # ends the transaction: releases the xact lock
         finally:
             conn.close()
 

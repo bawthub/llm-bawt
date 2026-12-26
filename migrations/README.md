@@ -101,7 +101,7 @@ under the runtime schema advisory lock; whichever starts later finds the work do
   refuses rather than guess.
 
 A failed upgrade rolls back together with the lock, and the process does not serve.
-One whose table is locked, usually by a running backup, is tried again for up to 30 minutes instead.
+One whose table is locked, usually by a running backup, is tried again for up to 4 minutes first.
 
 The table isn't Alembic's default `alembic_version` because releases up to v0.1.222
 refuse to start on a revision they don't know in that table. An install whose update

@@ -359,15 +359,13 @@ def test_a_mutating_pass_skips_while_another_holds_the_sweep(delivery_store):  #
         assert asyncio.run(sweep.run(dry_run=True, bots=[target]))["busy"] is False
 
 
-def test_the_sweep_lock_is_held_outside_a_transaction(delivery_store):  # noqa: F811
-    """An open one is ended by the idle-transaction timeout midway through a slow pass (TASK-4364)."""
+def test_a_slow_pass_keeps_the_sweep_lock(delivery_store):  # noqa: F811
+    """The idle-transaction limit ended a slow pass's hold midway (TASK-4364)."""
     store, _, _ = delivery_store
     sweep = RecoverySweep(store.engine)
+    limit = sa_text("SELECT current_setting('idle_in_transaction_session_timeout')")
     hold = sweep._try_cluster_lock()
-    pid = hold.execute(sa_text("SELECT pg_backend_pid()")).scalar()
-    with store.engine.connect() as conn:
-        assert conn.execute(sa_text("SELECT state FROM pg_stat_activity WHERE pid = :pid"),
-                            {"pid": pid}).scalar() == "idle"
+    assert hold[0].execute(limit).scalar() == "0"
     assert sweep._try_cluster_lock() is None
     sweep._release_cluster_lock(hold)
     again = sweep._try_cluster_lock()
