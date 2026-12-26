@@ -89,6 +89,13 @@ def test_linux_failure_never_opens_the_server_to_the_network(server, monkeypatch
     assert result.detail.endswith(f":\n\n{command}") if command else "--host" not in result.detail
 
 
+def test_a_firewall_gets_the_command_for_llama_cpps_relay(server, monkeypatch):
+    monkeypatch.setattr(ollama, "_behind_relay", lambda _port: "blocked")
+    server["host"] = "http://elsewhere:1"
+    detail = _adapter().connect_endpoint("http://localhost:8080").detail
+    assert "llama.cpp" in detail and "port 28080 proto tcp" in detail and "--host" not in detail
+
+
 @pytest.mark.parametrize(("change", "words"), [
     ({"status": 401}, "Keep this server protected"),
     ({"status": 403}, "Keep this server protected"),

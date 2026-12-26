@@ -416,15 +416,21 @@ _RELAY_WAIT = 3.0
 
 def _behind_relay(port: int) -> str | None:
     """What the installer's relay for ``port`` leads to: "off", "slow" (something
-    is listening but didn't answer the probe), or None when there's no relay.
+    is listening but didn't answer the probe), "blocked" (a firewall drops the
+    connection; also told for ports without a relay), or None when there's no relay.
 
     The relay itself always accepts, then hangs up at once if nothing listens.
     """
     try:
-        conn = socket.create_connection((HOST_ALIAS, RELAY_PORTS[port]), timeout=_RELAY_WAIT)
+        conn = socket.create_connection((HOST_ALIAS, RELAY_PORTS.get(port, port)), timeout=_RELAY_WAIT)
+    except TimeoutError:
+        # A closed port on this computer refuses at once; only a firewall stays silent.
+        return "blocked"
     except OSError:
         return None
     with conn:
+        if port not in RELAY_PORTS:
+            return None
         try:
             return "slow" if conn.recv(1) else "off"
         except TimeoutError:
@@ -433,14 +439,50 @@ def _behind_relay(port: int) -> str | None:
             return "off"
 
 
+def _containers_range() -> str:
+    """The addresses this computer's firewall sees BawtHub's containers come
+    from: the Docker network this container is on."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
+        probe_socket.connect((HOST_ALIAS, 9))  # picks a source address; sends nothing
+        own = ipaddress.ip_address(probe_socket.getsockname()[0])
+    try:
+        with open("/proc/net/route", encoding="ascii") as routes:
+            for line in routes.readlines()[1:]:
+                fields = line.split()
+                # Little-endian hex: destination, gateway, ..., mask.
+                dest, gateway, mask = (ipaddress.ip_address(bytes.fromhex(fields[i])[::-1]) for i in (1, 2, 7))
+                network = ipaddress.ip_network(f"{dest}/{mask}")
+                if int(gateway) == 0 and network.prefixlen and own in network:
+                    return str(network)
+    except (OSError, ValueError, IndexError):
+        logger.warning("could not read this container's network; using its own address")
+    return str(own)
+
+
+def _firewall_help(name: str, port: int) -> str:
+    source = _containers_range()
+    return (
+        f"A firewall on this computer seems to be blocking BawtHub from reaching {name}. "
+        f"If it's ufw, Ubuntu's usual firewall, run the command below on the computer running BawtHub, then try again. "
+        f"With another firewall, allow TCP port {port} from {source}. "
+        f"Either way, this lets in only BawtHub's private Docker network:\n\n"
+        f"sudo ufw allow from {source} to any port {port} proto tcp"
+    )
+
+
 def same_computer_help(name: str, root: str, usual_port: int, linux_step: str) -> str:
     """What to do when ``name`` on this computer didn't answer at ``root``.
 
     A command to run comes last, alone in its paragraph after a colon: the
-    setup page gives it a Copy button.
+    setup page gives it a Copy button. With one paragraph before it, it is the
+    fix and shows at once; with more, it is a last resort and starts folded.
     """
     port = urlsplit(root).port or 80
-    behind = _behind_relay(port) if port in RELAY_PORTS else None
+    # A saved connection may hold the relay's port; people know the server's own.
+    port = next((usual for usual, relay in RELAY_PORTS.items() if relay == port), port)
+    behind = _behind_relay(port)
+    if behind == "blocked" and not _docker_desktop():
+        return _firewall_help(name, RELAY_PORTS.get(port, port))
     if behind == "slow":
         return (
             f"Something is running on port {port} of this computer but didn't answer in time. "

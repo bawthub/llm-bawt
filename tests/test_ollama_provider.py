@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import socket
 import threading
 from contextlib import nullcontext
@@ -298,6 +299,59 @@ def test_a_slow_server_behind_the_relay_is_not_called_off(monkeypatch, path_url)
     _host_only(monkeypatch, answers=False, relay="slow")
     detail = _adapter().connect_endpoint("http://localhost:11434").detail
     assert "didn't answer in time" in detail and "Nothing is running" not in detail and "sudo" not in detail
+
+
+@pytest.mark.parametrize("release", [_WSL, "6.8.0-generic"])
+@pytest.mark.parametrize(("raw", "port"), [
+    ("http://localhost:11434", 21434),
+    ("http://host.docker.internal:21434", 21434),  # what a saved connection holds
+    ("http://localhost:11500", 11500),
+])
+def test_a_firewall_gets_the_one_command_that_opens_it(monkeypatch, path_url, raw, port, release):
+    _host_only(monkeypatch, answers=False, relay="blocked", release=release)
+    monkeypatch.setattr(ollama, "_containers_range", lambda: "172.18.0.0/16")
+    detail = _adapter().connect_endpoint(raw).detail
+    about, command = detail.split("\n\n")
+    assert "firewall" in about and about.endswith(":") and "OLLAMA_HOST" not in detail
+    assert command == f"sudo ufw allow from 172.18.0.0/16 to any port {port} proto tcp"
+
+
+def test_docker_desktop_is_not_told_to_run_a_linux_firewall_command(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=False, relay="blocked", release="6.10.14-linuxkit", alias="192.168.65.254")
+    assert "ufw" not in _adapter().connect_endpoint("http://localhost:11434").detail
+
+
+@pytest.mark.parametrize("port", [11434, 11500])
+def test_a_silent_port_means_a_firewall(monkeypatch, port):
+    def silent(*_a, **_k):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(ollama.socket, "create_connection", silent)
+    assert ollama._behind_relay(port) == "blocked"
+
+
+@pytest.mark.parametrize(("own", "expected"), [
+    ("172.18.0.5", "172.18.0.0/16"), ("192.168.32.5", "192.168.32.0/20"), ("10.9.0.5", "10.9.0.5"),
+])
+def test_the_firewall_rule_covers_the_containers_real_addresses(monkeypatch, own, expected):
+    class Socket:
+        def __init__(self, *_a): pass
+        def __enter__(self): return self
+        def __exit__(self, *_a): pass
+        def connect(self, _address): pass
+        def getsockname(self): return (own, 1)
+
+    routes = (
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        "eth0\t00000000\t0120A8C0\t0003\t0\t0\t0\t00000000\n"
+        "eth1\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\n"
+        "eth0\t0020A8C0\t00000000\t0001\t0\t0\t0\t00F0FFFF\n"
+    )
+    monkeypatch.setattr(ollama.socket, "socket", Socket)
+    monkeypatch.setattr("builtins.open", lambda *_a, **_k: io.StringIO(routes))
+    result = ollama._containers_range()
+    monkeypatch.undo()
+    assert result == expected
 
 
 @pytest.mark.parametrize(("server", "state"), [("hangs up", "off"), ("stays quiet", "slow"), ("no relay", None)])
