@@ -819,7 +819,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
         label="Compact size",
-        help="How large this bot's context, in tokens, gets before it is compacted. Empty follows its model.",
+        help="How large this bot's context, in tokens, gets before it is compacted. Empty follows its model, and 0 is no limit.",
     ),
     # Constrained str (no registry enum type yet): agent_bridge.prompt_cache
     # .PROMPT_CACHE_TTLS is the allowlist; anything else resolves to unset.

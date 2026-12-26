@@ -32,6 +32,8 @@ def store(monkeypatch):
     (500_000, None, None, 500_000),
     ("lots", 250_000, 1_000_000, 250_000),
     (None, 0, 1_000_000, 0),
+    (0, 250_000, 1_000_000, 0),
+    (-5, 250_000, 1_000_000, 250_000),
 ])
 def test_the_bots_own_size_then_its_models_then_the_global_one(store, own, model, window, expected):
     if own is not None:
@@ -55,7 +57,7 @@ def test_a_size_the_model_cannot_use_is_refused_with_the_reason(store):
         conn.execute(text("INSERT INTO bot_profiles VALUES ('sample', 1)"))
         conn.execute(text("INSERT INTO model_endpoints VALUES (1, 1, NULL)"))
         conn.execute(text("INSERT INTO models VALUES (1, 'Sample Model', 400000)"))
-    for fine in (100_000, 400_000, None):
+    for fine in (100_000, 400_000, 0, None):
         _write(store.engine, fine)
     for value, scope, reason in (
         (99_999, "bot", "at least 100,000 tokens"),

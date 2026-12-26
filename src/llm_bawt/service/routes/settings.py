@@ -167,11 +167,11 @@ def _refuse_compact_size(engine, scope_type: str, slug: str, value: object, conn
     if scope_type != "bot":
         raise HTTPException(status_code=400, detail=(
             "Compact size is set per bot. The size for every bot is agent_compact_threshold."))
-    if value is None:
+    if value is None or value == 0:  # 0 = no limit, as in the global setting
         return
     if value < AGENT_COMPACT_SIZE_MIN:
         raise HTTPException(status_code=400, detail=(
-            f"Compact size must be at least {AGENT_COMPACT_SIZE_MIN:,} tokens: Claude Code can't go lower."))
+            f"Compact size must be at least {AGENT_COMPACT_SIZE_MIN:,} tokens, or 0 for no limit: Claude Code can't go lower."))
     query = text("""
         SELECT COALESCE(e.context_window_override, m.default_context_window) AS size, m.display_name AS name
         FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id

@@ -62,13 +62,13 @@ def _fold(engine) -> None:
 
 
 def _bots(engine) -> dict:
-    """slug -> (model, access, model id sent, own compact size, the model's)."""
+    """slug -> (model, access, model id sent, own compact size, the model's, window)."""
     with engine.connect() as conn:
         return {row[0]: tuple(row[1:]) for row in conn.execute(text("""
             SELECT b.slug, b.default_model, a.key, COALESCE(e.upstream_model_id, m.key),
                    (SELECT value_json::int FROM runtime_settings
                      WHERE scope_type = 'bot' AND scope_id = b.slug AND key = 'agent_compact_size'),
-                   m.compact_threshold
+                   m.compact_threshold, COALESCE(e.context_window_override, m.default_context_window)
               FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id
               JOIN models m ON m.id = e.model_id JOIN access_paths a ON a.id = e.access_path_id
         """))}
@@ -92,11 +92,11 @@ def test_bots_move_to_the_plain_model_with_the_limit_they_had(db):
         _setting(conn, "bot", "one", "note", "about claude-opus-5-6-1m")
     _fold(db)
     assert _bots(db) == {
-        "stays": ("claude-opus-5-6", "second", "claude-opus-5-6", None, 250_000),
-        "one": ("claude-opus-5-6", "first", "claude-opus-5-6", 500_000, 250_000),
-        "two": ("claude-opus-5-6", "second", "claude-opus-5-6", 500_000, 250_000),
+        "stays": ("claude-opus-5-6", "second", "claude-opus-5-6", 200_000, 250_000, 1_000_000),
+        "one": ("claude-opus-5-6", "first", "claude-opus-5-6", 500_000, 250_000, 1_000_000),
+        "two": ("claude-opus-5-6", "second", "claude-opus-5-6", 500_000, 250_000, 1_000_000),
     }
-    assert _models(db) == {"claude-opus-5-6": ("Name of claude-opus-5-6", 1_000_000)}
+    assert _models(db) == {"claude-opus-5-6": ("Name of claude-opus-5-6", 200_000)}
     with db.connect() as conn:
         assert conn.execute(text("SELECT secondary_endpoint_id FROM bot_profiles WHERE slug = 'stays'")).scalar() == plain[0]
         assert conn.execute(text(
@@ -115,8 +115,8 @@ def test_without_a_plain_model_the_twin_becomes_it(db):
         _bot(conn, "two", second)
     _fold(db)
     assert _bots(db) == {
-        "one": ("claude-opus-5-6", "first", "claude-opus-5-6", None, 500_000),
-        "two": ("claude-opus-5-6", "second", "claude-opus-5-6", None, 500_000),
+        "one": ("claude-opus-5-6", "first", "claude-opus-5-6", None, 500_000, 1_000_000),
+        "two": ("claude-opus-5-6", "second", "claude-opus-5-6", None, 500_000, 1_000_000),
     }
     assert _models(db) == {"claude-opus-5-6": ("Name of claude-opus-5-6", 1_000_000)}
 
@@ -127,7 +127,7 @@ def test_a_plain_model_on_another_account_takes_the_endpoint_over(db):
         endpoint, = _model(conn, "claude-opus-5-6-1m", None, ["second"], "claude-opus-5-6[1m]")
         _bot(conn, "one", endpoint)
     _fold(db)
-    assert _bots(db) == {"one": ("claude-opus-5-6", "second", "claude-opus-5-6", None, None)}
+    assert _bots(db) == {"one": ("claude-opus-5-6", "second", "claude-opus-5-6", None, None, 1_000_000)}
     assert list(_models(db)) == ["claude-opus-5-6"]
 
 
@@ -135,7 +135,7 @@ def test_a_plain_model_on_another_account_takes_the_endpoint_over(db):
     (None, 250_000, None, 200_000),   # the twin followed the default
     (300_000, 250_000, None, 300_000),
     (300_000, None, 300_000, None),   # same limit either way
-    (0, 250_000, None, 1_000_000),    # no limit: all the model holds
+    (0, 250_000, None, 0),            # no limit stays no limit
     (300_000, None, 500_000, 500_000),
 ])
 def test_only_a_limit_that_would_change_is_written_down(db, shared, plain, twin, kept):
@@ -157,3 +157,56 @@ def test_models_that_need_their_1m_id_stay(db):
     before = _models(db)
     _fold(db)
     assert _models(db) == before
+
+
+def test_a_twin_saved_with_a_smaller_window_keeps_the_limit_it_ran_with(db):
+    with db.begin() as conn:
+        _model(conn, "claude-opus-5-6", 500_000, ["first"])
+        endpoint, = _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]", size=200_000)
+        _bot(conn, "one", endpoint)
+    _fold(db)
+    assert _bots(db)["one"][3:] == (200_000, 500_000, 1_000_000)
+
+
+def test_an_unused_twin_changes_nothing_for_the_plain_models_bots(db):
+    with db.begin() as conn:
+        endpoint, = _model(conn, "claude-opus-5-6", 250_000, ["first"], size=200_000)
+        _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]")
+        _bot(conn, "one", endpoint)
+    _fold(db)
+    assert _bots(db)["one"][3:] == (None, 250_000, 200_000)
+
+
+def test_a_custom_name_beside_a_plain_name_that_sends_the_1m_id(db):
+    with db.begin() as conn:
+        custom, = _model(conn, "my-opus", 500_000, ["first"], "claude-opus-5-6[1m]")
+        named, = _model(conn, "claude-opus-5-6", 250_000, ["first"], "claude-opus-5-6[1m]")
+        _bot(conn, "one", custom)
+        _bot(conn, "two", named)
+    _fold(db)
+    assert _bots(db) == {
+        "one": ("claude-opus-5-6", "first", "claude-opus-5-6", 500_000, 250_000, 1_000_000),
+        "two": ("claude-opus-5-6", "first", "claude-opus-5-6", None, 250_000, 1_000_000),
+    }
+
+
+def test_a_plain_name_that_sends_another_model_is_left_alone(db):
+    with db.begin() as conn:
+        _model(conn, "claude-opus-5-6", 250_000, ["first"], "claude-opus-5-5")
+        twin, = _model(conn, "my-opus", 500_000, ["first"], "claude-opus-5-6[1m]")
+        _bot(conn, "one", twin)
+    _fold(db)
+    assert _bots(db) == {"one": ("my-opus", "first", "claude-opus-5-6", None, 500_000, 1_000_000)}
+
+
+def test_a_helper_model_becomes_the_id_claude_knows_not_the_catalog_name(db):
+    with db.begin() as conn:
+        endpoint, = _model(conn, "my-opus", 250_000, ["first"], "claude-opus-5-6")
+        _model(conn, "my-big-opus", 500_000, ["first"], "claude-opus-5-6[1m]")
+        _bot(conn, "one", endpoint, agent_backend_config={"subagent_model": "claude-opus-5-6[1m]"})
+        _setting(conn, "global", "*", "maintenance_model", "my-big-opus")
+    _fold(db)
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT agent_backend_config->>'subagent_model' FROM bot_profiles")).scalar() == "claude-opus-5-6"
+        assert json.loads(conn.execute(text(
+            "SELECT value_json FROM runtime_settings WHERE key = 'maintenance_model'")).scalar_one()) == "my-opus@first"

@@ -67,7 +67,7 @@ compact threshold, whichever is smaller.
 ## Raising a limit
 
 - For one bot, set **Compact size** on its page (Bots, Configuration): 100,000 up
-  to its model's window; empty follows the model. By API it is the bot-scope
+  to its model's window; empty follows the model, 0 is no limit. By API it is the bot-scope
   runtime setting `agent_compact_size`. Never add a second catalog model for this.
 - For every bot on a model, set `compact_threshold` on the model (100,000 to
   1,000,000) with `PUT /v1/models/catalog/models/{key}`, keeping its other
