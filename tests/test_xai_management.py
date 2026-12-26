@@ -47,7 +47,7 @@ def offline(monkeypatch):
             self.records = {}
             self.saved = []
 
-        def load(self, provider):
+        def load(self, provider, *, connection=None):
             return self.records.get(provider)
 
         def save(self, rec):
