@@ -186,6 +186,7 @@ def test_replies_leave_out_private_bots(caller):
 @pytest.mark.parametrize("record", [
     {"bot_id": "secretive"}, {"target_bot_id": "secretive"}, {"sender": "bot:secretive"},
     {"entity_type": "bot", "entity_id": "secretive"}, {"scope_type": "bot", "scope_id": "secretive"},
+    {"botId": "secretive"}, {"botSlug": "secretive"}, {"ownerBotId": "secretive"},  # BawtHub's live events
 ])
 def test_a_private_bots_record_is_hidden(record):
     assert seen(record) is HIDDEN
@@ -198,6 +199,8 @@ def test_a_private_bots_record_is_hidden(record):
     ({"by_bot": {"secretive": {"n": 1}, "helper": {"n": 2}}}, {"by_bot": {"helper": {"n": 2}}}),
     ({"used_by": [{"bot": "secretive"}]}, {"used_by": []}),
     ({"id": "p1", "default_bot": "secretive"}, {"id": "p1", "default_bot": None}),
+    ({"id": "t1", "agentBotId": "secretive"}, {"id": "t1", "agentBotId": None}),
+    ({"id": "r1", "requesterBotId": "secretive"}, {"id": "r1", "requesterBotId": None}),
 ])
 def test_only_the_private_bot_goes(value, shown):
     assert seen(value) == shown

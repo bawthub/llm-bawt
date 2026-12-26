@@ -30,7 +30,7 @@ PARTY_KEYS = frozenset({
     "author", "author_entity_id", "author_id", "entity_id", "recipient", "scope_id", "sender", "target",
 })
 #: A bot mentioned in someone else's record: only the mention goes.
-MENTIONS = re.compile(r"^(?:creator|default|resolved_by|selected)_")
+MENTIONS = re.compile(r"^(?:creator|default|resolved_by|selected)_|^(?:agent|author|linked|requester|wake)Bot")
 #: The keys that say which kind of thing a ``PARTY_KEYS`` name is.
 KIND_KEYS = ("entity_type", "author_entity_type", "author_type", "scope_type")
 #: A key holding bots: its strings, map keys and records' ``id``/``slug`` name them.

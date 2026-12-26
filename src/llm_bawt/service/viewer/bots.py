@@ -21,8 +21,8 @@ from ...bot_tags import BotTags, TagSnapshot
 BOTS_UNAVAILABLE = "Bot registry unavailable; retrying"
 
 #: A path, query or JSON name that carries a bot, on every route: bot, bot_id,
-#: target_bot_id, bot_ids, candidate_bot_ids...
-BOT_KEY = re.compile(r"(?:^|_)bots?(?:_ids?|_slug)?$")
+#: target_bot_id, bot_ids, candidate_bot_ids... BawtHub's live events spell it agentBotId.
+BOT_KEY = re.compile(r"(?:^|_)bots?(?:_ids?|_slug)?$|(?:^bot|[a-z]Bot)(?:Ids?|Slug)?$")
 
 Row = TypeVar("Row")
 
