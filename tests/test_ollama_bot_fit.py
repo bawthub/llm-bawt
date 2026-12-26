@@ -61,7 +61,7 @@ def test_a_size_someone_already_chose_is_kept(ollama):
 
 
 def test_a_slow_computer_is_told_so_after_one_trial_and_may_be_used_anyway(ollama):
-    ollama.trials = {size: {"read_speed": 45.0, "cpu": True} for size in sf.WINDOWS}
+    ollama.trials = {size: {"read_speed": 75.0, "cpu": True} for size in sf.WINDOWS}
     with pytest.raises(sf.Unfit) as error:
         fit()
     assert (error.value.status, error.value.more) == ("too_slow", {"model_id": "granite:3b", "minutes": 6, "can_continue": True})
@@ -70,7 +70,7 @@ def test_a_slow_computer_is_told_so_after_one_trial_and_may_be_used_anyway(ollam
 
 
 def test_an_answer_that_would_miss_the_turn_limit_is_not_offered(ollama):
-    ollama.trials[32 * K] = {"read_speed": 20.0, "cpu": True}
+    ollama.trials[32 * K] = {"read_speed": 45.0, "cpu": True}
     for accept_slow in (False, True):
         with pytest.raises(sf.Unfit) as error:
             fit(accept_slow=accept_slow)
@@ -78,7 +78,7 @@ def test_an_answer_that_would_miss_the_turn_limit_is_not_offered(ollama):
 
 
 def test_a_model_on_the_processor_must_leave_memory_to_grow(ollama):
-    ollama.trials = {size: {"cpu": True, "spilled": True, "bytes": 5_000_000_000, "read_speed": 45.0} for size in sf.WINDOWS}
+    ollama.trials = {size: {"cpu": True, "spilled": True, "bytes": 5_000_000_000, "read_speed": 75.0} for size in sf.WINDOWS}
     with pytest.raises(sf.Unfit) as error:
         fit(memory_gb=12)  # this one was killed for its memory
     assert error.value.status == "no_room"

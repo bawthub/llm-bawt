@@ -26,9 +26,11 @@ MIN_WINDOW = 32 * 1024
 WINDOWS = (MIN_WINDOW, 48 * 1024, 64 * 1024)
 #: Slower than this and the person decides, knowing how long the first answer takes.
 SLOW_SECONDS = 120
-#: Slower than this and a turn's own limit (600 s) ends it before the first word.
-#: Lower than the limit, because reading slows as the prompt gets longer.
-HOPELESS_SECONDS = 450
+#: Slower than this and a turn's own limit (600 s) would end it before the first word.
+HOPELESS_SECONDS = 540
+#: Reading slows as the prompt grows: against the probe, a whole first prompt was read
+#: 1.5 times slower on one plain processor and 2 times slower on another.
+_SLOWDOWN = 1.8
 #: Loaded size to peak size: a model that loaded at 5.0 GB was killed at 5.9 GB, still growing.
 _GROWTH = 1.3
 _PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
@@ -53,7 +55,7 @@ def _probe() -> str:
 
 def _require_speed(model: str, tokens_per_second: float | None, accept_slow: bool) -> None:
     """Unknown speed passes: the test message still has to be answered."""
-    seconds = FIRST_PROMPT_TOKENS / tokens_per_second if tokens_per_second else 0
+    seconds = FIRST_PROMPT_TOKENS * _SLOWDOWN / tokens_per_second if tokens_per_second else 0
     if seconds > (HOPELESS_SECONDS if accept_slow else SLOW_SECONDS):
         raise Unfit("too_slow", model, minutes=math.ceil(seconds / 60), can_continue=seconds <= HOPELESS_SECONDS)
 
