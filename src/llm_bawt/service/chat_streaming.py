@@ -302,7 +302,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             log.api_error(ctx, f"admission refused: {exc}", getattr(exc, "status_code", 409))
             return TurnHandle(model_alias, refusal=exc)
         if decision is not None:
-            from .left_questions import drop_questions_for_new_chat
+            from .session_lifecycle.left_questions import drop_questions_for_new_chat
             from .side_chat import publish_side_ended_by_new
 
             if is_new_command(user_prompt) and not getattr(request, "_internal_inter_bot_sender_id", None):

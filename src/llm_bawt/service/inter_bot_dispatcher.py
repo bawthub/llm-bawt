@@ -34,7 +34,7 @@ from ..delivery.dispatcher_steer import (
     NOT_READY_BOUND,
     SteerGeneration,
 )
-from .left_questions import drop_questions_for_new_chat
+from .session_lifecycle.left_questions import drop_questions_for_new_chat
 from .model_failure import failure_in, shown_error
 from .owned_thread import run_in_thread
 from .run_stream_retention import shorten_settled_runs

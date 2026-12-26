@@ -15,8 +15,9 @@ from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
-from llm_bawt.service import left_questions, steer_turn
+from llm_bawt.service import steer_turn
 from llm_bawt.service.routes import chat
+from llm_bawt.service.session_lifecycle import left_questions
 from tests.service_stub import ServiceStub
 from tests.claude_bridge_parts import tool_approvals
 from tests.setting_doubles import settings_reader

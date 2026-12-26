@@ -28,7 +28,7 @@ from ...sessions.first_message import fetch_first_messages
 from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag
 from ..dependencies import get_effective_bot_id, get_service
-from ..left_questions import drop_questions_for_new_chat
+from ..session_lifecycle.left_questions import drop_questions_for_new_chat
 from ..logging import get_service_logger
 from ..schemas.history_memory import MessageAuthor, ScheduledMessageOrigin
 from ..history_scheduler import hydrate_scheduler_for_page

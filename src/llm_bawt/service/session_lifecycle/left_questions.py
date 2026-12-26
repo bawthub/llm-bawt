@@ -12,16 +12,16 @@ import json
 import time
 from typing import Any
 
-from ..prompts.text import prompt_text
-from ..sessions.chat_pending_questions import UNANSWERED, PendingQuestion
-from .logging import get_service_logger
+from ...prompts.text import prompt_text
+from ...sessions.chat_pending_questions import UNANSWERED, PendingQuestion
+from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
 
 
 async def _announce(row: PendingQuestion) -> None:
     """Clear the form in every window, and let go of a turn still held on it."""
-    from ..agent_backends.agent_bridge import get_agent_subscriber
+    from ...agent_backends.agent_bridge import get_agent_subscriber
 
     subscriber = get_agent_subscriber()
     if subscriber is None:

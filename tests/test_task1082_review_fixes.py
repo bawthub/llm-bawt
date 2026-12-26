@@ -175,7 +175,7 @@ def test_only_the_users_own_new_chat_drops_the_old_chats_question(monkeypatch, p
     )
     monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn", Mock(return_value=_decision()))
     drop = AsyncMock()
-    monkeypatch.setattr("llm_bawt.service.left_questions.drop_questions_for_new_chat", drop)
+    monkeypatch.setattr("llm_bawt.service.session_lifecycle.left_questions.drop_questions_for_new_chat", drop)
     request = _request()
     request.messages[0].content = prompt
     request._internal_inter_bot_sender_id = sender
