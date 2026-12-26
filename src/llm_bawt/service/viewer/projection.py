@@ -75,6 +75,8 @@ def _project(value: Any, bots: BotView, held_by: str) -> Any:
             continue
         if key in WITHHELD_KEYS or key == "balance_update" or (account and key in ("balance", "raw", "spend")):
             out[key] = None
+        elif key == "hidden_tenants":
+            out[key] = 0  # Campus counts the bots it doesn't name, and that says there are some.
         elif key in SAID_KEYS:
             out[key] = item
         elif account and key == "limits":

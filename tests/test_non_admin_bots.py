@@ -199,6 +199,8 @@ def test_a_private_bots_record_is_hidden(record):
     ({"by_bot": {"secretive": {"n": 1}, "helper": {"n": 2}}}, {"by_bot": {"helper": {"n": 2}}}),
     ({"used_by": [{"bot": "secretive"}]}, {"used_by": []}),
     ({"id": "p1", "default_bot": "secretive"}, {"id": "p1", "default_bot": None}),
+    ({"houses": [{"id": "h1", "tenants": ["helper"], "hidden_tenants": 1}]},
+     {"houses": [{"id": "h1", "tenants": ["helper"], "hidden_tenants": 0}]}),
     ({"id": "t1", "agentBotId": "secretive"}, {"id": "t1", "agentBotId": None}),
     ({"id": "r1", "requesterBotId": "secretive"}, {"id": "r1", "requesterBotId": None}),
 ])
