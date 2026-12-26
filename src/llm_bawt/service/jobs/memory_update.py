@@ -35,7 +35,7 @@ TEMPERATURE = 0.3
 CHARS_PER_TOKEN = 3
 
 
-def _zone(config: Any, user_id: str, conn) -> str:
+def _zone(config: Any, user_id: str, conn=None) -> str:
     return user_time_zone(config, user_id, connection=conn) or "UTC"
 
 
@@ -205,7 +205,7 @@ def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
         unread = [updates.waiting(conn, bot.slug, user, now=now) for user in people]
         first = next((day for user in people if (day := updates.first_progress(conn, bot.slug, user))), None)
         mind = [memory_id for memory_id, _ in memories.always_in_mind(
-            memories.kept(conn, bot.slug, user_id), _zone(service.config, user_id))]
+            memories.kept(conn, bot.slug, user_id), _zone(service.config, user_id, conn))]
     able = can_ask(service, bot)
     stuck = next((r for r in recent if r["status"] in ("waiting", "refused")), None)
     return {

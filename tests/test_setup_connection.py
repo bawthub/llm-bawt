@@ -105,7 +105,7 @@ def env(monkeypatch):
     listed = rows("deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.6", "x/other")
     stored: dict = {}
     reply = MagicMock()
-    store = SimpleNamespace(set_value=lambda *a: stored.__setitem__(a[2], a[3]), get_value=lambda *a: stored.get(a[2]))
+    store = SimpleNamespace(set_value=lambda *a: stored.__setitem__(a[2], a[3]), get_value=lambda *a, **_: stored.get(a[2]))
     monkeypatch.setattr(sc, "_listed", lambda *_a: listed)
     monkeypatch.setattr(sc, "_register", lambda _c, _conn, row: list(listed).index(row["id"]) + 10)
     monkeypatch.setattr(sc, "test_reply", reply)

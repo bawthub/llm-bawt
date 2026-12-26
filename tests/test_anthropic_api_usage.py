@@ -217,9 +217,9 @@ def test_claude_credential_loading_is_not_on_event_loop(monkeypatch):
 def test_moonshot_spend_is_floored_at_connected_credential(monkeypatch):
     from types import SimpleNamespace
     adapter = MoonshotUsageAdapter()
-    monkeypatch.setattr(adapter, "_connection", lambda: SimpleNamespace(connected_at=NOW.isoformat()))
+    monkeypatch.setattr(adapter, "_connection", lambda _db=None: SimpleNamespace(connected_at=NOW.isoformat()))
     assert adapter.credential_connected_at() == NOW
-    monkeypatch.setattr(adapter, "_connection", lambda: None)
+    monkeypatch.setattr(adapter, "_connection", lambda _db=None: None)
     assert adapter.credential_connected_at() is None
 
 
@@ -530,17 +530,17 @@ async def test_api_key_report_follows_the_connected_credential(monkeypatch):
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env")  # never another provider's key
     xai = XaiUsageAdapter()
-    monkeypatch.setattr(xai, "_connection", lambda: None)
+    monkeypatch.setattr(xai, "_connection", lambda _db=None: None)
     missing = await xai.fetch()
     assert missing.status == "unauthorized" and not missing.available and missing.manual_balance_supported
 
     connected = SimpleNamespace(status=STATUS_CONNECTED, connected_at="2026-10-25T12:00:00Z")
-    monkeypatch.setattr(xai, "_connection", lambda: connected)
+    monkeypatch.setattr(xai, "_connection", lambda _db=None: connected)
     snap = await xai.fetch()
     assert snap.status == "ok" and snap.available and snap.limits == []
     assert xai.credential_connected_at() == datetime(2026, 10, 25, 12, tzinfo=timezone.utc)
 
     openai = OpenAIApiUsageAdapter()
-    monkeypatch.setattr(openai, "_connection", lambda: None)
+    monkeypatch.setattr(openai, "_connection", lambda _db=None: None)
     assert (await openai.fetch()).status == "unauthorized"  # retired env is not a connection
     assert openai.credential_connected_at() is None

@@ -102,7 +102,7 @@ def env(monkeypatch):
         conn.execute(text("CREATE TABLE ops_operations (id TEXT, slug TEXT, approval_required BOOLEAN)"))
         conn.execute(text("INSERT INTO ops_operations VALUES ('gated-id','gated.job',1),('free-id','free.job',0)"))
     values: dict[str, object] = {access.SETTING_KEY: True}
-    store = SimpleNamespace(engine=engine, get_value=lambda scope, sid, key: values.get(key),
+    store = SimpleNamespace(engine=engine, get_value=lambda scope, sid, key, **_: values.get(key),
                             set_value=lambda scope, sid, key, value: values.__setitem__(key, value))
     monkeypatch.setattr(access, "_store", lambda: store)
     monkeypatch.setattr(policy, "is_protected", lambda bot, engine=None: bot not in ("openbot", "examplebot"))
