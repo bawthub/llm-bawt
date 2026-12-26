@@ -305,6 +305,23 @@ def test_stop_and_access_off_free_the_computer(status, fields, free):
     _run(scenario)
 
 
+@pytest.mark.parametrize("status", ["off", "refused"])
+def test_a_late_off_leaves_a_newer_bots_hold_alone(status):
+    async def scenario(client):
+        if status == "off":  # asked, not yet answered
+            waiter = _ask(client)
+            event = await _event(client)
+        else:  # acting when the user stopped it
+            waiter, event, _ = await _start(client, "vex")
+            ENDED.add("turn-vex")
+        # The user switches it on again and another bot takes it.
+        assert (await _act(client, "byte"))["status"] == "done"
+        assert await _reply(client, event, status, computer="desk", on=False)
+        await waiter
+        assert (await _act(client, "nova"))["held_by"] == "byte"
+    _run(scenario)
+
+
 def test_the_refusal_is_plain(monkeypatch):
     _tool(monkeypatch, {"status": "busy", "computer": "desk", "held_by": "nova", "since": time.time() - 185})
     [info] = asyncio.run(computer_tools.computer_use("vex", "screenshot"))
