@@ -236,10 +236,28 @@ def test_text_buffer_flushes_at_threshold_and_feeds_tts():
     tts = _Tts()
     h = _make(tts=tts)
     chunk = "x" * _TEXT_DELTA_FLUSH_CHARS
-    list(h.it.run(["ab", chunk]))
-    assert [e["_type"] for e in h.published] == ["text_delta", "tts_delta"]
-    assert h.published[0]["delta"] == "ab" + chunk and h.published[0]["text_offset"] == 0
-    assert h.published[1]["tts_offset"] == 0 and tts.fed == ["ab" + chunk]
+    list(h.it.run([chunk, "ab", chunk]))
+    assert [e["_type"] for e in h.published] == ["text_delta", "tts_delta", "text_delta"]
+    assert h.published[2]["delta"] == "ab" + chunk
+    assert h.published[2]["text_offset"] == _TEXT_DELTA_FLUSH_CHARS
+    assert h.published[1]["tts_offset"] == 0 and tts.fed == [chunk, "ab" + chunk]
+
+
+def test_a_text_blocks_first_words_go_out_at_once_then_batches_grow():
+    """TASK-4342: a call speaks the first words without waiting for a full batch."""
+    h = _make()
+    words = ["word "] * 200
+    tool = {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu1", "provider": "claude"}
+    list(h.it.run([*words, tool, "After. ", "x" * 7]))
+    deltas = [e for e in h.published if e["_type"] == "text_delta"]
+    assert [len(e["delta"]) for e in deltas[:7]] == [5, 5, 10, 20, 40, 80, 80]
+    # The block after a tool starts fast again, and nothing is lost or repeated.
+    tail = [e["delta"] for e in deltas[-2:]]
+    assert tail[0].strip() == "After." and tail[1] == "x" * 7
+    offset = 0
+    for event in deltas:
+        assert event["text_offset"] == offset
+        offset += js_len(event["delta"])
 
 
 def test_reasoning_is_published_and_kept_out_of_text_offsets():
@@ -395,21 +413,22 @@ def test_tool_result_without_id_falls_back_to_name_or_lifo(name):
 def test_stream_idle_flushes_text_tail_without_yielding_or_confirming():
     """TASK-2613: a quiet stream publishes the sub-threshold tail before the tool_call."""
     h = _make()
-    tail = "Short tail."
-    assert js_len(tail) < _TEXT_DELTA_FLUSH_CHARS
+    lead, tail = "x" * _TEXT_DELTA_FLUSH_CHARS, "Short tail."
     run = h.it.run([
+        lead,
         tail,
         {"event": "stream_idle"},
         {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu1",
          "provider": "claude"},
     ])
+    assert next(run) == lead
+    h.published.clear()
     assert next(run) == tail
     assert h.published == []  # still buffered below the threshold
     nxt = next(run)  # consuming past the idle tick publishes the tail
     assert nxt["event"] == "tool_call"  # stream_idle itself is never yielded
     deltas = [e for e in h.published if e["_type"] == "text_delta"]
-    assert deltas == [d for d in deltas if d["delta"] == tail and d["text_offset"] == 0]
-    assert len(deltas) == 1
+    assert [(d["delta"], d["text_offset"]) for d in deltas] == [(tail, js_len(lead))]
     # The tail was published before the tool event, and nothing is re-sent.
     assert h.published[0]["_type"] == "text_delta"
     observed = [c.args[0] for c in h.pin.observe.call_args_list]

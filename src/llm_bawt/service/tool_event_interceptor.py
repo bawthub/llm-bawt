@@ -59,6 +59,8 @@ class InterceptorState:
     # publication. Must stay in lock-step with ``text_chars`` so each
     # delta's ``text_offset`` (chars emitted before it) is exact.
     text_buf: list[str] = field(default_factory=list)
+    # Characters published since the last tool call or long pause.
+    block_chars: int = 0
     reasoning_buf: list[str] = field(default_factory=list)
     reasoning_buf_units: int = 0
     reasoning_buf_started: float = 0.0
@@ -146,6 +148,7 @@ class ToolEventInterceptor:
         if len(s) < min_chars:
             return
         st.text_buf.clear()
+        st.block_chars += len(s)
         self._partial_text += s
         self.ctx.terminal_follower.write_partial(
             text_value=self._partial_text,
@@ -172,6 +175,8 @@ class ToolEventInterceptor:
         self._publish_tts(s)
 
     def _publish_tts(self, s: str, *, end_block: bool = False) -> None:
+        if end_block:
+            self.state.block_chars = 0
         tts_scrubber = self.ctx.tts_scrubber
         if tts_scrubber is not None:
             tts_offset = tts_scrubber.offset
@@ -363,7 +368,7 @@ class ToolEventInterceptor:
             if isinstance(item, str):
                 st.text_chars += js_len(item)
                 st.text_buf.append(item)
-                self.flush_text(min_chars=_TEXT_DELTA_FLUSH_CHARS)
+                self.flush_text(min_chars=min(st.block_chars, _TEXT_DELTA_FLUSH_CHARS))
             yield item
             if stopped:
                 break

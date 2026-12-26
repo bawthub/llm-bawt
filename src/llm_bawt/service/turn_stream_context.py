@@ -29,7 +29,8 @@ if TYPE_CHECKING:
     from .turn_terminal_follower import TerminalFollower
 
 # TASK-286: coalesce assistant text deltas into >= this many chars before
-# publishing a ``text_delta`` to the unified Redis stream.
+# publishing a ``text_delta`` to the unified Redis stream. A text block starts
+# with no hold and doubles up to this, so a call can speak its first words at once.
 _TEXT_DELTA_FLUSH_CHARS = 80
 # TASK-2613: a stream goes quiet after text (e.g. the model is writing a tool
 # input); the producer then emits one internal STREAM_IDLE_ITEM so the
