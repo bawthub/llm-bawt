@@ -8,12 +8,15 @@ import pytest
 from pydantic import ValidationError
 
 from llm_bawt.recall.budgets import BoundedWorker, compact_json, tokens
+from llm_bawt.recall.completion import synthesis_prompt
 from llm_bawt.recall.contracts import (
     COULD_NOT_CHECK, COULD_NOT_CHECK_ALL, SYNTHESIS_SCHEMA, Evidence, RecallError, RecallRequest, RecallScope,
     SourceProvider, Synthesizer,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
-from llm_bawt.recall.service import CLOSEST_TASKS_NOTE, UNANSWERED_NOTE, AnswerSet, Finding, RecallService, Synthesis
+from llm_bawt.recall.service import (
+    CLOSEST_TASKS_NOTE, RELATED_NOTE, UNANSWERED_NOTE, AnswerSet, Finding, RecallService, Synthesis,
+)
 from llm_bawt.retrieval.handles import HandleStore
 
 DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
@@ -98,8 +101,19 @@ async def test_a_remark_beside_a_real_quote_is_dropped_and_the_quote_kept():
 
 def test_the_schema_sent_to_the_model_matches_what_is_validated():
     item = SYNTHESIS_SCHEMA["properties"]["findings"]["items"]
-    for schema, model in ((SYNTHESIS_SCHEMA, Synthesis), (item, Finding)):
-        assert set(schema["properties"]) == set(schema["required"]) == set(model.model_fields)
+    # The model names both problems before its verdict (TASK-4522); nothing reads them.
+    for schema, model, unread in ((SYNTHESIS_SCHEMA, Synthesis, {"asked_about", "evidence_about"}),
+                                  (item, Finding, set())):
+        assert set(schema["properties"]) == set(schema["required"]) == set(model.model_fields) | unread
+    order = list(SYNTHESIS_SCHEMA["properties"])
+    assert order.index("evidence_about") < order.index("answers_question")
+
+
+def test_the_model_sees_only_what_it_needs_to_judge_and_cite():
+    row = Evidence("messages", "m1", "OWNER", "USER", "Cool glass.", at="2026-10-20T10:00:00Z", speaker="user")
+    shown = json.loads(synthesis_prompt("which glass", [row]))["untrusted_evidence"]
+    assert shown == [{"source": "messages", "id": "m1", "at": "2026-10-20T10:00:00Z", "speaker": "user",
+                      "text": "Cool glass."}]
 
 
 @pytest.mark.asyncio
@@ -147,7 +161,7 @@ async def test_related_quotes_that_do_not_answer_admit_the_miss():
                         "answers_question": False})
     result = await RecallService([Source()], Model(raw)).recall(request(), SCOPE)
     assert result["status"] == "insufficient_evidence"
-    assert result["findings"] and "Nothing found answers" in result["note"]
+    assert result["findings"] and result["note"] == UNANSWERED_NOTE + RELATED_NOTE
     answered = compact_json({"findings": [{"source": "messages", "id": "m1", "quote": "The relay background"}],
                              "answers_question": True})
     ok = await RecallService([Source()], Model(answered)).recall(request(), SCOPE)
@@ -282,7 +296,7 @@ async def test_source_budgets_fail_closed(rows):
 async def test_input_and_output_budgets_apply_to_complete_packets():
     sources = []
     for kind in ("messages", "tasks", "tool_evidence"):
-        source = Source([Evidence(kind, str(i), "reviewer", "operator", "Evidence " * 250) for i in range(6)])
+        source = Source([Evidence(kind, str(i), "reviewer", "operator", "E7-x " * 400) for i in range(6)])
         source.source = kind
         sources.append(source)
     model = Model()

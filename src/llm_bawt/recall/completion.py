@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import asdict
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -19,8 +18,14 @@ from .prompt import resolve_recall_system_prompt
 CALLING_BOT: ContextVar[str | None] = ContextVar("recall_calling_bot", default=None)
 
 
+# What the selector needs to judge and cite a record. The rest is the service's
+# own bookkeeping, which took about a third of the input budget (TASK-4522).
+_SHOWN = ("source", "id", "at", "speaker", "source_bot", "follows", "truncated", "text")
+
+
 def synthesis_prompt(query: str, evidence: list[Evidence]) -> str:
-    return compact_json({"question": query, "untrusted_evidence": [asdict(item) for item in evidence]})
+    shown = [{name: value for name in _SHOWN if (value := getattr(item, name))} for item in evidence]
+    return compact_json({"question": query, "untrusted_evidence": shown})
 
 
 def input_tokens(system: str, query: str, evidence: list[Evidence]) -> int:

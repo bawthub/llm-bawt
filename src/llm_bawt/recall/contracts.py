@@ -69,12 +69,16 @@ COULD_NOT_CHECK_ALL = ("COULD NOT CHECK everything: part of the history could no
 # Mirrors ``Synthesis`` and ``Finding`` in service.py, which still check it.
 SYNTHESIS_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
-    "required": ["findings", "answers_question", "missing"],
+    # In writing order: naming both problems first keeps the verdict from
+    # accepting a neighbouring one (TASK-4522). The service reads neither.
+    "required": ["findings", "asked_about", "evidence_about", "answers_question", "missing"],
     "properties": {
         "findings": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["source", "id", "quote"],
             "properties": {name: {"type": "string"} for name in ("source", "id", "quote")}}},
+        "asked_about": {"type": "string"},
+        "evidence_about": {"type": "string"},
         "answers_question": {"type": "boolean"},
         "missing": {"type": "array", "items": {"type": "string"}},
     },
@@ -203,8 +207,9 @@ class WindowedEvidence(list[Evidence]):
 
 class SourceProvider(ABC):
     source: Source
-    # Rows a source may return: direct hits are always capped at
-    # MAX_SOURCE_RECORDS; only follow-ons may take a source past it.
+    # Direct hits a source may return, and its rows in all: only follow-ons may
+    # take a source past its hits.
+    max_hits: int = MAX_SOURCE_RECORDS
     max_records: int = MAX_SOURCE_RECORDS
     # Own search deadline, inside the recall's MAX_SECONDS: a slow source is
     # reported unavailable (timeout) and the other sources' evidence is kept.
@@ -216,7 +221,7 @@ class SourceProvider(ABC):
 
     @abstractmethod
     async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:
-        """Return at most six provenance-checked hits (plus declared follow-ons)."""
+        """Return at most ``max_hits`` provenance-checked hits (plus declared follow-ons)."""
 
 
 class Synthesizer(ABC):

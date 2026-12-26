@@ -220,10 +220,16 @@ corrects or updates earlier evidence on the same point.
 ### Shared tasks
 
 The existing task API's read policy is shared; assignment is not read authority.
-One read-only semantic-search POST discovers at most four candidates (the
+One read-only semantic-search POST discovers at most ten candidates (the
 existing endpoint explicitly labels its keyword fallback if embeddings fail).
-At most three are read; the fourth stands in when one is withheld.
-Explicit IDs bypass discovery. Each candidate is fetched through bounded HTTP,
+At most three are read in full; the next stands in when one is withheld. The
+`tasks` source then shows up to seven more as **briefs**: title plus up to 400
+characters of outcome, cited as `TASK-N#outcome` (TASK-4522). Briefs are read
+together, within 1.5 seconds and the source deadline. One that is denied, slow,
+too large or has no outcome is left out silently; coverage describes only the
+tasks read in full. Each task's best part and the briefs are admitted before
+any second part.
+Explicit IDs bypass discovery and get no briefs. Each candidate is fetched through bounded HTTP,
 then checked against current task/project bot ownership, association user/bot
 provenance, and a complete bounded activity audit before admission to the model.
 Unknown/private bot provenance or other-user associations deny the candidate.
@@ -289,7 +295,7 @@ higher. Each call is shown as one window around its best matching words.
 | Concurrent research calls per process | 4; excess rejected, no queue |
 | Source-provider calls | one per selected source |
 | Task sources' own deadline | 4 seconds each; a timeout is `unavailable`, other sources' evidence kept |
-| Hits per source / admitted total | 6 / 24 |
+| Hits per source / admitted total | 6 (`tasks`: 6 + 7 briefs) / 24 |
 | Message follow-ons | 2 per hit; admitted only after every source's hits, within the same 24 / 6,000 caps |
 | Each source excerpt | 2,400 characters, then 512 reference tokens |
 | Utility system + question + evidence | 6,000 reference tokens |
@@ -297,8 +303,8 @@ higher. Each call is shown as one window around its best matching words.
 | Utility completion | 20 seconds, transport timeout and retries disabled |
 | Concurrent utility workers | 2; timed-out workers retain slots until finished |
 | SQL workers / statement timeout | 4 / 2 seconds; read-only transactions |
-| Task HTTP requests / aggregate bytes | 15 / 256 KiB |
-| One task HTTP response / timeout | 64 KiB / 4 seconds |
+| Task HTTP requests / aggregate bytes | 51 / 2 MiB |
+| One task HTTP response / timeout | 256 KiB for search, a task row or its reviews, else 64 KiB / 4 seconds |
 | Model response transport | 16 KiB |
 | Complete parent packet | requested 400–1,600 reference tokens |
 

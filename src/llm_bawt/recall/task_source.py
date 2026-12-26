@@ -17,6 +17,8 @@ may not read is dropped and counted as withheld, like a withheld task.
 """
 from __future__ import annotations
 
+import asyncio
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -38,8 +40,14 @@ from .http import BoundedHTTP
 from .postgres import utc_iso
 
 MAX_TASKS = 3
-# One spare, so a task the caller may not read doesn't use up a place.
-SEARCH_TASKS = MAX_TASKS + 1
+# The next matches, shown as title and outcome only: the right task is often
+# ranked 4th to 10th, and its outcome is usually enough to answer (TASK-4522).
+MAX_BRIEF_TASKS = 7
+BRIEF_CHARS = 400
+# A bonus on the tasks read in full: it may never cost them the source deadline.
+BRIEF_SECONDS = 1.5
+DEADLINE_MARGIN = 0.3
+SEARCH_TASKS = MAX_TASKS + MAX_BRIEF_TASKS
 # A task record, after the provider's own windowing, is still clipped to a
 # token prefix by the service and shares the global input budget with every
 # other source; a short part keeps six of them affordable.
@@ -48,11 +56,11 @@ MAX_PARTS_PER_TASK = 3
 # BawtHub's review list caps a page at 50; more means coverage is partial.
 REVIEW_PAGE = 50
 # A full task row (steps included) and a page of reviews each run to tens of
-# KiB on busy tasks; the aggregate covers three tasks and their authority reads.
+# KiB on busy tasks; the aggregate covers every candidate's authority reads.
 RESPONSE_BYTES = 262_144
-TOTAL_BYTES = 1_048_576
-# Search (1) + per task: row, project, associations, audit, reviews (5) x 4.
-MAX_CALLS = 21
+TOTAL_BYTES = 2_097_152
+# Search (1) + per task: row, project, associations, audit, reviews (5) x 10.
+MAX_CALLS = 1 + 5 * SEARCH_TASKS
 TASK_SEARCH_SECONDS = 4.0
 _QUERY_TASK = re.compile(r"(?<![A-Za-z0-9])TASK-([1-9][0-9]{0,9})(?![0-9])", re.IGNORECASE)
 # Failures inside one task's reads are that task's problem: it is withheld,
@@ -99,6 +107,8 @@ class TaskSource(SourceProvider):
     # Searched by default, so a slow BawtHub must not spend the recall deadline
     # the other sources and the utility model need (synthesis allows 22 s of 30).
     max_seconds = TASK_SEARCH_SECONDS
+    max_briefs = MAX_BRIEF_TASKS
+    max_hits = max_records = MAX_SOURCE_RECORDS + MAX_BRIEF_TASKS
 
     @staticmethod
     @asynccontextmanager
@@ -122,7 +132,8 @@ class TaskSource(SourceProvider):
         # Existing semantic search only embeds the query and SELECTs rows;
         # it does not call the task-embedding reconciler or persist anything.
         payload = await reader.json("POST", f"{web_url()}{API_PREFIX}/tasks/search/semantic",
-                                    json={"query": query, "limit": SEARCH_TASKS})
+                                    json={"query": query, "limit": SEARCH_TASKS},
+                                    byte_limit=RESPONSE_BYTES)
         if (not isinstance(payload, dict) or payload.get("mode") not in {"semantic", "keyword"}
                 or not isinstance(payload.get("results"), list) or len(payload["results"]) > SEARCH_TASKS):
             raise RecallError("source_unavailable")
@@ -133,6 +144,7 @@ class TaskSource(SourceProvider):
 
     async def search_with(self, reader, query: str, scope: RecallScope,
                           task_ids: tuple[str, ...]) -> EvidenceBatch:
+        started = time.monotonic()
         try:
             refs, mode = await self.candidates(reader, query, task_ids)
         except RecallError as error:
@@ -145,7 +157,8 @@ class TaskSource(SourceProvider):
         ranked: list[Ranked] = []
         seen: set[str] = set()
         checked: set[str] = set()
-        for ref in refs:
+        # Read one by one, so withheld tasks may use up only a few spare places.
+        for ref in refs[:MAX_TASKS * 2]:
             if len(seen) >= MAX_TASKS:
                 break
             if ref in checked:
@@ -173,8 +186,56 @@ class TaskSource(SourceProvider):
                 result.withheld += 1
                 continue
             ranked.extend(self.rank(row, parts, query, scope))
-        result.extend(item.evidence for item in self.select(ranked))
+        picked = self.select(ranked)
+        briefs = []
+        left = min(BRIEF_SECONDS, started + TASK_SEARCH_SECONDS - DEADLINE_MARGIN - time.monotonic())
+        if mode != "explicit" and left > 0:
+            rest = [ref for ref in refs if ref not in checked][:self.max_briefs]
+            briefs = await self.briefs(reader, rest, seen, query, scope, left)
+        # The input budget is spent in this order: a short look at another task
+        # is worth more than a second passage of one already shown.
+        leads = {item.task: item for item in reversed(picked)}
+        first = [item for item in picked if leads[item.task] is item]
+        result.extend(item.evidence for item in first)
+        result.extend(briefs)
+        result.extend(item.evidence for item in picked if leads[item.task] is not item)
         return result
+
+    async def briefs(self, reader, refs: list[str], seen: set[str], query: str,
+                     scope: RecallScope, seconds: float) -> list[Evidence]:
+        """The next matches as title and outcome, under the same authority checks.
+
+        One that is denied, too large or too slow is left out without a mark:
+        coverage describes the tasks read in full, and these were never promised.
+        """
+        async def read(ref: str) -> dict | None:
+            try:
+                return await self.authorized_task(reader, ref, scope)
+            except RecallError as error:
+                if error.code not in _TASK_FAILURES:
+                    raise
+                return None
+
+        jobs = [asyncio.create_task(read(ref)) for ref in refs]
+        if not jobs:
+            return []
+        try:
+            await asyncio.wait(jobs, timeout=seconds)
+            rows = [job.result() for job in jobs if job.done()]
+        finally:
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+        briefs = []
+        for row in rows:
+            body = _text(row.get("outcome")).strip() if row else ""
+            if not body or row["id"] in seen:
+                continue
+            seen.add(row["id"])
+            part = Part("#outcome", f"{row['shortId']}: {row['title'][:300]}\nOutcome: ", body,
+                        utc_iso_text(row.get("updatedAt")))
+            briefs.append(self.evidence(row, part, query, scope, len(part.header) + BRIEF_CHARS))
+        return briefs
 
     async def parts(self, reader, row: dict, scope: RecallScope, result: EvidenceBatch) -> list[Part]:
         """Key fields: the task's own record, response and outcome."""
@@ -195,13 +256,16 @@ class TaskSource(SourceProvider):
             coverage = term_coverage(part.body, query)
             if part.needs_match and coverage == 0:
                 continue
-            window, start, truncated, kind = focused_window(
-                part.body, query, max(200, PART_CHARS - len(part.header)))
-            evidence = Evidence(self.source, f"{row['shortId']}{part.suffix}", scope.bot_id, scope.user_id,
-                                part.header + window, start, truncated, kind, part.at, part.speaker,
-                                display_prefix_chars=len(part.header))
-            ranked.append(Ranked(row["id"], coverage, part.at, order, evidence))
+            ranked.append(Ranked(row["id"], coverage, part.at, order,
+                                 self.evidence(row, part, query, scope, PART_CHARS)))
         return ranked
+
+    def evidence(self, row: dict, part: Part, query: str, scope: RecallScope, chars: int) -> Evidence:
+        """One part as a record of at most about ``chars``, its header included."""
+        window, start, truncated, kind = focused_window(part.body, query, max(200, chars - len(part.header)))
+        return Evidence(self.source, f"{row['shortId']}{part.suffix}", scope.bot_id, scope.user_id,
+                        part.header + window, start, truncated, kind, part.at, part.speaker,
+                        display_prefix_chars=len(part.header))
 
     @staticmethod
     def select(ranked: list[Ranked]) -> list[Ranked]:
@@ -291,6 +355,9 @@ class TaskDetailSource(TaskSource):
     """Reviews and step outputs of the same authorized tasks (opt-in, deeper)."""
     source = "task_details"
     depth = "details"
+    # An outcome is a key field; the default source shows those.
+    max_briefs = 0
+    max_hits = max_records = MAX_SOURCE_RECORDS
 
     async def parts(self, reader, row: dict, scope: RecallScope, result: EvidenceBatch) -> list[Part]:
         short_id = row["shortId"]

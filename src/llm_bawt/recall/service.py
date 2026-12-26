@@ -54,6 +54,8 @@ class Synthesis(BaseModel):
 
 UNANSWERED_NOTE = ("Nothing found answers the question. Ask again with the specific names, "
                    "products or identifiers involved before concluding.")
+# Added to a miss that still quotes something, usually a neighbouring problem.
+RELATED_NOTE = " The quotes are related, not the answer: don't report them as what was asked."
 # Added to a miss that names cards, so a title is never read as the answer.
 CLOSEST_TASKS_NOTE = " closest_tasks do not answer it; they are only the nearest cards by subject."
 MAX_CLOSEST_TASKS = 3
@@ -457,7 +459,7 @@ class RecallService:
             row_limit = min(getattr(provider, "max_records", MAX_SOURCE_RECORDS),
                             MAX_SOURCE_RECORDS * (1 + MAX_FOLLOW_ONS_PER_HIT))
             per_hit = Counter(row.follows for row in rows if isinstance(row, Evidence) and row.follows)
-            if (len(hits) > MAX_SOURCE_RECORDS or len(rows) > row_limit
+            if (len(hits) > getattr(provider, "max_hits", MAX_SOURCE_RECORDS) or len(rows) > row_limit
                     or any(count > MAX_FOLLOW_ONS_PER_HIT for count in per_hit.values())):
                 raise RecallError("retrieval_budget")
             coverage[source] = {"status": "ok" if rows else "no_match", "records": len(rows)}
@@ -664,6 +666,8 @@ class RecallService:
         if packet["status"] == "insufficient_evidence":
             searched = all(item["status"] in {"ok", "no_match"} for item in coverage.values())
             packet["note"] = UNANSWERED_NOTE if searched else COULD_NOT_CHECK_ALL
+            if findings:
+                packet["note"] += RELATED_NOTE
             # A task's own record opens with "TASK-N: title"; only rows that
             # passed the task source's authority checks are in the evidence.
             closest = [row.text.split("\n", 1)[0][:MAX_CLOSEST_TITLE_CHARS] for row in evidence

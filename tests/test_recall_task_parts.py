@@ -11,7 +11,7 @@ from llm_bawt.recall.contracts import (
 from llm_bawt.recall.excerpts import focused_window
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
-from llm_bawt.recall.task_source import PART_CHARS, RESPONSE_BYTES, TaskDetailSource, TaskSource
+from llm_bawt.recall.task_source import BRIEF_CHARS, PART_CHARS, RESPONSE_BYTES, TaskDetailSource, TaskSource
 
 DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
 
@@ -410,3 +410,61 @@ async def test_grounding_returns_source_bytes_but_cannot_judge_a_planted_passage
                                         "details")], Model(rewritten)).recall(
         RecallRequest(query="was TASK-42 shipped", sources=("task_details",), task_ids=("TASK-42",)), SCOPE)
     assert refused["status"] == "error" and refused["error_code"] == "ungrounded_synthesis"
+
+
+BRIEF_ROWS = [task(n, description="retry rewrite", outcome=f"Outcome of {n}. " + "retry rewrite detail " * 60)
+              for n in range(1, 12)]
+
+
+class ManyTasks(Reader):
+    """Eleven matches; ``slow`` rows hang and ``denied`` rows belong to an excluded bot."""
+
+    def __init__(self, slow=(), denied=(), large=()):
+        super().__init__(*BRIEF_ROWS, semantic=[row["id"] for row in BRIEF_ROWS[:10]])
+        self.slow, self.denied, self.large = slow, denied, large
+
+    async def json(self, method, url, **kwargs):
+        reply = await super().json(method, url, **kwargs)
+        number = int(reply["shortId"][5:]) if "shortId" in reply else None
+        if number in self.slow:
+            await asyncio.sleep(30)
+        if number in self.large:
+            raise RecallError("retrieval_budget")
+        return {**reply, "agentBotId": "excluded"} if number in self.denied else reply
+
+
+@pytest.mark.asyncio
+async def test_the_next_matches_are_shown_as_title_and_outcome_before_any_second_part():
+    result = await TaskSource().search_with(ManyTasks(), "retry rewrite", SCOPE, ())
+    ids = [item.id for item in result]
+    assert {ref.split("#")[0] for ref in ids[:3]} == {"TASK-1", "TASK-2", "TASK-3"}
+    assert ids[3:10] == [f"TASK-{n}#outcome" for n in range(4, 11)]
+    assert {ref.split("#")[0] for ref in ids[10:]} <= {"TASK-1", "TASK-2", "TASK-3"} and len(ids) == 13
+    brief = result[3]
+    assert brief.text.startswith("TASK-4: Task 4\nOutcome: ") and brief.truncated
+    assert len(brief.text) <= brief.display_prefix_chars + BRIEF_CHARS
+
+
+@pytest.mark.asyncio
+async def test_a_denied_slow_or_oversized_brief_is_left_out_and_costs_nothing_else(monkeypatch):
+    monkeypatch.setattr("llm_bawt.recall.task_source.BRIEF_SECONDS", 0.05)
+    result = await TaskSource().search_with(ManyTasks(slow={5}, denied={4}, large={6}), "retry rewrite", SCOPE, ())
+    shown = {item.id.split("#")[0] for item in result}
+    assert shown == {f"TASK-{n}" for n in (1, 2, 3, 7, 8, 9, 10)}
+    assert result.withheld == 0
+
+
+@pytest.mark.asyncio
+async def test_briefs_never_spend_the_time_left_for_the_tasks_read_in_full(monkeypatch):
+    monkeypatch.setattr("llm_bawt.recall.task_source.TASK_SEARCH_SECONDS", 0.0)
+    result = await TaskSource().search_with(ManyTasks(), "retry rewrite", SCOPE, ())
+    assert {item.id.split("#")[0] for item in result} == {"TASK-1", "TASK-2", "TASK-3"}
+
+
+@pytest.mark.asyncio
+async def test_named_tasks_and_task_details_get_no_briefs():
+    named = await TaskSource().search_with(ManyTasks(), "retry rewrite", SCOPE, ("TASK-1",))
+    assert {item.id.split("#")[0] for item in named} == {"TASK-1"}
+    reader = ManyTasks()
+    await TaskDetailSource().search_with(reader, "retry rewrite", SCOPE, ())
+    assert len(urls(reader, "/associations")) == 3

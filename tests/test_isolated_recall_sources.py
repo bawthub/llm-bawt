@@ -52,7 +52,7 @@ async def test_task_discovery_shared_unassigned_and_unmatched_response_stays_out
     assert all("PRIVATE" not in item.text for item in evidence)
     assert len(reader.calls) <= 15
     assert reader.calls[0][0] == "POST" and reader.calls[0][1].endswith("/search/semantic")
-    assert reader.calls[0][2]["json"] == {"query": "find tool cleanup", "limit": 4}
+    assert reader.calls[0][2]["json"] == {"query": "find tool cleanup", "limit": 10}
     assert all(call[0] == "GET" for call in reader.calls[1:])
     assert evidence.search_mode == "semantic"
     assert all("turns" not in call[1] for call in reader.calls)
@@ -94,7 +94,7 @@ async def test_task_semantic_discovery_preserves_realistic_question():
     reader = Reader()
     result = await TaskSource().search_with(reader, question, SCOPE, ())
     assert len(result) == 1
-    assert reader.calls[0][2]["json"] == {"query": question, "limit": 4}
+    assert reader.calls[0][2]["json"] == {"query": question, "limit": 10}
 
 
 @pytest.mark.asyncio
