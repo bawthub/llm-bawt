@@ -23,7 +23,7 @@ from .turn_user import current_user_id
     description=(
         "What BawtHub recorded spending over a period: total cost of chat replies and background work, by model and job, "
         "plus the credit left at each provider. Use it for any question about money, API credit or usage cost; "
-        "computer access would show no more than this. For \"overnight\" or \"since last night\" "
+        "no computer access is needed. For \"overnight\" or \"since last night\" "
         "set since."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),

@@ -195,7 +195,8 @@ NOTES = (
     "These are the pay-per-use model charges BawtHub recorded in the period: chat, background work, pictures and "
     "live calls. Paid web and X searches are not included. The reply being written now is not in it yet.",
     "A drop in a provider's balance beyond this total is not explained by BawtHub's records: those calls "
-    "without a price, or something else using the account, may be the reason. BawtHub keeps no further detail. The provider's own website lists the whole account's activity.",
+    "without a price, or something else using the account, may be the reason, and "
+    "BawtHub can't tell which. The provider's own website lists the whole account's activity.",
     "Calls without a known price, or cut off before the provider gave one, are counted but add no dollars, so with "
     "any of those BawtHub's real spending may be higher than the total.",
     "background_jobs is a separate estimate that leaves out pictures and live calls, so it need not add up to the "
