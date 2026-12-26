@@ -30,7 +30,7 @@ TABLE = "bot_dreams"
 
 #: Starts a dream's text wherever the bot reads it.
 CONTEXT_MARK = "[Dream. You dreamed this; it did not happen.]"
-#: Starts a dream's one-line version on a summary.
+#: Starts a dream's one-line version, on a summary when the whole dream doesn't fit.
 GIST_MARK = "Dream, didn't happen:"
 
 #: Around the text of a dream told on request (TASK-4517). It is saved nowhere:

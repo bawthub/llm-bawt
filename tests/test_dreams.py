@@ -112,19 +112,64 @@ def test_a_dream_never_follows_the_message_being_answered():
     assert got[-1].content == "morning" and got[-2].dream
 
 
-def test_once_summarized_only_its_line_is_left_and_marked():
-    got = selected([row("summary", "They talked.", 60, "sum"), row("user", "hi", 90)], a_dream(30, "sum"))
-    [summary] = [m for m in got if "They talked." in m.content]
-    assert summary.content.endswith("Dream, didn't happen: I carried a gate.")
-    assert not any("I carry a gate." in m.content for m in got)
+def test_once_summarized_it_stays_whole_between_the_summaries():
+    got = selected([row("summary", "Before.", 20, "old"), row("summary", "They talked.", 60, "sum"),
+                    row("user", "hi", 90)], a_dream(30, "sum"))
+    assert [m.dream for m in got] == [False, True, False, False]
+    assert got[1].content == f"{CONTEXT_MARK}\nI carry a gate."
+    assert got[2].content.endswith("They talked.") and "I carried a gate." not in str([m.content for m in got])
+
+
+def many_dreams(count, words):
+    """``count`` summaries, each covering one dream of about ``words`` tokens."""
+    return ([row("summary", f"Day {i}.", i * 10 + 5, f"sum{i}") for i in range(count)],
+            [Dream(f"d{i}", i * 10, "s", "a", f"Dream {i}." + " gate" * words, f"Line {i}.", f"sum{i}")
+             for i in range(count)])
+
+
+def carried(summaries, dreams, *, count=99, room=0):
+    limits = ContextLimits(history_tokens=0, max_age_hours=0, summary_count=count, compact_summaries=False)
+    got = select_context([*summaries, row("user", "hi", 999)], limits=limits, default_system=lambda: "sys",
+                         dreams=dreams, max_tokens=room)
+    return got, [m.content.split("\n")[1][:8] for m in got.summary_messages if m.dream]
+
+
+@pytest.mark.parametrize("room", [0, 100_000])
+def test_the_newest_dreams_stay_whole_and_older_ones_keep_a_line(room):
+    summaries, dreams = many_dreams(6, 1500)
+    got, whole = carried(summaries, dreams, room=room)
+    assert 0 < len(whole) < 6 and whole == [f"Dream {i}." for i in range(6 - len(whole), 6)]
+    text = "\n".join(m.content for m in got.summary_messages)
+    for i in range(6):
+        assert (f"Dream {i}." in text) != (f"Line {i}." in text)
+
+
+def test_a_dream_never_costs_a_summary_its_place():
+    summaries, dreams = many_dreams(4, 400)
+    got, whole = carried(summaries, dreams, room=700)
+    assert got.assembly["summaries_included"] == 4 and len(whole) < 4
+    assert got.assembly["summary_tokens"] <= 700
+
+
+def test_a_dream_leaves_with_its_summary():
+    summaries, dreams = many_dreams(4, 10)
+    got, whole = carried(summaries, dreams, count=2, room=100_000)
+    assert whole == ["Dream 2.", "Dream 3."] and "Line" not in str([m.content for m in got.summary_messages])
+
+
+def test_later_messages_do_not_change_what_is_sent_before_them():
+    summaries, dreams = many_dreams(6, 1500)
+    first, _ = carried(summaries, dreams, room=100_000)
+    later, _ = carried([*summaries, row("user", "more", 500)], dreams, room=100_000)
+    assert [m.content for m in first.summary_messages] == [m.content for m in later.summary_messages]
 
 
 def test_the_bot_is_told_when_it_dreamed():
     when = "Thursday, December 24, 2026 at 2:54 PM EST"
     whole = selected([row("user", "bye", 10), row("user", "morning", 50)], replace(a_dream(30), when=when))
     assert whole[-2].content == f"{CONTEXT_MARK}\nDreamed {when}.\nI carry a gate."
-    line = selected([row("summary", "They talked.", 60, "sum")], replace(a_dream(30, "sum"), when=when))
-    assert line[-1].content.endswith(f"I carried a gate. (dreamed {when})")
+    after = selected([row("summary", "They talked.", 60, "sum")], replace(a_dream(30, "sum"), when=when))
+    assert after[0].content == whole[-2].content
 
 
 def test_a_bot_that_writes_its_own_dream_gets_the_whole_prompt():

@@ -207,26 +207,33 @@ def compact_summary(content: str, *, enabled: bool = True) -> str:
     return "\n".join(compact_lines).strip() if compact_lines else text
 
 
+#: Tokens of whole dreams carried between summaries (TASK-4517); the oldest
+#: past it keep one line. Fixed, so the same dreams stay whole turn after turn.
+WHOLE_DREAM_TOKENS = 4000
+
+
+def _dream_row(dream: "Dream") -> Message:
+    from .dreams import context_text
+
+    return Message(role="assistant", content=context_text(dream), timestamp=dream.at,
+                   session_id=dream.session_id, dream=True)
+
+
 def _with_dreams(rows: list, dreams: "list[Dream]", in_flight=None) -> list:
     """``rows`` with each dream at the time it happened (TASK-4061).
 
     A dream reads as the bot's own row that says it is one. It always comes
     before ``in_flight``, the message being answered.
     """
-    from .dreams import context_text
-
     merged = list(rows)
     for dream in dreams:
         at = next((i for i, m in enumerate(merged)
                    if m is in_flight or (m.timestamp and m.timestamp > dream.at)), len(merged))
-        merged.insert(at, Message(role="assistant", content=context_text(dream), timestamp=dream.at,
-                                  session_id=dream.session_id, dream=True))
+        merged.insert(at, _dream_row(dream))
     return merged
 
 
-def _summary_view(msg: Message, compact: bool, dreams: "list[Dream]") -> Message:
-    from .dreams import gist_line
-
+def _summary_view(msg: Message, compact: bool) -> Message:
     # TASK-3001: an absolute date, not "3 hours ago". A relative age changes
     # between turns and breaks the cached prompt prefix.
     when = "undated"
@@ -234,14 +241,53 @@ def _summary_view(msg: Message, compact: bool, dreams: "list[Dream]") -> Message
         when = datetime.fromtimestamp(msg.timestamp).astimezone().strftime("%Y-%m-%d %H:%M")
     return Message(
         role="summary",
-        # The summary model never sees a dream; its one line is added here.
-        content="\n".join((f"[Previous conversation, {when}]",
-                           compact_summary(msg.content, enabled=compact), *map(gist_line, dreams))),
+        content=f"[Previous conversation, {when}]\n{compact_summary(msg.content, enabled=compact)}",
         summary_start=getattr(msg, "summary_start", None),
         timestamp=msg.timestamp,
         db_id=msg.db_id,
         session_id=getattr(msg, "session_id", None),
     )
+
+
+def _fit_summaries(summaries: list, dreams: "dict[str | None, list[Dream]]",
+                   room: int | None) -> tuple[list, int, int]:
+    """``(rows, summaries carried, tokens)``: the newest summaries that fit ``room``, with their dreams.
+
+    A dream goes whole, just before the summary that covers its stretch, and
+    leaves with it. The summary model never sees one. Summaries are picked with
+    every dream as one line, so a dream never costs a summary its place. Then the
+    newest dreams go whole while they fit; from the first that doesn't, the line stays.
+    ``room`` None is no limit.
+    """
+    from .dreams import gist_line
+
+    def with_lines(summary: Message, lines: "list[Dream]") -> Message:
+        if not lines:
+            return summary
+        view = copy(summary)
+        view.content = "\n".join((summary.content, *map(gist_line, lines)))
+        return view
+
+    of = {id(s): dreams.get(s.db_id, []) if s.db_id else [] for s in summaries}
+    lined = [with_lines(s, of[id(s)]) for s in summaries]
+    fitting, used = (lined, estimate_messages_tokens(lined)) if room is None else _newest_fitting(lined, room)
+    carried = summaries[len(summaries) - len(fitting):]
+
+    whole: set[str] = set()
+    dream_tokens = 0
+    for dream in sorted((d for s in carried for d in of[id(s)]), key=lambda d: d.at, reverse=True):
+        cost = estimate_messages_tokens([_dream_row(dream)])
+        # Its line is still counted in ``used``, which only leaves a little room over.
+        if dream_tokens + cost > WHOLE_DREAM_TOKENS or (room is not None and used + dream_tokens + cost > room):
+            break
+        whole.add(dream.id)
+        dream_tokens += cost
+
+    rows: list = []
+    for summary in carried:
+        rows += [_dream_row(d) for d in of[id(summary)] if d.id in whole]
+        rows.append(with_lines(summary, [d for d in of[id(summary)] if d.id not in whole]))
+    return rows, len(carried), estimate_messages_tokens(rows)
 
 
 def _conversation_view(msg):
@@ -293,7 +339,7 @@ def _sort_rows(messages: list, *, inline: bool, compact: bool,
         elif msg.role == "system":
             system.append(msg)
         elif msg.role == "summary":
-            summaries.append(_summary_view(msg, compact, dreams.get(msg.db_id, []) if msg.db_id else []))
+            summaries.append(_summary_view(msg, compact))
         elif msg.role == "user" and not (msg.content or "").strip() and msg is not last:
             # TASK-3212: a stored image-only user row has no text to send,
             # and providers reject an empty earlier message. The in-flight
@@ -485,9 +531,8 @@ def select_context(
         read_source: a summary's source rows by id, oldest first; empty when
             they can't be read. None keeps every summary as it is.
         dreams: the bot's dreams, oldest first (TASK-4061). One whose stretch
-            isn't summarized yet rides the raw history in full; otherwise its
-            one line follows the summary that covers it, and the whole dream
-            returns if that summary is opened back up.
+            isn't summarized yet rides the raw history; otherwise it goes
+            before the summary that covers it (``_fit_summaries``).
     """
     dreams_by_summary: "dict[str | None, list[Dream]]" = {}
     for dream in dreams or ():
@@ -513,7 +558,8 @@ def select_context(
     if max_tokens <= 0:
         if not include_history:
             raw = _unanswered_turn(raw) if inline else []
-        return ContextPayload(system, summaries if include_summaries else [], raw)
+        carried = _fit_summaries(summaries, dreams_by_summary, None)[0] if include_summaries else []
+        return ContextPayload(system, carried, raw)
 
     # (1) System is non-negotiable when delivered. System-alone-over-budget is
     #     the one unrecoverable state — fail loudly instead of truncating it.
@@ -584,13 +630,13 @@ def select_context(
                 and getattr(s, "session_id", None) == session_id
             )
         ]
-    carried, summary_used = _newest_fitting(candidates, headroom - raw_used)
+    carried, carried_count, summary_used = _fit_summaries(candidates, dreams_by_summary, headroom - raw_used)
 
     dropped = len(raw) - len(picked)
     logger.debug(
         "Context ladder: budget=%s system=%s raw=%s (%s msgs, %s dropped, cap=%s) summaries=%s (%s/%s)",
         max_tokens, system_cost, raw_used, len(picked), dropped, raw_cap,
-        summary_used, len(carried), len(summaries),
+        summary_used, carried_count, len(summaries),
     )
     return ContextPayload(system, carried, picked, {
         "raw_tokens": raw_used,
@@ -598,7 +644,7 @@ def select_context(
         "raw_dropped": dropped,
         "expanded_summaries": expanded,
         "expand_stop": expand_stop,
-        "summaries_included": len(carried),
+        "summaries_included": carried_count,
         "summaries_available": len(summaries),
         "summary_count": limits.summary_count,
         "summary_tokens": summary_used,

@@ -259,7 +259,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     "dreams.gist": PromptDefinition(
         key="dreams.gist", title="Dreams: One-Line Version", category="dreams",
         required_vars=("dream",),
-        metadata={"notes": "The line that stays once the dream's day has been summarized."},
+        metadata={"notes": "Used in place of the whole dream when older dreams no longer fit in the prompt."},
     ),
     "dreams.ending_frightening": PromptDefinition(
         key="dreams.ending_frightening", title="Dreams: Frightening Ending", category="dreams",

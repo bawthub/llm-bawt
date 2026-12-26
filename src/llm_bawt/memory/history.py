@@ -386,7 +386,7 @@ class HistoryManager:
         """This bot's dreams with this user that belong to the loaded pool (TASK-4061).
 
         An opened thread carries its own dreams, and for other threads what it
-        carries of their talk: the line on a summary it loaded.
+        carries of their talk: the dreams of a summary it loaded.
 
         Read at each assembly, so a dream finished between turns is there on
         the next one. A failed read leaves them out of this turn.
