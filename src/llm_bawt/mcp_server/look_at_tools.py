@@ -1,7 +1,7 @@
 """``home_look_at``: the user's homepage "Look at" list (TASK-3335).
 
-Up to 4 short lines a coordinator picks for the user to look at, each with an
-optional app link. BawtHub stores the list and enforces the cap; this checks
+Up to 4 short lines a coordinator picks for the user to look at, each with what
+it asks of them and an optional app link. BawtHub stores the list and enforces the cap; this checks
 the signed caller holds the ``coordinate`` capability and writes for the
 caller's own user.
 """
@@ -25,6 +25,7 @@ LOOK_AT_PATH = "/internal/look-at"
 
 class LookAtItemInput(BaseModel):
     text: Annotated[str, Field(min_length=1, max_length=160)]
+    ask: Annotated[str | None, Field(max_length=240)] = None
     link: Annotated[str | None, Field(max_length=2000)] = None
 
 
@@ -60,14 +61,15 @@ def _error(response) -> dict:
     access=Access.NOT_HISTORY,  # TASK-3335: coordinators only; the caller's own user
     description=(
         "User's homepage Look at list (coordinators). Omit items to read it; items replaces "
-        "it (max 4, [] clears). link: app path."
+        "it (max 4, [] clears). text: subject, a few words. ask: the one question or action "
+        "for them. link: app path."
     ),
 )
 async def home_look_at(
     bot_id: Identifier,
     items: Annotated[list[LookAtItemInput] | None, Field(max_length=4)] = None,
 ) -> dict:
-    """User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). link: app path. REVIEW cards with a Playground check_link show automatically (read returns them as review); don't add those."""
+    """User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). text: subject, a few words. ask: the one question or action for them. link: app path. REVIEW cards with a Playground check_link show automatically (read returns them as review); don't add those."""
     bot_id = bot_id.strip().lower()
     payload = None if items is None else [item.model_dump() for item in items]
     try:

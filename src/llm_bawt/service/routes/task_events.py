@@ -372,9 +372,9 @@ async def publish_bot_colors_changed(event: BotColorsChangedEvent):
     return await _publish(event.to_event(), "bot colors")
 
 
-#: BawtHub caps the active list at 4; a little headroom keeps the two from
-#: having to move in lockstep.
-MAX_LOOK_AT_ITEMS = 8
+#: BawtHub caps a coordinator's own items at 4, but adds one per review card
+#: waiting on a Playground item, with no cap.
+MAX_LOOK_AT_ITEMS = 200
 
 
 class LookAtRow(BaseModel):
@@ -384,8 +384,11 @@ class LookAtRow(BaseModel):
 
     id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     text: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    ask: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
+    task: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
     link: Annotated[str, StringConstraints(min_length=1, max_length=2000)] | None
-    setBy: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    #: Empty for a review card with no owner.
+    setBy: Annotated[str, StringConstraints(max_length=64)]
     setAt: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     dismissedAt: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None
 

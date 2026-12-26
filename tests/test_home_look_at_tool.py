@@ -48,12 +48,14 @@ async def test_omitting_items_reads_the_callers_list(hub):
 
 @pytest.mark.anyio
 async def test_items_replace_the_list_as_the_caller(hub):
-    items = [LookAtItemInput(text="New list", link="/tasks/tasks/TASK-1"), LookAtItemInput(text="Plain")]
+    items = [LookAtItemInput(text="New list", ask="Does it read well?", link="/tasks/tasks/TASK-1"),
+             LookAtItemInput(text="Plain")]
     await look_at_tools.home_look_at(bot_id="Coord", items=items)
     [request] = hub.requests
     assert request.method == "PUT" and dict(request.url.params) == {"user": "fixture-user"}
     assert json.loads(request.content) == {"by": "coord", "items": [
-        {"text": "New list", "link": "/tasks/tasks/TASK-1"}, {"text": "Plain", "link": None}]}
+        {"text": "New list", "ask": "Does it read well?", "link": "/tasks/tasks/TASK-1"},
+        {"text": "Plain", "ask": None, "link": None}]}
 
 
 @pytest.mark.anyio

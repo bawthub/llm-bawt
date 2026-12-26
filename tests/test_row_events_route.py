@@ -129,9 +129,19 @@ def test_bot_colors_refuse_a_row_without_a_name(monkeypatch):
 
 LOOK_AT = {
     "_type": "look_at_changed", "user_id": "user-a", "at": 1765650000000,
-    "items": [{"id": "item-1", "text": "Try the new list", "link": "/tasks/tasks/TASK-1",
-               "setBy": "coord", "setAt": "2026-12-16T07:00:00.000Z", "dismissedAt": None}],
+    "items": [{"id": "item-1", "text": "Try the new list", "ask": "Does it read well?", "task": "TASK-1",
+               "link": "/tasks/tasks/TASK-1", "setBy": "coord", "setAt": "2026-12-16T07:00:00.000Z",
+               "dismissedAt": None}],
 }
+
+
+def test_a_long_list_with_an_unowned_review_card_is_published(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="5-0"))
+    row = LOOK_AT["items"][0]
+    items = [{**row, "id": f"review:{n}", "setBy": "", "ask": None, "task": None} for n in range(40)]
+    response = _client(monkeypatch, subscriber).post("/v1/events/look-at-changed", json={**LOOK_AT, "items": items})
+    assert response.status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args[1]["items"] == items
 
 
 def test_look_at_list_goes_only_to_the_owning_users_stream(monkeypatch):
