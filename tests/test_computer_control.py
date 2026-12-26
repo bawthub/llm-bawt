@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from types import SimpleNamespace
 
 import fakeredis.aioredis
@@ -34,9 +35,16 @@ async def _event(client, n=1) -> dict:
     raise AssertionError("no event published")
 
 
+ENDED: set[str] = set()
+
+
+async def _turn_ended(turn_id: str) -> bool:
+    return turn_id in ENDED
+
+
 def _reply(client, event, status, claim=A, *, bot="vex", user=USER, **fields):
     return control.record_reply(client, request_id=event["request_id"], bot_id=bot, user_id=user,
-                                claim=claim, reply={"status": status, **fields})
+                                claim=claim, reply={"status": status, **fields}, turn_ended=_turn_ended)
 
 
 def _ask(client, **kwargs):
@@ -180,3 +188,134 @@ def test_only_a_jpeg_is_accepted(value):
 
 def test_screen_content_is_marked_untrusted():
     assert external_source("mcp__bawthub__computer_use")
+
+
+# --- one bot at a time on a computer (TASK-4495) ---
+
+async def _start(client, bot, at="desk", **kwargs):
+    """``bot`` asks for an action and the computer ``at`` claims it: (waiter, event, accepted)."""
+    stream = f"events:{bot}:{USER}"
+    before = await client.xlen(stream)
+    waiter = asyncio.create_task(control.ask(
+        client, bot_id=bot, user_id=USER, action={"kind": "screenshot"}, turn_id=f"turn-{bot}", **kwargs))
+    while await client.xlen(stream) == before:
+        await asyncio.sleep(0.005)
+    event = json.loads((await client.xrevrange(stream, count=1))[0][1]["payload"])
+    return waiter, event, await _reply(client, event, "claimed", bot=bot, computer=at)
+
+
+async def _act(client, bot, at="desk", **kwargs):
+    waiter, event, accepted = await _start(client, bot, at, **kwargs)
+    if accepted:
+        await _reply(client, event, "done", bot=bot, computer=at)
+    return await waiter
+
+
+@pytest.fixture(autouse=True)
+def no_ended_turns():
+    ENDED.clear()
+
+
+def test_a_second_bot_is_refused_and_told_who_has_the_computer():
+    async def scenario(client):
+        assert (await _act(client, "vex"))["status"] == "done"
+        for kwargs in ({}, {"computer": "desk"}, {"computer": "DESK"}):
+            waiter, _, accepted = await _start(client, "byte", **kwargs)
+            outcome = await waiter
+            assert not accepted
+            assert (outcome["status"], outcome["held_by"], outcome["computer"]) == ("busy", "vex", "desk")
+        assert (await _act(client, "vex"))["status"] == "done"
+    _run(scenario)
+
+
+def test_two_bots_at_the_same_moment_only_one_gets_it():
+    async def scenario(client):
+        stream = "events:{}:" + USER
+        bots = [f"bot{n}" for n in range(4)]
+        waiters = [asyncio.create_task(control.ask(client, bot_id=b, user_id=USER, action={"kind": "screenshot"}))
+                   for b in bots]
+        events = []
+        for b in bots:
+            while not (rows := await client.xrange(stream.format(b))):
+                await asyncio.sleep(0.005)
+            events.append(json.loads(rows[0][1]["payload"]))
+        accepted = await asyncio.gather(*(
+            _reply(client, e, "claimed", bot=b, computer="desk") for b, e in zip(bots, events, strict=True)))
+        assert sum(accepted) == 1
+        outcomes = [o["status"] for o in await asyncio.gather(*waiters)]
+        assert sorted(outcomes) == ["busy", "busy", "busy", "unconfirmed"]
+    _run(scenario)
+
+
+def test_another_computer_is_unaffected_and_an_unnamed_request_finds_it():
+    async def scenario(client):
+        await _act(client, "vex", "desk")
+        assert (await _act(client, "byte", "laptop", computer="laptop"))["status"] == "done"
+        waiter, event, accepted = await _start(client, "nova", "desk")
+        assert not accepted
+        assert await _reply(client, event, "claimed", B, bot="nova", computer="tower")
+        assert await _reply(client, event, "done", B, bot="nova", computer="tower")
+        assert (await waiter)["computer"] == "tower"
+    _run(scenario)
+
+
+def test_each_action_renews_the_hold_and_it_runs_out_without_one():
+    async def scenario(client):
+        key = control.hold_key(USER, "desk")
+        waiter, event, _ = await _start(client, "vex")
+        since = json.loads(await client.get(key))["since"]
+        await client.expire(key, 5)
+        await _reply(client, event, "done", computer="desk")
+        await waiter
+        assert await client.ttl(key) > 100
+        await client.expire(key, 5)
+        await _start(client, "vex")
+        assert await client.ttl(key) > 100
+        assert json.loads(await client.get(key))["since"] == since
+        assert (await _act(client, "byte"))["status"] == "busy"
+        await client.pexpire(key, 1)
+        await asyncio.sleep(0.01)
+        assert (await _act(client, "byte"))["status"] == "done"
+    _run(scenario)
+
+
+def test_the_end_of_the_holders_turn_frees_the_computer():
+    async def scenario(client):
+        await _act(client, "vex")
+        assert (await _act(client, "byte"))["status"] == "busy"
+        ENDED.add("turn-vex")
+        assert (await _act(client, "byte"))["status"] == "done"
+        assert (await _act(client, "vex"))["held_by"] == "byte"
+    _run(scenario)
+
+
+@pytest.mark.parametrize("status,fields,free", [
+    ("off", {}, True),
+    ("refused", {"on": False}, True),
+    ("refused", {"on": True}, False),
+    ("refused", {}, False),
+])
+def test_stop_and_access_off_free_the_computer(status, fields, free):
+    async def scenario(client):
+        await _act(client, "vex")
+        waiter, event, _ = await _start(client, "vex")
+        await _reply(client, event, status, computer="desk", **fields)
+        await waiter
+        assert (await _act(client, "byte"))["status"] == ("done" if free else "busy")
+    _run(scenario)
+
+
+def test_the_refusal_is_plain(monkeypatch):
+    _tool(monkeypatch, {"status": "busy", "computer": "desk", "held_by": "nova", "since": time.time() - 185})
+    [info] = asyncio.run(computer_tools.computer_use("vex", "screenshot"))
+    assert "nova, is using that computer and started 3 minutes ago" in info["message"]
+    assert "Try again later" in info["message"]
+
+
+@pytest.mark.parametrize("row,ended", [
+    (None, False), (SimpleNamespace(ended_at=None), False), (SimpleNamespace(ended_at=1), True),
+])
+def test_only_a_turn_known_to_be_over_counts_as_ended(monkeypatch, row, ended):
+    from llm_bawt.service.routes import computer_control as route
+    monkeypatch.setattr(route, "get_turn_log_store", lambda: SimpleNamespace(get_turn=lambda _id: row))
+    assert asyncio.run(route._turn_ended("t")) is ended

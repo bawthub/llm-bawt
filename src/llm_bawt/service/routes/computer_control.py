@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ... import computer_control as control
-from ..dependencies import get_service
+from ..dependencies import get_service, get_turn_log_store
 from .sessions import _resolve_user
 from ...redis_clients import connect_async
 
@@ -26,9 +26,16 @@ class ComputerReply(BaseModel):
     computer: str | None = Field(None, max_length=control.MAX_COMPUTER)
     message: str | None = Field(None, max_length=control.MAX_MESSAGE)
     changed: bool | None = None
+    #: Whether bot control is still on after a refusal; False once stopped.
+    on: bool | None = None
     width: int | None = Field(None, ge=1, le=20000)
     height: int | None = Field(None, ge=1, le=20000)
     image: str | None = Field(None, max_length=control.MAX_IMAGE_BYTES * 4 // 3 + 4)
+
+
+async def _turn_ended(turn_id: str) -> bool:
+    row = await asyncio.to_thread(get_turn_log_store().get_turn, turn_id)
+    return row is not None and row.ended_at is not None
 
 
 @router.post("/{request_id}/reply")
@@ -49,7 +56,8 @@ async def reply_computer(request_id: str, body: ComputerReply, user: str | None 
     try:
         accepted = await control.record_reply(
             client, request_id=request_id, bot_id=body.bot_id.strip().lower(), user_id=user_id,
-            claim=body.claim, reply=body.model_dump(exclude={"bot_id", "claim"}, exclude_none=True))
+            claim=body.claim, reply=body.model_dump(exclude={"bot_id", "claim"}, exclude_none=True),
+            turn_ended=_turn_ended)
     except Exception:
         log.warning("computer_use reply: redis unavailable", exc_info=True)
         raise HTTPException(status_code=503, detail="live events unavailable") from None
