@@ -87,6 +87,14 @@ def test_only_what_the_person_asked_for_soonest_first(engine):
     assert (weekly["kind"], weekly["cron"], weekly["bot_id"]) == ("repeat", "0 18 * * 0", "helper")
 
 
+def test_a_reminder_that_will_ring_is_marked(engine):
+    create_schedule(engine, timing={"kind": "once", "once_at": NOW + timedelta(hours=1)}, now=NOW, owner="sam",
+                    bot_id="helper", name="Call me", creator_bot_id="helper", for_user=True, ring=True)
+    remind(engine, "Message me", hours=2)
+    assert [(item["title"], item["ring"]) for item in coming_up.read(engine, "sam", NOW)["items"]] == [
+        ("Call me", True), ("Message me", False)]
+
+
 @pytest.mark.parametrize("state,reason", [("failed", "failed"), ("skipped", "late"), ("unknown", "unknown")])
 def test_a_reminder_that_did_not_go_off_says_why_first(engine, state, reason):
     remind(engine, "Later")

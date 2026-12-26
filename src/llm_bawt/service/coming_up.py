@@ -66,7 +66,7 @@ def _reminders(session: Session, user: str, now: datetime) -> tuple[list[dict], 
             timing = schedule.timing_json
             items.append({**shared, "id": job.id, "kind": "once" if timing["kind"] == "once" else "repeat",
                           "at": _iso(job.next_run_at), "cron": timing.get("cron_expression"),
-                          "interval_seconds": timing.get("interval_seconds")})
+                          "interval_seconds": timing.get("interval_seconds"), "ring": schedule.ring})
     return items, bool(rows)
 
 
