@@ -17,6 +17,7 @@ and the adapter registry is in
 | `...&force=true` | Bypass cache |
 | `PUT /v1/usage/{provider}/balance` `{"amount_usd": 157}` | Set "$X left as of now" (anchor providers only) |
 | `DELETE /v1/usage/{provider}/balance` | Clear the anchor |
+| `GET /v1/usage/spending?days=1` | Dollars this install spent: chat and background, by model and job, with provider balances. `since`/`until` take local dates or date-times; days are the user's own (`user_id`). Read by the `usage_utility_rollup` tool |
 | `GET /v1/usage/utility?days=1` | Utility-model calls per UTC day and caller |
 | `GET /v1/usage/tool-waste?days=7` | Tool-result totals per bot, protected bots left out |
 

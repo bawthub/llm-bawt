@@ -3,6 +3,7 @@
 GET /v1/usage             all registered reports
 GET /v1/usage?provider=…  one explicit report
 GET /v1/usage?access_path=…  report for a frozen turn's route
+GET /v1/usage/spending    what this install spent over a period
 GET /v1/usage?bot_id=…  report for the bot's bound catalog endpoint
 PUT/DELETE /v1/usage/{provider}/balance  set/clear a user-entered API balance
 
@@ -16,13 +17,14 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..dependencies import get_service
 from ..usage import (AllUsage, ProviderUsage, clear_balance, get_adapter, get_all, get_usage,
-                     has_provider, list_providers, normalize_access_path, set_balance,
+                     has_provider, list_providers, normalize_access_path, providers_with_keys, set_balance,
                      usage_adapter_for_access_path)
 from ..usage.balance import BALANCE_PROVIDER
 from ..usage.canonical import STATUS_NOT_IMPLEMENTED
@@ -61,6 +63,39 @@ def get_utility_usage(
         raise HTTPException(status_code=503, detail="Utility usage needs the PostgreSQL store")
     with engine.connect() as conn:
         return {"days": days, "rows": rollup(conn, days=days)}
+
+
+@router.get("/v1/usage/spending", tags=["Usage"])
+async def get_spending(
+    days: int = Query(1, ge=1, le=90, description="The user's own days back, today included."),
+    since: str | None = Query(None, description="Start, local date or date-time. Replaces days."),
+    until: str | None = Query(None, description="End, local date or date-time. Default now."),
+    user_id: str | None = Query(None, description="Whose time zone to use."),
+) -> dict[str, Any]:
+    """Dollars this install spent over a period: chat and background, by model and job (TASK-4436)."""
+    from ...user_time_zone import spoken_time, user_time_zone
+    from ..usage import list_providers, spending
+
+    service = get_service()
+    engine = service._turn_log_store.engine
+    if engine is None or engine.dialect.name != "postgresql":
+        raise HTTPException(status_code=503, detail="Spending needs the PostgreSQL store")
+
+    def read() -> tuple[dict[str, Any], list[str]]:
+        zone = user_time_zone(service.config, user_id) or "UTC"
+        try:
+            start, end = spending.period(days=days, since=since, until=until, zone=ZoneInfo(zone))
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        unknown = spending.unmetered_unknown_refs(service.config.ensure_model_catalog())
+        with engine.connect() as conn:
+            found = spending.spending(conn, start=start, end=end, unknown_refs=unknown)
+        connected = {*found["by_provider"], *providers_with_keys()}
+        paid = [p for p in list_providers() if p in connected and get_adapter(p).balance_mode]
+        return {"from": spoken_time(start, zone), "to": spoken_time(end, zone), **found}, paid
+
+    report, paid = await asyncio.to_thread(read)
+    return {**report, "balances": await spending.balances(paid), "notes": list(spending.NOTES)}
 
 
 def tool_waste_report(conn, days: int) -> dict[str, Any]:
