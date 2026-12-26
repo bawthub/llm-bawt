@@ -115,7 +115,8 @@ def _outlet(raw: dict[str, Any], url: str) -> str:
 def _headline(title: str, site: str) -> str:
     """A page's title without the section or site name after it: "… | World News", "… - CBS News"."""
     while tail := re.fullmatch(r"(.*\S)\s+([|–—-])\s+([^|]{1,40})", title):
-        if tail[2] != "|" and not all(word in site.casefold() for word in re.findall(r"[^\W_]+", tail[3].casefold())):
+        name = [word for word in re.findall(r"[^\W_]+", tail[3].casefold()) if word != "the"]
+        if tail[2] != "|" and not (name and all(word in site.casefold() for word in name)):
             break
         title = tail[1]
     return title

@@ -324,6 +324,7 @@ def test_a_story_found_twice_counts_once(look):
 @pytest.mark.parametrize(("title", "url", "kept"), [
     ("Group threatens AI sites | World News", "https://times.example/1", "Group threatens AI sites"),
     ("Leader urges a wake-up on AI - CBS News", "https://www.cbsnews.com/1", "Leader urges a wake-up on AI"),
+    ("Big AI story - The Boston Globe", "https://www.bostonglobe.com/1", "Big AI story"),
     ("AI call | World | Yahoo News UK", "https://uk.news.yahoo.com/1", "AI call"),
     ("AI in schools - what parents say", "https://times.example/1", "AI in schools - what parents say"),
     ("AI", "https://ai.example/1", "AI"),
