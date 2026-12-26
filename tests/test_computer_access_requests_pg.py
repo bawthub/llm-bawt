@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
+from llm_bawt import computer_access
 from llm_bawt.approvals import access_requests as requests
 from llm_bawt.approvals.models import KIND_ORCHESTRATION, NOT_NEEDED_BY, REQ_CANCELLED, REQ_PENDING
 from llm_bawt.service import approval_resolution
@@ -51,6 +54,7 @@ def world(private_app_pg, monkeypatch):  # noqa: F811
                                    announce_admitted=announced.append, wake=announced.append))
     monkeypatch.setattr(changes, "Config", lambda: private_app_pg)
     monkeypatch.setattr(changes, "get_service", lambda: service)
+    monkeypatch.setattr(changes, "_changing", asyncio.Lock())  # a used lock keeps its event loop
     monkeypatch.setattr(approval_resolution, "approval_subscriber", lambda: subscriber)
     cards = {CARD: {"id": "cuid-7", "status": "IN_PROGRESS", "checkLinks": [], "archivedAt": None}}
     monkeypatch.setattr("llm_bawt.task_chain.wakeup_staleness.fetch_task", lambda ref: cards.get(ref))
@@ -127,6 +131,43 @@ def test_a_cards_request_puts_the_card_under_needs_you_and_hands_it_back(world):
     asyncio.run(changes.set_allowed(True, actor="sam"))
     assert (card["status"], card["checkLinks"]) == ("IN_PROGRESS", [theirs])
     assert _notices(world) == [("loopy", CARD)]
+
+
+@pytest.mark.parametrize("late", ["add", "card_needs_user"])
+def test_access_coming_on_while_a_bot_is_asking_still_reaches_it(world, monkeypatch, late):
+    """The ask stalls before its row is saved, or before its card moves."""
+    turn, real = world.turn(task=CARD), getattr(requests, late)
+    stalled, carry_on = threading.Event(), threading.Event()
+
+    def slow(*args, **kwargs):
+        stalled.set()
+        assert carry_on.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(requests, late, slow)
+
+    async def both():
+        asking = asyncio.create_task(changes.ask(bot_id="loopy", user_id="sam", turn_id=turn))
+        assert await asyncio.to_thread(stalled.wait, 10)
+        allowing = asyncio.create_task(changes.set_allowed(True, actor="sam"))
+        await asyncio.wait({allowing}, timeout=0.5)  # unordered, it would finish here
+        carry_on.set()
+        await asyncio.gather(asking, allowing)
+
+    asyncio.run(both())
+    assert _notices(world) == [("loopy", CARD)]
+    assert (world.cards[CARD]["status"], world.cards[CARD]["checkLinks"]) == ("IN_PROGRESS", [])
+    assert world.published[-1] == changes.read_state()
+    with world.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM computer_access_requests")).scalar_one() == 0
+
+
+def test_the_switch_cannot_change_while_a_request_is_being_saved(world):
+    with world.engine.begin() as asking, world.engine.connect() as allowing:
+        assert computer_access.hold(asking)["allowed"] is False
+        allowing.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        with pytest.raises(OperationalError, match="lock timeout"):
+            computer_access.set_allowed(allowing, True, actor="sam")
 
 
 def test_a_card_someone_moved_is_left_where_it_is(world):

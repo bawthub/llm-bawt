@@ -32,8 +32,16 @@ class BackendNotLockable(RuntimeError):
 
 def read(conn) -> dict[str, Any]:
     """``{allowed, changed_at, changed_by}``."""
-    row = conn.execute(text(
-        "SELECT allowed, changed_at, changed_by FROM computer_access")).mappings().first()
+    return _state(conn.execute(text("SELECT allowed, changed_at, changed_by FROM computer_access")))
+
+
+def hold(conn) -> dict[str, Any]:
+    """:func:`read`, and nobody changes the switch until this transaction ends."""
+    return _state(conn.execute(text("SELECT allowed, changed_at, changed_by FROM computer_access FOR UPDATE")))
+
+
+def _state(result) -> dict[str, Any]:
+    row = result.mappings().first()
     if row is None:
         return {"allowed": True, "changed_at": None, "changed_by": None}
     return {"allowed": bool(row["allowed"]), "changed_at": row["changed_at"].isoformat(),

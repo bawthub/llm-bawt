@@ -1,13 +1,15 @@
 """Every change to computer access and to the bots waiting for it (TASK-4073, TASK-4520).
 
 Each one ends by sending every open window the whole new state, so Home needs
-no read of its own.
+no read of its own. They run one at a time from the first write to that send, so
+the board and the windows end where the database does.
 """
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ... import computer_access
@@ -18,6 +20,17 @@ from ...utils.db import get_shared_engine
 from ..dependencies import get_service
 
 log = logging.getLogger(__name__)
+
+#: The app is one process with one event loop, so this orders every change.
+_changing = asyncio.Lock()
+
+
+def _one_at_a_time(change: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(change)
+    async def in_turn(*args, **kwargs):
+        async with _changing:
+            return await change(*args, **kwargs)
+    return in_turn
 
 
 def state_of(conn) -> dict[str, Any]:
@@ -41,6 +54,7 @@ async def _publish(state: dict[str, Any]) -> None:
         log.warning("computer_access_changed publish failed", exc_info=True)
 
 
+@_one_at_a_time
 async def set_allowed(allowed: bool, *, actor: str) -> dict[str, Any]:
     """A person's choice. Turning it on tells every bot that asked."""
     dispatcher = get_service().dispatcher
@@ -61,11 +75,12 @@ async def set_allowed(allowed: bool, *, actor: str) -> dict[str, Any]:
     return state
 
 
+@_one_at_a_time
 async def ask(*, bot_id: str, user_id: str, turn_id: str) -> dict[str, Any]:
     """Record a bot's request and show it; ``{status, task}``."""
     def write():
         with get_shared_engine(Config()).begin() as conn:
-            if computer_access.read(conn)["allowed"]:
+            if computer_access.hold(conn)["allowed"]:
                 return None, None, None
             task, message_id = requests.add(conn, bot_id=bot_id, user_id=user_id, turn_id=turn_id)
             return task, message_id, state_of(conn)
@@ -79,6 +94,7 @@ async def ask(*, bot_id: str, user_id: str, turn_id: str) -> dict[str, Any]:
     return {"status": "requested", "task": task}
 
 
+@_one_at_a_time
 async def dismiss(*, turn_id: str, user_id: str) -> dict[str, Any]:
     """"Not now" to what that turn asked that person."""
     def write():
@@ -91,6 +107,7 @@ async def dismiss(*, turn_id: str, user_id: str) -> dict[str, Any]:
     return state
 
 
+@_one_at_a_time
 async def drop_unneeded(rows: list[dict[str, Any]]) -> None:
     """Forget requests whose chat was left or whose card closed."""
     def write():
