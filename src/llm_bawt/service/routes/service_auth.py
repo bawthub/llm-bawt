@@ -57,6 +57,17 @@ def limited_to(request: Request) -> str | None:
 LimitedTo = Annotated[str | None, Depends(limited_to)]
 
 
+def change_limited_to(request: Request) -> str | None:
+    """:func:`limited_to` for a change behind the service bearer.
+
+    That bearer already proves BawtHub sent it, so a named person who isn't an
+    admin is kept to their own even where ``web_user`` can't tell: with API auth
+    off, or before the web server has its own key.
+    """
+    named = request.headers.getlist(WEB_USER_HEADER)
+    return None if not named or request.headers.getlist(WEB_ADMIN_HEADER) == ["1"] else ",".join(named)
+
+
 def check_service_bearer(authorization: str | None) -> None:
     """Refuse unless ``authorization`` is BawtHub's service bearer."""
     result = service_token_source().check(authorization)

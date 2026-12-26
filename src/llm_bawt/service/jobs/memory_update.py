@@ -181,12 +181,13 @@ def _ask(ask, prompt: str) -> dict[str, list[dict[str, Any]]]:
 # ------------------------------------------------------------ the Memories page
 
 _CANT = ("This bot's model runs on a subscription sign-in, which can't be used outside a chat, so there is no"
-         " nightly update. It still remembers what you ask it to.")
+         " nightly update.")
 
 
 def _why_not(service: Any, bot: Any) -> str:
     if has_model(service, bot):
-        return _CANT
+        # It saves what it's asked to with a tool.
+        return f"{_CANT} It still remembers what you ask it to." if bot.uses_tools else _CANT
     return f"{getattr(bot, 'name', None) or bot.slug} has no model yet, so there is no nightly update."
 
 

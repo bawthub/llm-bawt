@@ -2061,34 +2061,30 @@ class HistorySummarizer:
 
             return summaries
 
-    def delete_summary(self, summary_id: str) -> dict:
+    def delete_summary(self, summary_id: str, user_id: str | None = None) -> dict:
         """Delete a summary and unmark the original messages.
 
         Args:
             summary_id: Full or prefix of summary UUID
+            user_id: Only a summary of this person's own session, when given
 
         Returns:
             Dict with 'success', 'messages_restored'
         """
+        # A short id matches as a prefix.
+        prefix = len(summary_id) < 36
+        params: dict = {"id": f"{summary_id}%" if prefix else summary_id}
+        owner = (f"AND {history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)}"
+                 if user_id is not None else "")
         with self._backend.engine.connect() as conn:
             from sqlalchemy import text
 
-            # Find the summary (support prefix matching)
-            if len(summary_id) < 36:
-                find_sql = text(f"""
-                    SELECT id, summary_metadata
-                    FROM {self._backend._messages_table_name}
-                    WHERE role = 'summary' AND id LIKE :pattern
-                    LIMIT 1
-                """)
-                row = conn.execute(find_sql, {"pattern": f"{summary_id}%"}).fetchone()
-            else:
-                find_sql = text(f"""
-                    SELECT id, summary_metadata
-                    FROM {self._backend._messages_table_name}
-                    WHERE role = 'summary' AND id = :id
-                """)
-                row = conn.execute(find_sql, {"id": summary_id}).fetchone()
+            row = conn.execute(text(f"""
+                SELECT id, summary_metadata
+                FROM {self._backend._messages_table_name}
+                WHERE role = 'summary' AND id {"LIKE" if prefix else "="} :id {owner}
+                LIMIT 1
+            """), params).fetchone()
 
             if not row:
                 return {"success": False, "error": f"Summary '{summary_id}' not found"}

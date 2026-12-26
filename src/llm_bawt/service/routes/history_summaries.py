@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from ..dependencies import get_service
 from ..history_summarizer import build_history_summarizer, invalidate_bot_history, saved_job_settings
 from ..http_errors import internal_error
-from .service_auth import require_mutation_service_token, web_user
+from .service_auth import change_limited_to, require_mutation_service_token, web_user
 from ..schemas import (
     DeleteSummaryResponse,
     ListSummariesResponse,
@@ -196,8 +196,10 @@ def list_summaries(
 def delete_summary(
     summary_id: str,
     bot_id: str = Query(None, description="Bot ID"),
+    limited: Annotated[str | None, Depends(change_limited_to)] = None,
 ):
-    """Delete a summary and restore the original messages."""
+    """Delete a summary and restore the original messages. A person who isn't an admin can
+    delete only a summary of their own chat; anyone else's is "not found"."""
     from ...memory.summarization import HistorySummarizer
 
     service = get_service()
@@ -205,9 +207,10 @@ def delete_summary(
 
     try:
         summarizer = HistorySummarizer(service.config, effective_bot_id)
-        result = summarizer.delete_summary(summary_id)
+        result = summarizer.delete_summary(summary_id, user_id=limited)
 
         if result.get("success"):
+            invalidate_bot_history(service, effective_bot_id)
             return DeleteSummaryResponse(
                 success=True,
                 summary_id=result.get("summary_id"),

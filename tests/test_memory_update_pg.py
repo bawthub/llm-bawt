@@ -408,6 +408,16 @@ def test_a_bot_with_no_model_is_not_told_its_sign_in_is_the_problem(chat, monkey
     assert "has no model yet" in chat.status()["cannot_update_reason"]
 
 
+@pytest.mark.parametrize("tools", [True, False])
+def test_only_a_bot_with_tools_is_said_to_remember_what_you_ask(chat, monkeypatch, tools):
+    monkeypatch.setattr(background_clients, "has_background_client", lambda *_: False)
+    bot = BotManager(chat.config).get_bot(chat.bot)
+    bot.uses_tools = tools
+    reason = job.status(chat.service, bot, "sam")["cannot_update_reason"]
+    assert "no nightly update." in reason
+    assert ("remembers what you ask it to" in reason) is tools
+
+
 def test_two_failing_nights_ring_and_a_good_one_clears_it(chat):
     chat.tell("10 12:00")
 
