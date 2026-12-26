@@ -13,6 +13,7 @@ import time
 from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
+from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
 from .chat_turn_files import chat_file_note
@@ -147,6 +148,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 _avatar_visible, len(_animations), _run_classifier,
             )
 
+            prep = StageClock()
             # Use llm_bawt.prepare_messages_for_query to get full context
             # (history from DB + memory + system prompt).
             #
@@ -176,6 +178,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             working_memory = WorkingMemoryTurn.begin(ctx)
             agent_context_suffix = working_memory.extend_suffix(agent_context_suffix)
 
+            prep.mark("working_memory")
             terminal_follower.check()
             if not is_agent_backend:
                 from ..core.base import warm_mcp_catalog
@@ -197,6 +200,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 author=ctx.user_author,
                 history_write_session_id=ctx.terminal_history_session_id,
             )
+            prep.mark("messages")
             outbound_task = (
                 ctx.bridge_prompt if ctx.bridge_prompt is not None else
                 ctx.chat_reset.follow_up if ctx.chat_reset is not None else None
@@ -216,6 +220,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     sections=working_memory.sections,
                     working_memory_text=working_memory.render.text if working_memory.render else None,
                 )
+                prep.mark("pin")
                 # TASK-1281: floor + notice, committed before the command publishes.
                 messages = working_memory.after_pin(messages, system_prompt_pin)
                 # TASK-1956: a kept pin may name the model from before a switch.
@@ -224,8 +229,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 from .quota_fallback_digest import apply_fallback_digests
 
                 messages = apply_fallback_digests(ctx, llm_bawt.bot, messages)
+                prep.mark("notices")
                 # TASK-2432: the bot's open cards, on every eligible turn.
                 messages = apply_assigned_cards(ctx, messages, system_prompt_pin)
+                prep.mark("cards")
 
             from .scheduled_run_notice import ScheduledRunNotices
 
@@ -248,6 +255,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     messages, svc._turn_log_store.engine, bot_id=bot_id,
                     session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
 
+            prep.mark("scheduled_and_call_lines")
+
             # TASK-215: the "AVATAR ANIMATION: You MUST call trigger_animation"
             # prompt-injection hack has been removed. Animation selection
             # now runs as a post-hoc embedding classifier (see hook after
@@ -266,6 +275,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 _rest = [m for m in messages if getattr(m, "role", None) != "system"]
                 _logged_messages = [*_system, *inject_seed_messages, *_rest]
             log_prompt(svc, turn_log_id, _logged_messages, terminal_follower)
+            prep.mark("prompt_logged")
+            if is_agent_backend:
+                log.info("Turn prepared, ms from worker start: %s", prep)
 
             # Log what we're sending to the LLM (verbose mode)
             log.llm_context(messages)

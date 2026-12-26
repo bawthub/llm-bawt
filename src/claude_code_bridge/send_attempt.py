@@ -24,6 +24,7 @@ from agent_bridge.continuity import seed_receipt
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_compact_command
 from agent_bridge.private_home import claude_env
+from agent_bridge.stage_clock import StageClock
 from agent_bridge.tool_policy import effective_disallowed_tools
 import llm_bawt.claude_accounts as claude_accounts
 
@@ -109,6 +110,7 @@ class SendAttempt:
         self._responses = ResponseTracker()
         self._client: Any = None
         self._run: ClaudeActiveRun | None = None
+        self._clock: StageClock | None = None  # from the CLI's start
 
     @property
     def steering_attempted(self) -> bool:
@@ -312,7 +314,9 @@ class SendAttempt:
         self._client = client
         self.teardown = RunTeardown(client)
         self.bridge._run_teardowns[turn.request_id] = self.teardown
+        self._clock = StageClock()
         await client.connect(self._prompt_input)
+        self._clock.mark("connected")
         self._run = ClaudeActiveRun(
             client=client,
             request_id=turn.request_id,
@@ -452,6 +456,8 @@ class SendAttempt:
     def _on_stream_event(self, msg: StreamEvent) -> None:
         turn, bridge = self.turn, self.bridge
         event, worker = msg.event, msg.parent_tool_use_id
+        if not worker:
+            self._note_first_words(event)
         self._prompt_cache.observe_start(event, session_id=msg.session_id, parent=worker)
         turn.phase.on_stream_event(event, worker=worker)
         self._usage.observe_stream_event(event, worker)
@@ -477,6 +483,21 @@ class SendAttempt:
             )
         turn.seq, side_effect = turn.stream_blocks.on_event(event, turn.seq)
         self.progressed |= side_effect
+
+    def _note_first_words(self, event: dict) -> None:
+        """Log when the first reply started, thought and spoke (TASK-4342)."""
+        if self._clock is None:
+            return
+        kind = event.get("type")
+        block = (event.get("content_block") or {}).get("type") if kind == "content_block_start" else None
+        if kind == "message_start":
+            self._clock.mark("model_answered")
+        elif block in ("thinking", "tool_use"):
+            self._clock.mark(block)
+        elif block == "text":
+            self._clock.mark("text")
+            logger.info("First words, ms from CLI start: %s", self._clock)
+            self._clock = None
 
     def _on_assistant(self, msg: AssistantMessage) -> None:
         turn, bridge = self.turn, self.bridge
