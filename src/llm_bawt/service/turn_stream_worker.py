@@ -78,6 +78,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             except Exception:
                 return False
 
+        # Stable correlator for in-flight agent tool calls. Claude's
+        # tool_use_id is authoritative; name/LIFO fallback covers providers
+        # that do not expose one.
+        _oc_tool_calls = PendingToolCallCorrelator()
         try:
             begin_usage = getattr(llm_bawt.client, "begin_turn_usage", None)
             if not is_agent_backend and callable(begin_usage):
@@ -421,10 +425,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
             # Wrap stream to publish tool events directly to Redis
             # from this thread (survives SSE generator cancellation).
-            # Stable correlator for in-flight agent tool calls. Claude's
-            # tool_use_id is authoritative; name/LIFO fallback covers providers
-            # that do not expose one.
-            _oc_tool_calls = PendingToolCallCorrelator()
             _exec_stamps = ToolExecutionStamps(_oc_tool_calls, self._publish_event_direct, {
                 "turn_id": turn_log_id, "trigger_message_id": trigger_message_id,
                 "bot_id": bot_id, "user_id": user_id,
@@ -491,7 +491,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             if not externally_aborted:
                 # Before the stream sees the error: both show the same message.
                 # Also when a newer message replaced this turn: its error is saved.
-                progress.model_failure = explain_model_failure(ctx.llm_bawt, str(e))
+                progress.model_failure = explain_model_failure(
+                    ctx.llm_bawt, str(e), tool_running=_oc_tool_calls.running)
             if externally_aborted:
                 progress.cancelled = True
             elif not cancel_event.is_set():

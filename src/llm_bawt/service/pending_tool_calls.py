@@ -25,6 +25,11 @@ class PendingToolCallCorrelator:
     ) -> None:
         self._calls.append(PendingToolCall(call_id, tool_name, tool_use_id))
 
+    @property
+    def running(self) -> bool:
+        """Whether a started tool has no result yet."""
+        return bool(self._calls)
+
     def call_id_for(self, tool_use_id: str | None) -> str:
         """Pending call's call_id by SDK id without consuming it (TASK-1095)."""
         if tool_use_id:

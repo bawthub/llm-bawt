@@ -33,7 +33,7 @@ def _claude(text, stop):
 def run(monkeypatch, tmp_path):
     """``run(stream)`` -> what the reader got, and the saved turn."""
     monkeypatch.setattr(turn_stream_worker, "explain_model_failure",
-                        lambda _bawt, error: ModelFailure("Model", f"explained: {error}"))
+                        lambda _bawt, error, **_: ModelFailure("Model", f"explained: {error}"))
     store = turn_log_store(tmp_path / "turns.db")
 
     def go(stream):
