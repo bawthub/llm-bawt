@@ -26,8 +26,9 @@ from anthropic import BadRequestError
 
 from .anthropic_messages_client import AnthropicMessagesClient
 from .base import provider_call
-from .usage_hook import report_usage
+from .usage_hook import ran_out_of_room, report_usage
 from ..models.message import Message
+from ..utils.provider_errors import TOOL_CUT_OFF_ERROR, ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,9 @@ class AnthropicChatClient(AnthropicMessagesClient):
 
         report_usage(self, final)
         if final.stop_reason != "tool_use":
+            if ran_out_of_room() and any(b.type == "tool_use" for b in final.content or []):
+                # Half a call never runs, and the reply must not look finished.
+                raise ProviderError(TOOL_CUT_OFF_ERROR)
             return
         calls = [
             {"id": b.id, "type": "function",

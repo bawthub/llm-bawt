@@ -30,6 +30,7 @@ from .turn_stream_context import TurnStreamContext
 from .turn_stream_finalize import TurnStreamFinalizer
 from .turn_stream_publish import TurnStreamPublishMixin
 from .turn_usage import TurnUsageCoordinator
+from ..tools.cut_off_note import with_cut_off_note
 from ..working_memory.turn import WorkingMemoryTurn
 from ..statuses import TURN_STOPPED
 
@@ -404,6 +405,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         on_empty=progress.note_empty_reply,
                         turn_id=turn_log_id,
                     )
+            if not is_agent_backend:
+                stream_iter = with_cut_off_note(stream_iter)
 
             # Wrap stream to publish tool events directly to Redis
             # from this thread (survives SSE generator cancellation).

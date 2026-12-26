@@ -9,15 +9,14 @@ import llm_bawt.runtime_setting_resolution as rsr
 from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import (
-    CUT_OFF_ERROR, FILTERED_ERROR, PROVIDER_FAILED_ERROR, STOPPED_EARLY_ERROR, TOOL_CUT_OFF_ERROR,
-    ResponsesClient,
+    FILTERED_ERROR, PROVIDER_FAILED_ERROR, STOPPED_EARLY_ERROR, ResponsesClient,
 )
 from llm_bawt.clients.usage_hook import last_finish_reason, ran_out_of_room
 from llm_bawt.models.message import Message
 from llm_bawt.shared.openrouter_models import PublishedModel
 from llm_bawt.tools import blank_reply, streaming
 from llm_bawt.utils.config import Config, config
-from llm_bawt.utils.provider_errors import ProviderError
+from llm_bawt.utils.provider_errors import TOOL_CUT_OFF_ERROR, ProviderError
 from tests.test_job_request_options import _bare
 
 HELLO = [Message(role="user", content="hi")]
@@ -102,7 +101,6 @@ def test_a_responses_stream_cut_off_before_any_answer_is_an_empty_reply(before):
 
 
 @pytest.mark.parametrize("events, reason, message", [
-    ([_text("Half an")], "max_output_tokens", CUT_OFF_ERROR),
     ([_text("Half an"), HALF_A_CALL], "max_output_tokens", TOOL_CUT_OFF_ERROR),
     ([HALF_A_CALL], "max_output_tokens", TOOL_CUT_OFF_ERROR),
     ([_text("Half an")], "content_filter", FILTERED_ERROR),

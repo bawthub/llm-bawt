@@ -35,9 +35,8 @@ def turn_failure_suffix(partial: str, error_text: str | None, failure: ModelFail
     note = without_bridge_detail(error_text) or "upstream backend error"
     marker = (
         f"⚠️ **Turn failed** — {note}\n\n"
-        "_This response ended with an error. Work already performed "
-        "is not rolled back; a transport failure does not confirm "
-        "the worker stopped. Check active work before retrying._"
+        "_Anything already done stays done. It may still be working, "
+        "so check before you try again._"
     )
     return f"\n\n{marker}" if has_partial else marker
 

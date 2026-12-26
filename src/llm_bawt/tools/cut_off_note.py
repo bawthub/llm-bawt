@@ -1,0 +1,61 @@
+"""The line that ends a reply the model had to stop at its limit (TASK-4323).
+
+Such a reply is finished, not failed: its text stays and this note follows it.
+The note is ordinary reply text, so the live chat, the saved message and a bot
+reading the reply all get the same words. Every directly connected model goes
+through here; its client only reports why the reply stopped.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable, Iterator
+
+from ..clients.usage_hook import last_finish_reason, ran_out_of_room
+from .blank_reply import is_blank
+from .tool_round import TOOL_LIMIT_REPLY
+
+CUT_OFF_NOTE = (
+    "_This reply was cut off because the model ran out of room. "
+    'Say "continue" for the rest._'
+)
+
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+
+
+def _open_fence(text: str) -> str | None:
+    """The marker of a code block ``text`` leaves open, or None."""
+    marker = None
+    for line in text.splitlines():
+        match = _FENCE.match(line)
+        if match is None:
+            continue
+        run, rest = match.groups()
+        if marker is None:
+            if run[0] == "~" or "`" not in rest:  # else it is inline code
+                marker = run
+        elif run[0] == marker[0] and len(run) >= len(marker) and not rest.strip():
+            marker = None
+    return marker
+
+
+def with_cut_off_note(stream: Iterable[Any]) -> Iterator[Any]:
+    """``stream``, then the note if its last reply has text and stopped at its limit."""
+    last_finish_reason.set(None)
+    text = last = ""
+    try:
+        for item in stream:
+            if isinstance(item, str):
+                text += item
+                last = item
+            yield item
+    finally:
+        close = getattr(stream, "close", None)
+        if close is not None:
+            close()
+    # The tool-limit reply is ours and complete, whatever the model's last call did.
+    if is_blank(text) or last == TOOL_LIMIT_REPLY or not ran_out_of_room():
+        return
+    # Inside an open code block the note would read as code.
+    fence = _open_fence(text)
+    yield f"\n{fence}\n\n{CUT_OFF_NOTE}" if fence else f"\n\n{CUT_OFF_NOTE}"

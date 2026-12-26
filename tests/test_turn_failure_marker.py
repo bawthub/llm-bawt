@@ -38,3 +38,8 @@ def test_live_stream_text_matches_persisted_text():
         saved_prose, saved_marker = persisted.split("⚠️", 1)
         assert live_marker == saved_marker
         assert live_prose.strip() == saved_prose.strip()
+
+
+def test_the_marker_says_in_plain_words_what_may_still_be_running():
+    assert turn_failure_suffix("x", ERR).endswith(
+        "_Anything already done stays done. It may still be working, so check before you try again._")

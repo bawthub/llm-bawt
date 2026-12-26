@@ -16,14 +16,12 @@ from .usage_hook import finish_reason, report_usage
 from ..models.message import Message
 from ..prompts.text import system_message
 from ..utils.config import Config
-from ..utils.provider_errors import ProviderError
+from ..utils.provider_errors import TOOL_CUT_OFF_ERROR, ProviderError
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
 # Why a reply ended early, as chat shows it. The provider's own words stay out.
-CUT_OFF_ERROR = "the model ran out of room, so this reply is cut off"
-TOOL_CUT_OFF_ERROR = "the model ran out of room while asking for a tool, so that tool did not run"
 FILTERED_ERROR = "the provider's content filter stopped this reply"
 STOPPED_EARLY_ERROR = "the provider stopped this reply before it was finished"
 PROVIDER_FAILED_ERROR = "the provider had a problem and could not finish this reply"
@@ -34,8 +32,8 @@ def _ended_early(response: Any, *, incomplete: bool, calling_tool: bool) -> Prov
     reason = finish_reason(response) if incomplete else None
     if not incomplete:
         message = PROVIDER_FAILED_ERROR
-    elif reason == "max_output_tokens":
-        message = TOOL_CUT_OFF_ERROR if calling_tool else CUT_OFF_ERROR
+    elif reason == "max_output_tokens" and calling_tool:
+        message = TOOL_CUT_OFF_ERROR
     elif reason == "content_filter":
         message = FILTERED_ERROR
     else:
@@ -290,10 +288,11 @@ class ResponsesClient(LLMClient):
                 completed = completed or etype == "response.completed"
                 if etype in {"response.completed", "response.failed", "response.incomplete"}:
                     usage_response = getattr(event, "response", None)
-                if (etype == "response.incomplete" and not content_buffer.strip() and not func_calls
+                if (etype == "response.incomplete" and not func_calls
                         and finish_reason(usage_response) == "max_output_tokens"):
-                    # Thinking used the whole limit: an empty reply, whose stop
-                    # reason tells the caller why (TASK-4311).
+                    # Stopped at its limit. The stop reason tells the caller
+                    # why it is cut off (TASK-4323) or empty (TASK-4311).
+                    completed = True
                     break
                 if etype in {"response.failed", "response.incomplete", "error"}:
                     # Never release accumulated tool calls from a failed response.

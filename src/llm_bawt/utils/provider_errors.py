@@ -45,6 +45,7 @@ class ProviderError(FailedModelReply):
 TIMED_OUT = "the provider didn't answer in time"
 UNREACHABLE = "the provider couldn't be reached"
 OVER_LIMIT = "the account is over its limit or out of credit"
+TOOL_CUT_OFF_ERROR = "the model ran out of room while asking for a tool, so that tool did not run"
 
 
 def status_reason(status: int, thing: str = "it") -> str:
