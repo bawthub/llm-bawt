@@ -29,6 +29,7 @@ TABLES = (*OWNED_TABLES, "system_gates", "gate_members", "gate_escalations", "op
 #: Never edit an existing line; a pinned ops image relies on it.
 FINGERPRINTS = {
     1: "35d5b233f4b9372ca31945fcad96fe8e1cef7f1f08ad0653c5be597c82ec9279",
+    2: "e9930caa6094eb4034a2e8bc22902b3d0c86164949ecadcbed50f68fac0787f2",
 }
 
 
