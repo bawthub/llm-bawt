@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 
-from llm_bawt.recall.contracts import COULD_NOT_CHECK
 from llm_bawt.retrieval.tool_calls import (
     ARG_READ_CHARS, DETAIL_BYTES, LIST_BYTES, CallRequest, ToolCallLookup,
 )
@@ -198,7 +197,8 @@ def test_full_and_truncated_hash(calls, payload):
     assert result["truncated"] and result["integrity"] == "unverified"
     assert len(result["text"]) <= 4000
     record = add(calls, result="complete", payload=payload, digest="0" * 64)
-    assert get(calls, id=record, include_result=True)["result"] == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "integrity_mismatch"}
+    assert get(calls, id=record, include_result=True)["result"] == {
+        "status": "unavailable", "reason": "integrity_mismatch"}
 
 
 def test_object_prefix_and_whole_integrity(calls, monkeypatch):
