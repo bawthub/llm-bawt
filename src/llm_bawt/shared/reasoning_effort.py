@@ -26,6 +26,7 @@ def chat_efforts(route: Mapping[str, Any]) -> tuple[str, ...]:
     the chat clients can send one in.
     """
     vendor = route.get("access_vendor")
+    # xAI chat bots always run on GrokClient, which speaks Responses whatever the route's protocol.
     if vendor in ("openrouter", "anthropic", "xai") or (
             vendor == "openai" and route.get("protocol") == "responses"):
         return _efforts(route) or ()
