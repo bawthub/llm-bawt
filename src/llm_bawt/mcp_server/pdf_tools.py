@@ -238,7 +238,7 @@ def _pdf_filename(row: dict[str, Any] | None, ref: str) -> str:
     access=Access.NOT_HISTORY,
     description=(
         "PDF in media (ma_ id or upload URL) to Markdown + figure images; returns URLs, plus "
-        "text with text_from=0. Cached per PDF."
+        "text with text_from=0."
     ),
 )
 async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES,
