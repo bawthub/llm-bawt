@@ -498,3 +498,86 @@ def test_open_breaks_alone_read_the_board_only_on_the_timer(chain):
     assert chain.checker.run_pass(recheck_breaks=False) == {"checks": 0} and not reads
     chain.checker.run_pass()
     assert reads
+
+
+# -- a finished card goes back to the bot that handed it over (TASK-4466) --------
+
+ANSWER = "1. A leather wallet, $40\n2. A bird feeder, $25"
+
+
+def _handed_over(chain, *, asked_by="user"):
+    """``lead`` gave ``owner`` the card, in a turn ``asked_by`` started; returns the handoff."""
+    from llm_bawt.message_authorship import AuthorReference
+
+    store = chain.checker.deliveries
+    turn = f"turn-delivery-{uuid.uuid4().hex}"
+    request, _ = store.enqueue(sender_bot_id="user", target_bot_id=chain.lead, message="find a present",
+                               payload={"user": "sam"}, author=AuthorReference(asked_by, "sam"))
+    chain.sql("UPDATE inter_bot_deliveries SET turn_id = :t, status = 'DELIVERED' WHERE id = :id",
+              t=turn, id=request.id)
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now() - interval '1 hour', now(), '/test', true, :b, 'sam', 'completed',"
+              " '', '')", id=turn, b=chain.lead)
+    args = {"title": "A present", "agent_bot_id": chain.owner}
+    chain.sql("INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, arguments_json, result_text,"
+              " iteration) VALUES (now(), :t, :b, :tool, :args, :result, 0)", t=turn, b=chain.lead,
+              tool="mcp__bawthub__tasks_create", args=json.dumps(args), result=f'{{"shortId":"{chain.short}"}}')
+    handoff, _ = store.enqueue(sender_bot_id=chain.lead, target_bot_id=chain.owner, message="yours now",
+                               payload={"user": "sam"}, author=AuthorReference("bot", chain.lead),
+                               task_id=chain.short, metadata={"card_event": "handoff"})
+    chain.sql("UPDATE inter_bot_deliveries SET status = 'DELIVERED' WHERE id = :id", id=handoff.id)
+    return handoff
+
+
+def _finish(chain, handoff, status="REVIEW"):
+    """The worker's turn ends with the card in ``status``; a completed card leaves the board."""
+    card = chain.card(status=status)
+    if status == "COMPLETED":
+        chain.board.clear()
+    chain.checker.fetch = lambda ref: card if ref == chain.short else None
+    turn = f"turn-{handoff.id}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', :r)"
+              " ON CONFLICT (id) DO NOTHING", id=turn, b=chain.owner, r=ANSWER)
+    chain.sql("INSERT INTO task_chain_checks (turn_id, bot_id, task_ref) VALUES (:t, :b, :r)"
+              " ON CONFLICT (turn_id) DO UPDATE SET processed_at = NULL", t=turn, b=chain.owner, r=chain.short)
+    chain.checker.run_pass()
+    return chain.sql("SELECT message, payload_json FROM inter_bot_deliveries WHERE target_bot_id = :b"
+                     " AND message_kind = 'TASK_HANDOFF_RESULT'", b=chain.lead).mappings().all()
+
+
+@pytest.mark.parametrize("status", ["REVIEW", "COMPLETED", "BLOCKED"])
+def test_a_finished_card_brings_its_answer_back_once(chain, status):
+    handoff = _handed_over(chain)
+    [notice] = _finish(chain, handoff, status)
+    assert _facts(notice) == {"task": chain.short, "title": "Sample card", "status": status,
+                              "done_by": chain.owner, "answer": ANSWER}
+    assert notice["payload_json"]["user"] == "sam"  # it runs in the conversation of whoever asked
+    assert len(_finish(chain, handoff, status)) == 1
+
+
+def test_an_unfinished_card_is_not_reported(chain):
+    assert _finish(chain, _handed_over(chain), "IN_PROGRESS") == []
+
+
+def test_work_no_person_asked_for_is_not_reported(chain):
+    assert _finish(chain, _handed_over(chain, asked_by="bot")) == []
+
+
+def test_a_worker_that_reported_back_itself_is_not_repeated(chain):
+    from llm_bawt.message_authorship import AuthorReference
+
+    handoff = _handed_over(chain)
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', :r)",
+              id=f"turn-{handoff.id}", b=chain.owner, r=ANSWER)
+    chain.checker.deliveries.enqueue(
+        sender_bot_id=chain.owner, target_bot_id=chain.lead, message=ANSWER, payload={"user": "sam"},
+        author=AuthorReference("bot", chain.owner), task_id=chain.short)
+    assert _finish(chain, handoff) == []
+
+
+@pytest.mark.parametrize("side", ["owner", "lead"])
+def test_a_protected_bot_on_either_side_stays_out_of_it(chain, side):
+    chain.protected.add(getattr(chain, side))
+    assert _finish(chain, _handed_over(chain)) == []

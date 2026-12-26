@@ -20,9 +20,11 @@ One pass, under a session advisory lock so only one app process runs it:
    WAITING on that kind of event, with one notice per card: a later event joins
    the notice still queued, and the dispatcher drops one whose card has moved on
    (:mod:`.event_notices`).
+5. A turn that finished a card another bot handed over for a person sends its
+   answer back to that bot (:mod:`.handoff_result`).
 
 Every notice is a durable system delivery with an idempotency key derived
-from the break or event row, so a crash mid-pass resends nothing. Each break,
+from the break, event or handoff row, so a crash mid-pass resends nothing. Each break,
 escalation, restore and event wake is also written to the card's activity.
 """
 from __future__ import annotations
@@ -47,8 +49,10 @@ from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
 from .event_notices import wake_owner
 from .evidence import ESCALATION_KIND, OWNER_KIND, gather
+from .handoff_result import report_back
 from .rules import card_key, card_refs, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT
+from .wakeup_staleness import fetch_task
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +151,7 @@ class ChainChecker:
                  board: Callable[[], list[dict]] = partial(board_rows, fresh=True),
                  activity: Callable[[str, str, dict], None] = post_activity,
                  block: Callable[[str, str], None] = block_card,
+                 fetch: Callable[[str], dict | None] = fetch_task,
                  protected: Callable[[str], bool] | None = None):
         self.engine = engine
         self.deliveries = deliveries
@@ -155,6 +160,7 @@ class ChainChecker:
         self.board = board
         self.activity = activity
         self.block = block
+        self.fetch = fetch
         self.protected = protected or self._protected
 
     # -- entry ---------------------------------------------------------------------
@@ -226,6 +232,12 @@ class ChainChecker:
                 judged[key] = "error"
         woken = [result for kind in dict.fromkeys(e["kind"] for e in events)
                  for result in self._fire_events([e for e in events if e["kind"] == kind], board)]
+        for turn in worked:
+            try:
+                report_back(self.deliveries, turn, by_ref, fetch=self.fetch,
+                            protected=self.protected, announce=self.on_enqueued)
+            except Exception:
+                logger.exception("reporting %s back to the bot that handed it over failed", turn.task_ref)
         if checks:
             with self.engine.begin() as conn:
                 conn.execute(text("UPDATE task_chain_checks SET processed_at = now()"

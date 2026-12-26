@@ -988,6 +988,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "to the seed. Target-bot overrides supported."
         )},
     ),
+    "tasks.handoff_result": PromptDefinition(
+        key="tasks.handoff_result",
+        title="Handed-Off Card Finished",
+        category="agent_execution",
+        metadata={"notes": (
+            "TASK-4466: prefix of the system delivery sent to the bot that assigned a card "
+            "to another bot because a person asked it to, once that bot finishes the card "
+            "without reporting back. JSON with the card and the finished answer is appended. "
+            "It must ask for the result itself in the assigner's own chat. Used verbatim; a "
+            "blank body falls back to the seed. Target-bot overrides supported."
+        )},
+    ),
     "ops.quiesce_request": PromptDefinition(
         key="ops.quiesce_request",
         title="Ops Quiesce Request (control steer)",

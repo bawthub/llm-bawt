@@ -10,3 +10,5 @@ OWNER_KEY = "tasks.chain_break_owner"
 ESCALATION_KEY = "tasks.chain_break_escalation"
 
 EVENT_KEY = "tasks.chain_event_wake"
+
+HANDOFF_RESULT_KEY = "tasks.handoff_result"
