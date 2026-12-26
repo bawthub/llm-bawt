@@ -22,6 +22,7 @@ from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.media import bot_portraits
 from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools
 from llm_bawt.mcp_server.task_images import ImageRefError
+from llm_bawt.prompts.synced_defaults import synced_body
 from llm_bawt.service.routes import profiles
 from llm_bawt.tools.parser import format_tool_result
 from llm_bawt.tools.tool_round import native_call, run_round
@@ -280,30 +281,88 @@ def test_only_removing_it_or_deleting_the_profile_takes_the_portrait(full_store_
 # --- the bot knowing about it ---------------------------------------------
 
 
-@pytest.mark.parametrize("portrait, provider", [(True, True), (False, True), (True, False)])
-def test_a_bot_that_can_make_pictures_is_told_whether_it_has_a_portrait(store, portrait, provider):
-    from llm_bawt.core.prompt_builder import PromptBuilder
+def _chat_bot(catalog, *, allowlist=None):
     from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition
 
-    if portrait:
-        store.save("pixel", picture())
-    catalog = [McpToolDefinition(n, n) for n in ("bots_list_available", *(["generate_image"] if provider else []))]
+    tools_listed = [McpToolDefinition(n, n) for n in catalog]
     bot = SimpleNamespace(
         search_client=None, news_client=None, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
         bot_id="pixel", config=None, _db_available=True, bot=SimpleNamespace(uses_tools=True), tool_format="native",
         _prompt_bot_type="chat", model_definition={},
-        bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
-        config_resolver=SimpleNamespace(resolve_body=lambda key, **k: SimpleNamespace(body=f"<{key}>", source="default")))
-    for name in ("_has_portrait", "_get_tool_definitions", "_offers_tool"):
+        bawthub_mcp=SimpleNamespace(cached_catalog=lambda: tools_listed, allowlist=allowlist),
+        config_resolver=SimpleNamespace(
+            resolve_body=lambda key, **k: SimpleNamespace(body=synced_body(key), source="default")))
+    for name in ("_has_portrait", "_get_tool_definitions", "_offers_tool", "_lacks_image_provider"):
         setattr(bot, name, getattr(BaseLLMBawt, name).__get__(bot))
+    return bot
+
+
+def _selfie_prompt(bot):
+    from llm_bawt.core.prompt_builder import PromptBuilder
+
     builder = PromptBuilder()
     BaseLLMBawt._sec_selfie_guidance(bot, builder, "hi")
+    return builder.build()
+
+
+PORTRAIT_LINK, KEY_LINK = "(/bots?bot=pixel)", "(/settings/models)"
+
+
+@pytest.mark.parametrize("portrait", [True, False])
+@pytest.mark.parametrize("provider", [True, False])
+def test_a_bot_knows_what_a_selfie_still_needs(store, monkeypatch, portrait, provider):
+    monkeypatch.setattr("llm_bawt.media.availability.provider_configured", lambda name: provider)
+    if portrait:
+        store.save("pixel", picture())
+    bot = _chat_bot(["bots_list_available", *(["generate_image"] if provider else [])])
+    prompt = _selfie_prompt(bot)
+    assert ("use_my_portrait=true" in prompt) == (portrait and provider)
+    assert (PORTRAIT_LINK in prompt) == (not portrait)
+    assert (KEY_LINK in prompt) == (not provider)
     names = [t.name for t in bot._get_tool_definitions()]
-    prompt = builder.build()
-    assert ("<chat.selfie_guidance>" in prompt) == ("generate_image" in names) == (portrait and provider)
-    assert ("<chat.no_portrait_guidance>" in prompt) == (provider and not portrait)
+    assert ("generate_image" in names) == (portrait and provider)
     # Without a portrait the tool is still there to be searched for.
     assert ("generate_image" in bot.advertised_tools["tool_search_lists"]) == (provider and not portrait)
+
+
+@pytest.mark.parametrize("change", [
+    {"allowlist": frozenset({"bots_list_available"})},  # not a tool this bot may have
+    {"tool_format": "none"},
+    {"provider": True},  # connected, but the server doesn't offer it to this bot
+])
+def test_a_bot_that_could_never_send_one_promises_nothing(store, monkeypatch, change):
+    monkeypatch.setattr("llm_bawt.media.availability.provider_configured", lambda name: "provider" in change)
+    bot = _chat_bot(["bots_list_available"], allowlist=change.get("allowlist"))
+    bot.tool_format = change.get("tool_format", "native")
+    assert _selfie_prompt(bot) == ""
+
+
+def test_a_key_change_lists_the_tools_again_at_once(monkeypatch):
+    from llm_bawt.integrations.bawthub_mcp import client as mcp_client
+    from llm_bawt.providers.xai import XaiAdapter
+
+    offered = ["bots_list_available"]
+
+    async def listed(self, headers):
+        return [SimpleNamespace(name=n, description="", annotations=None) for n in offered]
+
+    monkeypatch.setattr(mcp_client.BawtHubMcpClient, "_list_async", listed)
+    client = mcp_client.BawtHubMcpClient(None)
+    names = lambda: [t.name for t in client.catalog("turn")]
+    assert names() == ["bots_list_available"]
+    offered.append("generate_image")
+    assert names() == ["bots_list_available"]  # cached
+
+    adapter = XaiAdapter.__new__(XaiAdapter)
+    saved = []
+    adapter.store = SimpleNamespace(load=lambda _id: saved[-1] if saved else None, save=saved.append,
+                                    delete=lambda _id: bool(saved))
+    monkeypatch.setattr(adapter, "_probe_with_metadata", lambda key: ("Sam", None, {}), raising=False)
+    assert adapter.set_api_key("sample").ok
+    assert "generate_image" in names()
+    offered.remove("generate_image")
+    adapter.disconnect()
+    assert "generate_image" not in names()
 
 
 # --- the same picture stored twice ----------------------------------------

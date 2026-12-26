@@ -60,14 +60,23 @@ class ApiKeyAdapter(ProviderAdapter):
 
     def disconnect(self) -> bool:
         if not self.keeps_disconnected_record:
-            return super().disconnect()
-        record = self.store.load(self.id)
-        if record is None or record.status == STATUS_DISCONNECTED:
-            return False
-        self.store.save(ConnectionRecord(
-            provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_API_KEY,
-        ))
-        return True
+            removed = super().disconnect()
+        else:
+            record = self.store.load(self.id)
+            removed = record is not None and record.status != STATUS_DISCONNECTED
+            if removed:
+                self.store.save(ConnectionRecord(
+                    provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_API_KEY,
+                ))
+        self._relist_tools()
+        return removed
+
+    @staticmethod
+    def _relist_tools() -> None:
+        """Tools that need this key appear or go on each bot's next turn (TASK-4501)."""
+        from ..integrations.bawthub_mcp.client import forget_catalogs  # noqa: PLC0415 — keep adapter imports light
+
+        forget_catalogs()
 
     def health(self) -> dict:
         if not self.keeps_disconnected_record:
@@ -121,6 +130,7 @@ class ApiKeyAdapter(ProviderAdapter):
             connected_at=prior.connected_at if same_key else None,
         )
         self.store.save(record)
+        self._relist_tools()
         logger.info("%s API key connected (account=%s)", self.label, account)
         return ValidateResult(ok=True, account=account)
 

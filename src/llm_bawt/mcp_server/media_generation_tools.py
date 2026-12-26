@@ -191,7 +191,7 @@ async def generate_image(
         portrait = await asyncio.to_thread(portrait_store().get, bot_id)
         if portrait is None:
             return [{"error": "You have no portrait yet, so you can't make a picture of yourself. "
-                              "The user can add one under Portrait on your profile page."}]
+                              f"The user can add one under Portrait on your profile page (/bots?bot={bot_id})."}]
         source_image = portrait.data_url()
     elif reference_asset_id:
         try:

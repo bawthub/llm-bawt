@@ -39,6 +39,19 @@ CALL_CONTEXT_BACKEND = "llm-bawt-chat"
 
 DEFAULT_MCP_BASE_URL = "http://127.0.0.1:8001"
 CATALOG_TTL_SECONDS = 300.0
+_forgotten_at = 0.0
+
+
+def forget_catalogs() -> None:
+    """Make every client list its tools again on its next turn.
+
+    A saved or removed provider key adds or removes the tools that need it
+    (``SETUP_GATED_TOOLS``), and the user tries them right away (TASK-4501).
+    """
+    global _forgotten_at
+    _forgotten_at = time.monotonic()
+
+
 # Tools that wait on something slow for longer than the default call timeout
 # (TASK-3837). Each limit is a little over the tool's own, so the tool's answer,
 # or its own error, arrives before the call is given up (TASK-4124).
@@ -361,7 +374,7 @@ class BawtHubMcpClient:
     def _load_catalog(self, capability: str | None) -> list[McpToolDefinition]:
         headers = self._headers(capability)  # identity first, even on a warm cache
         now = time.monotonic()
-        if self._catalog and now - self._catalog_at < CATALOG_TTL_SECONDS:
+        if self._catalog and self._catalog_at > _forgotten_at and now - self._catalog_at < CATALOG_TTL_SECONDS:
             return self._catalog
         try:
             raw = run_bounded(self._list_async(headers), self._timeout)

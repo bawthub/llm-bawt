@@ -838,6 +838,20 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             return True
         return or_search and name in self.advertised_tools["tool_search_lists"]
 
+    def _lacks_image_provider(self) -> bool:
+        """Whether a missing provider key is all that keeps ``generate_image`` from this bot (TASK-4501)."""
+        mcp = getattr(self, "bawthub_mcp", None)
+        if (mcp is None or not (mcp.allowlist is None or "generate_image" in mcp.allowlist)
+                or not uses_tool_loop(self, is_agent_backend=self._prompt_bot_type == "agent")):
+            return False
+        try:
+            from ..media.availability import configured_providers
+
+            return not configured_providers("image")
+        except Exception as e:  # noqa: BLE001 - never fail a turn over this
+            logger.warning("Image provider check failed for bot %s: %s", self.bot_id, e)
+            return False
+
     def _has_portrait(self) -> bool:
         """Whether this bot has a portrait to make selfies from (TASK-4121)."""
         if not self._db_available:

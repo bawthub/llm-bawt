@@ -297,26 +297,38 @@ class PromptSectionsMixin:
             )
 
     def _sec_selfie_guidance(self, builder: PromptBuilder, prompt: str) -> None:
-        """Whether the bot can send selfies (TASK-4121).
+        """Whether the bot can send selfies (TASK-4121), and if not, what is missing.
 
-        ``chat.selfie_guidance`` for a bot with a portrait, else
-        ``chat.no_portrait_guidance``: told nothing, a bot makes up a face and
-        calls it its own. Neither without a connected image provider, which
-        leaves ``generate_image`` out of the bot's tools.
+        ``chat.selfie_guidance`` when it can. Otherwise a prompt for each thing
+        the user has to add (TASK-4501): told nothing, a bot makes up a face,
+        or says it can never have one. Nothing for a bot that couldn't use
+        ``generate_image`` with both in place.
         """
         portrait = self._has_portrait()
-        if not self._offers_tool("generate_image", or_search=not portrait):
+        if self._offers_tool("generate_image", or_search=not portrait):
+            keys = ["chat.selfie_guidance"] if portrait else ["chat.no_portrait_guidance"]
+        elif self._lacks_image_provider():
+            keys = ["chat.no_image_provider_guidance", *([] if portrait else ["chat.no_portrait_guidance"])]
+        else:
             return
-        resolved = self.config_resolver.resolve_body(
-            "chat.selfie_guidance" if portrait else "chat.no_portrait_guidance",
-            scope_type="bot", scope_id=self.bot_id,
-        )
-        if resolved and resolved.body and resolved.body.strip():
+        parts: list[str] = []
+        sources: list[str] = []
+        for key in keys:
+            resolved = self.config_resolver.resolve_body(key, scope_type="bot", scope_id=self.bot_id)
+            if not (resolved and resolved.body and resolved.body.strip()):
+                continue
+            try:
+                parts.append(render_template(resolved.body.strip(), {"bot_slug": self.bot_id}))
+            except KeyError:
+                logger.warning("%s has an unknown placeholder; skipped", key)
+                continue
+            sources.append(f"{key}:{resolved.source}")
+        if parts:
             builder.add_section(
                 "selfie_guidance",
-                resolved.body,
+                "\n\n".join(parts),
                 position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                metadata={"source": f"registry:{resolved.source}",
+                metadata={"source": f"registry:{', '.join(sources)}",
                           "gate": "has a portrait" if portrait else "has no portrait"},
             )
 
