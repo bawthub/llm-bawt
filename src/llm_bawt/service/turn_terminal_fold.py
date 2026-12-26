@@ -14,6 +14,9 @@ from agent_bridge.abort_contract import abort_cause_of
 from agent_bridge.events import AgentEvent, AgentEventKind as Kind
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
 
+from ..clients.usage_hook import is_length_stop
+from ..tools.cut_off_note import cut_off_ending
+
 
 @dataclass(frozen=True)
 class ReplayContent:
@@ -130,8 +133,11 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
             for ref in event.attachments or ():
                 if isinstance(ref, dict) and ref.get("asset_id"):
                     attachments[str(ref["asset_id"])] = deepcopy(ref)
+    text = _live_text(replay.events, aggregate.text)
+    if is_length_stop((aggregate.raw or {}).get("finish_reason")):
+        text += cut_off_ending(text)  # as the live stream ends it
     return ReplayContent(
-        response_text=_live_text(replay.events, aggregate.text), reasoning="".join(reasoning),
+        response_text=text, reasoning="".join(reasoning),
         tools=tuple(tools.values()), token_usage=token_usage,
         attachments=tuple(attachments.values()), assistant_done=assistant_done,
         cancelled=cancelled, abort_cause=abort_cause_of(aggregate.raw) if cancelled else None,

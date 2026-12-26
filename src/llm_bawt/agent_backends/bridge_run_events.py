@@ -92,6 +92,7 @@ class RunEventTranslator:
         self.tool_calls: list[AgentToolCall] = []
         self.token_usage: dict[str, Any] = {}
         self.upstream_model = ""
+        self.finish_reason: str | None = None  # why the model stopped, when the bridge says
         self.terminal_seen = False  # the run finished on its own (TASK-1286 detach)
         # A bridge ERROR. Raised by the reader only after the run is drained,
         # so tool/file events queued before it still persist.
@@ -143,6 +144,7 @@ class RunEventTranslator:
 
     def _assistant_done(self, event) -> list[StreamItem]:
         items: list[StreamItem] = []
+        self.finish_reason = event_meta(event).get("finish_reason")
         if event_meta(event).get("end_reason") == "aborted":
             # TASK-1231B: carry the bridge's machine cause (host_shutdown) to
             # the turn row; None otherwise.

@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from llm_bawt.clients.base import LLMClient
+from llm_bawt.clients.usage_hook import last_finish_reason
 from llm_bawt.models.message import Message
 from llm_bawt.utils.config import Config
 
@@ -244,8 +245,11 @@ class VLLMClient(LLMClient):
             engine.output_processor.request_states[request_id].output_kind = RequestOutputKind.DELTA
             while engine.has_unfinished_requests():
                 for output in engine.step():
-                    if output.outputs[0].text:
-                        yield output.outputs[0].text
+                    piece = output.outputs[0]
+                    if piece.finish_reason:
+                        last_finish_reason.set(piece.finish_reason)
+                    if piece.text:
+                        yield piece.text
             done = True
         finally:
             if not done:

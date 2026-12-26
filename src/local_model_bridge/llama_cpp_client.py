@@ -3,6 +3,7 @@ import os
 from typing import List, Dict, Any, Iterator
 
 from llm_bawt.clients.base import LLMClient
+from llm_bawt.clients.usage_hook import last_finish_reason
 from llm_bawt.utils.config import Config # Keep for type hinting
 from llm_bawt.models.message import Message
 
@@ -187,8 +188,10 @@ class LlamaCppClient(LLMClient):
         """Extracts content delta from llama.cpp stream chunks."""
         try:
             for chunk in stream:
-                delta = chunk.get('choices', [{}])[0].get('delta', {})
-                content = delta.get('content')
+                choice = chunk.get('choices', [{}])[0]
+                if choice.get('finish_reason'):
+                    last_finish_reason.set(choice['finish_reason'])
+                content = choice.get('delta', {}).get('content')
                 if content:
                     yield content
         except Exception as e:

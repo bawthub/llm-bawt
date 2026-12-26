@@ -2,8 +2,9 @@
 
 Such a reply is finished, not failed: its text stays and this note follows it.
 The note is ordinary reply text, so the live chat, the saved message and a bot
-reading the reply all get the same words. Every directly connected model goes
-through here; its client only reports why the reply stopped.
+reading the reply all get the same words. Every reply goes through here; the
+client, or the local model bridge, only reports why it stopped. The coding agents
+report nothing, so they get no note.
 """
 
 from __future__ import annotations
@@ -39,6 +40,15 @@ def _open_fence(text: str) -> str | None:
     return marker
 
 
+def cut_off_ending(text: str) -> str:
+    """What follows ``text`` when it stopped at the limit; empty when it says nothing."""
+    if is_blank(text):
+        return ""
+    # Inside an open code block the note would read as code.
+    fence = _open_fence(text)
+    return f"\n{fence}\n\n{CUT_OFF_NOTE}" if fence else f"\n\n{CUT_OFF_NOTE}"
+
+
 def with_cut_off_note(stream: Iterable[Any]) -> Iterator[Any]:
     """``stream``, then the note if its last reply has text and stopped at its limit."""
     last_finish_reason.set(None)
@@ -54,8 +64,5 @@ def with_cut_off_note(stream: Iterable[Any]) -> Iterator[Any]:
         if close is not None:
             close()
     # The tool-limit reply is ours and complete, whatever the model's last call did.
-    if is_blank(text) or last == TOOL_LIMIT_REPLY or not ran_out_of_room():
-        return
-    # Inside an open code block the note would read as code.
-    fence = _open_fence(text)
-    yield f"\n{fence}\n\n{CUT_OFF_NOTE}" if fence else f"\n\n{CUT_OFF_NOTE}"
+    if last != TOOL_LIMIT_REPLY and ran_out_of_room() and (note := cut_off_ending(text)):
+        yield note

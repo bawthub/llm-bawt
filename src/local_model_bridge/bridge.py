@@ -28,6 +28,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.session_queue import SessionQueue
 
+from llm_bawt.clients.usage_hook import last_finish_reason
 from llm_bawt.models.message import Message
 from llm_bawt.utils.config import Config
 
@@ -284,8 +285,12 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                 chunk_queue: asyncio.Queue = asyncio.Queue()
                 _SENTINEL = object()
 
+                finish_reason: str | None = None
+
                 def _produce() -> None:
+                    nonlocal finish_reason
                     stream = None
+                    last_finish_reason.set(None)  # this thread serves every send
                     try:
                         # Check the stop flag before every advance, so a stop
                         # set earlier never pulls (or starts) another token.
@@ -309,6 +314,7 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                                 close()
                             except Exception:  # noqa: BLE001
                                 logger.debug("stream close failed", exc_info=True)
+                        finish_reason = last_finish_reason.get()
                         loop.call_soon_threadsafe(chunk_queue.put_nowait, _SENTINEL)
 
                 worker = loop.run_in_executor(self._executor, carry_log_context(_produce))
@@ -367,6 +373,8 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                         kind=AgentEventKind.ASSISTANT_DONE,
                         text=full_text,
                         model=model_alias,
+                        # The app ends a reply cut off at its limit with a note.
+                        extra_raw={"finish_reason": finish_reason} if finish_reason else None,
                     )
                 if aborted:
                     logger.info(

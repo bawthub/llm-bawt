@@ -457,7 +457,8 @@ class AgentBridgeBackend(AgentBackend):
                 duration_ms=int(duration_ms),
                 tool_calls=translator.tool_calls,
                 usage=dict(translator.token_usage),
-                raw={"request_id": request_id, "termination_reason": termination_reason},
+                raw={"request_id": request_id, "termination_reason": termination_reason,
+                     "finish_reason": translator.finish_reason},
             )
 
     async def _read_run(self, redis_url: str, run: _BridgeRun) -> None:

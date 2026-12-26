@@ -35,9 +35,14 @@ _LENGTH_STOPS = frozenset({
 })
 
 
+def is_length_stop(reason: str | None) -> bool:
+    """True when ``reason`` is a provider's word for a token limit."""
+    return reason in _LENGTH_STOPS
+
+
 def ran_out_of_room() -> bool:
     """True when the last reply in this context was cut off at a token limit."""
-    return last_finish_reason.get() in _LENGTH_STOPS
+    return is_length_stop(last_finish_reason.get())
 
 
 def report_usage(client: Any, response: Any, *, stopped: str | None = None) -> None:

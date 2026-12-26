@@ -405,8 +405,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         on_empty=progress.note_empty_reply,
                         turn_id=turn_log_id,
                     )
-            if not is_agent_backend:
-                stream_iter = with_cut_off_note(stream_iter)
+            stream_iter = with_cut_off_note(stream_iter)
 
             # Wrap stream to publish tool events directly to Redis
             # from this thread (survives SSE generator cancellation).

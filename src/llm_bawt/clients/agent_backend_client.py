@@ -19,6 +19,7 @@ from typing import Any, Iterator, List
 from ..utils.config import Config
 from ..models.message import Message
 from .base import LLMClient
+from .usage_hook import last_finish_reason
 
 logger = logging.getLogger(__name__)
 
@@ -318,8 +319,11 @@ class AgentBackendClient(LLMClient):
                 # Interrupted/error streams still finalize a structured backend
                 # result with usage-so-far. Preserve it even when iteration raises
                 # before the normal post-loop assignment (TASK-304).
+                result = None
                 if hasattr(self._backend, "get_last_stream_result"):
-                    self.last_result = self._backend.get_last_stream_result()
+                    self.last_result = result = self._backend.get_last_stream_result()
+                # Always set, so a utility call made during the turn can't answer for it.
+                last_finish_reason.set((getattr(result, "raw", None) or {}).get("finish_reason"))
             return
 
         response = self.query(messages, plaintext_output=True, **kwargs)
