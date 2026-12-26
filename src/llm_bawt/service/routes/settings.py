@@ -80,6 +80,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 RETIRED_BALANCE_SETTINGS = frozenset({"anthropic_api_monthly_budget_usd", "anthropic_api_balance_anchor"})
+#: The install's rows a signed-in person's own screens read. The rest are BawtHub's
+#: bookkeeping, some with the owner's name or email, and only an admin's to see.
+SHARED_GLOBAL_KEYS = frozenset(SETTING_DEFINITIONS) | {
+    "agent.dispatch_url_override", "bawthub.production_url", "inactive_usage_providers",
+}
 
 
 def _optional_default_bot(service) -> str | None:
@@ -728,6 +733,7 @@ async def _publish_runtime_switch_threads(
 def list_runtime_settings(
     scope_type: str = Query("bot", description="global or bot"),
     scope_id: str | None = Query(None, description="bot slug for bot scope"),
+    limited: LimitedTo = None,
 ):
     """List runtime settings for a scope."""
     service = get_service()
@@ -739,7 +745,7 @@ def list_runtime_settings(
     items = [
         RuntimeSettingItem(key=k, value=v)
         for k, v in sorted(data.items())
-        if not is_credential_setting_key(k)
+        if not is_credential_setting_key(k) and (limited is None or st != "global" or k in SHARED_GLOBAL_KEYS)
     ]
     return RuntimeSettingsResponse(scope_type=st, scope_id=sid, settings=items)
 
@@ -778,6 +784,7 @@ def list_all_runtime_settings(
         conditions.append(or_(RuntimeSetting.scope_type != "user",
                               RuntimeSetting.scope_id == limited.strip().lower()))
         conditions.append(or_(RuntimeSetting.scope_type != "bot", RuntimeSetting.scope_id.in_(bots.only)))
+        conditions.append(or_(RuntimeSetting.scope_type != "global", RuntimeSetting.key.in_(SHARED_GLOBAL_KEYS)))
     if normalized_scope_type:
         conditions.append(RuntimeSetting.scope_type == normalized_scope_type)
     if normalized_scope_id:

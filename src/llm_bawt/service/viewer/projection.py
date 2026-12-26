@@ -63,6 +63,12 @@ def _project(value: Any, bots: BotView, held_by: str) -> Any:
         return value
     of_person = any(value.get(kind) in ("user", "global") for kind in KIND_KEYS)
     account = "provider" in value and "limits" in value
+    if isinstance(value.get("key"), str) and "value" in value:
+        # A setting's row: its value is what ``key`` names.
+        shown = _project({value["key"]: value["value"]}, bots, "")
+        if shown is HIDDEN:
+            return HIDDEN
+        value = {**value, "value": shown[value["key"]]}
     out: dict[str, Any] = {}
     for key, item in value.items():
         owner = bool(BOT_KEY.search(key)) or (key in PARTY_KEYS and not of_person)

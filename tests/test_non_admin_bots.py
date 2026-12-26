@@ -17,11 +17,13 @@ from fastapi.testclient import TestClient
 
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
-from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, prompts, turn_logs
+from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, prompts, settings, turn_logs
 from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
 from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
 from llm_bawt.service.viewer import bots as viewer_bots
 from llm_bawt.service.viewer.projection import HIDDEN, ViewerProjectionMiddleware, for_viewer
+from tests.service_stub import ServiceStub
+from tests.support.stores import settings_store
 from tests.test_non_admin_replies import CALLERS, TAGS, everyone
 
 MEMBER = CALLERS["member"]
@@ -201,6 +203,10 @@ def test_a_private_bots_record_is_hidden(record):
     ({"id": "p1", "default_bot": "secretive"}, {"id": "p1", "default_bot": None}),
     ({"houses": [{"id": "h1", "tenants": ["helper"], "hidden_tenants": 1}]},
      {"houses": [{"id": "h1", "tenants": ["helper"], "hidden_tenants": 0}]}),
+    ({"settings": [{"key": "default_bot", "value": "secretive"}, {"key": "default_bot", "value": "helper"}]},
+     {"settings": [{"key": "default_bot", "value": None}, {"key": "default_bot", "value": "helper"}]}),
+    ({"settings": [{"key": "bot_ids", "value": ["secretive", "helper"]}, {"key": "theme", "value": "secretive"}]},
+     {"settings": [{"key": "bot_ids", "value": ["helper"]}, {"key": "theme", "value": "secretive"}]}),
     ({"id": "t1", "agentBotId": "secretive"}, {"id": "t1", "agentBotId": None}),
     ({"id": "r1", "requesterBotId": "secretive"}, {"id": "r1", "requesterBotId": None}),
 ])
@@ -216,6 +222,25 @@ def test_only_the_private_bot_goes(value, shown):
 ])
 def test_everything_else_is_untouched(value):
     assert seen(value) == value
+
+
+@everyone
+@pytest.mark.parametrize("path", ["/v1/settings?scope_type=global", "/v1/settings/all"])
+def test_settings_leave_out_a_private_default_bot_and_the_installs_own_rows(monkeypatch, caller, path):
+    store = settings_store()
+    store.set_value("global", "*", "default_bot", "secretive")
+    store.set_value("global", "*", "temperature", 0.5)
+    store.set_value("global", "*", "bookkeeping", {"allowed_email": "owner@example.com"})
+    monkeypatch.setattr(settings, "get_service", lambda: ServiceStub(config=None, _default_bot="secretive"))
+    monkeypatch.setattr(settings, "get_runtime_settings_store", lambda _config: store)
+    reply = client(settings.router).get(path, headers=CALLERS[caller]).json()
+    shown = {row["key"]: row["value"] for row in reply["settings"]}
+    if caller == "member":
+        assert shown == {"default_bot": None, "temperature": 0.5}
+    else:
+        assert shown == {"default_bot": "secretive", "temperature": 0.5,
+                         "bookkeeping": {"allowed_email": "owner@example.com"}}
+    assert reply.get("total_count", len(shown)) == len(shown)
 
 
 def test_a_turns_copy_of_the_instructions_is_withheld():
