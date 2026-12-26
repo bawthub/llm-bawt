@@ -174,7 +174,7 @@ def test_health_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPatch, bo
 def test_health_changed_carries_the_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
     subscriber = _subscriber()
     health = {"status": "ok", "checkedAt": "2026-01-01T00:00:00Z", "summary": {"ok": 1, "degraded": 0, "down": 0}, "checks": []}
-    body = {"_type": "health_changed", "status": "ok", "health": health}
+    body = {"_type": "health_changed", "status": "ok", "health": health, "non_admin_health": {**health, "checks": [{}]}}
     assert _client(monkeypatch, subscriber).post(HEALTH_URL, json=body).status_code == 202
     subscriber.publish_global_config_event.assert_awaited_once_with(body)
 

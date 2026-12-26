@@ -153,7 +153,8 @@ class HealthChangedEvent(BaseModel):
     TASK-3210: ``health`` carries the whole verdict BawtHub's
     ``/api/system/health`` returns, so open UIs write it into their cache
     instead of refetching. BawtHub owns and validates its shape; this relay
-    only bounds its size.
+    only bounds its size. ``non_admin_health`` is the same verdict as a
+    non-admin may read it; each window is sent one of the two, as ``health``.
     """
 
     model_config = _CLOSED
@@ -161,8 +162,9 @@ class HealthChangedEvent(BaseModel):
     type: Literal["health_changed"] = Field(alias="_type")
     status: Literal["ok", "degraded", "down"]
     health: dict | None = None
+    non_admin_health: dict | None = None
 
-    @field_validator("health")
+    @field_validator("health", "non_admin_health")
     @classmethod
     def _bounded(cls, value: dict | None) -> dict | None:
         return _bounded_snapshot(value, "health")
@@ -171,7 +173,23 @@ class HealthChangedEvent(BaseModel):
         event: dict = {"_type": "health_changed", "status": self.status}
         if self.health is not None:
             event["health"] = self.health
+        if self.non_admin_health is not None:
+            event["non_admin_health"] = self.non_admin_health
         return event
+
+
+def health_for_viewer(event: dict, *, admin: bool) -> dict:
+    """One window's ``health_changed``: the verdict its viewer may read, as ``health``.
+
+    An event without a non-admin copy reaches a non-admin as the status alone,
+    and the window then reads its own copy from BawtHub.
+    """
+    sent = {key: value for key, value in event.items() if key != "non_admin_health"}
+    if admin:
+        return sent
+    sent.pop("health", None)
+    limited = event.get("non_admin_health")
+    return sent if limited is None else {**sent, "health": limited}
 
 
 @router.post("/v1/events/health-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])

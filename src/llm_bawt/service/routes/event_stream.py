@@ -21,6 +21,8 @@ from ...media.assets import LIBRARY_EVENT, shown_to
 from ..dependencies import get_service
 from ..http_errors import safe_error_text
 from ..logging import get_service_logger
+from .service_auth import LimitedTo
+from .task_events import health_for_viewer
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -108,6 +110,7 @@ async def event_stream(
     rows: bool = Query(False, description="Also read user_id's row events; BawtHub sets this only for a bound user (TASK-3183)"),
     lite: bool = Query(False, description="Lite mode: drop transcript frames of bots not in lite_focus (TASK-3497)"),
     lite_focus: List[str] = Query(None, description="Bots this window shows in lite mode (repeatable)"),
+    limited: LimitedTo = None,
 ):
     """Expose agent events as SSE via the Redis subscriber.
 
@@ -148,6 +151,8 @@ async def event_stream(
             _accept_since(since) if user_id else None,
             include_user_rows=rows and bool(user_id),
             lite_focus=[b for b in (lite_focus or []) if b in bot_id] if lite and user_id else None,
+            # A window that named no user can't be told from a non-admin's.
+            admin_health=limited is None and bool(user_id),
         ),
         media_type="text/event-stream",
         headers={
@@ -196,6 +201,7 @@ async def _unified_event_stream(
     *,
     include_user_rows: bool = False,
     lite_focus: list[str] | None = None,
+    admin_health: bool = False,
 ):
     """Resumable event stream for one UI window, over one or more bots.
 
@@ -287,6 +293,8 @@ async def _unified_event_stream(
             if event_data is not None:
                 if event_data.get("_type") == LIBRARY_EVENT and not shown_to(event_data["item"], user_id):
                     continue  # another person's file, or a config-only window that named no user
+                if event_data.get("_type") == "health_changed":
+                    event_data = health_for_viewer(event_data, admin=admin_health)
                 if event_data.get("_type") == "system_event":
                     # Redis can replay an event after its bot became private.
                     # Re-read the committed projection off-loop and fail closed.

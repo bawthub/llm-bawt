@@ -21,7 +21,7 @@ from llm_bawt.integrations.connections import IntegrationConnections, Integratio
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.providers import crypto
 from llm_bawt.providers.base import ConnectionRecord
-from llm_bawt.service.routes import integrations, jobs, message_routing, nextcloud_setup, providers
+from llm_bawt.service.routes import event_stream, integrations, jobs, message_routing, nextcloud_setup, providers
 from llm_bawt.service.routes.service_auth import WEB_ADMIN_HEADER, WEB_USER_HEADER
 from llm_bawt.service.scheduler import JobRun, JobStatus, JobType, ScheduledJob
 from tests.support.stores import settings_store
@@ -255,3 +255,48 @@ def test_what_is_behind_a_connection_is_an_admins(connected, caller, path):
     if caller == "member":
         assert reply.json()["detail"]["code"] == "admin_required"
         assert "alice" not in reply.text.lower()
+
+
+# ── Live health ──
+
+HEALTH_EVENT = {"_type": "health_changed", "status": "ok",
+                "health": {"reason": "Offline: http://gpu.example:11434"}, "non_admin_health": {"reason": "Offline"}}
+
+
+def health_frames(monkeypatch, events: list[dict], query: str, caller: str) -> list[dict]:
+    class Reader:
+        async def claim(self, *_args, **_kwargs) -> None: ...
+
+        async def events(self, **_kwargs):
+            for event in events:
+                yield dict(event)
+
+    class Subscriber:
+        def __init__(self, _url: str) -> None: ...
+        async def connect(self) -> None: ...
+        async def close(self) -> None: ...
+
+        def ui_stream(self, *_args, **_kwargs) -> Reader:
+            return Reader()
+
+    monkeypatch.setattr(event_stream, "RedisSubscriber", Subscriber)
+    monkeypatch.setattr(event_stream, "get_service", lambda: SimpleNamespace(
+        _redis_subscriber=SimpleNamespace(_redis_url="redis://unused")))
+    text = client(event_stream.router).get(f"/v1/ws?consumer_id=w&{query}", headers=CALLERS[caller]).text
+    frames = [json.loads(chunk.split("data: ", 1)[1]) for chunk in text.split("\n\n") if chunk.startswith("event: event")]
+    assert not any("non_admin_health" in frame for frame in frames)
+    return frames
+
+
+@everyone
+def test_a_live_health_change_carries_the_verdict_its_viewer_may_read(monkeypatch, caller):
+    [frame] = health_frames(monkeypatch, [HEALTH_EVENT], "user_id=bob", caller)
+    assert frame["health"] == HEALTH_EVENT["non_admin_health" if caller == "member" else "health"]
+
+
+def test_live_health_without_a_non_admin_copy_or_a_named_user_stays_limited(monkeypatch):
+    old = {key: value for key, value in HEALTH_EVENT.items() if key != "non_admin_health"}
+    [frame] = health_frames(monkeypatch, [old], "user_id=bob", "member")
+    assert frame["status"] == "ok" and "health" not in frame
+    [frame] = health_frames(monkeypatch, [HEALTH_EVENT], "config_only=true", "bot")
+    assert frame["health"] == HEALTH_EVENT["non_admin_health"]
