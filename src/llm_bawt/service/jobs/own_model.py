@@ -24,6 +24,13 @@ def model_ref(service: Any, bot: Any) -> str:
     return bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
 
 
+def has_model(service: Any, bot: Any) -> bool:
+    try:
+        return bool(model_ref(service, bot))
+    except ValueError:
+        return False
+
+
 def can_ask(service: Any, bot: Any) -> bool:
     """Whether the bot's model can be called alone. No model, or one on a
     subscription sign-in, is an ordinary bot that goes without, not a failure."""

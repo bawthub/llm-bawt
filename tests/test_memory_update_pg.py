@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bots import BotManager
 from llm_bawt.core.prompt_builder import PromptBuilder
@@ -23,8 +24,10 @@ from llm_bawt.memory import memory_update as updates
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service import background_clients
 from llm_bawt.service.jobs import memory_update as job
+from llm_bawt.service.jobs.own_model import CannotAsk
 from llm_bawt.service.routes import companion_memory as routes
 from llm_bawt.task_turn_context import TaskTurnContextError
+from llm_bawt.utils.provider_errors import ProviderError
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_dreams_pg import Chat
 from tests.setting_doubles import settings_reader
@@ -379,6 +382,30 @@ def test_a_reply_cut_short_is_not_a_quiet_day():
         with pytest.raises(updates.UpdateFailed):
             updates.parse(raw)
     assert updates.parse('```json\n{"add": [], "revise": [], "drop": []}\n```') == NOTHING
+
+
+@pytest.mark.parametrize("error, told", [
+    (ProviderError("secret words", status_code=401), "the provider refused the API key (error 401)"),
+    (ProviderError("secret words", status_code=404), "the provider doesn't offer this model to this API key (error 404)"),
+    (TimeoutError("secret words"), "the provider didn't answer in time"),
+    (RuntimeError("secret words"), "it stopped partway"),
+    (OperationalError("SELECT", {"said": "HTTP 401 secret words"}, Exception()), "it stopped partway"),
+    (CannotAsk("own-model can't be called"), "its model couldn't be started, so check that its provider is connected"),
+])
+def test_the_page_says_why_an_update_failed_in_plain_words(chat, error, told):
+    chat.tell("10 12:00")
+    chat.night("11 03:00", error)
+    assert chat.status()["problem"]["detail"] == told
+
+
+def test_a_bot_with_no_model_is_not_told_its_sign_in_is_the_problem(chat, monkeypatch):
+    monkeypatch.setattr(background_clients, "has_background_client", lambda *_: False)
+    assert "subscription sign-in" in chat.status()["cannot_update_reason"]
+
+    def none(*_):
+        raise ValueError("no model")
+    monkeypatch.setattr(chat.service, "_resolve_request_model", none)
+    assert "has no model yet" in chat.status()["cannot_update_reason"]
 
 
 def test_two_failing_nights_ring_and_a_good_one_clears_it(chat):

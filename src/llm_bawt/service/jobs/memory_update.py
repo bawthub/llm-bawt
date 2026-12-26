@@ -22,7 +22,7 @@ from ...memory import companion_memories as memories
 from ...memory import memory_pauses
 from ...memory import memory_update as updates
 from ...user_time_zone import user_time_zone
-from .own_model import CannotAsk, active_chat_bots, can_ask, model_ref, own_model, user_name
+from .own_model import CannotAsk, active_chat_bots, can_ask, has_model, model_ref, own_model, user_name
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ def _people(conn, bot_id: str, person: str | None) -> list[str]:
 def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str, Any], now_too: bool,
                  run_id: str) -> bool:
     """Go over this person's next stretch. False when there is none, or it didn't finish."""
-    from ..health.maintenance import safe_detail
+    from ..health.maintenance import plain_reason, safe_detail
 
     now, zone = time.time(), _zone(service.config, user_id)
     night = updates.last_night(now, zone)
@@ -121,7 +121,7 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
         log.warning("Memory update for bot %s failed (try %s): %s", bot.slug, held.attempts, detail)
         result["failed"].append(detail)
         with engine.begin() as conn:
-            updates.give_up(conn, held, detail, now=time.time())
+            updates.give_up(conn, held, _reason(error) or plain_reason(error), now=time.time())
         _show(service, engine, bot, user_id)
         _alert(engine, bot, held)
         return False
@@ -138,6 +138,13 @@ def _one_stretch(service: Any, engine, bot: Any, user_id: str, result: dict[str,
     if changes.refused:
         _alert(engine, bot, held)
     return not changes.refused
+
+
+def _reason(error: Exception) -> str | None:
+    """What the user is told about an error of ours; None leaves it to ``plain_reason``."""
+    if isinstance(error, CannotAsk):
+        return "its model couldn't be started, so check that its provider is connected"
+    return str(error) if isinstance(error, updates.UpdateFailed) else None
 
 
 def _alert(engine, bot: Any, held: updates.Claim) -> None:
@@ -177,6 +184,12 @@ _CANT = ("This bot's model runs on a subscription sign-in, which can't be used o
          " nightly update. It still remembers what you ask it to.")
 
 
+def _why_not(service: Any, bot: Any) -> str:
+    if has_model(service, bot):
+        return _CANT
+    return f"{getattr(bot, 'name', None) or bot.slug} has no model yet, so there is no nightly update."
+
+
 def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
     """For one person: whether memory is on, when it last saved, what each update changed, what is
     wrong and what is still to read."""
@@ -195,7 +208,7 @@ def status(service: Any, bot: Any, user_id: str) -> dict[str, Any]:
     stuck = next((r for r in recent if r["status"] in ("waiting", "refused")), None)
     return {
         "on": memories.memory_on(service.config, bot),
-        "can_update": able, "cannot_update_reason": None if able else _CANT,
+        "can_update": able, "cannot_update_reason": None if able else _why_not(service, bot),
         "updating": any(r["status"] == "claimed" and now - r["tried_at"] < updates.LEASE_SECONDS for r in recent),
         "last_saved_at": _iso(saved),
         "off_since": _iso(off_since or None),

@@ -42,6 +42,27 @@ class ProviderError(FailedModelReply):
         self.response = response
 
 
+TIMED_OUT = "the provider didn't answer in time"
+UNREACHABLE = "the provider couldn't be reached"
+
+
+def status_reason(status: int, thing: str = "it") -> str:
+    """Why a provider answered with this HTTP status, in our own words. ``thing`` is what was asked for."""
+    if status == 401:
+        why = "the provider refused the API key"
+    elif status == 403:
+        why = f"this API key isn't allowed to use {thing}"
+    elif status in (404, 410):
+        why = f"the provider doesn't offer {thing} to this API key"
+    elif status in (402, 429):
+        why = "the account is over its limit or out of credit"
+    elif status >= 500:
+        why = "the provider had a problem"
+    else:
+        why = "the provider didn't accept the request"
+    return f"{why} (error {status})"
+
+
 def causes(error: BaseException) -> Iterator[BaseException]:
     """``error`` and the exceptions it was raised from, outermost first."""
     seen: set[int] = set()

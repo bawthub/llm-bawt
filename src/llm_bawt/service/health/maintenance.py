@@ -30,7 +30,8 @@ from typing import Any, Callable
 
 from agent_bridge.usage_exhaustion import classify_payload
 
-from ...utils.provider_errors import ProviderError, causes, is_timeout
+from ...utils.error_text import names_infrastructure
+from ...utils.provider_errors import TIMED_OUT, UNREACHABLE, ProviderError, causes, is_timeout, status_reason
 from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -103,6 +104,17 @@ def safe_detail(error: BaseException) -> str:
     if status is not None:
         parts.append(f"HTTP {status}")
     return ", ".join(parts)
+
+
+def plain_reason(error: BaseException) -> str:
+    """Why a model call failed, as a clause for the user. Like :func:`safe_detail`, never the error's own text."""
+    if names_infrastructure(error):
+        return "it stopped partway"
+    kind = classify_failure(error)
+    status = 402 if kind == SPENDING_LIMIT else _status_of(error)
+    if status is not None and status >= 400:
+        return status_reason(status, "this model")
+    return {TIMEOUT: TIMED_OUT, UNAVAILABLE: UNREACHABLE}.get(kind, "it stopped partway")
 
 
 def _now() -> str:

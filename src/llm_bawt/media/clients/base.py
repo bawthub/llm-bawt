@@ -13,6 +13,7 @@ from typing import Optional
 import httpx
 
 from ...utils.error_text import note_fallback
+from ...utils.provider_errors import TIMED_OUT, UNREACHABLE, status_reason
 
 logger = logging.getLogger(__name__)
 
@@ -109,25 +110,13 @@ def provider_reason(error: Exception, *, quote: bool = False) -> str:
         said = _refusal(error).get("message") if quote and status in (400, 422) else None
         if isinstance(said, str) and said.strip() and "key" not in said.lower():
             return f"the provider refused it ({status}): {said.strip()[:300]}"
-        if status == 401:
-            why = "the provider refused the API key"
-        elif blocked_by_safety(error):
-            why = "the provider's safety check blocked it"
-        elif status == 403:
-            why = "this API key isn't allowed to use it"
-        elif status in (404, 410):
-            why = "the provider doesn't offer it to this API key"
-        elif status in (402, 429):
-            why = "the account is over its limit or out of credit"
-        elif status >= 500:
-            why = "the provider had a problem"
-        else:
-            why = "the provider didn't accept the request"
-        return f"{why} (error {status})"
+        if status != 401 and blocked_by_safety(error):
+            return f"the provider's safety check blocked it (error {status})"
+        return status_reason(status)
     if isinstance(error, (httpx.TimeoutException, TimeoutError)):
-        return "the provider didn't answer in time"
+        return TIMED_OUT
     if isinstance(error, httpx.HTTPError):
-        return "the provider couldn't be reached"
+        return UNREACHABLE
     return str(error)
 
 
