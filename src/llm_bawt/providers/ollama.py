@@ -462,10 +462,9 @@ def _containers_range() -> str:
 def _firewall_help(name: str, port: int) -> str:
     source = _containers_range()
     return (
-        f"A firewall on this computer seems to be blocking BawtHub from reaching {name}. "
-        f"If it's ufw, Ubuntu's usual firewall, run the command below on the computer running BawtHub, then try again. "
-        f"With another firewall, allow TCP port {port} from {source}. "
-        f"Either way, this lets in only BawtHub's private Docker network:\n\n"
+        f"A firewall may be blocking BawtHub's connection to {name}. "
+        f"Allow connections from {source} to TCP port {port}, then try again. "
+        "If you use ufw (Ubuntu's firewall), run this in a terminal on the computer running BawtHub:\n\n"
         f"sudo ufw allow from {source} to any port {port} proto tcp"
     )
 
