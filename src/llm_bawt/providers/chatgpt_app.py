@@ -25,7 +25,6 @@ from .base import (
 
 AUTH_BROWSER_OAUTH = "browser_oauth"
 STATUS_PLAN_DISABLED = "plan_disabled"
-_WORKER_LOCK = "SELECT pg_advisory_xact_lock(1944, 1)"
 _lock = threading.RLock()
 _pending: dict[str, auth.PendingSignIn] = {}
 
@@ -70,27 +69,16 @@ class ChatGPTAppAdapter(ProviderAdapter):
     access_path_keys = ("openai-chatgpt-app",)
     billing_mode = "subscription"
 
-    def _require_storage(self):
+    @contextmanager
+    def _login_lock(self):
+        """One renewal, sign-in or disconnect at a time, across app workers.
+
+        Another worker must not spend the refresh token, or clear it as refused,
+        before this one has saved its replacement. Waiting for the lock and
+        holding it take no pool slot: the owner needs one to save.
+        """
         if not self.store.available or self.store.durable_key_problem():
             raise auth.SignInError("Protected credential storage is unavailable.")
-
-    @contextmanager
-    def _transaction(self):
-        self._require_storage()
-        with _lock, self.store._store.engine.begin() as conn:
-            if conn.dialect.name == "postgresql":
-                conn.execute(text(_WORKER_LOCK))
-            yield conn
-
-    @contextmanager
-    def _renewal(self):
-        """The same locks as :meth:`_transaction`, held without a pool slot.
-
-        A renewal reads and saves on its own pool connections, so the lock's
-        leaves the pool. Another worker must not spend the refresh token, or
-        clear it as refused, before this one has saved its replacement.
-        """
-        self._require_storage()
         engine = self.store._store.engine
         with _lock:
             if engine.dialect.name != "postgresql":
@@ -100,8 +88,13 @@ class ChatGPTAppAdapter(ProviderAdapter):
                 conn.detach()
                 # Idle for the whole exchange with OpenAI, however slow.
                 conn.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
-                conn.execute(text(_WORKER_LOCK))
+                conn.execute(text("SELECT pg_advisory_xact_lock(1944, 1)"))
                 yield
+
+    @contextmanager
+    def _transaction(self):
+        with self._login_lock(), self.store._store.engine.begin() as conn:
+            yield conn
 
     def descriptor(self):
         result = super().descriptor()
@@ -194,7 +187,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         return {"status": record.status, "connection": record.public()}
 
     def access_token(self, *, rejected_token_sha256: str | None = None):
-        with self._renewal():
+        with self._login_lock():
             try:
                 bundle = login.refresh(buffer_s=REFRESH_BUFFER_S, force=bool(rejected_token_sha256),
                                        rejected_token_sha256=rejected_token_sha256)
@@ -217,7 +210,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
                     "expires_at": bundle["expires_at"], "state": "ok"}
 
     def _end_refused_login(self) -> None:
-        """Clear the refused tokens. Caller holds :meth:`_renewal`, so the row
+        """Clear the refused tokens. Caller holds :meth:`_login_lock`, so the row
         still has the login that was refused."""
         with self.store._store.engine.begin() as conn:
             record = self.store.load_in(conn, self.id)
