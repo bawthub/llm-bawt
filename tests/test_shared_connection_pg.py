@@ -203,7 +203,7 @@ def test_a_second_worker_waits_for_a_chatgpt_renewal_to_be_saved(chatgpt_worker,
             renewing = pool.submit(first.renew)
             assert exchanging.wait(10)
             with engine.connect() as conn:
-                holder = conn.execute(text(
+                holder = conn.execute(text(  # timing-ok: one read for the holder's pid, not a wait
                     "SELECT pid FROM pg_stat_activity WHERE datname = current_database()"
                     " AND state = 'idle in transaction' AND query LIKE '%advisory_xact_lock(1944%'")).scalar_one()
             waiting = pool.submit(getattr(second, action))
