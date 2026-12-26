@@ -535,7 +535,7 @@ async def _legacy_route() -> dict:
     from llm_bawt.service.message_routing import MessageRouter
 
     record = _delivery()
-    store = SimpleNamespace(engine=object(), get=lambda delivery_id: record)
+    store = SimpleNamespace(engine=object(), get=lambda delivery_id, connection=None: record)
     router = MessageRouter(SimpleNamespace(dispatcher=SimpleNamespace(store=store)))
     receipt = router._receipt({
         "id": "route-1", "actor_entity_type": "bot", "actor_entity_id": record.sender_bot_id,
