@@ -166,8 +166,7 @@ def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | No
     """
     noun, news = _escape(topic.noun), _escape(topic.news)
     first = {
-        "written": f"Your first {noun} report is ready, and I'll be back with the next one {next_at}."
-                   " I'll only bring you what's new.",
+        "written": f"Your first {noun} report is ready, and I'll be back with the next one {next_at}.",
         "headlines": f"My model didn't answer, so I couldn't write your first {noun} report."
                      f" Today's headlines are on the page, and I'll write the next one {next_at}.",
         "nothing_new": f"I found some {news}, but didn't pick any of it for a written report."
