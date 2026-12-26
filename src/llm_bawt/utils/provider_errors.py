@@ -44,6 +44,7 @@ class ProviderError(FailedModelReply):
 
 TIMED_OUT = "the provider didn't answer in time"
 UNREACHABLE = "the provider couldn't be reached"
+OVER_LIMIT = "the account is over its limit or out of credit"
 
 
 def status_reason(status: int, thing: str = "it") -> str:
@@ -55,7 +56,7 @@ def status_reason(status: int, thing: str = "it") -> str:
     elif status in (404, 410):
         why = f"the provider doesn't offer {thing} to this API key"
     elif status in (402, 429):
-        why = "the account is over its limit or out of credit"
+        why = OVER_LIMIT
     elif status >= 500:
         why = "the provider had a problem"
     else:

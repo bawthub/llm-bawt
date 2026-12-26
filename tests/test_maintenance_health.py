@@ -207,6 +207,15 @@ def test_missing_model_without_usable_backup_still_fails_visibly(monkeypatch, kw
     assert row["status"] == "down" and "gone-model@old-path" in row["reason"]
 
 
+@pytest.mark.parametrize("status, code", [
+    (429, "insufficient_quota"), (403, "personal-team-blocked:spending-limit"),
+])
+def test_an_account_over_its_limit_is_told_so_without_a_misleading_number(status, code):
+    told = "the account is over its limit or out of credit"
+    assert mh.plain_reason(_openai_error(status, {"code": code, "error": "secret words"})) == (
+        f"{told} (error 429)" if status == 429 else told)
+
+
 def test_429_is_rate_limit_even_when_text_mentions_spending():
     err = _StatusError(429, "Error code: 429 - {'code': 'team:spending-limit'} credit balance low")
     assert classify_failure(err) == mh.RATE_LIMIT

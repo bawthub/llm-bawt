@@ -31,7 +31,15 @@ from typing import Any, Callable
 from agent_bridge.usage_exhaustion import classify_payload
 
 from ...utils.error_text import names_infrastructure
-from ...utils.provider_errors import TIMED_OUT, UNREACHABLE, ProviderError, causes, is_timeout, status_reason
+from ...utils.provider_errors import (
+    OVER_LIMIT,
+    TIMED_OUT,
+    UNREACHABLE,
+    ProviderError,
+    causes,
+    is_timeout,
+    status_reason,
+)
 from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -111,7 +119,9 @@ def plain_reason(error: BaseException) -> str:
     if names_infrastructure(error):
         return "it stopped partway"
     kind = classify_failure(error)
-    status = 402 if kind == SPENDING_LIMIT else _status_of(error)
+    status = _status_of(error)
+    if kind == SPENDING_LIMIT and status not in (402, 429):
+        return OVER_LIMIT
     if status is not None and status >= 400:
         return status_reason(status, "this model")
     return {TIMEOUT: TIMED_OUT, UNAVAILABLE: UNREACHABLE}.get(kind, "it stopped partway")
