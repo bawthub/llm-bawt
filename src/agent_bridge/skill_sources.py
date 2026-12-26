@@ -226,26 +226,46 @@ class AmbientSource(SkillSource):
                 continue
             _note_unreadable_root(configured, None)
             for child in children:
-                if child.name in found or not _REF.fullmatch(child.name):
-                    continue
-                try:
-                    resolved = child.resolve()
-                    # A link out of the checkout, or a SKILL.md linked out of
-                    # its own skill directory, is not a skill of this source.
-                    if not resolved.is_relative_to(root) or not resolved.is_dir():
-                        continue
-                    skill_file = _confined(resolved, SKILL_FILE)
-                    if not skill_file.is_file():
-                        continue
-                    meta = _frontmatter_of(skill_file)
-                except (OSError, SkillSourceError):
-                    continue
-                description = meta.get("description")
-                found[child.name] = SkillEntry(
-                    ref=child.name, name=str(meta.get("name") or child.name),
-                    description=description.strip() if isinstance(description, str) else "",
-                    source=self.kind, root=resolved)
+                if child.name not in found and (entry := self._entry(root, child.name)):
+                    found[child.name] = entry
         return tuple(found[ref] for ref in sorted(found))
+
+    def get(self, ref: str) -> SkillEntry | None:
+        """The listing's entry for ``ref``, without listing (TASK-4342).
+
+        Every agent turn looks up each injected skill, so this must not scan.
+        """
+        for configured in self.roots:
+            try:
+                root = configured.resolve()
+                if entry := self._entry(root, ref):
+                    return entry
+                os.scandir(root).close()  # raises for an unreadable root
+            except OSError as exc:
+                _note_unreadable_root(configured, exc)
+        return None
+
+    def _entry(self, root: Path, ref: str) -> SkillEntry | None:
+        """The skill in ``root / ref``; None when that is not a skill of this source."""
+        if not _REF.fullmatch(ref):
+            return None
+        try:
+            resolved = (root / ref).resolve()
+            # A link out of the checkout, or a SKILL.md linked out of its own
+            # skill directory, is not a skill of this source.
+            if not resolved.is_relative_to(root) or not resolved.is_dir():
+                return None
+            skill_file = _confined(resolved, SKILL_FILE)
+            if not skill_file.is_file():
+                return None
+            meta = _frontmatter_of(skill_file)
+        except (OSError, SkillSourceError):
+            return None
+        description = meta.get("description")
+        return SkillEntry(
+            ref=ref, name=str(meta.get("name") or ref),
+            description=description.strip() if isinstance(description, str) else "",
+            source=self.kind, root=resolved)
 
 
 _UNREADABLE_ROOTS: set[str] = set()

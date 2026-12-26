@@ -79,6 +79,32 @@ def test_listing_skips_escaping_links_odd_names_and_dirs_without_a_skill_file(tm
     assert refs == ["inner-link", "real"]
 
 
+def test_looking_up_one_skill_agrees_with_the_listing_and_never_lists(tmp_path, monkeypatch):
+    first, second, outside = tmp_path / "first", tmp_path / "second", tmp_path / "outside"
+    _skill(first, "shared", meta="name: from-first\ndescription: first copy")
+    _skill(second, "shared", meta="name: from-second\ndescription: second copy")
+    (first / "half").mkdir()  # no SKILL.md here, so the second root's copy is the skill
+    _skill(second, "half")
+    _skill(outside, "elsewhere")
+    (first / "linked").symlink_to(outside / "elsewhere")
+    _skill(first, ".hidden")
+    source = AmbientSource((first, second))
+    listed = {e.ref: e for e in source.list()}
+    assert sorted(listed) == ["half", "shared"]
+
+    monkeypatch.setattr(AmbientSource, "list", lambda self: pytest.fail("a lookup listed every skill"))
+    for ref in ("shared", "half", "linked", ".hidden", "..", "", "shared/", "missing"):
+        assert source.get(ref) == listed.get(ref)
+    assert source.read_body("shared").text == "# Body\nDo the thing.\n"
+
+
+def test_a_lookup_alone_still_warns_about_an_unreadable_root(tmp_path, caplog):
+    caplog.set_level("WARNING", logger="agent_bridge.skill_sources")
+    root = tmp_path / "gone"
+    assert AmbientSource((root,)).get("real") is None
+    assert [r for r in caplog.records if str(root) in r.getMessage()]
+
+
 def test_a_skill_file_linked_out_of_its_skill_is_neither_listed_nor_read(tmp_path):
     root, outside = tmp_path / "root", tmp_path / "outside"
     outside.mkdir()
