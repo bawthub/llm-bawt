@@ -359,6 +359,22 @@ def test_a_mutating_pass_skips_while_another_holds_the_sweep(delivery_store):  #
         assert asyncio.run(sweep.run(dry_run=True, bots=[target]))["busy"] is False
 
 
+def test_the_sweep_lock_is_held_outside_a_transaction(delivery_store):  # noqa: F811
+    """An open one is ended by the idle-transaction timeout midway through a slow pass (TASK-4364)."""
+    store, _, _ = delivery_store
+    sweep = RecoverySweep(store.engine)
+    hold = sweep._try_cluster_lock()
+    pid = hold.execute(sa_text("SELECT pg_backend_pid()")).scalar()
+    with store.engine.connect() as conn:
+        assert conn.execute(sa_text("SELECT state FROM pg_stat_activity WHERE pid = :pid"),
+                            {"pid": pid}).scalar() == "idle"
+    assert sweep._try_cluster_lock() is None
+    sweep._release_cluster_lock(hold)
+    again = sweep._try_cluster_lock()
+    assert again is not None
+    sweep._release_cluster_lock(again)
+
+
 def test_unknown_steps_are_refused(delivery_store):  # noqa: F811
     store, _, _ = delivery_store
     with pytest.raises(ValueError, match="unknown recovery steps"):

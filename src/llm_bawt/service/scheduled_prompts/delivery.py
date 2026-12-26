@@ -558,7 +558,7 @@ class PromptDeliveryWorker:
                     session.get(PromptSchedule, occurrence.job_id), occurrence, run, now):
                 return False
             held = receipt(run)
-            return ((occurrence.state, occurrence.last_error) == self._delivery_state(record)
+            return ((occurrence.state, occurrence.last_error) == self._delivery_state(session, record)
                     and all(held.get(key) == value for key, value in self._evidence(record).items()))
 
     @_notifies_after_commit
@@ -574,7 +574,7 @@ class PromptDeliveryWorker:
             if record is None:
                 self._finish(session, rows, "unknown", now, error="Persisted delivery receipt is missing; not replayed")
                 return None
-            state, error = self._delivery_state(record)
+            state, error = self._delivery_state(session, record)
             if record.status == "QUEUED" and record.transport_accepted_at is None:
                 reason = gate_reason(*rows, now)
                 if reason:
@@ -591,7 +591,7 @@ class PromptDeliveryWorker:
 
                 try:
                     occurrence.main_notice_json = completion_notice(
-                        occurrence, record, self.service._turn_log_store.get_turn(record.turn_id), state, now,
+                        occurrence, record, self._turn(session, record), state, now,
                     )
                 except Exception:
                     # An optional context receipt must never prevent the
@@ -600,10 +600,15 @@ class PromptDeliveryWorker:
             self._finish(session, rows, state, now, error=error, evidence=self._evidence(record))
             return record
 
-    def _delivery_state(self, record):
+    def _turn(self, session, record):
+        # On the caller's connection: a second one, taken while holding the
+        # first, runs the pool dry when queries are slow (TASK-4364).
+        return self.service._turn_log_store.get_turn(record.turn_id, session=session)
+
+    def _delivery_state(self, session, record):
         # Delivery success alone is not inference success. Consult the canonical
         # terminal turn; ambiguous accepted recovery stays with the transport.
-        turn = self.service._turn_log_store.get_turn(record.turn_id)
+        turn = self._turn(session, record)
         if record.transport_accepted_at is not None and (
                 "ambiguous" in (record.last_error or "").lower()
                 or (record.status == "FAILED" and not getattr(turn, "model", None))):

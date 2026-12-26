@@ -140,7 +140,7 @@ def rig(tmp_path, monkeypatch):
                      {"bot": BOT, "owner": OWNER})
     delivery = LocalDeliveryStore(engine)
     turns = {}
-    service = ServiceStub(config=config, _turn_log_store=SimpleNamespace(get_turn=turns.get))
+    service = ServiceStub(config=config, _turn_log_store=SimpleNamespace(get_turn=lambda turn_id, session=None: turns.get(turn_id)))
     dispatcher = SimpleNamespace(store=delivery, _emit=AsyncMock(), wake=lambda target: None)
     service.dispatcher = dispatcher
     worker = PromptDeliveryWorker(engine, service)
@@ -931,11 +931,22 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     assert events[0]["author"]["entity_id"] == OWNER
 
 
+def test_reconciling_reads_the_turn_on_the_connection_it_holds(rig):
+    """TASK-4364: a second connection taken while holding one runs the pool dry."""
+    _, run = reserve(rig)
+    enqueue(rig, run)
+    sessions = []
+    rig.service._turn_log_store = SimpleNamespace(get_turn=lambda turn_id, session=None: sessions.append(session))
+    rig.worker._unchanged(run, NOW)
+    rig.worker._reconcile(run, NOW)
+    assert len(sessions) == 2 and None not in sessions
+
+
 def test_bare_delivery_success_is_not_inference_success(rig):
     _, run = reserve(rig)
     record = enqueue(rig, run)
     record = replace(record, status="DELIVERED", transport_accepted_at=NOW)
-    assert rig.worker._delivery_state(record)[0] == "unknown"
+    assert rig.worker._delivery_state(None, record)[0] == "unknown"
 
 
 def test_prompt_instance_uses_override_without_personal_model_or_client_mutation(rig, monkeypatch):

@@ -77,6 +77,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0054_memory_leftovers` drops the two tables the nightly memory update replaced, and deletes the profile
 maintenance job with its runs, prompt and interval setting.
 `0055_any_report_topic` widens the topic columns of `topic_watches` and `topic_reports`, so a report can be about typed words.
+`0056_open_tools_index` adds the index on tool calls still open, which the startup recovery check looks for.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.
@@ -100,6 +101,7 @@ under the runtime schema advisory lock; whichever starts later finds the work do
   refuses rather than guess.
 
 A failed upgrade rolls back together with the lock, and the process does not serve.
+One whose table is locked, usually by a running backup, is tried again for up to 30 minutes instead.
 
 The table isn't Alembic's default `alembic_version` because releases up to v0.1.222
 refuse to start on a revision they don't know in that table. An install whose update

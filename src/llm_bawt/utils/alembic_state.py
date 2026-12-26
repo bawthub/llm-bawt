@@ -21,14 +21,16 @@ import logging
 import os
 import re
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import OperationalError
 
-from .schema import noop_ddl_skipped, wait_for_schema_lock
+from .schema import LOCK_NOT_AVAILABLE, noop_ddl_skipped, wait_for_schema_lock
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,12 @@ logger = logging.getLogger(__name__)
 #: install back to them. Without that table they run as they always did.
 VERSION_TABLE = "schema_revision"
 _OLD_VERSION_TABLE = "alembic_version"
+
+#: How long a start waits for a table something else is using. A nightly pg_dump
+#: locks every table until it ends, which takes minutes on a large database.
+LOCKED_TABLE_WAIT_SECONDS = 30 * 60
+#: Between tries, so the queries queued behind the waiting ALTER get through.
+LOCKED_TABLE_RETRY_SECONDS = 5
 
 _cache_lock = threading.Lock()
 # Filled only after a committed startup upgrade; a pre-upgrade read is never cached.
@@ -114,10 +122,31 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
 
     None only without PostgreSQL. Raises on an invalid state or a failed migration
     so the process does not serve on a half-applied schema; the transaction (and
-    the lock) roll back together.
+    the lock) roll back together. A migration that can't lock its table is tried
+    again from the start, so a running backup delays the start instead of failing
+    it (TASK-4364).
     """
     if engine is None or engine.dialect.name != "postgresql":
         return None
+    deadline = time.monotonic() + LOCKED_TABLE_WAIT_SECONDS
+    while True:
+        try:
+            result = _upgrade(engine)
+            break
+        except OperationalError as exc:
+            if getattr(exc.orig, "pgcode", None) != LOCK_NOT_AVAILABLE or time.monotonic() >= deadline:
+                raise
+            logger.warning("schema: something else (a running backup?) is using a table this upgrade changes; "
+                           "the start waits and tries again in %ss: %s", LOCKED_TABLE_RETRY_SECONDS, exc.statement)
+            time.sleep(LOCKED_TABLE_RETRY_SECONDS)
+    with _cache_lock:
+        _upgraded[engine] = result
+    logger.info("schema: database at revision %s", result)
+    return result
+
+
+def _upgrade(engine: Engine) -> str | None:
+    """One try at :func:`upgrade_on_startup`, in one transaction."""
     from alembic import command
 
     with engine.connect() as conn, conn.begin():
@@ -136,11 +165,7 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
             logger.info("schema: upgrading %s -> %s", current or "an unmarked database", heads[0])
             with noop_ddl_skipped(conn):  # a running pg_dump must not block a start
                 command.upgrade(alembic_config(conn), "head")
-        result = read_revision(conn)
-    with _cache_lock:
-        _upgraded[engine] = result
-    logger.info("schema: database at revision %s", result)
-    return result
+        return read_revision(conn)
 
 
 def upgrade_configured_database() -> None:

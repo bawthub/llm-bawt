@@ -7,7 +7,8 @@ import io
 import threading
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from tests.full_store_fixture import load_previous_release
@@ -22,7 +23,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0055_any_report_topic"
+HEAD = "0056_open_tools_index"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "quiesce_run_sightings", "ops_host_access")
@@ -277,6 +278,63 @@ def test_failed_upgrade_rolls_back_and_releases_lock(make_db):
         assert got is True
         conn.execute(text("SELECT pg_advisory_unlock(hashtext('llm-bawt-runtime-schema'))"))
     assert alembic_state.upgrade_on_startup(engine) == HEAD
+
+
+def _needs_a_locked_table(engine):
+    """An install whose next start really has to alter ``topic_watches``."""
+    alembic_state.upgrade_on_startup(engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE topic_watches ALTER COLUMN topic TYPE VARCHAR(16)"))
+    stamp(engine, "0054_memory_leftovers")
+    return new_process(engine)
+
+
+def test_a_running_backup_delays_both_starts_instead_of_failing_them(make_db, monkeypatch):
+    """TASK-4364: pg_dump holds this lock on every table until it ends."""
+    first = _needs_a_locked_table(make_db())
+    second = create_engine(first.url)
+    tries: list[float] = []
+    monkeypatch.setattr(alembic_state.time, "sleep", tries.append)
+    for engine in (first, second):
+        event.listen(engine, "connect", lambda dbapi, _record: _session_lock_timeout(dbapi, "200ms"))
+    first.dispose()
+    results: list[object] = []
+    threads = [threading.Thread(target=lambda e=e: results.append(alembic_state.upgrade_on_startup(e)))
+               for e in (first, second)]
+    backup = create_engine(first.url)
+    with backup.connect() as dump, dump.begin():
+        dump.execute(text("LOCK TABLE topic_watches IN ACCESS SHARE MODE"))
+        for thread in threads:
+            thread.start()
+        while len(tries) < 4:
+            threading.Event().wait(0.05)
+        assert results == []
+    for thread in threads:
+        thread.join(60)
+    assert results == [HEAD, HEAD]
+    backup.dispose()
+    second.dispose()
+
+
+def test_a_table_locked_for_too_long_fails_the_start(make_db, monkeypatch):
+    engine = _needs_a_locked_table(make_db())
+    event.listen(engine, "connect", lambda dbapi, _record: _session_lock_timeout(dbapi, "200ms"))
+    engine.dispose()
+    monkeypatch.setattr(alembic_state, "LOCKED_TABLE_WAIT_SECONDS", 0)
+    backup = create_engine(engine.url)
+    with backup.connect() as dump, dump.begin():
+        dump.execute(text("LOCK TABLE topic_watches IN ACCESS SHARE MODE"))
+        with pytest.raises(OperationalError, match="lock timeout"):
+            alembic_state.upgrade_on_startup(engine)
+    backup.dispose()
+    with engine.connect() as conn:
+        assert alembic_state.read_revision(conn) == "0054_memory_leftovers"
+
+
+def _session_lock_timeout(dbapi, value):
+    with dbapi.cursor() as cursor:
+        cursor.execute(f"SET lock_timeout = '{value}'")
+    dbapi.commit()
 
 
 @pytest.mark.parametrize(("stamped", "column"), [
