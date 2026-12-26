@@ -8,7 +8,8 @@ from llm_bawt.memory.cut_off_text import as_model_reads
 from llm_bawt.memory.heard_cut import heard_text
 from llm_bawt.memory.summarization import Session, format_session_for_summarization
 from llm_bawt.models.message import Message
-from llm_bawt.service.model_failure import TITLES, ModelFailure
+from llm_bawt.service import model_failure
+from llm_bawt.service.model_failure import classify
 from llm_bawt.service.turn_stream_context import OUT_OF_ROOM_ERROR
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from tests.context_rows import context_rows
@@ -18,6 +19,23 @@ HALF = "One, two,"
 NOTE = turn_failure_suffix("", OUT_OF_ROOM_ERROR)
 
 
+
+
+def _model_failures():
+    """Every message a model failure can end a turn with, as the app words it."""
+    ollama = {"access_vendor": "local", "engine_kind": "ollama", "upstream_model_id": "small"}
+    silent = "No SDK messages for 300s"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(model_failure, "_server", lambda *_: ("http://model.test", "http://model.test/v", {}))
+        for answers, route, error in ((False, ollama, "refused"), (True, ollama, silent),
+                                      (True, {}, silent), (True, {}, "HTTP 503")):
+            patch.setattr(model_failure, "_answers", lambda *_, up=answers: up)
+            yield classify(None, route, "Al", error)
+
+
+FAILURES = list(_model_failures())
+
+
 def _failed(partial, error=OUT_OF_ROOM_ERROR, failure=None):
     return partial + turn_failure_suffix(partial, error, failure)
 
@@ -25,7 +43,7 @@ def _failed(partial, error=OUT_OF_ROOM_ERROR, failure=None):
 @pytest.mark.parametrize("partial", ["", HALF, "One.\n\nTwo."])
 @pytest.mark.parametrize("error, failure", [
     (OUT_OF_ROOM_ERROR, None), ("HTTP 500\n\nbody", None), (None, None),
-    *((None, ModelFailure(title, "Pick another model.")) for title in TITLES),
+    *((None, failure) for failure in FAILURES),
 ])
 def test_the_failure_note_goes_and_the_reply_stays(partial, error, failure):
     assert as_model_reads("assistant", _failed(partial, error, failure)) == partial
@@ -35,6 +53,9 @@ def test_the_failure_note_goes_and_the_reply_stays(partial, error, failure):
     ("user", _failed(HALF)),
     ("assistant", _failed(HALF) + "\n\nThat is what the app says."),
     ("assistant", "⚠️ **Careful** — this deletes things."),
+    ("assistant", "⚠️ **Model too slow** — Try a smaller model."),
+    ("assistant", "⚠️ **Model not answering** — Restart it, or pick another model."),
+    ("assistant", "⚠️ **Model too slow** — Try a smaller— (interrupted by user)"),
     ("assistant", "It said ⚠️ **Turn failed** — and stopped."),
 ])
 def test_anything_else_stays(role, content):
@@ -46,9 +67,13 @@ def test_an_earlier_quoted_note_stays():
     assert as_model_reads("assistant", _failed(quoted)) == quoted
 
 
-def test_a_note_the_user_spoke_over_goes():
-    saved = _failed(HALF)
-    assert as_model_reads("assistant", heard_text(saved, saved.index("while"))) == HALF
+@pytest.mark.parametrize("partial", ["", HALF])
+@pytest.mark.parametrize("failure", [None, *FAILURES])
+def test_a_note_the_user_spoke_over_goes_wherever_it_stopped(partial, failure):
+    saved = _failed(partial, failure=failure)
+    for at in range(saved.index("⚠️") + 3, len(saved)):
+        heard = heard_text(saved, at)
+        assert as_model_reads("assistant", heard) == partial, heard
 
 
 @pytest.mark.parametrize("delivery", ["inline", "seed"])

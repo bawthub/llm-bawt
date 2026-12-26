@@ -26,13 +26,33 @@ def failure_note(title: str, message: str) -> str:
 
 
 FAILED_TAIL = f"{DONE_STAYS_DONE} It may still be working, so check before you try again._"
-_MODEL_TITLES = "|".join(map(re.escape, MODEL_FAILURE_TITLES))
-# The last failure note, up to the end of the message. Spoken over, it stops
-# at the interruption mark instead of its own last words.
+#: How a model failure's message ends: what the user can do.
+PICK_ANOTHER_MODEL = "or pick another model"
+RESEND = "then send your message again."
+
+
+def _any(texts) -> str:
+    return "|".join(map(re.escape, texts))
+
+
+def _heard_starts(title: str) -> set[str]:
+    """What is left of a note when the user spoke over its title, word by word."""
+    words = failure_note(title, "").split()
+    return {" ".join(words[:n]) for n in range(1, len(words) + 1)}
+
+
+_MODEL_NOTE = rf"⚠️ \*\*(?:{_any(MODEL_FAILURE_TITLES)})\*\* — "
+_MARK = re.escape(INTERRUPTION_MARK)
+# The last failure note, up to the end of the message: whole, or spoken over and
+# stopped at the interruption mark. The model's own warning may share a title, so
+# a model failure must also read like one ("… 's model … isn't answering …").
 _FAILURE_NOTE = re.compile(
-    rf"(?:\A|\n\n)⚠️ \*\*(?:"
-    rf"{FAILED_TITLE}\*\* — (?:(?!\n\n⚠️ \*\*).)*?(?:{re.escape(FAILED_TAIL)}|{re.escape(INTERRUPTION_MARK)})"
-    rf"|(?:{_MODEL_TITLES})\*\* — [^\n]+(?:\n\n{re.escape(DONE_STAYS_DONE)}[^\n]*)?"
+    rf"(?:\A|\n\n)(?:"
+    rf"⚠️ \*\*{FAILED_TITLE}\*\* — (?:(?!\n\n⚠️ \*\*).)*?(?:{re.escape(FAILED_TAIL)}|{_MARK})"
+    rf"|{_MODEL_NOTE}[^\n]+'s model [^\n]*(?:didn't answer|isn't answering)[^\n]*"
+    rf"(?:{re.escape(PICK_ANOTHER_MODEL)}\.|{re.escape(RESEND)})(?:\n\n{re.escape(DONE_STAYS_DONE)}_)?"
+    rf"|(?:{_any(sorted(set().union(*map(_heard_starts, (FAILED_TITLE, *MODEL_FAILURE_TITLES)))))}){_MARK}"
+    rf"|{_MODEL_NOTE}(?:\S+|[^\n]+'s(?: model\b[^\n]*(?:\n\n_Anything[^\n]*)?)?){_MARK}"
     rf")\s*\Z", re.DOTALL)
 
 

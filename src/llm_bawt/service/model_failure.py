@@ -17,7 +17,7 @@ import httpx
 
 from agent_bridge.subscriber import INACTIVITY_TIMEOUT_MARKER
 
-from ..memory.cut_off_text import MODEL_FAILURE_TITLES, failure_note
+from ..memory.cut_off_text import MODEL_FAILURE_TITLES, PICK_ANOTHER_MODEL, RESEND, failure_note
 from .logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -35,8 +35,6 @@ _SILENT = re.compile(rf"{re.escape(INACTIVITY_TIMEOUT_MARKER)} (\d+)|No SDK mess
 _SERVER_FAULT = re.compile(r"HTTP 5\d\d\b|Proxy retry budget exhausted")
 # Errors that already say what to do, and have their own card.
 _EXPLAINED = re.compile(r"\[credential_expired:|HTTP 4(?:0[0-3]|29)\b", re.IGNORECASE)
-#: How a chat goes on; a task has no message to resend.
-_RESEND = "then send your message again."
 _LINE = re.compile(rf"^⚠️ \*\*({'|'.join(map(re.escape, TITLES))})\*\* — (.+)$", re.MULTILINE)
 
 
@@ -52,9 +50,9 @@ class ModelFailure:
 
     @property
     def task_message(self) -> str:
-        """The message for a blocked task: leaving Blocked hands it back to its bot."""
+        """The message for a blocked task, which has no message to resend: leaving Blocked hands it back to its bot."""
         return self.message.replace(
-            _RESEND, "then change this task's status to In Progress so its bot starts again.")
+            RESEND, "then change this task's status to In Progress so its bot starts again.")
 
     @property
     def line(self) -> str:
@@ -134,18 +132,18 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str)
         name = f" ({model})" if model else ""
         return ModelFailure(UNAVAILABLE, (
             f"{bot_name}'s model{name} didn't answer{waited}. This is usually temporary. "
-            "Send your message again in a few minutes, or pick another model."))
+            f"Send your message again in a few minutes, {PICK_ANOTHER_MODEL}."))
     server = _server(config, route)
     app = "Ollama" if route.get("engine_kind") == "ollama" or "ollama" in str(route.get("access_path")) else None
     if server is not None and not _answers(server[1], server[2]):
         where = f"{app or 'the model server'} {'on' if _place(server[0]) == 'this computer' else 'at'} {_place(server[0])}"
         return ModelFailure(OFFLINE, (
             f"{bot_name}'s model ({where}) isn't answering. Start {app or 'the model server'}, "
-            f"or pick another model, {_RESEND}"))
+            f"{PICK_ANOTHER_MODEL}, {RESEND}"))
     if silent:
         return ModelFailure(TOO_SLOW, (
             f"{bot_name}'s model ({model}) didn't answer{waited}. It may be too slow for the computer "
-            f"it runs on. Pick a smaller or faster model, {_RESEND}"))
+            f"it runs on. Pick a smaller or faster model, {RESEND}"))
     return None
 
 
