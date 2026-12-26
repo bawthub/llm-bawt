@@ -155,10 +155,10 @@ def delete_moment(moment_id: str, bot_id: str = _BOT, user_id: str = _USER) -> d
     """Delete a forgotten memory for good."""
     moment_id = _known_id(moment_id)
     with _engine().begin() as conn:
-        gone = memories.delete(conn, bot_id, user_id, moment_id)
-        if gone:
-            updates.drop_from_held(conn, bot_id, user_id, moment_id)
-    if not gone:
+        said = memories.delete(conn, bot_id, user_id, moment_id, now=time.time())
+        if said is not None:
+            updates.drop_from_held(conn, bot_id, user_id, moment_id, said)
+    if said is None:
         raise HTTPException(status_code=404, detail="Memory not found")
     job.publish(get_service(), _bot(bot_id), user_id, [], deleted=[moment_id])
     return {"id": moment_id, "deleted": True}

@@ -387,6 +387,7 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
         conn.execute(text(f"DELETE FROM {DIGESTS} WHERE bot_id = :b AND user_id = :u"),
                      {"b": held.bot_id, "u": memories.person_key(held.user_id)})
     _finish(conn, held.id, changes, now=now, messages_read=stretch.messages)
+    _forget_deleted(conn, held.bot_id, held.user_id)
     return changes
 
 
@@ -406,6 +407,7 @@ def decide(conn, bot_id: str, user_id: str, update_id: str, *, go_ahead: bool, n
         current = {m["id"]: m for m in memories.kept(conn, bot_id, row.user_id, lock=True)}
         changes = _carry_out(conn, update_id, bot_id, row.user_id, row.held, current)
     _finish(conn, update_id, changes, now=now, messages_read=row.messages_read, discarded=not go_ahead)
+    _forget_deleted(conn, bot_id, row.user_id)
     return changes
 
 
@@ -472,8 +474,12 @@ def _carry_out(conn, update_id: str, bot_id: str, user_id: str, plan: dict[str, 
         changes.retired.append(change["id"])
 
     taken = [m["what"] for m in current.values() if m["id"] not in changes.revised]
+    # In this order: a memory being deleted right now shows up in one or the other.
     taken += _taken_back(conn, bot_id, user_id)
+    gone = memories.deleted(conn, bot_id, user_id)
     for new in plan["add"]:
+        if memories.like_deleted(new["what"], gone) >= ALREADY_KEPT:
+            continue
         # A changed fact is one memory, not a revised one and a new one.
         if any(memories.alike(new["what"], t) >= ALREADY_KEPT for t in taken) or any(
                 memories.alike(new["what"], c["what"])
@@ -497,16 +503,29 @@ def _finish(conn, update_id: str, changes: Changes, *, now: float, messages_read
            "discarded": discarded})
 
 
-def drop_from_held(conn, bot_id: str, user_id: str, memory_id: str) -> None:
-    """A memory deleted for good leaves no wording behind in an update on hold."""
+def drop_from_held(conn, bot_id: str, user_id: str, memory_id: str, said: list[str]) -> None:
+    """A memory deleted for good leaves none of its wordings (``said``) behind in an update on hold."""
+    def stays(change: dict[str, Any]) -> bool:
+        return change.get("id") != memory_id and not (
+            "id" not in change and any(memories.alike(change["what"], s) >= ALREADY_KEPT for s in said))
+
     for row in conn.execute(text(f"SELECT id, held FROM {TABLE} WHERE bot_id = :b AND lower(user_id) = :u"
                                  " AND held IS NOT NULL FOR UPDATE"),
                             {"b": bot_id, "u": memories.person_key(user_id)}).all():
-        left = {k: [c for c in v if c.get("id") != memory_id] if k in ("revise", "drop") else v
+        left = {k: [c for c in v if stays(c)] if k in ("revise", "drop", "add") else v
                 for k, v in row.held.items()}
         if left != row.held:
             conn.execute(text(f"UPDATE {TABLE} SET held = CAST(:held AS jsonb) WHERE id = :id"),
                          {"id": row.id, "held": json.dumps(left)})
+
+
+def _forget_deleted(conn, bot_id: str, user_id: str) -> None:
+    """Let go of what was deleted for good once every chat from before then has been read."""
+    key = memories.person_key(user_id)
+    read = [read_through(conn, bot_id, user) or 0.0 for user in people(conn, bot_id)
+            if memories.person_key(user) == key]
+    if read:
+        memories.forget_deleted(conn, bot_id, user_id, min(read))
 
 
 def _message_ids(cited: set[int], stretch: Stretch) -> list[str]:

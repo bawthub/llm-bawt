@@ -499,6 +499,46 @@ def test_only_a_forgotten_memory_can_be_deleted_for_good(page):
     assert page.client.post(gone + "/restore").status_code == 404
 
 
+def test_a_memory_deleted_for_good_is_not_written_down_again_that_night(chat):
+    chat.tell("10 12:00", "remember I failed a driving test once")
+    with chat.engine.begin() as conn:
+        mid, _ = memories.remember(conn, chat.bot, "sam", "Sam once failed a driving test", follow_up_after=None,
+                                   source_message_ids=[])
+    chat.change(memories.retire, mid, by="user")
+    chat.at("10 14:00")
+    assert chat.change(memories.delete, mid, now=chat.now) == ["Sam once failed a driving test"]
+    mine = text(f"SELECT * FROM {memories.DELETED} WHERE bot_id = :b"), {"b": chat.bot}
+    with chat.engine.connect() as conn:
+        [left] = conn.execute(*mine).all()
+        assert "driving" not in str(left)
+    again = {"add": [add("Sam once failed a driving test.", 1), add("Sam has a new bicycle", 1)]}
+    chat.night("11 03:00", again)
+    assert chat.texts() == ["Sam has a new bicycle"]
+    with chat.engine.connect() as conn:  # that day has been read, so nothing of it is left
+        assert conn.execute(*mine).all() == []
+    # Said again afterwards, it is news.
+    chat.tell("11 12:00", "I failed my driving test again")
+    chat.night("12 03:00", again)
+    assert "Sam once failed a driving test." in chat.texts()
+
+
+def test_a_memory_deleted_for_good_leaves_an_update_on_hold(page):
+    chat = page.chat
+    mid = chat.keep("Sam once failed a driving test")
+    kept = [chat.keep(f"Fact number {n}") for n in range(4)]
+    chat.tell("10 12:00")
+    known = {m["id"]: n for n, m in enumerate(sorted(chat.rows().values(), key=lambda m: (m["told_at"], m["id"])), 1)}
+    assert chat.night("11 03:00", {"drop": [{"memory": known[k], "why": "over"} for k in kept],
+                                   "add": [add("Sam once failed a driving test in Dayton", 1),
+                                           add("Sam has a new bicycle", 1)]})["refused"] == 1
+    page.client.delete(f"{routes.BASE}/{mid}")
+    page.client.delete(f"{routes.BASE}/{mid}/forever")
+    problem = chat.status()["problem"]
+    assert [a["what"] for a in problem["held"]["add"]] == ["Sam has a new bicycle"]
+    assert page.client.post(f"{routes.UPDATE}/{problem['update_id']}/apply").status_code == 200
+    assert chat.texts() == ["Sam has a new bicycle"]
+
+
 def test_undoing_forget_on_a_muted_memory_keeps_it_muted(page):
     one = f"{routes.BASE}/{page.chat.keep('A sore subject')}"
     page.client.patch(one, json={"status": "muted"})

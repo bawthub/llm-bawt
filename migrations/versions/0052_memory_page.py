@@ -4,7 +4,9 @@ An update records how many messages it read, which run it was part of, and,
 while it is on hold, the exact changes it would make, so the user can apply or
 discard those. ``companion_memory_pauses`` holds when a bot's memory was off:
 what was said then is never read later. A bot whose memory is off today gets
-its pause from when it was switched off. No memory is touched.
+its pause from when it was switched off. ``companion_memory_deleted`` holds
+salted fingerprints of memories deleted for good, until the chats they came from
+have been read. No memory is touched.
 
 Revision ID: 0052_memory_page
 Revises: 0051_ring_reminders
@@ -32,6 +34,16 @@ TABLES = {
             PRIMARY KEY (bot_id, from_ts)
         )
     """,
+    "companion_memory_deleted": """
+        CREATE TABLE companion_memory_deleted (
+            -- Also the salt of its fingerprint.
+            id VARCHAR(36) PRIMARY KEY,
+            bot_id VARCHAR(64) NOT NULL,
+            user_id VARCHAR(128) NOT NULL,
+            deleted_at DOUBLE PRECISION NOT NULL,
+            words JSONB NOT NULL
+        )
+    """,
 }
 
 COLUMNS = {
@@ -56,6 +68,10 @@ def upgrade() -> None:
         ON companion_memory_pauses (bot_id) WHERE until_ts IS NULL
     """)
     op.execute("""
+        CREATE INDEX IF NOT EXISTS ix_companion_memory_deleted_person
+        ON companion_memory_deleted (bot_id, user_id)
+    """)
+    op.execute("""
         INSERT INTO companion_memory_pauses (bot_id, from_ts)
         SELECT p.slug, CASE WHEN p.requires_memory THEN EXTRACT(EPOCH FROM s.updated_at) ELSE 0 END
         FROM bot_profiles p
@@ -67,6 +83,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("companion_memory_pauses")
+    for name in TABLES:
+        op.drop_table(name)
     for name in COLUMNS:
         op.drop_column("companion_memory_updates", name)

@@ -509,6 +509,35 @@ async def test_caller_without_user_is_refused(tool, rig, store):
     assert receipt["result"] == "refused:caller_unverified" and tool.bell_requests == []
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("bell_status", [200, 400])
+async def test_a_notice_is_in_the_bell_before_its_push(tool, rig, store, monkeypatch, bell_status):
+    """TASK-4090: BawtHub's pushNotifications.test.ts accepts this same result and id."""
+    from llm_bawt.houses.fallback import push_system_notice
+
+    monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: CONFIG)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: None)
+    monkeypatch.setattr("llm_bawt.integrations.notify_store.NotifyStore", lambda _engine: store)
+    monkeypatch.setattr(notify_bell, "bell_http", notify_tools._bell_http)
+    rig.setting, rig.web_push_result, tool.bell_status = {"ha_services": []}, "sent", bell_status
+    sending = push_system_notice(
+        bot_id="fixture-bot", user_id="fixture-user", title="No memories saved", message="For 2 nights",
+        urgency="normal", link="/bots/memory?bot=fixture-bot",
+        dedupe_key="memory-update:3c70fba1-25db-4642-bfb7-5b9f19da9ec8", bell_first=True)
+    if bell_status == 400:
+        with pytest.raises(RuntimeError):
+            await sending
+        assert rig.web_push_bodies == []
+        return
+    assert (await sending)["result"] == "sent"
+    title, message = push_text("fixture-bot", "No memories saved", "For 2 nights", None)
+    assert bell_bodies(tool) == [{
+        "pushId": "memory-update:3c70fba1-25db-4642-bfb7-5b9f19da9ec8", "botId": "fixture-bot",
+        "userId": "fixture-user", "title": title, "message": message, "urgency": "normal",
+        "link": "/bots/memory?bot=fixture-bot", "result": "notice"}]
+    assert len(rig.web_push_bodies) == 1
+
+
 def test_bell_link_keeps_only_the_app_path():
     assert notify_bell.bell_link(None) is None
     assert notify_bell.bell_link("/chat/nova") == "/chat/nova"

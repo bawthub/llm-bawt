@@ -12,6 +12,7 @@ its earlier wording in ``old_versions``. Chat history is never touched.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -26,6 +27,8 @@ from ..utils.bot_partition import sanitize_table_name
 from .read_scope import not_private_sql
 
 TABLE = "companion_moments"
+#: Fingerprints of memories deleted for good, kept until their chats have been read.
+DELETED = "companion_memory_deleted"
 MAX_CHARS = 500
 #: Kept memories the bot can use, and those it keeps but must not bring up.
 KEPT = ("active", "muted")
@@ -83,7 +86,10 @@ def words(value: str) -> set[str]:
 
 def alike(a: str, b: str) -> float:
     """How much of the shorter text's meaning-carrying words the other one has."""
-    first, second = words(a), words(b)
+    return _shared(words(a), words(b))
+
+
+def _shared(first: set[str], second: set[str]) -> float:
     if not first or not second:
         return 0.0
     return len(first & second) / min(len(first), len(second))
@@ -257,11 +263,49 @@ def revert(conn, bot_id: str, user_id: str, memory_id: str) -> dict[str, Any] | 
     return _changed(conn, bot_id, user_id, memory_id, ", ".join(sets), "status <> 'retired'", **params)
 
 
-def delete(conn, bot_id: str, user_id: str, memory_id: str) -> bool:
-    """Delete a memory for good. Only one already forgotten; False when there is no such one."""
-    return conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND id = :id"
-                             " AND status = 'retired'"),
-                        {"b": bot_id, "u": person_key(user_id), "id": memory_id}).rowcount == 1
+def delete(conn, bot_id: str, user_id: str, memory_id: str, *, now: float) -> list[str] | None:
+    """Delete a memory for good. Only one already forgotten; None when there is no such one.
+
+    Returns the wordings it had. Its chats may still be waiting for a nightly
+    update, so fingerprints of those stay until they have been read
+    (:func:`forget_deleted`), and the update can't write it down again.
+    """
+    row = conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND id = :id"
+                            " AND status = 'retired' RETURNING what, old_versions"),
+                       {"b": bot_id, "u": person_key(user_id), "id": memory_id}).first()
+    if row is None:
+        return None
+    said = [row.what, *(old["what"] for old in row.old_versions)]
+    for what in said:
+        salt = str(uuid.uuid4())
+        conn.execute(text(f"INSERT INTO {DELETED} (id, bot_id, user_id, deleted_at, words)"
+                          " VALUES (:id, :b, :u, :now, CAST(:words AS jsonb))"),
+                     {"id": salt, "b": bot_id, "u": person_key(user_id), "now": now,
+                      "words": json.dumps(sorted(_fingerprint(what, salt)))})
+    return said
+
+
+def _fingerprint(what: str, salt: str) -> set[str]:
+    """What :func:`words` finds, unreadable but still comparable under the same salt."""
+    return {hashlib.sha256(f"{salt}:{word}".encode()).hexdigest()[:24] for word in words(what)}
+
+
+def deleted(conn, bot_id: str, user_id: str) -> list[tuple[str, set[str]]]:
+    """``(salt, fingerprint)`` of each wording this person deleted for good, for :func:`like_deleted`."""
+    return [(r.id, set(r.words)) for r in conn.execute(text(
+        f"SELECT id, words FROM {DELETED} WHERE bot_id = :b AND user_id = :u"),
+        {"b": bot_id, "u": person_key(user_id)})]
+
+
+def like_deleted(what: str, gone: list[tuple[str, set[str]]]) -> float:
+    """:func:`alike` for the nearest wording deleted for good."""
+    return max((_shared(_fingerprint(what, salt), marks) for salt, marks in gone), default=0.0)
+
+
+def forget_deleted(conn, bot_id: str, user_id: str, before: float) -> None:
+    """Drop the fingerprints of what was deleted by ``before``: every chat until then has been read."""
+    conn.execute(text(f"DELETE FROM {DELETED} WHERE bot_id = :b AND user_id = :u AND deleted_at <= :before"),
+                 {"b": bot_id, "u": person_key(user_id), "before": before})
 
 
 def _changed(conn, bot_id: str, user_id: str, memory_id: str, sets: str, where: str,

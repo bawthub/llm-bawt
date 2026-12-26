@@ -6,6 +6,8 @@ history. Recording is best-effort: the push already happened, so a BawtHub
 failure never changes the push result. The internal route upserts on the
 push id, so a retry can't add a second entry. A reminder (TASK-4087) is
 recorded first, with result ``reminder``, and pushed only if it stays unread.
+A notice that must be found even with no phone set up is also recorded first,
+with result ``notice``, and pushed straight after (TASK-4090).
 Logs carry the push id and an HTTP status or error type, never the pushed text.
 """
 from __future__ import annotations
