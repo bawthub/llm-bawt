@@ -10,8 +10,9 @@ from llm_bawt.integrations import home_audio
 from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError, OAUTH, REGISTRY
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
+from llm_bawt.providers.base import without_account
 from ..dependencies import get_service
-from .service_auth import LimitedTo, require_service_token
+from .service_auth import LimitedTo, refuse_non_admin, require_service_token
 
 router = APIRouter(prefix="/v1/integrations")
 # BawtHub-server only (TASK-2370): the bridges and the LAN never hold this bearer.
@@ -66,9 +67,9 @@ async def call(fn, *args):
         raise HTTPException(400, str(exc)) from exc
 
 
-def without_account(descriptor: dict) -> dict:
+def for_non_admin(descriptor: dict) -> dict:
     """An integration for a non-admin: whether it's connected, not whose account or address it uses."""
-    shown = {**descriptor, "connection": {**descriptor["connection"], "account": None, "meta": {}}}
+    shown = {**descriptor, "connection": without_account(descriptor["connection"])}
     if "workspace" in shown:
         shown["workspace"] = {"configured": shown["workspace"]["configured"]}
     if "client" in shown:
@@ -86,7 +87,7 @@ async def list_integrations(limited: LimitedTo = None):
     descriptors.append(await run_in_threadpool(nextcloud_manager().descriptor))
     credentials = CredentialIntegrations(get_service().config)
     descriptors.extend([await run_in_threadpool(credentials.descriptor, key) for key in CREDENTIAL_INTEGRATIONS])
-    return {"integrations": descriptors if limited is None else [without_account(item) for item in descriptors]}
+    return {"integrations": descriptors if limited is None else [for_non_admin(item) for item in descriptors]}
 
 
 MAX_CREDENTIAL_VALUES = 16
@@ -131,7 +132,7 @@ class SpeakerChoice(BaseModel):
     home: str  # as listed, so a choice made on an outdated page is refused
 
 
-@router.get("/home-assistant/speakers")
+@router.get("/home-assistant/speakers", dependencies=[Depends(refuse_non_admin)])
 async def announcement_speakers():
     """Speakers bots could announce on, and which ones the owner allows (TASK-3818)."""
     async with httpx.AsyncClient(verify=shared_tls()) as http:

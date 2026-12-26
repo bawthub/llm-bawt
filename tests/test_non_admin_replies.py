@@ -21,7 +21,7 @@ from llm_bawt.integrations.connections import IntegrationConnections, Integratio
 from llm_bawt.integrations.credential_integrations import CredentialIntegrations
 from llm_bawt.providers import crypto
 from llm_bawt.providers.base import ConnectionRecord
-from llm_bawt.service.routes import integrations, jobs, message_routing, nextcloud_setup
+from llm_bawt.service.routes import integrations, jobs, message_routing, nextcloud_setup, providers
 from llm_bawt.service.routes.service_auth import WEB_ADMIN_HEADER, WEB_USER_HEADER
 from llm_bawt.service.scheduler import JobRun, JobStatus, JobType, ScheduledJob
 from tests.support.stores import settings_store
@@ -175,6 +175,11 @@ def connected(monkeypatch):
     monkeypatch.setattr(integrations, "IntegrationConnections", lambda _: IntegrationConnections(None, store=store))
     monkeypatch.setattr(integrations, "CredentialIntegrations", lambda _: credentials)
     monkeypatch.setattr(nextcloud_setup, "manager", lambda: setup)
+
+    async def speakers(_config, _http):
+        return {"home": "https://ha.alice.example.com", "speakers": [{"name": "Alice's bedroom"}]}
+
+    monkeypatch.setattr(integrations.home_audio, "list_speakers", speakers)
     return client(nextcloud_setup.router, integrations.router)
 
 
@@ -197,10 +202,56 @@ def test_integrations_name_the_account_only_to_admins_and_bots(connected, caller
         assert {"https://sonarr.alice.example.com"} <= {field.get("value") for field in sonarr["fields"]}
 
 
+@pytest.fixture
+def providers_api(monkeypatch):
+    def adapter(provider: str, method: str, **extra):
+        health = {"state": "ok", "detail": f"{provider} at https://box.alice.example.com"
+                  if method == providers.AUTH_ENDPOINT else "expires soon"}
+        return SimpleNamespace(
+            id=provider, label=provider, auth_methods=(method,), health=lambda: health,
+            descriptor=lambda: {"id": provider, "health": health, **extra, "connection": ConnectionRecord(
+                provider=provider, status="connected", account=OWNER,
+                meta={"base_url": "https://box.alice.example.com"}).public()})
+
+    adapters = {"cloud": adapter("cloud", "api_key"),
+                "local": adapter("local", providers.AUTH_ENDPOINT, endpoint_default="https://box.alice.example.com")}
+    monkeypatch.setattr(providers, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(providers, "all_adapters", lambda _config: list(adapters.values()))
+    monkeypatch.setattr(providers, "get_adapter", lambda _config, provider: adapters.get(provider))
+    return client(providers.router)
+
+
 @everyone
-@pytest.mark.parametrize("path", ["status", "rooms", "bots"])
-def test_the_nextcloud_account_is_an_admins(connected, caller, path):
-    reply = connected.get(f"/v1/integrations/nextcloud-talk/{path}", headers=CALLERS[caller])
+def test_providers_name_the_account_and_server_only_to_admins_and_bots(providers_api, caller):
+    listed = providers_api.get("/v1/providers", headers=CALLERS[caller])
+    one = providers_api.get("/v1/providers/local", headers=CALLERS[caller])
+    health = providers_api.get("/v1/providers/health", headers=CALLERS[caller])
+    cloud, local = listed.json()["providers"]
+    # Everyone sees what is connected and whether it works.
+    assert cloud["connection"]["connected"] and local["connection"]["connected"] and one.json() == local
+    assert cloud["health"]["detail"] == "expires soon"
+    assert [row["state"] for row in health.json()["providers"]] == ["ok", "ok"]
+    if caller == "member":
+        assert "alice" not in listed.text + one.text + health.text
+    else:
+        assert cloud["connection"]["account"] == OWNER
+        assert local["endpoint_default"] == local["connection"]["meta"]["base_url"] == "https://box.alice.example.com"
+        assert "box.alice" in health.json()["providers"][1]["detail"]
+
+
+@everyone
+def test_github_installations_are_an_admins(providers_api, caller):
+    reply = providers_api.get("/v1/providers/github/installations", headers=CALLERS[caller])
+    # No GitHub adapter here, so an allowed caller gets as far as "not available".
+    assert reply.status_code == (403 if caller == "member" else 404)
+
+
+@everyone
+@pytest.mark.parametrize("path", [
+    "nextcloud-talk/status", "nextcloud-talk/rooms", "nextcloud-talk/bots", "home-assistant/speakers"])
+def test_what_is_behind_a_connection_is_an_admins(connected, caller, path):
+    reply = connected.get(f"/v1/integrations/{path}", headers=CALLERS[caller])
     assert reply.status_code == (403 if caller == "member" else 200)
     if caller == "member":
         assert reply.json()["detail"]["code"] == "admin_required"
+        assert "alice" not in reply.text.lower()

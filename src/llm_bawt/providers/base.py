@@ -130,6 +130,11 @@ class ConnectionRecord:
         }
 
 
+def without_account(connection: dict[str, Any]) -> dict[str, Any]:
+    """A :meth:`ConnectionRecord.public` view for a non-admin: whether it's connected, not whose account it is."""
+    return {**connection, "account": None, "meta": {}}
+
+
 @dataclass
 class DeviceFlowStart:
     user_code: str

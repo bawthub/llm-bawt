@@ -29,11 +29,17 @@ from ..dependencies import get_service
 from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
-from ...providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED
+from ...providers.base import (
+    AUTH_API_KEY,
+    AUTH_CLI_OAUTH,
+    AUTH_DEVICE_OAUTH,
+    STATUS_CONNECTED,
+    without_account,
+)
 from ...providers.ollama import AUTH_ENDPOINT
 from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
 from ...providers.registry import all_adapters, get_adapter
-from .service_auth import require_service_token
+from .service_auth import LimitedTo, refuse_non_admin, require_service_token
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +83,29 @@ def _adapter_or_404(provider_id: str):
     return adapter
 
 
+def _health_for(adapter, health: dict, limited: str | None) -> dict:
+    """A server-URL provider's health text names the server's address, which is an admin's to see."""
+    return {**health, "detail": None} if limited is not None and AUTH_ENDPOINT in adapter.auth_methods else health
+
+
+def _descriptor_for(adapter, limited: str | None) -> dict:
+    """The adapter's descriptor; for a non-admin, without whose account or which server it uses."""
+    shown = adapter.descriptor()
+    if limited is None:
+        return shown
+    shown = {**shown, "connection": without_account(shown["connection"]),
+             "health": _health_for(adapter, shown["health"], limited)}
+    if "endpoint_default" in shown:
+        shown["endpoint_default"] = ""
+    return shown
+
+
 @router.get("/v1/providers")
-async def list_providers():
+async def list_providers(limited: LimitedTo = None):
     service = get_service()
     # TASK-2672: descriptors read health, which can query the DB; off the loop.
     return {"providers": await run_in_threadpool(
-        lambda: [a.descriptor() for a in all_adapters(service.config)])}
+        lambda: [_descriptor_for(a, limited) for a in all_adapters(service.config)])}
 
 
 _GUIDE_FIELDS = ("category", "description", "credential_help", "setup_url")
@@ -103,7 +126,7 @@ def _credential_guide(adapter) -> dict[str, str]:
 
 
 @router.get("/v1/providers/health")
-async def providers_health():
+async def providers_health(limited: LimitedTo = None):
     """Cheap aggregate credential health for UI polling (TASK-637).
 
     No secrets, no PTY, no upstream calls — file/DB reads only. Registered
@@ -125,7 +148,7 @@ async def providers_health():
                 "id": a.id,
                 "label": a.label,
                 **(_credential_guide(a) if h.get("state") in ("warning", "broken") else {}),
-                **h,
+                **_health_for(a, h, limited),
                 # TASK-2104: a server-URL provider's failures aren't credential problems.
                 "endpoint": AUTH_ENDPOINT in a.auth_methods,
             })
@@ -138,8 +161,8 @@ async def providers_health():
 
 
 @router.get("/v1/providers/{provider_id}")
-async def get_provider(provider_id: str):
-    return await run_in_threadpool(_adapter_or_404(provider_id).descriptor)
+async def get_provider(provider_id: str, limited: LimitedTo = None):
+    return await run_in_threadpool(_descriptor_for, _adapter_or_404(provider_id), limited)
 
 
 @router.post("/v1/providers/{provider_id}/connect/start", dependencies=_SERVICE)
@@ -579,7 +602,7 @@ async def github_configure_app(request: Request, response: Response):
     return {"configured": True}
 
 
-@router.get("/v1/providers/github/installations")
+@router.get("/v1/providers/github/installations", dependencies=[Depends(refuse_non_admin)])
 async def github_installations():
     service = get_service()
     adapter = get_adapter(service.config, "github")

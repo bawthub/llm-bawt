@@ -7,18 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetup, SetupError, LOGIN_TTL
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from ..dependencies import get_service
-from .service_auth import LimitedTo, require_service_token
-
-
-def refuse_non_admin(limited: LimitedTo = None) -> None:
-    """The connected account is an admin's, so its rooms, bots and people are too."""
-    if limited is not None:
-        raise HTTPException(403, {"code": "admin_required", "message": "Only an admin can open this connection."},
-                            headers={"Cache-Control": "no-store"})
-
+from .service_auth import refuse_non_admin, require_service_token
 
 router = APIRouter(prefix="/v1/integrations/nextcloud-talk", tags=["Integrations"])
 _SERVICE = [Depends(require_service_token)]
+# The connected account is an admin's, so its rooms, bots and people are too.
 _ACCOUNT = [Depends(refuse_non_admin)]
 COOKIE = "__Secure-bawthub-nextcloud-login"
 COOKIE_PATH = "/api/chat/proxy/v1/integrations/nextcloud-talk"

@@ -57,6 +57,13 @@ def limited_to(request: Request) -> str | None:
 LimitedTo = Annotated[str | None, Depends(limited_to)]
 
 
+def refuse_non_admin(limited: LimitedTo = None) -> None:
+    """A route dependency for a read whose whole reply is about a connection an admin made."""
+    if limited is not None:
+        raise HTTPException(403, {"code": "admin_required", "message": "Only an admin can open this connection."},
+                            headers=NO_STORE)
+
+
 def change_limited_to(request: Request) -> str | None:
     """:func:`limited_to` for a change behind the service bearer.
 
@@ -124,5 +131,5 @@ async def read_body(request: Request, model: type[Body]) -> Body:
 
 
 __all__ = [
-    "NO_STORE", "LimitedTo", "check_service_bearer", "limited_to", "read_body", "require_mutation_service_token", "require_service_token",
+    "NO_STORE", "LimitedTo", "check_service_bearer", "limited_to", "read_body", "refuse_non_admin", "require_mutation_service_token", "require_service_token",
 ]
