@@ -8,10 +8,11 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.usage_hook import last_finish_reason
 from llm_bawt.models.message import Message
 from llm_bawt.utils.config import Config
+
+from .local_client import LocalClient
 
 # Disable vLLM's multiprocess engine before import — it spawns engine cores in
 # subprocesses via ZMQ/shared memory, which fails in Docker (especially WSL2).
@@ -32,7 +33,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-class VLLMClient(LLMClient):
+class VLLMClient(LocalClient):
     """Client for running HuggingFace models using vLLM for high-throughput inference.
     
     vLLM is optimized for serving LLMs with features like:
@@ -121,8 +122,8 @@ class VLLMClient(LLMClient):
         # Passing quantization when it's already in the model's config.json causes validation errors.
         if quantization and self.config.VERBOSE:
             logger.info(f"Model specifies quantization: {quantization} (vLLM will auto-detect from config)")
-        # Cap context length to what's configured (or 32768 default) so vLLM
-        # doesn't try to allocate KV cache for the model's full context (e.g. 256K).
+        # The model's own window, unless its serving config caps the engine lower
+        # because the whole window doesn't fit on the GPU.
         engine_params["max_model_len"] = max_model_len or self.effective_context_window
 
         if self.config.VERBOSE:

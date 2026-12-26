@@ -2,10 +2,11 @@ import logging
 import os
 from typing import List, Dict, Any, Iterator
 
-from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.usage_hook import last_finish_reason
 from llm_bawt.utils.config import Config # Keep for type hinting
 from llm_bawt.models.message import Message
+
+from .local_client import LocalClient
 
 try:
     from llama_cpp import Llama
@@ -16,7 +17,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-class LlamaCppClient(LLMClient):
+class LlamaCppClient(LocalClient):
     """Client for running GGUF models using llama-cpp-python."""
 
     def __init__(self, model_path: str, config: Config, chat_format: str | None = None, model_definition: dict | None = None):
