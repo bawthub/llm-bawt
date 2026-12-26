@@ -111,7 +111,8 @@ def test_retrieval_store_shared_only_when_enabled(run_start, enabled):
     assert path.exists() == (enabled == "0")
 
 
-def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path):
+@pytest.mark.parametrize("compiles", [True, False])
+def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path, compiles):
     """Python alone misses a same-size edit within one mtime second (TASK-4470)."""
     module = run_start.app / "src" / "edited.py"
     module.parent.mkdir()
@@ -126,9 +127,12 @@ def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path):
                               env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     assert [imported(1), imported(2)] == ["1", "1"]  # the hazard, without server.sh
-    calls = run_start(PYTHONPYCACHEPREFIX=env["PYTHONPYCACHEPREFIX"])
+    calls = run_start(PYTHONPYCACHEPREFIX=env["PYTHONPYCACHEPREFIX"],
+                      FAKE_PYTHON=sys.executable if compiles else "/bin/false")
     assert "compileall" in calls[0]  # before either service
-    assert [imported(2), imported(3)] == ["2", "3"]
+    assert imported(2) == "2"
+    if compiles:  # and an edit after the start is seen too
+        assert imported(3) == "3"
 
 
 def test_app_image_leaves_sync_policy_to_server_sh():

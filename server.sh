@@ -51,11 +51,12 @@ is_running() {
 # compile our source before anything imports it. Left to itself Python trusts a
 # saved file whose source has the same size and whole-second mtime, so a quick
 # edit could keep running the old code. checked-hash compares the content on
-# every load instead, and -f replaces entries Python saved itself (TASK-4470).
-# A failure here only costs a slower start.
+# every load instead. The last run's files go first, so a failed compile leaves
+# nothing old to load and only costs a slower start (TASK-4470).
 compile_source() {
   [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || return 0
-  uv run $(uv_flags) python -P -m compileall -qf -j 0 --invalidation-mode checked-hash "$ROOT_DIR/src" \
+  rm -rf -- "${PYTHONPYCACHEPREFIX}${ROOT_DIR}/src"
+  uv run $(uv_flags) python -P -m compileall -q -j 0 --invalidation-mode checked-hash "$ROOT_DIR/src" \
     || echo "[server] Could not compile all of the source ahead of the start" >&2
 }
 
