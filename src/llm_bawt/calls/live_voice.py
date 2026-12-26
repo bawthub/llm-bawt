@@ -12,6 +12,7 @@ is how :func:`add_call_lines` finds what an agent's own transcript never saw.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from sqlalchemy import text
@@ -30,6 +31,8 @@ HISTORY_LINES = 20
 HISTORY_LINE_CHARS = 600
 PERSONALITY_CHARS = 3000
 NOTICE_LINES = 40
+# A line can arrive a moment before the message it follows is saved.
+ASKED_WAIT_SEC = 3.0
 
 # Only the lines since the bot last wrote something itself.
 _CALL_LINES = text("""
@@ -106,6 +109,18 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
     }
 
 
+def _asked_at(engine, bot_id: str, message_id: str) -> float | None:
+    """When the bot took this message, once it has."""
+    until = time.monotonic() + ASKED_WAIT_SEC
+    while True:
+        with engine.connect() as conn:
+            asked = conn.execute(text("SELECT timestamp FROM messages WHERE id = :id AND bot_id = :partition"),
+                                 {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
+        if asked is not None or time.monotonic() >= until:
+            return None if asked is None else float(asked)
+        time.sleep(0.05)
+
+
 def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, message_id: str,
               role: str, content: str, timestamp: float, after: str | None = None) -> str:
     """Keep one line of the call that no turn saved. Repeating an id changes nothing.
@@ -120,13 +135,11 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
     client = service.get_memory_client(bot_id, user_id)
     if client is None:
         raise RuntimeError("Memory client unavailable")
-    if after:
-        with service._turn_log_store.engine.connect() as conn:
-            asked = conn.execute(text("SELECT timestamp FROM messages WHERE id = :id AND bot_id = :partition"),
-                                 {"id": after, "partition": sanitize_table_name(bot_id)}).scalar()
-        timestamp = max(timestamp, float(asked) + 0.001) if asked is not None else timestamp
-    author = ("user", user_id) if role == "user" else ("bot", bot_id)
     sink = persistence_for_session(session_id)
+    if after and not sink.private:  # a private session's messages are not in this table
+        asked = _asked_at(service._turn_log_store.engine, bot_id, after)
+        timestamp = max(timestamp, asked + 0.001) if asked is not None else timestamp
+    author = ("user", user_id) if role == "user" else ("bot", bot_id)
     turn = call_turn(session_id) if sink.private else None
     saved = sink.add_memory_message(
         client, role, content, session_id, timestamp, message_id, None, None, *author,

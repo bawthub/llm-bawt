@@ -1,6 +1,7 @@
 """TASK-4246: what llm-bawt gives and keeps for a call a live speech model answers."""
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from decimal import Decimal
@@ -117,6 +118,17 @@ def test_a_line_follows_the_message_it_came_after(env):
                            author_entity_type="user", author_entity_id=USER)
     said = {**line("assistant", "Let me check."), "timestamp": time.time() - 6}
     assert env.client.post(f"{URL}/lines", json={**said, "after": asked}).status_code == 200
+    assert [m["content"] for m in env.memory.get_messages(limit=10)] == ["Any trains?", "Let me check."]
+
+
+def test_a_line_sent_just_before_its_message_is_saved_still_follows_it(env):
+    asked = str(uuid.uuid4())
+    late = threading.Timer(0.4, lambda: env.memory.add_message(
+        "user", "Any trains?", message_id=asked, timestamp=time.time(),
+        author_entity_type="user", author_entity_id=USER))
+    late.start()
+    assert env.client.post(f"{URL}/lines", json={**line("assistant", "Let me check."), "after": asked}).status_code == 200
+    late.join()
     assert [m["content"] for m in env.memory.get_messages(limit=10)] == ["Any trains?", "Let me check."]
 
 
