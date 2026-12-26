@@ -117,6 +117,18 @@ def test_responses_raw_empty_failure_propagates(terminal, message):
         list(_responses([NS(type=terminal)]).stream_raw([]))
 
 
+@pytest.mark.parametrize("with_tools", [False, True])
+def test_responses_stream_that_closes_without_completing_is_unfinished(with_tools):
+    events = [NS(type="response.output_text.delta", delta="Partial answer")]
+    if with_tools:
+        events += [*_tool_events(), NS(type="response.output_item.done", item=NS(
+            type="function_call", id="item-1", call_id="call-1", name="do_thing", arguments="{}"))]
+    stream = _responses(events).stream_with_tools([])
+    assert next(stream) == "Partial answer"
+    with pytest.raises(RuntimeError, match=STOPPED_EARLY_ERROR):
+        next(stream)
+
+
 def test_responses_completed_tool_call_control():
     events = _tool_events() + [NS(type="response.completed")]
     assert list(_responses(events).stream_with_tools([])) == [{

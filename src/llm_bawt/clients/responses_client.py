@@ -280,12 +280,14 @@ class ResponsesClient(LLMClient):
         # Track function calls: item_id -> {call_id, name, arguments}
         func_calls: dict[str, dict] = {}
         usage_response = None
+        completed = False
 
         try:
             stream = self._create(self.client, payload)
 
             for event in stream:
                 etype = getattr(event, "type", "")
+                completed = completed or etype == "response.completed"
                 if etype in {"response.completed", "response.failed", "response.incomplete"}:
                     usage_response = getattr(event, "response", None)
                 if (etype == "response.incomplete" and not content_buffer.strip() and not func_calls
@@ -354,6 +356,11 @@ class ResponsesClient(LLMClient):
                     fc["name"] = getattr(event, "name", "") or fc["name"]
                     fc["call_id"] = getattr(event, "call_id", "") or fc["call_id"]
                     fc["arguments"] = getattr(event, "arguments", "") or fc["arguments"]
+
+            if not completed and (func_calls or content_buffer.strip()):
+                # The connection closed before the reply was finished.
+                logger.warning("Responses stream for model '%s' closed without completing", self.model)
+                raise _ended_early(None, incomplete=True, calling_tool=bool(func_calls))
 
             # Emit accumulated tool calls (same contract as OpenAIClient)
             if func_calls:
