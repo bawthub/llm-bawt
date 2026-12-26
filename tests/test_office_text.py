@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import tracemalloc
 import zipfile
 
 import pytest
@@ -105,6 +106,31 @@ def test_what_is_unpacked_is_capped(monkeypatch):
     assert text.startswith("start") and not complete
     with pytest.raises(NoText, match="too big"):
         file_text(docx("<w:p/>" * 100_000))
+
+
+def test_a_cell_with_line_breaks_stays_one_cell():
+    raw = xlsx(("A", '<row r="1"><c t="s"><v>0</v></c><c><v>7</v></c></row><row r="2"><c><v>8</v></c></row>'),
+               strings="<si><t>first\nsecond</t></si>")
+    assert file_text(raw)[0].endswith('\n"first\nsecond",7\n8')
+
+
+def test_a_row_repeating_one_long_text_is_cut_before_it_is_built():
+    cells = '<c t="s"><v>0</v></c>' * 16_000
+    raw = xlsx(("A", f'<row r="1">{cells}</row>'), strings=f"<si><t>{'x' * 40_000}</t></si>")
+    tracemalloc.start()
+    text, complete = file_text(raw, enough=100_000)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert not complete and 100_000 < len(text) < 140_000 and peak < 20_000_000
+    # Reading further gives the same start, so pages join up.
+    assert file_text(raw, enough=200_000)[0].startswith(text[:100_000])
+
+
+def test_time_is_checked_inside_one_piece_of_the_file(monkeypatch):
+    clock = iter(range(1_000_000))
+    monkeypatch.setattr(module.time, "monotonic", lambda: float(next(clock)))
+    text, complete = file_text(docx("".join(para(f"line {i}") for i in range(500))))
+    assert text.startswith("line 0") and "line 20" not in text and not complete
 
 
 def test_an_entity_bomb_is_refused_and_outside_links_are_not_followed():

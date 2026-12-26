@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 MAX_UNPACKED = 100 * 1024 * 1024
 MAX_PARTS = 10_000
 SECONDS = 20.0
+#: Excel's own limits. A file past them wasn't written by it.
 MAX_COLUMNS = 16_384
+MAX_CELL_CHARS = 32_767
+MAX_FORMAT_CHARS = 255
 
 ZIP_MAGIC = b"PK\x03\x04"
 OLD_OFFICE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -96,14 +99,18 @@ class _Lines:
     def __init__(self, enough: int | None) -> None:
         self.lines: list[str] = []
         self.found = False
-        self._enough = enough
+        self._enough = MAX_UNPACKED if enough is None else enough
         self._size = -1  # the first line has no line break before it
+
+    @property
+    def room(self) -> int:
+        return self._enough - self._size
 
     def append(self, line: str, *, label: bool = False) -> None:
         self.lines.append(line)
         self.found = self.found or (not label and bool(line.strip()))
         self._size += len(line) + 1
-        if self._enough is not None and self._size > self._enough:
+        if self._size > self._enough:
             raise _Stop
 
 
@@ -114,6 +121,10 @@ class _Package:
         self._zip = zipfile.ZipFile(io.BytesIO(raw))
         self._left = MAX_UNPACKED
         self._deadline = time.monotonic() + SECONDS
+
+    def _check_time(self) -> None:
+        if time.monotonic() > self._deadline:
+            raise _Stop
 
     def links(self, part: str) -> list[tuple[str, str, str]]:
         """``(kind, part, id)`` for the parts of this file that ``part`` refers to."""
@@ -157,6 +168,7 @@ class _Package:
 
         def on_end(tag: str) -> None:
             nonlocal skipping
+            self._check_time()  # one chunk can close thousands of nested tables
             if skipping:
                 skipping -= 1
             elif end:
@@ -174,8 +186,9 @@ class _Package:
         with self._zip.open(info) as stream:
             while chunk := stream.read(65_536):
                 self._left -= len(chunk)
-                if self._left < 0 or time.monotonic() > self._deadline:
+                if self._left < 0:
                     raise _Stop
+                self._check_time()
                 parser.Parse(chunk, False)
         parser.Parse(b"", True)
 
@@ -260,7 +273,7 @@ def _shared_strings(package: _Package, part: str | None) -> list[str]:
         if tag == "t":
             pieces.append(text)
         elif tag == "si":
-            strings.append("".join(pieces))
+            strings.append("".join(pieces)[:MAX_CELL_CHARS])
             pieces.clear()
 
     if part:
@@ -277,7 +290,7 @@ def _date_styles(package: _Package, part: str | None) -> dict[int, bool]:
     def start(tag: str, attrs: dict[str, str]) -> None:
         nonlocal inside
         if tag == "numFmt":
-            codes[attrs.get("numFmtId", "")] = attrs.get("formatCode", "")
+            codes[attrs.get("numFmtId", "")] = attrs.get("formatCode", "")[:MAX_FORMAT_CHARS]
         elif tag == "cellXfs":
             inside = True
         elif tag == "xf" and inside:
@@ -290,19 +303,19 @@ def _date_styles(package: _Package, part: str | None) -> dict[int, bool]:
 
     if part:
         package.read(part, start, end)
-    styles: dict[int, bool] = {}
-    for style, number in enumerate(formats):
-        code = codes.get(number)
-        if code is None:
-            if number.isdecimal() and int(number) in _DATE_FORMATS:
-                styles[style] = number == "46"
-            continue
-        # Quoted, escaped and padding characters are shown as they are, not format letters.
-        code = re.sub(r'"[^"]*"|[\\_*].', "", code).split(";")[0].lower()
-        elapsed = bool(re.search(r"\[(h+|m+|s+)\]", code))
-        if elapsed or re.search(r"[dmyhs]", re.sub(r"\[[^\]]*\]", "", code)):
-            styles[style] = elapsed
-    return styles
+    kinds = {number: _date_kind(number, codes.get(number)) for number in set(formats)}
+    return {style: kind for style, number in enumerate(formats) if (kind := kinds[number]) is not None}
+
+
+def _date_kind(number: str, code: str | None) -> bool | None:
+    """None for a plain number, False for a date or time, True for a length of time."""
+    if code is None:
+        return number == "46" if number.isdecimal() and int(number) in _DATE_FORMATS else None
+    # Quoted, escaped and padding characters are shown as they are, not format letters.
+    code = re.sub(r'"[^"]*"|[\\_*].', "", code).split(";")[0].lower()
+    if re.search(r"\[(h+|m+|s+)\]", code):
+        return True
+    return False if re.search(r"[dmyhs]", re.sub(r"\[[^\]]*\]", "", code)) else None
 
 
 def _sheet(package: _Package, part: str, strings: list[str], dates: dict[int, bool],
@@ -349,14 +362,22 @@ def _sheet(package: _Package, part: str, strings: list[str], dates: dict[int, bo
             else:
                 shown_value = value or ""
             if shown_value and column <= MAX_COLUMNS:
-                row[column] = shown_value
+                row[column] = shown_value[:MAX_CELL_CHARS]
         elif tag == "row" and row:
             if number != shown + 1:
                 out.append(f"[Row {number}]", label=True)
             shown = number
+            # Many cells can share one long text, so a row past the room left is cut before it is built.
+            cells: list[str] = []
+            room = out.room
+            for i in range(1, max(row) + 1):
+                cells.append(row.get(i, ""))
+                room -= len(cells[-1]) + 1
+                if room < 0:
+                    break
             line = io.StringIO()
-            csv.writer(line, lineterminator="").writerow(row.get(i, "") for i in range(1, max(row) + 1))
-            out.append(line.getvalue())
+            csv.writer(line).writerow(cells)  # its own line ending makes it quote a cell with line breaks
+            out.append(line.getvalue().removesuffix("\r\n"))
 
     package.read(part, start, end)
 
