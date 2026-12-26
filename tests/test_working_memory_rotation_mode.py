@@ -206,10 +206,18 @@ def _route(monkeypatch):
 @pytest.mark.parametrize(("flag", "mode"), [(None, "pinned"), (True, "pinned"), (False, "suppressed")])
 def test_activating_session_route_passes_the_flag_mode(monkeypatch, flag, mode):
     sessions, seen = _route(monkeypatch)
+    dropped = []
+
+    async def drop(_service, bot_id, user_id):
+        dropped.append((bot_id, user_id))
+
+    monkeypatch.setattr(sessions, "get_service", lambda: None)
+    monkeypatch.setattr(sessions, "drop_questions_for_new_chat", drop)
     body = sessions.CreateSessionRequest(bot_id="test-bot", user="test-user",
                                          include_working_memory=flag)
     assert asyncio.run(sessions.create_session(body=body)).session_id == "next"
     assert seen == [{"bot_id": "test-bot", "user_id": "test-user", "working_memory_mode": mode}]
+    assert dropped == [("test-bot", "test-user")]  # TASK-4464: the old chat's open question goes too
 
 
 def test_non_activating_session_refuses_suppression(monkeypatch):
