@@ -35,9 +35,11 @@ GIST_MARK = "Dream, didn't happen:"
 
 #: Around the text of a dream told on request (TASK-4517). It is saved nowhere:
 #: the bot has it in the turn that asked, and later turns only see that there was one.
+#: The stub says it was real, or the bot reads a missing text as no dream and
+#: tells the user it made that one up.
 TOLD_START, TOLD_END = "[Dream on request]", "[End of dream]"
 _TOLD = re.compile(f"{re.escape(TOLD_START)}.*?(?:{re.escape(TOLD_END)}|\\Z)", re.DOTALL)
-TOLD_STUB = "[A dream told on request. It was not kept.]"
+TOLD_STUB = "[You really had this dream and told it in your reply to this. Only its text is left out here.]"
 
 LEASE_SECONDS = 30 * 60
 MAX_ATTEMPTS = 5

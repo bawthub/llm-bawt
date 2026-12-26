@@ -2,13 +2,17 @@
 
 import random
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from llm_bawt.core.prompt_builder import PromptBuilder
+from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory.dream_recipe import DreamFailed, Scrap, dream_prompt, make_dream, repeats_itself
 from llm_bawt.memory.dreams import CONTEXT_MARK, Dream
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompts.synced_defaults import synced_body
 from llm_bawt.memory.context_selection import ContextLimits, select_context
 
 
@@ -180,3 +184,21 @@ def test_a_bot_that_writes_its_own_dream_gets_the_whole_prompt():
     assert all('"the garden gate is stuck" / "we fixed the accordion"' in p and "{" not in p for p in prompts)
     with pytest.raises(DreamFailed):
         dream_prompt(bot_id="helper", user_name="Sam", scraps=[], recent=[])
+
+
+@pytest.mark.parametrize("has_dream", [True, False])
+@pytest.mark.parametrize("has_tool", [True, False])
+def test_a_bot_that_never_dreamed_still_knows_the_tool(has_dream, has_tool):
+    reader = SimpleNamespace(has_dream=lambda *, user_id: has_dream)
+    bot = SimpleNamespace(
+        bot_id="pixel", user_id="sam", _db_available=True,
+        memory=SimpleNamespace(get_short_term_manager=lambda: reader),
+        _offers_tool=lambda name, *, or_search: has_tool and name == "dreams" and or_search,
+        config_resolver=SimpleNamespace(
+            resolve_body=lambda key, **k: SimpleNamespace(body=synced_body(key), source="default")))
+    bot._add_registry_section = PromptSectionsMixin._add_registry_section.__get__(bot)
+    builder = PromptBuilder()
+    PromptSectionsMixin._sec_dream_guidance(bot, builder, "hi")
+    prompt = builder.build()
+    assert (synced_body("chat.dream_guidance").strip() in prompt) == has_dream
+    assert (synced_body("chat.dream_tool").strip() in prompt) == has_tool

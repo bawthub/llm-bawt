@@ -66,7 +66,7 @@ def _dream_now(capability: str | None) -> dict[str, Any]:
         return {"write_it_yourself": made["prompt"],
                 "message": "Write that dream now and tell it in your reply. It is not saved anywhere."}
     return {"dream": store.told(made["dream"]),
-            "message": "You just dreamed this. Tell it now: it is not saved, and you won't have it next turn."}
+            "message": "You just dreamed this. Tell it now, all of it."}
 
 
 @mcp.tool(

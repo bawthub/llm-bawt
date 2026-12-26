@@ -221,7 +221,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="chat.dream_tool",
         title="Dreams: The Tool",
         category="dreams",
-        metadata={"notes": "Follows chat.dream_guidance, only on turns where the bot has the dreams tool."},
+        metadata={"notes": "Added to a chat bot's prompt when it has the dreams tool, whether or not it has dreamed yet."},
     ),
     "chat.selfie_guidance": PromptDefinition(
         key="chat.selfie_guidance",

@@ -275,7 +275,9 @@ class PromptSectionsMixin:
     def _sec_dream_guidance(self, builder: PromptBuilder, prompt: str) -> None:
         """How to treat [Dream] entries (registry ``chat.dream_guidance``, TASK-4061).
 
-        Shown whenever the bot has had one, even if dreams are off by now.
+        Shown whenever the bot has had one, even if dreams are off by now. The
+        tool's line needs no dream yet: without it a bot that never had one says
+        it can't dream, or makes one up (TASK-4517).
         """
         reader = getattr(getattr(self, "memory", None), "get_short_term_manager", None)
         if not (self._db_available and callable(reader)):
@@ -285,11 +287,10 @@ class PromptSectionsMixin:
         except Exception as e:  # noqa: BLE001 - never fail a turn over this
             logger.warning("Dream check failed for bot %s: %s", self.bot_id, e)
             return
-        if has_dream:
-            keys = ["chat.dream_guidance"]
-            if self._offers_tool("dreams", or_search=True):
-                keys.append("chat.dream_tool")
-            self._add_registry_section(builder, "dream_guidance", keys, "has had a dream")
+        keys = ["chat.dream_guidance"] if has_dream else []
+        if self._offers_tool("dreams", or_search=True):
+            keys.append("chat.dream_tool")
+        self._add_registry_section(builder, "dream_guidance", keys, "has had a dream, or has the dreams tool")
 
     def _sec_selfie_guidance(self, builder: PromptBuilder, prompt: str) -> None:
         """Whether the bot can send selfies (TASK-4121), and if not, what is missing.
