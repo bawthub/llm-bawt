@@ -842,6 +842,50 @@ def fetch_anthropic_api_models(api_key: str) -> tuple[bool, list[dict[str, Any]]
         return False, []
 
 
+def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Discovered rows as the Add model window lists them (TASK-4234).
+
+    Each row gets a readable ``name``, and ``description`` stays only when it
+    says more than the name. A Claude model and its ``[1m]`` id are one row when
+    both run at the same size; the dropped id is kept in ``aliases``, so the
+    window still knows the model is already added under it.
+    """
+    from ..media.models import display_name
+
+    provider_key = provider.strip().lower()
+    local = provider_key in (*OllamaDiscoveryProvider.aliases, *LlamaServerDiscoveryProvider.aliases)
+    claude = provider_key in ("claude", "claude-code", "anthropic")
+    sizes = {row["id"]: row.get("context_length") for row in rows}
+
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        model_id, blurb = row["id"], row.get("description") or ""
+        base = model_id.removesuffix(CLAUDE_CODE_1M_SUFFIX) if claude else model_id
+        is_twin = base != model_id and base in sizes
+        if is_twin and sizes[base] == sizes[model_id]:
+            continue
+        if local:
+            name = model_id
+        elif claude:
+            listed, blurb = blurb.split(" · ")[0].strip(), ""
+            name = listed if listed and listed != base else display_name(base)
+            if is_twin:
+                name += " (1M)"
+        elif provider_key in OpenRouterDiscoveryProvider.aliases:
+            # Listed as "Vendor: Model".
+            name, blurb = blurb.split(": ", 1)[-1].strip() or display_name(model_id.split("/")[-1]), ""
+        else:
+            name = display_name(model_id)
+            if blurb.lower() in name.lower():
+                blurb = ""
+        shown = {**row, "name": name, "description": blurb}
+        twin = f"{model_id}{CLAUDE_CODE_1M_SUFFIX}"
+        if claude and twin in sizes and sizes[twin] == sizes[model_id]:
+            shown["aliases"] = [twin]
+        out.append(shown)
+    return out
+
+
 def empty_hint(provider: str) -> str | None:
     """Provider-specific guidance for an empty catalog, if it has any."""
     provider_key = provider.strip().lower()

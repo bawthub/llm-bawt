@@ -138,14 +138,14 @@ def list_upstream_models(
     of typing blind. Codex is bridge-backed; OpenAI, Grok, Anthropic, and Kimi
     use their current provider catalogs. Discovery failures surface directly.
 
-    Returns ``{provider, models: [{id, description, context_length?}]}``.
+    Returns ``{provider, models: [{id, name, description, context_length?, aliases?}]}``.
     """
     provider_key = (provider or "").strip().lower()
     if not provider_key:
         raise HTTPException(status_code=400, detail="provider is required")
-    from ..model_discovery import empty_hint
+    from ..model_discovery import empty_hint, picker_rows
 
-    models = _upstream_lookup(provider_key, get_service().config, access)
+    models = picker_rows(provider_key, _upstream_lookup(provider_key, get_service().config, access))
     body: dict = {"provider": provider_key, "models": models}
     hint = empty_hint(provider_key) if not models else None
     if hint:

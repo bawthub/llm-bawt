@@ -398,6 +398,46 @@ def test_models_the_cli_runs_at_200k_keep_both_choices(model_id):
     ]
 
 
+def test_the_add_model_window_gets_one_named_row_per_claude_model():
+    """TASK-4234: raw ids, and the same model twice, were what people had to pick from."""
+    from llm_bawt.service.model_discovery import claude_code_slugs, picker_rows
+
+    rows = picker_rows("claude-code", claude_code_slugs([
+        {"id": "claude-opus-5-5", "description": "Claude Opus 5.5", "context_length": 1_000_000},
+        {"id": "claude-opus-4-6", "description": "Claude Opus 4.6", "context_length": 1_000_000},
+        {"id": "claude-haiku-4-5-20251001", "description": "Claude Haiku 4.5", "context_length": 200_000},
+        {"id": "claude-sample-9", "context_length": 1_000_000},
+        {"id": "claude-explicit[1m]", "context_length": 1_000_000},
+    ]))
+
+    assert [(row["id"], row["name"], row["context_length"], row.get("aliases")) for row in rows] == [
+        ("claude-opus-5-5", "Claude Opus 5.5", 1_000_000, ["claude-opus-5-5[1m]"]),
+        ("claude-opus-4-6", "Claude Opus 4.6", 200_000, None),
+        ("claude-opus-4-6[1m]", "Claude Opus 4.6 (1M)", 1_000_000, None),
+        ("claude-haiku-4-5-20251001", "Claude Haiku 4.5", 200_000, None),
+        ("claude-sample-9", "Claude Sample 9", 1_000_000, ["claude-sample-9[1m]"]),
+        ("claude-explicit[1m]", "Claude Explicit", 1_000_000, None),
+    ]
+    assert {row["description"] for row in rows} == {""}
+
+
+@pytest.mark.parametrize(("provider", "model_id", "listed", "name", "blurb"), [
+    ("codex", "gpt-6.3-astra", "Our most capable model.", "GPT 6.3 Astra", "Our most capable model."),
+    ("grok", "grok-4.20-0309-reasoning", "", "Grok 4.20 0309 Reasoning", ""),
+    ("chatgpt-app", "gpt-6.1-sol", "Sol", "GPT 6.1 Sol", ""),
+    ("kimi", "kimi-for-coding", "K2.7 Coding", "Kimi For Coding", "K2.7 Coding"),
+    ("openrouter", "acme/acme-v4.1:free", "ACME: ACME V4.1 (free)", "ACME V4.1 (free)", ""),
+    ("openrouter", "acme/acme-v4.1", "", "Acme V4.1", ""),
+    ("ollama", "sample4:8b", "8.2B · Q4_K_M", "sample4:8b", "8.2B · Q4_K_M"),
+])
+def test_every_listed_model_has_a_readable_name(provider, model_id, listed, name, blurb):
+    from llm_bawt.service.model_discovery import picker_rows
+
+    assert picker_rows(provider, [{"id": model_id, "description": listed}]) == [
+        {"id": model_id, "name": name, "description": blurb},
+    ]
+
+
 def test_anthropic_fetcher_keeps_api_max_input_tokens(monkeypatch):
     from types import SimpleNamespace
 
