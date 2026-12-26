@@ -87,8 +87,7 @@ def test_stored_non_image_attachments_are_read_for_the_agent():
     files = stored_files([{"asset_id": "ma_1", "kind": "file"}],
                          _Store(), log=log)
     assert files == [{"mimeType": "application/pdf", "content": _b64(b"PDF"), "filename": "ma_1.pdf",
-                      "save_only": True}]
-
+                      "save_only": True, "asset_id": "ma_1"}]
 
 
 def test_text_only_turn_still_sweeps_expired_dirs(tmp_path):
