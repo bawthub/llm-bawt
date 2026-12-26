@@ -69,6 +69,8 @@ class CredentialIntegration:
     # deleting the row. Set when a reader falls back to legacy env while no
     # record exists, so a disconnect can't bring the env credentials back.
     keeps_disconnected_record: bool = False
+    # What the user should know before filling in the form, shown above it.
+    limitations: str = ""
 
     def field(self, name: str) -> CredentialField | None:
         return next((f for f in self.fields if f.name == name), None)
@@ -179,7 +181,11 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
         CredentialIntegration(
             id="reddit",
             label="Reddit",
-            description="Reddit search for the search tool, through Reddit's OAuth API.",
+            description="No new keys · closes March 2027",
+            limitations=("Reddit no longer gives out new API keys, so this only works if you already have one. "
+                         "From January 12, 2027 Reddit starts cutting off apps that aren't registered with it, "
+                         "and in March 2027 it closes public access completely. "
+                         "Your bots can still find Reddit threads through normal web search."),
             fields=(
                 CredentialField("client_id", "Client ID", "text"),
                 CredentialField("client_secret", "Client secret", "secret"),
@@ -251,7 +257,7 @@ class CredentialIntegrations:
             "description": definition.description,
             "auth_method": AUTH_METHOD,
             "requirements": "",
-            "limitations": "",
+            "limitations": definition.limitations,
             "setup_url": "",
             "scopes": [],
             "admin_scopes": [],

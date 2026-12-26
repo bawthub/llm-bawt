@@ -2,7 +2,11 @@
 
 from dataclasses import dataclass
 
+import pytest
+
+from llm_bawt.search import factory
 from llm_bawt.search.base import SearchProvider
+from llm_bawt.search.credentials import RedditCredentials
 from llm_bawt.search.factory import get_search_client, get_search_unavailable_reason
 
 
@@ -44,9 +48,14 @@ def test_factory_auto_selects_reddit_when_other_keys_missing():
     assert client.PROVIDER == SearchProvider.REDDIT
 
 
-def test_unavailable_reason_says_where_to_connect_reddit():
-    # TASK-1476: the credentials live in the Integrations record; the env
-    # settings are a deprecated fallback, so the message points at the form.
-    config = _Config()
-    message = get_search_unavailable_reason(config, provider=SearchProvider.REDDIT)
-    assert "Settings → Integrations" in message
+@pytest.mark.parametrize("creds", [RedditCredentials(), RedditCredentials(problem="not_connected")],
+                         ids=["never connected", "disconnected"])
+def test_unavailable_reason_says_reddit_gives_out_no_new_keys(monkeypatch, creds):
+    # TASK-4492: a new user can't get a key, so the message must not send them for one.
+    monkeypatch.setattr(factory, "reddit_credentials", lambda config: creds)
+    message = get_search_unavailable_reason(_Config(), provider=SearchProvider.REDDIT)
+    assert "no longer gives out new API keys" in message
+    assert "March 2027" in message
+    assert "site:reddit.com" in message
+    # Someone who already has a key can still enter it.
+    assert "already has" in message and "Settings → Integrations" in message

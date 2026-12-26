@@ -107,7 +107,9 @@ _PROVIDERS = {
         " Check your API key and network."),
     SearchProvider.REDDIT: _Provider(
         "Reddit", "Reddit search", "httpx", _WITH_HTTPX,
-        f"Reddit search needs a client ID and secret. Connect Reddit in {INTEGRATIONS_SETTINGS}.",
+        "Reddit search isn't connected, and Reddit no longer gives out new API keys; it closes API access "
+        "in March 2027. To find Reddit threads, use normal web search with site:reddit.com in the query. "
+        f"Only someone who already has a Reddit client ID and secret can connect it, in {INTEGRATIONS_SETTINGS}.",
         " Check credentials and network."),
     SearchProvider.DUCKDUCKGO: _Provider(
         "DuckDuckGo", "DuckDuckGo search", "the ddgs package", _WITH_EXTRA),
@@ -166,6 +168,8 @@ def _unusable(provider: SearchProvider, creds: Credentials | None) -> str | None
     """Why a selected provider can't serve, in words for the user, or None."""
     about = _PROVIDERS[provider]
     if provider in _KEYED and not creds:
+        if provider == SearchProvider.REDDIT and creds.problem == "not_connected":
+            return about.needs  # "Connect it" is no help: Reddit issues no new keys
         return unusable_reason(about.label, creds) or about.needs
     if not is_search_available(provider):
         return f"{about.search} requires {about.library}. {about.install}"

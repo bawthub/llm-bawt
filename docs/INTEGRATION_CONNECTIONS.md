@@ -9,7 +9,8 @@ account per installation, managed on BawtHub's Integrations page. The routes are
 | Google Keep (Workspace) | A service account with domain-wide delegation, or a Google sign-in |
 | YouTube, Gmail | Google sign-in with your own OAuth client |
 | Nextcloud Talk | Nextcloud login |
-| Unraid, object storage, Azure speech, Moshi, email, Home Assistant, Reddit | A form with the service's address and credentials |
+| Unraid, object storage, Azure speech, Moshi, email, Home Assistant | A form with the service's address and credentials |
+| Reddit | A form for a key you already have. Reddit gives out no new ones and closes access in March 2027 |
 
 `integrations/connections.py` holds the Google entries, their scopes, setup steps and
 limits. `integrations/credential_integrations.py` holds the form entries. The page draws
