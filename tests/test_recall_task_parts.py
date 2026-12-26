@@ -455,10 +455,25 @@ async def test_a_denied_slow_or_oversized_brief_is_left_out_and_costs_nothing_el
 
 
 @pytest.mark.asyncio
-async def test_briefs_never_spend_the_time_left_for_the_tasks_read_in_full(monkeypatch):
-    monkeypatch.setattr("llm_bawt.recall.task_source.TASK_SEARCH_SECONDS", 0.0)
-    result = await TaskSource().search_with(ManyTasks(), "retry rewrite", SCOPE, ())
-    assert {item.id.split("#")[0] for item in result} == {"TASK-1", "TASK-2", "TASK-3"}
+@pytest.mark.parametrize("slow,denied,kept,withheld", [
+    # Stalled while standing in for a denied task, and stalled among the briefs.
+    ({5}, {3, 4}, {1, 2}, 3),
+    ({4, 5, 6, 7, 8, 9, 10}, set(), {1, 2, 3}, 0),
+])
+async def test_running_out_of_time_keeps_the_tasks_already_read(monkeypatch, slow, denied, kept, withheld):
+    monkeypatch.setattr("llm_bawt.recall.task_source.TASK_SEARCH_SECONDS", 0.6)
+    async with asyncio.timeout(0.6):
+        result = await TaskSource().search_with(ManyTasks(slow=slow, denied=denied), "retry rewrite", SCOPE, ())
+    assert {item.id.split("#")[0] for item in result} == {f"TASK-{n}" for n in kept}
+    assert result.withheld == withheld
+
+
+@pytest.mark.asyncio
+async def test_running_out_of_time_before_any_task_is_read_is_a_timeout(monkeypatch):
+    monkeypatch.setattr("llm_bawt.recall.task_source.TASK_SEARCH_SECONDS", 0.4)
+    with pytest.raises(RecallError) as caught:
+        await TaskSource().search_with(ManyTasks(slow={1}), "retry rewrite", SCOPE, ())
+    assert caught.value.code == "timeout"
 
 
 @pytest.mark.asyncio

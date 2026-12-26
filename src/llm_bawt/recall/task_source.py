@@ -144,7 +144,7 @@ class TaskSource(SourceProvider):
 
     async def search_with(self, reader, query: str, scope: RecallScope,
                           task_ids: tuple[str, ...]) -> EvidenceBatch:
-        started = time.monotonic()
+        deadline = time.monotonic() + TASK_SEARCH_SECONDS - DEADLINE_MARGIN
         try:
             refs, mode = await self.candidates(reader, query, task_ids)
         except RecallError as error:
@@ -165,18 +165,25 @@ class TaskSource(SourceProvider):
                 continue
             checked.add(ref)
             try:
-                row = await self.authorized_task(reader, ref, scope)
-                if row is None:
-                    result.withheld += 1
-                    continue
-                # Memoize both identities only AFTER authorization succeeded.
-                # A question's TASK-N and semantic search's CUID must share one
-                # bounded provenance traversal. Never persist across searches.
-                checked.update((row["id"], row["shortId"]))
-                if row["id"] in seen:
-                    continue
-                seen.add(row["id"])
-                parts = await self.parts(reader, row, scope, result)
+                async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                    row = await self.authorized_task(reader, ref, scope)
+                    if row is None:
+                        result.withheld += 1
+                        continue
+                    # Memoize both identities only AFTER authorization succeeded.
+                    # A question's TASK-N and semantic search's CUID must share one
+                    # bounded provenance traversal. Never persist across searches.
+                    checked.update((row["id"], row["shortId"]))
+                    if row["id"] in seen:
+                        continue
+                    seen.add(row["id"])
+                    parts = await self.parts(reader, row, scope, result)
+            except TimeoutError as error:
+                # Out of time: keep the tasks already read, and say it's partial.
+                if not ranked:
+                    raise RecallError("timeout") from error
+                result.withheld += 1
+                break
             except RecallError as error:
                 if error.code not in _TASK_FAILURES:
                     raise
@@ -188,7 +195,7 @@ class TaskSource(SourceProvider):
             ranked.extend(self.rank(row, parts, query, scope))
         picked = self.select(ranked)
         briefs = []
-        left = min(BRIEF_SECONDS, started + TASK_SEARCH_SECONDS - DEADLINE_MARGIN - time.monotonic())
+        left = min(BRIEF_SECONDS, deadline - time.monotonic())
         if mode != "explicit" and left > 0:
             rest = [ref for ref in refs if ref not in checked][:self.max_briefs]
             briefs = await self.briefs(reader, rest, seen, query, scope, left)
