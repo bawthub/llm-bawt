@@ -27,7 +27,7 @@ TABLES = {
             -- The card the bot was working on; '' for plain chat.
             task_ref VARCHAR(64) NOT NULL DEFAULT '',
             turn_id VARCHAR(128) NOT NULL,
-            -- The user message whose turn asked: what a link opens.
+            -- The bot's reply that asks: what a link opens.
             message_id VARCHAR(128),
             -- "Not now" on a card's request: off Home, still told when access comes on.
             dismissed_at TIMESTAMPTZ,

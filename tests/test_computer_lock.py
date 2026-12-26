@@ -317,8 +317,8 @@ def client(monkeypatch):
         written.append(allowed)
         return {"allowed": allowed, "requests": []}
 
-    async def dismiss(*, bot_id, user_id):
-        dismissed.append((bot_id, user_id))
+    async def dismiss(*, turn_id, user_id):
+        dismissed.append((turn_id, user_id))
         return {"allowed": False, "requests": []}
 
     monkeypatch.setattr(route.changes, "set_allowed", set_allowed)
@@ -341,7 +341,7 @@ def test_the_route_refuses_a_bot_whatever_the_admin_setting(client, monkeypatch,
     body = {"allowed": True, "actor": "sam"}
     assert client.put("/v1/admin/computer-access", json=body, headers=headers).status_code == 401
     assert client.get("/v1/admin/computer-access", headers=headers).status_code == 401
-    assert client.post("/v1/admin/computer-access/dismiss", json={"bot_id": "loopy", "actor": "sam"},
+    assert client.post("/v1/admin/computer-access/dismiss", json={"turn_id": "turn-1", "actor": "sam"},
                        headers=headers).status_code == 401
     assert client.written == client.dismissed == []
 
@@ -356,9 +356,9 @@ def test_a_signed_in_person_turns_it_on_and_off(client):
         reply = client.put("/v1/admin/computer-access", json={"allowed": allowed, "actor": "sam"}, headers=person)
         assert reply.status_code == 200
     assert client.written == [True, False]
-    assert client.post("/v1/admin/computer-access/dismiss", json={"bot_id": "loopy", "actor": "sam"},
+    assert client.post("/v1/admin/computer-access/dismiss", json={"turn_id": "turn-1", "actor": "sam"},
                        headers=person).status_code == 200
-    assert client.dismissed == [("loopy", "sam")]
+    assert client.dismissed == [("turn-1", "sam")]
     assert client.put("/v1/admin/computer-access", json={"allowed": "yes", "actor": "sam"},
                       headers=person).status_code == 422
 

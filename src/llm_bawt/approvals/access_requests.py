@@ -27,36 +27,39 @@ CARD_LINK_STEP = "Press “Let my bots use this computer”. The bot carries on 
 _LINKS_MAX = 8
 
 _WAITING = text("""
-    SELECT bot_id, user_id, NULLIF(task_ref, '') AS task, message_id FROM computer_access_requests
+    SELECT bot_id, user_id, turn_id, NULLIF(task_ref, '') AS task, message_id FROM computer_access_requests
     WHERE dismissed_at IS NULL ORDER BY created_at, bot_id
 """)
 
 
 def waiting(conn) -> list[dict[str, Any]]:
-    """The requests Home shows: ``{bot_id, user_id, task, message_id}``, oldest first."""
+    """The requests Home shows: ``{bot_id, user_id, turn_id, task, message_id}``, oldest first."""
     return [dict(row) for row in conn.execute(_WAITING).mappings()]
 
 
-def add(conn, *, bot_id: str, user_id: str, turn_id: str, message_id: str | None) -> str | None:
-    """Record the turn's request; the card it was working on, if any."""
+def add(conn, *, bot_id: str, user_id: str, turn_id: str) -> tuple[str | None, str | None]:
+    """Record the turn's request; ``(card it was working on, reply it asks in)``."""
     # A turn that only edited a card isn't working on it.
     task = next((t.task_ref for t in resolve_turn_tasks(conn, turn_ids=[turn_id]) if t.source != MUTATION), None)
+    # The reply's id is set before its turn starts; its row is saved when the turn ends.
+    message_id = conn.execute(text("SELECT assistant_message_id FROM turn_logs WHERE id = :turn AND bot_id = :bot"),
+                              {"turn": turn_id, "bot": bot_id}).scalar()
     conn.execute(text("""
         INSERT INTO computer_access_requests (bot_id, user_id, task_ref, turn_id, message_id)
         VALUES (:bot, :user, :task, :turn, :message)
         ON CONFLICT (bot_id, user_id, task_ref) DO UPDATE SET turn_id = EXCLUDED.turn_id,
             message_id = EXCLUDED.message_id, dismissed_at = NULL, created_at = now()
     """), {"bot": bot_id, "user": user_id, "task": task or "", "turn": turn_id, "message": message_id})
-    return task
+    return task, message_id
 
 
-def dismiss(conn, *, bot_id: str, user_id: str) -> None:
-    """"Not now": plain chat forgets the request; a card's keeps waiting, off Home."""
-    who = {"bot": bot_id, "user": user_id}
+def dismiss(conn, *, turn_id: str, user_id: str) -> None:
+    """"Not now" to what that turn asked: plain chat forgets the request; a card's keeps waiting, off Home."""
+    who = {"turn": turn_id, "user": user_id}
     conn.execute(text("DELETE FROM computer_access_requests"
-                      " WHERE bot_id = :bot AND user_id = :user AND task_ref = ''"), who)
+                      " WHERE turn_id = :turn AND user_id = :user AND task_ref = ''"), who)
     conn.execute(text("UPDATE computer_access_requests SET dismissed_at = now()"
-                      " WHERE bot_id = :bot AND user_id = :user AND dismissed_at IS NULL"), who)
+                      " WHERE turn_id = :turn AND user_id = :user AND dismissed_at IS NULL"), who)
 
 
 def drop(conn, *, bot_id: str, user_id: str, turn_id: str) -> bool:
@@ -94,8 +97,9 @@ def from_chat(conn, *, bot_id: str, user_id: str) -> list[dict[str, Any]]:
 # -- the card --------------------------------------------------------------------
 
 def message_path(bot_id: str, message_id: str | None) -> str:
+    """Opens the reply at the question itself (``part``, BawtHub's ``ACCESS_PART``)."""
     path = f"/chat/{quote(bot_id, safe='')}"
-    return f"{path}?message={quote(message_id, safe='')}" if message_id else path
+    return f"{path}?message={quote(message_id, safe='')}&part=computer-access" if message_id else path
 
 
 def _links(card: dict) -> list[dict]:

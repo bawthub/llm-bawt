@@ -2,7 +2,7 @@
 
 ``GET /v1/admin/computer-access`` answers ``{allowed, changed_at,
 changed_by, requests}``; ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
-turns down one bot's request. Every open window gets the new state as
+turns down one request. Every open window gets the new state as
 ``computer_access_changed``.
 
 ``POST /v1/computer-access/requests`` is the bots' side: a signed turn asks
@@ -45,7 +45,7 @@ class AccessWrite(BaseModel):
 
 class RequestDismissal(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    bot_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    turn_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
     actor: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
@@ -62,9 +62,9 @@ async def put_computer_access(request: Request) -> JSONResponse:
 
 @router.post("/dismiss")
 async def dismiss_computer_access_request(request: Request) -> JSONResponse:
-    """"Not now": ``actor`` turns down what ``bot_id`` asked them for."""
+    """"Not now": ``actor`` turns down what the turn ``turn_id`` asked them for."""
     body = await read_body(request, RequestDismissal)
-    return JSONResponse(await changes.dismiss(bot_id=body.bot_id, user_id=body.actor), headers=NO_STORE)
+    return JSONResponse(await changes.dismiss(turn_id=body.turn_id, user_id=body.actor), headers=NO_STORE)
 
 
 @bot_router.post("/v1/computer-access/requests")
@@ -75,5 +75,4 @@ async def ask_for_computer_access(request: Request) -> JSONResponse:
     except TaskTurnContextError as exc:
         raise HTTPException(403, {"code": "turn_capability_required", "message": str(exc)}, headers=NO_STORE) from exc
     return JSONResponse(await changes.ask(
-        bot_id=caller.bot_id, user_id=caller.user_id, turn_id=caller.turn_id,
-        message_id=caller.trigger_message_id), headers=NO_STORE)
+        bot_id=caller.bot_id, user_id=caller.user_id, turn_id=caller.turn_id), headers=NO_STORE)

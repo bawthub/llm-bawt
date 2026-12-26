@@ -61,16 +61,16 @@ async def set_allowed(allowed: bool, *, actor: str) -> dict[str, Any]:
     return state
 
 
-async def ask(*, bot_id: str, user_id: str, turn_id: str, message_id: str | None) -> dict[str, Any]:
+async def ask(*, bot_id: str, user_id: str, turn_id: str) -> dict[str, Any]:
     """Record a bot's request and show it; ``{status, task}``."""
     def write():
         with get_shared_engine(Config()).begin() as conn:
             if computer_access.read(conn)["allowed"]:
-                return None, None
-            task = requests.add(conn, bot_id=bot_id, user_id=user_id, turn_id=turn_id, message_id=message_id)
-            return task, state_of(conn)
+                return None, None, None
+            task, message_id = requests.add(conn, bot_id=bot_id, user_id=user_id, turn_id=turn_id)
+            return task, message_id, state_of(conn)
 
-    task, state = await asyncio.to_thread(write)
+    task, message_id, state = await asyncio.to_thread(write)
     if state is None:
         return {"status": "already_on", "task": None}
     if task:
@@ -79,11 +79,11 @@ async def ask(*, bot_id: str, user_id: str, turn_id: str, message_id: str | None
     return {"status": "requested", "task": task}
 
 
-async def dismiss(*, bot_id: str, user_id: str) -> dict[str, Any]:
-    """"Not now" on that bot's request to that person."""
+async def dismiss(*, turn_id: str, user_id: str) -> dict[str, Any]:
+    """"Not now" to what that turn asked that person."""
     def write():
         with get_shared_engine(Config()).begin() as conn:
-            requests.dismiss(conn, bot_id=bot_id, user_id=user_id)
+            requests.dismiss(conn, turn_id=turn_id, user_id=user_id)
             return state_of(conn)
 
     state = await asyncio.to_thread(write)

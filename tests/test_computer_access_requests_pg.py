@@ -70,13 +70,13 @@ def world(private_app_pg, monkeypatch):  # noqa: F811
                 {"s": session, "status": chat, "meta": json.dumps(meta)})
             conn.execute(text(
                 "INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status,"
-                " history_session_id, task_ref, task_attribution_source)"
-                " VALUES (:t, now(), '/', false, 'loopy', 'sam', 'completed', :s, :task, :source)"),
-                {"t": turn_id, "s": session, "task": task, "source": "delivery" if task else None})
+                " history_session_id, task_ref, task_attribution_source, assistant_message_id)"
+                " VALUES (:t, now(), '/', false, 'loopy', 'sam', 'completed', :s, :task, :source, :reply)"),
+                {"reply": f"r-{turn_id[-8:]}", "t": turn_id, "s": session, "task": task, "source": "delivery" if task else None})
         return turn_id
 
-    def ask(turn_id, message="msg-1"):
-        return asyncio.run(changes.ask(bot_id="loopy", user_id="sam", turn_id=turn_id, message_id=message))
+    def ask(turn_id):
+        return asyncio.run(changes.ask(bot_id="loopy", user_id="sam", turn_id=turn_id))
 
     def approval(turn_id, **over):
         return get_tool_approval_policy_store(private_app_pg).requests.record_request(**{
@@ -102,7 +102,7 @@ def _notices(world):
 def test_a_chat_request_shows_until_access_comes_on_and_then_the_bot_is_told(world):
     turn = world.turn()
     assert world.ask(turn) == {"status": "requested", "task": None}
-    waiting = [{"bot_id": "loopy", "user_id": "sam", "task": None, "message_id": "msg-1"}]
+    waiting = [{"bot_id": "loopy", "user_id": "sam", "turn_id": turn, "task": None, "message_id": f"r-{turn[-8:]}"}]
     assert changes.read_state()["requests"] == world.published[-1]["requests"] == waiting
     assert len(changes.read_state()["requests"]) == 1 and world.ask(world.turn())["status"] == "requested"
     assert len(changes.read_state()["requests"]) == 1  # asking again is still one question
@@ -118,10 +118,12 @@ def test_a_chat_request_shows_until_access_comes_on_and_then_the_bot_is_told(wor
 def test_a_cards_request_puts_the_card_under_needs_you_and_hands_it_back(world):
     theirs = {"label": "Board", "path": "/tasks/board", "steps": ["Look"]}
     world.cards[CARD]["checkLinks"] = [theirs]
-    assert world.ask(world.turn(task=CARD))["task"] == CARD
+    turn = world.turn(task=CARD)
+    assert world.ask(turn)["task"] == CARD
     card = world.cards[CARD]
     assert card["status"] == "REVIEW"
-    assert [link["path"] for link in card["checkLinks"]] == ["/chat/loopy?message=msg-1", "/tasks/board"]
+    assert [link["path"] for link in card["checkLinks"]] == [
+        f"/chat/loopy?message=r-{turn[-8:]}&part=computer-access", "/tasks/board"]
     asyncio.run(changes.set_allowed(True, actor="sam"))
     assert (card["status"], card["checkLinks"]) == ("IN_PROGRESS", [theirs])
     assert _notices(world) == [("loopy", CARD)]
@@ -135,10 +137,16 @@ def test_a_card_someone_moved_is_left_where_it_is(world):
 
 
 def test_not_now_forgets_a_chat_request_and_keeps_a_cards_waiting_off_home(world):
-    world.ask(world.turn())
-    world.ask(world.turn(task=CARD))
-    assert asyncio.run(changes.dismiss(bot_id="loopy", user_id="alex"))["requests"] != []
-    assert asyncio.run(changes.dismiss(bot_id="loopy", user_id="sam"))["requests"] == []
+    chat, card = world.turn(), world.turn(task=CARD)
+    world.ask(chat)
+    world.ask(card)
+
+    def left(turn, user="sam"):
+        return [r["turn_id"] for r in asyncio.run(changes.dismiss(turn_id=turn, user_id=user))["requests"]]
+
+    assert left(chat, "alex") == [chat, card]
+    assert left(chat) == [card]  # the bot's other question still stands
+    assert left(card) == []
     asyncio.run(changes.set_allowed(True, actor="sam"))
     assert _notices(world) == [("loopy", CARD)]
 
