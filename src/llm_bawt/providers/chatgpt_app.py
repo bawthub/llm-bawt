@@ -1,9 +1,8 @@
 """Separate app-authorized ChatGPT connection. The app is its sole refresher.
 
-The existing Codex provider/file/broker are deliberately not consulted. A process
-lock serializes renewal, sign-in and disconnect; a DB transaction lock extends
-that to sign-in and disconnect in other processes, and a renewal is saved only
-over the login it renewed. A pending browser attempt never replaces an active account.
+The existing Codex provider/file/broker are deliberately not consulted. A DB
+transaction lock serializes rotating refresh, sign-in replacement and disconnect
+across app workers. A pending browser attempt never replaces an active account.
 """
 from __future__ import annotations
 
@@ -26,6 +25,7 @@ from .base import (
 
 AUTH_BROWSER_OAUTH = "browser_oauth"
 STATUS_PLAN_DISABLED = "plan_disabled"
+_WORKER_LOCK = "SELECT pg_advisory_xact_lock(1944, 1)"
 _lock = threading.RLock()
 _pending: dict[str, auth.PendingSignIn] = {}
 
@@ -79,8 +79,29 @@ class ChatGPTAppAdapter(ProviderAdapter):
         self._require_storage()
         with _lock, self.store._store.engine.begin() as conn:
             if conn.dialect.name == "postgresql":
-                conn.execute(text("SELECT pg_advisory_xact_lock(1944, 1)"))
+                conn.execute(text(_WORKER_LOCK))
             yield conn
+
+    @contextmanager
+    def _renewal(self):
+        """The same locks as :meth:`_transaction`, held without a pool slot.
+
+        A renewal reads and saves on its own pool connections, so the lock's
+        leaves the pool. Another worker must not spend the refresh token, or
+        clear it as refused, before this one has saved its replacement.
+        """
+        self._require_storage()
+        engine = self.store._store.engine
+        with _lock:
+            if engine.dialect.name != "postgresql":
+                yield
+                return
+            with engine.connect() as conn, conn.begin():
+                conn.detach()
+                # Idle for the whole exchange with OpenAI, however slow.
+                conn.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+                conn.execute(text(_WORKER_LOCK))
+                yield
 
     def descriptor(self):
         result = super().descriptor()
@@ -173,10 +194,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         return {"status": record.status, "connection": record.public()}
 
     def access_token(self, *, rejected_token_sha256: str | None = None):
-        self._require_storage()
-        # The process lock keeps sign-in and disconnect out during a renewal. No
-        # transaction is open: the renewal reads and saves on its own connections.
-        with _lock:
+        with self._renewal():
             try:
                 bundle = login.refresh(buffer_s=REFRESH_BUFFER_S, force=bool(rejected_token_sha256),
                                        rejected_token_sha256=rejected_token_sha256)
@@ -185,8 +203,8 @@ class ChatGPTAppAdapter(ProviderAdapter):
                 # network/5xx leaves the saved pair intact, never falls back.
                 if error.error in {"invalid_grant", "invalid_refresh_token", "refresh_token_expired",
                                    "refresh_token_invalidated", "refresh_token_reused", "token_expired"}:
-                    if self._end_refused_login():
-                        return {"state": "reconnect", "access_token": None}
+                    self._end_refused_login()
+                    return {"state": "reconnect", "access_token": None}
                 raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
             except Exception:
                 raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
@@ -198,16 +216,14 @@ class ChatGPTAppAdapter(ProviderAdapter):
             return {"access_token": bundle["access_token"], "account_id": identity,
                     "expires_at": bundle["expires_at"], "state": "ok"}
 
-    def _end_refused_login(self) -> bool:
-        """Clear the refused tokens, unless another process replaced the login meanwhile."""
-        with self._transaction() as conn:
+    def _end_refused_login(self) -> None:
+        """Clear the refused tokens. Caller holds :meth:`_renewal`, so the row
+        still has the login that was refused."""
+        with self.store._store.engine.begin() as conn:
             record = self.store.load_in(conn, self.id)
-            if not login.refused(record):
-                return False
             record.secret = self._registration(record.secret)
             record.status = STATUS_ERROR
             self.store.save_in(conn, record)
-            return True
 
     @staticmethod
     def _registration(bundle):

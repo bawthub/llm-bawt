@@ -2,9 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
+from authlib.integrations.base_client.errors import OAuthError
+from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
@@ -13,6 +20,8 @@ from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.prompts.registry import get_prompt_resolver
 from llm_bawt.prompts.text import prompt_text
+from llm_bawt.providers import chatgpt_app, crypto
+from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord, CredentialStore
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service.recovery.sweep import RecoverySweep, SweepLock
 from llm_bawt.service.turn_logs import TurnLogStore
@@ -132,3 +141,84 @@ def test_a_claim_reads_an_expired_owner_on_its_own_connection(gated, monkeypatch
         assert default_user._owner[0] == "casey"
     finally:
         settings.delete_value("global", "*", default_user.INSTALL_OWNER_SETTING)
+
+
+@pytest.fixture
+def chatgpt_worker(monkeypatch):
+    """Builds app workers sharing one stored ChatGPT login. Each has its own
+    memory, so only the database keeps them apart."""
+    fernet = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
+    monkeypatch.setattr(CredentialStore, "durable_key_problem", lambda self: None)
+    monkeypatch.setattr(chatgpt_app, "_lock", nullcontext())
+    config = require_test_db_config()
+    store = CredentialStore(config)
+    here = threading.local()
+    monkeypatch.setattr(chatgpt_app, "login", SimpleNamespace(
+        refresh=lambda **kwargs: here.login.refresh(**kwargs)))
+    store.save(ConnectionRecord(provider="chatgpt-app", status=STATUS_CONNECTED, secret={
+        "client_id": "client", "subject": "subject", "access_token": "access-a",
+        "refresh_token": "refresh-a", "expires_at": time.time() + 3600}))
+
+    def build(exchange):
+        adapter = object.__new__(chatgpt_app.ChatGPTAppAdapter)
+        adapter.store, adapter.config = store, config
+        login = chatgpt_app.ChatGPTAppLogin(adapter.id)
+        login.store, login.exchange = lambda: store, exchange
+
+        def renew():
+            here.login = login
+            return adapter.access_token(rejected_token_sha256=hashlib.sha256(b"access-a").hexdigest())
+        return renew
+
+    yield SimpleNamespace(build=build, store=store)
+    RuntimeSettingsStore(config).delete_value("global", "*", store._key("chatgpt-app"))
+
+
+def test_a_second_worker_waits_for_a_chatgpt_renewal_to_be_saved(chatgpt_worker):
+    engine = chatgpt_worker.store._store.engine
+    before = engine.pool.checkedout()
+    spent, second_done = threading.Event(), threading.Event()
+    held = []
+
+    def second_is_waiting():
+        with engine.connect() as conn:
+            return conn.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+                                     " AND classid = 1944 AND NOT granted")).scalar_one() > 0
+
+    def winning(bundle):
+        held.append(engine.pool.checkedout())
+        spent.set()
+        deadline = time.monotonic() + 10
+        while not second_done.is_set() and not second_is_waiting():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        return {**bundle, "access_token": "access-b", "refresh_token": "refresh-b"}
+
+    def losing(bundle):
+        raise OAuthError("invalid_grant")
+
+    first, second = chatgpt_worker.build(winning), chatgpt_worker.build(losing)
+
+    def run_second():
+        assert spent.wait(10)
+        try:
+            return second()
+        finally:
+            second_done.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [run.result(30) for run in (pool.submit(first), pool.submit(run_second))]
+    assert held == [before]  # the lock takes no pool slot
+    assert [result["access_token"] for result in results] == ["access-b", "access-b"]
+    record = chatgpt_worker.store.load("chatgpt-app")
+    assert record.status == STATUS_CONNECTED and record.secret["refresh_token"] == "refresh-b"
+
+
+def test_a_refused_chatgpt_login_is_cleared_under_the_renewal_lock(chatgpt_worker):
+    def refused(bundle):
+        raise OAuthError("invalid_grant")
+
+    assert chatgpt_worker.build(refused)()["state"] == "reconnect"
+    record = chatgpt_worker.store.load("chatgpt-app")
+    assert record.status == "error" and "refresh_token" not in record.secret
