@@ -289,6 +289,10 @@ def test_pausing_or_a_new_time_never_changes_the_topic(env):
         for change in ({"topic": "USA Today news"}, {"state": "paused"}, {"state": "on", "local_time": "08:00"},
                        {"topic": "USA Today", "local_time": "09:00"}):
             assert store.change(conn, BOT, USER, now=now, **change)["topic"] == "USA Today"
+        # Even a topic today's clean-up would shorten stays as it was saved.
+        conn.execute(text("UPDATE topic_watches SET topic = 'Chess news' WHERE bot_id = :bot"), {"bot": BOT})
+        for change in ({"state": "paused"}, {"state": "on"}, {"local_time": "10:00"}):
+            assert store.change(conn, BOT, USER, now=now, **change)["topic"] == "Chess news"
 
 
 def test_a_typed_topic_is_reported_from_its_search(env, monkeypatch):

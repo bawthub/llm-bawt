@@ -111,7 +111,7 @@ def typed(text: str) -> Topic:
 
     The id is empty when the text names nothing. A kept topic comes out as it went in.
     """
-    label, before = plain(text, 10_000), None
+    label, before = _one_line(re.sub(r"[<>]", " ", text)), None
     while label != before:
         before = label
         for aside in _ASIDES:
@@ -121,10 +121,13 @@ def typed(text: str) -> Topic:
     return resolve(label if re.search(r"[^\W_]", label) else "")
 
 
+def _one_line(text: str) -> str:
+    return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", text).split())
+
+
 def plain(value: str | None, limit: int) -> str:
     """Feed text as one line of words: no tags, entities or control characters."""
-    text = html.unescape(re.sub(r"<[^>]*>", " ", html.unescape(value or "")))
-    text = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", text).split())
+    text = _one_line(html.unescape(re.sub(r"<[^>]*>", " ", html.unescape(value or ""))))
     if len(text) <= limit:
         return text
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"

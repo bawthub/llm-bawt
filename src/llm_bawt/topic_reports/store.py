@@ -38,14 +38,17 @@ def check_topic(text: str) -> str:
 
 def check_choice(topic: str, local_time: str, timezone: str) -> str:
     """The topic to keep, once the whole choice works."""
-    topic = check_topic(topic)
+    check_schedule(local_time, timezone)
+    return check_topic(topic)
+
+
+def check_schedule(local_time: str, timezone: str) -> None:
     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", local_time):
         raise WatchError("Give the time as HH:MM, for example 07:00.")
     try:
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError) as error:
         raise WatchError("That time zone isn't known.") from error
-    return topic
 
 
 def next_slot(watch: dict[str, Any], now: datetime, *, last: datetime | None = None) -> datetime:
@@ -96,7 +99,9 @@ def change(conn, bot_id: str, user_id: str, *, now: datetime, state: str | None 
         raise WatchError("There are no daily reports yet.")
     chosen = {"state": state, "topic": topic, "local_time": local_time, "timezone": timezone, "cadence": cadence}
     updated = {**watch, **{key: value for key, value in chosen.items() if value is not None}}
-    updated["topic"] = check_choice(updated["topic"], updated["local_time"], updated["timezone"])
+    check_schedule(updated["local_time"], updated["timezone"])
+    if topic is not None:
+        updated["topic"] = check_topic(topic)
     if updated["state"] not in ("on", "paused", "stopped") or updated["cadence"] not in ("daily", "weekly"):
         raise WatchError("Reports can be on, paused or stopped, and daily or weekly.")
     if all(updated[key] == watch[key] for key in chosen):

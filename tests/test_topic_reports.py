@@ -228,7 +228,8 @@ def test_a_choice_that_cannot_work_is_refused(choice):
     ("AI", "AI"), ("AI news in the past 24 hours", "AI"), ("the latest AI news", "AI"),
     ("news about electric cars from the last day.", "electric cars"), ("Formula 1 today", "Formula 1"),
     ("  the   Ohio State  Buckeyes ", "the Ohio State Buckeyes"), ("New York", "New York"), ("News", "News"),
-    ("latest developments in Gaza", "latest developments in Gaza"), ("<b>AI</b>\n", "AI"),
+    ("latest developments in Gaza", "latest developments in Gaza"), ("AI\n", "AI"), ("Cats <dogs>", "Cats dogs"), ("AT&amp;T", "AT&amp;T"),
+    ("Cats &amp;lt;dogs&amp;gt;", "Cats &amp;lt;dogs&amp;gt"), ("R&D in AI", "R&D in AI"),
     ("USA Today news", "USA Today"), ("BBC News headlines", "BBC News"), ("Psychology Today news", "Psychology Today"),
     ("AI news updates Today", "AI")])
 def test_a_typed_topic_keeps_what_it_is_about(text, label):
