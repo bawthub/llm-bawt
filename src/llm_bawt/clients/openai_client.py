@@ -479,16 +479,22 @@ class OpenAIClient(LLMClient):
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
-        max_tokens: int, temperature: float = 0.0, **job_options: Any,
+        max_tokens: int, temperature: float = 0.0, response_schema: dict | None = None,
+        **job_options: Any,
     ) -> str:
         payload = self._build_query_payload(
             messages, stream=False, max_tokens=max_tokens, temperature=temperature,
             reasoning=job_options.get("reasoning"),
         )
+        if response_schema and not self._schema_rejected:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "reply", "strict": True, "schema": response_schema}}
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         with provider_call("OpenAI API"):
-            completion = self._with_accepted_sampling(
-                lambda fields: bounded.chat.completions.create(**fields), payload)
+            completion = self._with_accepted_schema(
+                lambda sent: self._with_accepted_sampling(
+                    lambda fields: bounded.chat.completions.create(**fields), sent),
+                payload, "response_format")
         report_usage(self, completion)
         return (completion.choices[0].message.content or "").strip()
 

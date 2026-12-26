@@ -180,13 +180,18 @@ class AnthropicMessagesClient(LLMClient):
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
         max_tokens: int, temperature: float = 0.0, thinking: dict | None = None,
+        response_schema: dict | None = None,
     ) -> str:
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         optional: dict[str, Any] = {"temperature": float(temperature)}
         if thinking:
             optional["thinking"] = thinking
+        if response_schema and not self._schema_rejected:
+            optional["output_config"] = {"format": {"type": "json_schema", "schema": response_schema}}
         with provider_call("Anthropic API"):
-            return self._create(bounded, messages, max_tokens=max_tokens, optional=optional)
+            return self._with_accepted_schema(
+                lambda sent: self._create(bounded, messages, max_tokens=max_tokens, optional=sent),
+                optional, "output_config")
 
     @staticmethod
     def _rejected_field(error: BadRequestError, sent: dict[str, Any]) -> str | None:

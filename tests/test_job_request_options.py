@@ -142,6 +142,65 @@ def test_responses_query_bounded_sends_job_options():
     assert payload["prompt_cache_key"] == "llm-bawt:recall_completion"
 
 
+class _Refused(Exception):
+    def __init__(self, status):
+        super().__init__("refused")
+        self.status_code = status
+
+
+def _schema_client(kind, reply):
+    """A bare client, the SDK method it calls, and the field its schema goes in."""
+    client = _bare(kind)
+    client.client = MagicMock()
+    bounded = client.client.with_options.return_value
+    if kind is ResponsesClient:
+        client._response_text = lambda response: "ok"
+        create, field = bounded.responses.create, "text"
+    else:
+        client._build_query_payload = lambda messages, **kwargs: {"model": "m"}
+        create, field = bounded.chat.completions.create, "response_format"
+    create.side_effect = reply(field)
+    return client, create, field
+
+
+def _ask(client):
+    return client.query_bounded([Message(role="user", content="x")], timeout_seconds=1, max_tokens=5,
+                                response_schema={"type": "object"})
+
+
+def _completion():
+    message = SimpleNamespace(content="ok", refusal=None)
+    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
+
+
+@pytest.mark.parametrize("kind", [ResponsesClient, OpenAIClient])
+def test_a_refused_schema_is_dropped_and_remembered(kind):
+    def reply(field):
+        def create(**payload):
+            if field in payload:
+                raise _Refused(400)
+            return _completion()
+        return create
+
+    client, create, field = _schema_client(kind, reply)
+    assert [_ask(client), _ask(client)] == ["ok", "ok"]
+    assert [field in call.kwargs for call in create.call_args_list] == [True, False, False]
+
+
+@pytest.mark.parametrize("kind", [ResponsesClient, OpenAIClient])
+@pytest.mark.parametrize("status,calls", [(400, 2), (429, 1)])
+def test_another_failure_is_raised_and_keeps_the_schema(kind, status, calls):
+    def reply(field):
+        def create(**payload):
+            raise _Refused(status)
+        return create
+
+    client, create, _ = _schema_client(kind, reply)
+    with pytest.raises(Exception):
+        _ask(client)
+    assert create.call_count == calls and not client._schema_rejected
+
+
 def test_base_query_bounded_accepts_job_options():
     import pytest
     with pytest.raises(NotImplementedError):

@@ -9,10 +9,11 @@ from pydantic import ValidationError
 
 from llm_bawt.recall.budgets import BoundedWorker, compact_json, tokens
 from llm_bawt.recall.contracts import (
-    Evidence, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
+    COULD_NOT_CHECK, COULD_NOT_CHECK_ALL, SYNTHESIS_SCHEMA, Evidence, RecallError, RecallRequest, RecallScope,
+    SourceProvider, Synthesizer,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
-from llm_bawt.recall.service import RecallService
+from llm_bawt.recall.service import UNANSWERED_NOTE, Finding, RecallService, Synthesis
 from llm_bawt.retrieval.handles import HandleStore
 
 DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
@@ -72,7 +73,7 @@ async def test_grounded_compact_packet_exact_count_and_no_transcript():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("raw,code", [
     ("SECRET raw source fallback", "invalid_synthesis"),
-    ('{"findings":[],"prose":"SECRET"}', "invalid_synthesis"),
+    ('{"findings":"SECRET"}', "invalid_synthesis"),
     ('{"findings":[{"source":"messages","id":"outside","quote":"SECRET"}]}', "ungrounded_synthesis"),
     ('{"findings":[{"source":"messages","id":"m1","quote":"invented"}]}', "ungrounded_synthesis"),
     ("x" * 17000, "invalid_synthesis"),
@@ -81,8 +82,24 @@ async def test_grounded_compact_packet_exact_count_and_no_transcript():
 async def test_invalid_or_hallucinated_synthesis_has_no_raw_fallback(raw, code):
     result = await RecallService([Source()], Model(raw)).recall(request(), SCOPE)
     assert {k: v for k, v in result.items() if k != "coverage"} == {
-        "status": "error", "error_code": code, "findings": [], "handle": None}
+        "status": "error", "note": COULD_NOT_CHECK, "error_code": code, "findings": [], "handle": None}
     assert "SECRET" not in compact_json(result)
+
+
+@pytest.mark.asyncio
+async def test_a_remark_beside_a_real_quote_is_dropped_and_the_quote_kept():
+    # TASK-4377: Haiku added "_note" to each pick, which rejected every real quote.
+    pick = {"source": "messages", "id": "m1", "quote": Source().rows[0].text, "_note": "SECRET"}
+    result = await RecallService([Source()], Model(json.dumps({"findings": [pick], "prose": "SECRET"}))).recall(
+        request(), SCOPE)
+    assert result["status"] == "ok" and len(result["findings"]) == 1
+    assert "SECRET" not in compact_json(result)
+
+
+def test_the_schema_sent_to_the_model_matches_what_is_validated():
+    item = SYNTHESIS_SCHEMA["properties"]["findings"]["items"]
+    for schema, model in ((SYNTHESIS_SCHEMA, Synthesis), (item, Finding)):
+        assert set(schema["properties"]) == set(schema["required"]) == set(model.model_fields)
 
 
 @pytest.mark.asyncio
@@ -92,8 +109,10 @@ async def test_failure_distinct_from_no_match_and_irrelevant_evidence():
     assert no_match["status"] == "no_match" and not model.calls
     failed = await RecallService([Source(error=RuntimeError("SECRET"))], model).recall(request(), SCOPE)
     assert failed["status"] == "error" and "SECRET" not in compact_json(failed)
+    assert failed["note"] == COULD_NOT_CHECK
     insufficient = await RecallService([Source()], Model('{"findings":[]}')).recall(request(), SCOPE)
     assert insufficient["status"] == "insufficient_evidence"
+    assert insufficient["note"] == UNANSWERED_NOTE
 
 
 @pytest.mark.asyncio
@@ -375,6 +394,7 @@ async def test_failed_source_and_empty_healthy_source_never_claim_no_match():
     result = await RecallService([Source([]), failing], Model()).recall(RecallRequest(query="relay", sources=("messages", "tool_evidence")), SCOPE)
     assert result["status"] == "insufficient_evidence" and not result["findings"]
     assert result["coverage"]["tool_evidence"]["status"] == "unavailable"
+    assert result["note"] == COULD_NOT_CHECK_ALL
     assert "PRIVATE DB EXCEPTION" not in compact_json(result)
     all_failed = await RecallService([failing], Model()).recall(
         RecallRequest(query="relay", sources=("tool_evidence",)), SCOPE)

@@ -62,6 +62,21 @@ def test_query_bounded_sends_through_the_real_sdk():
     assert sent[0]["max_tokens"] == 16 and sent[0]["temperature"] == 0.0
 
 
+def test_a_schema_is_sent_and_dropped_for_good_once_refused():
+    def handler(body):
+        if "output_config" in body:
+            return httpx2.Response(400, json={"type": "error", "error": {
+                "type": "invalid_request_error", "message": "structured outputs are not available"}})
+        return httpx2.Response(200, json=_OK)
+
+    client, sent = _client(handler)
+    for _ in range(2):
+        assert client.query_bounded(_messages(), timeout_seconds=5, max_tokens=16,
+                                    response_schema={"type": "object"}) == "hello"
+    assert [body.get("output_config") for body in sent] == [
+        {"format": {"type": "json_schema", "schema": {"type": "object"}}}, None, None]
+
+
 def test_rejected_temperature_is_retried_without_it_and_remembered():
     def handler(body):
         if "temperature" in body:

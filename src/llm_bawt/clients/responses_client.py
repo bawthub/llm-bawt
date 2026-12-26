@@ -443,14 +443,19 @@ class ResponsesClient(LLMClient):
         self, messages: List[Message], *, timeout_seconds: float,
         max_tokens: int, temperature: float = 0.0,
         reasoning_effort: str | None = None, cache_routing_key: str | None = None,
+        response_schema: dict | None = None,
     ) -> str:
         payload = self._build_base_payload(
             messages, max_tokens=max_tokens, temperature=temperature, log_input=False,
             reasoning_effort=reasoning_effort, cache_routing_key=cache_routing_key,
         )
+        if response_schema and not self._schema_rejected:
+            payload["text"] = {"format": {"type": "json_schema", "name": "reply", "strict": True,
+                                          "schema": response_schema}}
         bounded = self.client.with_options(timeout=timeout_seconds, max_retries=0)
         with provider_call("Responses API"):
-            response = self._create(bounded, payload)
+            response = self._with_accepted_schema(
+                lambda sent: self._create(bounded, sent), payload, "text")
         report_usage(self, response)
         return self._response_text(response).strip()
 

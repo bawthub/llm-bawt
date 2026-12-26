@@ -14,6 +14,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, text
 
+from llm_bawt.recall.contracts import COULD_NOT_CHECK
 from llm_bawt.bot_access import TrustedCaller
 from tests.bot_policy_helpers import warm_policy_resolver
 from tests.bot_tag_fixtures import create_tag_tables
@@ -205,8 +206,7 @@ def test_5_handle_cannot_carry_a_caller_into_a_protected_partition(world):
         world.message("priv", world.session(f"p{i}", "priv"), f"private note {i}",
                       role="assistant", author=("bot", "priv"))
     first = world.find("priv")
-    assert world.find("pub", handle=first["handle"]) == {
-        "status": "unavailable", "reason": "handle_expired"}
+    assert world.find("pub", handle=first["handle"]) == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "handle_expired"}
 
 
 def test_6_user_pin(world):
@@ -319,7 +319,7 @@ def test_i2_fill_never_moves_primary_anchors(world):
 def test_overflow_fails_closed(world, monkeypatch):
     world.message("pub", "s_pub", "TASK-793 something")
     monkeypatch.setattr(find_mod, "BUDGET", 150)
-    assert world.find(query="TASK-793") == {"status": "unavailable", "reason": "response_overflow"}
+    assert world.find(query="TASK-793") == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "response_overflow"}
 
 
 def test_stored_vector_never_leaves_sql(world):
@@ -375,7 +375,7 @@ def test_dense_session_cannot_hide_other_sessions(world):
 def test_handle_is_owner_bound(world):
     browse_world(world, 12)
     handle = world.find()["handle"]
-    expired = {"status": "unavailable", "reason": "handle_expired"}
+    expired = {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "handle_expired"}
     assert world.find("pub2", handle=handle) == expired
     assert world.find("pub", "eve", handle=handle) == expired
     assert world.find(handle="not-a-handle") == expired
@@ -388,7 +388,7 @@ def test_handle_expires(world):
     world.handles = world.finder.handles = HandleStore(ttl=60, clock=lambda: now[0])
     handle = world.find()["handle"]
     now[0] = 61
-    assert world.find(handle=handle) == {"status": "unavailable", "reason": "handle_expired"}
+    assert world.find(handle=handle) == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "handle_expired"}
 
 
 def test_page_limit(world, monkeypatch):
@@ -407,14 +407,13 @@ def test_concurrent_page_loses_cas(world):
     browse_world(world, 12)
     world.finder.handles = Busy()
     handle = world.find()["handle"]
-    assert world.find(handle=handle) == {"status": "unavailable", "reason": "handle_busy"}
+    assert world.find(handle=handle) == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "handle_busy"}
 
 
 def test_handle_with_other_arguments_is_invalid(world):
     browse_world(world, 12)
     handle = world.find()["handle"]
-    assert world.find(handle=handle, query="x") == {"status": "unavailable",
-                                                    "reason": "invalid_request"}
+    assert world.find(handle=handle, query="x") == {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "invalid_request"}
 
 
 def test_no_match_issues_no_handle(world):

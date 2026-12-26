@@ -16,6 +16,7 @@ from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.models.message import Message
+from llm_bawt.recall.contracts import SYNTHESIS_SCHEMA
 from llm_bawt.service import utility_completion as llm
 from llm_bawt.service.routes import recall_completion as module
 from llm_bawt.service.schemas import RawCompletionRequest
@@ -52,6 +53,13 @@ def test_bounded_utility_uses_only_explicit_input_and_maintenance_model(utility)
     ]
     assert kwargs == {"timeout_seconds": 20, "max_tokens": 900, "temperature": 0.0}
     assert result.content == '{"findings":[]}'
+
+
+def test_a_response_schema_reaches_the_bounded_call(utility):
+    _, client, _ = utility
+    llm.complete_utility(RawCompletionRequest(prompt="evidence", system="extract"), timeout_seconds=20,
+                         response_schema=SYNTHESIS_SCHEMA)
+    assert client.query_bounded.call_args.kwargs["response_schema"] is SYNTHESIS_SCHEMA
 
 
 @pytest.mark.parametrize("error,status", [(NotImplementedError("secret history"), 422),

@@ -70,11 +70,13 @@ def _outcome(error: BaseException | None) -> str:
 def complete_utility(
     request: RawCompletionRequest, *, timeout_seconds: float | None = None,
     caller: str | None = None, bot_id: str | None = None, use_backup: bool = True,
+    response_schema: dict | None = None,
 ) -> RawCompletionResponse:
     """Run one utility completion and record its token usage (TASK-1538).
 
     ``caller`` names the feature for the usage rollup (``recall``, ``title``,
     ...); ``bot_id`` is the bot the call served, when there is one.
+    ``response_schema`` asks a bounded call for JSON of that shape.
     """
     from .usage import utility_usage
 
@@ -84,7 +86,8 @@ def complete_utility(
     model: str | None = None
     with utility_usage.capture() as box:
         try:
-            response = _complete_utility(request, timeout_seconds, box, caller, use_backup)
+            response = _complete_utility(request, timeout_seconds, box, caller, use_backup,
+                                         response_schema)
             model = response.model
             return response
         except BaseException as error:
@@ -111,7 +114,7 @@ def complete_utility(
 
 def _complete_utility(
     request: RawCompletionRequest, timeout_seconds: float | None, box: dict,
-    caller: str | None = None, use_backup: bool = True,
+    caller: str | None = None, use_backup: bool = True, response_schema: dict | None = None,
 ) -> RawCompletionResponse:
     """Complete explicit input without a bot, transcript, tools or agent fallback.
 
@@ -195,6 +198,7 @@ def _complete_utility(
             response = client.query_bounded(
                 messages=messages, timeout_seconds=timeout_seconds,
                 max_tokens=request.max_tokens, temperature=request.temperature,
+                **({"response_schema": response_schema} if response_schema else {}),
             )
         if isinstance(response, str) and not response.strip():
             raise EmptyCompletion("Model returned an empty completion")

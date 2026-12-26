@@ -15,6 +15,7 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from sqlalchemy import text
 
+from llm_bawt.recall.contracts import COULD_NOT_CHECK
 from llm_bawt.bot_access import TrustedCaller
 from llm_bawt.retrieval.context import CHARS_MAX, ContextRequest, MessageContext
 from llm_bawt.retrieval.find import FindRequest
@@ -24,8 +25,8 @@ from tests.test_messages_find_pg import world  # noqa: F401  (the shared fixture
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 NOT_FOUND = {"status": "not_found"}
-EXPIRED = {"status": "unavailable", "reason": "handle_expired"}
-INVALID = {"status": "unavailable", "reason": "invalid_request"}
+EXPIRED = {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "handle_expired"}
+INVALID = {"status": "unavailable", "note": COULD_NOT_CHECK, "reason": "invalid_request"}
 
 
 @pytest.fixture

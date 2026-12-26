@@ -34,6 +34,7 @@ from sqlalchemy.exc import OperationalError
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
 from llm_bawt.memory.dreams import CONTEXT_MARK
 from llm_bawt.memory.read_scope import FIND_FROM
+from llm_bawt.recall.contracts import COULD_NOT_CHECK
 
 from .query import LEXEME, InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
 from .handles import HandleExpired, HandleStore, Owner
@@ -79,7 +80,7 @@ def serialize(value: Any) -> str:
 
 
 def failure(code: str) -> str:
-    return serialize({"status": "unavailable", "reason": code})
+    return serialize({"status": "unavailable", "note": COULD_NOT_CHECK, "reason": code})
 
 
 @dataclass(frozen=True)

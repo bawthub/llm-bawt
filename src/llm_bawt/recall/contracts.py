@@ -56,6 +56,30 @@ class RecallError(Exception):
 # so the synthesizer reports `empty_response`, not `model_unavailable` (TASK-1795).
 EMPTY_COMPLETION_DETAIL = "recall_empty_completion"
 
+# Every failed history lookup says this. A bare error code beside an empty list
+# read as "checked, nothing there", even about allergies (TASK-4377).
+_AFTER_FAILURE = ("Never say you checked or found nothing. Unless another try works, tell the user you "
+                  "couldn't check, and ask them about anything important your answer depends on.")
+COULD_NOT_CHECK = ("COULD NOT CHECK: this lookup failed, so what is on record is unknown. "
+                   + _AFTER_FAILURE)
+COULD_NOT_CHECK_ALL = ("COULD NOT CHECK everything: part of the history could not be searched (see "
+                       "coverage), so what is on record is unknown. " + _AFTER_FAILURE)
+
+# The evidence selector's reply, for providers that can enforce a JSON schema.
+# Mirrors ``Synthesis`` and ``Finding`` in service.py, which still check it.
+SYNTHESIS_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "required": ["findings", "answers_question", "missing"],
+    "properties": {
+        "findings": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["source", "id", "quote"],
+            "properties": {name: {"type": "string"} for name in ("source", "id", "quote")}}},
+        "answers_question": {"type": "boolean"},
+        "missing": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
 
 class RecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

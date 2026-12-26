@@ -130,6 +130,27 @@ class LLMClient:
         self._sampling_rejected_models.add(self.model)
         return create({k: v for k, v in payload.items() if k not in ("temperature", "top_p")})
 
+    # Set once this endpoint refused a JSON schema and then answered without it.
+    _schema_rejected = False
+
+    def _with_accepted_schema(self, create: Callable[[dict], Any], payload: dict, field: str) -> Any:
+        """``create(payload)``, once more without the schema in ``field`` if the request is refused.
+
+        Providers word that refusal in many ways, so any 400 or 422 counts; one
+        with another cause fails the retry too and is raised from there.
+        """
+        if field not in payload:
+            return create(payload)
+        try:
+            return create(payload)
+        except Exception as error:
+            if getattr(error, "status_code", None) not in (400, 422):
+                raise
+        result = create({k: v for k, v in payload.items() if k != field})
+        logger.info("%s rejects a JSON schema; no longer sending one", self.model)
+        self._schema_rejected = True
+        return result
+
     @staticmethod
     def _as_int(value: Any, default: int) -> int:
         try:
@@ -206,7 +227,8 @@ class LLMClient:
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
-        max_tokens: int, temperature: float = 0.0, **job_options: Any,
+        max_tokens: int, temperature: float = 0.0, response_schema: dict | None = None,
+        **job_options: Any,
     ) -> str:
         """One stateless text call with transport timeout and no retries/tools.
 
@@ -215,6 +237,9 @@ class LLMClient:
         ``job_options`` are this client's own :meth:`job_request_options`
         (e.g. reasoning effort), so a bounded maintenance call honors the
         same DB settings as ``query`` (TASK-1795).
+        ``response_schema`` asks for JSON of that shape. It is a request, not a
+        guarantee: an endpoint that refuses it answers without it, so the
+        caller still validates the reply.
         """
         raise NotImplementedError("Client does not support bounded utility completion")
 

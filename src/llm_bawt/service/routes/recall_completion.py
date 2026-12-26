@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ...recall.budgets import BoundedWorker, tokens
-from ...recall.contracts import EMPTY_COMPLETION_DETAIL, RecallError
+from ...recall.contracts import EMPTY_COMPLETION_DETAIL, SYNTHESIS_SCHEMA, RecallError
 from ..request_body import capped_route
 from ..schemas import RawCompletionRequest
 from ..utility_completion import complete_utility
@@ -72,6 +72,7 @@ class RecallCompletionRunner:
             RawCompletionRequest(prompt=request.prompt, system=request.system,
                                  max_tokens=request.max_tokens, temperature=0.0),
             timeout_seconds=COMPLETION_TIMEOUT_SECONDS, caller="recall", bot_id=request.usage_bot_id,
+            response_schema=SYNTHESIS_SCHEMA,
         )
         packet = {"content": response.content}
         if (tokens(response.content) > request.max_tokens

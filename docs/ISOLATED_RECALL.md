@@ -44,6 +44,12 @@ A single compact JSON text block (no duplicate structured-output copy):
   `error`. `partly_answered` means the findings answer some of the question and
   `missing` lists what they don't; ask again for those parts. It is about the
   question, unlike a source's `partial` coverage, which is about the search.
+- `note`: on every `error`, and on `insufficient_evidence` when a source was
+  unavailable or only partly read, it starts with `COULD NOT CHECK` and tells
+  the bot not to claim it found nothing (TASK-4377). `messages_find`,
+  `tool_calls` and `companion_memory_search` failures carry the same text
+  (`COULD_NOT_CHECK` in contracts.py). A complete search that didn't answer says
+  so instead.
 - `findings`: at most six `{source, id, quote}` entries, with source-owned
   `provenance` (`source_bot`, `session_id`, `at`, `follows`, and `review_ref` only
   when present in the authorized excerpt) and offsets for split quotes. Each
@@ -73,7 +79,8 @@ A single compact JSON text block (no duplicate structured-output copy):
   coverage, so it doesn't happen at any accepted budget today; a test pins
   that. Packet-level `truncated` still reports any clipping.
 - `rejected_findings`: count of selected excerpts that failed schema or
-  grounding and were omitted. Each is dropped individually; if every selection
+  grounding and were omitted. Extra keys on a selection are ignored and never
+  returned. Each is dropped individually; if every selection
   is rejected the call is `error`/`ungrounded_synthesis`.
 - `uncertainty`: server-authored warning that these are untrusted historical
   excerpts, neither exhaustive nor proof of current state. When
@@ -309,6 +316,10 @@ shipped default. The service budgets evidence
 against that exact text and sends it, so an edit can't break the 6k input cap. Any
 edit must keep the JSON `findings` contract, because grounding still re-checks
 every quote against the source bytes.
+
+The call also sends that contract as a JSON schema (`SYNTHESIS_SCHEMA`), because
+some models add keys or break the JSON without it. A provider that refuses the
+schema is asked again without it, and the reply is validated the same either way.
 
 **Known limits.** Grounding proves every quote is real source bytes; it does
 not stop a model from choosing a misleading true excerpt, so selection quality

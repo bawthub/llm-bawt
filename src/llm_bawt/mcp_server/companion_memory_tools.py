@@ -20,6 +20,7 @@ from typing import Any
 from mcp.types import ToolAnnotations
 
 from llm_bawt.memory import companion_memories as memories
+from llm_bawt.recall.contracts import COULD_NOT_CHECK
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
@@ -53,17 +54,22 @@ def _on(bot_id: str) -> bool:
     return memories.memory_on(config, BotManager(config).get_bot(bot_id))
 
 
-async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]]) -> str:
-    """Run ``work`` in a transaction, off the event loop, if this bot has Memory on."""
+async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]], *, failed: str = "") -> str:
+    """Run ``work`` in a transaction, off the event loop, if this bot has Memory on.
+
+    ``failed`` follows the reason when it couldn't run."""
+    def error(code: str, reason: str) -> str:
+        return _error(code, f"{reason}. {failed}" if failed else reason)
+
     def run() -> str:
         from llm_bawt.utils.config import Config
         from llm_bawt.utils.db import get_shared_engine
 
         if not _on(bot_id):
-            return _error("companion_memory_off", "memory is off for this bot")
+            return error("companion_memory_off", "memory is off for this bot")
         engine = get_shared_engine(Config())
         if engine is None:
-            return _error("unavailable", "the memory store is unavailable")
+            return error("unavailable", "the memory store is unavailable")
         with engine.begin() as conn:
             return _dump(work(conn))
 
@@ -71,7 +77,7 @@ async def _answer(bot_id: str, work: Callable[[Any], dict[str, Any]]) -> str:
         return await asyncio.to_thread(run)
     except Exception:
         logger.exception("A memory tool failed")
-        return _error("unavailable", "memory is unavailable")
+        return error("unavailable", "memory is unavailable")
 
 
 @mcp.tool(
@@ -110,7 +116,7 @@ async def companion_memory_search(query: str = "", since: str | None = None, lim
             conn, context.bot_id, context.user_id, query, since=since_day, limit=limit,
             zone=user_time_zone(Config(), context.user_id, connection=conn))}
 
-    return await _answer(context.bot_id, find)
+    return await _answer(context.bot_id, find, failed=COULD_NOT_CHECK)
 
 
 @mcp.tool(

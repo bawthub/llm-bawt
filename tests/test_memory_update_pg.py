@@ -784,7 +784,8 @@ def test_the_tools_refuse_bad_input_a_bot_with_memory_off_and_no_turn(chat, tool
     assert tool("companion_memory_search", query="x", since="soon")["error"] == "invalid_request"
     chat.setting("companion_memory", False)
     assert tool("companion_remember", what="anything")["error"] == "companion_memory_off"
-    assert tool("companion_memory_search")["error"] == "companion_memory_off"
+    off = tool("companion_memory_search")
+    assert off["error"] == "companion_memory_off" and "COULD NOT CHECK" in off["message"]
 
     def refuse():
         raise TaskTurnContextError("missing")

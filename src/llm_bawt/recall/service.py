@@ -20,7 +20,8 @@ from .budgets import clip, compact_json, tokens
 from .completion import CALLING_BOT, input_tokens
 from .db_errors import db_sqlstate
 from .contracts import (
-    MAX_FOLLOW_ONS_PER_HIT, MAX_INPUT_TOKENS, MAX_MODEL_BYTES, MAX_QUERY_TOKENS, MAX_QUOTE_CHARS,
+    COULD_NOT_CHECK, COULD_NOT_CHECK_ALL, MAX_FOLLOW_ONS_PER_HIT, MAX_INPUT_TOKENS, MAX_MODEL_BYTES,
+    MAX_QUERY_TOKENS, MAX_QUOTE_CHARS,
     MAX_QUOTE_TOKENS, MAX_RECORD_CHARS,
     MAX_RECORDS, MAX_SECONDS, MAX_SOURCE_RECORDS, PARTIAL_REASONS, Evidence, EvidenceBatch, RecallError,
     RecallRequest, RecallScope, Source, SourceProvider, Synthesizer,
@@ -30,7 +31,9 @@ from .ledger import LEDGER_WORKER, LEDGER_WRITE_SECONDS, MAX_LEDGER_ENTRIES, Led
 
 
 class Finding(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Extra keys are dropped, not fatal: models add remarks beside a real quote
+    # (TASK-4377). Only the three fields below are read, so nothing else leaves.
+    model_config = ConfigDict(extra="ignore", strict=True)
     source: Source
     id: str = Field(min_length=1, max_length=80)
     # Not length-capped here: grounding maps it to source bytes, then cap_span
@@ -39,9 +42,9 @@ class Finding(BaseModel):
 
 
 class Synthesis(BaseModel):
-    # Envelope is strict; each finding is validated and grounded on its own so
-    # one malformed or misquoted pick cannot discard the grounded ones.
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Field types are strict; each finding is validated and grounded on its own
+    # so one malformed or misquoted pick cannot discard the grounded ones.
+    model_config = ConfigDict(extra="ignore", strict=True)
     findings: list[Any] = Field(max_length=6)
     # Optional so an older tenant prompt that never emits it keeps working.
     answers_question: bool = True
@@ -248,7 +251,8 @@ class AnswerSet:
 
 
 def failure(code: str) -> dict:
-    return {"status": "error", "error_code": code if code in ERROR_CODES else "source_unavailable",
+    return {"status": "error", "note": COULD_NOT_CHECK,
+            "error_code": code if code in ERROR_CODES else "source_unavailable",
             "findings": [], "handle": None}
 
 
@@ -651,7 +655,8 @@ class RecallService:
                     if parts:
                         packet["missing"] = parts
         if packet["status"] == "insufficient_evidence":
-            packet["note"] = UNANSWERED_NOTE
+            searched = all(item["status"] in {"ok", "no_match"} for item in coverage.values())
+            packet["note"] = UNANSWERED_NOTE if searched else COULD_NOT_CHECK_ALL
         admitted_keys = {(row.source, row.id) for row in evidence}
         for entry in read:
             entry["admitted"] = (entry["source"], entry["id"]) in admitted_keys
